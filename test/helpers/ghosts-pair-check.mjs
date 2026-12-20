@@ -319,7 +319,7 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
   const bare = await say({ slug, host: 'vm', answer: { step: 'role', skip: true } });
   is('...its last answer without a passkey is refused here, and nothing starts on the vm', [428, 'passkey', 0],
      [bare.status, bare.json?.needs ?? null, B.ranSince(mb).filter(l => l.startsWith('fleet-companion')).length]);
-  const last = await say({ slug, host: 'vm', answer: { step: 'role', skip: true } }, await pa.fresh(A.origin, 'ghost'));
+  const last = await say({ slug, host: 'vm', answer: { step: 'role', skip: true } }, await pa.fresh(A.origin, 'setup ghost'));
   is('New ghost on the vm starts there: its session on the vm, in its folder there, and nothing here', [200, true, 0],
      [last.status, B.ranSince(mb).includes(`fleet-companion -s cf-ghosts --as ${slug} ${path.join(B.gh, slug)}`), A.ranSince(ma).filter(l => l.startsWith('fleet-companion')).length]);
   // The vm out of memory: the roster says so for the vm and not for this machine, and New ghost

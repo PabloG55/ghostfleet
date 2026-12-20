@@ -64,6 +64,13 @@
 .fleet-extra .foryou-options { margin:0; padding:0 0 0 18px; color:var(--dim); }
 .fleet-extra .foryou-options li { margin:2px 0; }
 .fleet-extra .foryou-actions { display:flex; flex-wrap:wrap; gap:8px; }
+/* A decision card (queue.jsx): the asker's plain words under the question, ruled as the sheet
+ * rules the item it quotes, then each option a full-width button, the recommended one primary. */
+.fleet-extra .foryou-plain { padding:2px 0 2px 12px; border-left:2px solid var(--line); white-space:pre-line; }
+.fleet-extra .foryou-choices { display:flex; flex-direction:column; gap:8px; align-self:stretch; }
+.fleet-extra .foryou-choices .btn { justify-content:flex-start; text-align:left; white-space:normal; width:100%; min-height:44px; }
+.fleet-extra .foryou-choices .foryou-choice { flex:1; min-width:0; overflow-wrap:anywhere; }
+.fleet-extra .foryou-choices .foryou-rec { flex:none; font-size:12px; font-weight:600; opacity:.85; }
 .explain-sheet { display:flex; flex-direction:column; gap:12px; }
 .explain-sheet .explain-ask { margin:0; padding:8px 12px; border-left:2px solid var(--line); color:var(--fg); overflow-wrap:anywhere; }
 .explain-sheet .explain-text { padding:12px 14px; border:1px solid var(--line); border-radius:var(--r); background:var(--panel2); overflow-wrap:anywhere; }

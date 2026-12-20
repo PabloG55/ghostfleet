@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# fleet-attach — what this machine can do with a photo handed to a session (lib/attach.mjs).
+#
+#   fleet-attach heic                whether a photo from an iPhone (HEIC) can be read here
+#   fleet-attach heic --can-install  exit 0 and the command --install would run, else 3 and why
+#   fleet-attach heic --install      install libheif's converter with this distro's package manager
+#
+# A launcher, exactly like bin/fleet-jarvis is for fleet-jarvis.mjs: the logic is node, and
+# this is what puts `fleet-attach` on PATH with a readable error when node is missing.
+set -uo pipefail
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
+
+command -v node >/dev/null 2>&1 || { echo "fleet-attach: node is required (>=18)" >&2; exit 1; }
+exec node "$BIN_DIR/fleet-attach.mjs" "$@"

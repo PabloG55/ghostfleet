@@ -32,20 +32,21 @@ const SERVE = arg('--serve');
 const WAIT_MS = 20000;
 
 const WHERE = { type: 'string', description: 'Words from the title of the window to use.' };
+const HANDLE = { type: 'integer', description: 'The window\'s handle, as the windows tool lists it: to say which one when windows share a title. Beside window, or instead of it.' };
 const AGAIN = { type: 'boolean', description: 'Only when the last answer for this same press said nothing readable changed, and looking shows it did nothing: the next way is tried.' };
 const TOOLS = [
-  { name: 'windows', description: 'List the open windows on this computer\'s screen, with the one in front.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'windows', description: 'List the open windows on this computer\'s screen, with the one in front: each one\'s handle, program, size and place. When two share a title, pass the handle of the one you mean.', inputSchema: { type: 'object', properties: {} } },
   { name: 'focus', description: 'Make a window ready to work in without bringing it to the front, so the person keeps the window they are in. On Windows a minimized one is opened behind the others; on a Mac it is left minimized, since opening it would bring it forward.',
-    inputSchema: { type: 'object', properties: { window: WHERE }, required: ['window'] } },
+    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE } } },
   { name: 'look', description: 'A picture of one window, even one that is covered. Points in it are what click takes as x and y. The whole screen (no window) only while you have the person\'s mouse.',
-    inputSchema: { type: 'object', properties: { window: WHERE } } },
+    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE } } },
   { name: 'tree', description: 'What a window holds, by name and type (buttons, fields, lists), with each one\'s place in your last look.',
-    inputSchema: { type: 'object', properties: { window: WHERE, depth: { type: 'integer', description: 'How deep to read (default 12).' } } } },
+    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE, depth: { type: 'integer', description: 'How deep to read (default 12).' } } } },
   { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. It is done in the background, without the person\'s mouse, and the answer says which way it went; only when that cannot work is the owner asked for their mouse. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE,
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE, handle: HANDLE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' }, nothingHappened: AGAIN } } },
   { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt, Shift or Cmd ("ctrl+s", "cmd+s") needs the person\'s keyboard, which the owner is asked for, and on a Mac so does every key but Enter and Esc.',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE,
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE, handle: HANDLE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, replace: { type: 'boolean', description: 'Replace what the field holds instead of adding to it.' }, nothingHappened: AGAIN } } },
   { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
 ];

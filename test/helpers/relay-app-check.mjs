@@ -258,6 +258,7 @@ const sheet = () => A.evaluate(() => {
     field: !!q('.pair-join textarea'), label: q('.pair-join .field > span')?.textContent || '',
     go: q('.pair-join button[type=submit]')?.textContent.trim() || '',
     err: q('.pair-join .err')?.textContent || '',
+    cmd: q('.pair-cmd')?.textContent || '',
     others: document.querySelectorAll('[role=dialog]').length - 1,
   };
 });
@@ -500,6 +501,26 @@ try {
 
   // ── on the relay, with the tailnet back: the relay first, the tailnet one tap away ─────
   tailnet(true);
+  await close();
+  // THE FIRST PHONE IS A PASSKEY SET UP HERE. This computer's app holds none of its own, so it opens
+  // no window on local trust alone any more (fleet-serve windowGate): the sheet says where another
+  // phone is connected from, in words, and draws no QR; the terminal's command is one tap away,
+  // never in the sentence. Removed from the terminal, that phone leaves nothing set up here, and the
+  // app opens the relay's QR again.
+  await app('en', 390);
+  await raise('en');
+  const held = await sheetWith((s) => !!s.missing, 15000);
+  await shot(A, 'app-09-enrolled-en-390');
+  const how = held ? await tap(en['pair.doHow']) : false;
+  const behind = how ? await until(async () => (await sheet())?.cmd, 5000) : '';
+  is('with the first phone set up, this computer\'s app, holding no passkey of its own, draws no QR: it says where, and the terminal\'s command is behind a button',
+     `${en['pair.enrolled']} | no command | no qr | fleet-serve relay pair`,
+     held ? `${held.missing} | ${held.cmd || 'no command'} | ${held.qr ? 'a qr' : 'no qr'} | ${behind ? (await sheet())?.cmd : 'none behind it'}` : await said());
+  await shot(A, 'app-10-enrolled-how-en-390');
+  const first = readJson(RJ)?.devices?.[0]?.id || '';
+  const gone = await cli('relay', 'revoke', first);
+  is('...and once that phone is removed at the terminal, no passkey is set up here', '0 0',
+     `${gone.code} ${(readJson(CONF)?.clients || []).filter((x) => !x.revoked && (x.creds || []).length).length}`);
   await close();
   for (const [lang, w] of [['es', 390], ['en', 1280], ['es', 1280], ['en', 390]]) {
     const W = WORDS[lang], at = `${lang} ${w}`;

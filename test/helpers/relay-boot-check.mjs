@@ -890,6 +890,18 @@ try {
   is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, !!sheetUp);
   await frameEval((l) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === l)?.click(); }, LATER);
   is('...and Later puts it off', true, !!(await until(() => frameTrue((l) => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 5000)));
+  // AND LETS GO OF THE START IT SENT. The stub never draws a sign-in, so the machine looks at it for
+  // the whole SIGNIN_WAIT (45 s), and a request still out when the connection drops is one the page
+  // asks the machine about and waits for (the drop below). Left out, it held that drop's "Checking
+  // whether acme-api got it…" until the sign-in nobody was looking at had finished: red on all three
+  // legs, as "...and then that it ran once". Answered or aborted, it is not out.
+  const signinLeft = await until(() => b.evaluate(() => {
+    const req = window.__gf.port.map((x) => (x.startsWith('up {') && x.includes('"t":"req"') && x.includes('"path":"/api/ghosts/signin"') ? JSON.parse(x.slice(3)) : null)).find(Boolean);
+    if (!req) return 'never sent';
+    const of = (dir, t) => window.__gf.port.some((x) => x.startsWith(`${dir} {`) && x.includes(`"t":"${t}"`) && x.includes(`"id":${JSON.stringify(req.id)}`));
+    return of('up', 'abort') || of('down', 'res') ? 'not out' : null;
+  }), 5000);
+  is('...and lets go of the sign-in it started, so a drop never asks about it', 'not out', signinLeft || 'still out');
   // ── a session's chat: sent from the frame, answered by the machine ─────────────────────
   const turns = (text) => fs.readFileSync(acme.transcript, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } })
     .filter((r) => r.type === 'user' && String(r.message?.content || '').includes(text)).length;

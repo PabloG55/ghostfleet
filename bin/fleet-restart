@@ -972,7 +972,7 @@ reopen_one() {
   # names it (lib/slot-claim.mjs). Same refusal, so the two agents keep one rule.
   local holder
   if [ "$agent" = claude ] && [ -f "$LIB/slot-claim.mjs" ] \
-     && holder="$(node "$LIB/slot-claim.mjs" held --grace 0 --id "$id" 2>/dev/null)"; then
+     && holder="$(node "$LIB/slot-claim.mjs" held --grace 0 --id "$id" 2>/dev/null)" && [ -n "$holder" ]; then
     echo "fleet-restart: '$name''s conversation ${id%%-*} is already open in live process $holder — not resuming it twice" >&2
     return 1
   fi

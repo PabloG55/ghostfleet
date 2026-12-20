@@ -162,6 +162,18 @@ export function go(to, { replace = false } = {}) {
   pending = st.id;
 }
 
+// THIS ENTRY'S ADDRESS, REWRITTEN IN PLACE, for a step back to it to land on: set just before go()
+// leaves it. Nothing arrives (replaceState fires no hashchange, so the screen on it is not drawn
+// again), the entry keeps its stamp and its kept state, and the go() after it records the new
+// address as where it came from. A sign-in sent to Settings → SMS codes (ghost-logins.jsx
+// toSmsCodes) leaves its ghost's page addressed as the way back to that sign-in.
+export function readdress(to) {
+  startHistory();
+  const h = '#' + route(to);
+  try { history.replaceState(history.state, '', h); } catch { return; /* rate-limited: the entry keeps its address */ }
+  here = h;
+}
+
 // Where back goes from here, as a route: the screen before this one, or `parent`.
 export function backTo(parent) {
   const from = (stampOf() || cur)?.from;

@@ -42,6 +42,7 @@ const mayTurnOn = (tk) => !tk.host_key || tk.remote_switch === 'allowed';
 export function ConnectSettings({ part }) {
   const { data, error, reload } = usePoll(() => part.list(), 15000, [part]);
   const [asking, setAsking] = useState(null);
+  const [revokingSms, setRevokingSms] = useState(null); // a door for texts (lib/otp-sms.mjs) being asked about
   const [turning, setTurning] = useState(null);       // the app whose switch is being asked about
   const [blocked, setBlocked] = useState(null);       // the app whose switch its machine will not let this one turn on
   const [noApp, setNoApp] = useState(null);           // the app whose setup link opened nothing
@@ -78,7 +79,7 @@ export function ConnectSettings({ part }) {
     watch.current = stop;
   };
   useEffect(() => () => watch.current?.(), []);
-  const clients = data?.clients || [], tokens = data?.tokens || [];
+  const clients = data?.clients || [], tokens = data?.tokens || [], sms = data?.sms || [];
   const setups = clients.filter(c => c.setup);
   const last = (tk) => t('connect.signinLast', { time: clock(tk.approve_signin.last.at), server: tk.approve_signin.last.server });
   return (
@@ -131,6 +132,34 @@ export function ConnectSettings({ part }) {
             );
           })}
         </div>
+      ) : null}
+      {/* THE DOORS FOR TEXTS: a key an iPhone posts its sign-in codes with (Ghosts → Sign-ins → Set up
+          texts). No agent and no session, so a row of its own: what it is, the machine it opens, when
+          it was made and last used, and Revoke behind the same confirm as an app's. */}
+      {sms.length ? (
+        <div class="rows connect-sms">
+          {sms.map(k => (
+            <div class="row-item static connect-app-row" key={`${k.host_key || ''}/${k.id}`} data-sms={k.id}>
+              <div class="connect-app-head">
+                <span class="grow">
+                  <b>{t('connect.smsKey')}</b>
+                  <small class="muted">{t('connect.smsMeta', { host: k.host || '', made: since(k.created), used: k.last_used ? t('connect.lastUsed', { when: since(k.last_used) }) : t('connect.neverUsed') })}</small>
+                </span>
+                <Btn kind="danger sm" onClick={() => setRevokingSms(k)}>{t('connect.revoke')}</Btn>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {revokingSms ? (
+        <Confirm sheet danger title={t('connect.smsRevokeTitle')} action={t('connect.revoke')}
+                 body={t('connect.smsRevokeHint', { host: revokingSms.host || '' })}
+                 onClose={() => setRevokingSms(null)}
+                 onYes={async () => {
+                   try { await part.revoke(revokingSms.id, revokingSms.host_key); toast(t('connect.smsRevoked'), 'good'); }
+                   catch { toast(t('connect.revokeFailed'), 'bad'); }
+                   reload();
+                 }} />
       ) : null}
       {turning ? (
         <Confirm sheet title={t('connect.signinOnTitle', { name: turning.name })} action={t('connect.signinTurnOn')}

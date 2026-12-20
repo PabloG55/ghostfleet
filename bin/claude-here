@@ -502,7 +502,10 @@ if [ -n "${CLAUDE_FLEET_RESUME:-}" ]; then
   # agent never started" however long this took: the grace above plus a loaded machine can pass
   # its minimum run, and exit 1 would then hold the pane on the session this just refused, as
   # `exited`, so --reopen says "already running" and a later restart cannot resolve it.
-  if [ -n "$SLOTCLAIM" ] && holder="$(node "$SLOTCLAIM" held --id "$resume_id" 2>/dev/null)"; then
+  #   A HOLDER HAS A PID. Exit 0 with nothing printed is not an answer: it is what slot-claim did
+  # on every call when its own path crossed a symlinked directory, and read as a refusal here
+  # it refused every fleet-open on that machine "because process  holds it".
+  if [ -n "$SLOTCLAIM" ] && holder="$(node "$SLOTCLAIM" held --id "$resume_id" 2>/dev/null)" && [ -n "$holder" ]; then
     echo "claude-here: refusing — conversation $resume_id is open in live process $holder; a conversation is never resumed into a second pane" >&2
     node "$SLOTCLAIM" refused --dir "$FLEET_DIR" --slot "$slot" --id "$resume_id" --holder "$holder" 2>/dev/null
     exit 126
@@ -534,17 +537,59 @@ fi
 # seconds after its own, and later on a third card's conversation that was live in its own
 # pane at that moment.
 _sock="${CLAUDE_FLEET_SOCK:-}"
+# ASKED, AND THE ANSWER CHECKED. slot-claim answers `id<US>transcript<US>how` and exit 0, or exits
+# 1 (nothing) or 3 (fallback: something was passed over). Anything else is slot-claim NOT
+# ANSWERING, and the launch must not read it as "this slot has nothing": that silence is how a
+# lead came back on a fresh conversation twice with its own one sitting in the folder. Sets
+# _sc_id; a failure is kept in _sc_broken for the fresh-start notice below.
+_sc_broken=""
+slot_claim() {
+  local out rc
+  out="$(node "$SLOTCLAIM" "$@")"; rc=$?
+  _sc_id=""
+  case "$rc:$out" in
+    0:*$'\x1f'*) _sc_id="${out%%$'\x1f'*}" ;;
+    1:|3:) ;;
+    *) _sc_broken="slot-claim $1 gave no answer (exit $rc${out:+, printed '${out:0:80}'})"
+       echo "claude-here: warning — $_sc_broken; $SLOTCLAIM did not run as a program" >&2 ;;
+  esac
+}
 if [ "$explicit" != 1 ] && [ -z "$resume_id" ] && [ -n "$slot" ] && [ -n "$_sock" ] && [ -n "$SLOTCLAIM" ]; then
-  IFS=$'\x1f' read -r resume_id _ _ < <(node "$SLOTCLAIM" pick --dir "$FLEET_DIR" --sock "$_sock" --slot "$slot")
+  slot_claim pick --dir "$FLEET_DIR" --sock "$_sock" --slot "$slot"; resume_id="$_sc_id"
+fi
+
+# 1c) A SLOT THAT HAS A CONVERSATION DOES NOT GO TO THE FOLDER. When pick came back empty but
+# the slot does have one of its own (a record, or the one it last exited) it is because another
+# live process has it open, and "the newest conversation nobody owns" is then somebody else's
+# conversation in this slot's pane. So this start is fresh, and SAID, with the id it would have
+# used: the line above the TUI is gone as soon as it draws, so it is also filed in the fleet's
+# inbox, as a refusal is. Same when slot-claim did not answer at all, which is how a lead came
+# back on a fresh conversation with its own sitting in the folder and nothing anywhere saying so.
+_why=""
+if [ "$explicit" != 1 ] && [ -z "$resume_id" ] && [ -n "$slot" ] && [ -n "$_sock" ] && [ -n "$SLOTCLAIM" ]; then
+  if [ -z "$_sc_broken" ]; then
+    slot_claim pick --keep-live --dir "$FLEET_DIR" --sock "$_sock" --slot "$slot"
+    [ -n "$_sc_id" ] && _why="$_sc_id is this slot's conversation, but it could not be resumed (another live process has it open; $FLEET_DIR/slot-claim.log has which)"
+  fi
+  if [ -n "$_sc_broken" ]; then
+    _would="$(jq -r '.id // empty' "$FLEET_DIR/$_sock.$slot.last" 2>/dev/null)"
+    _why="${_would:+$_would is the conversation this slot last exited, and }$_sc_broken, so nothing could be checked"
+  fi
+fi
+if [ -n "$_why" ]; then
+  echo "claude-here: NOT resuming — $_why; starting fresh in $PWD" >&2
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$slot" need-you \
+    "$(printf 'started fresh, not resuming: %s' "$_why" | tr '\t\r\n' '   ' | cut -c1-400)" \
+    >> "$FLEET_DIR/$_sock.inbox" 2>/dev/null
 fi
 
 # 2) else the newest REAL conversation in this cwd that NOBODY ELSE OWNS: not one another
 # slot's record claims (a live card, an asleep one, a lost one), and not one a live process
 # has open. Without node the old walk stands, which is no worse than before.
-if [ "$explicit" != 1 ] && [ -z "$resume_id" ] && [ -d "$dir" ]; then
+if [ "$explicit" != 1 ] && [ -z "$resume_id" ] && [ -z "$_why" ] && [ -d "$dir" ]; then
   if [ -n "$SLOTCLAIM" ]; then
-    IFS=$'\x1f' read -r resume_id _ _ < <(node "$SLOTCLAIM" fallback --dir "$FLEET_DIR" \
-      --sock "$_sock" --slot "$slot" --cwd "$PWD" --projects-dir "$dir")
+    slot_claim fallback --dir "$FLEET_DIR" \
+      --sock "$_sock" --slot "$slot" --cwd "$PWD" --projects-dir "$dir"; resume_id="$_sc_id"
   else
     while IFS= read -r f; do
       [ -n "$f" ] || continue

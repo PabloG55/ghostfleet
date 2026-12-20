@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+  test/helpers/screen-chat.html - a stand-in for a chat app built on Chromium, for the windows-latest
+  job (.github/workflows/screen-windows.yml). It is opened in an app window (a Chromium browser's
+  --app, or Electron) and kept BEHIND another window, the way a person's own work covers it.
+
+  What the ghost meets in such an app, and nothing more: a message box that is a contenteditable
+  (no window of its own, no Value a Windows field has), whose keydown Enter without Shift SENDS and
+  whose Shift+Enter is a line break, and a Send button beside it. "Reset" puts "hola" back in the box
+  with the caret at its end, so every row starts from the same place; "Plain" does the same with
+  sending switched off, so an Enter there is the line break a page that does not catch it makes.
+
+  THE PROBE (screen-chromium-probe.ps1) READS THE PAGE'S TITLE, which Windows keeps as the window's
+  text: from outside, without touching the page. Every field is counted, so a key that arrived as a
+  character and not as a key (a line break and no keydown) reads differently from one that did not
+  arrive at all.
+    sent   messages sent, and the last one      kd   keydowns seen (key/code/flags), anywhere
+    via    keydown or button                    kp   keypresses     in   beforeinput types
+    box    what the box holds now               nl   line breaks the editor was asked for
+    vis    v|h                                  foc  document.hasFocus()
+    act    1 when the box is the page's focus   snd  1 when Enter sends
+    mdl    the box's text as an editor that keeps its own model sees it: built only from beforeinput,
+           the way rich-text editors do. Text set behind its back (a Value set by UI Automation)
+           shows in `box` and not here, and an app built on such an editor would not send it.
+  A keydown's flags: b at the box (d elsewhere), S with Shift, u untrusted, F the page had the focus.
+  The title ends in "|end", so whatever a window adds after the page's title is never read as a field.
+
+  THE CHECK (screen-chromium-check.mjs) serves the page itself and opens it with ?report: then the
+  title stays "Stand-in chat" and the same state is POSTed to /state, numbered, with the run it is for. The helper judges a press by
+  whether the window changed, its title included, so a page whose title counted keydowns would make
+  every key look like it worked. /cmd is long-polled for what to do next (reset, plain, focus the
+  Send button, set the box's text and leave the focus where it is), so nothing outside the page
+  has to press anything in it to set a row up.
+-->
+<html><head><meta charset="utf-8"><title>Stand-in chat</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 10px; background: #f4f4f4; }
+  #log p { margin: 2px 0; padding: 4px 8px; background: #dcf3dc; border-radius: 6px; }
+  #box { border: 1px solid #888; background: #fff; min-height: 48px; padding: 6px; white-space: pre-wrap; margin: 8px 0; }
+</style></head>
+<body>
+<div id="log" role="log" aria-label="Sent"></div>
+<div id="box" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
+<button id="send">Send</button>
+<button id="reset">Reset</button>
+<button id="plain">Plain</button>
+<script>
+'use strict';
+const Q = new URLSearchParams(location.search), REPORT = Q.has('report'), RUN = Q.get('run') || '';
+let seq = 0;
+const box = document.getElementById('box'), log = document.getElementById('log');
+const S = { sent: [], via: '', kd: [], kp: 0, input: [], nl: 0, model: '', snd: true };
+const boxText = () => box.innerText.replace(/\n$/, '');
+function show() {
+  if (REPORT) {
+    // Numbered, since each report is its own request and they can land out of order; and the run's,
+    // so a report from an app the check has already closed is never read as the next one's.
+    const st = { run: RUN, seq: ++seq, sent: S.sent, via: S.via, kd: S.kd, kp: S.kp, input: S.input, nl: S.nl, box: boxText(), model: S.model, snd: S.snd,
+                 vis: document.visibilityState, foc: document.hasFocus(), act: document.activeElement === box,
+                 focus: document.activeElement?.id || document.activeElement?.tagName || '' };
+    fetch('/state', { method: 'POST', body: JSON.stringify(st), keepalive: true }).catch(() => {});
+    return;
+  }
+  document.title = ['Stand-in chat', `sent=${S.sent.length}`, `last=${S.sent[S.sent.length - 1] || ''}`, `via=${S.via}`,
+    `kd=${S.kd.length}:${S.kd.slice(-3).join(',')}`, `kp=${S.kp}`, `in=${S.input.slice(-3).join(',')}`, `nl=${S.nl}`,
+    `box=${JSON.stringify(boxText())}`, `mdl=${JSON.stringify(S.model)}`, `vis=${document.visibilityState[0]}`, `foc=${+document.hasFocus()}`,
+    `act=${+(document.activeElement === box)}`, `snd=${+S.snd}`, 'end'].join('|');
+}
+function send(via) {
+  const t = boxText().trim();
+  if (!t) { S.via = `${via}-empty`; show(); return; }
+  S.sent.push(t); S.via = via;
+  const p = document.createElement('p'); p.textContent = t; log.append(p);
+  box.textContent = ''; S.model = '';
+  show();
+}
+// Seen anywhere, so a key that reached the page but not the box still counts; it sends only from the box.
+document.addEventListener('keydown', (e) => {
+  S.kd.push(`${e.key}/${e.code || '-'}/${e.target === box ? 'b' : 'd'}${e.shiftKey ? 'S' : ''}${e.isTrusted ? '' : 'u'}${document.hasFocus() ? 'F' : ''}`);
+  if (S.snd && e.target === box && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('keydown'); return; }
+  show();
+}, true);
+document.addEventListener('keypress', () => { S.kp++; show(); }, true);
+box.addEventListener('beforeinput', (e) => {
+  S.input.push(e.inputType);
+  if (e.inputType === 'insertText') S.model += e.data || '';
+  else if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') { S.model += '\n'; S.nl++; }
+  else if (e.inputType === 'deleteContentBackward') S.model = S.model.slice(0, -1);
+  show();
+});
+box.addEventListener('input', show);
+document.getElementById('send').addEventListener('click', () => send('button'));
+function reset(snd) {
+  S.via = ''; S.kd = []; S.kp = 0; S.input = []; S.nl = 0; S.model = 'hola'; S.snd = snd;
+  box.textContent = 'hola';
+  box.focus();
+  const r = document.createRange(); r.selectNodeContents(box); r.collapse(false);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  show();
+}
+document.getElementById('reset').addEventListener('click', () => reset(true));
+document.getElementById('plain').addEventListener('click', () => reset(false));
+document.addEventListener('visibilitychange', show);
+window.addEventListener('focus', show);
+window.addEventListener('blur', show);
+// A long poll, not a timer: a page that is covered is hidden, and Chromium slows a hidden page's
+// timers to once a second; the answer to a request that is already open is not slowed.
+async function orders() {
+  for (;;) {
+    try {
+      const c = await (await fetch('/cmd')).json();
+      if (c.do === 'reset') reset(true);
+      else if (c.do === 'plain') reset(false);
+      else if (c.do === 'focus-send') { document.getElementById('send').focus(); show(); }
+      else if (c.do === 'text') { box.textContent = String(c.text || ''); S.model = box.textContent; show(); }
+      else if (c.do === 'show') show();
+    } catch { await new Promise(r => setTimeout(r, 500)); }
+  }
+}
+if (REPORT) orders();
+show();
+</script>
+</body></html>

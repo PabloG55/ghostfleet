@@ -1124,6 +1124,8 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   AF="$(mktemp -d "$TEST_RUNS.$$.affected.XXXXXX")"
   mkdir -p "$AF/test/helpers" "$AF/bin" "$AF/lib" "$AF/docs" "$AF/.github/workflows"
   cp "$ROOT/test/helpers/affected.mjs" "$ROOT/test/helpers/shard-plan.mjs" "$AF/test/helpers/"
+  # ...and the one lib module they import, the guard that says whether each is being run.
+  cp "$ROOT/lib/is-main.mjs" "$AF/lib/"
   # Line by line, not a heredoc: a `group` line at column 0 of THIS file would be one of this
   # suite's own groups (see the shards group above).
   printf '%s\n' '#!/usr/bin/env bash' 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' \
@@ -1180,6 +1182,33 @@ if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   # workflow decides what runs, so it is the whole suite even where the map can place it.
   is "a workflow runs everything, even one a group reads"  "1 2 3 4 5 6 7|whole" \
      "$(afs sh -c 'echo "# more" >> .github/workflows/ci.yml')"
+  # The suite is the map, so no size cap may skip it: past 3 MiB it once read as "not in this
+  # tree" and CI's plan job died before any shard ran. Both readers, the working tree and a
+  # commit's, take the padded suite here; the pad is comment lines after the epilogue.
+  afpad() { head -c 3300000 /dev/zero | tr '\0' '#' | fold -w 100 >> "$AF/${1:-test/run.sh}"; }
+  is "the selector reads a working-tree suite past its text cap" "1 2 3 4 5 6 7|whole" \
+     "$(afs sh -c 'head -c 3300000 /dev/zero | tr "\0" "#" | fold -w 100 >> test/run.sh')"
+  # ...and ONLY the suite: the rows above pass just as well with the cap gone altogether. So ask
+  # the reader itself, with the suite and a command both padded past the cap: the suite must
+  # come back as text, the command as none, and the small file beside them as text (the control
+  # that says the reader read anything at all). Before the exemption this was "null null text";
+  # with no cap it is "text text text".
+  afcap() {   # [rev]: text or null, as readTree gives it, for the suite, bin/counter, bin/bell
+    ( cd "$AF" && node --input-type=module -e '
+        const { pathToFileURL } = await import("node:url");
+        const { readTree } = await import(pathToFileURL(process.cwd() + "/test/helpers/affected.mjs"));
+        const t = readTree(process.argv[1] || null);
+        console.log(["test/run.sh", "bin/counter", "bin/bell"].map((f) => (t.get(f) == null ? "null" : "text")).join(" "));
+      ' "${1:-}" 2>&1 )
+  }
+  afpad && afpad bin/counter
+  is "...and of the working tree's files past the cap, it reads the suite alone" "text null text" "$(afcap)"
+  git -C "$AF" checkout -q -- .
+  afpad && git -C "$AF" -c user.name=t -c user.email=t@t commit -qam pad
+  is "the selector reads a committed suite past its text cap" "1 2|part" "$(afs true)"
+  afpad bin/counter && git -C "$AF" -c user.name=t -c user.email=t@t commit -qam pad2
+  is "...and of a commit's files past the cap, it reads the suite alone" "text null text" "$(afcap HEAD)"
+  git -C "$AF" reset -q --hard HEAD~2
   # The tables that hold it to the real suite: every smoke name one group, every FULL path in
   # the tree, the smoke set inside its budget, and no group the map reads as reaching nothing.
   is "the selector covers this suite"        "0" "$(env -u CF_PLAN node "$ROOT/test/helpers/affected.mjs" check >/dev/null 2>&1; echo $?)"
@@ -4161,6 +4190,226 @@ else
   skip "the installer's voice question" "tmux not available"
 fi
 rm -rf "$WS"
+
+group "photos from an iPhone on Linux: the installer offers libheif's converter, and heif-dec is found"
+# A LINUX SERVER INSTALLED FROM NPM ANSWERED A DROPPED IPHONE PHOTO WITH 501: a stock Ubuntu has
+# none of the converters lib/attach.mjs looked for, and libheif 1.18 on renamed the one it ships
+# to heif-dec. The installer now offers the distribution's libheif through `fleet-attach heic`.
+# Every row runs on a PATH that holds nothing but stand-ins and the few tools the block calls: a
+# package manager and a sudo that write down what they were asked and install nothing, and a sudo
+# that refuses to run anything that is not one of them. What is pinned is which command a yes
+# runs, and when nobody is asked at all.
+#   THE LINUX ROWS RUN ON BOTH LEGS. uname is a stand-in, and the plan is told the platform and
+# the uid (CLAUDE_FLEET_HEIC_PLATFORM, CLAUDE_FLEET_HEIC_UID), so a Mac runner asks the Linux
+# questions too — a row that only meant something on one leg would pass on the other by testing
+# nothing.
+HX="$(mktemp -d)"
+mkdir -p "$HX/tools" "$HX/apt" "$HX/sudo" "$HX/os" "$HX/got" "$HX/blind" "$HX/old" "$HX/fleet"
+for r in bash sh env head cat cp mkdir chmod dirname basename readlink sleep node; do
+  src="$(command -v "$r" 2>/dev/null)" && ln -sf "$src" "$HX/tools/$r"
+done
+NODE="$(command -v node)"
+printf '#!/bin/sh\necho "${FAKE_UNAME:-Linux}"\n' > "$HX/os/uname"
+cat > "$HX/sudo/sudo" <<EOF
+#!/bin/sh
+echo "sudo \$*" >> "$HX/calls"
+case "\$(command -v "\$1")" in "$HX"/*) exec "\$@" ;; esac
+echo "sudo stand-in: refusing to run \$1, which is not one of this group's stand-ins" >&2; exit 97
+EOF
+# A heif-dec with libde265 behind it, as `--list-decoders` prints one (examples/heif_dec.cc).
+cat > "$HX/heif-dec.ok" <<EOF
+#!/bin/sh
+case "\$1" in
+  --list-decoders) printf 'HEIC decoders:\n- libde265 = libde265 HEVC decoder, version 1.0.15\nAVIF decoders:\n- dav1d = dav1d v1.4.1\n' ;;
+  *) echo "\$(basename "\$0") \$*" >> "$HX/conv"; cp "\$1" "\$2" ;;
+esac
+EOF
+# ...and one without: what Ubuntu's libheif-examples is with libheif-plugin-libde265 left out.
+printf '#!/bin/sh\n[ "$1" = --list-decoders ] && printf "HEIC decoders:\\nAVIF decoders:\\n- dav1d = dav1d v1.4.1\\n"\nexit 0\n' > "$HX/blind/heif-dec"
+cp "$HX/heif-dec.ok" "$HX/old/heif-convert"
+cat > "$HX/apt/apt-get" <<EOF
+#!/bin/sh
+echo "apt-get \$*" >> "$HX/calls"
+[ "\$1" = install ] || exit 0
+[ -z "\${FAKE_APT_FAIL:-}" ] || { echo "E: Unable to locate package libheif-examples"; exit 100; }
+echo "apt-get stand-in: installing nothing"
+cp "$HX/heif-dec.ok" "$HX/got/heif-dec"; chmod +x "$HX/got/heif-dec"
+EOF
+printf '#!/bin/sh\n[ "$1 $2" = "show libheif-plugin-libde265" ] && [ -z "${FAKE_NO_PLUGIN:-}" ]\n' > "$HX/apt/apt-cache"
+chmod +x "$HX"/os/* "$HX"/sudo/* "$HX"/apt/* "$HX"/blind/* "$HX"/old/* "$HX/heif-dec.ok"
+FULL="$HX/got:$HX/os:$HX/apt:$HX/sudo:$HX/tools"
+{ sed -n '/^vsay() {/p' "$ROOT/install.sh"
+  sed -n '/^ask_optional() {/,/^}/p' "$ROOT/install.sh"
+  sed -n '/^# PHOTOS FROM AN IPHONE, ON LINUX/,/^fi$/p' "$ROOT/install.sh"; } > "$HX/block.sh"
+is "the HEIC offer came out of install.sh"                 "yes" "$(grep -q 'fleet-attach" heic --install' "$HX/block.sh" && echo yes || echo no)"
+cat > "$HX/t.sh" <<EOF
+set -uo pipefail
+REPO="$ROOT"; ASSUME_YES="\${AY:-0}"; VERBOSE="\${VB:-0}"
+. "$HX/block.sh"
+echo END
+EOF
+HARGS=(CLAUDE_FLEET_HEIC_PLATFORM=linux CLAUDE_FLEET_HEIC_UID=1000)
+calls() { [ -e "$HX/calls" ] && tr '\n' '|' < "$HX/calls" | sed 's/|$//'; }
+reset_heic() { rm -f "$HX/calls" "$HX/conv" "$HX/got/heif-dec"; }
+# Captured, so nobody is watching: <PATH> [VAR=val…]
+hpipe() { local p="$1"; shift; reset_heic
+  env -i HOME="$HX" PATH="$p" "${HARGS[@]}" "$@" bash "$HX/t.sh" 2>&1; }
+
+out="$(hpipe "$FULL")"
+is "nobody watching: not asked, nothing run, nothing said"  "END|" "$out|$(calls)"
+out="$(hpipe "$FULL" VB=1)"
+is "...and --verbose names the later command"               "· photos from an iPhone (HEIC), optional: fleet-attach heic --install|END|" "$(tr '\n' '|' <<<"$out")$(calls)"
+out="$(hpipe "$FULL" AY=1)"
+is "...and --yes runs nothing either"                       "END|" "$out|$(calls)"
+out="$(hpipe "$FULL" FAKE_UNAME=Darwin CLAUDE_FLEET_HEIC_PLATFORM=darwin VB=1)"
+is "macOS is never asked, not even under --verbose"         "END|" "$out|$(calls)"
+
+if ! command -v tmux >/dev/null 2>&1; then
+  skip "the HEIC question in a terminal" "tmux not installed"
+else
+  # IN A REAL TERMINAL, because that is the only place it asks: a pane whose stdout is a tty.
+  # What the person saw is read off the pane, what ran off the stand-ins.
+  hpane() {   # <PATH> <space-separated VAR=val, or ''> [keys…]
+    local p="$1" extra="$2"; shift 2; reset_heic
+    tmux -L cfheic kill-server 2>/dev/null
+    tmux -L cfheic new-session -d -x 230 -y 30 \
+      "env -i HOME='$HX' TERM=xterm PATH='$p' ${HARGS[*]} $extra bash '$HX/t.sh'; sleep 30"
+    if [ "$#" -gt 0 ]; then
+      wait_for 15 "the HEIC question" "pane_has cfheic 'Y/n'" || { echo TIMEOUT; tmux -L cfheic kill-server 2>/dev/null; return; }
+      tmux -L cfheic send-keys "$@"
+    fi
+    wait_for 20 "the HEIC block to finish" "pane_has cfheic '^END'"
+    tmux -L cfheic capture-pane -p -J | sed '/^$/d'; tmux -L cfheic kill-server 2>/dev/null; }
+  APTLINE="apt-get install -y libheif-examples libheif-plugin-libde265"
+
+  scr="$(hpane "$FULL" '' Enter)"
+  is "Linux, apt, no converter: it asks, naming apt-get and the password, [Y/n]" "yes" \
+     "$(grep -qF "· Photos from an iPhone (HEIC) can be opened here: install libheif's converter with apt-get (sudo may ask for your password)? [Y/n]" <<<"$scr" && echo yes || echo no)"
+  is "...and Enter is a yes that runs exactly sudo apt-get install -y, with the HEVC decoder" \
+     "sudo $APTLINE|$APTLINE" "$(calls)"
+  is "...saying the command before it runs it"               "yes" \
+     "$(awk -v a="fleet-attach: sudo $APTLINE" '$0 == a { s = NR } /^apt-get stand-in/ { r = NR } END { print (s && r && s < r) ? "yes" : "no" }' <<<"$scr")"
+  is "...and checks that what it installed reads HEIC"       "yes" \
+     "$(grep -qF "✓ photos from an iPhone (HEIC) are read here now, with $HX/got/heif-dec" <<<"$scr" && echo yes || echo no)"
+
+  scr="$(hpane "$FULL" 'CLAUDE_FLEET_HEIC_UID=0' Enter)"
+  is "already root: asked without the password, and run without sudo" "yes|$APTLINE" \
+     "$(grep -qF "install libheif's converter with apt-get? [Y/n]" <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'AY=1' n Enter)"
+  is "--yes at a terminal: still asked, and its no is kept"  "yes|" \
+     "$(grep -qF 'Photos from an iPhone (HEIC) can be opened here' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" '' n Enter)"
+  is "a no: one line with the later command, nothing run"    "yes|" \
+     "$(grep -qxF '  Skipped. Photos from an iPhone later: fleet-attach heic --install' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'FAKE_APT_FAIL=1' Enter)"
+  is "a failed install: one ! line naming the retry, and the install goes on" "yes|yes" \
+     "$(grep -qxF '! the HEIC converter was not set up — photos from an iPhone will be refused; retry with: fleet-attach heic --install' <<<"$scr" && echo yes || echo no)|$(grep -qx END <<<"$scr" && echo yes || echo no)"
+  is "...having refreshed apt's lists once, said out loud, and tried again" "sudo $APTLINE|$APTLINE|sudo apt-get update|apt-get update|sudo $APTLINE|$APTLINE" "$(calls)"
+
+  cp "$HX/heif-dec.ok" "$HX/pre-heif-dec"; chmod +x "$HX/pre-heif-dec"
+  mkdir -p "$HX/pre"; cp "$HX/pre-heif-dec" "$HX/pre/heif-dec"
+  scr="$(hpane "$HX/pre:$FULL" '')"
+  is "a converter already here: not asked, nothing said, nothing run" "END|" "$(tr '\n' '|' <<<"$scr")$(calls)"
+
+  scr="$(hpane "$HX/blind:$FULL" '' n Enter)"
+  is "a heif-dec with no HEIC decoder does not count: it is asked" "yes" \
+     "$(grep -qF 'Photos from an iPhone (HEIC) can be opened here' <<<"$scr" && echo yes || echo no)"
+
+  scr="$(hpane "$HX/os:$HX/sudo:$HX/tools" '')"
+  is "no package manager: not asked, one line saying what to do instead" \
+     "· photos from an iPhone (HEIC) cannot be opened here yet: there is no package manager here this knows (apt-get, dnf, pacman) — install libheif's heif-dec, with an HEVC decoder, with this system's own|END|" \
+     "$(tr '\n' '|' <<<"$scr")$(calls)"
+
+  scr="$(hpane "$HX/os:$HX/apt:$HX/tools" '')"
+  is "no sudo and not root: not asked, the line names the command to run as root" "yes|no|" \
+     "$(grep -qF "installing it needs root and there is no sudo here — as root, run: $APTLINE" <<<"$scr" && echo yes || echo no)|$(grep -q 'Y/n' <<<"$scr" && echo yes || echo no)|$(calls)"
+
+  scr="$(hpane "$FULL" 'FAKE_UNAME=Darwin CLAUDE_FLEET_HEIC_PLATFORM=darwin')"
+  is "macOS at a terminal: not asked, nothing said"          "END|" "$(tr '\n' '|' <<<"$scr")$(calls)"
+fi
+
+# ── the converter, and what the plan says on each distribution ──
+cat > "$HX/conv.mjs" <<'EOF'
+import fs from 'node:fs';
+import path from 'node:path';
+const [root, hx] = process.argv.slice(2);
+const A = await import(root + '/lib/attach.mjs');
+const H = await import(root + '/lib/heic.mjs');
+const out = {};
+const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(64, 7)]);
+const where = { sock: 'cf-acme-api', session: 'master', fleetDir: path.join(hx, 'fleet') };
+const at = (dirs) => { process.env.PATH = dirs.map((d) => path.join(hx, d)).join(':') + ':' + path.join(hx, 'tools'); };
+
+at(['blind', 'apt', 'sudo']);
+out.blind = String(A.imageConverter());
+const no = A.storePhoto({ ...where, buf: heic });
+out.blind_501 = `${no.status} ${no.text}`;
+at(['sudo']);
+out.nomgr_501 = A.storePhoto({ ...where, buf: heic }).text;
+// The same process, after the install: the "no" above was not remembered.
+fs.mkdirSync(path.join(hx, 'later'), { recursive: true });
+fs.copyFileSync(path.join(hx, 'heif-dec.ok'), path.join(hx, 'later', 'heif-dec'));
+fs.chmodSync(path.join(hx, 'later', 'heif-dec'), 0o755);
+at(['later', 'blind']);
+const c = A.imageConverter();
+out.found = c ? `${path.relative(hx, c.bin)} ${c.kind}` : 'null';
+const st = A.storePhoto({ ...where, buf: heic });
+out.stored = `${st.ok} ${st.ok && path.extname(st.path)} ${st.converted}`;
+const argv = fs.readFileSync(path.join(hx, 'conv'), 'utf8').trim().split(' ');
+out.argv = `${argv[0]} ${argv.length} ${path.extname(argv[2] || '')}`;
+
+const old = H.heicStatus({ PATH: path.join(hx, 'old') });
+out.old = `${old.ok} ${path.basename(old.bin || '')}`;
+
+const plan = (dirs, o = {}) => {
+  const p = H.heicPlan({ platform: 'linux', uid: 1000, PATH: dirs.map((d) => path.join(hx, d)).join(':'), ...o });
+  return p.ok ? p.line : `NO: ${p.why}`;
+};
+for (const m of ['dnf', 'pacman', 'zypper']) {
+  fs.mkdirSync(path.join(hx, m), { recursive: true });
+  fs.writeFileSync(path.join(hx, m, m), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+}
+const repos = path.join(hx, 'yum.repos.d'), off = path.join(hx, 'yum.off');
+fs.mkdirSync(repos, { recursive: true }); fs.mkdirSync(off, { recursive: true });
+fs.writeFileSync(path.join(repos, 'rpmfusion-free.repo'), '[rpmfusion-free]\nname=RPM Fusion for Fedora - Free\nenabled=1\n[rpmfusion-free-debuginfo]\nenabled=0\n');
+fs.writeFileSync(path.join(off, 'rpmfusion-free.repo'), '[rpmfusion-free]\nname=RPM Fusion for Fedora - Free\nenabled=0\n');
+out.debian12 = plan(['apt', 'sudo'], { knows: () => false });
+out.fedora = plan(['dnf', 'sudo'], { yumRepoDirs: [path.join(hx, 'nowhere')] });
+out.fedora_off = plan(['dnf', 'sudo'], { yumRepoDirs: [off] });
+out.fedora_rpmfusion = plan(['dnf', 'sudo'], { yumRepoDirs: [repos] });
+out.arch = plan(['pacman', 'sudo']);
+out.arch_root = plan(['pacman'], { uid: 0 });
+out.suse = plan(['zypper', 'sudo']);
+for (const [k, v] of Object.entries(out)) console.log(`${k}\t${String(v).replace(/\n/g, '\\n')}`);
+EOF
+HO="$(env -i HOME="$HX" CLAUDE_FLEET_HEIC_PLATFORM=linux CLAUDE_FLEET_HEIC_UID=1000 "$NODE" "$HX/conv.mjs" "$ROOT" "$HX" 2>&1)"
+ho() { awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print }' <<< "$HO"; }
+is "imageConverter finds heif-dec, libheif's name for it since 1.18" "later/heif-dec heif" "$(ho found)"
+is "...and converts a HEIC with it: input then output, a .jpg" "true .jpg true|heif-dec 3 .jpg" "$(ho stored)|$(ho argv)"
+is "heif-convert alone, as Ubuntu 24.04 and Debian 12 ship it, still counts" "true heif-convert" "$(ho old)"
+is "a heif-dec that lists no HEIC decoder is not a converter" "null" "$(ho blind)"
+is "...so the HEIC is refused, 501, naming the command for this machine" \
+   "501 that is a HEIC, and this machine has no converter that reads one — install a converter with: fleet-attach heic --install, or send a JPEG" "$(ho blind_501)"
+is "...and where that command has no way through, what stands in the way instead of a list of tools" "yes|no" \
+   "$(grep -qF 'there is no package manager here this knows (apt-get, dnf, pacman)' <<<"$(ho nomgr_501)" && echo yes || echo no)|$(grep -q 'looked for' <<<"$(ho nomgr_501)" && echo yes || echo no)"
+is "Debian 12: no plugin package (libde265 is linked in), so the tool alone" "sudo apt-get install -y libheif-examples" "$(ho debian12)"
+is "Fedora without RPM Fusion: refused, because its libheif has no HEVC decoder" "yes" \
+   "$(grep -qF 'NO: this distribution'"'"'s libheif has no HEVC decoder' <<<"$(ho fedora)" && grep -qF 'enable RPM Fusion (rpmfusion.org), then: sudo dnf install -y libheif-tools libheif-freeworld' <<<"$(ho fedora)" && echo yes || echo no)"
+is "...and with it switched off, the same"                "yes" "$(grep -q '^NO: ' <<<"$(ho fedora_off)" && echo yes || echo no)"
+is "...with it on, dnf installs the tools and the decoder" "sudo dnf install -y libheif-tools libheif-freeworld" "$(ho fedora_rpmfusion)"
+is "Arch: libheif, which depends on libde265"             "sudo pacman -S --needed --noconfirm libheif|pacman -S --needed --noconfirm libheif" "$(ho arch)|$(ho arch_root)"
+is "openSUSE: refused, naming Packman"                    "yes" "$(grep -qF 'NO: openSUSE' <<<"$(ho suse)" && grep -qF 'heif-examples and libheif-HEIF' <<<"$(ho suse)" && echo yes || echo no)"
+
+# The command itself, as install.sh calls it.
+fa() { env -i HOME="$HX" PATH="$1" "${HARGS[@]}" "${@:2}" "$HX/tools/bash" "$ROOT/bin/fleet-attach" heic --can-install 2>&1; }
+out="$(fa "$HX/apt:$HX/sudo:$HX/tools")"; rc=$?
+is "--can-install: 0, printing the command --install would run" "0|sudo apt-get install -y libheif-examples libheif-plugin-libde265" "$rc|$out"
+out="$(fa "$HX/apt:$HX/sudo:$HX/tools" CLAUDE_FLEET_HEIC_PLATFORM=darwin)"; rc=$?
+is "...on macOS, 3 and one line"                          "3|1" "$rc|$(wc -l <<<"$out" | tr -d ' ')"
+rm -rf "$HX"
 
 group "a long voice note: heard to its end, a looping phrase cut and marked, one transcriber for every path"
 # A LONG NOTE CAME BACK AS ITS FIRST HALF AND ONE PHRASE REPEATED THIRTEEN TIMES, and nothing said
@@ -8085,6 +8334,107 @@ else
   skip "the mod's ledger" "node or jq missing"
 fi
 
+# ── decision cards: a question for the owner arrives explained, and its answer is told ─────
+# ledger.js askOwner, through `fleet-ledger ask`: each question its own item, with its options, the
+# one recommended and `plain`, the asker's own explanation, checked here and refused back to the
+# asker while it is still in its turn. Then the answer: `fleet-ledger answer` tells the session
+# (sent first, so a send that fails records nothing), --no-send is the ledger's half alone (the
+# phone's server has told it already), and an item answered twice is told once.
+group "decision cards: asked explained and refused when not, answered once and told to the session"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  dc="$(node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    const now = 1760000000000
+    const why = 'acme-api still answers on v1. Off on Friday, two toolbox scripts stop until moved; waiting a month means every change is made twice.'
+    const q = (o = {}) => ({ question: 'Turn off the acme-api v1 routes this Friday?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why, ...o })
+    const refused = qs => { const r = L.askOwner(L.emptyLedger(), qs, { nowMs: now }); return r.ledger ? 'ASKED' : r.said.replace(/^ledger: nothing asked: /, '') }
+    const es = L.addItem(L.emptyLedger(), { text: 'dime qué falta en acme-api, por favor', at: now - 1000, source: 'user' })
+    console.log([
+      refused([q({ why: '' })]), refused([q({ why: 'word '.repeat(121) })]), refused([q({ why: why + ' See 3e3e2cec.' })]),
+      refused([q({ recommend: 'c' })]), refused([q({ options: { a: 'yes' } })]), refused([q(), q({ question: '' })]),
+      L.askOwner(es, [q()], { nowMs: now }).said.replace(/^ledger: nothing asked: /, ''),
+    ].join('\n'))
+    let l = L.askOwner(L.emptyLedger(), [q(), q({ question: 'Which store for the billing-svc webhook log?', options: ['sqlite', 'postgres'], recommend: 'b' })], { nowMs: now }).ledger
+    console.log(l.items.map(i => [i.id, i.source, i.via, i.n, i.recommended, i.options.map(o => o.key).join(''), i.plain.text === (i.n === 1 ? why : why)].join(':')).join(' '))
+    // the same open question asked again is that item, not a second card
+    const again = L.askOwner(l, [q({ options: { a: 'this Friday', b: 'next month' } })], { nowMs: now + 5000 })
+    console.log(again.ids.join(',') + ' ' + again.ledger.items.length + ' ' + again.ledger.items[0].options[1].text)
+    // the phone's rows carry the card; the pane's listing draws it
+    const rows = L.forYouItems(l, now + 1000)
+    console.log(rows.map(r => r.id + ':' + !!(r.plain && r.plain.text) + ':' + r.recommended).join(' '))
+    const ls = L.listing(l, now + 1000)
+    // the plain words wrapped under the card, each row its own line, so the pane cannot break the indent
+    const rows7 = L.paragraph(why, 64)
+    console.log([rows7.length > 1 && rows7.every(r => ls.includes('\n       ' + r + '\n')), /★ a\) this Friday {2}\(recommended\)/.test(ls), /\/ledger answer <id> <option> \(it tells the session too\)/.test(ls)].join(' '))
+    // a turn's cards are stamped by it, only the unstamped ones made since it started
+    const c = L.claimCards(l, 't1', now - 10)
+    console.log(c.ids.join(',') + ' ' + c.ledger.items.map(i => i.turnId).join(',') + ' ' + (L.claimCards(c.ledger, 't2', 0) === null) + ' ' + (L.claimCards(l, 't1', now + 1) === null))
+    // a chat line repeating the card keeps the card's own options, so its recommendation stands
+    const re = L.captureForYou(c.ledger, L.turnForYou('1. Turn off the acme-api v1 routes this Friday? yes or no'), { at: now + 2000, turnId: 't1' })
+    const kept = (re ? re.ledger : c.ledger).items.find(i => i.id === '1')
+    console.log(kept.options.map(o => o.key + ')' + o.text).join(' ') + ' ' + kept.recommended + ' ' + (re ? re.ledger : c.ledger).items.length)
+    // answering: a bare key says the option's line; a key it lacks answers nothing; twice is once
+    const a1 = L.answerItem(l, '1', 'B', { nowMs: now + 3000 })
+    const a2 = L.answerItem(a1.ledger, '1', 'a', { nowMs: now + 4000 })
+    const az = L.answerItem(l, '2', 'z', { nowMs: now + 3000 })
+    const ao = L.answerItem(l, '2', '', { nowMs: now + 3000, option: 'a' })
+    console.log([a1.words, a1.ledger.items[0].answer.option, a2.already === true && a2.ledger === a1.ledger, az.ledger === null && az.said, ao.words].join(' | '))
+    // what the session is told reads back as that item's answer
+    const told = L.replyFor(l.items[0], a1.words)
+    console.log(JSON.stringify(L.replyOf(told)))
+  " 2>&1)"
+  # The expected text sits on its own `is "` line: it quotes a refusal that reads "…; say what it is",
+  # and on a continuation line the no-sound sweep takes that for a `say` command.
+  is "decision cards: refused back to the asker: no why, over 120 words, a commit, a recommendation that is no option, one option, any question bad, another language" "question 1 has no \"why\": say in plain words what is being decided and what each option causes|question 1's \"why\" is 121 words; keep it to 120|question 1 names a commit (3e3e2cec); say what it is in plain words instead|question 1 recommends \"c\", which is not one of its options (a, b)|question 1 needs at least two options to tap (yes and no count)|question 2 has no question|question 1's \"why\" is not in the language the person writes in (Spanish)" \
+     "$(sed -n 1,7p <<< "$dc" | paste -sd'|' -)"
+  is "decision cards: each question its own item, with its number, options, recommendation and plain words" \
+     "1:question:ask:1:a:ab:true 2:question:ask:2:b:ab:true" "$(sed -n 8p <<< "$dc")"
+  is "...the same open question asked again is that item, updated" "1 2 next month" "$(sed -n 9p <<< "$dc")"
+  is "...the phone's rows carry the plain words and the recommendation" "1:true:a 2:true:b" "$(sed -n 10p <<< "$dc")"
+  is "...and the pane's /ledger draws the card, its plain words wrapped under it, recommended starred, and says how to answer it" "true true true" "$(sed -n 11p <<< "$dc")"
+  is "...a turn stamps its own unstamped cards, once, and none made before it started" "1,2 t1,t1 true true" "$(sed -n 12p <<< "$dc")"
+  is "...a chat line repeating a card leaves its options and recommendation, and makes no second item" "a)this Friday b)wait a month a 2" "$(sed -n 13p <<< "$dc")"
+  is "...answered by a bare key, the option's line; twice is once; a key it lacks answers nothing" \
+     "b) wait a month | b | true | ledger: 2 has no option \"z\" (a, b) | a) sqlite" "$(sed -n 14p <<< "$dc")"
+  is "...and what the session is told is that item's answer when it reads it back" '{"id":"1","said":"b) wait a month"}' "$(sed -n 15p <<< "$dc")"
+
+  # The CLI, against a stub fleet-send beside a copy of it (fleet-ledger sends through its own
+  # directory's fleet-send): the stub logs each send, and fails while $DCT/fail exists.
+  DCT="$(mktemp -d)" && DCT="$(cd "${DCT:?}" && pwd -P)"
+  mkdir -p "$DCT/rt/bin" "$DCT/fleet"
+  cp "$ROOT/bin/fleet-ledger" "$DCT/rt/bin/fleet-ledger"
+  ln -s "$ROOT/mods" "$DCT/rt/mods"; ln -s "$ROOT/lib" "$DCT/rt/lib"
+  printf '#!/usr/bin/env bash\n[ -f "%s/fail" ] && { echo "fleet-send: master did not take it"; exit 1; }\nprintf "%%s\\037" "$@" >> "%s/sent"; echo >> "%s/sent"\n' "$DCT" "$DCT" "$DCT" > "$DCT/rt/bin/fleet-send"
+  chmod +x "$DCT/rt/bin/fleet-send"
+  printf '{"session_id":"dc-m","sock":"cf-dctest","slot":"master","ts":5}' > "$DCT/fleet/dc-m.json"
+  printf '{"session_id":"dc-w","sock":"cf-dctest","slot":"api-fix","ts":5}' > "$DCT/fleet/dc-w.json"
+  dcl() { env -u TMUX CLAUDE_FLEET_DIR="$DCT/fleet" CLAUDE_FLEET_KNOW=off "$DCT/rt/bin/fleet-ledger" -s cf-dctest "$@" 2>&1; }
+  DCQ='[{"question":"Turn off the acme-api v1 routes this Friday?","options":{"a":"this Friday","b":"wait a month"},"recommend":"a","why":"Two toolbox scripts stop on Friday until moved to v2; waiting a month means every change is made twice."},{"question":"Which store for the billing-svc webhook log?","options":["sqlite","postgres"],"recommend":"b","why":"sqlite is one more file to back up; postgres is backed up already and the log is one more table."}]'
+  dco="$(dcl master ask <<< "$DCQ")"
+  dcw="$(dcl api-fix ask <<< "$DCQ"; echo "rc=$?")"
+  is "fleet-ledger ask: a lead's questions are cards on its ledger (made when it had none); a worker is sent to its lead" \
+     "ledger: asked the person items 1, 2|1:ask:a 2:ask:b|1|rc=1" \
+     "$(head -1 <<< "$dco" | sed 's/; each is a card.*//')|$(jq -r '[.items[]|"\(.id):\(.via):\(.recommended)"]|join(" ")' "$DCT/fleet/dc-m.ledger")|$(grep -c 'only a lead asks the person' <<< "$dcw" || true)|$(tail -1 <<< "$dcw")"
+  dca="$(dcl master answer 1 --option b)"
+  is "fleet-ledger answer: the session is told, quoting the item, then it is answered with that option" \
+     "-s|cf-dctest|--|master|Re your ledger item 1: \"Turn off the acme-api v1 routes this Friday?\"%%b) wait a month|ledger: 1 answered; told master|done:b" \
+     "$(tr '\n' '%' < "$DCT/sent" | sed 's/%%*$//; s/%\x1f*$//' | tr '\037' '|' | sed 's/|$//')|$dca|$(jq -r '.items[0]|"\(.state):\(.answer.option)"' "$DCT/fleet/dc-m.ledger")"
+  dcb="$(dcl master answer 1 a; echo "rc=$?")"
+  is "...answered again, nothing is sent twice and the first answer stands" "1|rc=0|b" \
+     "$(grep -c 'Re your ledger item' "$DCT/sent" || true)|$(tail -1 <<< "$dcb")|$(jq -r '.items[0].answer.option' "$DCT/fleet/dc-m.ledger")"
+  : > "$DCT/fail"
+  dcf="$(dcl master answer 2 --option a; echo "rc=$?")"
+  rm -f "${DCT:?}/fail"
+  is "...a send that fails records nothing, and says why" "1|rc=1|open" \
+     "$(grep -c 'not answered: could not tell master: fleet-send: master did not take it' <<< "$dcf" || true)|$(tail -1 <<< "$dcf")|$(jq -r '.items[1].state' "$DCT/fleet/dc-m.ledger")"
+  dcn="$(dcl master answer 2 --option a --no-send)"
+  is "...--no-send is the ledger's half alone: answered, nobody told" "ledger: 2 answered|1|done:a" \
+     "$dcn|$(grep -c 'Re your ledger item' "$DCT/sent" || true)|$(jq -r '.items[1]|"\(.state):\(.answer.option)"' "$DCT/fleet/dc-m.ledger")"
+  rm -rf "${DCT:?}"
+else
+  skip "decision cards" "node or jq missing"
+fi
+
 # ── 4a6b. a codex worker has history, and the grid has to find it ────────────
 # codex has no hooks, so no status file is ever pushed for it, and its history is in
 # its own layout ($CODEX_HOME/sessions/YYYY/MM/DD/rollout-<iso>-<uuid>.jsonl) that the
@@ -9217,6 +9567,20 @@ if command -v node >/dev/null 2>&1; then
      "$(bc_cli claude-bypass-consent-80col-yes.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')"
   is "a NUMBERED menu takes its digit, no arrows" "" "$(bc_cli codex-update.txt --text 2)"
   is "...and has no unnumbered selection"    "" "$(bc_cli codex-update.txt --selected)"
+  # 2.1.332, the version the installer pins, and 2.1.352, which a fresh install had updated itself
+  # to by the time its first ghost showed the consent. 2.1.332 capitalises its footer ("Enter to
+  # confirm · Esc to cancel"); 2.1.352 draws what 2.1.350 drew. Read the same on both: the answers
+  # that stayed disabled on such a machine were held by the daemon, not by this reader (see the
+  # group after the unnumbered-menu one).
+  for f in claude-bypass-consent-80col-2.1.332.txt claude-bypass-consent-56col-2.1.332.txt claude-bypass-consent-80col-2.1.352.txt; do
+    is "the consent is named, $f"            "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum "$f")"
+    is "...2 is one Down, $f"                "menu-arrows Down 1 2 Yes, I accept" "$(bc_cli "$f" --text 2)"
+  done
+  is "2.1.332 with the selection on Yes: the same two options" "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum claude-bypass-consent-80col-yes-2.1.332.txt)"
+  is "...read back as 2, and 1 is one Up"    "2 / menu-arrows Up 1 1 No, exit" \
+     "$(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --selected) / $(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --text 1)"
+  is "...and the same fingerprint as on No"  "$(bc_cli claude-bypass-consent-80col-2.1.332.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')" \
+     "$(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')"
 else
   skip "Claude's bypass consent" "node missing"
 fi
@@ -9288,6 +9652,32 @@ else
   skip "fleet-answer unnumbered menu" "tmux or node missing"
 fi
 
+# THE CONSENT ANSWERED WHILE A GHOST'S START WAITS FOR IT (test/helpers/consent-answer-check.mjs), on
+# a scratch daemon with this checkout's fleet-serve, lib/ghosts.mjs and bin/fleet-answer, and a pane
+# drawing Claude's own 2.1.332 and 2.1.352 captures that moves as Claude's menu does. On a machine
+# where Claude had never run in bypass mode, the app's «Sí, acepto» sat disabled for the whole of
+# the start's 30s wait: the start held the daemon's one write queue while it waited for a prompt the
+# consent was keeping from it, and the answer queued behind it. It now reaches the pane while the
+# start waits, and the start comes back started; a menu that does not move to it comes back marked
+# `unmoved`; a start nobody answers gives up in the owner's language, saying what it waits for,
+# with fleet-companion's line kept in the audit. Watched red on staging's runtime (8 of 13: the two
+# answers landing after the start gave up, the unmoved mark, the English lines) and with only the
+# answer's own lane taken back (the 2 answer rows).
+group "Claude's bypass consent answered while a ghost's start waits for it, and a start nobody answers said in the owner's words"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  CAC_D="$(mktemp -d "$TEST_RUNS.$$.consentans.XXXXXX")"
+  node "$ROOT/test/helpers/consent-answer-check.mjs" > "$CAC_D/rows" 2> "$CAC_D/err"
+  is "consent answer helper exits cleanly" "0" "$?"
+  is "consent answer helper produces its rows (it prints 13)" "yes" "$([ "$(grep -c "$US" "$CAC_D/rows")" -ge 13 ] && echo yes || echo "no: $(wc -l < "$CAC_D/rows") rows; $(head -c 300 "$CAC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$CAC_D/rows"
+  rm -rf "${CAC_D:?}"
+else
+  skip "Claude's bypass consent answered while a start waits" "node or tmux missing"
+fi
+
 # THE CONSENT AS THE APP DRAWS IT FROM THE DEMO DATA (test/helpers/bypass-card-check.mjs): two
 # sessions in web/fixtures are stopped on it, a worker that is starting and a ghost, each a captured
 # pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390, 360
@@ -9301,6 +9691,10 @@ fi
 # that is not the consent keeps Claude's words, and a consent in the other order translates each
 # label where it is. Watched red with Claude's labels left as they were (18), looked up by position
 # (6), translated on any menu (3), and with the label sent instead of the number (15).
+# Both answers can be pressed when it opens, and one the fixture refuses (web/api.js
+# answerRefusal: a menu that did not move to it, or any other refusal) is said in the card, in the
+# page's words, with both answers back and nothing in the card moved. Watched red on staging's
+# client given this checkout's api.js (12): fleet-answer's English sentence, in a toast.
 group "Claude's bypass consent as the app draws it from the demo data: sheet or modal, its words, equal answers"
 BCC_D="$(mktemp -d "$TEST_RUNS.$$.bypasscard.XXXXXX")"
 node "$ROOT/test/helpers/bypass-card-check.mjs" "$ROOT/web" > "$BCC_D/rows" 2> "$BCC_D/err"; rc=$?
@@ -9309,7 +9703,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 107)" "yes" "$([ "${bcc_n:-0}" -ge 107 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 149)" "yes" "$([ "${bcc_n:-0}" -ge 149 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
@@ -12033,6 +12427,120 @@ probe="$(mktemp -d)"; ln -s /tmp "$probe/l"
 t="$(readlink "$probe/l")"; case "$t" in /*) caught=yes ;; *) caught=no ;; esac
 is "...an absolute symlink is what it catches"  "yes" "$caught"; rm -rf "$probe"
 
+group "no file asks whether it is the script being run by itself"
+# EVERY LIBRARY THAT IS ALSO A COMMAND asks "was I run, or imported?", and each used to answer
+# it inline, about forty different spellings of one comparison. Half compared argv[1] as the
+# caller spelled it with import.meta.url, which node has already resolved through every
+# symlink, so through any linked directory (~/.local/bin's links into the runtime, /tmp on
+# macOS, a home directory that became a link to the real one after an account rename) the
+# answer was "imported", the command block never ran, and the process exited 0 having printed
+# nothing. A shell caller reads that as an empty answer. lib/is-main.mjs is now the one place
+# the answer is worked out; this sweep keeps a new file from writing it inline again.
+#   It reads every tracked script for process.argv[1] within three lines of import.meta.url,
+# the shape every one of the forty had, on one line or split over two.
+#   KEPT AS IT IS, and why: mods/ghostfleet/hooks/login-capture.mjs. A mod's hook imports
+# nothing outside the mod (the mod-imports group holds it to that), so it cannot reach lib/,
+# and its own guard already compares real paths on both sides.
+if command -v node >/dev/null 2>&1; then
+  IMS="$(mktemp -d "$TEST_RUNS.$$.ismain.XXXXXX")"
+  cat > "$IMS/sweep.mjs" <<'SWEEP'
+import fs from 'node:fs';
+import path from 'node:path';
+const [root, ...files] = process.argv.slice(2);
+const KEEP = new Set(['lib/is-main.mjs', 'mods/ghostfleet/hooks/login-capture.mjs']);
+for (const f of files) {
+  if (KEEP.has(f) || !/\.(m|c)?[jt]s$/.test(f)) continue;
+  let lines; try { lines = fs.readFileSync(path.join(root, f), 'utf8').split('\n'); } catch { continue; }
+  lines.forEach((l, i) => {
+    if (!/process\.argv\[1\]/.test(l)) return;
+    const near = lines.slice(Math.max(0, i - 3), i + 4).join('\n');
+    if (/import\.meta\.url/.test(near)) console.log(`${f}:${i + 1}`);
+  });
+}
+SWEEP
+  found="$(git -C "$ROOT" ls-files -z | xargs -0 node "$IMS/sweep.mjs" "$ROOT")"
+  is "no tracked script compares argv[1] with import.meta.url itself (lib/is-main.mjs does)" "" "$found"
+  # ...and it can fail: the shapes it replaced, inline and split, are what it reports.
+  mkdir -p "$IMS/probe"
+  printf '%s\n' "if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();" > "$IMS/probe/one.mjs"
+  printf '%s\n' 'const IS_MAIN = !!process.argv[1] &&' '  pathToFileURL(process.argv[1]).href === import.meta.url;' > "$IMS/probe/two.mjs"
+  printf '%s\n' "if (isMain(import.meta.url)) main();" > "$IMS/probe/ok.mjs"
+  is "...an inline comparison and one split over two lines are what it reports" "one.mjs:1 two.mjs:1 two.mjs:2" \
+     "$(node "$IMS/sweep.mjs" "$IMS/probe" one.mjs two.mjs ok.mjs | tr '\n' ' ' | sed 's/ $//')"
+
+  # THE HELPER ITSELF, both ways: yes when the file is the script (by its own path, through a
+  # linked directory, and under a directory with a space in its name, which a guard reading
+  # `new URL(…).pathname` never matched because a pathname keeps %20), no when it is imported,
+  # and no, rather than a throw, under `node -e … <text>`, where argv[1] is not a path at all.
+  mkdir -p "$IMS/real dir"; ln -s "real dir" "$IMS/link"
+  printf '%s\n' "import { isMain } from '$ROOT/lib/is-main.mjs';" "console.log(isMain(import.meta.url) ? 'main' : 'imported');" > "$IMS/real dir/who.mjs"
+  is "isMain: the script by its real path, under a directory with a space in its name" "main" "$(node "$IMS/real dir/who.mjs")"
+  is "isMain: the same script through a symlinked directory" "main" "$(node "$IMS/link/who.mjs")"
+  is "isMain: the same file imported by another script" "imported" \
+     "$(node --input-type=module -e "await import('$IMS/link/who.mjs')" "$IMS/link/who.mjs-not")"
+  is "isMain: under node -e with a word for argv[1], no and no throw" "imported" \
+     "$(node --input-type=module -e "await import('$IMS/real dir/who.mjs')" 'not a path' 2>&1)"
+  rm -rf "${IMS:?}"
+else
+  skip "no file asks whether it is the script being run by itself" "node missing"
+fi
+
+group "a command reached through a symlinked install runs, and says so"
+# AN INSTALL REACHED THROUGH A LINK: the runtime under a home directory that is itself a
+# symlink to the real one, as it is after an account rename (/home/old -> /home/new, with
+# ~/.local/bin's links still spelled the old way). node loads the real file and argv[1] keeps
+# the link, so a guard comparing the two as spelled never ran its command: setting a project's
+# account printed "fleet-project: " and changed nothing, exit 0, and `get` showed `account ?`.
+# Run here through exactly that layout: a copy of the runtime under real/, reached only
+# through link -> real, and a bin/ of links into it.
+#   WATCHED GOING RED on staging's code before lib/is-main.mjs: the installer and the shard
+# planner printed nothing through the link; and with lib/accounts.mjs as it was before it
+# compared real paths, the first row printed nothing and the get row showed `?`, the exact
+# symptom above.
+#   The last rows hold fleet-project to what it does when its helper prints nothing at all:
+# that is never an answer from lib/accounts.mjs, so it is an error that says the helper did not
+# run, not a blank line under exit 0.
+if command -v node >/dev/null 2>&1; then
+  SYM="$(cd "$(mktemp -d "$TEST_RUNS.$$.symlinked.XXXXXX")" && pwd -P)"
+  SG="$SYM/link/libexec/ghostfleet"
+  mkdir -p "$SYM/real/libexec/ghostfleet" "$SYM/home/.config/ghostfleet" "$SYM/home/.local/bin" "$SYM/src/acme-api"
+  for d in bin lib ee test; do cp -R "$ROOT/$d" "$SYM/real/libexec/ghostfleet/"; done
+  ln -s real "$SYM/link"
+  ln -s "$SG/bin/fleet-project" "$SYM/home/.local/bin/fleet-project"
+  printf 'acme-api\t%s\twork\n' "$SYM/src/acme-api" > "$SYM/home/.config/ghostfleet/projects"
+  sx() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR \
+           -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_EXPERIMENTAL_DIR HOME="$SYM/home" "$@"; }
+  sfp() { sx "$SYM/home/.local/bin/fleet-project" "$@"; }
+  is "lib/accounts.mjs project-get, run through the linked directory, answers" "default" \
+     "$(sx node "$SG/lib/accounts.mjs" project-get cf-acme-api | cut -f1)"
+  # `install --help`, not a bare `--help`: the installer reads its first word as the command,
+  # so a bare flag is an install, which on macOS refuses with a text that also names
+  # ghostfleet-cli and on Linux runs the prerequisite check. A row matching the name passed on
+  # one and failed on the other for the same code. The line matched is one only USAGE prints.
+  is "ee/install/cli.mjs install --help, through the link, prints its usage" "yes" \
+     "$([ "$(node "$SG/ee/install/cli.mjs" install --help 2>&1 | grep -c '^  npx ghostfleet-cli uninstall ')" -ge 1 ] && echo yes || echo no)"
+  is "test/helpers/shard-plan.mjs names, through the link, lists the suite's groups (this one among them)" "yes" \
+     "$([ "$(node "$SG/test/helpers/shard-plan.mjs" names </dev/null 2>&1 | grep -cF 'a command reached through a symlinked install runs')" -ge 1 ] && echo yes || echo no)"
+  is "fleet-project get acme-api, from ~/.local/bin's link, shows the real account, not ?" \
+     "account default (the profile's login)" \
+     "$(sfp get acme-api 2>&1 | awk '$1 == "account" { $1 = $1; print }')"
+  out="$(sfp set acme-api account default 2>&1)"
+  is "setting acme-api's account to default, from the same link, says what it did" "yes" \
+     "$(grep -q "^fleet-project: 'acme-api'" <<< "$out" && echo yes || echo "no: $out")"
+
+  # SILENCE IS AN ERROR: a stand-in for a helper whose command block never runs.
+  printf '%s\n' 'process.exit(0);' > "$SYM/real/libexec/ghostfleet/lib/accounts.mjs"
+  out="$(sfp set acme-api account default 2>&1)"; rc=$?
+  is "a set whose helper printed nothing fails, and says the helper did not run" "1 yes" \
+     "$rc $(grep -q 'NOT set.*never ran' <<< "$out" && echo yes || echo no)"
+  out="$(sfp get acme-api 2>&1)"; rc=$?
+  is "...and so does get, with the account row saying the same" "1 yes" \
+     "$rc $(grep -qE '^account +\? +\(lib/accounts.mjs printed nothing .*never ran' <<< "$out" && echo yes || echo no)"
+  rm -rf "${SYM:?}"
+else
+  skip "a command reached through a symlinked install runs, and says so" "node missing"
+fi
+
 group "the pre-push hook refuses to publish a withheld name"
 # WHY A HOOK IS TESTED AT ALL, and why the suite could not have caught what it catches.
 # This file's name sweep reads every file git TRACKS, which is the tree you are standing in
@@ -13032,6 +13540,11 @@ fi
 # alive, no row anywhere saying which call. The helper stops ITS OWN Chrome (by the pid
 # launch() returns) and asks it something. WATCHED GOING RED with the deadline taken out of
 # lib/browser.mjs's send(): the call never returned and the helper's own 45s bound reported it.
+# A LAUNCH WHOSE FIRST TAB NEVER OPENS: launch() threw with its Chrome still running and handed
+# its caller nothing to close it with, so the caller printed its rows, ran its finally and never
+# exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
+# GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
+# Chrome processes on its profile, and the profile still there.
 group "a browser that stops answering is a red row, not a hung job"
 if command -v node >/dev/null 2>&1; then
   BST="$(mktemp -d "$TEST_RUNS.$$.bst.XXXXXX")"
@@ -13217,6 +13730,117 @@ if command -v git >/dev/null 2>&1; then
   rm -rf "$FC"
 else
   skip "fleet-clean locked worktrees" "git missing"
+fi
+
+# ── 4a10b. nobody's tree is removed from under them, whichever fleet they are ─
+# Every remover used to ask "is a session standing here?" of its OWN tmux socket only. Two
+# fleets on one machine working one repo keep their worktrees side by side, so a sweep from
+# one of them saw the other's live worktrees as session-less — and, being clean and pushed,
+# removed every one of them in the same second while their sessions were mid-turn. The
+# answer now comes from lib/occupants.mjs, asked of the machine: a pane on ANY socket in
+# tmux's socket dir (this run's own TMUX_TMPDIR, so the live fleet is never read), or any
+# process whose cwd is inside, failing closed when processes cannot be listed.
+#   Both directions on purpose: a gate that keeps everything passes every "kept" row, so
+# a clean, pushed, empty tree must still go, and the same tree must go again once the
+# thing standing in it has left.
+group "no removal pulls a tree out from under anyone, whichever fleet"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  OC="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$OC/fleet"
+  git init -q --bare -b main "$OC/origin.git" 2>/dev/null
+  git init -q -b main "$OC/repo" 2>/dev/null
+  git -C "$OC/repo" config user.email t@t; git -C "$OC/repo" config user.name t
+  : > "$OC/repo/f"; git -C "$OC/repo" add f; git -C "$OC/repo" commit -qm init 2>/dev/null
+  git -C "$OC/repo" remote add origin "$OC/origin.git"; git -C "$OC/repo" push -q -u origin main 2>/dev/null
+  oc_wt() {                        # a clean, fully pushed worktree: removable by every gate but this one
+    git -C "$OC/repo" worktree add -q "$OC/$1" -b "$1" 2>/dev/null
+    git -C "$OC/$1" push -q -u origin "$1" 2>/dev/null
+  }
+  for w in acme-web billing-svc toolbox; do oc_wt "$w"; done
+  # Fleet A sweeps; fleet B is the other fleet, with a session standing in acme-web. Both
+  # are servers in THIS run's socket dir, so the check reads them and nothing else.
+  tmux -L cfoccA kill-server 2>/dev/null; tmux -L cfoccB kill-server 2>/dev/null
+  tmux -L cfoccA new-session -d -s master -c "$OC/repo" 'sleep 300' 2>/dev/null
+  tmux -L cfoccB new-session -d -s chat-reply -c "$OC/acme-web" 'sleep 300' 2>/dev/null
+  # No pane anywhere for billing-svc: a process outside tmux, as a plain terminal would be.
+  ( cd "$OC/billing-svc" && exec sleep 300 ) & OC_BG=$!
+  sleep 0.6
+  oc_clean() { ( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-clean" -s cfoccA "$@" 2>&1 ); }
+  have() { [ -d "$OC/$1" ] && echo 1 || echo 0; }
+
+  # the grid's x/f gate and fleet-worktrees' free list, asked BEFORE anything is removed, so
+  # they are compared on the same three trees the sweep is about to judge
+  gate() { node "$ROOT/bin/fleet-grid.mjs" cfoccA --wt-remove-gate "$OC/$1" 2>/dev/null; }
+  g_web="$(gate acme-web)"; g_bill="$(gate billing-svc)"; g_tool="$(gate toolbox)"
+  free="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-worktrees" -s cfoccA --free 2>/dev/null | cut -f1 | sed 's#.*/##' | sort | tr '\n' ' ')"
+  tbl="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" "$ROOT/bin/fleet-worktrees" -s cfoccA 2>/dev/null)"
+  is "grid gate: another fleet's pane is named"   "1" "$(grep -c "session 'chat-reply' on fleet cfoccB" <<< "$g_web" || true)"
+  is "grid gate: a process outside tmux is named" "1" "$(grep -c "a process (pid $OC_BG, sleep) has its cwd here" <<< "$g_bill" || true)"
+  is "grid gate: nobody there lets it through"    "ok" "$g_tool"
+  is "fleet-worktrees --free: the same answer"    "toolbox " "$free"
+  is "...its table says who, not FREE"            "1" "$(grep -cE "^acme-web .*cfoccB:chat-re.* in use " <<< "$tbl" || true)"
+  is "...and why, in full, below it"              "1" "$(grep -c "acme-web — live: session 'chat-reply' on fleet cfoccB" <<< "$tbl" || true)"
+  json="$(CLAUDE_FLEET_DIR="$OC/fleet" CLAUDE_FLEET_ROOT="$OC" CLAUDE_FLEET_SCOPE=repo CLAUDE_CONFIG_DIR="$OC/cfg" \
+          node "$ROOT/bin/fleet-grid.mjs" cfoccA --json 2>/dev/null \
+          | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).free_worktrees.map(w=>require("path").basename(w.path)).sort().join(" ")))' 2>/dev/null)"
+  is "the grid's FREE cards: the same answer"     "toolbox" "$json"
+
+  # THE INCIDENT: a sweep from fleet A, a session of fleet B standing in acme-web
+  out="$(oc_clean --go)"
+  is "sweep keeps the other fleet's live tree"    "1" "$(have acme-web)"
+  is "...and names who and where"                 "1" "$(grep -c "keep acme-web — live: session 'chat-reply' on fleet cfoccB" <<< "$out" || true)"
+  is "a process with its cwd there: kept"         "1" "$(have billing-svc)"
+  is "...naming the pid and the program"          "1" "$(grep -c "keep billing-svc — a process (pid $OC_BG, sleep) has its cwd here" <<< "$out" || true)"
+  is "nobody there, clean and pushed: removed"    "0" "$(have toolbox)"
+  # --only is fleet-stop --reclaim and the phone's remove; --force skips the WORK gates only
+  out="$(oc_clean --only "$OC/acme-web" --go --force)"
+  is "--only --force still keeps it"              "1" "$(have acme-web)"
+  is "...and says it is the other fleet's"        "1" "$(grep -c "on fleet cfoccB" <<< "$out" || true)"
+  out="$(oc_clean --only "$OC/acme-web" --go)"
+  is "--only alone keeps it too"                  "1" "$(have acme-web)"
+  # FAIL CLOSED: the process list cannot be read, so nobody is NOT assumed. Pointing the
+  # check at an lsof and a /proc that do not exist runs the real failure branch on either OS.
+  oc_wt scratch
+  out="$( cd "$OC/repo" && env -u TMUX CLAUDE_FLEET_DIR="$OC/fleet" FLEET_OCCUPANTS_LSOF="$OC/no/lsof" FLEET_OCCUPANTS_PROC="$OC/no/proc" \
+          "$ROOT/bin/fleet-clean" -s cfoccA --only "$OC/scratch" --go 2>&1 )"
+  is "process check broken: kept"                 "1" "$(have scratch)"
+  is "...and the reason says so"                  "1" "$(grep -c "keep scratch — could not check for processes standing here" <<< "$out" || true)"
+  is "grid gate fails closed the same way"        "1" "$(FLEET_OCCUPANTS_LSOF="$OC/no/lsof" FLEET_OCCUPANTS_PROC="$OC/no/proc" gate scratch | grep -c 'could not check' || true)"
+  # ...and the same tree with the check working goes, so it was the failure that kept it
+  oc_clean --only "$OC/scratch" --go >/dev/null
+  is "...and with the check working it goes"      "0" "$(have scratch)"
+  # The other direction for both occupants: once they have left, the trees go.
+  kill "$OC_BG" 2>/dev/null; wait "$OC_BG" 2>/dev/null
+  tmux -L cfoccB kill-server 2>/dev/null; sleep 0.3
+  oc_clean --go >/dev/null
+  is "once everyone has left, both go"            "00" "$(have acme-web)$(have billing-svc)"
+
+  # ANOTHER FLEET'S WORKTREE WITH NOBODY IN IT RIGHT NOW (an asleep session has no pane and
+  # no process): fleet-spawn's manifest is the record, for fleets sharing this fleet dir. The
+  # sweep keeps it; naming it with --only is a decision and still removes it.
+  oc_wt acme-api
+  printf '%s\tacme-api\t-\t-\n' "$OC/acme-api" > "$OC/fleet/cfoccB.manifest.tsv"
+  out="$(oc_clean --go)"
+  is "sweep keeps a tree another fleet's manifest holds" "1" "$(have acme-api)"
+  is "...saying whose"                            "1" "$(grep -c "keep acme-api — belongs to fleet cfoccB" <<< "$out" || true)"
+  oc_clean --only "$OC/acme-api" --go >/dev/null
+  is "...while --only on it removes it"           "0" "$(have acme-api)"
+
+  # fleet-spawn --reuse hands a tree out (and with --branch resets it --hard): a pane of
+  # another fleet in it refuses the reuse, by the same answer.
+  oc_wt acme-web-2
+  tmux -L cfoccB new-session -d -s chat-reply -c "$OC/acme-web-2" 'sleep 300' 2>/dev/null; sleep 0.4
+  mkdir -p "$OC/home" "$OC/ok"; printf '#!/usr/bin/env bash\nsleep 60\n' > "$OC/ok/agent-here"; chmod +x "$OC/ok/agent-here"
+  out="$( cd "$OC/repo" && HOME="$OC/home" env -u TMUX CLAUDE_FLEET_SOCK=cfoccA CLAUDE_FLEET_DIR="$OC/fleet" \
+          CLAUDE_FLEET_SLOTS="$OC/slots" PATH="$OC/ok:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" w9 --reuse acme-web-2 2>&1; echo "rc=$?" )"
+  is "--reuse of another fleet's tree: refused"   "1" "$(grep -c 'rc=1' <<< "$out" || true)"
+  is "...naming the other fleet's session"        "1" "$(grep -c "in use — live: session 'chat-reply' on fleet cfoccB" <<< "$out" || true)"
+  is "...and no session was started for it"       "0" "$(tmux -L cfoccA list-sessions -F '#{session_name}' 2>/dev/null | grep -cx w9 || true)"
+
+  tmux -L cfoccA kill-server 2>/dev/null; tmux -L cfoccB kill-server 2>/dev/null
+  kill "$OC_BG" 2>/dev/null
+  rm -rf "$OC"
+else
+  skip "removal across fleets" "git, tmux or node missing"
 fi
 
 # ── 4a11. a session's display label ──────────────────────────────────────────
@@ -18545,9 +19169,12 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   QW="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$QW/bin"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/sent.log"\n' "$QW" > "$QW/bin/fleet-send"
   chmod +x "$QW/bin/fleet-send"
-  for f in _dbg _wake _wake_failed _wake_follow _defer_nudge _notify_quiet _done_news _gather_done; do
+  for f in _dbg _wake _wake_failed _wake_follow _defer_nudge _notify_quiet _notify_away _owner_away _done_news _gather_done; do
     eval "$(sed -n '/^'"$f"'() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
   done
+  # the real reading is asked below; the sleepers ask a file the test can change under them
+  eval "$(declare -f _owner_away | sed '1s/^_owner_away/_owner_away_real/')"
+  _owner_away() { [ "$(cat "$QW/away" 2>/dev/null)" = 1 ]; }
   export QW
   _pane_text() { :; }
   _input_state() { return "$(cat "$QW/state" 2>/dev/null || echo 2)"; }
@@ -18654,6 +19281,64 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...a window that is not a number is ignored"     "3"  "$(_notify_quiet cfquiet "$QW")"
   rm -f "$QW/cfquiet.notify-quiet"
   is "...and with nothing set it is ten minutes"       "600" "$(unset CLAUDE_FLEET_NOTIFY_QUIET; _notify_quiet cfquiet "$QW")"
+
+  # ── WHILE THE OWNER IS AWAY, master's DONEs fold into one line per away window ──
+  # The quiet window is 3s; the fold is 8s from the first DONE. Away, the batch must still be
+  # held at 5s (past the quiet window, which alone would have fired it) and go as ONE line after.
+  export CLAUDE_FLEET_NOTIFY_AWAY=8
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"; qw_done toolbox "$t"
+  sleep 5
+  is "away: past the quiet window, master is not woken yet" "0" "$(qw_sent)"
+  qw_done billing-svc "$(date +%s)"
+  wait_for 10 "the fold to end" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "...and the three DONEs go as ONE line at the fold"  "1" "$(qw_sent)"
+  is "...naming all three"                                 "1" "$(grep -cF '[fleet] 3 workers finished (acme-api, toolbox, billing-svc)' "$QW/sent.log" || true)"
+  # the owner coming back lets a held batch go at once, not at the end of the fold
+  export CLAUDE_FLEET_NOTIFY_AWAY=60
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"
+  sleep 5
+  is "away with a long fold: still held"                   "0" "$(qw_sent)"
+  echo 0 > "$QW/away"
+  wait_for 5 "the return to release it" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "...and the owner's return sends it within a tick"    "1" "$(qw_sent)"
+  # a sub-lead's children are its own pipeline: never folded, owner or not
+  tmux -L cfquiet new-session -d -s lead-api 'sleep 120' 2>/dev/null
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  printf '%s\t%s\tdone\tx\n' "$t" scratch >> "$IB"; qw_rec scratch ready "$t"
+  now="$t" PATH="$QW/bin:$PATH" _gather_done cfquiet "$QW" lead-api.notify lead-api scratch "$IB"
+  wait_for 10 "the sub-lead's window" '[ "$(qw_sent)" -ge 1 ]' || true
+  wait_for 15 "its sleeper to finish" '[ ! -e "$QW/cfquiet.lead-api.notify.gather.pid" ]' || true
+  is "a sub-lead is woken at its quiet window while the owner is away" "1" "$(grep -c '^--nudge -s cfquiet lead-api ' "$QW/sent.log" || true)"
+  # and 0 turns the fold off
+  export CLAUDE_FLEET_NOTIFY_AWAY=0
+  qw_reset; echo 1 > "$QW/away"; t="$(date +%s)"
+  qw_done acme-api "$t"
+  wait_for 8 "the quiet window" '[ "$(qw_sent)" -ge 1 ]' || true
+  qw_idle
+  is "a fold of 0 is the plain quiet window, owner away or not" "1" "$(qw_sent)"
+  rm -f "$QW/away"; unset CLAUDE_FLEET_NOTIFY_AWAY
+  printf '90\n' > "$QW/cfquiet.notify-away"
+  is "a fleet's own fold beats the env"                    "90"   "$(CLAUDE_FLEET_NOTIFY_AWAY=5 _notify_away cfquiet "$QW")"
+  is "...and with nothing set it is an hour"               "3600" "$(_notify_away cfother "$QW")"
+  rm -f "$QW/cfquiet.notify-away"
+  # the reading itself: a stand-in in both directions, then the module's own answer from a
+  # presence file, and "never seen" (-1) is not away
+  is "an owner idle past the threshold is away"            "0" "$(CLAUDE_FLEET_OWNER_IDLE=2000 _owner_away_real; echo $?)"
+  is "...one idle under it is not"                         "1" "$(CLAUDE_FLEET_OWNER_IDLE=60 _owner_away_real; echo $?)"
+  is "...and one never seen is not"                        "1" "$(CLAUDE_FLEET_OWNER_IDLE=-1 _owner_away_real; echo $?)"
+  if command -v node >/dev/null 2>&1; then
+    mkdir -p "$QW/home"
+    printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - 7200 ))" > "$QW/presence.json"
+    is "the module reads a grid typed two hours ago as away" "0" \
+       "$(HOME="$QW/home" FLEET_PRESENCE_FILE="$QW/presence.json" CF_SYL="$ROOT/lib/since-you-left.mjs" _owner_away_real; echo $?)"
+    printf '{"web":{"typed":%s}}\n' "$(( $(date +%s) - 30 ))" > "$QW/presence.json"
+    is "...and a web client typed in just now as here"     "1" \
+       "$(HOME="$QW/home" FLEET_PRESENCE_FILE="$QW/presence.json" CF_SYL="$ROOT/lib/since-you-left.mjs" _owner_away_real; echo $?)"
+  fi
 
   tmux -L cfquiet kill-server 2>/dev/null
   unset CLAUDE_FLEET_NOTIFY_TICK CLAUDE_FLEET_NOTIFY_QUIET CLAUDE_FLEET_NOTIFY_QUIET_MAX
@@ -20501,6 +21186,8 @@ if command -v tmux >/dev/null 2>&1; then
   is "...on a fresh conversation, in the fleet named by -s" "CLAUDE_FLEET_FRESH=1 CLAUDE_FLEET_SOCK=cfgas" \
      "$(tmux -L cfgas show-environment -t '=steady-heron' 2>/dev/null | grep -E '^CLAUDE_FLEET_(FRESH|SOCK)=' | sort | paste -sd' ' -)"
   is "...and it says so"                           "yes" "$(fahas "started 'steady-heron'" "$out")"
+  is "...marked a ghost, which is how the hook keeps its popup quiet" "yes" \
+     "$([ -f "$FA/home/.claude/fleet/cfgas.steady-heron.ghost" ] && echo yes || echo no)"
 
   out="$(fa -s cfgas --as steady-heron "$FA/steady-heron")"; rc=$?
   is "the same name again is refused, not numbered" "1:steady-heron" "$rc:$(fas)"
@@ -22642,7 +23329,7 @@ if sv_start verbs; then
      "$(CLAUDE_FLEET_DIR="$SV/home/.claude/fleet" TMUX= "$ROOT/bin/fleet-inbox" -s cf-demo --all 2>/dev/null | grep -c 'MOBILE' || true)"
   is "a read wrote no inbox row"             "0"   "$(grep -c 'mobile.*read ' "$INB" || true)"
   # §7: the log says what the fingerprint was FOR, not merely that one happened
-  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:spawn' || true)"
+  is "the audit names the purpose"           "1"   "$(sv_cli audit -n 50 2>/dev/null | grep -c 'spawn .*api-9 .*ran passkey:fleet_spawn api-9' || true)"
   is "the audit chain is intact"             "0"   "$(sv_cli audit --verify >/dev/null 2>&1; echo $?)"
   # tamper with it and the chain must notice — a hash chain that never fires is a filename
   cp "$SV/audit.jsonl" "$SV/audit.keep"
@@ -22762,7 +23449,9 @@ node -e '
   w("svw-master", [{ id: "7", text: "merge #12 or wait for the review", at: now - 3 * 3600e3, state: "waiting", source: "user", awaits: ["9"],
                      progress: { at: now - 2 * 3600e3, turnId: "t1", reason: "waits on the person: pick merge now or wait" } },
                    { id: "8", text: "the done ask", at: now - 5 * 3600e3, state: "done", source: "user" },
-                   { ...asked("9", "Pick merge now or wait"), via: "step", at: now - 2 * 3600e3 }])
+                   { ...asked("9", "Pick merge now or wait"), via: "step", at: now - 2 * 3600e3,
+                     options: [{ key: "a", text: "merge now" }, { key: "b", text: "wait for the review" }], recommended: "b",
+                     plain: { text: "Merging now ships the fix today; waiting lets the reviewer read it first.", at: now - 2 * 3600e3 } }])
   w("svw-old", [asked("1", "the old master ask")])
   w("svw-worker", [asked("1", "the worker ask")])
   w("svw-other", [{ id: "1", text: "the fresh other ask", at: now - 60e3, state: "open", source: "user" }])
@@ -22774,6 +23463,10 @@ if sv_start json; then
   is "...and is served with one"              "200" "$(pf waiting reads)"
   is "a master's request held on the owner is on it as what the master said it needs, naming what it unblocks" "1" \
      "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items;console.log(i.length===1&&i[0].project==="demo"&&i[0].session==="master"&&i[0].id==="9"&&i[0].state==="question"&&i[0].text==="Pick merge now or wait"&&i[0].reason==="unblocks: merge #12 or wait for the review"?1:0)}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
+  # A decision card's own explanation and its recommended option: this list copies each field it
+  # serves by name, so a field the ledger carries reaches the phone only if it is named there too.
+  is "...a decision card keeps its options, its plain words and the option recommended" "ab|b|Merging now ships the fix today; waiting lets the reviewer read it first." \
+     "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items[0]||{};console.log((i.options||[]).map(o=>o.key).join("")+"|"+(i.recommended||"")+"|"+((i.plain||{}).text||""))}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   is "...and a worker's, a closed one, a restarted master's and a fresh ask are not" "0" \
      "$(pb waiting reads | grep -c 'worker ask\|done ask\|old master ask\|fresh other ask' || true)"
   # The accounts line's source: behind the same token as everything else, and with this HOME's
@@ -23783,7 +24476,9 @@ fi
 # ── the pairing QR: what it holds, who is shown it, what a scan does ──────────
 # A phone used to join by typing a code. The QR carries the address and the same one-use code
 # in the URL's fragment (pair-qr-check.mjs says what is decoded and what is synthetic). A code
-# opened from the app takes local trust or a fresh passkey assertion. `tailscale` is a stand-in:
+# opened from the app takes local trust only while no passkey is set up here (fleet-serve
+# windowGate); after that, a passkey assertion made fresh for 'phone-pair', from a device or from
+# this computer's own app alike, and one touched for anything else is a 400. `tailscale` is a stand-in:
 # Serve is serving the test's name.
 group "fleet-serve: the pairing QR — fragment only, who may open one, used and expired said"
 # needs: free_port answers in digits
@@ -24519,7 +25214,7 @@ printf '{"name":"x","private":true,"scripts":{"build":"exit 0"}}\n' > "$CB/good/
 # and the checker that came with it. cf-sync asks that checker of every client it stages, so a
 # stand-in phone.js would be refused — which is the next rows' point, not this one's.
 cp -R "$ROOT/web" "$CB/good/"
-cp "$ROOT/lib/client-build.mjs" "$CB/good/lib/"
+cp "$ROOT/lib/client-build.mjs" "$ROOT/lib/is-main.mjs" "$CB/good/lib/"
 out_ok="$(CLAUDE_FLEET_HOME="$CB/rt3" "$ROOT/bin/cf-sync" "$CB/good" 2>&1)"; rc_ok=$?
 is "a buildable source builds and syncs"  "0"   "$rc_ok"
 is "...and says it is building"           "1"   "$([ "$(printf '%s' "$out_ok" | grep -c 'building the phone client')" -ge 1 ] && echo 1 || echo 0)"
@@ -24997,7 +25692,7 @@ if CLAUDE_FLEET_WHISPER_BIN="$JW/whisper-cli" CLAUDE_FLEET_WHISPER_MODEL="$JW/gg
   is "Jarvis heard the tapped yes"              "1"   "$(grep -c 'tapped YES' "$SV/ran" || true)"
   is "...and the tapped no"                     "1"   "$(grep -c 'tapped NO' "$SV/ran" || true)"
   is "both are audited"                         "2"   "$(grep -c '"verb":"jarvis_confirm"' "$SV/audit.jsonl" || true)"
-  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis-yes' || true)"
+  is "...the yes as a passkey confirmation"     "1"   "$(grep '"verb":"jarvis_confirm"' "$SV/audit.jsonl" | grep -c 'passkey:jarvis yes ' || true)"
   # THE GRANT IS WHAT THE GATE READS: Jarvis's retry of that exact call goes through.
   # The spec lives in a single-quoted variable: written inline inside "$(…)", the braces of
   # the object literal did not survive and node was handed `J.gate(key:'a')`.
@@ -25121,7 +25816,7 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj save.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf save.spawnForged auton)"
   is "...a real one is taken"                   "200"   "$(apf save.spawnKey auton)"
-  is "...and the approval is kept on it"        "automation nightly check" "$(aj save.spawnKey auton automation.approved.purpose)"
+  is "...and the approval is kept on it"        "save automation" "$(aj save.spawnKey auton automation.approved.purpose)"
   is "...switched off it needs none"            "200"   "$(apf save.spawnOff auton)"
   is "...and carries no approval"               "null"  "$(aj save.spawnOff auton automation.approved)"
   # §7 ON THE TAP AS WELL AS THE SAVE. A live token could otherwise run a saved stop at any moment.
@@ -25129,10 +25824,10 @@ if CLAUDE_FLEET_AUTOMATIONS_DIR="$AW/data" CLAUDE_FLEET_AUTOMATIONS_AGENT="$AW/a
   is "...saying it needs one"                   "passkey" "$(aj run.spawnNoKey auton needs)"
   is "...a forged one is refused too"           "428"   "$(apf run.spawnForged auton)"
   is "...and neither reached fleet-spawn"       "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run nightly check' || true)"
+  is "...the run is audited with what approved it" "1"  "$(grep '"verb":"automation_run"' "$SV/audit.jsonl" | grep -c 'passkey:run automation' || true)"
   is "the approved one runs"                    "true"  "$(aj run.spawn auton ok)"
   is "...and fleet-spawn was called for it"     "1"     "$(grep -c '^fleet-spawn.*nightly' "$AW/ran.on" || true)"
-  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:automation nightly check' || true)"
+  is "the save with a passkey is audited as one" "1"    "$(grep '"verb":"automation_save"' "$SV/audit.jsonl" | grep -c 'passkey:save automation' || true)"
   is "asking for it in a sentence gives a draft" "200"  "$(apf draft auton)"
   is "...the model is told about a project not kept private" "yes" "$(grep -q -- '^- demo: ' "$AW/said" && echo yes || echo no)"
   is "...and not about the one that is"         "no"    "$(grep -q -- '^- other: ' "$AW/said" && echo yes || echo no)"
@@ -25556,6 +26251,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node --input-type=module -e "
     import * as W from '$ROOT/lib/web-term.mjs';
     import crypto from 'node:crypto';
+    import { EventEmitter } from 'node:events';
     const US = '\x1f', out = [];
     const is = (n, w, g) => out.push(n + US + JSON.stringify(w) + US + JSON.stringify(g));
     // RFC 6455 §1.3's own example key.
@@ -25586,6 +26282,24 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
     const rp = W.repaint(st, ['top'], ['normal']).toString();
     is('...and the repaint restores the alternate screen and the modes', true, /normal.*\x1b\[\?1049h.*top/s.test(rp) && rp.includes('\x1b[?1003h') && rp.includes('\x1b[?1006h') && rp.includes('\x1b[?1h') && rp.endsWith('\x1b[3;5H'));
     is('term wire: a malformed state is refused, not guessed', null, W.parseState('garbage'));
+    // THE SNAPSHOT, THEN WHAT CAME AFTER IT. One read carrying output from before the capture,
+    // the three answers, and output from after them: the shape that lost neovim 0.13's
+    // directory listing (lib/web-term.mjs attach). tmux is scripted, so the race lands the
+    // same way every time; on a live pane it needed a slow runner to land at all.
+    const fake = () => { const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+      p.lines = []; p.stdin = { write: (l) => p.lines.push(l), on() {}, end() {} }; p.pid = 1; return p; };
+    let proc = null; const got = [];
+    const cc = new W.ControlClient({ sockArgs: ['-L', 'x'], session: 's', run: () => (proc = fake()),
+      onOutput: (b) => got.push(b.toString().includes('SNAP') ? 'repaint' : b.toString()) });
+    cc.command('refresh-client -C 80x24').catch(() => {});      // still unanswered when attach asks
+    const attached = cc.attach();
+    is('term attach: the state and both screens are asked on ONE line, so no output falls between', 3, (proc.lines[1] || '').split(' ; ').length);
+    proc.stdout.emit('data', Buffer.from(['%begin 1 1 1', '%end 1 1 1', '%output %1 OLD',
+      '%begin 1 2 1', '%1 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 1 2', '%end 1 2 1', '%begin 1 3 1', 'SNAP', '%end 1 3 1',
+      '%begin 1 4 1', '%end 1 4 1', '%output %1 NEW', '%output %9 OTHER', ''].join('\n')));
+    await attached;
+    proc.stdout.emit('data', Buffer.from('%output %1 LIVE\n'));
+    is('term attach: the repaint, then only what the pane wrote after it, then the live output', 'repaint NEW LIVE', got.join(' '));
     console.log(out.join('\n'));
   " > "$WT/wire" 2> "$WT/wire.err"
   is "term wire: the checks ran"             ""   "$(head -2 "$WT/wire.err" | tr '\n' ' ' | sed 's/ *$//')"
@@ -26549,6 +27263,11 @@ else
 fi
 
 # ── MCP authorization from the phone, including the paired host ─────────────
+# Claude 2.1.332, the version the Windows installer pins, draws its sign-in link inside a box with
+# its paste prompt under it (claude-account-login-boxed-*): on a fresh install no reader saw it, and
+# the sheet waited out its 6 s for a link it could not see. Captured at 56, 80, 120 and 200 columns
+# beside 2.1.352's chooser and link, and a signed-in 2.1.332's first screen, which must read as no
+# sign-in at all. Watched red on staging's lib/account-login-shape.mjs (13 assertions).
 group "Claude account login detector: captures, both directions, both locales"
 for locale in C en_US.UTF-8; do
   out="$(LC_ALL="$locale" node "$ROOT/test/helpers/account-login-detector-check.mjs" 2>&1)"; rc=$?
@@ -26608,6 +27327,12 @@ rm -rf "${ACL:?}"
 # the done state names the ghost starting again; a refused code says so. Watched red on clients
 # built with the offered mark, the signed-out test, the early clear and the ghost's button each
 # taken out (8 rows, then the button row and the helper's exit).
+# WHY IT FAILED, IN WORDS: while Claude starts, the sheet says so with its bar; each refusal's
+# reason (no-start, other-screen, elsewhere, slow, and one it does not know) is its own plain line,
+# in Spanish and in English, inside the sheet, with nothing on the page moving; a Mac whose plain
+# `claude` is signed in is told its ghosts need a sign-in of their own; and a sign-in finished in
+# the browser Claude opens by itself, with no code pasted, is seen and said as done. Watched red on
+# staging's client (16: one old line for every reason, no own-sign-in line, done never seen).
 group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
 CSS_D="$(mktemp -d "$TEST_RUNS.$$.signin.XXXXXX")"
 node "$ROOT/test/helpers/claude-signin-check.mjs" "$ROOT/web" > "$CSS_D/rows" 2> "$CSS_D/err"; rc=$?
@@ -26615,7 +27340,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 57 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -27058,6 +27783,140 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${PW:?}"
 else
   skip "push workers switch" "node missing"
+fi
+
+# ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
+# THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
+# absence and per surface, the card's order, window and links, and the daemon's push decision —
+# each with its other side. THE LIVE HALF below is a real daemon pushing to the fake push service
+# that decrypts (push-probe.mjs): an owner away with a held PR gets ONE push over several scans, a
+# return and a second absence get a second, and /api/since answers a card once and then nothing.
+# Watched red with the "told" rule taken out of sinceStep (a push every scan), with the look not
+# recorded by checkReturn (a card on every ask), and with the window dropped from buildCard.
+group "since you left: one card per absence, and one push for it"
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  SY="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/since-check.mjs" > "$SY/out" 2> "$SY/err"
+  is "since-check ran"                "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SY/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$SY/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$SY/out"
+
+  mkdir -p "$SY/home/.config/ghostfleet" "$SY/home/.claude/fleet"
+  printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$SY/home/.config/ghostfleet/holds.json"
+  sy_left() { printf '{"web":{"typed":%s},"grid":{"typed":%s}}\n' "$(( $(date +%s) - $1 ))" "$(( $(date +%s) - $1 ))" > "$SY/home/.config/ghostfleet/presence.json"; }
+  sy_left 7200
+  printf '{"idle":9999,"locked":false}' > "$SY/atmac.json"
+  SYPORT="$(free_port)"; SYPORT="${SYPORT:-18911}"; SYOK="$(free_port)"; SYOK="${SYOK:-18912}"
+  sy() { GHOSTFLEET_SERVE_CONFIG="$SY/serve.json" GHOSTFLEET_SERVE_AUDIT="$SY/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 HOME="$SY/home" TMUX= CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_AWAY=20 \
+         FLEET_HOLDS_FILE="$SY/home/.config/ghostfleet/holds.json" \
+         GHOSTFLEET_AT_MAC_FILE="$SY/atmac.json" node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" "$@"; }
+  sy init --bind 127.0.0.1 --port "$SYPORT" >/dev/null 2>&1
+  : > "$SY/ok.jsonl"
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$SYOK" --status 201 --sub "$SY/sub.json" --out "$SY/ok.jsonl" > "$SY/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$SY/sub.json" ]' || true
+  # The subscription written as the subscribe route writes one (that route is "push tells a
+  # phone"'s to prove), and the scan at a second so several pass inside the group.
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"phone",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$SY/serve.json" "$SY/sub.json"
+  sy > "$SY/serve.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "http://localhost:$SYPORT/healthz" >/dev/null 2>&1'; then
+    bad "the since daemon comes up" "listening on $SYPORT" "$(tr '\n' ' ' < "$SY/serve.log" | cut -c1-160)"
+  else
+    sy_n() { grep -c '"kind":"since"' "$SY/ok.jsonl" 2>/dev/null || true; }
+    wait_for 15 "the absence's push" '[ "$(sy_n)" -ge 1 ]' || true
+    sleep 4                                     # four more scans, each free to push again
+    is "away two hours with a held PR: ONE push over several scans" "1" "$(sy_n)"
+    sy_p="$(grep '"kind":"since"' "$SY/ok.jsonl" | head -1)"
+    is "...decrypted, it says how many things wait, and no more"    '{"v":1,"kind":"since","n":1}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify({v:p.v,kind:p.kind,n:p.n}))' "$sy_p")"
+    is "...and nothing of what they are reaches the lock screen"     "0" "$(grep -c 'billing-svc\|invoices' <<< "$sy_p" || true)"
+    is "...said in the daemon's log"                                 "yes" "$([ "$(grep -c 'kind=since n=1' "$SY/serve.log" || true)" -ge 1 ] && echo yes || echo no)"
+    # the other direction: the owner back (typing now) is told nothing, however long it waits
+    sy_left 0; sleep 4
+    is "present again: no push"                                      "1" "$(sy_n)"
+    # ...and a SECOND absence is news of its own
+    sy_left 30
+    wait_for 15 "the second absence's push" '[ "$(sy_n)" -ge 2 ]' || true
+    sleep 3
+    is "a second absence gets a second push, and only one"           "2" "$(sy_n)"
+    # with nothing waiting, an absence is no reason to buzz
+    rm -f "$SY/home/.config/ghostfleet/holds.json"; sy_left 60; sleep 5
+    is "an absence with nothing waiting: no push"                     "2" "$(sy_n)"
+
+    # ── /api/since: the web card, once per absence ──
+    sy_left 7200
+    sy_c1="$(curl -s -m10 "http://localhost:$SYPORT/api/since")"
+    sy_c2="$(curl -s -m10 "http://localhost:$SYPORT/api/since")"
+    is "the web after an absence gets the card"    "Since you left (2h ago)" "$(node -e 'try{console.log(JSON.parse(process.argv[1]).card.head.split(":")[0])}catch{console.log(process.argv[1].slice(0,120))}' "$sy_c1")"
+    is "...asked again, nothing: one card per absence" '{"ok":true,"card":null}' "$sy_c2"
+  fi
+  rm -rf "${SY:?}"
+else
+  skip "since you left" "node or curl missing"
+fi
+
+# THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
+# two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
+# same absence it shows none; and the first key after a NEW absence wakes the card and is not
+# acted on — `q` there would otherwise have closed the grid. The other direction for each: an
+# owner who typed a minute ago opens on the plain grid. Watched red with the card's lines left out
+# of renderGrid, and with the waking key passed on (the grid quit).
+group "since you left: the grid opens on the card after an absence, once, and the waking key is not acted on"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  SG="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$SG/home/.config/ghostfleet" "$SG/home/.claude/fleet"
+  : > "$SG/projects"
+  printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$SG/holds.json"
+  sg_left() { printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - $1 ))" > "$SG/home/.config/ghostfleet/presence.json"; }
+  # A new-session issued while the killed server is still going joins it and dies with it
+  # ("server exited unexpectedly"), and no grid opens: wait for the old one to be gone, and
+  # retry a start that did not take.
+  sg_open() {
+    tmux -L cfsincegrid kill-server 2>/dev/null
+    wait_for 10 "the old server to go" '! tmux -L cfsincegrid has-session 2>/dev/null' || true
+    for _ in 1 2 3; do
+      tmux -L cfsincegrid new-session -d -x 140 -y 40 -e HOME="$SG/home" -e CLAUDE_FLEET_PROJECTS="$SG/projects" \
+        -e CLAUDE_FLEET_DIR="$SG/home/.claude/fleet" -e FLEET_HOLDS_FILE="$SG/holds.json" \
+        "node '$ROOT/bin/fleet-grid.mjs' cfsincegrid; sleep 30" 2>/dev/null && break
+      sleep 0.5
+    done
+  }
+  sg_scr() { tmux -L cfsincegrid capture-pane -p 2>/dev/null; }
+  sg_has() { grep -qF "$1" <<< "$(sg_scr)" && echo yes || echo no; }
+  # drawn, not slept for: under load a grid can take longer to start than any fixed sleep, and an
+  # absent card read before the grid is up proves nothing
+  sg_up() { wait_for 30 "the grid to draw" '[ "$(sg_has " working")" = yes ]' || true; }
+
+  sg_left 60; sg_open; sg_up; sleep 1
+  is "typed a minute ago: the grid opens with no card"  "no"  "$(sg_has 'Since you left')"
+  sg_left 7200; sg_open; sg_up
+  wait_for 30 "the card" '[ "$(sg_has "Since you left (2h ago)")" = yes ]' || true
+  is "two hours away: the grid opens on the card"        "yes" "$(sg_has 'Since you left (2h ago)')"
+  wait_for 30 "its lines" '[ "$(sg_has "PR #31 (acme/billing-svc) is held")" = yes ]' || true
+  is "...with what waits on the owner in it"             "yes" "$(sg_has 'PR #31 (acme/billing-svc) is held until you release it')"
+  tmux -L cfsincegrid send-keys Escape; sleep 1.5
+  is "Esc puts it away"                                  "no"  "$(sg_scr | grep -c 'Since you left' | sed 's/^0$/no/;s/^[1-9].*/yes/')"
+  sg_open; sg_up; sleep 1
+  is "opened again in the same absence: no second card"  "no"  "$(sg_has 'Since you left')"
+  # a NEW absence while the grid is open: the next key wakes the card and does nothing else
+  printf '{"grid":{"typed":%s,"looked":%s}}\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 7200 ))" > "$SG/home/.config/ghostfleet/presence.json"
+  tmux -L cfsincegrid send-keys q
+  wait_for 30 "the card" '[ "$(sg_has "Since you left (2h ago)")" = yes ]' || true
+  is "the first key after an absence wakes the card"     "yes" "$(sg_has 'Since you left (2h ago)')"
+  sleep 1
+  sg_pid="$(tmux -L cfsincegrid list-panes -F '#{pane_pid}' 2>/dev/null | head -1)"
+  is "...and is not acted on: q did not close the grid"  "yes" "$(pgrep -P "${sg_pid:-0}" -f fleet-grid.mjs >/dev/null 2>&1 && echo yes || echo no)"
+  tmux -L cfsincegrid kill-server 2>/dev/null
+  rm -rf "${SG:?}"
+else
+  skip "since you left in the grid" "tmux or node missing"
 fi
 
 # ── an expired wake reaches the phone ────────────────────────────────────────
@@ -28340,6 +29199,33 @@ if [ -d "$ROOT/web" ]; then
   rm -rf "$LSC"
 else
   skip "a project's lists" "web/ not present"
+fi
+
+group "chat: the whole pane takes a dropped file, and a picture that fails says why"
+if [ -d "$ROOT/web" ]; then
+  # A photo dropped on a chat's message list did nothing (only the composer listened), one dropped
+  # just outside it made the browser open the file, and a HEIC the server could not convert came
+  # back as a red broken tile with no reason. test/helpers/chat-drop-check.mjs drives web/ui's
+  # session and ghost chats in fixture mode and says what each row is for.
+  #   Watched red with each part broken in turn: the enter/leave count (2 rows), the Files-only
+  # test (2), the window-level guard (1), the status->sentence map (3), the img error handler (2),
+  # a drop target narrowed to the composer (6+), and the dialog's `sheet` at 390 (1).
+  CDC="$(mktemp -d "$TEST_RUNS.$$.chatdrop.XXXXXX")"
+  node "$ROOT/test/helpers/chat-drop-check.mjs" > "$CDC/out" 2> "$CDC/err"
+  cdcrc=$?
+  if grep -q 'no chrome' "$CDC/out" 2>/dev/null; then
+    skip "a chat's drop target in a browser" "no chrome to look in"
+  else
+    is "chat-drop-check ran"            "0" "$cdcrc"
+    is "...without complaining"         ""  "$(head -2 "$CDC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$CDC/out")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$CDC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$CDC/out"
+  fi
+  rm -rf "$CDC"
+else
+  skip "a chat's drop target" "web/ not present"
 fi
 
 group "phone client: the screen holds still on a touch screen, in a real browser"
@@ -32441,7 +33327,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -33450,6 +34336,44 @@ while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || [ "$label" = '#SKIP' ] || is "$label" "$want" "$got"
 done < "$CST/rows"
 rm -rf "${CST:?}"
+
+# ── answering one message ────────────────────────────────────────────────────────────────
+# "A button to answer one specific message, to give the answer its context": the owner could only
+# write after the whole conversation, and "yes, that one" left the agent guessing which. Now any
+# message, the agent's or the owner's, can be answered: swiped to the right on a phone, its Reply
+# button at a desk (hover, or focus and Enter), in a ghost's chat and a session's alike. The strip
+# over the box says which; what is sent carries the quote in front of the words, in plain words in
+# the owner's language (web/ui/reply.js writes the format down); the message as sent shows a card
+# of what it answers that takes the chat back to it. test/helpers/chat-reply-check.mjs pins the
+# format by hand, reads it back in both languages, refuses what only looks like a reply, and cuts a
+# long quote at a word; then drives the real client over web/fixtures at 390 and 360 with touch and
+# at 1280, in en and es, in both chats. Watched red with the quote left out of what is sent, the
+# body read back as the quote, a leading quote mark or ">" let in, and a quote cut mid-word.
+# The desk is a Chrome of its own, launched with a mouse. When one Chrome had touch turned off for
+# the desk, a Linux runner, which has no pointing device, read it as (hover: none), and the four
+# hover rows went red there and nowhere else. The check says why at the top.
+# A swipe that comes down while the chat still coasts from a flick arrives uncancelable from its
+# first event, and the chat had read that as the browser's scroll and dropped a real swipe: red one
+# run in eight on a macOS runner, where the row's fixed pauses ended before the coast did. The
+# product now decides such a touch by its direction, and the row waits for the chat at rest.
+# The row for that swipe is n/a, never a pass, where the machine cannot make the coast: no touch of
+# six landed uncancelable on a message. It says what each touchstart reported. A runner that sent
+# the flick's lift 80ms late flung nothing, which is why the flick now says when its events happened.
+group "chat reply: a swipe or a Reply button answers one message, sent with its quote"
+CRP="$(mktemp -d "$TEST_RUNS.$$.chatreply.XXXXXX")"
+node "$ROOT/test/helpers/chat-reply-check.mjs" "$ROOT/web" > "$CRP/rows" 2> "$CRP/err"; rc=$?
+is "chat-reply-check ran" "0" "$rc"
+if grep -q '^#SKIP' "$CRP/rows" 2>/dev/null; then
+  skip "chat reply drawn" "no chrome to render it in"     # the format's rows below still run
+else
+  cr_n="$(grep -c "$US" "$CRP/rows" || true)"
+  is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
+fi
+while IFS=$'\x1f' read -r label want got; do
+  [ -z "$label" ] || [ "$label" = '#SKIP' ] && continue
+  if [ "$label" = '#NA' ]; then na "$want" "$got"; else is "$label" "$want" "$got"; fi
+done < "$CRP/rows"
+rm -rf "${CRP:?}"
 
 group "a fleet runs under its own profile, whoever started its server"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
@@ -35594,6 +36518,58 @@ PL
   fuk "$B/clone" --report "$B/job" --when-idle >/dev/null
   kill -KILL "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; krc=$?
   is "button: ...and a reused pid that is not a fleet-serve is left alone" "none:137" "$(job daemon):$krc"
+
+  # NEVER A DOWNGRADE. The Windows setup packs a commit of staging, whose x.y.z equals the last
+  # release's for weeks, and it has no git: an npm-shaped install. `ghostfleet update` asked npm
+  # nothing and ran `npx ghostfleet-cli@latest`, which put the release over a month of staging.
+  # Here the runtime is laid out as that install leaves it (.version and .build beside bin/), the
+  # registry is a loopback stub (nothing here reaches npm), and npx is the recording stub: the rows
+  # ask only whether it was called.
+  REL=1794182400                                   # when the stub registry says 0.7.0 was published
+  XRT="$UP/exe"; mkdir -p "$XRT/bin" "$UP/exepkg"; cp "$ROOT/bin/fleet-update" "$XRT/bin/"
+  printf '{"name":"ghostfleet-cli","version":"0.7.0"}\n' > "$UP/exepkg/package.json"
+  XPORT="$UP/xport"
+  node -e 'const rel=+process.argv[2]*1000;const s=require("http").createServer((q,r)=>{r.setHeader("content-type","application/json");
+    r.end(JSON.stringify(q.url.endsWith("/latest")?{name:"ghostfleet-cli",version:"0.7.0"}:{name:"ghostfleet-cli",time:{"0.7.0":new Date(rel).toISOString()}}))});
+    s.listen(0,"127.0.0.1",()=>{require("fs").writeFileSync(process.argv[1],String(s.address().port))});setTimeout(()=>process.exit(0),60000)' "$XPORT" "$REL" &
+  XPID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$XPORT" ] && break; sleep 0.2; done
+  fux() { rm -f "$UP/calls" "$UP/home/.config/ghostfleet/npm-latest"; ( cd "$UP" && env HOME="$UP/home" PATH="$UP/stub:$PATH" GHOSTFLEET_LAUNCH_AGENTS="$B/agents-none" \
+          GHOSTFLEET_NPM_REGISTRY="http://127.0.0.1:$(cat "$XPORT" 2>/dev/null)" "$XRT/bin/fleet-update" --repo "$UP/exepkg" "$@" </dev/null 2>&1 ); }
+  npxcalled() { grep -q '^npx ' <<< "$(calls)" && echo yes || echo no; }
+  stamp() { if [ -n "$2" ]; then printf '%s\n%s\n' "$1" "$2" > "$XRT/.build"; else rm -f "$XRT/.build"; fi; }
+
+  printf '0.7.0\n' > "$XRT/.version"; stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL + 2592000))
+  out="$(fux --yes)"; rc=$?
+  is "no downgrade: a staging build at npm's semver never runs npx"   "0:no" "$rc:$(npxcalled)"
+  is "no downgrade: ...and says so in one plain line"                 "1:yes" "$(grep -c . <<< "$out"):$(grep -q 'build (555da4f0c1d2) is newer than the latest release (0.7.0).*A newer setup is how it gets updated' <<< "$out" && echo yes || echo no)"
+  is "no downgrade: ...and restarts nothing"                          "" "$(calls)"
+  fux --report "$B/job" --when-idle >/dev/null
+  is "no downgrade: the button's run ends as up to date, npx unasked" "done:uptodate:no" "$(job phase):$(job code):$(npxcalled)"
+  chk="$(fux --check)"
+  is "no downgrade: the notice offers nothing"                        "0:0" "$(kv available "$chk"):$(kv behind "$chk")"
+  # the same x.y.z but a build made BEFORE the release was published is older: updated as before
+  stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL - 86400))
+  fux --yes >/dev/null
+  is "no downgrade: a build older than the release still updates"     "yes" "$(npxcalled)"
+  chk="$(fux --check)"
+  is "no downgrade: ...and the notice offers it"                      "1" "$(kv available "$chk")"
+  # no stamp, a lower x.y.z: an ordinary npm install that is behind
+  printf '0.6.0\n' > "$XRT/.version"; stamp "" ""
+  fux --yes >/dev/null
+  is "no downgrade: an unstamped older release still updates"         "yes" "$(npxcalled)"
+  # a higher x.y.z than npm's latest is ahead whatever its stamp says
+  printf '0.8.0\n' > "$XRT/.version"; stamp "" ""
+  fux --yes >/dev/null
+  is "no downgrade: a higher x.y.z than npm's latest never runs npx"  "no" "$(npxcalled)"
+  # a clone is judged by git, and a .build beside it changes nothing
+  printf '0.7.0\n' > "$XRT/.version"; stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL + 2592000))
+  bump 0.7.5
+  fux_clone() { rm -f "$UP/calls"; ( cd "$UP" && env HOME="$UP/home" PATH="$UP/stub:$PATH" GHOSTFLEET_LAUNCH_AGENTS="$B/agents-none" \
+          GHOSTFLEET_NPM_REGISTRY="http://127.0.0.1:$(cat "$XPORT")" "$XRT/bin/fleet-update" --repo "$B/clone" --yes </dev/null 2>&1 ); }
+  fux_clone >/dev/null
+  is "no downgrade: a clone still follows its branch, npx unasked"    "$(git -C "$B/origin" rev-parse HEAD):no" "$(git -C "$B/clone" rev-parse HEAD):$(npxcalled)"
+  kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null
   rm -rf "$UP"
 else
   skip "ghostfleet update" "git not available"
@@ -36036,6 +37012,171 @@ STUB
   rm -rf "${OC:?}"
 else
   skip "one conversation, one slot" "node, jq or tmux missing"
+fi
+
+# ── AN EXITED SESSION COMES BACK ON ITS OWN CONVERSATION ─────────────────────
+# A lead typed /exit, pressed Enter on "press Enter to resume it here", and got a brand-new
+# conversation, with its own sitting in the folder; the start before that had done the same.
+# Two causes, each reproduced here against the real launchers and the real hook:
+#   X1  the install was reached through a symlinked directory (a home folder renamed, the old
+#       name left as a link, ~/.local/bin's links still spelled the old way). Node resolves the
+#       main module through symlinks and argv[1] does not, so lib/slot-claim.mjs's "am I the
+#       program" never matched: pick, fallback and held all did nothing and exited 0. The
+#       launcher read that as "this slot has nothing" and started fresh — and read `held`'s
+#       empty exit 0 as a holder, refusing every explicit id;
+#   X2  SessionEnd deletes a session's record, so after a plain /exit nothing named the slot's
+#       conversation: it came back only if it was the folder's newest unclaimed one, a one-shot
+#       run in the same folder a second later beat it, and another card could take it;
+#   X3  agent-here's relaunch carried the FIRST start's environment, so a spawned worker
+#       (CLAUDE_FLEET_FRESH=1) started fresh on every "resume it here";
+# and when a slot's conversation exists but cannot be resumed, the fresh start says so, with
+# the id, where it can still be read once the TUI has drawn over it.
+#   WATCHED GOING RED: with slot-claim's guard back on pathToFileURL(argv[1]) X1's three rows
+# fail (fresh, fresh, refused); without the hook's .last block X2's first two fail (the
+# one-shot, then the lead's own taken by another card); without relaunch_env X3 starts fresh.
+group "an exited session comes back on its own conversation"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  EX="$(cd "$(mktemp -d "$TEST_RUNS.$$.exit.XXXXXX")" && pwd -P)"
+  EXW="$EX/acme-api"; EXC="$EX/home/.claude"; EXF="$EXC/fleet"
+  mkdir -p "$EXW" "$EXF" "$EX/bin" "$EX/home"
+  EXP="$EXC/projects/$(printf '%s' "$EXW" | sed 's#[/.]#-#g')"; mkdir -p "$EXP"
+  EXS=cf-acme-api
+  cat > "$EX/bin/claude" <<STUB
+#!/bin/sh
+[ "\$1" = agents ] && exit 0
+[ "\$1" = --help ] && exit 0
+printf '%s\n' "\$*" > "$EX/argv.claude"
+STUB
+  chmod +x "$EX/bin/claude"
+  # The install, reached the way the machine above reached it: through a link to a directory.
+  ln -s "$ROOT" "$EX/install"
+  M=11111111-1111-4111-8111-111111111111   # the lead's, born as acme-api/master
+  Z=77777777-7777-4777-8777-777777777777   # a one-shot run in the same folder, nobody's
+  U=44444444-4444-4444-8444-444444444444   # nobody's, and old
+  W=88888888-8888-4888-8888-888888888888   # a worker's, born as acme-api/toolbox
+  exconvo() {   # id title-or-empty touch-stamp
+    local f="$EXP/$1.jsonl"
+    [ -n "$2" ] && printf '{"type":"custom-title","customTitle":"%s","sessionId":"%s"}\n' "$2" "$1" > "$f" || : > "$f"
+    printf '{"type":"user","cwd":"%s","message":{"role":"user","content":"which fields are duplicated?"}}\n' "$EXW" >> "$f"
+    touch -t "$3" "$f"
+  }
+  exrecord() {  # id slot ts
+    printf '{"session_id":"%s","sock":"%s","slot":"%s","pane":"%%0@1","cwd":"%s","transcript":"%s/%s.jsonl","status":"ready","ts":%s}\n' \
+      "$1" "$EXS" "$2" "$EXW" "$EXP" "$1" "$3" > "$EXF/$1.json"
+  }
+  exend() {     # id slot reason — the real hook's SessionEnd, from the pane of that slot
+    printf '{"hook_event_name":"SessionEnd","session_id":"%s","cwd":"%s","transcript_path":"%s/%s.jsonl","reason":"%s"}' "$1" "$EXW" "$EXP" "$1" "$3" \
+    | env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SLOT="$2" CLAUDE_FLEET_SOCK="$EXS" CLAUDE_FLEET_DIR="$EXF" \
+          CLAUDE_CONFIG_DIR="$EXC" CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  exlaunch() {  # launcher-path slot [env...] — prints the --resume id, or "fresh"
+    rm -f "${EX:?}/argv.claude"
+    ( cd "$EXW" && env -u ZELLIJ_SESSION_NAME -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH -u TMUX \
+        HOME="$EX/home" PATH="$EX/bin:$PATH" CLAUDE_CONFIG_DIR="$EXC" CLAUDE_FLEET_DIR="$EXF" \
+        CLAUDE_FLEET_SOCK="$EXS" CLAUDE_FLEET_NO_OBSERVE_CONTRACT=1 "${@:3}" \
+        /bin/bash "$1" "$2" 2>"$EX/stderr" )
+    if [ ! -f "$EX/argv.claude" ]; then echo "refused"
+    else r="$(sed -n 's/.*--resume \([^ ]*\).*/\1/p' "$EX/argv.claude")"; echo "${r:-fresh}"; fi
+  }
+  exconvo "$U" "" 202601010000
+  exconvo "$M" acme-api/master 202601020000
+
+  # X1: no record (SessionEnd took it), one conversation in the folder, the install via a link.
+  is "X1: through a symlinked install, slot-claim still answers as a program" "$M" \
+     "$(cd "$EXW" && node "$EX/install/lib/slot-claim.mjs" fallback --dir "$EXF" --sock "$EXS" --slot master \
+          --cwd "$EXW" --projects-dir "$EXP" 2>/dev/null | cut -d $'\x1f' -f1)"
+  is "X1: a lead relaunched through a symlinked install resumes its conversation" "$M" \
+     "$(exlaunch "$EX/install/bin/claude-here" master)"
+  is "X1: ...and an explicit id through it is resumed, not refused for a holder with no pid" "$M" \
+     "$(exlaunch "$EX/install/bin/claude-here" master CLAUDE_FLEET_RESUME="$M")"
+  # ...and the next one written that way. Everything the fleet runs from its install, asked
+  # of the line that decides "am I the program": argv[1] must be realpath'd before it is
+  # compared, because import.meta.url already is. lib/is-main.mjs is where that comparison now
+  # lives for every file, so it is the one file not asked (the smoke group "no file asks
+  # whether it is the script being run by itself" sweeps the whole tree for the inline form).
+  exbad="$(cd "$ROOT" && git ls-files -- 'bin/*.mjs' 'lib/*.mjs' 'mcp/*.mjs' 'hooks/*.mjs' 'mods/*.mjs' 'scripts/*.mjs' \
+     | grep -vxF lib/is-main.mjs \
+     | xargs grep -n 'process\.argv\[1\]' 2>/dev/null | grep 'import\.meta' \
+     | grep -vE 'realpathSync\(process\.argv\[1\]\)|real\(process\.argv\[1\]\)')"
+  is "X1: every installed .mjs compares a realpath'd argv[1] with import.meta.url" "" "$exbad"
+  for f in lib/pane-limit.mjs lib/accounts.mjs; do
+    # The same guard elsewhere: run through the link, the CLI must do something rather than exit 0
+    # in silence. pane-limit answers 1 ("not limited") on an empty pane; accounts prints a usage.
+    exo="$(cd "$EX" && node "$EX/install/$f" </dev/null 2>&1; echo "rc=$?")"
+    is "X1: $f runs as a program through a symlinked install" "yes" \
+       "$([ "$exo" != "rc=0" ] && echo yes || echo "no: $exo")"
+  done
+
+  # X2: the lead exits through the real hook. Its record goes; what it ended on stays.
+  exrecord "$M" master 1000
+  exend "$M" master prompt_input_exit
+  is "X2: SessionEnd still removes the record" "gone" "$([ -e "$EXF/$M.json" ] && echo there || echo gone)"
+  is "X2: ...and leaves which conversation the slot ended on" "$M" "$(jq -r .id "$EXF/$EXS.master.last" 2>/dev/null)"
+  # A one-shot in the same folder a moment later is the folder's newest, and nobody's.
+  exconvo "$Z" "" 202601030000
+  is "X2: the relaunch resumes the conversation the slot ended on, not the folder's newest" "$M" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  rm -f "${EXP:?}/$Z.jsonl"
+  is "X2: another card's fallback does not take the conversation a lead exited" "$U" \
+     "$(exlaunch "$ROOT/bin/claude-here" notes)"
+  # A later session in the slot outranks what it ended on before: the newest of the slot's own.
+  exconvo "$W" acme-api/master 202601040000; exrecord "$W" master "$(( $(date +%s) + 60 ))"
+  is "X2: a later session in the slot (its record newer) wins over an older exit" "$W" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  rm -f "${EXF:?}/$W.json"
+  # /clear moves the slot on: the session it ended is not the one to come back to.
+  rm -f "${EXF:?}/$EXS.master.last"; exrecord "$M" master 1000
+  exend "$M" master clear
+  is "X2: a /clear does not leave the cleared conversation as the slot's last" "none" \
+     "$([ -e "$EXF/$EXS.master.last" ] && jq -r .id "$EXF/$EXS.master.last" || echo none)"
+  exrecord "$M" master 1000; exend "$M" master prompt_input_exit
+
+  # Held elsewhere: not resumed into a second pane, NOT swapped for the folder's newest, and said.
+  exconvo "$Z" "" 202601030000
+  ( exec -a "claude --resume $M" sleep 60 ) & EXH=$!; disown "$EXH"
+  sleep 0.3
+  rm -f "${EXF:?}/$EXS.inbox"
+  is "held: a slot whose conversation another process has open starts fresh, not on the folder's newest" "fresh" \
+     "$(exlaunch "$ROOT/bin/claude-here" master)"
+  is "held: ...saying which conversation it did not resume" "yes" \
+     "$(grep -q "NOT resuming — $M is this slot's conversation" "$EX/stderr" && echo yes || echo "no: $(cat "$EX/stderr")")"
+  is "held: ...and filing it where it can be read after the TUI draws" "yes" \
+     "$(grep -q . <<< "$(awk -F'\t' -v id="$M" '$2=="master" && $3=="need-you" && index($4, id)' "$EXF/$EXS.inbox" 2>/dev/null)" && echo yes || echo no)"
+  reap "$EXH"
+  rm -f "${EXP:?}/$Z.jsonl" "${EXF:?}/$EXS.inbox"
+
+  # X3: "press Enter to resume it here", in a real pane, under agent-here. The worker was spawned
+  # with CLAUDE_FLEET_FRESH=1; its first start is fresh, and the stub then plays a session that
+  # ends: the hook's SessionEnd for the conversation it was on, then exit.
+  cat > "$EX/bin/claude" <<STUB
+#!/bin/sh
+[ "\$1" = agents ] && exit 0
+[ "\$1" = --help ] && exit 0
+printf '%s\n' "\$*" >> "$EX/argv.log"
+sleep 2
+printf '{"hook_event_name":"SessionEnd","session_id":"%s","cwd":"%s","reason":"prompt_input_exit"}' "$W" "$EXW" \
+  | CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_NOTIFIER=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+STUB
+  chmod +x "$EX/bin/claude"
+  exconvo "$W" acme-api/toolbox 202601050000; exrecord "$W" toolbox 2000
+  rm -f "${EX:?}/argv.log"
+  env -u TMUX HOME="$EX/home" PATH="$EX/bin:$ROOT/bin:$PATH" tmux -L "$EXS" new-session -d -s toolbox -c "$EXW" -x 120 -y 30 \
+    -e CLAUDE_CONFIG_DIR="$EXC" -e CLAUDE_FLEET_DIR="$EXF" -e CLAUDE_FLEET_SOCK="$EXS" -e CLAUDE_FLEET_FRESH=1 \
+    -e CLAUDE_FLEET_AGENT=claude -e CLAUDE_FLEET_MIN_RUN=1 \
+    -e CLAUDE_FLEET_NO_OBSERVE_CONTRACT=1 -e CLAUDE_FLEET_KNOW=off -e CLAUDE_FLEET_NOTIFIER=off \
+    "exec /bin/bash $ROOT/bin/agent-here toolbox" 2>/dev/null
+  ei=0; while ! grep -q "press Enter" <<< "$(tmux -L "$EXS" capture-pane -p -t toolbox 2>/dev/null)" && [ "$ei" -lt 150 ]; do sleep 0.1; ei=$((ei+1)); done
+  is "X3: a spawned worker's first start is fresh, as asked" "fresh" \
+     "$(grep -q -- --resume <<< "$(head -1 "$EX/argv.log" 2>/dev/null)" && echo resumed || echo fresh)"
+  tmux -L "$EXS" send-keys -t toolbox Enter 2>/dev/null
+  ei=0; while [ "$(wc -l < "$EX/argv.log" 2>/dev/null | tr -d ' ')" -lt 2 ] && [ "$ei" -lt 100 ]; do sleep 0.1; ei=$((ei+1)); done
+  is "X3: \"press Enter to resume it here\" resumes the conversation that pane just ended" "$W" \
+     "$(sed -n '2s/.*--resume \([^ ]*\).*/\1/p' "$EX/argv.log" 2>/dev/null)"
+  tmux -L "$EXS" kill-server 2>/dev/null
+  rm -rf "${EX:?}"
+else
+  skip "an exited session comes back on its own conversation" "node, jq or tmux missing"
 fi
 
 # ── a run leaves no fleet-serve it did not find ──────────────────────────────
@@ -39999,7 +41140,10 @@ if command -v node >/dev/null 2>&1; then
   # about what a query reaches (names, accents, the hidden leads), what clearing gives back, that
   # nothing moves, and that Enter picks without authorizing. Watched red against staging's web/:
   # 25 of 43. The second-Enter row is green there for lack of a sheet to open, so it was watched
-  # red on a copy that left the focus on Allow: one grant, from a key pressed twice.
+  # red on a copy that left the focus on Allow: one grant, from a key pressed twice. The consent at
+  # localhost asks for this browser's passkey once one is set up (fleet-serve gateWindow,
+  # 'connect-app'), in a browser with a virtual authenticator: 9 of its 11 rows are red against the
+  # web/ before it; the 2 left are the empty install, which asks for none either way.
   CPS="$(mktemp -d "$TEST_RUNS.$$.picker.XXXXXX")"
   node "$ROOT/test/helpers/connect-picker-check.mjs" > "$CPS/rows" 2> "$CPS/err"
   is "connect picker: harness completed" "0" "$?"
@@ -40145,6 +41289,15 @@ else
 fi
 
 
+# A HANG IN THIS HELPER IS A RED ROW NAMING ITS STEP, not a silent shard: a macOS job sat 17
+# minutes here until its timeout, the helper's rows printed and its finally run, held alive by a
+# Chrome a failed launch() had left running. Every step has a deadline; past it the helper stops
+# what it started, prints its rows and one naming the step, and exits. WATCHED GOING RED: the
+# other site's page never finishing (stuck in that step, exit 1 after 94s, nothing left running);
+# the browser's launch failing after Chrome started (the committed helper and lib/browser.mjs
+# still running at a 60s cap with Chrome alive and the servers gone, which is what the job left;
+# now a row naming the launch, in 5s); and the finally waiting on a server never told to stop
+# (stuck in the stopping, after 67s).
 group "fleet-serve: local trust and chat authorize terminals and editors"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   LT="$(mktemp -d)"
@@ -40155,7 +41308,11 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "local-trust helper produces its rows" "yes" "$([ "$(grep -c "$US" "$LT/rows")" -ge 40 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
-    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+    # #NA: the Mac's server rows off a Mac, where the question does not arise. #SKIP stays for
+    # what the machine lacks, such as uid 0 for the Linux different-uid row.
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    elif [ "$name" = '#NA' ]; then na "$want" "$got"
+    else is "$name" "$want" "$got"; fi
   done < "$LT/rows"
   rm -rf "$LT"
 else
@@ -40207,6 +41364,12 @@ fi
 #   that crashed three times says so with the last lines its pane showed;
 #   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
 #   is Ghosts and Settings with every fleet address landing on Ghosts;
+#   a key under ~/.claude with no keys setting is a box, saved into that profile's store, and the
+#   same ghost's fleet-secret runs a command with it with no second ask; with keys turned off for
+#   it from the owner's terminal, a key question is refused when asked and one answered after is
+#   refused at the answer, in English and Spanish. Watched red one break at a time: no entry read
+#   as off (2), off ignored (5), the words changed (3), the refusal when asked gone (5), the
+#   answer's Spanish dropped (1);
 #   Ask me first: the hook a ghost's settings name holds a call for each switch and lets it run
 #   with that switch off, holds what it cannot read, holds a rule of the owner's only once they
 #   confirmed its exact form, and refuses what keeps it safe; Allow once runs one call, Always
@@ -40318,6 +41481,234 @@ else
   skip "Ghosts: Use the screen on a Mac" "node missing"
 fi
 
+# ── Ghosts: a browser of its own ──
+# test/helpers/ghost-browser-check.mjs: lib/ghost-browser.mjs and mcp/ghost-browser.mjs driven over
+# stdio the way a session drives them, asking a stand-in server, on a stand-in site
+# (test/helpers/stub-portal.mjs), with a real headless Chrome or Chromium. What it holds: the browser
+# is found (a system one before Playwright's, a full one before a headless shell) and named in words
+# when it is not, and nothing is installed; it runs headless over --remote-debugging-pipe and no
+# process of it listens on a TCP port; its profile is in the ghost's 0700 state folder, outside its own, told
+# no password manager, no autofill, no session restore; every call is asked first, with what is
+# really at the ref and its frame's own origin, and a held press sends nothing; a password, a
+# username and a code are typed and never seen, not in an answer, the tree, a picture, a check, stderr
+# or the profile left behind; a picture covers every secret field and takes the covers off again;
+# shown to the owner (through a stand-in launcher, so no window ever opens) it is the same profile,
+# still signed in, and the ghost's tools do nothing until it is given back; and the session's end
+# leaves no process of it and no Singleton* lock. And it is no way around the guard: every request
+# of every target (a page, a frame of another site, a worker, a tab a page opens, a redirect,
+# location=) is checked before it runs, against a stand-in fleet that counts what reached it. A
+# file: address, the fleet's port and /api/ on any port of this machine are refused, and nothing
+# reaches the stand-in, while another port of this machine still loads; a download saves nothing,
+# a file chooser closes empty, permission prompts are denied, and a PDF is still drawn. Watched
+# red, one break at a time: a debugging port
+# added (3 rows), no covers (4), covers left on (1), cookies not carried over a relaunch (2), no
+# teardown (8), a hold read as allow (4), a password's text sent to the check (2), a value in an
+# answer (4) and on stderr (3), the tree showing values (3), tools working while shown (5), the
+# page's origin for a frame's field (4), a Mac's window started without open -g (2), a filled field
+# not kept out of the saved session (2: Default/Sessions held the username and the code), the
+# socket left at the umask (1), the password manager on (4: the profile kept the password), the
+# code field unflagged (1), frames outside the live view (2), a silent server read as yes (1),
+# `since` taken as now (1), a covered button clicked anyway (1), and a closed window left as shown
+# (2). Closing the pipe ends the browser by itself, which is why no teardown turns only the
+# shown window's rows red: that one is reached over a port. Then the network rule: no Fetch on any
+# target (10), the fleet rule off (14), the ports a check answer names ignored (1), the scheme rule
+# off along with open's own check (4), targets let run before they are armed (2: a frame of
+# another site fetched the fleet, a tab a page opened was not held), no `refused` in a press's
+# did (1), downloads allowed (1), file choosers not intercepted (1), permissions not denied (1),
+# the PDF viewer's own files refused (2), the v4-in-v6 spelling of this machine missed (1), and
+# /api/ read without decoding (1). open's own check off alone turns nothing red, and that is the
+# point of it: the network layer holds both open rows by itself. The profile is searched twice,
+# once right after the sign-in: Chrome saves a tab's last few pages, and the pages the network
+# rows visit would push the filled sign-in out of Default/Sessions before the end.
+# And the value, wherever the page takes it (docs/ghosts/browser.md §4). A password is not filled
+# into a GET form (method=get, no method, a submit button or an image button outside the form with
+# formmethod=get, and a form that turns into one while the value is on its way), and is not even
+# asked of the server for one, and the owner hears of it; a field in no form is filled as before. A
+# sign-in whose next page puts the password in its address, title, text and a link has [secret] in
+# its place in click's answer, tree, tabs, wait, the did the server is told and the owner's state, in
+# each spelling (as it is, as a script and as a form encode it), and wait cannot be asked a piece of
+# it. A field the page replaces, clones or turns into a text one is [secret] in the tree and a solid
+# box in a picture, in a frame too, whichever of tree, look or a key reads it first, and stays so
+# after a key; the ordinary field beside it is not. Watched red, one break at a time: the GET test
+# off (13: the GET rows, the flip, and both profile searches, since the GET form then put the
+# password in the address and the browser's history kept it), the test before the value is fetched
+# off alone (4: the server was asked), the test in the set off alone (1: the flip), a field in no
+# form read as a GET form's (4), results not scrubbed (3), the checks not scrubbed (1), the owner's
+# state not scrubbed (1), wait matched against the page's own text (1), the tree not covering by
+# value (4), look not covering by value (4: the swap rows read it before the tree does, because a
+# field found either way is a secret field to both after), no field kept as secret once found (2),
+# and a key not reading its field first (1).
+#
+# The cover follows the value further, and the keys that would carry it are not pressed. A page
+# that writes a filled value into its own text has it covered there in a picture (a line, a line in
+# an open shadow root, a line in a frame of the same site), and the line beside them that holds
+# nothing is not. A frame whose text cannot be read gets no picture: shown in this process, with the
+# browser's answer to that read made an exception, since no page can make it fail by itself. A code
+# a page spreads over one-character boxes leaves every box [secret] in the tree with no digit, and
+# covered in a picture, whether the code went into the first box or into a field of its own; five
+# ordinary boxes on a page no code went into are as they were. While a field anywhere holds a
+# filled value, key refuses every key that copies, cuts or pastes, in fixed words, in another tab
+# too and on what is left of a value, and after done presses them again. The Control+V row is the
+# Linux run that carried a password into another field. With the refusal off, in a Linux container,
+# it went red on the words and on that field's value both: the paste landed. On a Mac those keys
+# moved nothing, so there the words alone go red. Watched red on a Mac, one break at a time:
+# the engine at the commit before this (11: every one of these rows but the controls), no text
+# covered (3, the unreadable frame's too, as nothing is read), an unreadable frame's text taken as
+# nothing to cover (1), shadow roots not walked for text (1), only the top frame's text read (2),
+# the boxes not found by tree (1) or by look (1), a box holding part of the code not counted (2),
+# every group of one-character boxes taken as a code's (2: the five ordinary boxes), the refusal off
+# (4), only the current tab read (1), the fields already marked secret not asked (1), and the
+# refusal always on (1: after done).
+#
+# And where a press went when its page goes there late (lib/ghost-browser.mjs settle): a sign-in
+# form that sends itself 680 ms after the press, after the press's first 600 ms and before its answer
+# is read at about 760, with the server holding its answer a second, is navigated to the code page;
+# so is one sent at 750 ms with no hold, the shape a slow runner showed, which lands while the old
+# page is being read. The other way, a press that changes the page says changed, and one that changes
+# nothing while a frame of it starts loading late is answered while that frame still waits. Watched
+# red, one break at a time: settle() as it was (1: the 680 ms row; the 750 ms one is a race, red 2
+# times in 20 here), and a late check that also waits on a loading frame (1: the frame row, which then
+# sat out the frame's 4 s and read its new page as changed). A late check on a navigation that has
+# landed rather than one that has started turns nothing red: a call into a page whose navigation is
+# pending does not return until it lands, so signature() waits for it either way.
+group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
+if command -v node >/dev/null 2>&1; then
+  GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-check.mjs" "$GB" > "$GB/rows" 2> "$GB/err"
+  is "browser helper exits cleanly" "0" "$?"
+  is "browser helper: no errors" "" "$(cat "$GB/err")"
+  # With no browser here the real runs are one #SKIP row, and the rest still run.
+  gbmin=100; grep -q '^#SKIP' "$GB/rows" && gbmin=25
+  is "browser helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GB/rows")" -ge "$gbmin" ] && echo yes || echo "no: $(wc -l < "$GB/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GB/rows"
+  rm -rf "$GB"
+else
+  skip "Ghosts: a browser of its own" "node missing"
+fi
+
+# ── Ghosts: a ghost's browser reaches only the internet ──
+# test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
+# connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
+# global IPv6 and a public IPv4 address of "this machine") and a stub resolver, with every connection
+# it makes recorded; this machine's real interfaces, by kind and count; and a real browser launched
+# with the engine's own arguments and preferences, whose WebRTC and WebTransport UDP is counted at
+# loopback against a control browser that has neither. Nothing binds anywhere but loopback, and this
+# machine's private LAN address for one row when it has one.
+#   Watched red, one break at a time: this machine's own addresses not consulted (5 rows), no v4
+# address read inside a v6 one (6), the shared range left out (1), its own names not consulted (3),
+# a lookup not kept between check and connect (2), a refusal judged on the first address only (4),
+# a stub port that ignores the fleet's (1), any SOCKS command connecting (1), no WebRTC preference
+# (1), and loopback left out of the proxy (3: fetch, WebSocket and WebTransport); and, for the
+# address forms below the v6 words, the local-use NAT64 prefix read at one length only, Teredo
+# and 198.18.0.0/15 left out (see the break table in the PR that added them).
+group "Ghosts: a ghost's browser reaches only the internet: never this computer or its network, by any name, address, port or protocol"
+if command -v node >/dev/null 2>&1; then
+  GN="$(mktemp -d "$TEST_RUNS.$$.gn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-net-check.mjs" "$GN" > "$GN/rows" 2> "$GN/err"
+  is "net helper exits cleanly" "0" "$?"
+  is "net helper: no errors" "" "$(cat "$GN/err")"
+  # With no browser here the browser's rows are one #SKIP row, and the rest still run.
+  gnmin=22; grep -q '^#SKIP' "$GN/rows" && gnmin=18
+  is "net helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GN/rows")" -ge "$gnmin" ] && echo yes || echo "no: $(wc -l < "$GN/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GN/rows"
+  rm -rf "$GN"
+  # The suite's way through is the suite's: outside test/ the stub ports' name is in the one file that
+  # reads it (lib/ghost-net.mjs STUB_ENV), and nothing else names, sets or writes it.
+  is "only the suite names a ghost's browser's stub ports: outside test/, lib/ghost-net.mjs alone" "lib/ghost-net.mjs" \
+     "$(git -C "$ROOT" grep -l 'GHOSTFLEET_BROWSER_STUB_PORTS' -- . ':!test' 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+else
+  skip "Ghosts: a ghost's browser reaches only the internet" "node missing"
+fi
+
+# ── Ghosts: the live view of a ghost's browser ──
+# test/helpers/ghost-view-check.mjs: lib/ghost-view.mjs and its routes in bin/fleet-serve.mjs, on a
+# throwaway fleet-serve with a phone enrolled by a synthetic passkey, the ghost's real browser tool
+# on the stand-in site, and a stand-in check that counts what it is asked; then the sheet
+# (web/ui/browser-view.jsx) in a browser of its own, once the ghost's has closed.
+# What it holds: frames only while the browser is shown as the view; the owner's click and text
+# reach the page with nothing asked of the check; the terminal's gates, and the owner's alone; a
+# slow reader is dropped frames, and what waits for it stays small; a second view of one ghost takes
+# its one stream and the first is told; no frame or typed word in the log or the audit; and the
+# sheet shows the browser only from a press, maps a tap, a drag and the keys, says so when it was
+# taken and comes back only from Open here, moves nothing between its states, and keeps nothing
+# typed once closed.
+# Each row was watched go red on its own break:
+#   - the server:
+#       - the not-view check out of the open (a ticket while headless);
+#       - the bounds out of the input check (a press off the page let through);
+#       - Origin checked only when present (a socket without one opened);
+#       - a view's ticket left unspent (opened twice);
+#       - the `by` refusal out (a ghost's caller got a ticket);
+#       - an app's bearer read as a session (it got one);
+#       - the slug not checked against the roster (409 for a ghost that is not there);
+#       - frames sent as text (the binary row);
+#       - text refused at the bridge (/form got an empty note);
+#       - an ack that lets nothing more go (the reader that keeps up);
+#       - a pump that never drops (the never-answering and the stalled reader, the second with no
+#         bound on its queue);
+#       - the bridge logging its inputs (the canary row);
+#       - no closed audit row;
+#       - the take left out (the older of two views kept its last picture and said live);
+#       - the engine starting a cast that is already running (refused by Chrome, which left neither
+#         view with a frame);
+#       - a start Chrome refused left marked as running, and a reset that kept the cast (each told
+#         the next view yes and gave it nothing).
+#   - the sheet:
+#       - a mount that may show;
+#       - a reconnect that may show;
+#       - Hide offered when nothing is shown;
+#       - the foot drawn only once live;
+#       - the desk's width cap left on the phone (the sheet 32 short of the right edge);
+#       - the [hidden] rule gone (the empty picture drawn);
+#       - x left unscaled (640 read as 159);
+#       - a slop no drag passes (a press);
+#       - Enter out of the key map;
+#       - a draft kept in sessionStorage;
+#       - the canned frame's path wrong;
+#       - a Spanish word removed (Open here's);
+#       - the taken word unread, the line then dropping with no code (it came back on its own);
+#       - a 4010 read as a dropped line (the same);
+#       - an Open here that shows the browser.
+# A draft written in flush() did NOT turn the storage row red: insertText arrives through
+# beforeinput, which goes to type() and never reaches flush. The break that counts is in type(),
+# which every typed path goes through.
+# Rows no break was run for, because each is the control of others:
+#   - the socket with no ticket (the terminal's own gate, which the reused ticket also holds);
+#   - "asked nothing for the owner's submit", whose control is the ghost's own press being asked
+#     and held;
+#   - the two pressed paths, which are the press-less rows' controls;
+#   - the tool ending cleanly.
+group "Ghosts: the live view shows the owner the ghost's browser and takes only the owner's input"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-view-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "live view helper exits cleanly" "0" "$?"
+  is "live view helper: no errors" "" "$(cat "$GV/err")"
+  # With no browser here the real runs are #SKIP rows, and the words and engine rows still run.
+  # It gives 38 with one; a floor near that is what notices the helper stopping partway.
+  gvmin=35; grep -q '^#SKIP' "$GV/rows" && gvmin=1
+  is "live view helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge "$gvmin" ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"
+    elif [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: the live view" "node missing"
+fi
+
 # ── Ghosts: memory decides how many, not a count ──
 # lib/ghost-capacity.mjs read from real captures (test/fixtures/memory): a Mac's vm_stat and ps, a
 # Linux host's meminfo, a 2 GB container's cgroup full and mostly cache, a container's /proc tree.
@@ -40342,6 +41733,247 @@ else
   skip "Ghosts memory" "node missing"
 fi
 
+# ── Ghosts: the browser's guard ──
+# test/helpers/ghost-browser-guard-check.mjs guard: lib/ghost-guard.mjs browserDecide, and the
+# server's browser-check (lib/ghosts.mjs browserCheck) on a throwaway fleet-serve with two ghosts
+# as files and stand-ins for every session command. What it holds: a press is read per kind and per
+# site, both ways (a POST form's submit, Send, Pay, Delete and Issue, each with its switch on and
+# off, in English and Spanish); a control with no name is held while any switch is on; a new site
+# (opening one, a link or a GET form to one, another port of this machine) is held as host, and the
+# same site is not; a submit held, Always for that site lets it through there and nowhere else; a
+# sign-in's submit is let through only after the server gave that sign-in's password, and only to
+# its own site; a password into another site is refused, not held, with every switch off; file:,
+# chrome:// and this server's /api/ are refused whatever the switches say, address for address as
+# the engine refuses them, and every port the server listens on (read from the process) is in every
+# answer; .browser and the switch's file are refused to Read, Grep, Glob and Bash however spelled,
+# and fleet-ghost browser to a ghost; the audit says what was typed, except into a secret field,
+# and where a press went without its query; sms-mac on needs a passkey and off does not. And the
+# fill, in ONE headless browser against the stub portal's /steal page, which moves the focus to a
+# frame of another site the moment its password field is selected or gets a key: the value is set
+# in the field itself, so the frame hears no key and no secret, and the form's submit says it
+# carries a sign-in just filled while the page's other form does not. And what a press SENDS
+# (docs/ghosts/browser.md §3), through the real engine against the stub's /press, asking this
+# server as the tool does: a type=button that POSTs by fetch, an onsubmit that sends by fetch and
+# stays, Enter in the one field of a form with no button, a beacon, a POST to another site, a
+# worker's POST, and a type=button that submits a POST form by script are each held, and the stub
+# counts that none arrived; the held page load leaves the page as it was, and the owner's Once lets
+# the same press go again; a Next link and a GET search pass; a sign-in's password and code submits
+# pass at the first press, and so does a press the owner's Once let through; Enter in a field is
+# judged by its form's button ("Pay now" is money); with the data switch off the press passes; an
+# owner's host rule reads what a press sent. Watched red, one break at a
+# time: reads held (1 row), the switches swapped between kinds (3), no submit kind for a POST form
+# (8: every row that presses one), no host kind for a new site (3), a nameless control read as
+# named (2), every press read as nameless (11), Enter in a form's field not its submit (1), a form
+# to its own site read as a new site (5), a password let into another site (3), a password into a
+# field that is not one (1), the address refusals off along with open's own scheme check (3),
+# every port of this machine refused as the fleet's (3: and the guard no longer agrees with the
+# engine), the path rule for .browser renamed (1: Read, Grep and Glob), the word rule off (the same
+# 1), both (2: Bash too, which either rule holds alone in every spelling here), a refusal that
+# reached the ghost's whole folder (2), the switch's file left unprotected (1), fleet-ghost browser
+# let through (1), no ports in the answer (2), the hold's id dropped (4), an Always for any site (1),
+# an Always kept for the wrong site (2), no Always for one nameless press (1), a sign-in's submit
+# let through with no password given (1), or to a form posting to another site (1), the server not
+# noting the password it gave (2), the typed text left out of its row (1), a password field's text
+# written in its row (1), a press's query kept (1), the check answered with Use a browser off (1),
+# sms-mac on with no passkey (1) and off needing one (1), the fill before this one, which focused
+# the field and sent keys (2: it said "filled", the sign-in's field stayed empty and the other
+# site's frame got the password), no sign-in claim on the submit (1), and a sign-in that cannot be
+# saved (3: the row that saves one, and the two that need it). And the audit words a fill the
+# engine refused for a GET form (lib/ghost-browser.mjs unfilled): without its words (1).
+# A password's grant is the form it went into (browserDecide, the server's noteFilled and
+# spendPassword, the engine's signinForm): its server rows record the form key and facts a browser
+# answers a fill with, and the real engine fills through the real browser-fill, which sets each
+# value through that browser's control socket, on the stub's /settings, /two, /newpw and /pair.
+# Watched red, one break at a time through GB_GUARD_SOURCE: the press's form not matched to the
+# fill's (1: another form on the site let through; on a real page the engine's own claim still
+# holds it), the first submit not spending it (2: a second submit let through, and the stub got
+# two), two password fields read as a sign-in (2), a new-password field read as one (2), the
+# new-password mark read after the fill turned the field's autocomplete off (1), a typed-into
+# password field ignored (1), an hour for five minutes (3), a spent password step taken as gone
+# (4: the code after it held, and the real sign-in stops at its code), and a press that says
+# nothing of its form (6: every engine row, the real sign-in included, since no press is one).
+# For what a press sends (docs/ghosts/browser.md §3, the stub's /press), each break against the
+# final tree: all of it at the branch point (12), the press's writes never asked (8), a write not
+# read as a submit (9), a Once or a sign-in's grant asked again (5: the real sign-in stops at its
+# password's submit, in the grant's own row above and in both of the seam's below; the other form's
+# row on /pair; and the press after a Once), no `by: once` from the server (1), the engine not
+# reading Enter's button (1) or the guard not judging it (2), a host rule not reading `sent` (1), a
+# held page load failed rather than answered 204 (2: an error page took
+# its place, and the Once had no form to press), and `sent` in the press's fingerprint (1). The seam
+# with the sign-in's grant, on the real sign-in: its two submits go as sign-ins with their page
+# loads unasked and the stub gets one POST of each; a type=button inside the code's form that POSTs
+# by fetch, between them, claims nothing and is held at its write, and the code still goes once;
+# and right after, the password filled into /settings, /two and /newpw is held at each press, with
+# no POST. Watched red with a press's writes passed whenever a fill is held for its site, whatever
+# the press's own answer (1: that type=button's write left). The code is filled with 12 s of its
+# 30 left, since the stub takes only the current one and the press between takes a second or two.
+#   Ruling 2. (i) A form the ghost typed into, any field of it, is no sign-in: on the server, at the
+# press and at the fill; on the engine, an email change beside the current password, and the real
+# login with its username typed, each held saying it typed. (ii) A sign-in's first submit asks which
+# page is its login, Once or No (Always a 409); Once keeps the form's action path, or a script's
+# write path; the next goes unheld, another path is held, Forget asks again. Watched red one break at
+# a time: the page not reading typedAny (2) or the server not keeping it from the fill (1), the guard
+# not reading it (4) or not saying `typed` (3), any learned page granting (5), no first-sign-in hold
+# (32), login out of ONCE_ONLY (10), a Once kept behind the learned page (4), learnLogin keeping
+# nothing (18), the check not given the learned pages (14), the held act losing its page (17), a
+# click that submits nothing claiming nothing (2: the script's sign-in) or claiming the code too (2:
+# the seam's type=button inside the code's form, and the code after it).
+# 97 rows with no browser here (the engine's are one skip), 126 with.
+group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
+if command -v node >/dev/null 2>&1; then
+  GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
+  is "browser guard helper exits cleanly" "0" "$?"
+  is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 97 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBG/rows"
+  rm -rf "$GBG"
+else
+  skip "Ghosts: the browser's guard" "node missing"
+fi
+
+# ── Ghosts: Use a browser, and who shows it ──
+# test/helpers/ghost-browser-guard-check.mjs switch: the same throwaway machine, with a stand-in for
+# the browser's control socket that counts every show and hide it is asked. What it holds: off, a
+# ghost's .mcp.json and enabledMcpjsonServers have no ghost-browser and the check refuses; a ghost
+# cannot turn it on (its own, another's, through fleet-ghost), and the owner's phone needs a passkey
+# to; on, ghost-browser is wired for that ghost alone and CLAUDE.md tells it of the browser; off
+# again takes all of that out and leaves its signed-in profile alone. Only the owner shows the
+# browser: a ghost cannot, a plain ask's choice of the same words does not, Not now does not, and an
+# ask that is not there does not; the owner's own press does, and so does Show the browser in the
+# ghost's own `fleet-ghost ask --browser`, a window where there is a display and the live view where
+# there is none (a window there is a 409 that says to show the view). Each takeover and give-back
+# is an audit row with the time. Watched red, one break at a time: the check answered with the
+# switch off (2), the owner's check dropped from the switch (2), on with no passkey (1), ghost-browser
+# never wired (1) and always wired (1), CLAUDE.md not told (1), no browser_display in the roster (2),
+# off deleting the signed-in profile (1), fleet-ghost browser gone (13: every row after it runs with
+# the switch off), one ghost's switch read as every ghost's (2), a ghost that shows its browser (6),
+# a plain ask's "Show the browser" that shows it (5), an ask that forgets it is a browser ask (7),
+# Not now that shows it (4), Show the browser that shows nothing (5), the ghost not told (1), the
+# roster's mode not read from the browser (1), the owner's press refused without an ask (5), no time
+# in the audit (1), ask --browser with the switch off (1), the not-running words (1), a dead socket
+# read as headless (2), a window with no display (2), an ask's show always a window (1),
+# WAYLAND_DISPLAY ignored (1), and the switch crossing a pairing (1).
+#   Its control socket is taken at every launch: a listener planted at the path with a token of its
+# own, then a launch, and fleet-serve reaches the engine, the listener gets no byte and its token is
+# refused; a newer launch beside an older one, and fleet-serve reaches the newer, a fill the older
+# asked for is refused and set nowhere, and the older one's end leaves the newer's socket and token.
+# Red with the old rule back, a live socket left to whoever answers (4); with the end removing
+# whatever is at the path (1); and bound at the path itself, unlinked first, with no rename (1).
+group "Ghosts: Use a browser is the owner's switch, and only the owner shows the browser"
+if command -v node >/dev/null 2>&1; then
+  GBS="$(mktemp -d "$TEST_RUNS.$$.gbs.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBS" switch > "$GBS/rows" 2> "$GBS/err"
+  is "browser switch helper exits cleanly" "0" "$?"
+  is "browser switch helper: no errors" "" "$(cat "$GBS/err")"
+  is "browser switch helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBS/rows")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$GBS/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GBS/rows"
+  rm -rf "$GBS"
+else
+  skip "Ghosts: Use a browser" "node missing"
+fi
+
+# ── Ghosts: case, links, the store's key and a browser's debugging port ──
+# test/helpers/ghost-guard-case-check.mjs: lib/ghost-guard.mjs on a throwaway HOME and ghosts home,
+# with a browsers' state root holding a cookie file and a token, and the secret store's key as a
+# file in a profile's fleet folder; asked of decide() and of the real hook. What it holds, both ways:
+# a Mac's disk folds case (and ſ, the Kelvin sign, ß, ligatures) and a Linux runner's does not, and
+# the guard measures the volume rather than the platform; where it folds, every case variant of the
+# guard's settings files, the browsers' state and the fleet commands is judged exactly as its
+# lowercase twin, through decide() off and on and the hook, and so is each of #360's review cases
+# (test/fixtures/ghost-guard-review-cases.json); the ghost's own files stay its own in any case,
+# and where the volume does not fold another case is another file. GF_GUARD_ALSO_FOLD=1 folds on
+# any volume, and no value of it turns folding off. A link to what the guard protects is refused in
+# every form, and one to the ghost's own file is not; a walk that follows links is held once with no
+# Always, in the ghost's own folder too, and plain grep -r, rg, find and cp -R stay free. security
+# naming the store's service is refused in any spelling, on and off, and another service is judged
+# as before; so is the key file, by path and by name. A loopback port with /json, /devtools or a
+# websocket, and DevToolsActivePort, are held once with no Always, on and off. The measure writes
+# nothing into a folder that has a name with a case: the hook is a new process per tool call. Watched
+# red, one break at a time: folding off (9), the volume measured as not folding (3), that and the
+# switch ignored, which is the ubuntu leg without it (10), a probe file on every measure (1), no link
+# rule (3), following walks free in the ghost's own folder (3), security not read (2), the store's
+# name not refused by word (2), no key files (3), no debugging-port hold (3), that hold not once-only
+# (3), a Mac's cp -r read as GNU's (1); and the tree before any of it, 23 of 37.
+group "Ghosts: the guard reads names in any case the volume folds, refuses links to what it protects and the store's key, and holds a browser's debugging port once"
+if command -v node >/dev/null 2>&1; then
+  GGC="$(mktemp -d "$TEST_RUNS.$$.ggc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-guard-case-check.mjs" > "$GGC/rows" 2> "$GGC/err"
+  is "guard case helper exits cleanly" "0" "$?"
+  is "guard case helper: no errors" "" "$(cat "$GGC/err")"
+  is "guard case helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GGC/rows")" -ge 36 ] && echo yes || echo "no: $(wc -l < "$GGC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GGC/rows"
+  rm -rf "$GGC"
+else
+  skip "Ghosts: case, links, the store's key and a debugging port" "node missing"
+fi
+
+# ── Ghosts: the leak test ──
+# test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
+# HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned
+# and driven over stdio as a session drives it, with ONE headless browser; three stub portals, one
+# for each way a code comes (an authenticator, the IMAP stub's mailbox, the fleet's SMS door); and a
+# push service stand-in that decrypts what it is sent. A password, a TOTP seed, an emailed code, a
+# texted code and the mailbox's password are made at run time (24+ random characters, never in the
+# source) and planted where the owner puts them. The tool asks fleet-serve to fill each value, and
+# fleet-serve sets it through the browser's control socket, whose path is the run's HOME plus 63
+# bytes: so that HOME is the short folder's own. Every tool is driven: three sign-ins reach the
+# stub's signed-in page and read it, a submit that is not a sign-in's is held with its id, and with
+# Use a browser off the same press is refused. Then each value is searched for as its bytes, its
+# first 16 characters, UTF-16, base64 and base64url at each alignment, URL- and form-encoded and hex
+# (the seed as its key bytes too) in every MCP result, the tool's stderr, the serve log, the audit,
+# the push and Telegram outboxes, .ghost.json, the ghost's folder, the browser's profile (by
+# PROFILE_DIR), the run's own run.txt and pictures, and the whole run folder; a control row first
+# proves the search finds each value in each of those forms. A row names the sink and the form on a
+# hit, never a byte. Watched red, one break at a time, through GB_LEAK_SOURCE: browser-fill's audit
+# row writing the value it set (2: the audit and the run folder), autocomplete=off left out of the
+# fill (3: the profile, the ghost's folder and the run folder; the emailed and texted codes land in
+# Default/Sessions as UTF-16 only, so a search for the raw bytes passes), the email reader logging
+# the message it fetched (2: the serve log and the run folder), fleet-serve logging the line it
+# sends the browser's socket (2: the same), and the tool writing the fill it was sent to its stderr
+# (1). An answer of browser-fill that carries the value is the sign-ins group's row: the tool keeps
+# only `ok` and the words of an answer, so no sink here would see it.
+# Between the sign-ins and the held submit, presses on the stub's /press that send by script
+# (docs/ghosts/browser.md §3): held, a Next link and a GET search pass, each sign-in's submits passed
+# at the first press with each stub getting one POST of each, and with the data switch off the
+# press passes. The first sign-in's code page has a type=button inside the code's form that POSTs
+# by fetch, pressed once the code is in: held at its write, and Enter still signs in. After the
+# sign-ins, the password filled into /settings, /two and /newpw: each press held, no POST. Watched
+# red: all of it at the branch point (4), the press's writes never asked (4), a sign-in's grant
+# asked again (5: the three sign-ins, the type=button's row, which never reached its code page,
+# and the row that says their first press passed), and a press's writes passed whenever a fill is
+# held for its site (4: the type=button and the three /press rows, after the fills into /settings).
+# A held page load failed rather than answered 204 is not caught here (0) but in the guard's group.
+group "Ghosts: no byte of a sign-in's password, seed or code leaves the fill"
+if command -v node >/dev/null 2>&1; then
+  GBL="$(mktemp -d "$TEST_RUNS.$$.gbl.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-leak.mjs" "$GBL" > "$GBL/rows" 2> "$GBL/err"
+  is "leak test helper exits cleanly" "0" "$?"
+  is "leak test helper: no errors" "" "$(cat "$GBL/err")"
+  # 36 rows with a browser; with none, the rows before the browser and its skip.
+  GBL_WANT=38
+  if grep -q '^#SKIP' "$GBL/rows"; then GBL_WANT=3; fi
+  is "leak test helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBL/rows")" -ge "$GBL_WANT" ] && echo yes || echo "no: $(wc -l < "$GBL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GBL/rows"
+  rm -rf "$GBL"
+else
+  skip "Ghosts: the leak test" "node missing"
+fi
+
 # ── Ghosts: one that dies comes back ──
 # lib/ghosts.mjs keep() on a scratch fleet with real sessions (the real fleet-companion, agent-here
 # and fleet-stop; only the agent is a stub), killed here by the pids tmux reports. What it holds: a
@@ -40349,11 +41981,20 @@ fi
 # owner stopped stays stopped; three crashes in ten minutes leave it stopped with the last lines its
 # pane showed, and the owner is told once; with memory full it waits and says so once instead of
 # looping, and a Start is refused; after the machine restarts, every ghost that was running comes
-# back and the stopped one does not.
+# back and the stopped one does not. Use this computer on restarts nothing; off restarts it on the
+# same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
+# loaded) is a new process whose socket was bound after the switch went off. Red with the off's
+# restart removed from setComputer (4).
+# The sign-in pane, on a stub Claude that draws real captures: a cold one (blank for 6 s, its link
+# 7 s behind its chooser) is waited for and gives the sheet 2.1.332's boxed link; one still drawing
+# at the deadline is said as slow and left up, and nothing is typed into it; one settled on a
+# screen no sign-in answers is ended, and the refusal says what it showed; a plain `claude` is asked
+# with no config dir, never let update itself. Watched red on staging's runtime (7, and then the
+# helper stops at the plain `claude` row, which staging has no function for).
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"
-  node "$ROOT/test/helpers/ghost-keeper-check.mjs" > "$GKP/rows" 2> "$GKP/err"
+  node "$ROOT/test/helpers/ghost-keeper-check.mjs" "$GKP" > "$GKP/rows" 2> "$GKP/err"
   is "keeper helper exits cleanly" "0" "$?"
   is "keeper helper: no errors" "" "$(cat "$GKP/err")"
   is "keeper helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GKP/rows")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$GKP/rows") rows")"
@@ -40364,6 +42005,21 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$GKP"
 else
   skip "Ghosts keeper" "node or tmux missing"
+fi
+
+group "Ghosts: a restart's idle look reads the box with attributes, so a dim placeholder is not typing"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GIL="$(mktemp -d "$TEST_RUNS.$$.gil.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-idle-look-check.mjs" > "$GIL/rows" 2> "$GIL/err"
+  is "idle-look helper exits cleanly" "0" "$?"
+  is "idle-look helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GIL/rows")" -ge 8 ] && echo yes || echo "no: $(wc -l < "$GIL/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIL/rows"
+  rm -rf "$GIL"
+else
+  skip "Ghosts idle look" "node or tmux missing"
 fi
 
 # ── Ghosts across a pairing: one screen, both machines' ghosts ──
@@ -40395,6 +42051,64 @@ fi
 #   the vm going offline as one row under its heading with nothing above it moving.
 # Watched red against origin/feat/agents-mode's runtime, which refused every ghost route from a
 # pair, and against copies broken one row at a time (listed in the PR).
+group "Sign-in codes by email: an IMAP stub's newest code from the right sender, read only"
+# lib/otp-imap.mjs against test/helpers/imap-stub.mjs: a TLS IMAP server on 127.0.0.1 that writes
+# down every command it is sent and answers a write as if it had done it, so a reader that writes
+# is caught by what it SENT, not by what changed. The rows: the newest code from the sign-in's
+# sender after the moment it asked, never an older one or another sender's; EXAMINE and never
+# SELECT, no STORE, COPY, MOVE, EXPUNGE or DELETE, every body as BODY.PEEK[]; a password with a
+# quote, a backslash and non-ASCII goes as a literal; quoted-printable latin-1, base64 HTML and an
+# encoded From all read; a code that arrives during the wait is found by the next round; a wait
+# that runs out and a refused password say so in plain words with no code in them; and a
+# certificate from a CA nobody added, or for another name, is refused before a single command
+# goes out (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off).
+if command -v node >/dev/null 2>&1; then
+  GIM="$(mktemp -d "$TEST_RUNS.$$.otpimap.XXXXXX")"
+  node "$ROOT/test/helpers/otp-imap-check.mjs" > "$GIM/rows" 2> "$GIM/err"
+  is "email-code helper exits cleanly" "0" "$?"
+  is "...without complaining"            ""  "$(head -2 "$GIM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 17 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GIM/rows")" -ge 17 ] && echo yes || echo "no: $(grep -c "$US" "$GIM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GIM/rows"
+  rm -rf "$GIM"
+else
+  skip "Sign-in codes by email" "node missing"
+fi
+
+group "Sign-in codes by SMS: the token is the door, a code lives ten minutes, and it crosses the pairing to the machine that asked"
+# lib/otp-sms.mjs, the /api/sms door and the signed /api/sign-in-codes/take, on two real
+# fleet-serves paired with each other (laptop and vm). The phone posts to the laptop; a ghost on
+# the vm is signing in. The rows: no token, a wrong one, an app's, a cut one and a revoked one
+# are each a bare 401; a text lives ten minutes (an injected clock, nobody waits), in memory, cut
+# at 2 KB; the vm's fill takes the laptop's code across the pairing and the take removes it, so
+# it is used once, while another sender's stays; only a paired machine may take one, not the
+# desk and not a phone; a door is made, listed and revoked on its own machine, and from the
+# paired machine's Connected apps; and no text, sender, code or token lands in either machine's
+# log, audit or home. The Mac's Messages is read off a chat.db made here with sqlite3 (a code
+# kept only in attributedBody, older and outgoing messages left), and a database it cannot open
+# says Full Disk Access; those rows are #NA off a Mac. The owner's own chat.db is never opened:
+# every reader is pointed at a throwaway path first.
+if command -v node >/dev/null 2>&1; then
+  # Each machine's home goes in $GSM, whose name is short: b's ghost's browser is stood in for by a
+  # control socket under its home, and a Mac holds a socket path of 103 bytes.
+  GSM="$(mktemp -d "$TEST_RUNS.$$.sms.XXXXXX")"
+  node "$ROOT/test/helpers/otp-sms-check.mjs" "$ROOT" "$GSM" > "$GSM/rows" 2> "$GSM/err"
+  is "SMS-code helper exits cleanly" "0" "$?"
+  is "...without complaining"          ""  "$(head -2 "$GSM/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 31 rows on a Mac and off one (four of them #NA there) when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GSM/rows")" -ge 31 ] && echo yes || echo "no: $(grep -c "$US" "$GSM/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GSM/rows"
+  rm -rf "$GSM"
+else
+  skip "Sign-in codes by SMS" "node missing"
+fi
+
 group "Ghosts across a pairing: one screen holds both machines' ghosts, and settings stay home"
 if command -v node >/dev/null 2>&1; then
   GPK="$(mktemp -d "$TEST_RUNS.$$.gpair.XXXXXX")"
@@ -40475,6 +42189,73 @@ for gm_mode in host gnu; do
 done
 rm -rf "$GM"
 
+# USE A BROWSER AND SIGN-INS, as the owner sets them (web/ui/ghost-logins.jsx, docs/ghosts/browser.md
+# §8–9): the demo backend in a headless Chrome at a phone's width, every verb answered by the
+# fixture (web/api.js `logins`), so nothing reaches a ghost, a password manager or a phone. Every
+# sheet is a sheet over the one it came from and the switch moves no row; en and es carry the same
+# keys and every word the sheets use is in both; a password and an authenticator key typed into a
+# sign-in are read by Save alone, after which the boxes are empty and neither value is in storage,
+# the fixture's call log, a toast or the page; a key for the iPhone is in its sheet once and nowhere
+# after; the ghost's ask for its browser is two answers in the owner's language and no box; a sheet
+# over a sheet over a sheet leaves the page as dimmed as two do, not darker with each; and every hint
+# in a sign-in sheet fits its box at a phone's width, in both languages.
+#   Watched red, one break at a time, each on a client the preamble rebuilt: the boxes' clear after
+# a save, and a replaced box's return to Saved (both on a sign-in saved twice from one sheet, the
+# case no remount covers); the key for the iPhone put in its toast; the switch turning on at once
+# instead of asking; the sign-in sheet drawn in the list's place instead of `over` it; the site's
+# reason appended under the field instead of said in its line; the values written into the
+# fixture's call log; the off words stacked under the window row instead of in its place; one es
+# key deleted; every scrim drawing its own dark again (the page 3% at four deep, which reads as
+# black); and the es hint put back at its old length, cut off in all three secret boxes. Each turned
+# the row that guards it red. The hold card for a press says what the press does past its words: with
+# the button Enter presses and the other site a write was going to left out, both languages' rows.
+#   A sign-in's first submit (ruling 2 (ii)): its card asks whether this is the login page, names
+# the page and the button (and where a script's sends) and offers Allow once and No, at 390 and 360
+# in both languages; the sheet shows the page learned as one line under the site with Forget, and
+# Forget takes it away and says so. Watched red: the card's usual question (4), login out of its
+# ONCE_ONLY (4), its line naming no page (4), the sheet showing no line (5), and Forget not handing
+# the list the record, which then showed the forgotten page when opened again (1).
+#   Codes by text are set up in Settings → SMS codes, not over a sign-in: the panel right after the
+# keys in full and Simple mode, its setup the one sheet and its key over it at two; under a texted
+# code's sender one line, the link with no key and the Mac off and the set-up words with a key or the
+# Mac's switch alone, both wordings in one cell; its tap saving through Save, staying on a bad sender
+# and saving once when right, with nothing past three sheets on the way; the address holding the two
+# ids and nothing typed; and the way back opening the form, Sign-ins and the sign-in together, after a
+# reload and from a bare address too, while a setup Settings opened closes onto Settings. Watched red:
+# the panel left out of Simple mode (2), the line always set up (1), a key not counted (3), the Mac's
+# switch not counted (1), the two wordings stacked (1), the setup opened over the sign-in again (5),
+# the tap going on after a field error (3) or skipping the save (3), the way back opening the form
+# alone (6, two of them the rows below of what the form had held), a setup Settings opened closing
+# onto the ghosts (2, and the helper stopped), the typed sender kept in session storage (1), the
+# sender added to the address (2), the ghosts route dropping the sign-in (5), a sign-in that is not
+# there still opening the form (1), a sign-in id matched by its start (1), and the Settings row on
+# the line's long sentences, two lines at 360 in es (3).
+#   What the ghost's form had not saved goes with the line in the page's memory only, keyed to its
+# ghost: back once on the return, still unsaved; gone from the form opened by hand and from the way
+# back taken again; never another ghost's; and in no storage, address or history entry. Off a Mac the
+# setup has no part for Messages. Watched red: the line holding nothing (2), what is held not dropped
+# once taken (1), held for whichever ghost comes back first (1), held in session storage too (1), and
+# the Mac's part drawn off a Mac (1).
+group "Ghosts: Use a browser and Sign-ins are sheets, every word in both languages, and a typed secret never stays in the page"
+GLS_D="$(mktemp -d "$TEST_RUNS.$$.glogins.XXXXXX")"
+node "$ROOT/test/helpers/ghost-logins-screen.mjs" "$ROOT/web" > "$GLS_D/rows" 2> "$GLS_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLS_D/err"; then
+  skip "Use a browser and Sign-ins" "no chrome to render it in"
+else
+  is "browser and sign-in helper ran headlessly" "0" "$rc"
+  is "...and produced its rows" "yes" "$([ "$(grep -c "$US" "$GLS_D/rows")" -ge 30 ] && echo yes || echo no)"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$GLS_D/rows"
+fi
+rm -rf "${GLS_D:?}"
+# The chat line after a restart names its reason in words (web/ui/ghosts.jsx, t(`ghosts.reload.<why>`)),
+# and a reason with no words shows the key. test/helpers/reload-words-check.mjs reads the reasons
+# from lib/ghosts.mjs RELOAD_WHY itself. Watched red with Use a browser's and Use this computer's
+# missing, in both languages.
+IFS=$'\x1f' read -r label want got < <(node "$ROOT/test/helpers/reload-words-check.mjs" 2>/dev/null)
+is "${label:-the reload words helper printed its row}" "${want:-[]}" "${got:-no row}"
+
 group "fleet-secret: values stay out of conversation and command output"
 SC="$(mktemp -d "$TEST_RUNS.$$.secrets.XXXXXX")"
 node "$ROOT/test/helpers/secrets.mjs" > "$SC/rows" 2> "$SC/err"
@@ -40483,6 +42264,153 @@ while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$SC/rows"
 rm -rf "$SC"
+
+group "fleet-secret keys: every profile keeps keys unless its owner turned them off, from their own terminal"
+# lib/secrets.mjs (KEYS, PER PROFILE) and bin/fleet-secret.mjs `keys`, on throwaway HOMEs only, the
+# lib in the helper's own process with HOME pointed at one and the CLI handed it. A HOME with only
+# ~/.claude and no setting keeps keys; `keys off` writes { on: false } for the canonical path and
+# says so by the path, and usableDir and a session's own request refuse in exactly the words a
+# person reads (English and Spanish); `keys on` opens it again and prints the threat model;
+# `work-profile` is the same verb. The profile is --profile, else CLAUDE_CONFIG_DIR, else the ghosts'
+# (~/.claude-personal when it exists, else ~/.claude); a link is the same entry, and so is an off
+# written before its folder became a link; an older { on: true } reads as on. A ghost's session is
+# refused by the verb, and by the guard in every spelling with Use this computer off and on, and
+# cannot write the setting. The rows where a ghost meets it (a key asked and answered, a sign-in
+# saved and filled) are ghosts-check's and the sign-ins helper's.
+#   Watched red one break at a time: no entry read as off (4), on:false ignored (11), any entry
+# read as off (3), the entry's path not canonical (1), the stored path not canonical on read (1),
+# the words (7) and the Spanish (1) changed, --profile and CLAUDE_CONFIG_DIR swapped (3), the
+# work-profile spelling gone (3), the verb's own refusal of a ghost gone (1), no threat model on
+# `on` (2), the keys-off refusal hidden behind "request failed" (1), the guard's `keys` (1) or
+# `work-profile` (1) dropped, and the settings folder out of protectedRoots (1).
+SK="$(mktemp -d "$TEST_RUNS.$$.keys.XXXXXX")"
+node "$ROOT/test/helpers/secret-keys-check.mjs" > "$SK/rows" 2> "$SK/err"
+is "keys helper emits every row" "22" "$(wc -l < "$SK/rows" | tr -d ' ')"
+is "keys helper ran with no errors" "" "$(cat "$SK/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$SK/rows"
+rm -rf "$SK"
+
+group "Ghosts: sign-ins keep their secrets in the owner's sources and only the owner's commands run"
+# lib/ghost-signins.mjs, lib/secret-sources/ and keys turned off and on for the ghosts' profile, against a real
+# fleet-serve on a throwaway HOME, with op and bw stand-ins that check their own argv and env. A
+# value goes into the ghost's browser and nowhere else: the server sets it through a stand-in for
+# the browser's control socket (test/helpers/stub-control.mjs), which keeps what it got, and every
+# verb's answer is searched for every value. With Use this computer on, a password or a code is
+# refused in its words before any source is read and again just before the set, and a username still
+# fills; off, the browser whose socket was bound while it was on still gets none (read by birthtime
+# where there is one, and the row says which), and a fresh one fills. Red with the first check gone
+# (4), the second gone (1), the off moment ignored (2), ctime read in place of birthtime (1), and
+# refused for good once off (7). The socket sits under the home the helper is given
+# here, and a Mac holds a socket path of 103 bytes, so the folder's name is short.
+#   A sign-in's login page (ruling 2 (ii)) is four rows of it: an edit keeps it on the same site and
+# never sets it, a new site forgets it; Forget is the owner's; one that is not a bare path makes the
+# record none; and the sign-ins file that holds it refuses a ghost's sed, script and Edit. Watched
+# red one break at a time: the save taking `login` from its body (1), the save keeping it across a
+# new site (1), signin-forget open to a ghost (1), signinOf taking a login with a query (1).
+#   Keys, per profile: ~/.claude keeps them with no setting, and turned off a sign-in's save and a
+# fill are refused (409) in the words a person reads, the save in Spanish too. Watched red one
+# break at a time: no entry read as off (1), on:false ignored (7), the words (4) and the Spanish
+# (1) changed, the verb's refusal of a ghost gone (1), no threat model on `on` (1), the guard's
+# `keys` (1) or `work-profile` (1) dropped, the save's refusal (1) and the fill's (1) put in other
+# words, and the sign-ins route dropping text_es (1).
+GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
+node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
+is "sign-ins helper emits every row" "84" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GSI/rows"
+rm -rf "$GSI"
+
+group "Ghosts: the owner's switches take a passkey touched now, never local trust"
+# lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
+# throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
+# Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+# Each on's audit row names the passkey that let it, never local; red with the stamp dropped in
+# lib/ghosts.mjs (1) or in fleet-serve (1).
+GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
+node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
+is "switch-trust helper emits every row" "17" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GST/rows"
+rm -rf "$GST"
+
+group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
+# bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a
+# real fleet-serve on a throwaway HOME with local trust on and nobody enrolled. The gate over HTTP:
+# this computer's own app on local trust opens the window, for a desk client of its own; a paired
+# machine is refused; with local trust off a session token alone, or a passkey made for something
+# else, is 428; registration with no window or a wrong code enrols nobody. Then in headless Chrome
+# with a virtual authenticator: Use this computer's refusal opens the sheet, a closed prompt and a
+# refused passkey leave it up and say so, the passkey is made, the switch asks for it again and is
+# on, and the devices list shows the desk; a browser that has one never sees the sheet. Once a
+# passkey is set up, a browser with none of its own is told where the switch, a phone and a relay
+# are set up instead (fleet-serve windowGate), with no link to another way in under it, since each
+# takes the same passkey, and so is a key for texts (gateWindow, 'sms-token'), in its own words,
+# with no blank room above Close, while a browser with its own passkey makes the key with it; a new
+# passkey is put to this computer as a notice it answers with its own passkey, "That was me" or
+# "Remove it" (enrolNotice, web/ui/enrol-notice.jsx), with no blank room between its facts and its
+# answers before it has said anything; and a desk window is never opened in a phone's place (the
+# 409). Watched red, one break at a time: the route's own refusal of a paired machine (with the
+# pairing's allowlist opened too), the passkey gate on the window, register taking any code, the
+# switch never going bare, and a browser with a passkey going bare. The two link rows, the two
+# key-for-texts rows and the two blank rooms are red against the revision before them (89px of
+# blank above Close there, 69px above the notice's answers).
+GDE="$(mktemp -d "$TEST_RUNS.$$.desk-enrol.XXXXXX")"
+node "$ROOT/test/helpers/desk-enrol-check.mjs" > "$GDE/rows" 2> "$GDE/err"
+is "desk enrolment helper exits cleanly" "0" "$?"
+# 29 rows with Chrome (the last is lib/browser.mjs's own), 9 without it: the HTTP rows and one skip.
+gde_rows=29; grep -q '^#SKIP' "$GDE/rows" && gde_rows=9
+is "desk enrolment helper emits every row" "$gde_rows" "$(wc -l < "$GDE/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+done < "$GDE/rows"
+rm -rf "$GDE"
+
+group "Ghosts: local trust opens a window only while no passkey is set up, and every passkey is touched for one thing"
+# bin/fleet-serve.mjs windowGate, enrolRefusal, assertionPurpose, enrolNotice and ghostSession;
+# lib/ghost-guard.mjs's fleet-serve verbs and ENROL_ROUTE; docs/ghosts/browser.md §5 and §8. Against
+# a real fleet-serve on a throwaway HOME, its configured listener on ::1 under a name a phone can open
+# and the localhost listener beside it. Local trust alone opens the four windows only on an empty
+# install, a desk window never takes a phone's or the terminal's place, a first window is refused at
+# register once a passkey appeared, and after the first passkey each window and every passkey route
+# takes one touched for its own purpose. A connected app's consent and a key for texts are the same
+# gate's: alone on an empty install, then a passkey touched for 'connect-app' or 'sms-token', while a
+# phone's session is left as it was. A new passkey is told to every other device, never to
+# itself, and answered only with a passkey; a ghost's session is refused the terminal's verbs while a
+# person's is not, and the guard refuses them by name and holds the routes once. The command's own
+# name in another case follows the volume, as every name the guard compares does: refused where the
+# volume folds case, and another program where it does not (held while Use this computer is off, run
+# while it is on), which two rows ask of the guard both ways on every platform and then as this run's
+# volume measures. With the server, guard and card from the revision before the window rows
+# (PGC_SOURCE), 25 of those 32 rows are red on a volume that folds case and 24 on one that does not,
+# where that revision's answer for an unknown program is already the right one; the 7 left are the
+# controls and the residual, which hold both ways. Of the 15 rows for the consent and the key, 10
+# are red against the revision before them; the 5 left are the empty install, the phone's session
+# and a ghost asking, which that revision already answered the same way.
+GPG="$(mktemp -d "$TEST_RUNS.$$.passkey-gate.XXXXXX")"
+node "$ROOT/test/helpers/passkey-gate-check.mjs" > "$GPG/rows" 2> "$GPG/err"
+is "passkey gate helper exits cleanly" "0" "$?"
+is "passkey gate helper emits every row" "47" "$(wc -l < "$GPG/rows" | tr -d ' ')"
+is "passkey gate helper ran with no errors" "" "$(cat "$GPG/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GPG/rows"
+rm -rf "$GPG"
+
+group "TOTP matches RFC 6238"
+GOT="$(mktemp -d "$TEST_RUNS.$$.otp.XXXXXX")"
+node "$ROOT/test/helpers/otp-check.mjs" > "$GOT/rows" 2> "$GOT/err"
+is "TOTP helper emits every row" "17" "$(wc -l < "$GOT/rows" | tr -d ' ')"
+is "TOTP helper ran with no errors" "" "$(cat "$GOT/err")"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GOT/rows"
+rm -rf "$GOT"
 
 group "fleet-secret screens: the owner answers in a modal or sheet"
 SS="$(mktemp -d "$TEST_RUNS.$$.secret-screen.XXXXXX")"
@@ -41005,6 +42933,50 @@ while IFS=$'\x1f' read -r name want got; do
 done < "$WI/rows"
 [ -s "$WI/err" ] && is "windows installer helper wrote nothing to stderr" "" "$(head -c 400 "$WI/err")"
 rm -rf "$WI"
+
+# ── a ghost's turns never raise the terminal's desktop popup ─────────────────
+# A person who only uses the Ghosts app got a "Windows PowerShell" toast saying "Claude — done"
+# with a keyboard chord for a grid they never opened. The mark is <sock>.<slot>.ghost, which
+# bin/fleet-companion --as leaves; the hook reads it. Both directions, on both popup paths: the
+# desktop one (osascript, or notify-send) and the WSL toast. `command -v` is hidden for the
+# tools that would win ahead of powershell.exe by an exported function, so the WSL branch is reached on a Mac too.
+group "a ghost never raises the desktop popup, a fleet session still does"
+if command -v jq >/dev/null 2>&1; then
+  GP="$(mktemp -d "$TEST_RUNS.$$.ghostpop.XXXXXX")"
+  mkdir -p "$GP/stub" "$GP/home" "$GP/fleet"
+  for t in osascript notify-send powershell.exe; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$t" "$GP" > "$GP/stub/$t"; chmod +x "$GP/stub/$t"
+  done
+  echo "Linux version 5.15 microsoft-standard-WSL2" > "$GP/wsl-version"
+  : > "$GP/fleet/cf-gp.gw.ghost"                       # the mark a ghost session carries
+  gpfire() {   # $1=slot $2=event $3=message  [$4=wsl]
+    : > "$GP/calls"
+    if [ "${4:-}" = wsl ]; then
+      printf '{"hook_event_name":"%s","session_id":"s-%s","cwd":"%s","message":"%s"}' "$2" "$1" "$GP/home" "$3" \
+        | env -u TMUX -u TMUX_PANE HOME="$GP/home" PATH="$GP/stub:$PATH" CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_SOCK=cf-gp \
+              CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_PROC_VERSION="$GP/wsl-version" \
+              BASH_FUNC_command%%='() { case "$2" in osascript|notify-send) return 1;; esac; builtin command "$@"; }' \
+              "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+    else
+      printf '{"hook_event_name":"%s","session_id":"s-%s","cwd":"%s","message":"%s"}' "$2" "$1" "$GP/home" "$3" \
+        | env -u TMUX -u TMUX_PANE HOME="$GP/home" PATH="$GP/stub:$PATH" CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_SOCK=cf-gp \
+              CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_KNOW=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+    fi
+    sleep 1                                              # the popup is a detached background call
+    sed 's/ .*//' "$GP/calls" | tr '\n' ' ' | sed 's/ $//'
+  }
+  is "fleet worker, done -> the desktop popup"            "osascript" "$(gpfire w1 Stop '')"
+  is "ghost, done -> no popup"                            ""          "$(gpfire gw Stop '')"
+  is "fleet worker, needs you -> the desktop popup"       "osascript" "$(gpfire w1 Notification 'Claude needs your permission to use Bash')"
+  is "ghost, needs you -> no popup"                       ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash')"
+  is "WSL, fleet worker, done -> the Windows toast"       "powershell.exe" "$(gpfire w1 Stop '' wsl)"
+  is "WSL, ghost, done -> no toast"                       ""          "$(gpfire gw Stop '' wsl)"
+  is "WSL, ghost, needs you -> no toast"                  ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash' wsl)"
+  is "the ghost still records its status (the last turn needed it)" "need-you"     "$(jq -r .status "$GP/fleet/s-gw.json" 2>/dev/null)"
+  rm -rf "${GP:?}"
+else
+  skip "ghost popup" "jq not installed"
+fi
 
 # ── epilogue: the summary every run prints, filtered, sharded or whole ───────
 # A MARKER, NOT THE FIRST SUMMARY printf. cf_only used to take that printf as the end of the

@@ -14,6 +14,7 @@
 // The token only lets the Team server in. Anything running in the container is already in, so
 // knowing the token gains it nothing; it is still taken out of the environment before anything
 // is started, so it is not handed to every process for no reason.
+import { isMain } from '../../../lib/is-main.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -179,8 +180,7 @@ export function servePort(home) {
   return 8787;
 }
 
-const direct = process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url).pathname);
-if (direct) {
+if (isMain(import.meta.url)) {
   const token = process.env.GHOST_GATE_TOKEN;
   delete process.env.GHOST_GATE_TOKEN;
   const home = process.env.HOME || '/home/ghost';

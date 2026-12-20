@@ -1,6 +1,12 @@
 {
   "ok": true,
   "items": [
+    { "project": "acme-api", "session": "master", "key": "fx-acme-api:21", "id": "21", "source": "question", "state": "question", "n": 1,
+      "text": "Turn off the old v1 API routes this Friday, or wait a month?",
+      "plain": { "text": "acme-api still answers on its old v1 routes. Turning them off on Friday means the two toolbox scripts that still call them stop working until they are moved to v2, which is about an hour of work and already planned for Thursday. Waiting a month keeps those scripts working, but every API change until then has to be made twice." },
+      "options": [{ "key": "a", "text": "turn them off this Friday" }, { "key": "b", "text": "wait a month" }],
+      "recommended": "a",
+      "reason": "", "since_ago": 600, "at_ago": 600 },
     { "project": "acme-web", "session": "master", "key": "fx-acme:12", "id": "12", "source": "question", "state": "question", "n": 1,
       "text": "Should the cache fix ship before the release, or wait for the next one?",
       "options": [{ "key": "a", "text": "ship it now, in this release" }, { "key": "b", "text": "hold it for the next release" }],

@@ -322,6 +322,7 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | a follow-up on the SAME PR (red CI, a review note) | `fleet-send <session> "<follow-up>"` — refused for a worker whose task already shipped; `--anyway` only for same-work follow-ups |
 | **record what you heard** (you are the worker) | `fleet-ack "<one line of what you understood>" --from "<the decisions you are working from>"` |
 | **ask** a session something (answer comes back) | `fleet-send --reply-to me <session> "<question>"` |
+| **ask the HUMAN to decide** (you are a lead) | `fleet-ledger ask`, the questions as JSON on stdin (a quoted heredoc, so a `why` with an apostrophe survives): `[{"question":"…","options":{"a":"…","b":"…"},"recommend":"a","why":"…"}]` — each question becomes a decision card on their list, answered with one tap on the phone or `/ledger answer <id> <option>` in your pane, and the answer comes back to you as `Re your ledger item <id>: …`. `why` is what is being decided and what each option causes: plain words, their language, at most 120 words, no commit hashes. A bad one is refused back to you with the reason, so fix it and ask again |
 | read a worker's output | `fleet-read <session> [n]` |
 | **look at what was built** | `fleet-look.mjs <url \| file.html \| file.pdf>` — renders it and prints a PNG path; `Read` that path to actually see it. `--tree` for the accessibility tree |
 | **have another model read your diff** | `fleet-review` — runs the reviewing CLI's own non-interactive review. Defaults to uncommitted changes, else this branch against the integration branch, and to an agent OTHER than yours. Exactly one of the three ships a review; the rest say so rather than faking one |
@@ -467,8 +468,8 @@ the screen lives. `fleet-shots verdict <run>` still reads the verdict in a termi
   REUSE rather than recreate · the GATE before advancing · COMPLETENESS of a list ·
   ELIGIBILITY and how a thing LEAVES · RETROACTIVITY to records that already exist · and
   for a rendered artifact, whether there is an existing one to match — and put the
-  unanswered **material** ones back to the human as a numbered list. Then put the answers
-  in the brief. MEASURED: 36 of 163 screen-attributed corrections were requirements stated
+  unanswered **material** ones to the human with `fleet-ledger ask` (below), not as a
+  numbered list in the chat. Then put the answers in the brief. MEASURED: 36 of 163 screen-attributed corrections were requirements stated
   for the first time mid-flight, and 19 of those were already known to the human and simply
   not said. `fleet-spawn` warns when a brief has no done-criterion or reads as several
   deliverables — it never refuses, and the warning is not the point; the resolved decisions

@@ -135,9 +135,27 @@ try {
   await record();
   is('r rejects the flow', 'reject:1', `${(verdict().flow || {}).v}:${check()}`);
   // A RELOAD KEEPS THE REVIEW, not a blank one (over file:// it is this browser's own copy).
-  await b.call('Page.reload'); await until(() => document.getElementById('state'));
-  await sleep(300);
-  is('a reload shows the stored verdict', 'rejected', String(await b.evaluate(() => document.getElementById('state').textContent)));
+  // WAIT FOR THE VERDICT, NOT FOR A TIME. The chip is in the markup as "not reviewed" and the
+  // script at the end of <body> repaints it from storage, so between the parser reaching the
+  // chip and reaching that script the new page truthfully says "not reviewed". This was
+  // "#state exists, then sleep 300ms": green on a quiet machine, and once on a loaded runner
+  // it read "not reviewed" with the verdict stored, and passed on the rerun.
+  //   Two more traps in the same wait. Page.reload answers when the navigation STARTS, so for
+  // a moment the page that set the verdict is still there to be asked, and it says "rejected"
+  // too: the marker makes only the reloaded document count. And an evaluate that lands while
+  // the old context is torn down throws, which is a reason to ask again, not a failure.
+  // A page that never restores still fails, with the text it last showed.
+  await b.evaluate(() => { window.__gfBeforeReload = 1; });
+  await b.call('Page.reload');
+  let shown = '(the reloaded page never answered)';
+  for (const t0 = Date.now(); Date.now() - t0 < 4000; await sleep(100)) {
+    try {
+      const s = await b.evaluate(() => window.__gfBeforeReload ? null : (document.getElementById('state') || {}).textContent);
+      if (typeof s === 'string') shown = s;
+    } catch {}
+    if (shown === 'rejected') break;
+  }
+  is('a reload shows the stored verdict', 'rejected', shown);
 
   // THE LAYOUT: beside at a desk width, stacked on a phone, never sideways.
   const lay = () => b.evaluate(() => {

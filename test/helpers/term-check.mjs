@@ -510,6 +510,7 @@ if (!hasNvim) {
   // What the browser draws is what nvim drew: a line of the pane, on the phone's screen.
   const paneLine = () => tmux('capture-pane', '-p', '-t', ETAB).split('\n').map(l => l.trim()).filter(l => l.length > 3)[0] || '';
   const shown = await until(async () => { const l = paneLine(); return l && (await screenText()).includes(l) && l; }, 8000);
+  if (!shown) console.error(`editor: pane ${JSON.stringify(tmux('capture-pane', '-p', '-t', ETAB).split('\n').slice(0, 6))}, browser ${JSON.stringify((await screenText()).split('\n').slice(0, 6))}`);
   is('...and the browser shows what nvim drew', true, !!shown);
   // The view the owner reported from: LazyVim in this tab at 37 columns.
   const eWin = () => tmux('display-message', '-p', '-t', ETAB, '#{window_width} #{window_height}').trim().split(' ').map(Number);

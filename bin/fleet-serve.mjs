@@ -32,6 +32,7 @@
 // stricter — there are two such places, /api/auth/register and the passkey set.
 //
 // Zero dependencies, node builtins only — that is what ghostfleet is.
+import { isMain } from '../lib/is-main.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
@@ -55,22 +56,25 @@ import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
 import * as A from '../lib/accounts.mjs';
 import * as X from '../lib/experimental.mjs';
 import * as shots from '../lib/shots.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
+import * as SYL from '../lib/since-you-left.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
+import * as GV from '../lib/ghost-view.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
+import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
-import { connectingUid } from '../lib/local-trust.mjs';
+import { connectingUid, peerUidLookup, peerUidKnown, peerUidAccepted } from '../lib/local-trust.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
 import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
@@ -334,11 +338,83 @@ const phoneAt = (c) => phoneAddress(c, { serve: serveKnown(), up: !configuredDow
 // `wid` names the window to the sheet that polls it, and is random: nothing derived from the
 // code is ever handed back. `by` is the enrolled device that opened it from the app, and the
 // passkey made through the window carries it.
-function openEnrolment(c, id, by = null) {
+//   `kind` says which door opened it: 'desk' (this computer's own app, POST /api/desk-enrol),
+// 'phone' (Connect a phone) or 'terminal' (`fleet-serve enroll`). A desk window never takes a
+// phone's place (/api/desk-enrol), and the notice an enrolment leaves (enrolNotice) says how the
+// device came in. `first` marks a window local trust opened ALONE, because no passkey was
+// enrolled here yet: register refuses it once one has been (enrolRefusal).
+function openEnrolment(c, id, by = null, kind = 'terminal', first = false) {
   const code = enrolCode();
-  c.enroll = { id, code_sha256: sha256(normCode(code)), exp: now() + (c.enroll_ttl || 900), wid: rand(9), ...(by ? { by } : {}) };
+  c.enroll = { id, code_sha256: sha256(normCode(code)), exp: now() + (c.enroll_ttl || 900), wid: rand(9), kind,
+               ...(first ? { first: true } : {}), ...(by ? { by } : {}) };
   saveConfig(c);
   return { code, exp: c.enroll.exp };
+}
+// IS A PASSKEY ENROLLED ON THIS INSTALL: a client that is not revoked and holds one. A revoked
+// client's are dropped when it is revoked, a relay phone still pairing holds none until its
+// passkey lands, and a paired machine is not a client at all (peers.json), so none of the three
+// counts. This is the line local trust stops at: before it, this computer's own app may open the
+// windows that make a lasting device (the first passkey has to come from somewhere, and the person
+// at their own computer is who makes it); after it, each window takes a passkey touched for it.
+const passkeyEnrolled = (c) => (c.clients || []).some(x => !x.revoked && (x.creds || []).length > 0);
+// EVERY NEW PASSKEY IS TOLD TO THE OWNER'S OTHER DEVICES (web/ui/enrol-notice.jsx), whichever
+// door it came through: a register with a code (/api/auth/register) or a relay phone's pairing
+// (relayHooks register). Kept here, in serve.json, so every device that opens finds the same one
+// until somebody answers it, and the answer clears it for all of them. The first passkey on an
+// install with nobody else to tell makes none. A notice names the device by what this server
+// knows of it: its client id, or the name a relay phone gave; `cred` is the first characters of
+// its credential id, which is how this computer's own app, on local trust and so with no client
+// id of its own, tells the notice about ITSELF and does not show it (a session is told by id).
+function enrolNotice(c, cl, cred, { how, name = '' } = {}) {
+  if (!(c.clients || []).some(x => x.id !== cl.id && !x.revoked && (x.creds || []).length)) return null;
+  const kind = how === 'desk' ? 'computer' : how === 'pair' || how === 'relay' ? 'phone'
+    : /^desk(-|$)/.test(cl.id) ? 'computer' : /^(phone|relay)(-|$)/.test(cl.id) ? 'phone' : 'device';
+  const n = { id: rand(9), client: cl.id, cred: String(cred.id || '').slice(0, 12), kind,
+              name: String(name || cl.name || cl.id).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 64), how, at: now() };
+  c.notices = [...noticesLive(c), n].slice(-20);
+  return n;
+}
+// The notices still worth showing: about a client that is still there and not revoked. A device
+// revoked some other way (the terminal, Settings) has nothing left to ask about.
+const noticesLive = (c) => (c.notices || []).filter(n => (c.clients || []).some(x => x.id === n.client && !x.revoked));
+// REVOKE, the one way: the terminal's `fleet-serve revoke` and a notice's "Remove it" both come
+// here, so every check and every drop is the same whichever asked. `relay` follows a relay phone
+// to its device record too (relayDropDevice), which the notice asks for and the terminal never has
+// (it has `relay revoke` for that).
+function revokeClient(id, { who = null, ip = 'cli', relay = false } = {}) {
+  const c = loadConfig();
+  const x = c.clients.find(y => y.id === id);
+  if (!x) return { error: `no client '${id}' (see: fleet-serve clients)` };
+  if (relay && x.relay) {
+    const r = relayDropDevice(x.relay, `removed from ${who || 'a notice'}`);
+    const cc = loadConfig();
+    cc.notices = (cc.notices || []).filter(n => n.client !== id);
+    saveConfig(cc);
+    return { ok: true, sessions: r.sessions, push: 0 };
+  }
+  // Drop the CREDENTIALS: with one token, minted only by an assertion, the enrolled
+  // passkey is the device identity, so removing it is what stops a lost phone getting
+  // another token. The row stays, marked revoked — the record of which device this was
+  // is the thing you want afterwards.
+  x.revoked = true; x.creds = []; x.revoked_at = now();
+  // AND ITS PUSH. A revoked phone that kept receiving would be the one place fleet
+  // state still reached a device that can no longer read it — a lock screen is a
+  // surface too. allSubs() skips revoked clients as well, so this holds even if a row
+  // survives somewhere.
+  const push = (x.push || []).length;
+  delete x.push;
+  // AND THE KEY ITS LAST LIST IS SEALED WITH (/api/list-key). The lost phone's copy is then noise
+  // for good, even if this id is enrolled again on another device.
+  delete x.list_key;
+  // AND A CODE IT OPENED from Connect a phone: still open, it would enrol the lost device's
+  // successor for the rest of its 15 minutes.
+  if (c.enroll && c.enroll.by === id) c.enroll = null;
+  c.notices = (c.notices || []).filter(n => n.client !== id);
+  saveConfig(c);
+  const gone = dropPersistedSessions(id);
+  for (const k of [...sessions.keys()]) if (sessions.get(k).client === id) sessions.delete(k);
+  auditAppend({ ts: now(), client: who || id, ip, verb: 'revoke', subject: id, result: 'ran', output: 'token and passkeys removed' });
+  return { ok: true, sessions: gone, push };
 }
 // A NEW CLIENT FOR EVERY PHONE THE SHEET CONNECTS, so each can be revoked alone. A revoked id
 // is skipped like a live one: enrolling into it would clear the revocation.
@@ -348,6 +424,14 @@ function nextPhoneId(c) {
   while (taken.has(n === 1 ? 'phone' : `phone-${n}`)) n++;
   return n === 1 ? 'phone' : `phone-${n}`;
 }
+// ...and every passkey this computer's own app makes for itself (POST /api/desk-enrol) is a desk
+// of its own, never a phone's name: the devices list (`fleet-serve clients`) says which is which.
+function nextDeskId(c) {
+  const taken = new Set((c.clients || []).map(x => x.id));
+  let n = 1;
+  while (taken.has(n === 1 ? 'desk' : `desk-${n}`)) n++;
+  return n === 1 ? 'desk' : `desk-${n}`;
+}
 // Why a code does not open the window, or null when it does. The reason is for the words on
 // the phone: a code that was scanned and refused has to say which thing happened to it. What is
 // let in is unchanged — an open window and its code.
@@ -355,6 +439,12 @@ function enrolRefusal(c, code) {
   const pend = c.enroll;
   const h = typeof code === 'string' ? sha256(normCode(code)) : '';
   const open = !!pend && pend.exp > now();
+  // A WINDOW LOCAL TRUST OPENED ALONE, before any passkey existed, is good only while none does.
+  // Opened, then a passkey enrolled some other way, and it would be local trust minting a second
+  // passkey after the first: the thing the first-run rule is there to stop. Checked here, so the
+  // `check` a phone asks before Face ID is refused the same way, and the window is closed.
+  if (open && pend.first && passkeyEnrolled(c) && h && sameSecret(h, pend.code_sha256))
+    return { reason: 'enrolled', text: 'this code was opened on this computer before any passkey was set up, and one has been since — open a new one from a device that has a passkey, or from the terminal (fleet-serve enroll)' };
   if (open && h && sameSecret(h, pend.code_sha256)) return null;
   const reason = h && c.enroll_used && sameSecret(h, c.enroll_used) ? 'used'
     : h && pend && !open && sameSecret(h, pend.code_sha256) ? 'expired'
@@ -497,7 +587,8 @@ function verifySig(jwk, alg, data, sig) {
 // the challenge, the credential and the session token each belong to one listener, so an
 // assertion made at localhost is refused on the tailnet and the reverse, and a token minted
 // on one is dead on the other. Any process on the Mac can reach 127.0.0.1, which is why
-// direct localhost trust is decided separately below, including the caller's uid on Linux.
+// direct localhost trust is decided separately below, including the caller's uid on Linux and
+// on a Mac.
 //
 // `ls` absent means the configured listener, which is what every caller was before there
 // were two.
@@ -782,7 +873,8 @@ const TOOLS_ALLOWED = {
   // reply_ticket is that lead's reply_to, as the one-use ticket its machine issued (runVerb,
   // lib/reply-tickets.mjs); only a session on a paired machine may carry one.
   fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway', 'reply_ticket'], write: true, subject: 'session' },
-  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session' },
+  // lane: an answer does not wait in the write queue (`answerLane`, below, says why).
+  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session', lane: 'answer' },
   fleet_pause:           { fields: ['project', 'session'],                     write: true, subject: 'session' },
   // The Escape the desk presses, and nothing else — the lead takes it too (see the planner).
   fleet_interrupt:       { fields: ['project', 'session'],                     write: true, subject: 'session' },
@@ -936,6 +1028,18 @@ function buildArgs(tool, rawArgs, scope = null) {
 // is a class of bug that costs a checkout to discover. Reads stay parallel.
 let chain = Promise.resolve();
 const serialize = (fn) => (chain = chain.then(fn, fn));
+// AN ANSWER DOES NOT WAIT IN THAT QUEUE. A write can be waiting on the very prompt the answer is
+// for: a ghost's start holds the queue while fleet-companion waits up to half a minute for its
+// prompt, and on a machine where Claude has never run in bypass mode the first thing that session
+// shows is Claude's consent ("No, exit" / "Yes, I accept"). The answer to it queued behind that
+// start, so the sheet's buttons stayed busy for the whole wait, the start gave up on a prompt
+// nobody could answer, and only then did the answer reach the pane. Answers take a lane of their
+// own: one at a time among themselves, behind nothing else. What made writes one at a time does
+// not apply to them: an answer presses keys on one pane, and fleet-answer reads that pane again
+// immediately before it sends them (--expect), so an answer that lands after something else
+// changed the pane is refused as "the prompt changed", never typed into the wrong screen.
+let answerChain = Promise.resolve();
+const answerLane = (fn) => (answerChain = answerChain.then(fn, fn));
 
 // A removal the gates refused is what unlocks the force step, and nothing else is. Keyed
 // off the commands' OWN refusal lines — fleet-stop prints "kept <path>", fleet-clean
@@ -1188,6 +1292,12 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     return { status: 409, json: { ok: false, delivered: /already been typed into the session/.test(text), text: text.replace(/^fleet-send: /, '') } };
   if (tool === 'fleet_interrupt' && /could not interrupt|^fleet-pause: no session|^error:/m.test(text))
     return { status: 409, json: { ok: false, text: text.replace(/^fleet-pause: /, '') } };
+  // AN ANSWER THE MENU DID NOT TAKE: an unnumbered menu's arrows did not bring its selection to the
+  // option (bin/fleet-answer's exit 5), so no Enter was pressed and nothing was chosen. Marked, so
+  // the app says it in its own words and offers the answers again, instead of putting
+  // fleet-answer's sentence about arrows and Enter on the screen.
+  if (tool === 'fleet_answer' && /is not selected on .*Enter was NOT pressed/.test(text))
+    return { status: 409, json: { ok: false, unmoved: true, text: text.replace(/^fleet-answer: /gm, '') } };
   return { status: refused ? 400 : 200, json: { ok: !refused, text, ...(queued ? { queued } : {}), ...(into ? { into } : {}) } };
 }
 
@@ -1598,6 +1708,11 @@ async function readBody(req, cap = 1024 * 1024, { raw = false } = {}) {
 }
 
 let listening = null;
+// EVERY PORT THIS SERVER LISTENS ON, read from each listener once it is up (listensOn). A
+// ghost's browser is told them all (lib/ghosts.mjs browserCheck): a page that can reach one is the
+// ghost asking this server for what only the owner may, from inside a browser that holds no key.
+const heardOn = new Set();
+const listensOn = (srv) => { const a = srv && srv.address && srv.address(); if (a && typeof a === 'object' && a.port) heardOn.add(a.port); return srv; };
 const localClient = { id: '@localhost', local: true };
 function localTrustOn() {
   try { return fs.readFileSync(LOCAL_TRUST, 'utf8').trim() === 'on'; } catch (e) { return e.code === 'ENOENT'; }
@@ -1615,6 +1730,20 @@ const DIRECT_HEADERS = new Set(('host origin connection upgrade user-agent accep
   'sec-ch-ua-full-version-list sec-ch-ua-arch sec-ch-ua-bitness sec-ch-ua-model sec-ch-ua-full-version ' +
   'sec-ch-ua-platform-version sec-ch-ua-wow64 sec-websocket-key sec-websocket-version sec-websocket-protocol sec-websocket-extensions').split(' '));
 function localRequest(req, c) {
+  if (!localCandidate(req, c)) return false;
+  // WHOSE THE CLIENT IS (lib/local-trust.mjs): this account's, and no other account's on the
+  // machine. On a Mac that takes a child process, so it was asked before this ran (localUid), and
+  // an answer that is not in yet is not this account's.
+  if (process.platform === 'linux' && connectingUid(req.socket) !== process.getuid()) return false;
+  if (process.platform === 'darwin' && peerUidKnown(req.socket) !== process.getuid()) return false;
+  return true;
+}
+// What a Mac's lookup is awaited on before localRequest reads it: once per socket, and only for
+// a request local trust could otherwise apply to. The tailnet listener, a proxied request and
+// another site's page never start one. A promise, or null when there is nothing to wait for.
+const localUid = (req, c) => process.platform === 'darwin' && localCandidate(req, c) ? peerUidLookup(req.socket) : null;
+// Everything localRequest asks except whose the client is.
+function localCandidate(req, c) {
   // Verified in serve(): tailnet traffic has its own https.Server and bind. Only
   // listenLocal(), or a configured loopback listener with rp_id localhost, stamps
   // this flag. Host, proxy headers and socket address can never select a listener.
@@ -1622,7 +1751,6 @@ function localRequest(req, c) {
   if (!localTrustOn()) return false;
   const addr = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   if (addr !== '::1' && !/^127\./.test(addr)) return false;
-  if (process.platform === 'linux' && connectingUid(req.socket) !== process.getuid()) return false;
   const scope = scopeOf(c, req.ls);
   if (scope.rp_id !== LOCAL_RP) return false;
   const port = req.ls?.port ?? listening?.port ?? c.port;
@@ -1632,6 +1760,12 @@ function localRequest(req, c) {
   if ((!['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers.upgrade) && req.headers.origin !== origin) return false;
   // A foreign Origin must never obtain even a read using the owner's loopback authority.
   if (req.headers.origin !== undefined && req.headers.origin !== origin) return false;
+  // NOR A PAGE OF ANOTHER SITE that sends none: an image or a no-cors fetch is a GET with no Origin,
+  // and its answer is opaque but what it asked for is done. The browser names where a request came
+  // from; every client of ours sends same-origin, none (a typed address) or nothing (curl, the hooks,
+  // the MCP tools, a WebSocket from Chrome), measured. Anything else, same-site included, fails closed.
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
   return true;
 }
 
@@ -1660,6 +1794,13 @@ function allowedHosts(c, ls) {
   }
   if (c.rp_id) { h.add(c.rp_id); h.add(`${c.rp_id}:${port}`); }
   return h;
+}
+// THE HOST GATE, for a request and an upgrade alike: null, or why not, for the log only. No Host is
+// refused, and so is every Host at a listener that answers to none (a relay that is off): a skip
+// for either is where a name of a page's own got in (DNS rebinding).
+function hostRefused(req, c) {
+  const hosts = allowedHosts(c, req.ls);
+  return req.headers.host && hosts.has(req.headers.host) ? null : `Host '${req.headers.host || '(none)'}' is not one of: ${[...hosts].join(', ') || '(none)'}`;
 }
 
 // web/api.js sends `Authorization: Bearer <token>` on everything and nothing else, so
@@ -1931,6 +2072,69 @@ function scanFleet() { return scanStatus(fleetDirs()); }
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
 const lastRead = new Map();       // client id -> when it last polled anything
 const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
+// The POSTs that are the owner typing on the web surface (lib/since-you-left.mjs): everything
+// but what a device does on its own — its push subscription, its sign-in, a connected app's
+// handshake — and the card's own read.
+const WEB_TYPED = (p) => !/^\/api\/(push|auth|connect|pair|since|lock)(\/|$)/.test(p);
+
+// ── SINCE YOU LEFT, ON THE PHONE: one push per absence ─────────────────────────
+// The owner has been away when nothing was typed on ANY surface — the web app, the grid, a
+// fleet pane, the Mac's own keyboard — for the away threshold (lib/since-you-left.mjs). When
+// that is so and something now waits on them (a master's for-you item, a held PR, a session
+// stopped on a prompt), ONE push goes, and no second one until they have been back: the
+// absence is named by the moment they were last active, and a push is recorded against it.
+// A phone that polled a moment ago is being looked at, so the absence is marked as seen
+// instead of rung. Nothing at all is said while the owner was never seen anywhere: with no
+// "when did they leave" there is no absence to be away for.
+//   PURE, so the suite can walk it: `idle` seconds since the owner was active, `pushed` when
+// the last since-push went, `readAt` the newest poll, `quiet` how recent a poll silences.
+export function sinceStep({ idle, away, waits, pushed = 0, now: t, readAt = 0, quiet = 30 }) {
+  if (!Number.isFinite(idle) || idle < away) return { send: false, why: 'here' };
+  const left = t - idle;
+  if (pushed >= left) return { send: false, why: 'told' };
+  if (!waits) return { send: false, why: 'nothing waits' };
+  if (readAt >= left && t - readAt < quiet) return { send: false, mark: true, why: 'looking' };
+  return { send: true, left };
+}
+let sinceLook = 0;                // when sincePush last asked the keyboards (at most once a minute)
+async function sincePush(subs, c) {
+  const p = SYL.readPresence();
+  const away = SYL.awaySecs();
+  // The file first: typing on the web or in the grid within the threshold settles it, and the
+  // keyboards (a Mac's HID, tmux, a paired host) are asked only when it does not.
+  //   At most once a minute, and the keyboards are read WITHOUT filling the hold's 5s caches.
+  // This runs on every tick, and the hold reads a cached value as current: a reading taken here
+  // a second before a keystroke was what the next tick's hold decided on, so an event raised
+  // while the owner typed went to the phone. An absence is 30 minutes; a minute's lag is nothing.
+  const fileIdle = SYL.ownerIdle({ p, now: now() });
+  // A return re-arms it, so the next absence is asked about on its first tick, not a minute in.
+  if (fileIdle < away) { sinceLook = 0; return; }
+  if (now() - sinceLook < 60) return;
+  sinceLook = now();
+  const readings = await presenceReadings({ keep: false });
+  const kb = readings.filter(r => Number.isFinite(r.idle) && !r.locked).map(r => r.idle);
+  const idle = Math.min(fileIdle, ...kb);
+  const readAt = Math.max(0, ...subs.map(s => lastRead.get(s.client) || 0));
+  const pre = sinceStep({ idle, away, waits: 1, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (!pre.send && !pre.mark) return;
+  const shown = shownToPhone();
+  const card = await SYL.gatherCard(now() - idle, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+  const step = sinceStep({ idle, away, waits: card.waits, pushed: Number(p.pushed) || 0, now: now(), readAt, quiet: c.push.quiet_after_poll ?? 30 });
+  if (step.mark) { SYL.markPushed(now()); log(`push: since — the phone is open, ${card.waits} waiting shown there`); return; }
+  if (!step.send) return;
+  SYL.markPushed(now());
+  sinceLook = 0;
+  const payload = { v: 1, kind: 'since', n: card.waits, at: now() };
+  for (const s of subs) {
+    let st;
+    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
+    catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
+    if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
+    if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
+    if (st >= 200 && st < 300) { log(`push: -> ${s.client} kind=since n=${card.waits} (away ${Math.round(idle / 60)}m)`); continue; }
+    log(`push: ${s.client} refused with HTTP ${st}`);
+  }
+}
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
 // answer for me" and "is blocked on me".
@@ -2290,7 +2494,7 @@ export function parseConsoleLocked(out) {
 const ioreg = (args) => new Promise((resolve) => {
   execFile('ioreg', args, { encoding: 'utf8', timeout: 3000, maxBuffer: 1024 * 1024 }, (e, out) => resolve(e ? '' : out));
 });
-async function readAtMac() {
+async function readAtMac({ keep = true } = {}) {
   const inj = process.env.GHOSTFLEET_AT_MAC_FILE;
   if (inj) {
     try { const j = JSON.parse(fs.readFileSync(inj, 'utf8')); return { idle: Number(j.idle), locked: !!j.locked }; }
@@ -2300,8 +2504,9 @@ async function readAtMac() {
   if (now() - macCache.at < AT_MAC_CACHE) return macCache.v;
   const [hid, root] = await Promise.all([ioreg(['-c', 'IOHIDSystem', '-r', '-k', 'HIDIdleTime', '-d', '1']), ioreg(['-n', 'Root', '-d', '1'])]);
   const idle = parseHidIdle(hid), locked = parseConsoleLocked(root);
-  macCache = { at: now(), v: idle == null ? null : { idle, locked: !!locked } };
-  return macCache.v;
+  const v = idle == null ? null : { idle, locked: !!locked };
+  if (keep) macCache = { at: now(), v };
+  return v;
 }
 // A reading that could not be taken is "not at the Mac": an unreadable sensor must fail
 // toward the old behaviour (a push), never toward silence.
@@ -2352,18 +2557,19 @@ const tmuxOut = (args) => new Promise((resolve) => {
 });
 // The fleet sockets, plus the stack's: a stack's panes attach to the fleets, so a key typed
 // there reaches the fleet's own client as well — but the stack's client is the one he holds.
-async function readTmuxPresence() {
+async function readTmuxPresence({ keep = true } = {}) {
   if (now() - tmuxCache.at < AT_MAC_CACHE) return tmuxCache.v;
   const socks = [...new Set([...sockProjects().keys(), STACK_SOCK])];
   const mine = new Set([...terms].map(b => b.pid).filter(Boolean));
   const outs = await Promise.all(socks.map(s => tmuxOut(['-u', '-L', s, 'list-clients', '-F', '#{client_pid}\t#{client_activity}'])));
   let newest = null;
   for (const o of outs) { const n = parseClientActivity(o, mine); if (n != null) newest = Math.max(newest ?? 0, n); }
-  tmuxCache = { at: now(), v: newest == null ? null : { idle: Math.max(0, now() - newest), locked: false } };
-  return tmuxCache.v;
+  const v = newest == null ? null : { idle: Math.max(0, now() - newest), locked: false };
+  if (keep) tmuxCache = { at: now(), v };
+  return v;
 }
-async function localPresence() {
-  const [mac, tmux] = await Promise.all([readAtMac(), readTmuxPresence()]);
+async function localPresence(o) {
+  const [mac, tmux] = await Promise.all([readAtMac(o), readTmuxPresence(o)]);
   return [mac && { source: 'mac', ...mac }, tmux && { source: 'tmux', ...tmux }].filter(Boolean);
 }
 // What /api/presence answers: the freshest unlocked reading; a locked screen only when that
@@ -2375,19 +2581,22 @@ export function presenceAnswer(readings) {
   if (ok.length) return { idle: Math.min(...ok.map(r => r.idle)), locked: true };
   return { idle: null, locked: null };
 }
-async function peerPresenceReadings(v = peers()) {
+async function peerPresenceReadings(v = peers(), { keep = true } = {}) {
   return (await Promise.all(v.peers.map(async (peer) => {
     const hit = peerPresence.get(peer.key);
     if (hit && now() - hit.at < AT_MAC_CACHE) return hit.v;
     const r = await callPeer(peer, { pathq: '/api/presence', timeout: PEER_PRESENCE_TIMEOUT }, { fan: true });
     const j = r.status === 200 && r.json ? r.json : null;
     const val = j && Number.isFinite(j.idle) ? { source: 'peer', label: peer.label, idle: j.idle, locked: !!j.locked } : null;
-    peerPresence.set(peer.key, { at: now(), v: val });
+    if (keep) peerPresence.set(peer.key, { at: now(), v: val });
     return val;
   }))).filter(Boolean);
 }
-async function presenceReadings() {
-  const [local, remote] = await Promise.all([localPresence(), peerPresenceReadings()]);
+// `keep: false` reads WITHOUT filling the caches — a fresh value is still served from them.
+// The caches exist for the hold, and a reading the hold did not ask for must not stand in for
+// one it will: see sincePush.
+async function presenceReadings({ keep = true } = {}) {
+  const [local, remote] = await Promise.all([localPresence({ keep }), peerPresenceReadings(undefined, { keep })]);
   return [...local, ...remote];
 }
 // One reading in the words serve.log uses. The HID one keeps its old wording exactly —
@@ -2605,6 +2814,8 @@ async function pushTick() {
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
+  // Beside the events, never instead of them: the absence's one push is its own decision.
+  try { await sincePush(subs, c); } catch (e) { log('push: since failed:', e.message); }
   if (!fresh.length && !pushHeld.length) return;
   // AT THE KEYBOARD: what would have been sent is held instead, and what was held goes when
   // he leaves (see holdStep). Read only when there is something to decide, and once per tick.
@@ -3069,8 +3280,15 @@ const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_p
 // a revoke from its Settings, its sign-in switch from its Settings (an ON only from a pairing this
 // host lets act on it, connectRoutes), and the app's own request relayed with its bearer inside
 // the signed body (CONNECTED APPS, below). Each checks this host's own registration and token file.
+// A SIGN-IN CODE THAT CAME BY TEXT (docs/ghosts/browser.md §7, signInCodeTake below): the machine a
+// ghost runs on asks this one for the newest code a text brought here, from the sign-in's sender,
+// after the moment the fill asked. It is the one way a code crosses, and it crosses toward the
+// ghost's own fill only: the code is in no row on either machine, and the take REMOVES it here, so
+// a code is used once wherever it landed. Nothing else about a text crosses (no text, no sender,
+// no list), and a phone or a connected app asking this route is refused: it answers a pairing.
 const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secrets/answer', '/api/secrets/forget',
-                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop']);
+                            '/api/connect/mint', '/api/connect/revoke', '/api/connect/signin-switch', '/api/connect/hop',
+                            '/api/sign-in-codes/take']);
 // A SESSION'S TOOLS, FROM THE OTHER MACHINE (mcp/fleet-remote.mjs; the on-behalf name is
 // `agent:<socket>/<session>`, peers.mjs AGENT_OK). The owner's ask: the master on either machine
 // works the other. It is its OWN allowlist, not PAIR_VERBS widened, because the two answer
@@ -3104,7 +3322,7 @@ export function agentRefuses(method, p, body, peer) {
   }
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -3521,7 +3739,8 @@ async function proxyRemote(req, res, p, url, body, ip) {
   if (!addr) return false;
   const login = p === '/api/verb' && ['fleet_login_finish', 'fleet_account_login_finish'].includes(body?.tool);
   if (login) {
-    const a = headerAssertion(req, loadConfig());
+    const a = headerAssertion(req, loadConfig(), 'finish login');
+    if (a?.why === 'purpose') { send(res, 400, purposeRefusal(a)); return true; }
     if (!a || a.error) { send(res, 401, { ok: false, needs: 'passkey', text: 'finishing a login needs a fresh passkey assertion' }); return true; }
   }
   const v = peers();
@@ -3553,7 +3772,7 @@ async function proxyRemote(req, res, p, url, body, ip) {
   if (p === '/api/verb') {
     const args = login ? { project: addr.project, id: out.args.id } : Object.fromEntries(Object.entries(out.args).map(([k, x]) => [k, typeof x === 'string' ? x.slice(0, 500) : x]));
     auditAppend({ ts: now(), client: req.client.id, ip, verb: body.tool, project: named, subject: args.session || named,
-                  ...(login ? { confirmed: req.localTrust ? 'local' : 'passkey' } : {}),
+                  ...(login ? { confirmed: req.localTrust ? 'local' : 'passkey:finish login' } : {}),
                   via: 'proxy', host: peer.label, args: { ...args, project: named },
                   result: !r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused',
                   output: String((r.json && r.json.text) || r.error || '').slice(0, 500) });
@@ -3604,6 +3823,73 @@ async function proxyRemote(req, res, p, url, body, ip) {
 function voiceText(res, status, text, lang = 'en') {
   return send(res, status, { text: voice.redact(text), lang });
 }
+
+// ── SIGN-IN CODES THAT COME BY TEXT (docs/ghosts/browser.md §7, lib/otp-sms.mjs) ──────────────
+// THE IPHONE'S DOOR. A Shortcuts automation on the owner's phone posts each text it gets here with
+// a gfsms_ bearer (made with the `sms-token` verb, shown once, kept as a sha256). The bearer opens
+// this route and no other, and is checked before the passkey gate, which would read it as a dead
+// session. A missing, wrong or revoked bearer is a bare 401: it says nothing about why. A text is
+// kept in lib/otp-sms.mjs's memory and nowhere else: the request log has the path and the status,
+// the audit row says that a text arrived and through which door, and neither has the text, the
+// sender or a code. The answer is `{ ok: true }` whatever the text held, so the door tells nobody
+// what it found. The body is JSON `{ text, from? }` or the text itself; it is read up to
+// SMS_BODY_CAP and the text cut to otp-sms's MAX_TEXT. Not through the relay (RELAY_REFUSED): its
+// bearer is not a passkey session's.
+const SMS_BODY_CAP = 16 * 1024;
+async function smsDoor(req, res, ip, bearer) {
+  const shut = (status) => { try { req.resume(); } catch {} return send(res, status, { ok: false }); };
+  if (req.method !== 'POST') return shut(405);
+  if (req.headers['x-fleet-pair'] !== undefined || req.headers['x-fleet-on-behalf'] !== undefined) return shut(401);
+  const door = connect.checkSmsToken(bearer);
+  if (!door) return shut(401);
+  let raw;
+  try { raw = await readBody(req, SMS_BODY_CAP, { raw: true }); }
+  catch (e) { return shut(e.tooBig ? 413 : 400); }
+  const s = raw.toString('utf8'), ct = String(req.headers['content-type'] || '').toLowerCase();
+  let text = s, from = '';
+  if (ct.includes('json') || (!ct && /^\s*\{/.test(s))) {
+    let j;
+    try { j = JSON.parse(s); } catch { return shut(400); }
+    text = typeof j?.text === 'string' ? j.text : '';
+    from = typeof j?.from === 'string' ? j.from : '';
+  }
+  const kept = SMS.receive({ text, from });
+  auditAppend({ ts: now(), client: `sms:${door.id}`, ip, verb: 'sms_text', subject: door.id, result: 'ran',
+                output: kept ? 'a text arrived for sign-in codes' : 'an empty text arrived and was not kept' });
+  return send(res, 200, { ok: true });
+}
+// THE TAKE, ACROSS THE PAIRING (PAIR_POSTS). Only a paired machine's signed request is answered: a
+// phone, the desk and a connected app have no business taking a code out of this inbox, since the
+// only reader of a code is the fill on the machine the ghost runs on. The answer is the code or
+// null, and the code is gone from here once it is handed over.
+async function signInCodeTake(req, res, body, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const pair = req.client?.pair;
+  if (!pair) {
+    auditAppend({ ts: now(), client: req.client?.id || '-', ip, verb: 'sign_in_code_take', subject: '-', result: 'refused', output: 'only a paired machine takes a sign-in code from here' });
+    return send(res, 403, { ok: false, text: 'only a paired machine takes a sign-in code from here' });
+  }
+  const since = Number(body?.since);
+  if (!Number.isFinite(since) || since <= 0) return send(res, 400, { ok: false, text: 'since is a moment in milliseconds' });
+  const code = await SMS.takeHere({ since, from: typeof body?.from === 'string' ? body.from : '', pattern: typeof body?.pattern === 'string' ? body.pattern : '' });
+  auditAppend({ ts: now(), client: req.client.id, ip, verb: 'sign_in_code_take', subject: '-', via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf,
+                result: 'ran', output: code ? 'a code that came by text was handed over' : 'no code by text here' });
+  return send(res, 200, { ok: true, code: code || null });
+}
+// smsCode's other half (lib/otp-sms.mjs): each paired machine asked in turn, the first code wins. A
+// machine that just failed is skipped for a few seconds (callPeer's fan), so a three-second poll
+// does not wait out a sleeping laptop's timeout every time round.
+const SMS_ON_BEHALF = 'sign-in-codes';
+SMS.configure({
+  askPeers: async ({ since, from, pattern }) => {
+    for (const peer of peers().peers) {
+      const r = await callPeer(peer, { method: 'POST', pathq: '/api/sign-in-codes/take', onBehalf: SMS_ON_BEHALF, timeout: 8000,
+        body: { since, ...(from ? { from } : {}), ...(pattern ? { pattern } : {}) } }, { fan: true });
+      if (r.status === 200 && r.json?.ok && typeof r.json.code === 'string' && r.json.code) return r.json.code;
+    }
+    return '';
+  },
+});
 
 async function voiceRequest(req, res, url, ip, bearer) {
   if (req.method !== 'POST') return voiceText(res, 405, 'POST only.');
@@ -3787,6 +4073,8 @@ async function connectRegistry({ sessions = false, scope = null } = {}) {
   return { ok: true,
     clients: connect.clients().map(c => ({ id: c.id, name: c.name, redirect: c.redirect, ...(c.setup ? { setup: c.setup } : {}), consent: connect.scopeSummary(c.scope) })),
     tokens: connect.listTokens().filter(t => visible(t.agent.sock)).map(t => ({ ...t, agent: { ...t.agent, project: projects().find(x => x.sock === t.agent.sock)?.name || t.agent.sock } })),
+    // The doors for texts (lib/otp-sms.mjs): no agent and no scope, only when made and last used.
+    sms: connect.listSmsTokens(),
     ...(sessions ? { sessions: await connectSessions(scope) } : {}) };
 }
 
@@ -4071,6 +4359,19 @@ async function connectVia(req, res, url, ip, key, pathname) {
 }
 
 // The owner's and the pairing's routes, behind the gate (a passkey session, or a signature).
+// What the picker says about Allow, so the page can be ready before the tap that needs it.
+// `passkey`: Allow takes a passkey touched for it (POST /api/connect/authorize, on local trust once one
+// is set up). `enrol`: and this listener can verify none of the passkeys there are, because they all
+// belong to another address (a phone's), so this computer has to make its own first, which only its
+// owner's terminal can do once a passkey exists (gateWindow): the command that does, to say in words.
+function connectPasskey(req, scope) {
+  if (!req.localTrust) return {};
+  const cfg = loadConfig();
+  if (!passkeyEnrolled(cfg)) return {};
+  const here = (cfg.clients || []).some(x => !x.revoked && (x.creds || []).some(y => rpOfRow(cfg, y) === scope.rp_id));
+  return { passkey: 'connect-app', ...(here ? {} : { enrol: `fleet-serve enroll ${nextDeskId(cfg)}` }) };
+}
+
 async function connectRoutes(req, res, p, url, body, ip, c) {
   const pair = !!req.client?.pair;
   const PEER_ONLY = ['/api/connect/registry', '/api/connect/mint', '/api/connect/revoke', '/api/connect/hop', '/api/connect/signin-switch'];
@@ -4085,7 +4386,8 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
   if (p === '/api/connect/mint' && req.method === 'POST')
     return appSend(res, await connectMint(body || {}, { scope: peerScope(req), who, ip }));
   if (p === '/api/connect/revoke' && req.method === 'POST') {
-    const ok = connect.revokeToken(String(body?.id || ''));
+    const rid = String(body?.id || '');
+    const ok = connect.isSmsTokenId(rid) ? connect.revokeSmsToken(rid) : connect.revokeToken(rid);
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_revoke', subject: String(body?.id || '-').slice(0, 40), result: ok ? 'ran' : 'refused', output: ok ? 'revoked from a paired host' : 'no such token' });
     return send(res, ok ? 200 : 404, { ok, ...(ok ? {} : { text: 'no such token here' }) });
   }
@@ -4159,7 +4461,7 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (m.problem) return send(res, 400, { ok: false, text: m.problem });
     const all = m.hosts.flatMap(h => (h.reg.sessions || []).map(s => ({ host: h.key, host_label: h.label, sock: s.sock, session: s.session, project: s.project, lead: s.lead, state: s.state, color: s.color })));
     const leads = url.searchParams.get('all') === '1';
-    return send(res, 200, { ok: true, client: { id: m.id, name: m.name },
+    return send(res, 200, { ok: true, client: { id: m.id, name: m.name }, ...connectPasskey(req, c),
       hosts: m.hosts.map(h => ({ key: h.key, label: h.label, name: regClient(h, m.id, m.redirect).name, consent: regClient(h, m.id, m.redirect).consent })),
       sessions: leads ? all : all.filter(s => !s.lead), leads_hidden: leads ? 0 : all.filter(s => s.lead).length,
       offline: m.all.filter(h => h.offline).map(h => h.label) });
@@ -4173,10 +4475,22 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     if (!h) return send(res, 400, { ok: false, text: `'${m.id}' is not registered on that host with this redirect` });
     const s = (h.reg.sessions || []).find(x => x.sock === b.agent?.sock && x.session === b.agent?.session);
     if (!s) return send(res, 400, { ok: false, text: 'that session is not one an app can be connected to' });
+    // ON LOCAL TRUST THIS IS ONE OF THE FIVE (gateWindow): the code goes to the caller, is bound to
+    // the caller's own code_challenge, and redeems for a bearer that works off this machine until it
+    // is revoked and can reach a lead. So local trust alone answers only on an empty install; after
+    // that it takes a passkey touched now, with user verification, for 'connect-app', and no code is
+    // issued until it has. A session is a passkey sign-in already (the page's step 2) and is left
+    // as it was: an X-Fleet-Assertion here would change the phone's flow, which this is not about.
+    let confirmed = 'passkey';
+    if (req.localTrust) {
+      const g = gateWindow(req, res, loadConfig(), ip, 'connect-app', 'connect_authorize', 'connecting an app', '', '');
+      if (!g) return;
+      confirmed = g.confirmed;
+    }
     const code = connect.issueCode({ client: m.id, redirect: m.redirect, challenge: q.get('code_challenge'),
       agent: { host: h.key, sock: s.sock, session: s.session, profile: s.profile || '', project: s.project, color: s.color } });
     auditAppend({ ts: now(), client: who, ip, verb: 'connect_authorize', project: h.key ? P.joinAddr(s.project, h.key) : s.project, subject: `${m.id}:${s.session}`,
-                  confirmed: req.localTrust ? 'local' : 'passkey', result: 'ran', output: `'${m.id}' may talk to ${s.session}${h.key ? ` on ${h.label}` : ''}` });
+                  confirmed, result: 'ran', output: `'${m.id}' may talk to ${s.session}${h.key ? ` on ${h.label}` : ''}` });
     return send(res, 200, { ok: true, redirect: connect.redirectWith(m.redirect, { code, state: q.get('state') }) });
   }
   if (p === '/api/connect/apps' && req.method === 'GET') {
@@ -4195,12 +4509,17 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
         ...(h.key ? { remote_switch: !h.reg?.pairing ? 'update' : h.reg.pairing.agents === true ? 'allowed' : 'pairing',
                       ...(h.reg?.pairing && h.reg.pairing.agents !== true && P.KEY_OK.test(String(h.reg.pairing.key || ''))
                         ? { remote_cmd: `fleet-serve pair --agents on ${h.reg.pairing.key}` } : {}) } : {}) }))),
+      // THE DOORS FOR TEXTS (lib/otp-sms.mjs), rows of their own kind beside the apps': a door talks
+      // to no session and has no switch, so it carries only what its Revoke and its words need.
+      // Kept out of `tokens`, whose rows each draw a switch. Revoke is the apps' own route.
+      sms: hosts.flatMap(h => (Array.isArray(h.reg?.sms) ? h.reg.sms : []).filter(x => connect.isSmsTokenId(x?.id)).map(x => ({
+        id: x.id, kind: 'sms', created: x.created || null, last_used: x.last_used || null, host: h.label, host_key: h.key }))),
       offline: hosts.filter(h => h.offline).map(h => h.label) });
   }
   if (p === '/api/connect/apps/revoke' && req.method === 'POST') {
     const id = String(body?.id || ''), key = String(body?.host || '');
     let ok;
-    if (!key) ok = connect.revokeToken(id);
+    if (!key) ok = connect.isSmsTokenId(id) ? connect.revokeSmsToken(id) : connect.revokeToken(id);
     else {
       const peer = peers().peers.find(x => x.key === key);
       if (!peer) return send(res, 404, { ok: false, text: `no paired host '${key.slice(0, 24)}'` });
@@ -4235,10 +4554,10 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
     const row = { ts: now(), client: who, ip, verb: 'connect_signin_switch', subject: id.slice(0, 40), ...(peer ? { via: 'proxy', host: peer.key } : {}) };
     let a = null;
     if (body.on) {
-      a = freshPasskey(req, loadConfig());
+      a = freshPasskey(req, loadConfig(), `approve-signin ${id}`);
       if (!a || a.error) {
         auditAppend({ ...row, result: 'refused', output: a?.error || 'no passkey for it' });
-        return send(res, 400, { ok: false, needs: 'passkey', text: a?.error || 'turning this on needs your passkey, touched for it now' });
+        return send(res, 400, { ok: false, needs: 'passkey', ...(a?.why ? { why: a.why } : {}), text: a?.error || 'turning this on needs your passkey, touched for it now' });
       }
     }
     if (peer) {
@@ -4256,12 +4575,12 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
         : r.status === 403 ? [502, { text: `${peer.label} runs a ghostfleet too old to take this switch from another machine — update it there` }]
         : [404, 409].includes(r.status) ? [r.status, { text: String(there.text || 'no such token').slice(0, 400) }]
         : [502, { text: `${peer.label} refused it (HTTP ${r.status}) — the switch is unchanged there` }];
-      auditAppend({ ...row, ...(body.on ? { confirmed: 'passkey' } : {}), result: status === 200 ? 'ran' : 'refused',
+      auditAppend({ ...row, ...(body.on ? { confirmed: `passkey:${a.purpose}` } : {}), result: status === 200 ? 'ran' : 'refused',
                     output: status === 200 ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'} on ${peer.label}` : out.text });
       return send(res, status, { ok: status === 200, ...out });
     }
     const r = connect.setSigninSwitch(id, body.on, { by: body.on ? `passkey/${who}` : who });
-    auditAppend({ ...row, ...(body.on ? { confirmed: 'passkey' } : {}),
+    auditAppend({ ...row, ...(body.on ? { confirmed: `passkey:${a.purpose}` } : {}),
                   result: r.ok ? 'ran' : 'refused', output: r.ok ? `approving its sign-in prompt is ${body.on ? 'on' : 'off'}` : r.text });
     if (!r.ok) return send(res, r.code === 'one_app' ? 409 : 404, { ok: false, text: r.text, ...(r.other ? { other: r.other } : {}) });
     return send(res, 200, { ok: true, approve_signin: r.approve_signin });
@@ -4273,7 +4592,8 @@ async function connectRoutes(req, res, p, url, body, ip, c) {
 // place (headerAssertion answers local trust with no header at all). Under local trust the
 // session is the loopback's, so any enrolled passkey is the owner's; otherwise it has to be the
 // session's own client, as headerAssertion asks.
-function freshPasskey(req, c) {
+// `want` is the route's purpose, as headerAssertion's is.
+function freshPasskey(req, c, want) {
   const hdr = req.headers['x-fleet-assertion'];
   if (!hdr) return null;
   let parsed;
@@ -4281,7 +4601,44 @@ function freshPasskey(req, c) {
   const r = verifyAssertion(parsed, c, req.ls);
   if (r.error) return { error: r.error };
   if (!req.localTrust && r.client.id !== req.client?.id) return { error: 'that assertion belongs to another enrolled client' };
-  return { client: r.client.id, purpose: r.purpose };
+  return assertionPurpose(r, want) || { client: r.client.id, purpose: purposeOf(want), uv: r.uv };
+}
+
+// ── ONE GATE FOR EVERY WINDOW THAT MAKES SOMETHING LASTING ────────────────
+// ALL SIX: Connect a phone's code, the relay's QR, joining a relay, this computer's own passkey
+// (api(), windowGate), a connected app's code (connectRoutes) and a key for the door texts come in
+// by (ghostRoutes, sms-token): the last two are bearers that work off this machine until revoked. LOCAL TRUST OPENS ONE ALONE ONLY WHILE NO PASSKEY IS
+// ENROLLED HERE (passkeyEnrolled). Local trust is any process of the owner's account that reaches
+// the loopback; with it alone, once a passkey existed, such a process could mint a passkey of its
+// own and then touch it for every switch local trust never stands in for (lib/ghosts.mjs
+// PASSKEY_ON), or keep an app's bearer that talks to any session, a lead included. The first
+// passkey has to come from somewhere, and a person at their own computer with none is who makes
+// it: that is the one bootstrap left open, and a window it opens is marked `first`, so register
+// refuses it if a passkey appears before it is used (enrolRefusal). After that, local trust takes
+// a passkey touched for THIS purpose, as a session does, from any device enrolled here (the
+// loopback has no client of its own to match it to). Which of the doors a process tries does not
+// matter: each makes something that outlives the request.
+//   ONE FUNCTION, NOT A COPY PER CALLER: api(), connectRoutes() and ghostRoutes() call this, so the six
+// refuse in the same shapes (428 enrolled / fresh / uv, 400 purpose) and audit the same way.
+// Returns { first, confirmed, client } to go on, or null once it has answered. `cmd` is the
+// terminal's way to the same thing, which a refused local app says in words (web/ui/phonepair.jsx):
+// the owner at their own terminal is who the rule leaves this to. `terminal` is what the 428's
+// text names; '' when there is no terminal way (an app's consent is the page's alone).
+function gateWindow(req, res, c, ip, purpose, verb, needs, cmd = '', terminal = cmd || 'fleet-serve enroll') {
+  const refuse = (status, why, text) => {
+    auditAppend({ ts: now(), client: req.client.id, ip, verb, subject: '-', result: 'refused', output: text });
+    send(res, status, { ok: false, needs: 'passkey', why, text, ...(why === 'enrolled' && cmd ? { cmd } : {}) });
+    return null;
+  };
+  if (req.localTrust && !passkeyEnrolled(c)) return { first: true, confirmed: 'local' };
+  const a = req.localTrust ? freshPasskey(req, c, purpose) : headerAssertion(req, c, purpose);
+  if (a?.why === 'purpose') return refuse(400, 'purpose', a.error);
+  if (!a) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', req.localTrust
+    ? `a passkey is already set up for this computer, so ${needs} here takes one of them, touched for it now${terminal ? ` — or the terminal: ${terminal}` : ''}`
+    : `${needs} needs a fresh passkey assertion in X-Fleet-Assertion`);
+  if (a.error) return refuse(428, req.localTrust ? 'enrolled' : 'fresh', a.error);
+  if (!a.uv) return refuse(428, 'uv', 'the passkey did not verify who is holding it (user verification)');
+  return { first: false, confirmed: `passkey:${a.purpose}`, client: a.client || req.client.id };
 }
 
 // GET /api/connect/check: what the page asks first, before any sign-in. The same match GET
@@ -4331,6 +4688,7 @@ async function api(req, res, url, ip) {
   const p = url.pathname;
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   const scope = scopeOf(c, req.ls);
+  { const asked = localUid(req, c); if (asked) await asked; }
   req.localTrust = localRequest(req, c);
 
   // Every POST is checked against this listener's origins as well. A browser sends Origin
@@ -4367,6 +4725,8 @@ async function api(req, res, url, ip) {
   // Siri's device bearer belongs only to this exact route. The phone's existing
   // /api/voice readiness and /api/voice/hear still pass through passkey auth.
   if (p === '/api/voice/ask') return voiceRequest(req, res, url, ip, bearer);
+  // ...and the iPhone's door for texts, its own gfsms_ bearer and nothing else (smsDoor).
+  if (p === '/api/sms') return smsDoor(req, res, ip, bearer);
 
   let pairBody = null;
   if (!OPEN.has(p) && req.headers['x-fleet-pair'] !== undefined) {
@@ -4410,6 +4770,10 @@ async function api(req, res, url, ip) {
     // and the decision has to be made HERE rather than in the service worker, because a
     // push the worker declines to show can cost the subscription (iOS).
     if (req.method === 'GET') lastRead.set(s.cl.id, now());
+    // ...AND WHEN DID THE OWNER LAST TYPE HERE: the web surface's half of "since you left"
+    // (lib/since-you-left.mjs). A change sent from the owner's own device is typing; a poll is
+    // not, and neither is the plumbing a device does by itself (a push subscription, a sign-in).
+    if (req.method === 'POST' && WEB_TYPED(p)) SYL.markTyped('web', now());
     if (!rateOk(req.method === 'POST' ? 'write' : 'read', `id:${s.cl.id}`, res))
       return send(res, 429, { ok: false, text: 'rate limited' });
   }
@@ -4441,6 +4805,7 @@ async function api(req, res, url, ip) {
   }
 
   if (p.startsWith('/api/connect/')) return connectRoutes(req, res, p, url, body, ip, scope);
+  if (p === '/api/sign-in-codes/take') return signInCodeTake(req, res, body, ip);
 
   // ── auth: the passkey's three requests ────────────────────────────────────
   if (p === '/api/secrets' || p.startsWith('/api/secrets/')) {
@@ -4508,6 +4873,10 @@ async function api(req, res, url, ip) {
     // field in the register body; there is no code-free path, because a window with no
     // code is a 15-minute hole and the hole is the whole thing being defended.
     const refusal = enrolRefusal(c, body.code);
+    if (refusal?.reason === 'enrolled') {
+      c.enroll = null; saveConfig(c);
+      auditAppend({ ts: now(), client: '-', ip, verb: 'enroll', subject: '-', result: 'refused', output: refusal.text });
+    }
     if (refusal) return send(res, 403, { ok: false, text: refusal.text, reason: refusal.reason });
     const pend = c.enroll;
     // `check` asks only whether the code would be taken, before a phone spends Face ID on it.
@@ -4528,6 +4897,7 @@ async function api(req, res, url, ip) {
     c.enroll = null;
     c.enroll_used = pend.code_sha256;
     c.enroll_used_window = { wid: pend.wid || '', by: pend.by || null };
+    enrolNotice(c, cl, cred, { how: pend.kind === 'desk' ? 'desk' : pend.kind === 'phone' ? 'pair' : 'terminal' });
     saveConfig(c);
     auditAppend({ ts: now(), client: cl.id, ip, verb: 'enroll', subject: cred.id.slice(0, 12), result: 'ran',
                   ...(pend.by ? { opened_by: pend.by } : {}),
@@ -4558,10 +4928,13 @@ async function api(req, res, url, ip) {
     return send(res, 200, { ok: true });
   }
 
+  // ── ONE GATE FOR EVERY WINDOW THAT MAKES SOMETHING LASTING: gateWindow, above connectCheck. ──
+  const windowGate = (purpose, verb, needs, cmd = '') => gateWindow(req, res, c, ip, purpose, verb, needs, cmd);
+
   // ── "Connect a phone": a code for one more device, from inside the app ─────
   // The answer to a POST carries a live enrolment code, which makes a LASTING device. So it is
-  // given to this computer's own app on local trust, or to an enrolled device that has just
-  // passed its passkey again with user verification: never to a session token alone, which
+  // given to this computer's own app on local trust while no passkey is enrolled here, or to a
+  // passkey touched again for it with user verification (windowGate): never to a session token alone, which
   // would let a stolen session outlive itself. The second is how a PC reaches it whose browser
   // is not local trust (the daemon inside a VM, relayed to the host's localhost). Never to a
   // paired machine, whoever it says it acts for.
@@ -4575,24 +4948,14 @@ async function api(req, res, url, ip) {
       return send(res, 200, { ok: true, window: w ? { client: w.id, left: w.exp - now(), id: w.wid || '' } : null, used });
     }
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
-    if (by) {
-      // 428 and not 401: the session is good, and the app must not lock over this.
-      const a = headerAssertion(req, c);
-      const why = !a ? 'connecting a phone needs a fresh passkey assertion in X-Fleet-Assertion'
-        : a.error ? a.error
-        : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
-        : a.purpose !== 'phone-pair' ? 'that assertion was made for something else' : '';
-      if (why) {
-        auditAppend({ ts: now(), client: by, ip, verb: 'enroll_open', subject: '-', result: 'refused', output: why });
-        return send(res, 428, { ok: false, needs: 'passkey', text: why });
-      }
-    }
+    const g = windowGate('phone-pair', 'enroll_open', 'connecting a phone', `fleet-serve enroll ${nextPhoneId(c)}`);
+    if (!g) return;
     const at = phoneAt(c);
     if (at.missing) return send(res, 200, { ok: true, missing: at.missing, text: MISSING[at.missing] });
-    const { code, exp } = openEnrolment(c, nextPhoneId(c), by);
+    const { code, exp } = openEnrolment(c, nextPhoneId(c), by, 'phone', g.first);
     const link = pairLink(at.address, code);
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'enroll_open', subject: c.enroll.id, result: 'ran',
-                  confirmed: by ? 'passkey:phone-pair' : 'local', output: `'${req.client.id}' opened a code for '${c.enroll.id}' from Connect a phone` });
+                  confirmed: g.confirmed, output: `'${req.client.id}' opened a code for '${c.enroll.id}' from Connect a phone` });
     return send(res, 200, { ok: true, code, url: at.address.url, link, client: c.enroll.id, left: exp - now(), id: c.enroll.wid,
       qr: qrMatrix(link).map(row => row.map(d => (d ? '1' : '0')).join('')) });
   }
@@ -4600,32 +4963,104 @@ async function api(req, res, url, ip) {
   // ── the relay's QR, and joining one, for the desktop client (RELAY, below) ───
   // Both answers make something LASTING: the QR's code a device, and a join this machine's
   // place on a relay, through which every phone it pairs will reach it. So both take the gate
-  // that opens an enrolment code: this computer's own client on local trust, or an enrolled
-  // device that has just passed its passkey again WITH user verification, for THIS purpose (an
+  // that opens an enrolment code (windowGate): this computer's own client on local trust while no
+  // passkey is enrolled, or a passkey touched again WITH user verification, for THIS purpose (an
   // assertion made to show the QR does not join, and the other way round). Never a session token
   // alone, which would let a stolen session outlive itself, and never a paired machine, whoever
   // it says it acts for. On Windows the PC's browser is not local trust (the daemon runs in
   // WSL), and the passkey is how it gets here. The tunnel reaches neither (relayRefused).
   //   The refusal is a 428, not a 401: the session is good, and the app must not lock over this.
-  const relayGate = (purpose, verb, needs) => {
-    if (req.localTrust) return '';
-    const a = headerAssertion(req, c);
-    const why = !a ? `${needs} needs a fresh passkey assertion in X-Fleet-Assertion`
-      : a.error ? a.error
-      : !a.uv ? 'the passkey did not verify who is holding it (user verification)'
-      : a.purpose !== purpose ? 'that assertion was made for something else' : '';
-    if (why) {
-      auditAppend({ ts: now(), client: req.client.id, ip, verb, subject: '-', result: 'refused', output: why });
-      send(res, 428, { ok: false, needs: 'passkey', text: why });
+  // ── A PASSKEY FOR THIS COMPUTER'S OWN APP (web/ui/passkey-setup.jsx) ───────
+  // The owner's switches take a passkey touched now, which local trust never stands in for
+  // (lib/ghosts.mjs PASSKEY_ON), so a person at their own computer with none could not turn Use
+  // this computer on from it. This opens the window that makes one, behind the gate the code of
+  // Connect a phone is behind (windowGate): this computer's own app on local trust while no passkey
+  // is enrolled here (the first one), or a passkey touched again for this purpose; never a session
+  // token alone, and never a paired machine. The code goes back to the page, which hands it to
+  // /api/auth/register itself: the person never types it, and the register gate is the one
+  // every enrolment passes (enrolRefusal), so there is still no code-free way in. The tunnel
+  // reaches none of it (RELAY_REFUSED).
+  if (p === '/api/desk-enrol') {
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot add a passkey to this one' });
+    const g = windowGate('desk-enrol', 'enroll_open', 'setting up a passkey for this computer', `fleet-serve enroll ${nextDeskId(c)}`);
+    if (!g) return;
+    // NEVER IN A PHONE'S PLACE. One window at a time, and opening one replaces what was open: a
+    // desk sheet opened while a phone is being connected would take that phone's code away
+    // mid-scan, so it is refused instead, after the gate (a caller that may not open a window is
+    // not told one is open). The phone's window, its code and its poll are untouched.
+    if (c.enroll && c.enroll.exp > now() && c.enroll.kind !== 'desk') {
+      const text = 'a phone is being connected right now; finish or cancel that first';
+      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'enroll_open', subject: '-', result: 'refused', confirmed: g.confirmed, output: text });
+      return send(res, 409, { ok: false, why: 'phone-open', text });
     }
-    return why;
-  };
+    const by = req.localTrust ? null : req.client.id;
+    const { code, exp } = openEnrolment(c, nextDeskId(c), by, 'desk', g.first);
+    auditAppend({ ts: now(), client: req.client.id, ip, verb: 'enroll_open', subject: c.enroll.id, result: 'ran',
+                  confirmed: g.confirmed, output: `'${req.client.id}' opened a code for '${c.enroll.id}' to set up a passkey on this computer` });
+    return send(res, 200, { ok: true, code, client: c.enroll.id, left: exp - now(), id: c.enroll.wid });
+  }
+  // ── A NEW PASSKEY, TOLD TO THE OTHER DEVICES (enrolNotice; web/ui/enrol-notice.jsx) ───────
+  // Read by every enrolled device when it opens: a session is never told of its own device. This
+  // computer's own app on local trust has no client id to be told apart by, so it gets each
+  // notice's `cred` and leaves out the one about the passkey it holds itself. ANSWERED ONLY BY AN
+  // ENROLLED DEVICE THAT IS NOT THE NEW ONE: a session's own client, or on local trust a passkey
+  // touched for it now ('enrolment notice'), whose device is the one answering. Local trust alone
+  // answers nothing: it is exactly what could have made the passkey being asked about. "That was
+  // me" clears it everywhere; "Remove it" is the revoke the terminal's is (revokeClient). A paired
+  // machine is told nothing of this one's devices.
+  if (p === '/api/notices' || p === '/api/notices/answer') {
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine is not told about this one\'s devices' });
+    const cc = loadConfig();
+    const live = noticesLive(cc);
+    const me = req.localTrust ? null : req.client.id;
+    if (p === '/api/notices') {
+      if (req.method !== 'GET') return send(res, 405, { ok: false, text: 'GET only' });
+      return send(res, 200, { ok: true, notices: live.filter(n => n.client !== me)
+        .map(n => ({ id: n.id, kind: n.kind, name: n.name, how: n.how, at: n.at, cred: n.cred })) });
+    }
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    const answer = body.answer;
+    if (answer !== 'mine' && answer !== 'remove') return send(res, 400, { ok: false, text: "answer is 'mine' or 'remove'" });
+    const n = live.find(x => x.id === String(body.id || ''));
+    if (!n) return send(res, 404, { ok: false, why: 'gone', text: 'that notice was already answered, or its device is gone' });
+    const row = { ts: now(), client: req.client.id, ip, verb: 'enroll_notice', subject: n.client };
+    let who = me, confirmed = null;
+    if (req.localTrust) {
+      const a = freshPasskey(req, cc, 'enrolment notice');
+      if (a?.why === 'purpose') { auditAppend({ ...row, result: 'refused', output: a.error }); return send(res, 400, purposeRefusal(a)); }
+      if (!a || a.error) {
+        const text = a?.error || 'answering this takes the passkey of another device enrolled here, touched for it now: this computer on its own cannot answer it';
+        auditAppend({ ...row, result: 'refused', output: text });
+        return send(res, 428, { ok: false, needs: 'passkey', why: 'notice', text });
+      }
+      who = a.client; confirmed = `passkey:${a.purpose}`;
+    }
+    const answering = cc.clients.find(x => x.id === who && !x.revoked && (x.creds || []).length);
+    if (!answering || who === n.client) {
+      const text = who === n.client ? 'this notice is about the device answering it — answer it from another one'
+        : 'only a device enrolled here answers this';
+      auditAppend({ ...row, result: 'refused', ...(confirmed ? { confirmed } : {}), output: text });
+      return send(res, 403, { ok: false, why: who === n.client ? 'self' : 'device', text });
+    }
+    if (answer === 'mine') {
+      cc.notices = (cc.notices || []).filter(x => x.id !== n.id);
+      saveConfig(cc);
+      auditAppend({ ...row, client: who, result: 'ran', ...(confirmed ? { confirmed } : {}), output: `'${who}' said the new passkey on '${n.client}' was theirs` });
+      return send(res, 200, { ok: true, answer });
+    }
+    const r = revokeClient(n.client, { who, ip, relay: true });
+    if (r.error) return send(res, 404, { ok: false, why: 'gone', text: r.error });
+    auditAppend({ ...row, client: who, result: 'ran', ...(confirmed ? { confirmed } : {}), output: `'${who}' removed '${n.client}', which a notice asked about` });
+    return send(res, 200, { ok: true, answer, removed: n.client });
+  }
   if (p === '/api/relay/join') {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
     if (req.client.pair) return send(res, 403, { ok: false, text: 'a paired machine cannot put this one on a relay' });
-    if (relayGate('relay-join', 'relay_join', 'joining a relay')) return;
+    const g = windowGate('relay-join', 'relay_join', 'joining a relay', 'fleet-serve relay join <join-code>');
+    if (!g) return;
     const by = req.localTrust ? null : req.client.id;
-    const confirmed = by ? 'passkey:relay-join' : 'local';
+    const confirmed = g.confirmed;
     // Leaving is a terminal step for now (relay leave), so a second join is refused rather than
     // taken as "move this machine": that would drop every paired phone without a word.
     let cur = null;
@@ -4673,11 +5108,12 @@ async function api(req, res, url, ip) {
         used: ud && !ud.pending ? u.wid : null });
     }
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
-    if (relayGate('relay-pair', 'relay_pair_open', 'pairing a phone')) return;
-    const w = relayOpenPair(typeof body.name === 'string' ? body.name : '', by || '');
+    const g = windowGate('relay-pair', 'relay_pair_open', 'pairing a phone', 'fleet-serve relay pair');
+    if (!g) return;
+    const w = relayOpenPair(typeof body.name === 'string' ? body.name : '', by || '', g.first);
     if (w.error) return send(res, 409, { ok: false, text: w.error });
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_pair_open', subject: w.wid, result: 'ran',
-                  confirmed: by ? 'passkey:relay-pair' : 'local', output: `'${req.client.id}' opened a relay pairing window` });
+                  confirmed: g.confirmed, output: `'${req.client.id}' opened a relay pairing window` });
     // The QR as /api/phone-pair gives it: rows of '1' and '0', drawn by whatever shows it (Connect
     // a phone, web/ui/phonepair.jsx). A link too long for one says so instead of failing the window.
     let qr = null, no_qr = '';
@@ -5052,6 +5488,9 @@ async function api(req, res, url, ip) {
       project: r.project, profile: r.profile, session: r.session, key: r.key, id: r.id,
       text: r.text, state: r.state, reason: r.reason, at: Math.floor(r.at / 1000), since: Math.floor(r.since / 1000),
       ...(r.n ? { n: r.n } : {}), ...(r.options ? { options: r.options } : {}), ...(r.explain ? { explain: r.explain } : {}),
+      // a decision card's own explanation and the option its asker recommends (ledger.js askOwner):
+      // named here or never sent, since this list copies each field it serves by name
+      ...(r.plain ? { plain: r.plain } : {}), ...(r.recommended ? { recommended: r.recommended } : {}),
       // where an item CARRIED from a stopped worker came from (ledger.js carryItems)
       ...(r.from ? { from: r.from, was: r.was, ...(r.note ? { note: r.note } : {}) } : {}) }))] }, await fan));
   }
@@ -5105,6 +5544,21 @@ async function api(req, res, url, ip) {
   if (p === '/api/presence' && req.method === 'GET') {
     const a = presenceAnswer(await localPresence());
     return send(res, 200, { idle: a.idle, locked: a.locked });
+  }
+
+  // SINCE YOU LEFT (lib/since-you-left.mjs): asked by the app when it opens or comes back on
+  // screen. A return — nothing typed here for the away threshold — answers the card for the
+  // time away and records that it was shown, so the same absence never answers a second one.
+  // Anything else answers `card: null`. Not a pairing read: a card is about the person at
+  // THIS device, and a paired host's owner has their own.
+  if (p === '/api/since' && req.method === 'GET') {
+    if (req.client.pair) return send(res, 403, { ok: false, text: 'since-you-left is answered to the owner\'s own device only' });
+    const r = SYL.checkReturn('web', { now: now() });
+    if (!r.back) return send(res, 200, { ok: true, card: null });
+    const shown = shownToPhone();
+    const card = await SYL.gatherCard(r.since, { list: shown, waiting: heldScan(shown).rows.filter(x => x.state === 'question' || x.state === 'waiting') });
+    log(`since: a return after ${Math.round((now() - r.since) / 60)}m — ${card.head.replace(/^.*?: /, '')}`);
+    return send(res, 200, { ok: true, card });
   }
 
   if (p === '/api/inbox' && req.method === 'GET') {
@@ -5323,14 +5777,15 @@ async function api(req, res, url, ip) {
     const ans = body.answer;
     if (!id || (ans !== 'yes' && ans !== 'no')) return send(res, 400, { ok: false, text: "send {id, answer: 'yes'|'no'} — the id is a proposal from GET /api/jarvis" });
     if (ans === 'yes') {
-      const a = headerAssertion(req, c);
+      const a = headerAssertion(req, c, `jarvis yes ${id}`);
       if (!a) return send(res, 401, { ok: false, text: 'a yes needs a fresh passkey assertion in X-Fleet-Assertion — it authorises Jarvis to do something on the confirm-list', needs: 'passkey' });
+      if (a.why === 'purpose') return send(res, 400, purposeRefusal(a));
       if (a.error) return send(res, 401, { ok: false, text: a.error, needs: 'passkey' });
     }
     const r = jarvis.answer(id, ans === 'yes', 'phone');
     if (!r.ok) return send(res, 404, { ok: false, text: r.text });
     try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'jarvis_confirm', project: m.name, subject: id, result: 'ran',
-                        confirmed: ans === 'yes' ? (req.localTrust ? 'local' : 'passkey:jarvis-yes') : null, output: `${ans} — ${r.summary}`.slice(0, 300) }); } catch {}
+                        confirmed: ans === 'yes' ? (req.localTrust ? 'local' : `passkey:${purposeOf(`jarvis yes ${id}`)}`) : null, output: `${ans} — ${r.summary}`.slice(0, 300) }); } catch {}
     inboxRow(proj(m.name), 'master', `${ans} to ${id} (${r.summary}) · from ${req.client.id}@${ip}`);
     const tell = ans === 'yes'
       ? `[fleet] The owner tapped YES on the phone for proposal ${id} (${r.summary}). Make that exact call now, then tell him in one line that it is done.`
@@ -5424,7 +5879,8 @@ async function api(req, res, url, ip) {
       return send(res, r.status, r.json);
     }
     if (body.tool === 'fleet_login_finish' || body.tool === 'fleet_account_login_finish') {
-      const a = req.client.pair ? null : headerAssertion(req, c);
+      const a = req.client.pair ? null : headerAssertion(req, c, 'finish login');
+      if (a?.why === 'purpose') return send(res, 400, purposeRefusal(a));
       if (!req.client.pair && (!a || a.error))
         return send(res, 401, { ok: false, needs: 'passkey', text: 'finishing a login needs a fresh passkey assertion' });
       const r = await serialize(async () => {
@@ -5436,7 +5892,7 @@ async function api(req, res, url, ip) {
         auditAppend({ ts: now(), client: req.client.id, ip, verb: body.tool,
           project: shownTo(req).some(t => t.name === body.args?.project) ? body.args.project : null,
           subject: /^[a-f0-9]{32}$/.test(String(body.args?.id || '')) ? body.args.id : '-',
-          ...(req.client.pair ? { via: 'pair', origin_host: req.client.pair.label, origin_client: req.client.onBehalf } : { confirmed: req.localTrust ? 'local' : 'passkey' }),
+          ...(req.client.pair ? { via: 'pair', origin_host: req.client.pair.label, origin_client: req.client.onBehalf } : { confirmed: req.localTrust ? 'local' : 'passkey:finish login' }),
           result: result.json.ok ? 'ran' : 'refused', output: result.json.text });
         return result;
       });
@@ -5450,9 +5906,10 @@ async function api(req, res, url, ip) {
     }
     // The destructive verbs' fresh assertion travels in a header (web/api.js), verified
     // here against a challenge we issued and have not seen before.
-    const assertion = headerAssertion(req, c);
+    const assertion = headerAssertion(req, c, verbPurpose(tool, body.args));
+    if (assertion?.why === 'purpose') return send(res, 400, purposeRefusal(assertion));
     const go = () => runVerb({ tool, rawArgs: body.args, client: req.client, ip, session: req.session, assertion });
-    const r = v.write ? await serialize(go) : await go();
+    const r = v.lane === 'answer' ? await answerLane(go) : v.write ? await serialize(go) : await go();
     return send(res, r.status, r.json);
   }
 
@@ -5462,7 +5919,7 @@ async function api(req, res, url, ip) {
   // Automations (lib/automations.mjs) answer their own routes, a 404 when switched off.
   // The assertion is a function because reading it spends its challenge: only a save or a run
   // that needs one asks.
-  const ar = await automations.route({ method: req.method, p, body, client: req.client, assertion: () => headerAssertion(req, c) });
+  const ar = await automations.route({ method: req.method, p, body, client: req.client, assertion: (want) => headerAssertion(req, c, want) });
   if (ar) return send(res, ar.status, ar.json);
 
   return send(res, 404, { ok: false, text: `no such endpoint: ${p}` });
@@ -5534,16 +5991,29 @@ const GHOST_SETTING = {
   screen: 'Use the screen', 'screen-check': 'what a ghost may press on the screen',
   // A Mac's setup makes an app there and opens its System Settings: a press for whoever sits at it.
   'screen-setup': 'setting up Use the screen',
+  // A ghost's sign-ins live with the machine it runs on, and their values never leave it: the
+  // records, the password managers that keep them, and the fill its browser asks for.
+  signins: 'a ghost\'s sign-ins', 'signin-save': 'a ghost\'s sign-ins', 'signin-remove': 'a ghost\'s sign-ins', 'signin-forget': 'a ghost\'s sign-ins',
+  sources: 'where sign-ins are kept', 'source-save': 'where sign-ins are kept',
+  'browser-signins': 'a ghost\'s sign-ins', 'browser-fill': 'what a ghost\'s browser signs in with',
+  // The doors texts come in by, and whether a Mac's Messages is read, are that machine's own.
+  sms: 'the doors texts come in by', 'sms-token': 'the doors texts come in by', 'sms-token-revoke': 'the doors texts come in by',
+  'sms-mac': 'whether a Mac\'s Messages is read for sign-in codes',
+  // Whether a ghost has a browser of its own, and what it may press there, are its machine's; only
+  // the owner's hands on it (browser-show, browser-hide, the answer to its ask) cross.
+  browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
-function ghostDeps(req, c, ip, caller) {
+function ghostDeps(req, c, ip, caller, gated = null) {
   const pair = req.client.pair;
   return {
     auto: automations, client: req.client, caller, serialize,
+    // The origin the phone reaches this server at: an iPhone's door for texts is <origin>/api/sms.
+    origin: connect.baseUrl((c.origins || [])[0]),
     // The ports this server answers on: a ghost's request to one of them is the ghost answering
     // for the owner, which Ask me first refuses outright (lib/ghost-guard.mjs protectHttp).
-    ports: [req.socket.localPort, c.port || 8787].filter(Boolean),
+    ports: [...new Set([...heardOn, req.socket.localPort, listening?.port, c.port || 8787].filter(Boolean))],
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
     send: async (t, slug, prompt, more = {}) => {
@@ -5556,21 +6026,43 @@ function ghostDeps(req, c, ip, caller) {
       return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
     },
     grid: (t) => gridJson(t),
-    assertion: pair ? () => ({ purpose: 'pair' }) : () => headerAssertion(req, c),
+    assertion: pair ? () => ({ purpose: 'pair' }) : (want) => headerAssertion(req, c, want),
+    // The owner's switches (lib/ghosts.mjs PASSKEY_ON): a passkey touched now, which local trust
+    // never answers. A paired machine has none to give here (they stay home, GHOST_SETTING).
+    passkey: pair ? () => null : (want) => freshPasskey(req, c, want),
     audit: (row) => auditAppend({ ts: now(), client: req.client.id, ip, verb: row.verb, project: ghosts.projectName(), subject: row.subject,
       ...(caller ? { by: `${caller.sock}/${caller.slot}` } : {}),
-      ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf } : req.localTrust ? { confirmed: 'local' } : {}),
+      // A switch turned on with a passkey touched now says so (lib/ghosts.mjs route), like the
+      // other passkey-gated routes' rows; local trust is what this request also had, not what let it.
+      ...(pair ? { via: 'pair', origin_host: pair.label, origin_client: req.client.onBehalf }
+        : typeof row.confirmed === 'string' && row.confirmed.startsWith('passkey:') ? { confirmed: row.confirmed }
+        // What the shared gate let it through with (gateWindow, sms-token below): its own word.
+        : gated ? { confirmed: gated }
+        : req.localTrust ? { confirmed: 'local' } : {}),
       result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
   };
 }
 async function ghostRoutes(p, req, res, body, c, ip) {
   if (req.client.pair) return ghostPairServe(p, req, res, body, c, ip);
+  if (p === GV.OPEN_PATH) return viewOpen(p, req, res, body || {}, c, ip);
   if (req.method === 'POST' && body && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
   const by = req.localTrust && body && body.by && typeof body.by === 'object' ? body.by : null;
   const caller = by && typeof by.sock === 'string' && typeof by.slot === 'string' && by.sock && by.slot ? { sock: by.sock, slot: by.slot } : null;
+  // A KEY FOR THE DOOR TEXTS COME IN BY (lib/otp-sms.mjs sms-token) IS ONE OF THE LASTING THINGS
+  // (gateWindow): a bearer that works off this machine until it is revoked, and posts a text into a
+  // sign-in. So on local trust it is made alone only on an empty install, and after the first passkey
+  // with one touched for 'sms-token' now, whose word its row writes. A ghost that names itself (`by`)
+  // is left to the verb's own refusal (ownerOnly), which says it is a ghost's to ask for, not a
+  // passkey's. A session's request is left as it was: its sign-in was a passkey.
+  let gated = null;
+  if (req.method === 'POST' && p === '/api/ghosts/sms-token' && req.localTrust && !caller) {
+    const g = gateWindow(req, res, c, ip, 'sms-token', 'ghost_sms_token', 'making a key for texts', '', '');
+    if (!g) return;
+    gated = g.first ? null : g.confirmed;
+  }
   // Asked of every paired machine at the moment this one reads its own, not after.
   const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut('/api/ghosts', req, GHOST_FAN_TIMEOUT) : null;
-  const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller) });
+  const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller, gated) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   if (fan && r.status === 200) return send(res, 200, mergeGhosts(r.json, await fan));
   return send(res, r.status, r.json);
@@ -5640,7 +6132,8 @@ async function ghostForward(p, req, res, body, c, ip) {
   }
   const starts = verb === 'setup' && body.answer && body.answer.step === 'role';
   if (starts) {
-    const a = headerAssertion(req, c);
+    const a = headerAssertion(req, c, 'setup ghost');
+    if (a?.why === 'purpose') { row('refused', a.error); return send(res, 400, purposeRefusal(a)); }
     if (!a || a.error) {
       row('refused', 'no fresh passkey');
       return send(res, 428, { ok: false, needs: 'passkey', text: a?.error || `this starts a session on ${peer.label}, so it needs a fresh passkey assertion in X-Fleet-Assertion, checked here where the passkey was made` });
@@ -5650,7 +6143,7 @@ async function ghostForward(p, req, res, body, c, ip) {
   const r = await callPeer(peer, { method: 'POST', pathq: p, body: out, onBehalf: req.client.local ? 'localhost' : req.client.id,
                                    timeout: verb === 'setup' || verb === 'start' ? 90000 : 30000 });
   const said = (r.json && (r.json.text || r.json.error)) || r.error || '';
-  row(!r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused', said, starts ? { confirmed: req.localTrust ? 'local' : 'passkey' } : {});
+  row(!r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused', said, starts ? { confirmed: req.localTrust ? 'local' : 'passkey:setup ghost' } : {});
   if (!r.status) {
     const seen = seenAt(peer.key) || peer.created;
     return send(res, 502, { ok: false, offline: true, host: peer.label, host_key: peer.key, last_seen: seen, text: `${peer.label} is offline (${r.error}) · last seen ${A.ago(seen)}` });
@@ -5659,6 +6152,7 @@ async function ghostForward(p, req, res, body, c, ip) {
   if (r.status === 401 || r.status === 403) return send(res, 502, { ok: false, host: peer.label, host_key: peer.key, text: `${peer.label} refused it: ${String(said || `HTTP ${r.status}`).slice(0, 300)}` });
   let j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? { ...r.json, host: peer.label, host_key: peer.key } : { ok: false, text: String(r.text || '').slice(0, 300) };
   if (j.ghost && typeof j.ghost === 'object') j.ghost = { ...j.ghost, host: peer.label, host_key: peer.key };
+  if (p === GV.OPEN_PATH && r.status === 200 && typeof j.ticket === 'string') j.ticket = viewRemoteTicket(req, peer, j.ticket, slug);
   return send(res, r.status, j);
 }
 // THE OTHER MACHINE'S SIDE: a paired host's request, signed and already inside the pairing
@@ -5675,6 +6169,7 @@ async function ghostPairServe(p, req, res, body, c, ip) {
   // ONE HOP, as pairAuth keeps it for projects: a request that names a machine has been
   // forwarded once already, and is never forwarded again.
   if (body && body.host != null && body.host !== '') return send(res, 403, { ok: false, text: 'a paired host asks about this host\'s own projects; a request is never forwarded a second time' });
+  if (p === GV.OPEN_PATH) return viewOpen(p, req, res, body || {}, c, ip);
   const r = await ghosts.route({ method: req.method, p, body: body || {}, deps: ghostDeps(req, c, ip, null) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   // Where the ghosts live on this disk is this machine's business; the rest is the roster.
@@ -5685,7 +6180,11 @@ async function ghostPairServe(p, req, res, body, c, ip) {
 // The X-Fleet-Assertion header, verified. Shared by /api/verb and Jarvis's yes: one
 // implementation, so the second factor on a tapped yes cannot end up weaker than the one on
 // a tapped stop. null = no header at all.
-function headerAssertion(req, c) {
+//   `want` is the ROUTE's purpose, and every caller names one (assertionPurpose): an assertion
+// touched for anything else is refused (`why: 'purpose'`, which each route answers with a 400 that
+// asks for the passkey again), and what comes back is the route's word, so every audit row writes
+// what the route is, never what the caller said it was.
+function headerAssertion(req, c, want) {
   if (req.localTrust) return { purpose: 'local', local: true };
   const hdr = req.headers['x-fleet-assertion'];
   if (!hdr) return null;
@@ -5695,10 +6194,28 @@ function headerAssertion(req, c) {
   const r = verifyAssertion(parsed, c, req.ls);
   // An assertion signed by a DIFFERENT enrolled client is not this session's
   // confirmation: the token and the fingerprint have to be the same person.
-  return r.error ? { error: r.error }
-       : r.client.id !== req.client.id ? { error: 'that assertion belongs to another enrolled client' }
-       : { purpose: r.purpose, uv: r.uv };
+  if (r.error) return { error: r.error };
+  if (r.client.id !== req.client.id) return { error: 'that assertion belongs to another enrolled client' };
+  return assertionPurpose(r, want) || { purpose: purposeOf(want), uv: r.uv };
 }
+// THE PURPOSE IS THE ROUTE'S (N6). It travels beside the signature, not inside it: the challenge
+// is fetched before the tap (web/passkey.js prepareFresh, because WebKit keeps a tap's activation
+// only when nothing is awaited inside it), so no challenge can be minted for one purpose. What
+// binds a purpose to a route is that the route names the one it takes and refuses every other,
+// and that the route's word, not the caller's, is what is written down. A route that forgot to
+// name one is refused too, rather than taking any.
+const purposeOf = (want) => String(want || '').slice(0, 40);
+function assertionPurpose(r, want) {
+  const w = purposeOf(want);
+  if (!w) return { error: 'this route names no purpose for a passkey, so it takes none' };
+  if (r.purpose !== w) return { error: `that passkey was touched for something else ('${String(r.purpose || '').slice(0, 40) || 'nothing'}'), not for '${w}' — touch it again for this`, why: 'purpose' };
+  return null;
+}
+// The answer to an assertion made for another purpose: a 400, not a 401 (the session is fine, and
+// web/api.js locks the app on a 401), which says so and asks for the passkey again.
+const purposeRefusal = (a) => ({ ok: false, needs: 'passkey', why: 'purpose', text: a.error });
+// A verb's purpose, as the phone names it (web/src/adapter.js verb): the tool and what it acts on.
+const verbPurpose = (tool, args) => { const a = args && typeof args === 'object' ? args : {}; return `${tool} ${a.session || a.name || a.path || ''}`.trim(); };
 
 // ── TERMINAL: a real shell from the web client, inside the fleet's own tmux ─────
 // Whoever can send a prompt can already ask that session to run commands. Terminal
@@ -5757,7 +6274,8 @@ function ticketCallerLive(t) {
 function relayTermUpgrade(req, sock, t, refuse) {
   const peer = peers().peers.find(p => p.id === t.remote.peer);
   if (!peer) return refuse(403, 'the host is no longer paired');
-  const u = new URL('/api/term/ws', peer.url);
+  const u = new URL(t.kind === 'view' ? GV.WS_PATH : '/api/term/ws', peer.url);
+  if (t.kind === 'view') u.searchParams.set('slug', t.slug);
   u.searchParams.set('ticket', t.remote.ticket);
   const pathq = u.pathname + u.search;
   const headers = { host: u.host, origin: u.origin, connection: 'Upgrade', upgrade: 'websocket',
@@ -5948,7 +6466,7 @@ async function termRoutes(p, req, res, body, c, ip) {
 // The upgrade. Every refusal is a plain HTTP answer on the raw socket, before any 101: a
 // browser reports a refused WebSocket as nothing more than a close, so the status is for
 // the log and for the suite, which reads it.
-function termUpgrade(req, sock) {
+async function termUpgrade(req, sock) {
   const ip = req.ls?.relay ? `relay:${req.ls.device || 'pairing'}` : (sock.remoteAddress || '').replace(/^::ffff:/, '');
   let pathname = '';
   const refuse = (status, why) => {
@@ -5960,15 +6478,16 @@ function termUpgrade(req, sock) {
   sock.on('error', () => {});
   let url;
   try { url = new URL(req.url, 'http://x'); pathname = url.pathname; } catch { return refuse(400, 'bad request line'); }
-  if (pathname !== '/api/term/ws') return refuse(404, 'no WebSocket here');
+  const view = pathname === GV.WS_PATH;
+  if (pathname !== '/api/term/ws' && !view) return refuse(404, 'no WebSocket here');
   { const bad = relayHeaderRefused(req); if (bad) return refuse(400, `'${bad}' is not accepted through the relay`); }
   let c;
   try { c = loadConfig(); } catch (e) { return refuse(500, 'config unreadable'); }
   // THIS LISTENER'S Host and origins (scopeOf): the socket the upgrade arrived on stamped
   // req.ls before this ran, and nothing the client sends can move it.
   const scope = scopeOf(c, req.ls);
-  const hosts = allowedHosts(c, req.ls);
-  if (req.headers.host && hosts.size && !hosts.has(req.headers.host)) return refuse(403, `unexpected Host '${req.headers.host}'`);
+  const badHost = hostRefused(req, c);
+  if (badHost) { log(`${ip} WS ${badHost}`); return refuse(403, 'unexpected Host'); }
   // REQUIRED, not merely checked when present (POSTs check it only when present): every
   // browser sends Origin on a WebSocket, so a missing one is not a browser of ours.
   const origin = req.headers.origin || '';
@@ -5976,11 +6495,18 @@ function termUpgrade(req, sock) {
   if (!rateOk('write', ip, { setHeader() {} })) return refuse(429, 'rate limited');
   if (String(req.headers.upgrade || '').toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' || !req.headers['sec-websocket-key'])
     return refuse(400, 'not a WebSocket upgrade');
+  // Asked before the ticket is read, so reading, judging and spending it stay one step that no
+  // other upgrade carrying the same ticket can land inside.
+  { const asked = localUid(req, c); if (asked) await asked; }
   const raw = url.searchParams.get('ticket') || '';
   const k = sha256(raw), t = raw && tickets.get(k);
   if (t?.local && !localRequest(req, c)) return refuse(403, 'a local ticket requires a direct localhost connection with local trust enabled');
   if (t) tickets.delete(k);                                  // single use, spent even on a refusal below
-  if (!t || t.exp <= now()) return refuse(401, 'no live terminal ticket — open the terminal again');
+  if (!t || t.exp <= now()) return refuse(401, view ? 'no live ticket for the live view — open it again' : 'no live terminal ticket — open the terminal again');
+  // A terminal's ticket opens a terminal and a live view's opens that ghost's view: neither opens
+  // the other, and a view's is for the one ghost it was minted for.
+  if ((t.kind === 'view') !== view) return refuse(403, 'that ticket is not for this WebSocket');
+  if (view && url.searchParams.get('slug') !== t.slug) return refuse(403, 'that ticket is for another ghost\'s browser');
   // A ticket is the listener's that minted it, as a session token is: one minted on the
   // tailnet is not a way in at localhost, nor the reverse. Spent above all the same.
   if (rpOfRow(c, t) !== scope.rp_id)
@@ -5991,6 +6517,7 @@ function termUpgrade(req, sock) {
     if (signed.error || signed.peer.id !== t.pair || signed.onBehalf !== t.onBehalf) return refuse(401, 'the terminal ticket belongs to another paired caller');
   } else if (req.headers['x-fleet-pair'] !== undefined) return refuse(401, 'this terminal ticket was not opened by a paired caller');
   if (t.remote) return relayTermUpgrade(req, sock, t, refuse);
+  if (view) return viewUpgrade(req, sock, t, ip, refuse);
   sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
              `Sec-WebSocket-Accept: ${wsAccept(req.headers['sec-websocket-key'])}\r\n\r\n`);
   sock.setNoDelay(true);
@@ -6042,12 +6569,8 @@ function termBridge(sock, t, ip) {
   ctl({ t: 'hello', project: t.project, session: t.session, idle: termIdle() });
   (async () => {
     await cc.resize(t.cols, t.rows);
-    const st = parseState((await cc.command(`display-message -p "${STATE_FORMAT}"`))[0]);
-    if (!st) throw new Error('tmux did not describe the pane');
-    const visible = await cc.command(`capture-pane -p -e -t ${st.pane}`);
-    const normal = st.alt ? await cc.command(`capture-pane -p -e -a -q -t ${st.pane}`) : null;
-    cc.follow(st.pane);
-    write(OP.binary, repaint(st, visible, normal));
+    // The screen as of one instant, then what the pane wrote after it (lib/web-term.mjs attach).
+    const st = await cc.attach();
     ready = true;
     ctl({ t: 'ready', pane: st.pane });
   })().catch((e) => b.end(1011, `could not attach: ${String(e.message || e).slice(0, 100)}`));
@@ -6089,6 +6612,70 @@ function termBridge(sock, t, ip) {
   }, Math.min(TERM_PING_MS, Math.max(1000, termIdle() * 250)));
   tick.unref?.();
   return b;
+}
+
+// ── THE LIVE VIEW OF A GHOST'S BROWSER (lib/ghost-view.mjs, docs/ghosts/browser.md §10) ──────
+// The terminal's WebSocket, for a ghost's browser: the same Host, the same required Origin, the
+// same rate limit and the same single-use ticket, minted here and spent in termUpgrade. What it
+// adds is whose it is. The OWNER'S ALONE:
+//   - a ghost's own call (local trust carrying `by`) is refused, as ownerOnly refuses it;
+//   - a connected app never reaches this: its gfapp_ bearer is no session, so /api/ghosts is a 401;
+//   - a paired machine only on its owner's behalf (an enrolled client of it, or its own localhost),
+//     never a session's tools (agent:…) or a service of its own (an app's hop, a push), and only
+//     inside the ghosts project's pair setting, which ghostPairServe asked before this.
+// And it opens only what is shown: the engine must say mode 'view' now, here and again at the
+// upgrade, or the answer is 409 { why: 'not-view' }. Showing it is Show's (browser-show), never this.
+const views = new Set();                   // the live bridges, for the per-client cap and shutdown
+const VIEW_MAX_PER_CLIENT = 2;
+const VIEW_NOT_OWNER = new Set([CONNECT_ON_BEHALF, SMS_ON_BEHALF, 'voice', 'push', 'host']);
+// The ghost's browser state folder, where its control socket is (lib/ghost-state.mjs stateDir, the
+// one function every caller asks), or null for no such ghost.
+const viewDir = (slug) => { const g = ghosts.list().find(x => x.slug === slug); return g ? ghosts.browserState(g) : null; };
+async function viewOpen(p, req, res, body, c, ip) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+  const owner = 'only the owner opens the live view of a ghost\'s browser, from the Ghosts screen';
+  if (req.localTrust && body.by) return send(res, 403, { ok: false, text: owner });
+  const pair = req.client.pair;
+  const behalf = String(req.client.onBehalf || '');
+  if (pair && (req.client.agent || !P.CLIENT_OK.test(behalf) || VIEW_NOT_OWNER.has(behalf))) return send(res, 403, { ok: false, text: owner });
+  if (!pair && body.host != null && body.host !== '') return ghostForward(p, req, res, body, c, ip);
+  const slug = typeof body.slug === 'string' ? body.slug : '';
+  if (!GV.SLUG_OK.test(slug) || !ghosts.list().some(g => g.slug === slug)) return send(res, 404, { ok: false, text: 'no such ghost' });
+  let mine = 0;
+  for (const b of views) if (b.client === req.client.id) mine++;
+  if (mine >= VIEW_MAX_PER_CLIENT) return send(res, 429, { ok: false, text: `this device already has ${mine} live views open — close one first` });
+  const st = await GV.stateOf(viewDir(slug));
+  if (!st.ok || st.mode !== 'view')
+    return send(res, 409, { ok: false, why: 'not-view', mode: st.ok ? st.mode : 'stopped', text: 'the ghost\'s browser is not shown here: Show it first' });
+  const t = ghosts.ghostsProject();
+  const ticket = rand(32);
+  tickets.set(sha256(ticket), { kind: 'view', client: req.client.id, ...ticketCaller(req), rp_id: scopeOf(c, req.ls).rp_id,
+    project: t ? t.name : '', sock: t ? t.sock : '', slug, exp: now() + TERM_TICKET_TTL });
+  for (const [k, v] of tickets) if (v.exp <= now()) tickets.delete(k);
+  return send(res, 200, { ok: true, slug, ticket, ttl: TERM_TICKET_TTL, title: String(st.title || ''), url: String(st.url || '') });
+}
+// A paired machine's ticket, wrapped in one of this machine's, as proxyRemote wraps a terminal's:
+// the browser connects only here, and relayTermUpgrade spends the other one, signed.
+function viewRemoteTicket(req, peer, remote, slug) {
+  const ticket = rand(32);
+  tickets.set(sha256(ticket), { kind: 'view', client: req.client.id, ...ticketCaller(req), rp_id: scopeOf(loadConfig(), req.ls).rp_id, slug,
+    remote: { peer: peer.id, ticket: remote, onBehalf: req.client.local ? 'localhost' : req.client.id }, exp: now() + TERM_TICKET_TTL });
+  return ticket;
+}
+function viewUpgrade(req, sock, t, ip, refuse) {
+  const state = viewDir(t.slug);
+  GV.stateOf(state).then((st) => {
+    if (sock.destroyed) return;
+    if (!st.ok || st.mode !== 'view') return refuse(409, 'the ghost\'s browser is not shown');
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+               `Sec-WebSocket-Accept: ${wsAccept(req.headers['sec-websocket-key'])}\r\n\r\n`);
+    sock.setNoDelay(true);
+    const b = GV.viewBridge(sock, t, { state, ip, log, live: () => ticketCallerLive(t), onEnd: (x) => views.delete(x),
+      // The two rows a view writes, opened and closed: who, which ghost, and nothing it showed or took.
+      audit: (row) => auditAppend({ ts: now(), client: t.client, ip, verb: 'ghost_browser_view', project: ghosts.projectName(), subject: t.slug,
+        ...(t.pair ? { via: 'pair', origin_client: t.onBehalf } : t.local ? { confirmed: 'local' } : {}), result: row.result, output: row.output }) });
+    views.add(b);
+  }, () => refuse(502, 'the ghost\'s browser did not answer'));
 }
 
 let awakeHeld = false;
@@ -6148,9 +6735,9 @@ function requestHandler(req, res) {
 
   let c;
   try { c = loadConfig(); } catch (e) { log('config:', e.message); return send(res, 500, { ok: false, error: `config unreadable: ${e.message}` }); }
-  const hosts = allowedHosts(c, req.ls);
-  if (req.headers.host && hosts.size && !hosts.has(req.headers.host))
-    return send(res, 403, { ok: false, error: `unexpected Host '${req.headers.host}' — this server answers to ${[...hosts].join(', ')}` });
+  // The names this server answers to are for the log, not for a page that asked by another.
+  const badHost = hostRefused(req, c);
+  if (badHost) { log(`${ip} ${req.method} ${badHost}`); return send(res, 403, { ok: false, error: 'unexpected Host' }); }
 
   // A connected app's sign-in page, and its requests to a session on a paired machine (the
   // base_url the token exchange gave it ends in /host/<key>). Both before the static files:
@@ -6251,6 +6838,7 @@ async function listenLocal(addrs, port, c, tune, { quiet = false } = {}) {
     srv.once('error', resolve);
     srv.listen(port, LOCAL_BIND, () => resolve(null));
   });
+  if (!err) listensOn(srv);
   if (err) {
     localErr = err.code || err.message;
     if (!quiet) log(`  localhost: NOT listening on ${LOCAL_BIND}:${port} (${localErr}) — the other listener is unaffected; retrying quietly, and saying so only when it comes up`);
@@ -6331,6 +6919,8 @@ async function serve(argv) {
     srv.maxConnections = 64;
     srv.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {} });
     srv.on('upgrade', (req, sock) => { req.ls = ls; termUpgrade(req, sock); });
+    // The order a Mac's uid lookup needs, to let a burst share one child (lib/local-trust.mjs).
+    if (ls.localhost && process.platform === 'darwin') srv.on('connection', peerUidAccepted);
     return srv;
   };
   const configuredLs = Object.freeze({ local: false, localhost: kind === 'loopback' && c.rp_id === LOCAL_RP, bind, port });
@@ -6357,7 +6947,7 @@ async function serve(argv) {
       srv.once('error', resolve);
       srv.listen(port, bind, () => resolve(null));
     });
-    if (!err) { server = srv; return null; }
+    if (!err) { server = listensOn(srv); return null; }
     return err.code === 'EADDRNOTAVAIL' ? `${bind} is not an address on this machine right now`
          : err.code === 'EADDRINUSE' ? `port ${port} is already in use on ${bind} — another fleet-serve?`
          : `listen failed: ${err.message}`;
@@ -6471,6 +7061,7 @@ async function serve(argv) {
     // An upgraded socket is no longer the server's to drain, so close() would wait on it
     // for the whole grace. Say goodbye to each terminal; the tabs stay open in tmux.
     for (const t of [...terms]) t.end(1001, 'fleet-serve is restarting — open the terminal again');
+    for (const v of [...views]) v.end(1001, 'fleet-serve is restarting — open the live view again');
     try { relayRun?.link.stop(); } catch {}
     log(`${sig} — draining, then stopping`);
     const live = [server, localSrv].filter(Boolean);
@@ -6521,7 +7112,7 @@ function relayScope() {
   return { rp_id: o.rp_id, origins: [o.value], host: o.host, local: false, relay: true };
 }
 
-const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair']);
+const RELAY_REFUSED = new Set(['/api/auth/register', '/api/auth/assert', '/api/pair/accept', '/api/voice/ask', '/api/phone-pair', '/api/desk-enrol', '/api/sms']);
 const relayRefused = (p) => RELAY_REFUSED.has(p) || p.startsWith('/api/connect/') || p.startsWith('/api/relay/') || CONNECT_APP.test(p);
 // Headers that claim something about the network path or about another identity. Through a
 // tunnel the device key says who is asking and the machine says from where, so a phone sending
@@ -6538,12 +7129,14 @@ function relayHeaderRefused(req) {
 // goes into the link and is not kept; only the key it makes is.
 // `by` is the device that opened it from Connect a phone ('' for local trust and the terminal), so
 // GET /api/relay/pair tells only that device about it, as /api/phone-pair does.
-function relayOpenPair(name = '', by = '') {
+// `first`: opened by local trust alone, before any passkey was enrolled (windowGate); the phone it
+// pairs is refused if one has been by the time it pairs or registers (relayHooks).
+function relayOpenPair(name = '', by = '', first = false) {
   const code = RS.newPairCode(), wid = rand(9), exp = now() + RS.PAIR_TTL;
   const r = relayUpdate((cur) => {
     if (!cur) return { value: { error: 'this machine has not joined a relay — fleet-serve relay join <join-code>' } };
     if (!cur.identity) return { value: { error: `${RELAY_JSON} has no identity — run fleet-serve relay rotate --identity` } };
-    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid, by };
+    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid, by, ...(first ? { first: true } : {}) };
     return { write: cur, value: cur };
   });
   if (r.error) return r;
@@ -6619,7 +7212,10 @@ function relayHooks(server) {
         const w = cur?.pair;
         if (!w || w.exp <= now() || (w.fails || 0) >= RS.PAIR_FAILS) return { value: null };
         if (cur.devices.some((d) => d.pub === tun.pub)) { cur.pair = null; return { write: cur, value: null }; }
-        const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true };
+        // A window local trust opened alone, before any passkey existed, closes once one does
+        // (windowGate, enrolRefusal): the same rule as a code's, on the relay's own door.
+        if (w.first && passkeyEnrolled(loadConfig())) { cur.pair = null; return { write: cur, value: null }; }
+        const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true, ...(w.first ? { first: true } : {}) };
         cur.devices.push(d); cur.pair = null;
         // Which window this phone spent, for the sheet that showed its QR (GET /api/relay/pair).
         cur.pair_used = { wid: w.wid, by: w.by || '', device: id };
@@ -6642,6 +7238,12 @@ function relayHooks(server) {
       const d = tun.device && relayState()?.devices.find((x) => x.id === tun.device.id);
       if (!tun.pairing || !d || !d.pending) return { reply: { t: 'auth_fail', reason: 'a passkey is registered only in the session that paired this phone' } };
       const c = loadConfig();
+      // ...and its passkey too, if one was enrolled some other way between the pairing and now.
+      if (d.first && passkeyEnrolled(c)) {
+        relayDropDevice(d.id, 'a passkey was enrolled while it paired through a window opened on local trust alone');
+        tun.close('machine_closed', { t: 'bye', reason: 'pair_closed' });
+        return { reply: { t: 'auth_fail', reason: 'a passkey was set up on this computer while this phone paired — pair it again from a device that has one' } };
+      }
       const v = verifyRegistration(h, c, tun.ls);
       if (v.error) {
         failed(ip);
@@ -6651,8 +7253,9 @@ function relayHooks(server) {
       const cl = c.clients.find((x) => x.id === d.client);
       if (!cl) return { reply: { t: 'auth_fail', reason: 'this device was removed while it paired' } };
       cl.creds = [v.cred]; cl.revoked = false;
+      enrolNotice(c, cl, v.cred, { how: 'relay', name: d.name });
       saveConfig(c);
-      relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: false }; delete x.pending; return { write: cur, value: true }; });
+      relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: false }; delete x.pending; delete x.first; return { write: cur, value: true }; });
       tun.registered = true;
       const sess = mintSession(cl.id, 'relay-pair', s.rp_id, 'relay');
       tun.token = sess.token;
@@ -6985,12 +7588,40 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
 Bind refusal is not configurable: loopback and the tailnet only. See §1 and §5.
 Config: ${CONFIG}`;
 
+// A GHOST'S SESSION, as far as a command can tell (bin/fleet-secret.mjs ghostSession, the same
+// test): run from inside the ghosts home, or with the fleet slot of a ghost there. A ghost can
+// clear both, which is why the guard refuses these verbs by name too.
+function ghostSession() {
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const home = real(ghosts.ghostsHome());
+  const inside = (p) => p === home || p.startsWith(home + path.sep);
+  let cwd = '';
+  try { cwd = real(process.cwd()); } catch {}
+  if (cwd && inside(cwd)) return true;
+  const slot = process.env.CLAUDE_FLEET_SLOT || '';
+  return /^[a-z0-9][a-z0-9-]{0,63}$/.test(slot) && fs.existsSync(path.join(home, slot, '.ghost.json'));
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0] && !argv[0].startsWith('-') ? argv[0] : (argv.includes('-h') || argv.includes('--help') ? 'help' : 'serve');
   const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
 
   if (cmd === 'help') { console.log(USAGE); return; }
+
+  // A GHOST'S SESSION MAKES NO DEVICE. The verbs that open a window a passkey is made through, or
+  // that make a pairing or a relay identity, are the owner's at their own terminal: the Windows
+  // installer runs `enroll` as the person, and nothing of the fleet's runs any of them for itself.
+  // A ghost that uses this computer runs commands as the owner's account, so it could otherwise
+  // make a passkey of its own here and then touch it for every switch (lib/ghosts.mjs PASSKEY_ON).
+  // The guard refuses them by name (lib/ghost-guard.mjs, case 'fleet-serve'); this is the second
+  // lock, for a call the guard cannot read (the runtime's file run by node, a variable naming the
+  // command), as far as a command can tell it is a ghost's (ghostSession), and only for these verbs:
+  // a session that is not a ghost's runs them as before.
+  if ((cmd === 'enroll' || cmd === 'pair' || (cmd === 'relay' && ['join', 'pair'].includes(argv[1]))) && ghostSession()) {
+    console.error(`fleet-serve: a ghost does not ${cmd === 'enroll' ? 'open an enrolment' : cmd === 'pair' ? 'pair machines' : `${argv[1] === 'join' ? 'join' : 'pair a phone to'} a relay`} — that is the owner's, at their own terminal`);
+    process.exitCode = 1; return;
+  }
 
   if (cmd === 'check-bind') {
     // An EMPTY address is a thing to classify, not a usage error: `"bind": ""` in the
@@ -7119,28 +7750,11 @@ async function main() {
   // re-checks the client every time, so its live sessions die with it too.
   if (cmd === 'revoke') {
     const id = argv[1];
-    const c = loadConfig();
-    const x = c.clients.find(y => y.id === id);
-    if (!x) { console.error(`fleet-serve: no client '${id}' (see: fleet-serve clients)`); process.exitCode = 1; return; }
-    // Drop the CREDENTIALS: with one token, minted only by an assertion, the enrolled
-    // passkey is the device identity, so removing it is what stops a lost phone getting
-    // another token. The row stays, marked revoked — the record of which device this was
-    // is the thing you want afterwards.
-    x.revoked = true; x.creds = []; x.revoked_at = now();
-    // AND ITS PUSH. A revoked phone that kept receiving would be the one place fleet
-    // state still reached a device that can no longer read it — a lock screen is a
-    // surface too. allSubs() skips revoked clients as well, so this holds even if a row
-    // survives somewhere.
-    if ((x.push || []).length) { log(`fleet-serve: dropping ${x.push.length} push endpoint(s) with '${id}'`); delete x.push; }
-    // AND THE KEY ITS LAST LIST IS SEALED WITH (/api/list-key). The lost phone's copy is then noise
-    // for good, even if this id is enrolled again on another device.
-    delete x.list_key;
-    // AND A CODE IT OPENED from Connect a phone: still open, it would enrol the lost device's
-    // successor for the rest of its 15 minutes.
-    if (c.enroll && c.enroll.by === id) c.enroll = null;
-    saveConfig(c);
-    const gone = dropPersistedSessions(id);
-    auditAppend({ ts: now(), client: id, ip: 'cli', verb: 'revoke', subject: id, result: 'ran', output: 'token and passkeys removed' });
+    // The one revoke (revokeClient), which a notice's "Remove it" takes too.
+    const r = revokeClient(id);
+    if (r.error) { console.error(`fleet-serve: ${r.error}`); process.exitCode = 1; return; }
+    if (r.push) log(`fleet-serve: dropped ${r.push} push endpoint(s) with '${id}'`);
+    const gone = r.sessions;
     console.log(`fleet-serve: revoked '${id}' — bearer token and passkeys dropped${gone ? `, ${gone} persisted session(s) deleted` : ''}; a running daemon refuses its tokens from the next request.`);
     return;
   }
@@ -7341,6 +7955,4 @@ async function main() {
 
 // Importable for the test suite (classifyAddr / assertBindable / cborDecode) without
 // starting a server: only a direct run gets a main().
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(`fleet-serve: ${e.stack || e.message}`); process.exitCode = 1; });

@@ -53,6 +53,7 @@ import {
   deliverySource, isAppTurn, ledgerChanges, settleQuestions, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
   turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
+  claimCards, answerItem, replyFor, excerpt,
 } from './ledger.js'
 import { inferFacts, INFER_MODEL, INFER_TOKENS, INFER_MS } from './know-shape.js'
 import {
@@ -1922,10 +1923,17 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   // its numbered questions, its waiting-on-you list, its closing choice. Not a turn a lead's brief
   // started: it answers that lead, and its questions are the lead's to answer. A list the words
   // cannot pair with the one before is held for this turn's judge (`hold`), which runs next.
+  // A turn that asked by CARDS (fleet-ledger ask, ledger.js askOwner) has its questions on the
+  // list already, explained and with their options. The CLI that made them ran outside the turn
+  // and could not know its id, so they are stamped with it here; then the turn's words are not
+  // read for questions as well (the same questions twice, a card and a bare line beside it), and
+  // a "1 a" typed next answers the cards by their numbers, as it answers a numbered list.
   const leadTurn = Boolean(started && started.kind === '')
-  const found = e.reason === 'answer' && !leadTurn ? turnForYou(last) : { list: null, asks: [] }
-  const asks = found.asks.length + (found.list ? found.list.length : 0)
-  if (e.reason === 'answer' && !leadTurn) {
+  let cards = []
+  if (!leadTurn) await changeLedger($, l => { const r = claimCards(l, e.turnId, turnStarts.get(e.turnId) || 0); cards = r ? r.ids : []; return r ? r.ledger : null })
+  const found = e.reason === 'answer' && !leadTurn && !cards.length ? turnForYou(last) : { list: null, asks: [] }
+  const asks = cards.length + found.asks.length + (found.list ? found.list.length : 0)
+  if (e.reason === 'answer' && !leadTurn && !cards.length) {
     await changeLedger($, l => { const r = captureForYou(l, found, { at, turnId: e.turnId, hold: true }); return r ? r.ledger : null })
   }
   if (asks) askTurn = e.turnId
@@ -2117,7 +2125,8 @@ async function onLedgerCommand($, e) {
   if (!cfg.on) return { text: 'ledger: off (CLAUDE_FLEET_LEDGER=off)' }
   const file = await ledgerPath($)
   if (!file) return { text: 'ledger: this session has no id yet' }
-  const [verb = 'list', arg] = String(e.args || '').trim().split(/\s+/).filter(Boolean)
+  const words = String(e.args || '').trim().split(/\s+/).filter(Boolean)
+  const [verb = 'list', arg] = words
   const nowMs = await $.clock.now()
   if (verb === 'list' || verb === 'all') {
     const l = await readLedger($, file)
@@ -2133,7 +2142,56 @@ async function onLedgerCommand($, e) {
     return { text: 'ledger: every open item closed (the history stays in the file)' }
   }
   if (verb === 'explain' && arg) return { text: await explainItem($, arg, nowMs) }
-  return { text: 'usage: /ledger [list|all|close <id>|explain <id>|clear]' }
+  // /ledger answer <id> <option|words>, and /ledger <id> <option> for short.
+  if (verb === 'answer' || /^\d+$/.test(verb)) {
+    const [id, ...said] = verb === 'answer' ? words.slice(1) : words
+    if (id && said.length) return { text: await answerFromPane($, id, said.join(' '), nowMs) }
+  }
+  return { text: 'usage: /ledger [list|all|close <id>|explain <id>|answer <id> <option or words>|clear]' }
+}
+
+// /ledger answer <id> <option|words>: the person answers an item from this session's own pane, and
+// the session is TOLD, as the phone's option button tells it (web/ui/queue.jsx answer). Recording
+// the choice was never the hard part: the session that asked has to hear it, bound to the item, or
+// the person's answer sits in a file while the session waits on them.
+//   Recorded first, so /ledger stops listing it the moment this returns, then said to this session
+// as `Re your ledger item <id>: …` (ledger.js replyFor), which binds it to the item by id. Said
+// through fleet-send --owner, the way /ledger explain is sent with --explain: the person typed it
+// in their own pane, which is the owner speaking as surely as the phone's passkey is, and
+// fleet-send is what delivers to a busy session without interrupting it. A send that fails takes
+// the answer back (unanswer), so the list never shows answered what the session never heard.
+// With no fleet record there is no sender to queue behind: idle, it is submitted here; busy,
+// nothing is recorded and the person is told to say it again once the turn ends.
+async function answerFromPane($, id, said, nowMs) {
+  const rec = await readRecord($, `${await fleetDir($)}/${await $.session.id()}.json`)
+  const sender = rec && rec.sock && rec.slot ? rec : null
+  if (!sender && turnRunning) return `ledger: ${id} not answered: this session is busy and has no fleet record to queue the answer behind; run /ledger answer ${id} again once the turn ends`
+  let r = null
+  await changeLedger($, l => { r = answerItem(l, id, said, { nowMs }); return r.ledger && !r.already ? r.ledger : null })
+  if (!r) return 'ledger: the file could not be read just now; nothing answered'
+  if (!r.ledger) return r.said
+  if (r.already) return `${r.said}; nothing sent again`
+  const text = replyFor(r.item, r.words)
+  const told = `ledger: ${r.item.id} answered: ${excerpt(r.words, 80)}; this session is told`
+  if (!sender) {
+    void Promise.resolve($.prompt.submit({ text, asUser: true })).catch(() => unanswer($, r.item, nowMs, 'the submit was refused'))
+    return told
+  }
+  void Promise.resolve($.process.run([bin($, 'fleet-send'), '-s', String(sender.sock), '--owner', '--', String(sender.slot), text], { timeoutMs: 120_000 }))
+    .then(x => (x && x.exitCode === 0 ? null : unanswer($, r.item, nowMs, String((x && (x.stderr || x.stdout)) || 'fleet-send failed').split('\n')[0])),
+      err => unanswer($, r.item, nowMs, String((err && err.message) || err)))
+  return `${told}${turnRunning ? ' (it reads it at its next step)' : ''}`
+}
+
+// An answer whose message never reached the session goes back to waiting on the person, as it
+// was, unless something has moved it since (another answer, the agent's own close).
+async function unanswer($, before, at, why) {
+  void $.ui.log(`ghostfleet ledger: the answer to ${before.id} was not delivered (${why}); it waits on the person again`, { to: 'debug' })
+  await changeLedger($, l => {
+    const now = l.items.find(i => i.id === before.id)
+    if (!now || !((now.answer && now.answer.at === at) || now.woke === at)) return null
+    return { ...l, items: l.items.map(i => (i === now ? before : i)) }
+  })
 }
 
 // /ledger explain <id>: this session explains one item that waits on the person, in their

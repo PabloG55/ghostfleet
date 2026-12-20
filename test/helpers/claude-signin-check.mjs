@@ -10,12 +10,18 @@
 //   - the sheet's code goes to the account sign-in's own finish (fleet_account_login_finish), the
 //     field is emptied before anything is awaited, the code is nowhere on the page or in storage
 //     after, and once Claude says it is signed in the sheet says the ghost is starting again;
-//   - a code Claude refused says so, with Try again.
+//   - a code Claude refused says so, with Try again;
+//   - a sign-in that did not open says why in the person's words, one line per reason the machine
+//     gives (lib/ghosts.mjs openSignin), the generic line for anything else, inside the sheet, with
+//     Try again, and with nothing in the sheet moving as the line is drawn;
+//   - a sign-in finished in the browser Claude opened by itself (no code pasted) is seen, and the
+//     sheet says done.
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put
 // the screenshots, if anywhere.
 import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
+import es from '../../web/ui/words/es.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -37,6 +43,10 @@ try {
     localStorage.setItem('gf.base','fixtures');
     const q = new URLSearchParams(location.search);
     window.__account = q.get('account'); window.__calls = []; window.__opens = 0;
+    if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
+    // signin=hold: the sign-in never answers (the sheet's "starting"); signin=no-start and the other
+    // reasons: refused as the machine refuses, 409 with its reason; signin=other: refused with none.
+    const signin = q.get('signin');
     const finishOk = q.get('finish') !== 'fail';
     const real = window.fetch.bind(window);
     const json = (v, ms = 0) => new Promise(res => setTimeout(() => res(new Response(JSON.stringify(v), { status: 200 })), ms));
@@ -48,8 +58,12 @@ try {
       }
       if (u.includes('/fixtures/claude-signin.json')) {
         window.__opens++;
+        if (signin === 'hold') return new Promise(() => {});
+        if (signin) return new Promise(res => setTimeout(() => res(new Response(JSON.stringify({ ok: false,
+          text: 'Claude is up, but not on a sign-in screen. Claude is showing: at its prompt (Claude Code 2.1.332)',
+          ...(signin === 'other' ? {} : { reason: signin }) }), { status: 409 })), 600));
         return json({ signedIn: false, id: '0123abcd', url: 'https://claude.com/cai/oauth/authorize?code=true&state=placeholder-state&code_challenge=placeholder',
-          expires: Date.now() + 600000, project: 'ghosts', session: 'claude_signin' }, 400);
+          expires: Date.now() + 600000, project: 'ghosts', session: 'claude_signin', ...(q.get('other') ? { otherSignin: true } : {}) }, 400);
       }
       if (u.includes('/fixtures/ghosts.json'))
         return real(url, opts).then(r => r.json()).then(j => {
@@ -72,15 +86,16 @@ try {
     const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
   };
-  const until = async (fn, n = 60) => { for (let i = 0; i < n; i++) { if (await browser.evaluate(fn)) return true; await sleep(100); } return false; };
+  const until = async (fn, n = 60, ...args) => { for (let i = 0; i < n; i++) { if (await browser.evaluate(fn, ...args)) return true; await sleep(100); } return false; };
   // A reload, not a navigation to the same address: that is only a change of hash, and the page
   // the last row left would answer for this one.
   // Past the demo's lock, as every fixture page is, and on to the ghosts themselves: a row that
   // asks what did NOT open is only worth something on a page where the sheet's host is mounted.
-  const unlock = () => until(() => {
-    const b = [...document.querySelectorAll('button')].find(b => /continue without/i.test(b.textContent)); if (b) b.click();
+  // In either language: the Spanish rows open the page in Spanish.
+  const unlock = () => until((words) => {
+    const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === words[0] || b.textContent.trim() === words[1]); if (b) b.click();
     return !!document.querySelector('.ghosts-split');
-  }, 80);
+  }, 80, [en['lock.bypass'], es['lock.bypass']]);
   const reload = async () => { await browser.call('Page.reload', { ignoreCache: true }); await sleep(300); await until(() => document.readyState === 'complete'); return unlock(); };
   const open = async (query, hash, { offered = false } = {}) => {
     await browser.call('Page.navigate', { url: `${srv.base}/blank?${query}` });
@@ -195,6 +210,68 @@ try {
     is(`${width}: a refused code says so, with Try again`, [true, true],
        [refused, await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].some(b => b.textContent.trim() === 'Try again'))]);
     await shot(`${width}-sheet-refused`);
+
+    // ── a sign-in that did not open, by reason, in Spanish ──
+    // Where the sheet's footer and its top sit while it starts is where they sit once it fails: the
+    // status keeps two lines from the start, so a reason that takes both moves nothing.
+    const place = () => browser.evaluate(() => {
+      const m = document.querySelector('.modal.sheet'), f = m?.querySelector('footer');
+      return [Math.round(m?.getBoundingClientRect().top || 0), Math.round(f?.getBoundingClientRect().top || 0)];
+    });
+    const press = async (label) => {
+      await until((l) => [...document.querySelectorAll('.ghost-stopped button')].some(b => b.textContent.trim() === l), 80, label);
+      await browser.evaluate((l) => [...document.querySelectorAll('.ghost-stopped button')].find(b => b.textContent.trim() === l).click(), label);
+    };
+    const raise = async (query) => {
+      await open(`account=false&lang=es&${query}`, '/ghosts/pale-finch', { offered: true });
+      await press(es['claudeSignin.btn']);
+      return until(() => !!document.querySelector('.modal.sheet .cs-status'), 40);
+    };
+    await raise('signin=hold');
+    await sleep(300);
+    const holding = await browser.evaluate(() => ({ status: document.querySelector('.modal.sheet .cs-status')?.textContent,
+      bar: !!document.querySelector('.modal.sheet .cs-status .cs-wait') }));
+    is(`${width}: while Claude starts, the sheet says so in Spanish, with its bar`, [es['claudeSignin.starting'], true], [holding.status, holding.bar]);
+    await shot(`${width}-es-starting`);
+    const before0 = await place();
+    for (const [reason, key] of [['no-start', 'failedStart'], ['other-screen', 'failedScreen'], ['elsewhere', 'failedElsewhere'], ['slow', 'failedSlow'], ['other', 'failedOpen']]) {
+      await raise(`signin=${reason}`);
+      const before = await place();
+      const said = await until(() => document.querySelector('.modal.sheet .cs-status.err'), 60);
+      const got = await browser.evaluate(() => ({ status: document.querySelector('.modal.sheet .cs-status')?.textContent,
+        footer: [...document.querySelectorAll('.modal.sheet footer button')].map(b => [b.textContent.trim(), b.classList.contains('primary')]) }));
+      is(`${width}: refused as ${reason}, the sheet says ${key} in Spanish, inside the sheet, with Volver a intentar`,
+         [true, es[`claudeSignin.${key}`], [['Más tarde', false], ['Volver a intentar', true]], before],
+         [!!said, got.status, got.footer, await place()]);
+      await shot(`${width}-es-failed-${reason}`);
+    }
+    is('the Spanish reasons say «agregar», never «añadir», and no machine words', [], Object.entries(es)
+      .filter(([k, v]) => k.startsWith('claudeSignin.failed') && /añad|409|pane|tmux|session/i.test(v)).map(([k]) => k));
+    // The same line in English, from the same reason.
+    await open('account=false&signin=slow', '/ghosts/pale-finch', { offered: true });
+    await press(en['claudeSignin.btn']);
+    await until(() => document.querySelector('.modal.sheet .cs-status.err'), 60);
+    is(`${width}: ...and in English, from the same reason`, en['claudeSignin.failedSlow'],
+       await browser.evaluate(() => document.querySelector('.modal.sheet .cs-status')?.textContent));
+
+    // ── a Mac whose plain claude is signed in, and its ghosts' is not: the sheet says why it asks ──
+    await raise('other=1');
+    await until(() => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80);
+    const own = await browser.evaluate(() => document.querySelector('.modal.sheet .cs-status')?.textContent);
+    is(`${width}: a Mac signed in with a plain claude is told its ghosts need their own sign-in, where the status goes`,
+       [es['claudeSignin.ownSignin'], before0], [own, await place()]);
+    await shot(`${width}-es-code-own-signin`);
+
+    // ── signed in in the browser Claude opened by itself: no code, and the sheet still says done ──
+    await raise('');
+    await until(() => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80);
+    await shot(`${width}-es-code`);
+    await browser.evaluate(() => { window.__account = 'true'; });
+    const elsewhere = await until(() => document.querySelector('.modal.sheet .cs-status.cs-ok'), 100);
+    is(`${width}: a sign-in finished in Claude's own browser, no code pasted, is seen and the sheet says done`,
+       [true, 0, 'Listo'], [!!elsewhere, await browser.evaluate(() => window.__calls.length),
+        await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].map(b => b.textContent.trim()).join())]);
+    await shot(`${width}-es-done-elsewhere`);
   }
 } catch (e) { console.error(e.stack); process.exitCode = 1; }
 finally { if (browser) await browser.close(); await new Promise(r => (srv.close(), r())); console.log(rows.join('\n')); }

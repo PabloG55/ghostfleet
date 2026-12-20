@@ -63,6 +63,7 @@
 //   changes on disk (a cf-sync), so the supervisor restarts it on the new code.
 //
 // Node builtins only: ghostfleet is a zero-dependency package.
+import { isMain } from '../lib/is-main.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -1014,5 +1015,4 @@ async function main(argv) {
   }
 }
 
-const isMain = () => { try { return fs.realpathSync(process.argv[1]) === SELF; } catch { return false; } };
-if (isMain()) main(process.argv.slice(2)).catch((e) => die(e.message));
+if (isMain(import.meta.url)) main(process.argv.slice(2)).catch((e) => die(e.message));
