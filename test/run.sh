@@ -14533,8 +14533,11 @@ fi
 # a name that does not exist (which is what a session with no peer name looks like).
 group "reply relay (a direct answer replaces the row)"
 if command -v jq >/dev/null 2>&1; then
-  # the shipped detector, lifted out of the hook — change it there and these go red
-  eval "$(sed -n '/^_peer_answered() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
+  # the shipped detector, lifted out of the hook — change it there and these go red — with the
+  # line reader it reads the turn through
+  for f in _turn_lines _peer_answered; do
+    eval "$(sed -n '/^'"$f"'() {/,/^}/p' "$ROOT/hooks/fleet-event.sh")"
+  done
   OK="$FIX/reply-sendmessage-ok.jsonl"              # → cftest/receiver, {"success":true}
   NO="$FIX/reply-sendmessage-failed.jsonl"          # → a name nothing answers, success:false
   NO_TU="$(sed -n 1p "$NO")"; NO_TR="$(sed -n 2p "$NO")"
@@ -37640,6 +37643,12 @@ if command -v jq >/dev/null 2>&1 && MH="$(mktemp -d)" && [ -d "$MH" ]; then
   mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)"
   mstop 'acme-web is green.'
   is "...and never this turn's text from before a tool call" "acme-web is green." "$(msent)"
+  # ...not even text that ENDS with the answer: a phone's answer is often one word or a number,
+  # so an earlier line closing on the same words is no coincidence. The field is one block, so
+  # a file that has caught up holds it as the last line of its message, exactly.
+  mturn "$(mtext msg_1 'Checking the total: 12')" "$(mtool msg_1)"
+  mstop '12'
+  is "...nor earlier text that merely ends with the same words" "12" "$(msent)"
   # (3) the file has caught up with a final message of two text blocks: both go, as before
   mturn "$(mtext msg_1 'Let me look at the CI run first.')" "$(mtool msg_1)" \
         "$(mtext msg_2 'acme-web is green.')" "$(mtext msg_2 'Two flaky rows reran clean.')"

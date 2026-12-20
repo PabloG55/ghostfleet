@@ -681,30 +681,37 @@ _bg_running() {
 # when it is there it is the answer. It is only the message's FINAL TEXT BLOCK
 # (hooks/fleet-observe.sh), and a message's text blocks are separate lines of the transcript,
 # so the file is read ONCE, to recover the whole message, and what it gives is used only when
-# it ends with that block, whitespace aside. Anything else means the file has not caught up,
-# and the block alone goes. With no such field (an older Claude Code; the cursor and agy
+# the LAST LINE of its last message IS that block, whitespace aside. Equal, not a suffix of the
+# whole: a phone's answer is often one word or a number, and a line written before a tool call
+# that closes on the same words ("Checking the total: 12", then "12") would have gone out in its
+# place. Anything else means the file has not caught up, and the block alone goes; were the
+# field ever to carry every block, the match fails and what goes is still the whole message.
+# With no such field (an older Claude Code; the cursor and agy
 # bridges, which build the payload themselves) the transcript is all there is, retried as
 # before. The codex bridge passes codex's field through and writes the same text into the
 # transcript it hands this hook, so the two agree there.
 #
 # This turn's transcript lines: those after line $1, or the last 400 when $1 is empty
-# (unknown). sed, not `tail -n +N`: BSD tail walks to line N a line at a time, measured at
-# 0.7 s on a 67 MB transcript against sed's 0.02 s, and a Stop hook runs on the session's path.
+# (unknown), of the file $2 (the transcript when there is none). sed, not `tail -n +N`: BSD
+# tail walks to line N a line at a time, measured at 0.7 s on a 67 MB transcript against
+# sed's 0.02 s, and a Stop hook runs on the session's path.
 _turn_lines() {
-  if [ -n "$1" ]; then sed -n "$(( $1 + 1 )),\$p" "$TRANSCRIPT" 2>/dev/null
-  else tail -n 400 "$TRANSCRIPT" 2>/dev/null; fi
+  local f="${2:-$TRANSCRIPT}"
+  if [ -n "$1" ]; then sed -n "$(( $1 + 1 )),\$p" "$f" 2>/dev/null
+  else tail -n 400 "$f" 2>/dev/null; fi
 }
-# The last message of this turn that has text in it, whole: its lines grouped by message id.
-_turn_last_message() {
+# The last message of this turn that has text in it: its lines grouped by message id, as a
+# JSON array of each line's text (one text block a line). Nothing when the turn has none.
+_turn_last_blocks() {
   _turn_lines "$1" \
     | jq -Rc 'fromjson? // empty | select(.type == "assistant")
               | { id: (.message.id // ""),
                   t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
               | select(.t | test("\\S"))' 2>/dev/null \
-    | jq -sr 'if length == 0 then empty
+    | jq -sc 'if length == 0 then empty
               else (last.id) as $i
                 | (if $i == "" then [last] else map(select(.id == $i)) end)
-                | map(.t) | join("\n\n") end' 2>/dev/null
+                | map(.t) end' 2>/dev/null
 }
 # The Stop's final text block, or nothing (no field, or only blanks in it).
 _stop_said() {
@@ -714,20 +721,21 @@ _stop_said() {
 }
 # $1 = the line this turn starts at, or empty. The turn's final message, whole.
 _turn_answer() {
-  local said txt ts ss _try
+  local said blocks last ls ss txt _try
   said="$(_stop_said)"
   if [ -n "$said" ]; then
-    txt="$(_turn_last_message "$1")"
-    ts="$(printf '%s' "$txt" | tr -d '[:space:]')"; ss="$(printf '%s' "$said" | tr -d '[:space:]')"
-    if [ "${#ts}" -ge "${#ss}" ] && [ "${ts:$(( ${#ts} - ${#ss} ))}" = "$ss" ]; then
-      printf '%s' "$txt"
+    blocks="$(_turn_last_blocks "$1")"
+    last="$(jq -r '.[-1] // empty' <<< "$blocks" 2>/dev/null)"
+    ls="$(printf '%s' "$last" | tr -d '[:space:]')"; ss="$(printf '%s' "$said" | tr -d '[:space:]')"
+    if [ "$ls" = "$ss" ]; then
+      jq -r 'join("\n\n")' <<< "$blocks" 2>/dev/null
     else
       printf '%s' "$said"
     fi
     return 0
   fi
   for _try in 1 2 3 4 5; do
-    txt="$(_turn_last_message "$1")"
+    txt="$(_turn_last_blocks "$1" | jq -r 'join("\n\n")' 2>/dev/null)"
     [ -n "$txt" ] && break
     sleep 0.2
   done
@@ -1685,7 +1693,7 @@ _peer_answered() {              # $1=transcript $2=line this turn starts at $3=a
   # `.content` of a tool_result is an ARRAY of blocks, and `tostring` on it JSON-escapes
   # the payload's own quotes ("success" becomes \"success\") — which is exactly how the
   # first version of this matched nothing at all. Join the text blocks instead.
-  n="$(tail -n "+$(( from + 1 ))" "$tr" 2>/dev/null | jq -s --arg to "$to" '
+  n="$(_turn_lines "$from" "$tr" | jq -s --arg to "$to" '
         ([ .[] | select(.type=="assistant") | (.message.content // [])
            | if type=="array" then .[] else empty end
            | select(.type=="tool_use" and .name=="SendMessage" and ((.input.to // "") == $to))
@@ -2229,8 +2237,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       # is stale and is dropped. Spoken if any message it answers was spoken.
       r_held=""
       if [ "$EVENT" = "Stop" ] && [ -s "$rt.fold" ] && mv "$rt.fold" "$rt.fold.$$" 2>/dev/null; then
-        if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-        _fi="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null | jq -Rn --rawfile f "$rt.fold.$$" '
+        _fi="$(_turn_lines "$r_start" | jq -Rn --rawfile f "$rt.fold.$$" '
                  def flat: (if type == "string" then . elif type == "array" then map(.text? // "") | join("") else "" end) | gsub("\\s"; "");
                  [inputs | fromjson? // empty | select(.type == "attachment") | .attachment | objects
                   | select(.type == "queued_command") | .prompt | flat] as $q
