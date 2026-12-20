@@ -1308,6 +1308,8 @@ export default {
   "phone.nav.ghosts": "Ghosts",
   "ghosts.new": "Nuevo ghost",
   "ghosts.stopped": "Detenido",
+  "ghosts.idle": "Lista",
+  "ghosts.idle.hint": "Abierta, esperando tu próximo mensaje",
   "ghosts.restarting": "Reiniciando",
   "ghosts.waitMemory": "Esperando memoria",
   "ghosts.crashedN": "Falló {n} veces",

@@ -1312,6 +1312,8 @@ export default {
   "phone.nav.ghosts": "Ghosts",
   "ghosts.new": "New ghost",
   "ghosts.stopped": "Stopped",
+  "ghosts.idle": "Ready",
+  "ghosts.idle.hint": "Open and waiting for your next message",
   "ghosts.restarting": "Restarting",
   "ghosts.waitMemory": "Waiting for memory",
   "ghosts.crashedN": "Crashed {n} times",
