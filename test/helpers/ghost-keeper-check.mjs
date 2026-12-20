@@ -679,6 +679,33 @@ try {
   is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
   await craneRestarted('language');
+  // A CHOICE AND A GUESS. An owner who never picked a language still has an app in one (the
+  // browser's), and a desk browser in English beside a phone in Spanish must not flip every ghost
+  // between the two. The client says `guess: true` for a language it did not get from Settings.
+  const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/lang', body, deps });
+  const LF = path.join(GH, '.ghostfleet-lang');
+  fs.rmSync(LF, { force: true });
+  const g1 = await say({ lang: 'es', guess: true });
+  is('a guess, with no language known yet, is taken and asks for the restart', [200, true, ['language']],
+     [g1.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  await craneRestarted('language');
+  const g2 = await say({ lang: 'en', guess: true });
+  is('a guess after another guess changes nothing and asks for no restart', [200, true, null],
+     [g2.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+  const c1 = await say({ lang: 'en' });
+  is('a choice after a guess replaces it and asks for the restart', [200, true, ['language']],
+     [c1.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  await craneRestarted('language');
+  const g3 = await say({ lang: 'es', guess: true });
+  is('a guess after a choice changes nothing and asks for no restart', [200, true, null],
+     [g3.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+  fs.rmSync(LF, { force: true });
+  await say({ lang: 'es', guess: true });
+  await craneRestarted('language');
+  const c2 = await say({ lang: 'es' });
+  const g4 = await say({ lang: 'en', guess: true });
+  is('the same language chosen after it was guessed restarts nothing, and is then a choice a guess cannot move', [null, true, 'es'],
+     [meta('sage-crane')?.reload ?? null, /^always in Spanish: /.test(talk()), fs.readFileSync(LF, 'utf8').trim()]);
   const MD2 = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
   const blockOf = (lang) => MD2.ghostBlock({ name: 'Sage Crane', slug: 'sage-crane', role: 'x', about: 'y', lang });
   is('the instructions for es, en and unknown say Spanish, English and the old rule', [true, true, true],
