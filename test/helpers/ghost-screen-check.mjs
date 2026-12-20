@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -478,6 +478,45 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
      [['settext', 'value'], true, ['ctrl+s'], undefined], [bgs(h.sent), c.asked.some(x => x.action === 'hands'), c.asked.find(x => x.action === 'hands')?.press?.keys, c.asked.find(x => x.action === 'hands')?.press?.text]);
   const noWhere = await s.call('type', { text: 'x' });
   is('typing says where: a field by its name, or a window', true, noWhere.isError === true && /say where to type/.test(words(noWhere)));
+  s.close();
+}
+{
+  // KEYS INTO A CHROMIUM WINDOW go another way, and the helper names it; after an Enter it reads the
+  // field again. A chat app built on Chromium once took a background Enter as a line break and the
+  // ghost told the person to press Enter: text still in the field after Enter says it did not send,
+  // and points the ghost at the window, never at the person.
+  const how = 'WM_ACTIVATE, then WM_KEYDOWN/WM_KEYUP';
+  const bgKeys = (stayed) => scripted({ bg: (a) => (a.route === 'keys' ? { ok: true, result: 'done', how, ...(stayed === undefined ? {} : { stayed }) } : null) });
+  let s = new Screen({ helper: bgKeys(true), check: checker().check });
+  const kept = words(await s.call('type', { name: 'Cliente', keys: ['enter'] }));
+  is('an Enter the helper sent its own way is said so, and one that left the text in the field says it did not send it, and not to ask the person',
+     [true, true], [kept.startsWith(`Pressed enter in "Cliente" in "W" in the background, by message ${how}.`), kept.endsWith(STAYED)]);
+  s.close();
+  const plainly = [];
+  for (const stayed of [false, undefined]) {
+    s = new Screen({ helper: bgKeys(stayed), check: checker().check });
+    plainly.push(words(await s.call('type', { name: 'Cliente', keys: ['enter'] })).includes(STAYED));
+    s.close();
+  }
+  is('… and one that emptied the field, or whose field could not be read, says nothing more', [false, false], plainly);
+  // With the person's hands: the field the guard was shown, then the same reading.
+  const once = () => checker(() => ({ verdict: 'allow', by: 'once' }));
+  let h = scripted({ type: () => ({ ok: true, stayed: true }) });
+  s = new Screen({ helper: h, check: once().check });
+  const hk = words(await s.call('type', { name: 'Cliente', keys: ['enter'] }));
+  is('with the person\'s keyboard too: an Enter into the field the guard was shown, and text still in it says it did not send',
+     [true, true, true], [/with the person's mouse and keyboard \(allowed once by the owner\)\./.test(hk), hk.includes(STAYED), h.args.find(x => x.op === 'type')?.expect === '2']);
+  s.close();
+  h = scripted({ type: () => ({ ok: false, error: 'changed', text: 'the focus could not be put on that field, so nothing was typed' }) });
+  s = new Screen({ helper: h, check: once().check });
+  const lost = await s.call('type', { name: 'Cliente', keys: ['enter'] });
+  is('a press the person\'s hands were given for and that failed is not handed back to them', [true, true],
+     [lost.isError === true, words(lost) === `the focus could not be put on that field, so nothing was typed${NO_HAND_BACK}`]);
+  s.close();
+  // … but an Esc is the person taking their screen back, and that answer stands as it is.
+  h = scripted({ type: () => { h.esc(); return { ok: false, error: 'paused' }; } });
+  s = new Screen({ helper: h, check: once().check });
+  is('… while a press their Esc stopped says only that', PAUSED, words(await s.call('type', { name: 'Cliente', keys: ['enter'] })));
   s.close();
 }
 {
