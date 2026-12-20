@@ -175,6 +175,7 @@ npm_status() {                     # prints ONE line if npm has a newer version;
   [ -n "$have" ] || return 0
   IFS= read -r line 2>/dev/null < "$cache" || line=""
   ts="${line%%$'\t'*}"; latest="${line#*$'\t'}"
+  latest="${latest%%$'\t'*}"      # a third field (when it was published) is fleet-update's, not the notice's
   case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
   if [ $(( $(date +%s) - ts )) -gt 86400 ] && [ -x "$BIN_DIR/fleet-update" ]; then
     ( "$BIN_DIR/fleet-update" --npm-refresh >/dev/null 2>&1 & ) 2>/dev/null

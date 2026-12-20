@@ -23,3 +23,6 @@ mods/*/tsconfig.json
 # Screenshots a worker takes to look at its own UI (390pt, light and dark) before the lead reviews
 # them: evidence for a review, not part of the product, so never committed.
 /.shots/
+# What a packed build was made from (sha, commit epoch): written by the installer workflow just
+# before `npm pack`, never committed. package.json's `files` ships it all the same.
+/.build

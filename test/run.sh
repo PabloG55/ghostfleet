@@ -36426,6 +36426,58 @@ PL
   fuk "$B/clone" --report "$B/job" --when-idle >/dev/null
   kill -KILL "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; krc=$?
   is "button: ...and a reused pid that is not a fleet-serve is left alone" "none:137" "$(job daemon):$krc"
+
+  # NEVER A DOWNGRADE. The Windows setup packs a commit of staging, whose x.y.z equals the last
+  # release's for weeks, and it has no git: an npm-shaped install. `ghostfleet update` asked npm
+  # nothing and ran `npx ghostfleet-cli@latest`, which put the release over a month of staging.
+  # Here the runtime is laid out as that install leaves it (.version and .build beside bin/), the
+  # registry is a loopback stub (nothing here reaches npm), and npx is the recording stub: the rows
+  # ask only whether it was called.
+  REL=1794182400                                   # when the stub registry says 0.7.0 was published
+  XRT="$UP/exe"; mkdir -p "$XRT/bin" "$UP/exepkg"; cp "$ROOT/bin/fleet-update" "$XRT/bin/"
+  printf '{"name":"ghostfleet-cli","version":"0.7.0"}\n' > "$UP/exepkg/package.json"
+  XPORT="$UP/xport"
+  node -e 'const rel=+process.argv[2]*1000;const s=require("http").createServer((q,r)=>{r.setHeader("content-type","application/json");
+    r.end(JSON.stringify(q.url.endsWith("/latest")?{name:"ghostfleet-cli",version:"0.7.0"}:{name:"ghostfleet-cli",time:{"0.7.0":new Date(rel).toISOString()}}))});
+    s.listen(0,"127.0.0.1",()=>{require("fs").writeFileSync(process.argv[1],String(s.address().port))});setTimeout(()=>process.exit(0),60000)' "$XPORT" "$REL" &
+  XPID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$XPORT" ] && break; sleep 0.2; done
+  fux() { rm -f "$UP/calls" "$UP/home/.config/ghostfleet/npm-latest"; ( cd "$UP" && env HOME="$UP/home" PATH="$UP/stub:$PATH" GHOSTFLEET_LAUNCH_AGENTS="$B/agents-none" \
+          GHOSTFLEET_NPM_REGISTRY="http://127.0.0.1:$(cat "$XPORT" 2>/dev/null)" "$XRT/bin/fleet-update" --repo "$UP/exepkg" "$@" </dev/null 2>&1 ); }
+  npxcalled() { grep -q '^npx ' <<< "$(calls)" && echo yes || echo no; }
+  stamp() { if [ -n "$2" ]; then printf '%s\n%s\n' "$1" "$2" > "$XRT/.build"; else rm -f "$XRT/.build"; fi; }
+
+  printf '0.7.0\n' > "$XRT/.version"; stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL + 2592000))
+  out="$(fux --yes)"; rc=$?
+  is "no downgrade: a staging build at npm's semver never runs npx"   "0:no" "$rc:$(npxcalled)"
+  is "no downgrade: ...and says so in one plain line"                 "1:yes" "$(grep -c . <<< "$out"):$(grep -q 'build (555da4f0c1d2) is newer than the latest release (0.7.0).*A newer setup is how it gets updated' <<< "$out" && echo yes || echo no)"
+  is "no downgrade: ...and restarts nothing"                          "" "$(calls)"
+  fux --report "$B/job" --when-idle >/dev/null
+  is "no downgrade: the button's run ends as up to date, npx unasked" "done:uptodate:no" "$(job phase):$(job code):$(npxcalled)"
+  chk="$(fux --check)"
+  is "no downgrade: the notice offers nothing"                        "0:0" "$(kv available "$chk"):$(kv behind "$chk")"
+  # the same x.y.z but a build made BEFORE the release was published is older: updated as before
+  stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL - 86400))
+  fux --yes >/dev/null
+  is "no downgrade: a build older than the release still updates"     "yes" "$(npxcalled)"
+  chk="$(fux --check)"
+  is "no downgrade: ...and the notice offers it"                      "1" "$(kv available "$chk")"
+  # no stamp, a lower x.y.z: an ordinary npm install that is behind
+  printf '0.6.0\n' > "$XRT/.version"; stamp "" ""
+  fux --yes >/dev/null
+  is "no downgrade: an unstamped older release still updates"         "yes" "$(npxcalled)"
+  # a higher x.y.z than npm's latest is ahead whatever its stamp says
+  printf '0.8.0\n' > "$XRT/.version"; stamp "" ""
+  fux --yes >/dev/null
+  is "no downgrade: a higher x.y.z than npm's latest never runs npx"  "no" "$(npxcalled)"
+  # a clone is judged by git, and a .build beside it changes nothing
+  printf '0.7.0\n' > "$XRT/.version"; stamp 555da4f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6 $((REL + 2592000))
+  bump 0.7.5
+  fux_clone() { rm -f "$UP/calls"; ( cd "$UP" && env HOME="$UP/home" PATH="$UP/stub:$PATH" GHOSTFLEET_LAUNCH_AGENTS="$B/agents-none" \
+          GHOSTFLEET_NPM_REGISTRY="http://127.0.0.1:$(cat "$XPORT")" "$XRT/bin/fleet-update" --repo "$B/clone" --yes </dev/null 2>&1 ); }
+  fux_clone >/dev/null
+  is "no downgrade: a clone still follows its branch, npx unasked"    "$(git -C "$B/origin" rev-parse HEAD):no" "$(git -C "$B/clone" rev-parse HEAD):$(npxcalled)"
+  kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null
   rm -rf "$UP"
 else
   skip "ghostfleet update" "git not available"
