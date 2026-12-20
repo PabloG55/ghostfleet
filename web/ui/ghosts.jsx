@@ -59,10 +59,15 @@ const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.sta
   : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' || status === 'reloading' ? t('ghosts.restarting')
   : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
   : status === 'signin' ? t('ghosts.needsSignin')
+  : status === 'idle' ? t('ghosts.idle')
   : (STATUS[status] || STATUS.unknown).label);
 // A restart to load a change, as its chat line says it: coming, under way, done (GhostChat).
 const RELOAD_LINES = ['ghosts.event.reloadSoon', 'ghosts.event.reloading', 'ghosts.event.reloaded'];
-const statusColor = (status) => (status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
+// A ghost that is up with nothing to do is waiting for its owner, not idle: «Inactiva» read as broken.
+// It says the same word as a ghost that finished its turn, and wears that one's colour, so the roster
+// never has "Ready" and "Idle" side by side; the hint under the word is what tells them apart.
+const statusHint = (status) => (status === 'idle' ? t('ghosts.idle.hint') : status === 'ready' ? STATUS.ready.hint : undefined);
+const statusColor = (status) => (status === 'idle' ? STATUS.ready.color : status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
 
 // ── ROOM FOR ANOTHER GHOST (lib/ghost-capacity.mjs) ──────────────────────────────────────────
 // No count: memory decides. The roster's foot says what the ghosts use and what is left, in the
@@ -270,7 +275,7 @@ function DrawerList({ close, id }) {
        onClick={(e) => { e.preventDefault(); close(); fleet.go(route(idOf(g))); }}>
       <Ship state={shipState(stateOf(g))} size={24} hull={g.color} />
       <span class="grow ellipsis ghost-nav-name">{g.name}</span>
-      <span class={`ghost-st small c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>
+      <span class={`ghost-st small c-${statusColor(stateOf(g))}`} title={statusHint(stateOf(g))}>{statusWord(stateOf(g), g)}</span>
     </a>
   );
   return (
@@ -512,7 +517,7 @@ export function Ghosts({ id, signin = null }) {
         <Ship state={shipState(stateOf(g))} size={40} hull={g.color} />
         <span class="ghost-row-text">
           <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
-          <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
+          <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`} title={statusHint(stateOf(g))}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
           {/* What it is for, one line: a name says who, and this says why you would open it. */}
           <span class="ghost-row-role muted">{g.about}</span>
         </span>
@@ -725,7 +730,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
             {g.guard?.computer ? <span class="ghost-computer-badge">{t('ghosts.computer.on')}</span> : null}</h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
-          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`}>{statusWord(status, g)}</span>
+          <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`} title={statusHint(status)}>{statusWord(status, g)}</span>
             {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined}
                                aria-haspopup={control[0] === 'signin' ? 'dialog' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
             <span class="ghost-role muted">{g.about}</span></p>
