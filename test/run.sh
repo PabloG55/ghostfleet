@@ -33272,7 +33272,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -38157,7 +38157,9 @@ out.badsession = String(m.storeFile({ ...where, session: '../up', buf: Buffer.fr
 out.empty = String(m.storeFile({ ...where, buf: Buffer.alloc(0), name: 'y' }).status);
 const over = m.storeFile({ ...where, buf: Buffer.alloc(CAP + 1), name: 'y' });
 out.over = String(over.status);
-out.over_says = String(/limit is 20 MB/.test(over.text));
+// One byte over rounds to the cap, so it is said as over it (lib/attach.mjs overCap): "20 MB and the
+// limit is 20 MB" says nothing.
+out.over_says = String(/is over the 20 MB limit/.test(over.text));
 const edge = m.storeFile({ ...where, buf: Buffer.alloc(CAP), name: 'y.iso' });
 out.edge = String(edge.ok && fs.statSync(edge.path).size === CAP);
 fs.rmSync(edge.path, { force: true });
