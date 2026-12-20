@@ -4,7 +4,22 @@
 import * as api from '../api.js';
 import * as passkey from '../passkey.js';
 import { t } from '../ui/i18n.js';
+import { lang as appLang } from '../ui/i18n.js';
+import { langIsChoice } from '../ui/lang.js';
 import { ACTIONS, EVENTS, STATES, needsPasskey } from '../../lib/automations-model.mjs';
+// THE APP'S LANGUAGE, told to the ghosts (lib/ghosts.mjs setLang): when the owner changes it in
+// Settings, and each time the roster is read, for an owner who chose it before this existed.
+// It is only ever sent when it differs from what this page last sent; a refusal is swallowed, since
+// the screen works without it and the ghosts keep "the language they write in" until it lands.
+// What it sends says whether the language is the person's own choice or only the page's guess (the
+// browser's, or the page around a relay frame's), which the server never lets replace a choice.
+let toldLang = null;
+function tellLang(l) {
+  const v = l || appLang(), guess = l ? false : !langIsChoice(), key = `${v} ${guess}`;
+  if (key === toldLang) return Promise.resolve();
+  toldLang = key;
+  return api.ghostVerb('lang', guess ? { lang: v, guess: true } : { lang: v }).catch(() => { toldLang = null; });
+}
 async function assertion(purpose) {
   if (api.localTrusted()) return null;
   if (!passkey.available() || !passkey.registered()) {
@@ -86,7 +101,8 @@ export const adapterExtras = {
   // so those ask for the passkey first, inside the tap, before anything is awaited.
   uiMode: api.getUiMode,
   setUiMode: api.setUiMode,
-  ghosts: api.getGhosts,
+  ghosts: () => { tellLang(); return api.getGhosts(); },
+  saveLang: (l) => tellLang(l),
   // Claude on this machine (web/ui/claude-signin.jsx): its finish is finishAccountLogin above, so
   // the sheet's code meets the same fresh passkey every account sign-in does.
   claudeAccount: api.getClaudeAccount,
