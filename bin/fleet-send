@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fleet-send [-s SOCKET] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>]
-#            [--reply-dir DIR] [--anyway] [--why "<one line>"] <session> <prompt...>
+#            [--reply-dir DIR] [--anyway] [--why "<one line>"] [--read-only | --changes]
+#            <session> <prompt...>
 # The flags are read before <session> and straight after it, up to the first word that is not
 # exactly one of them. `--` ends them wherever it stands: a prompt that is itself a flag word
 # goes after it.
@@ -96,6 +97,7 @@ XPROF=0
 # hook runs (see "the queue" below).
 MODE=send
 KIND=""
+RO=""
 AFTER=0
 # ONE LOOP, ON BOTH SIDES OF THE SESSION. It used to stop at the first word that was not a
 # flag, so `<session> --why "<reason>" "<prompt>"` typed the flag and its reason into the
@@ -120,6 +122,13 @@ while [ $# -gt 0 ]; do
     # A request to explain one of the session's own ledger items to the person (fleet-ledger
     # explain): it waits for its turn like any send, and its ledger makes no item of it.
     --explain)   KIND=explain;       shift ;;
+    # Whether a BRIEF asks for a change, said by the one who knows: --read-only for a check, a
+    # review, an explanation or a question, whose answer is the whole deliverable; --changes for
+    # work. The mod's ledger asks a brief for proof of a commit only when it asks for a change
+    # (mods/ghostfleet/hooks/ledger.js readOnlyBrief), and reads the brief's words when neither
+    # is given. A session spawned --read-only has every brief sent --read-only (below).
+    --read-only) RO=readonly;        shift ;;
+    --changes)   RO=changes;         shift ;;
     --dequeue)   MODE=dequeue;       shift ;;
     # Sends nothing: says what a plain send would meet (see "what a send would meet" below).
     --would-queue) MODE=probe;       shift ;;
@@ -532,7 +541,7 @@ if [ "$ASLEEP" = 1 ]; then
     _kept=""
     if [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && [ -n "$MSG" ]; then
       _kept="$(date +%s)-$$-$RANDOM.unwoken"
-      printf '%s\x1f\x1f\x1f\x1f%s\x1f%s\n' "$(date +%s)" "$(_b64 "$MSG")" "$KIND" > "$QUEUE.$_kept" 2>/dev/null || _kept=""
+      printf '%s\x1f\x1f\x1f\x1f%s\x1f%s\n' "$(date +%s)" "$(_b64 "$MSG")" "$WIRE_KIND" > "$QUEUE.$_kept" 2>/dev/null || _kept=""
     fi
     if [ -n "$_kept" ]; then
       echo "fleet-send: not delivered — '$SESSION' is asleep and did not wake: ${_why:-no reason given}. Nothing was typed; the prompt is kept as $_kept (fleet-send -s $SOCK --requeue $SESSION $_kept)" >&2
@@ -729,6 +738,8 @@ if [ "$MODE" = dequeue ]; then
   [ "${_q_kind:-}" = nudge ] && _args+=(--nudge)
   [ "${_q_kind:-}" = owner ] && _args+=(--owner)
   [ "${_q_kind:-}" = explain ] && _args+=(--explain)
+  [ "${_q_kind:-}" = readonly ] && _args+=(--read-only)
+  [ "${_q_kind:-}" = changes ] && _args+=(--changes)
   [ -n "$_q_rs" ] && [ -n "$_q_rss" ] && _args+=(--reply-to "$_q_rs/$_q_rss" ${_q_rd:+--reply-dir "$_q_rd"})
   # Delivered UNDER the lock: a second drainer must not see the box empty in the gap
   # between this paste and the spinner, and fold the next prompt into this one. The head
@@ -809,9 +820,9 @@ RWHO="${RSOCK:+$RSOCK/$RSESS}"
 # Appends this prompt (the caller's words, before any preamble: the delivery adds that)
 # to the queue, under the lock the caller holds; sets _n to its place.
 _enqueue() {
-  # A sixth field only for a nudge, the owner's words or an explain request, so every other
-  # record is the five fields it always was.
-  _rec="$(printf '%s\x1f%s\x1f%s\x1f%s' "${RSOCK:-}" "${RSESS:-}" "${rdir:-}" "$(_b64 "$RAW_MSG")")${KIND:+$'\x1f'$KIND}"
+  # A sixth field only for a nudge, the owner's words, an explain request or a brief marked
+  # read-only or for changes, so every other record is the five fields it always was.
+  _rec="$(printf '%s\x1f%s\x1f%s\x1f%s' "${RSOCK:-}" "${RSESS:-}" "${rdir:-}" "$(_b64 "$RAW_MSG")")${WIRE_KIND:+$'\x1f'$WIRE_KIND}"
   # The same prompt already waiting is not a second task: the automated nudges (a
   # worker finished, an answer relayed) repeat word for word and would stack one turn
   # each behind a long lead turn.
@@ -869,6 +880,18 @@ $MSG"
   esac
 fi
 RAW_MSG="$MSG"
+
+# ── A READ-ONLY BRIEF, ON THE WIRE ─────────────────────────────────────────────
+# The mark rides where the kind does (the handoff entry, the queue record, the paste mark), and
+# only on a brief: a nudge, the owner's words and an explain request are no brief, and keep
+# their own kind. With no --read-only or --changes, the session's own word stands: fleet-spawn
+# --read-only leaves <sock>.<session>.readonly, so a verifier is not asked for proof of a commit
+# by its second brief any more than by its first.
+WIRE_KIND="$KIND"
+if [ -z "$KIND" ]; then
+  [ -z "$RO" ] && [ -f "$FLEET_DIR/$SOCK.$SESSION.readonly" ] && RO=readonly
+  WIRE_KIND="$RO"
+fi
 
 # ── INTO THE RUNNING TURN, OR HELD: WHICH, AND WHY ────────────────────────────
 # A send to a working session goes into the turn that is running (see "the queue" above),
@@ -1292,7 +1315,7 @@ _jarvis_delivered() {
 # paste the mod never sees (no mod, or none loaded) leaves a line that ages out unread.
 _paste_marker() {
   local _pm="$FLEET_DIR/$SOCK.$SESSION.pasted"
-  printf '%s\t%s\t%s\t%s\n' "$(($(date +%s) * 1000))" "$KIND" "$([ -n "${RSESS:-}" ] && echo 1 || echo 0)" "${#MSG}" >> "$_pm" 2>/dev/null || true
+  printf '%s\t%s\t%s\t%s\n' "$(($(date +%s) * 1000))" "$WIRE_KIND" "$([ -n "${RSESS:-}" ] && echo 1 || echo 0)" "${#MSG}" >> "$_pm" 2>/dev/null || true
 }
 # WHOSE WORDS THESE ARE, for the recall a lead's prompt starts (lib/know-recall.mjs whoSent). A
 # lead is searched the fleet's memory for each message from the OWNER, and nothing on the
@@ -1389,7 +1412,7 @@ if [ "$USE_MOD" = 1 ]; then
   _hid="${MOD_NOW:-$(date +%s)000}-$$"
   _rargs=(); [ -n "$RSESS" ] && _rargs=("$RSOCK" "$RSESS" "$rdir")
   _from_mark
-  if printf '%s' "$MSG" | CLAUDE_FLEET_HANDOFF_KIND="$KIND" node "$MOD_TARGET" --handoff "$_spool" "$_hid" ${_rargs[@]+"${_rargs[@]}"}; then
+  if printf '%s' "$MSG" | CLAUDE_FLEET_HANDOFF_KIND="$WIRE_KIND" node "$MOD_TARGET" --handoff "$_spool" "$_hid" ${_rargs[@]+"${_rargs[@]}"}; then
     _claimed=no
     _w="${CLAUDE_FLEET_MOD_CLAIM:-3}"; case "$_w" in ''|*[!0-9]*) _w=3 ;; esac
     for _ in $(seq 1 $(( _w * 10 ))); do

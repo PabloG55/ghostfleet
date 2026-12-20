@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fleet-spawn <name> [--branch <b>] [--from <ref>] [--prompt "<task>"] [--why "<one line>"] [--reuse <wt>|--new]
+# fleet-spawn <name> [--branch <b>] [--from <ref>] [--prompt "<task>"] [--why "<one line>"] [--reuse <wt>|--new] [--read-only]
 #
 # Create a git worktree off the current repo and start a FRESH parallel fleet
 # session in it, in the background (no attach). Optionally hand it an initial
@@ -44,6 +44,9 @@
 #             it keeps the worktree's current branch; add --branch/--from to CLEAN
 #             it (reset --hard) and rebranch in one step — how leads recycle.
 #   --new     force-create a new worktree even if free ones exist
+#   --read-only  the session checks, reviews or answers and changes nothing: every brief sent to
+#             it is marked read-only, so its ledger closes the brief on its answer and never
+#             asks for proof of a commit (bin/fleet-send --read-only). --kind verify implies it.
 #   -s, --socket  the fleet to put the worker on, OVERRIDING $TMUX. See "WHICH
 #             FLEET" below — this is the only way to insist, and it also pins the
 #             socket against owner-routing.
@@ -69,7 +72,7 @@
 #   the fleet has said the last word, and a silent re-route is the same class of bug.
 set -uo pipefail
 
-NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""
+NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; READ_ONLY=0
 SOCK_FORCE="${CLAUDE_FLEET_SOCK_FORCE:-}"
 AGENT="${CLAUDE_FLEET_AGENT:-claude}"
 while [ $# -gt 0 ]; do
@@ -84,6 +87,7 @@ while [ $# -gt 0 ]; do
     --agent)  AGENT="${2:?}";  shift 2 ;;
     --reuse)  REUSE="${2:?}";  shift 2 ;;
     --new)    NEW=1;           shift ;;
+    --read-only) READ_ONLY=1;  shift ;;
     -s|--socket) SOCK_FORCE="${2:?}"; shift 2 ;;
     -*) echo "fleet-spawn: unknown option $1" >&2; exit 1 ;;
     *)  [ -z "$NAME" ] && { NAME="$1"; shift; } || { echo "fleet-spawn: unexpected arg $1" >&2; exit 1; } ;;
@@ -936,6 +940,17 @@ if [ -n "$MODEL" ] && [ "$AGENT" = claude ]; then
   printf '%s\n' "$MODEL" > "$FLEET_DIR_NOW/$SOCK.$name.model" 2>/dev/null
 else
   rm -f "$FLEET_DIR_NOW/$SOCK.$name.model" 2>/dev/null
+fi
+
+# A SESSION THAT CHANGES NOTHING (--read-only, or --kind verify): every brief bin/fleet-send hands
+# it is marked read-only, the first one below and every later one, so its ledger closes each on
+# its answer instead of asking for proof of a commit it was told not to make. The mark is the
+# session's, beside its other markers, and a same-named session spawned without the flag loses a
+# stale one, as it loses a stale model pin. A role that cannot change code sets the same file.
+if [ "$READ_ONLY" = 1 ] || [ "$KIND" = verify ]; then
+  printf '%s\n' "${KIND:-read-only}" > "$FLEET_DIR_NOW/$SOCK.$name.readonly" 2>/dev/null
+else
+  rm -f "$FLEET_DIR_NOW/$SOCK.$name.readonly" 2>/dev/null
 fi
 
 # SAY "STARTED" ONLY WHEN A SESSION IS ACTUALLY THERE.

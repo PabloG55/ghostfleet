@@ -1196,7 +1196,9 @@ function gather({ lead = false, sub = '' } = {}) {
     // --json gets it from the same producer.
     const switchingTo = pendingSwitch(s.name);
     return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason,
-             msg: switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
+             // A rotation (bin/fleet-rotate) is the same wish file with `rotate` in it: the same agent
+             // on a fresh conversation, which "switching to rotate" would only misname.
+             msg: switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
              // Where `status` came from: `mod` when the session's own plugin wrote it,
              // `pane` when it was read off the screen. --json only; the card looks the same.
              statusFrom: ms ? 'mod' : 'pane',
@@ -4102,6 +4104,7 @@ function toggleBoundary(proj, b) {
 function switchNote(proj) {
   const dir = path.join(profileDir(proj.profile), 'fleet'), k = path.join(dir, `${sockOf(proj)}.master`);
   const pend = pendingSwitchIn(dir, sockOf(proj), 'master');
+  if (pend === 'rotate') return `${C.yellow}rotating master to a fresh conversation…${C.reset}`;
   if (pend) {
     let fresh = '';
     try {
@@ -4112,6 +4115,13 @@ function switchNote(proj) {
     return `${C.yellow}switching to ${pend}…${fresh}${C.reset}`;
   }
   try { const f = fs.readFileSync(k + '.switch-failed', 'utf8').trim(); if (f) return `${C.red}${f}${C.reset}`; } catch {}
+  // A ROTATION ON OFFER (lib/rotate.mjs): the master's conversation is past the project's line.
+  // Said here as well as on the master's own band, because this is where the project's
+  // rotate-at and rotate-auto are set, and the offer is what those two decide.
+  try {
+    const o = JSON.parse(fs.readFileSync(k + '.rotate-offer', 'utf8'));
+    if (o && Array.isArray(o.why) && o.why.length) return `${C.yellow}rotation offered: ${o.why.join(' · ')} — fleet-rotate master${C.reset}`;
+  } catch {}
   return '';
 }
 // One line naming only the agents that HAVE a caveat, so a fully-capable fourth agent
