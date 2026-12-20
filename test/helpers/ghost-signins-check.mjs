@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
+import { serveUp } from './serve-up.mjs';
 import * as P from '../../lib/peers.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as OTP from '../../lib/otp.mjs';
@@ -160,25 +161,23 @@ try {
   fs.writeFileSync(path.join(LOOSE, 'op'), evil, { mode: 0o755 });
   fs.chmodSync(path.join(LOOSE, 'op'), 0o777);
 
-  const free = net.createServer();
-  await new Promise(r => free.listen(0, '127.0.0.1', r));
-  const port = free.address().port;
-  await new Promise(r => free.close(r));
-  const base = `http://localhost:${port}`;
   // THE MAILBOX: an IMAP stub on this machine with a certificate from a CA made here, which the
   // server is told to trust (GHOSTFLEET_IMAP_CA adds a root; nothing turns checking off). Messages
   // never point at the owner's Messages either.
   const imapCa = makeCa(path.join(tmp, 'imap-ca'));
   imapStub = await startImap({ key: imapCa.key, cert: imapCa.cert, user: 'heron@example.com', password: V.imap });
   Object.assign(env, { GHOSTFLEET_IMAP_CA: imapCa.ca, GHOSTFLEET_MESSAGES_DB: path.join(tmp, 'no-messages.db') });
-  fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port, rp_id: 'localhost', origins: [base], rate: { window: 60, read: 4000, write: 4000, auth: 100 } }));
-  const log = fs.openSync(SLOG, 'w');
-  server = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log], cwd: tmp });
-  fs.closeSync(log);
-  const api = (method, route, body) => request(`http://127.0.0.1:${port}`, method, route, { body, headers: { host: `localhost:${port}`, origin: base } });
-  let up = false;
-  for (let n = 0; n < 150 && !up; n++) { try { up = (await api('GET', '/healthz')).status === 200; } catch {} if (!up) await pause(100); }
-  if (!up) throw new Error('the throwaway fleet-serve never answered');
+  // The port is the server's own once it answers (test/helpers/serve-up.mjs says why it is not
+  // simply picked and handed over).
+  const callAt = (p, method, route, body) => request(`http://127.0.0.1:${p}`, method, route, { body, headers: { host: `localhost:${p}`, origin: `http://localhost:${p}` } });
+  const started = await serveUp({
+    log: SLOG,
+    configure: (p) => fs.writeFileSync(CONFIG, JSON.stringify({ bind: '127.0.0.1', port: p, rp_id: 'localhost', origins: [`http://localhost:${p}`], rate: { window: 60, read: 4000, write: 4000, auth: 100 } })),
+    start: (p, out) => (server = spawn(process.execPath, [path.join(root, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', out, out], cwd: tmp })),
+    up: async (p) => (await callAt(p, 'GET', '/healthz')).status === 200,
+  });
+  const port = started.port, base = `http://localhost:${port}`;
+  const api = (method, route, body) => callAt(port, method, route, body);
   const post = (verb, body) => api('POST', `/api/ghosts/${verb}`, body);
   const by = (slot) => ({ sock: 'cf-ghosts', slot });
   const cli = (args, more = {}, cwd = tmp) => spawnSync(process.execPath, [path.join(root, 'bin/fleet-secret.mjs'), ...args],
