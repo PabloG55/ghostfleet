@@ -206,6 +206,10 @@ const LS = {
   // that a draft outlives a send that has not been answered yet is only testable with a
   // send that has not been answered yet.
   delay: 'gf.fixture.delay',
+  // How the fixture refuses an answer, as the daemon would: 'unmoved' (an unnumbered menu whose
+  // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
+  // 'refused' (any other refusal). Absent: answers go through.
+  answerRefusal: 'gf.fixture.answerRefusal',
   attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
@@ -2087,9 +2091,13 @@ function fixtureVerb(tool, a) {
       overlay.status.set(a.session, 'ready');
       return ok(`fleet-pause: interrupted '${a.session}' — its turn ended; the session is still running and takes work as before`);
     // Same rule as the daemon: an answer names the prompt it answers, or nothing is sent.
-    case 'fleet_answer':
+    case 'fleet_answer': {
       if (!a.expect) return { ok: false, text: 'the prompt changed: the pane you answered was not showing a prompt. Nothing was sent.' };
+      const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
+      if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
+      if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
+    }
     case 'fleet_stop':
       // The planner refuses the lead before it reaches a command (mcp/fleet-dispatch.mjs),
       // so fixture mode has to refuse it too — this backend stands in for the SERVER, and

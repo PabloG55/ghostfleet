@@ -319,6 +319,8 @@ export default {
   'sess.sendAfter': 'Send after this turn',
   'sess.sendAfterHint': 'Held until the turn ends, then runs as a turn of its own.',
   'sess.changed': 'The request changed while you were looking at it; nothing was sent. Check again.',
+  'sess.answerUnmoved': "Claude's menu did not move to your answer, so nothing was chosen. Try again.",
+  'sess.answerRefused': 'Your answer did not reach Claude. Try again in a moment.',
   'sess.dropOver': 'Drop to attach',
   'sess.up.title': 'This file did not upload',
   'sess.up.remove': 'Remove',

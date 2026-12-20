@@ -873,7 +873,8 @@ const TOOLS_ALLOWED = {
   // reply_ticket is that lead's reply_to, as the one-use ticket its machine issued (runVerb,
   // lib/reply-tickets.mjs); only a session on a paired machine may carry one.
   fleet_send:            { fields: ['project', 'session', 'prompt', 'after_turn', 'why', 'anyway', 'reply_ticket'], write: true, subject: 'session' },
-  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session' },
+  // lane: an answer does not wait in the write queue (`answerLane`, below, says why).
+  fleet_answer:          { fields: ['project', 'session', 'text', 'no_enter', 'expect'], write: true, subject: 'session', lane: 'answer' },
   fleet_pause:           { fields: ['project', 'session'],                     write: true, subject: 'session' },
   // The Escape the desk presses, and nothing else — the lead takes it too (see the planner).
   fleet_interrupt:       { fields: ['project', 'session'],                     write: true, subject: 'session' },
@@ -1027,6 +1028,18 @@ function buildArgs(tool, rawArgs, scope = null) {
 // is a class of bug that costs a checkout to discover. Reads stay parallel.
 let chain = Promise.resolve();
 const serialize = (fn) => (chain = chain.then(fn, fn));
+// AN ANSWER DOES NOT WAIT IN THAT QUEUE. A write can be waiting on the very prompt the answer is
+// for: a ghost's start holds the queue while fleet-companion waits up to half a minute for its
+// prompt, and on a machine where Claude has never run in bypass mode the first thing that session
+// shows is Claude's consent ("No, exit" / "Yes, I accept"). The answer to it queued behind that
+// start, so the sheet's buttons stayed busy for the whole wait, the start gave up on a prompt
+// nobody could answer, and only then did the answer reach the pane. Answers take a lane of their
+// own: one at a time among themselves, behind nothing else. What made writes one at a time does
+// not apply to them: an answer presses keys on one pane, and fleet-answer reads that pane again
+// immediately before it sends them (--expect), so an answer that lands after something else
+// changed the pane is refused as "the prompt changed", never typed into the wrong screen.
+let answerChain = Promise.resolve();
+const answerLane = (fn) => (answerChain = answerChain.then(fn, fn));
 
 // A removal the gates refused is what unlocks the force step, and nothing else is. Keyed
 // off the commands' OWN refusal lines — fleet-stop prints "kept <path>", fleet-clean
@@ -1279,6 +1292,12 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     return { status: 409, json: { ok: false, delivered: /already been typed into the session/.test(text), text: text.replace(/^fleet-send: /, '') } };
   if (tool === 'fleet_interrupt' && /could not interrupt|^fleet-pause: no session|^error:/m.test(text))
     return { status: 409, json: { ok: false, text: text.replace(/^fleet-pause: /, '') } };
+  // AN ANSWER THE MENU DID NOT TAKE: an unnumbered menu's arrows did not bring its selection to the
+  // option (bin/fleet-answer's exit 5), so no Enter was pressed and nothing was chosen. Marked, so
+  // the app says it in its own words and offers the answers again, instead of putting
+  // fleet-answer's sentence about arrows and Enter on the screen.
+  if (tool === 'fleet_answer' && /is not selected on .*Enter was NOT pressed/.test(text))
+    return { status: 409, json: { ok: false, unmoved: true, text: text.replace(/^fleet-answer: /gm, '') } };
   return { status: refused ? 400 : 200, json: { ok: !refused, text, ...(queued ? { queued } : {}), ...(into ? { into } : {}) } };
 }
 
@@ -5890,7 +5909,7 @@ async function api(req, res, url, ip) {
     const assertion = headerAssertion(req, c, verbPurpose(tool, body.args));
     if (assertion?.why === 'purpose') return send(res, 400, purposeRefusal(assertion));
     const go = () => runVerb({ tool, rawArgs: body.args, client: req.client, ip, session: req.session, assertion });
-    const r = v.write ? await serialize(go) : await go();
+    const r = v.lane === 'answer' ? await answerLane(go) : v.write ? await serialize(go) : await go();
     return send(res, r.status, r.json);
   }
 

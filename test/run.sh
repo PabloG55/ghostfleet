@@ -9567,6 +9567,20 @@ if command -v node >/dev/null 2>&1; then
      "$(bc_cli claude-bypass-consent-80col-yes.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')"
   is "a NUMBERED menu takes its digit, no arrows" "" "$(bc_cli codex-update.txt --text 2)"
   is "...and has no unnumbered selection"    "" "$(bc_cli codex-update.txt --selected)"
+  # 2.1.332, the version the installer pins, and 2.1.352, which a fresh install had updated itself
+  # to by the time its first ghost showed the consent. 2.1.332 capitalises its footer ("Enter to
+  # confirm · Esc to cancel"); 2.1.352 draws what 2.1.350 drew. Read the same on both: the answers
+  # that stayed disabled on such a machine were held by the daemon, not by this reader (see the
+  # group after the unnumbered-menu one).
+  for f in claude-bypass-consent-80col-2.1.332.txt claude-bypass-consent-56col-2.1.332.txt claude-bypass-consent-80col-2.1.352.txt; do
+    is "the consent is named, $f"            "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum "$f")"
+    is "...2 is one Down, $f"                "menu-arrows Down 1 2 Yes, I accept" "$(bc_cli "$f" --text 2)"
+  done
+  is "2.1.332 with the selection on Yes: the same two options" "bypass :: 1 No, exit | 2 Yes, I accept" "$(bc_sum claude-bypass-consent-80col-yes-2.1.332.txt)"
+  is "...read back as 2, and 1 is one Up"    "2 / menu-arrows Up 1 1 No, exit" \
+     "$(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --selected) / $(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --text 1)"
+  is "...and the same fingerprint as on No"  "$(bc_cli claude-bypass-consent-80col-2.1.332.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')" \
+     "$(bc_cli claude-bypass-consent-80col-yes-2.1.332.txt --fingerprint | sed -E 's/.*"fingerprint":"([0-9a-f]+)".*/\1/')"
 else
   skip "Claude's bypass consent" "node missing"
 fi
@@ -9638,6 +9652,32 @@ else
   skip "fleet-answer unnumbered menu" "tmux or node missing"
 fi
 
+# THE CONSENT ANSWERED WHILE A GHOST'S START WAITS FOR IT (test/helpers/consent-answer-check.mjs), on
+# a scratch daemon with this checkout's fleet-serve, lib/ghosts.mjs and bin/fleet-answer, and a pane
+# drawing Claude's own 2.1.332 and 2.1.352 captures that moves as Claude's menu does. On a machine
+# where Claude had never run in bypass mode, the app's «Sí, acepto» sat disabled for the whole of
+# the start's 30s wait: the start held the daemon's one write queue while it waited for a prompt the
+# consent was keeping from it, and the answer queued behind it. It now reaches the pane while the
+# start waits, and the start comes back started; a menu that does not move to it comes back marked
+# `unmoved`; a start nobody answers gives up in the owner's language, saying what it waits for,
+# with fleet-companion's line kept in the audit. Watched red on staging's runtime (8 of 13: the two
+# answers landing after the start gave up, the unmoved mark, the English lines) and with only the
+# answer's own lane taken back (the 2 answer rows).
+group "Claude's bypass consent answered while a ghost's start waits for it, and a start nobody answers said in the owner's words"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  CAC_D="$(mktemp -d "$TEST_RUNS.$$.consentans.XXXXXX")"
+  node "$ROOT/test/helpers/consent-answer-check.mjs" > "$CAC_D/rows" 2> "$CAC_D/err"
+  is "consent answer helper exits cleanly" "0" "$?"
+  is "consent answer helper produces its rows (it prints 13)" "yes" "$([ "$(grep -c "$US" "$CAC_D/rows")" -ge 13 ] && echo yes || echo "no: $(wc -l < "$CAC_D/rows") rows; $(head -c 300 "$CAC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$CAC_D/rows"
+  rm -rf "${CAC_D:?}"
+else
+  skip "Claude's bypass consent answered while a start waits" "node or tmux missing"
+fi
+
 # THE CONSENT AS THE APP DRAWS IT FROM THE DEMO DATA (test/helpers/bypass-card-check.mjs): two
 # sessions in web/fixtures are stopped on it, a worker that is starting and a ghost, each a captured
 # pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390, 360
@@ -9651,6 +9691,10 @@ fi
 # that is not the consent keeps Claude's words, and a consent in the other order translates each
 # label where it is. Watched red with Claude's labels left as they were (18), looked up by position
 # (6), translated on any menu (3), and with the label sent instead of the number (15).
+# Both answers can be pressed when it opens, and one the fixture refuses (web/api.js
+# answerRefusal: a menu that did not move to it, or any other refusal) is said in the card, in the
+# page's words, with both answers back and nothing in the card moved. Watched red on staging's
+# client given this checkout's api.js (12): fleet-answer's English sentence, in a toast.
 group "Claude's bypass consent as the app draws it from the demo data: sheet or modal, its words, equal answers"
 BCC_D="$(mktemp -d "$TEST_RUNS.$$.bypasscard.XXXXXX")"
 node "$ROOT/test/helpers/bypass-card-check.mjs" "$ROOT/web" > "$BCC_D/rows" 2> "$BCC_D/err"; rc=$?
@@ -9659,7 +9703,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 107)" "yes" "$([ "${bcc_n:-0}" -ge 107 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 149)" "yes" "$([ "${bcc_n:-0}" -ge 149 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
