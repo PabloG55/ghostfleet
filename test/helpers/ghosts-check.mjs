@@ -2445,7 +2445,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          [true, true, true, [['accessibility', 'on', null], ['recording', 'off', { text: 'Open', primary: true, live: true }]], ['Open takes you to that switch on this Mac. Come back here once it is on.'], [['Close', false]], k0?.tops],
          [flipped1 === true, ms1 < 1500, rf >= 1, (k2?.steps || []).map(x => [x.step, x.says, x.button]), k2?.last, k2?.foot, k2?.tops]);
       is('...and the step he pressed Open for, came back to, and that still reads Off says what to do about a row that is on but old: Remove it with −, press Open again; the step that turned on says nothing, and neither the rows nor the panel moved',
-         [[null, 'Already on and still says Off? Remove it from the list with − and press Open again.'], kb?.steps.map(x => x.h), kb?.panel, k0?.tops],
+         [[null, 'Already on and still says Off? Remove Ghostfleet Screen from that list with the − button, then press Open again.'], kb?.steps.map(x => x.h), kb?.panel, k0?.tops],
          [(k2?.steps || []).map(x => x.help), (k2?.steps || []).map(x => x.h), k2?.panel, k2?.tops]);
       // Open again clears it until he is back again; turned on, it is gone.
       await stepBtn('recording');
