@@ -22429,11 +22429,11 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
     jq -nc --arg e "$e" --arg c "$BW/toolbox" --arg t "${BW_TR:-$T}" --arg p "$p" \
       '{hook_event_name:$e, session_id:"bw-toolbox", cwd:$c, transcript_path:$t}
        + (if $p != "" then {prompt:$p} else {} end)' \
-    | env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
+    | ( cd "${BW_CD:-.}" && env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
         CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_DIR="$BW/fleet" CLAUDE_FLEET_NOTIFIER=off \
         CLAUDE_FLEET_NOTIFY_DEBOUNCE=30 CLAUDE_FLEET_NOTIFY_QUIET=0 \
         CLAUDE_FLEET_WAIT_EVERY=1 CLAUDE_FLEET_WAIT_GRACE=2 CLAUDE_FLEET_WAIT_MAX=600 \
-        PATH="$BW/bin:$PATH" "$@" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+        PATH="$BW/bin:$PATH" "$@" bash "${BW_HOOK:-$ROOT/hooks/fleet-event.sh}" >/dev/null 2>&1 )
   }
   # A Bash call run in the background, as 2.1.319 writes it: the call (with its description)
   # and its result, whose structured half carries the job id and whose text names the file.
@@ -22563,6 +22563,20 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   wait_for 5 "the watcher's nudge" '[ "$(bw_nudged)" -ge 1 ]' || true
   is "...and it wakes the lead"                                "1"       "$(bw_nudged)"
   is "...without rewriting the session's record"               "waiting" "$(bw_turn)"
+  # THE HOOK RUN BY A RELATIVE PATH. The watcher is detached and starts from "/", and it later
+  # runs `bash "$hook"` on the path it was handed: the hook's own path, which is relative when
+  # the hook was. Before the detached processes left the worker's cwd that still resolved; from
+  # "/" it does not, and the DONE the watcher exists to file was lost with no error anywhere.
+  bwfire UserPromptSubmit "check the page again"
+  bw_start bjob5 "Serve the web client again"
+  kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
+  sleep 300 > "$BW/tasks/bjob5.output" 2>&1 & BWPID=$!
+  wait_for 5 "the fifth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob5.output" 2>/dev/null)" ]' || true
+  bw_reset
+  BW_CD="$ROOT" BW_HOOK=hooks/fleet-event.sh bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
+  is "a Stop run by a relative path is still WAITING"          "waiting" "$(bw_last)"
+  wait_for 15 "the watcher's DONE from a relative path" '[ "$(bw_last)" = done ]' || true
+  is "...and its watcher still files the DONE"                 "done"    "$(bw_last)"
   # The session dies with its job: no notification, no next turn.
   bwfire UserPromptSubmit "one more run"
   bw_start bjob4 "Run the suite a last time"

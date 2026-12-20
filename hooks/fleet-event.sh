@@ -1229,6 +1229,10 @@ while [ -L "$_cf_src" ]; do
   _cf_t="$(readlink "$_cf_src")"
   case "$_cf_t" in /*) _cf_src="$_cf_t" ;; *) _cf_src="$(dirname "$_cf_src")/$_cf_t" ;; esac
 done
+# Absolute, once, here: the detached watcher is handed this path and runs it later from "/"
+# (every detached process leaves the worker's cwd), where a path relative to the hook's own
+# cwd names nothing and its DONE would be lost without a word.
+case "$_cf_src" in /*) ;; *) _cf_src="$PWD/$_cf_src" ;; esac
 CF_UNDIM="$(cd "$(dirname "$_cf_src")" 2>/dev/null && pwd)/../lib/undim.awk"; export CF_UNDIM
 _cf_lib="$(cd "$(dirname "$_cf_src")/../lib" 2>/dev/null && pwd)"
 _cf_bin="$(cd "$(dirname "$_cf_src")/../bin" 2>/dev/null && pwd)"
