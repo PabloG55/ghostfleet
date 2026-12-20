@@ -206,6 +206,10 @@ const LS = {
   // that a draft outlives a send that has not been answered yet is only testable with a
   // send that has not been answered yet.
   delay: 'gf.fixture.delay',
+  // How the fixture refuses an answer, as the daemon would: 'unmoved' (an unnumbered menu whose
+  // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
+  // 'refused' (any other refusal). Absent: answers go through.
+  answerRefusal: 'gf.fixture.answerRefusal',
   attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
@@ -229,6 +233,8 @@ const LS = {
   // at without a push service: a JSON {on, workers}, and each switch flipped here is written back.
   // Absent, demo data has no push at all and the section says so, as before.
   push: 'gf.fixture.push',
+  // The new-passkey notices the fixture's device has to answer (getNotices): a JSON array.
+  notices: 'gf.fixture.notices',
 };
 const fixtureHears = () => { try { return localStorage.getItem(LS.hear); } catch { return null; } };
 export const fixtureHearing = () => mode() !== 'server' && fixtureHears() != null;
@@ -520,6 +526,9 @@ function slid(r) {
 // exactly what the app would have asked the fleet to do.
 const audit = [];
 export function auditLog() { return audit.slice().reverse(); }
+// The same list for the suite, which drives the bundle and has no import of this module: a sheet
+// that takes a password is checked against it, so a value that reached the log would be seen.
+globalThis.__fixtureAudit = auditLog;
 function record(tool, args, result) {
   audit.push({ at: Date.now() / 1000, tool, args, result });
   if (audit.length > 200) audit.shift();
@@ -665,6 +674,20 @@ async function rollup(project) {
 // sent in fixture mode turns its item `replied`, as the daemon's would once the master's
 // ledger read the message (ledger.js wakeWaiting); nothing closes it, since only a master can.
 const FIXTURE_EXPLAIN_MS = 2500;
+// SINCE YOU LEFT (fleet-serve /api/since, lib/since-you-left.mjs): the card for the time the
+// owner was away, answered once per absence, else null. In fixtures the card is the fixture's,
+// its window ending now, so the screen can be looked at without a fleet behind it.
+export async function getSince() {
+  if ((await ready()).mode === 'server') {
+    try { const j = await get('/api/since'); return j && j.card ? j.card : null; }
+    catch (e) { if (e && e.status === 404) return null; throw e; }
+  }
+  let j;
+  try { j = await fixture('since.json'); } catch { return null; }
+  const at = Math.floor(Date.now() / 1000);
+  return j && j.card ? { ...j.card, at, since: at - (Number(j.card.away) || 7200) } : null;
+}
+
 export async function getWaiting() {
   if ((await ready()).mode === 'server') {
     try { return await get('/api/waiting'); }
@@ -1228,7 +1251,8 @@ export async function getAutomations() {
   if ((await ready()).mode !== 'server') { const e = new Error('/api/automations → HTTP 404'); e.status = 404; throw e; }
   return get('/api/automations');
 }
-async function autoPost(kind, path, body, assertion = null) {
+// `signal` lets a caller that stopped waiting let the request go (claude-signin.jsx says why).
+async function autoPost(kind, path, body, assertion = null, { signal } = {}) {
   if ((await ready()).mode !== 'server') throw new Error('this needs a real fleet-serve, not fixtures');
   if (!haveAccess()) throw new AuthError('no live session token');
   const sent = token;
@@ -1237,6 +1261,7 @@ async function autoPost(kind, path, body, assertion = null) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sent}`,
                ...(assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {}) },
     body: JSON.stringify(body || {}),
+    ...(signal ? { signal } : {}),
   }).catch((e) => { if (e.status === 401 || e.status === 403) refused(sent); throw e; });
   record(kind, body && (body.id || body.slug || (body.automation && body.automation.name) || (body.ghost && body.ghost.name)) || '', 'ok');
   return r;
@@ -1277,10 +1302,158 @@ export async function setUiMode(mode) {
 // The ghosts (lib/ghosts.mjs), with each one's card. Fixture mode shows a small team of them, so
 // the demo has the page too; making or changing one needs a real daemon (autoPost says so).
 export async function getGhosts() {
-  if ((await ready()).mode !== 'server') return fixture('ghosts.json');
+  if ((await ready()).mode !== 'server') {
+    const j = await fixture('ghosts.json');
+    return { ...j, ghosts: (j.ghosts || []).map(logins.roster) };
+  }
   return get('/api/ghosts');
 }
-export const ghostVerb = (verb, body, assertion = null) => autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+export async function ghostVerb(verb, body, assertion = null) {
+  if (LOGIN_VERBS.has(verb) && (await ready()).mode !== 'server') return logins.verb(verb, body || {});
+  return autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
+}
+// ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
+// The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
+// state kept in this page, so every sheet of web/ui/ghost-logins.jsx can be opened and used
+// without a daemon. Each answer has the server's shape and nothing more.
+//   A TYPED VALUE IS NEVER KEPT, as on the server: signin-save's `values` and source-save's only
+// turn the ref they fill to `set: true`, and are dropped. The call log (record) gets the verb and
+// the slug or id, as autoPost writes it, never the body. A minted text key is in sms-token's
+// answer and nowhere in this state, which keeps its id alone.
+const LOGIN_VERBS = new Set(['browser', 'browser-show', 'browser-hide', 'signins', 'signin-save', 'signin-remove', 'signin-forget',
+  'sources', 'source-save', 'sms', 'sms-token', 'sms-token-revoke', 'sms-mac']);
+const logins = (() => {
+  let base = null;
+  const on = new Map(), mode = new Map();
+  // Which store names hold a value, as the server's `has` answers it: the fixture's own, and every
+  // name a save in this page filled. Names only; a value never reaches this module's state.
+  const stored = new Set();
+  const load = async () => {
+    if (!base) {
+      const j = await fixture('ghost-logins.json');
+      base = { signins: JSON.parse(JSON.stringify(j.signins || {})), sources: JSON.parse(JSON.stringify(j.sources || [])),
+               sms: JSON.parse(JSON.stringify(j.sms || { tokens: [], mac: { here: false, on: false, fda: false }, url: '' })) };
+      for (const list of Object.values(base.signins))
+        for (const r of list) for (const ref of [r.password, r.otp && r.otp.seed, r.otp && r.otp.imap && r.otp.imap.password])
+          if (ref && ref.source === 'ghostfleet' && ref.set) stored.add(ref.item);
+    }
+    return base;
+  };
+  const refused = (status, text, more = {}) => Object.assign(new Error(text), { status, json: { ok: false, text, ...more } });
+  const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
+  const uses = (g) => (on.has(g.slug) ? on.get(g.slug) : !!(g.guard && g.guard.usesBrowser));
+  const roster = (g) => {
+    if (!on.has(g.slug) && !mode.has(g.slug)) return g;
+    const u = uses(g);
+    return { ...g, guard: { ...(g.guard || { switches: {}, rules: [], allows: [] }), usesBrowser: u },
+             browser: { mode: !u ? 'off' : mode.get(g.slug) || (g.browser && g.browser.mode !== 'off' ? g.browser.mode : 'stopped') } };
+  };
+  const ready = (s) => s.id === 'ghostfleet' || (!!s.command && Object.values(s.secrets || {}).every(x => x.set));
+  const sourcesOf = (b) => b.sources.map(s => ({ ...s, ready: ready(s) }));
+  const refOf = (r, made) => {
+    if (made) return { source: 'ghostfleet', item: made, set: true };
+    if (!r || typeof r !== 'object') throw refused(400, 'a ref is { source, item }');
+    const src = base.sources.find(s => s.id === r.source);
+    if (!src || typeof r.item !== 'string' || !r.item) throw refused(400, `there is no source '${String(r.source).slice(0, 24)}', or no item`);
+    return { source: r.source, item: r.item, set: r.source === 'ghostfleet' ? stored.has(r.item) : ready(src) };
+  };
+  const verb = async (v, body) => {
+    const b = await load();
+    // The call log gets what autoPost would send it: the verb and the slug or id. Never the body.
+    record(`ghost_${v.replace(/-/g, '_')}`, { ...(body.slug ? { slug: body.slug } : {}), ...(body.id ? { id: body.id } : {}) }, 'ok (fixture — recorded, not executed)');
+    if (v === 'browser') {
+      const g = (await fixture('ghosts.json')).ghosts.find(x => x.slug === body.slug);
+      if (!g) throw refused(404, 'no such ghost');
+      const was = uses(g);
+      on.set(body.slug, !!body.on); mode.delete(body.slug);
+      return { ok: true, on: !!body.on, restart: !!body.on !== was && (g.status === 'working' || g.status === 'ready') };
+    }
+    if (v === 'browser-show') {
+      const r = await fixture('ghosts.json');
+      if (r.browser_display === false && body.how !== 'view') throw refused(409, 'this machine has no display to open a window on', { needs: 'view' });
+      mode.set(body.slug, body.how === 'view' ? 'view' : 'visible');
+      return { ok: true, mode: mode.get(body.slug) };
+    }
+    if (v === 'browser-hide') { mode.set(body.slug, 'headless'); return { ok: true, mode: 'headless' }; }
+    if (v === 'signins') return { ok: true, signins: (b.signins[body.slug] || []).map(s => JSON.parse(JSON.stringify(s))), sources: sourcesOf(b).map(s => ({ id: s.id, label: s.label, ready: s.ready })) };
+    if (v === 'signin-save') {
+      const s = body.signin || {}, list = b.signins[body.slug] || (b.signins[body.slug] = []);
+      const id = s.id || hex(4), at = list.findIndex(x => x.id === id);
+      if (s.id && at < 0) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      let origin;
+      try { origin = new URL(String(s.origin || '')).origin; } catch { origin = ''; }
+      if (!/^https?:\/\/[^/?#\s\\]+\/?$/i.test(String(s.origin || '').trim()) || !origin) throw refused(400, 'a sign-in\'s site is its origin, like https://portal.example.com');
+      // What was typed decides only which names now hold a value. The values themselves go no further.
+      const typed = new Set(Object.entries(body.values || {}).filter(([, x]) => typeof x === 'string' && x).map(([k]) => k));
+      const name = (part) => `SIGNIN_${id.toUpperCase()}_${part}`;
+      const made = { password: typed.has('password') && name('PASSWORD'), seed: typed.has('seed') && name('SEED'), imap: typed.has('imap_password') && name('IMAP') };
+      for (const n of Object.values(made)) if (n) stored.add(n);
+      const o = s.otp || { method: 'none' };
+      const rec = { id, label: String(s.label || ''), origin, username: s.username && typeof s.username === 'object' ? refOf(s.username) : String(s.username || ''),
+        password: refOf(s.password, made.password),
+        otp: o.method === 'totp' ? { method: 'totp', seed: refOf(o.seed, made.seed) }
+          : o.method === 'email' ? { ...o, imap: { ...o.imap, port: Number(o.imap.port) || 993, password: refOf(o.imap.password, made.imap) } }
+          : { ...o } };
+      // Its login page stays while its site does, as on the server; a save never sets one.
+      if (at >= 0 && list[at].login && list[at].origin === origin) rec.login = list[at].login;
+      if (at < 0) list.push(rec); else list[at] = rec;
+      return { ok: true, signin: rec, text: `sign-in "${rec.label}" saved` };
+    }
+    if (v === 'signin-remove') {
+      const list = b.signins[body.slug] || [];
+      if (!list.some(x => x.id === body.id)) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      b.signins[body.slug] = list.filter(x => x.id !== body.id);
+      for (const p of ['PASSWORD', 'SEED', 'IMAP']) stored.delete(`SIGNIN_${String(body.id).toUpperCase()}_${p}`);
+      return { ok: true, text: 'sign-in removed' };
+    }
+    if (v === 'signin-forget') {
+      const x = (b.signins[body.slug] || []).find(r => r.id === body.id);
+      if (!x) throw refused(404, 'that is not one of this ghost\'s sign-ins');
+      delete x.login;
+      return { ok: true, text: `sign-in "${x.label}" will ask again which page is its login` };
+    }
+    if (v === 'sources') return { ok: true, sources: sourcesOf(b) };
+    if (v === 'source-save') {
+      const s = b.sources.find(x => x.id === body.id);
+      if (!s || s.id === 'ghostfleet') throw refused(400, 'that source needs no setting up');
+      if (body.command !== undefined) {
+        if (body.command && !/^\/[^\0\r\n]+$/.test(body.command)) throw refused(400, 'the command is an absolute path to a program');
+        s.command = body.command || null;
+      }
+      if (body.server !== undefined && s.id === 'bitwarden') s.server = body.server || null;
+      for (const [k, x] of Object.entries(body.values || {})) if (typeof x === 'string' && x && s.secrets[k]) s.secrets[k] = { ...s.secrets[k], set: true };
+      return { ok: true, source: { ...s, ready: ready(s) } };
+    }
+    if (v === 'sms') return { ok: true, tokens: b.sms.tokens.map(x => ({ ...x })), mac: { ...b.sms.mac }, url: b.sms.url };
+    if (v === 'sms-token') {
+      const id = `sm_${hex(8)}`;
+      b.sms.tokens.push({ id, at: new Date().toISOString(), last: null });
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      return { ok: true, id, token: `gfsms_${btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`, url: b.sms.url };
+    }
+    if (v === 'sms-token-revoke') {
+      if (!b.sms.tokens.some(x => x.id === body.id)) throw refused(404, 'no such door for texts here');
+      b.sms.tokens = b.sms.tokens.filter(x => x.id !== body.id);
+      return { ok: true, id: body.id, revoked: true };
+    }
+    if (v === 'sms-mac') {
+      if (!b.sms.mac.here) throw refused(409, 'this machine is not a Mac, so it has no Messages to read');
+      b.sms.mac = { ...b.sms.mac, on: !!body.on };
+      return { ok: true, mac: { ...b.sms.mac } };
+    }
+    throw refused(404, `no such endpoint: /api/ghosts/${v}`);
+  };
+  // Connected apps draws the same doors (fleet-serve /api/connect/apps `sms`), so a revoke in
+  // either place is gone from both.
+  const doors = async () => (await load()).sms.tokens.map(x => ({ id: x.id, kind: 'sms', created: x.at, last_used: x.last, host: 'this machine', host_key: '' }));
+  const shut = async (id) => { const b = await load(); b.sms.tokens = b.sms.tokens.filter(x => x.id !== id); };
+  // How a ghost's browser is shown now, as the roster would say it: what the live view's open asks.
+  const modeOf = async (slug) => {
+    const g = (await fixture('ghosts.json')).ghosts.find(x => x.slug === slug);
+    return g ? ((roster(g).browser || {}).mode || 'off') : '';
+  };
+  return { roster, verb, doors, shut, modeOf };
+})();
 // Whether this machine's screen can be used, read now rather than from the roster's minute-old
 // answer: { here, mac? } (lib/ghost-screen.mjs screenState). The Mac's setup sheet asks it while it
 // waits for the owner's switches in System Settings. Server only: the demo has no Mac to ask.
@@ -1297,9 +1470,16 @@ export async function getClaudeAccount() {
   try { return await get('/api/ghosts/claude'); }
   catch (e) { if (e?.status === 404) return { signedIn: null, waiting: [] }; throw e; }
 }
-export async function openClaudeSignin() {
-  if ((await ready()).mode !== 'server') return fixture('claude-signin.json');
-  return ghostVerb('signin', {});
+// A refusal carries its reason (`json.reason`, lib/ghosts.mjs openSignin), and the sheet says it in
+// words: so a fixture's refusal carries its JSON too, as the daemon's does through authFetch.
+export async function openClaudeSignin({ signal } = {}) {
+  if ((await ready()).mode !== 'server') {
+    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store', ...(signal ? { signal } : {}) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw Object.assign(new OfflineError((j && j.text) || 'fixture claude-signin.json is not available'), { status: r.status, json: j });
+    return j;
+  }
+  return autoPost('ghost_signin', '/api/ghosts/signin', {}, null, { signal });
 }
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────
@@ -1405,6 +1585,9 @@ export const ATTACH_MAX_BYTES = 6 * 1024 * 1024;
 // Photos in one message. fleet-serve sizes its per-session quota to hold this many at the
 // limit above, so a message can never push its own first photos off the disk.
 export const ATTACH_PER_MESSAGE = 10;
+// An upload the server (or the size check) refused, with the HTTP status the words key off
+// (ui/attach-prep.js whyKey). The message stays technical: it is for the log, never the person.
+export class AttachError extends Error { constructor(m, status) { super(m); this.status = status; } }
 let attachN = 0;
 export async function attach(project, session, file) {
   if ((await ready()).mode !== 'server') {
@@ -1413,6 +1596,10 @@ export async function attach(project, session, file) {
     let stand = '';
     try { stand = localStorage.getItem(LS.attach) || ''; } catch {}
     if (stand) {
+      // A refusal on demand, for the screenshots and the browser rows: the status the server would answer.
+      let fail = 0;
+      try { fail = Number(localStorage.getItem('gf.fixture.attachFail')) || 0; } catch {}
+      if (fail) throw new AttachError(`refused (HTTP ${fail})`, fail);
       attachN += 1;
       const path = `${stand}/${attachN}.${/png/.test(file.type) ? 'png' : /^image/.test(file.type) ? 'jpg' : 'txt'}`;
       record('attach', { project, session, bytes: file.size }, `ok: ${path}`);
@@ -1428,7 +1615,7 @@ export async function attach(project, session, file) {
   // megabytes. Same limit, said the same way, before the cost is paid.
   if (file.size > ATTACH_MAX_BYTES) {
     const mb = (n) => Math.round(n / 1048576 * 10) / 10;
-    throw new Error(`that photo is ${mb(file.size)} MB and the limit is ${mb(ATTACH_MAX_BYTES)} MB`);
+    throw new AttachError(`that photo is ${mb(file.size)} MB and the limit is ${mb(ATTACH_MAX_BYTES)} MB`, 413);
   }
   const data = await new Promise((res, rej) => {
     const fr = new FileReader();
@@ -1452,7 +1639,7 @@ export async function attach(project, session, file) {
   slid(r);
   const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
   record('attach', { project, session, bytes: file.size }, j.ok ? `ok: ${j.path}` : `refused: ${j.text || r.status}`);
-  if (!j.ok) throw new Error(j.text || `attach failed (HTTP ${r.status})`);
+  if (!j.ok) throw new AttachError(j.text || `attach failed (HTTP ${r.status})`, r.status);
   return j;
 }
 
@@ -1499,6 +1686,80 @@ export function termSocket(ticket) {
   return ws;
 }
 
+// ── THE LIVE VIEW OF A GHOST'S BROWSER (web/ui/browser-view.jsx, lib/ghost-view.mjs) ─────────
+// The terminal's shape: a ticket from POST /api/ghosts/browser-view, good for one upgrade within
+// half a minute, then the socket. Its own request, not autoPost: that one writes the body's slug to
+// the call log, and the call log is the wrong place to start a habit of logging what this sheet
+// sends. What the owner types goes through the socket and nothing else here: not record(), not
+// storage, not a toast.
+//   A refusal keeps the server's `why`: 'not-view' is the browser not being shown, which the sheet
+// draws as such rather than as an error. `host` (a ghost on a paired machine) is the roster's
+// host_key; the machine that answered mints the ticket the socket spends.
+//   FIXTURE MODE answers with the fixture's ticket, and its socket draws one canned frame of a
+// sign-in portal (fixtures/browser-view.png) and drops whatever is sent to it: the demo has no
+// ghost's browser to reach, and nothing typed into it is kept anywhere either.
+export const VIEW_FIXTURE = { ticket: 'fixture', title: 'Report', url: 'https://portal.example.com/form', w: 1280, h: 900 };
+export async function ghostViewOpen(body) {
+  if ((await ready()).mode !== 'server') {
+    // As the server does (browser.md §10): a ticket only for a browser shown as the view, so the demo's
+    // Show goes the real way, through the sheet's one browser-show from the owner's press.
+    const m = await logins.modeOf(body.slug);
+    if (m !== 'view') throw Object.assign(new Error('the browser is not shown as the view'), { status: 409, why: 'not-view', mode: m });
+    return { ok: true, slug: body.slug, ticket: VIEW_FIXTURE.ticket, title: VIEW_FIXTURE.title, url: VIEW_FIXTURE.url, ttl: 30 };
+  }
+  if (!haveAccess()) throw new AuthError('no live session token');
+  const sent = token;
+  let r;
+  try {
+    r = await net(baseUrl() + '/api/ghosts/browser-view', {
+      method: 'POST', cache: 'no-store',
+      headers: { Authorization: `Bearer ${sent}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug: body.slug, ...(body.host ? { host: body.host } : {}) }),
+    });
+  } catch (e) { throw new OfflineError(String(e && e.message || e)); }
+  slid(r);
+  const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
+  if (r.status === 401) { refused(sent); throw Object.assign(new AuthError('the server refused the session'), { status: 401 }); }
+  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', mode: j.mode || '' });
+  return j;
+}
+export function ghostViewSocket(ticket, slug) {
+  if (ticket === VIEW_FIXTURE.ticket) return new ViewFixtureSocket();
+  const q = `slug=${encodeURIComponent(slug)}&ticket=${encodeURIComponent(ticket)}`;
+  if (BRIDGE) return new BridgeSocket(`/api/ghosts/browser-view/ws?${q}`);
+  const u = new URL(baseUrl() + `/api/ghosts/browser-view/ws?${q}`);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(u.href);
+  ws.binaryType = 'arraybuffer';
+  return ws;
+}
+// The fixture's socket: a WebSocket's four handlers and two methods, a hello and one frame. send()
+// takes the message and keeps nothing of it, as the demo has nowhere for it to go.
+class ViewFixtureSocket {
+  constructor() {
+    this.readyState = 0; this.binaryType = 'arraybuffer';
+    this.onopen = this.onmessage = this.onclose = this.onerror = null;
+    setTimeout(async () => {
+      if (this.readyState !== 0) return;
+      this.readyState = 1;
+      this.onopen?.({ type: 'open' });
+      const f = VIEW_FIXTURE;
+      this.onmessage?.({ data: JSON.stringify({ t: 'hello', slug: '', mode: 'view', title: f.title, url: f.url, w: f.w, h: f.h }) });
+      try {
+        const r = await net('./fixtures/browser-view.png', { cache: 'no-store' });
+        const b = await r.arrayBuffer();
+        if (this.readyState === 1) this.onmessage?.({ data: b });
+      } catch {}
+    }, 30);
+  }
+  send() {}
+  close(code = 1000) {
+    if (this.readyState >= 2) return;
+    this.readyState = 3;
+    setTimeout(() => this.onclose?.({ code, reason: '', wasClean: true }), 0);
+  }
+}
+
 // ── the machines this one answers for (fleet-serve pair) ─────────────────────
 // Unpair and rename, from the settings sheet. Neither is a verb: they change this daemon's
 // pairing file rather than a fleet, and a paired host can ask for neither.
@@ -1516,8 +1777,33 @@ async function postPairs(path, body, extra = {}) {
   // The server's own word for what went wrong rides on the error beside its text, so a screen
   // can put it into words in the person's language (web/ui/phonepair.jsx) instead of showing a
   // daemon's English.
-  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', needs: j.needs || '' });
+  // `cmd` is the terminal's way to the same thing, when the server refused this computer's own app
+  // because a passkey is already set up and this browser has none (fleet-serve windowGate).
+  if (!j.ok) throw Object.assign(new Error(j.text || `HTTP ${r.status}`), { status: r.status, why: j.why || '', needs: j.needs || '', cmd: j.cmd || '' });
   return j;
+}
+// A NEW PASSKEY, TOLD TO THE OTHER DEVICES (fleet-serve /api/notices, web/ui/enrol-notice.jsx). GET
+// is the notices this device has to answer; POST answers one, `mine` or `remove`. On local trust the
+// answer takes this browser's passkey, touched for it: this computer alone answers nothing.
+//   As fixtures, the notices are what `gf.fixture.notices` holds (a JSON array, the server's shape),
+// and an answer takes its notice out of it: the only way to look at the sheet without enrolling a
+// second device.
+export async function getNotices() {
+  if ((await ready()).mode !== 'server') {
+    let j = []; try { j = JSON.parse(localStorage.getItem(LS.notices) || '[]'); } catch {}
+    return { ok: true, notices: Array.isArray(j) ? j : [] };
+  }
+  return get('/api/notices');
+}
+export async function answerNotice(id, answer, assertion = null) {
+  if ((await ready()).mode !== 'server') {
+    await new Promise((r) => setTimeout(r, 240));
+    let j = []; try { j = JSON.parse(localStorage.getItem(LS.notices) || '[]'); } catch {}
+    try { localStorage.setItem(LS.notices, JSON.stringify((Array.isArray(j) ? j : []).filter((n) => n.id !== id))); } catch {}
+    record('enroll_notice', { id, answer }, 'ok (fixture — recorded, not executed)');
+    return { ok: true, answer };
+  }
+  return postPairs('/api/notices/answer', { id, answer }, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 // "Connect a phone" (fleet-serve /api/phone-pair). POST opens a one-use enrolment window and
 // answers its code and QR: on local trust, or with a fresh passkey assertion. GET says whether
@@ -1526,6 +1812,12 @@ export async function openPhonePair(assertion = null) {
   return postPairs('/api/phone-pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function phonePairStatus() { return get('/api/phone-pair'); }
+// A passkey for this computer's own app (fleet-serve /api/desk-enrol, web/ui/passkey-setup.jsx):
+// the same gate as Connect a phone, and its code goes straight on to /api/auth/register from the
+// page, so the person never types it.
+export async function openDeskEnrol(assertion = null) {
+  return postPairs('/api/desk-enrol', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+}
 // The Update button (fleet-serve /api/update, web/ui/update.jsx). GET is what this computer runs,
 // whether something newer is out, and the last run; POST starts one. The owner only: a paired
 // machine, a connected app and a helper are refused by the server, not here.
@@ -1565,13 +1857,15 @@ async function connectFetch(path, { method = 'GET', body, assertion = null } = {
   // switch the machine and the command that allows it), so a screen can answer it with a sheet.
   if (!r.ok || !j || j.ok === false) throw Object.assign(new Error((j && j.text) || `HTTP ${r.status}`), { status: r.status,
     ...(j && typeof j.needs === 'string' ? { needs: j.needs } : {}), ...(j && typeof j.cmd === 'string' ? { cmd: j.cmd } : {}),
-    ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
+    ...(j && typeof j.why === 'string' ? { why: j.why } : {}), ...(j && typeof j.host === 'string' ? { host: j.host } : {}) });
   return j;
 }
 // The page's first question takes no session: is this app, with this redirect, registered.
 export const connectCheck = (search) => connectFetch(`/api/connect/check${search}`);
 export const connectAuthorize = (search) => connectFetch(`/api/connect/authorize${search}`);
-export const connectGrant = (body) => connectFetch('/api/connect/authorize', { method: 'POST', body });
+// Allow, with the passkey touched for it when this computer's own page asks on local trust once one
+// is set up (fleet-serve gateWindow, 'connect-app'); a session's Allow sends none.
+export const connectGrant = (body, assertion = null) => connectFetch('/api/connect/authorize', { method: 'POST', body, assertion });
 // As fixtures, fleet-serve's answer: this machine's apps, and with a paired machine (gf.fixture.paired)
 // that one's tokens after them, each saying whether its sign-in switch can be turned on from here
 // (gf.fixture.pairAgents), or the machine listed as not answering. A switch flipped here stays flipped.
@@ -1583,7 +1877,8 @@ export const connectGrant = (body) => connectFetch('/api/connect/authorize', { m
 const fixtureActs = () => { try { return localStorage.getItem(LS.pairAgents) === 'on'; } catch { return false; } };
 export async function connectApps() {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps');
-  const [j, pr] = await Promise.all([fixture('connect-apps.json'), pairedFixture()]);
+  const [j0, pr, sms] = await Promise.all([fixture('connect-apps.json'), pairedFixture(), logins.doors().catch(() => [])]);
+  const j = { ...j0, sms };
   const flipped = (t) => (overlay.signin.has(`${t.host_key}/${t.id}`)
     ? { ...t, approve_signin: { ...(t.approve_signin || {}), on: overlay.signin.get(`${t.host_key}/${t.id}`) } } : t);
   if (!pr) return { ...j, tokens: j.tokens.map(flipped) };
@@ -1617,6 +1912,7 @@ export async function connectApproveSignin(id, on, assertion = null, host = '') 
 export async function connectRevoke(id, host = '') {
   if ((await ready()).mode === 'server') return connectFetch('/api/connect/apps/revoke', { method: 'POST', body: { id, ...(host ? { host } : {}) } });
   record('connect_revoke', { id }, 'ok (fixture — recorded, not executed)');
+  if (/^sm_[0-9a-f]{16}$/.test(String(id))) await logins.shut(id);
   return { ok: true };
 }
 
@@ -1797,9 +2093,13 @@ function fixtureVerb(tool, a) {
       overlay.status.set(a.session, 'ready');
       return ok(`fleet-pause: interrupted '${a.session}' — its turn ended; the session is still running and takes work as before`);
     // Same rule as the daemon: an answer names the prompt it answers, or nothing is sent.
-    case 'fleet_answer':
+    case 'fleet_answer': {
       if (!a.expect) return { ok: false, text: 'the prompt changed: the pane you answered was not showing a prompt. Nothing was sent.' };
+      const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
+      if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
+      if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
+    }
     case 'fleet_stop':
       // The planner refuses the lead before it reaches a command (mcp/fleet-dispatch.mjs),
       // so fixture mode has to refuse it too — this backend stands in for the SERVER, and

@@ -27,6 +27,7 @@ import { Activity, Settings } from './views.jsx';
 import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
+import { EnrolNoticeHost } from './enrol-notice.jsx';
 import { ModeChooser, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
 import { skipsChooser, awaitsProjects } from './mode-skip.js';
 import { Reviews, Review } from './reviews.jsx';
@@ -109,7 +110,8 @@ export function stackMembers(id) {
 export const SCREENS = {
   map: (r, p) => <FleetMap projects={p.projects} />,
   project: (r) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} />,
-  ghosts: (r) => <Ghosts id={r.id} />,
+  // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
+  ghosts: (r) => <Ghosts id={r.id} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3
@@ -122,7 +124,8 @@ export const SCREENS = {
   'sign-ins': () => <SignIns />,
   search: (r) => <Search query={r.q} />,
   activity: () => <Activity />,
-  settings: () => <Settings />,
+  // #/settings/sms opens SMS codes, and #/settings/sms/<ghost>/<sign-in> comes back to that sign-in.
+  settings: (r) => <Settings rest={r.rest} />,
 };
 
 // GHOSTS-ONLY (mode.jsx): the person chose Ghosts at sign-in, so the app is that page and Settings.
@@ -192,7 +195,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
   // first question a new install asks, as over every page after it.
   if (ui.mode === null && (skip || (!waited && awaitsProjects(projects)))) return <div class="auth" aria-busy="true" />;
-  if (ui.mode === null) return <><ModeChooser name={name} sub={sub} fleet={fleet} /><ClaudeSigninHost /></>;
+  if (ui.mode === null) return <><ModeChooser name={name} sub={sub} fleet={fleet} /><ClaudeSigninHost /><EnrolNoticeHost /></>;
   const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
@@ -241,6 +244,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            banner={frame.banner}
            after={<>
              <ClaudeSigninHost />
+             <EnrolNoticeHost />
              {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
                ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={tasked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />

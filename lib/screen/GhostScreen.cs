@@ -56,7 +56,7 @@ namespace GhostScreen
             MOUSEEVENTF_RIGHTDOWN = 0x8, MOUSEEVENTF_RIGHTUP = 0x10, MOUSEEVENTF_ABSOLUTE = 0x8000, MOUSEEVENTF_VIRTUALDESK = 0x4000;
         public const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
         public const int WM_MOUSEMOVE = 0x200, WM_KEYDOWN_LL = 0x100, WM_SYSKEYDOWN_LL = 0x104;
-        public const uint WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, WM_GETTEXTLENGTH = 0x000E,
+        public const uint WM_ACTIVATE = 0x0006, WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, WM_GETTEXTLENGTH = 0x000E,
             WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_CHAR = 0x0102,
             WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205,
             BM_CLICK = 0x00F5, EM_SETSEL = 0x00B1, EM_REPLACESEL = 0x00C2, SMTO_ABORTIFHUNG = 0x2;
@@ -78,6 +78,7 @@ namespace GhostScreen
         [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
         [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
         [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+        [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length; public int flags; public int showCmd; public POINT ptMinPosition; public POINT ptMaxPosition; public RECT rcNormalPosition; }
 
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool UnhookWindowsHookEx(IntPtr hhk);
@@ -113,6 +114,16 @@ namespace GhostScreen
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT p);
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeI(IntPtr hwnd, int attr, out int value, int size);
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeR(IntPtr hwnd, int attr, out RECT value, int size);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+        [DllImport("gdi32.dll")] public static extern int CombineRgn(IntPtr dest, IntPtr a, IntPtr b, int mode);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr SendMessageTimeoutS(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
         [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -479,7 +490,7 @@ namespace GhostScreen
                 case "tree": return Tree(req);
                 case "resolve": return Resolve(req);
                 case "focused": return Focused(req);
-                case "windows": return Windows();
+                case "windows": return Windows(req);
                 case "focus": return Focus(req);
                 case "bg": return Bg(req);
                 case "click": return Click(req);
@@ -798,23 +809,167 @@ namespace GhostScreen
             Native.GetWindowText(h, sb, sb.Capacity);
             return sb.ToString();
         }
+        // A window as the ghost, the guard and the audit know it. A Store app's frame speaks for the app
+        // it hosts (FrameContent): every frame belongs to one system process, so by its own an Always
+        // for "this program" given in one Store app would be given in all of them. A minimized window's
+        // place is where it opens to (in work-area coordinates), not the far corner Windows parks it in.
         static Dictionary<string, object> WindowInfo(IntPtr hwnd)
         {
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["handle"] = hwnd.ToInt64();
-            string title = "";
-            try { title = AutomationElement.FromHandle(hwnd).Current.Name ?? ""; } catch { }
-            d["title"] = title;
+            d["title"] = Title(hwnd);
+            IntPtr content = ClassOf(hwnd) == FrameClass ? FrameContent(hwnd) : IntPtr.Zero;
             uint pid;
-            Native.GetWindowThreadProcessId(hwnd, out pid);
+            Native.GetWindowThreadProcessId(content != IntPtr.Zero ? content : hwnd, out pid);
             d["pid"] = (long)pid;
             string proc = "";
             try { proc = Process.GetProcessById((int)pid).ProcessName; } catch { }
             d["process"] = proc;
+            bool minimized = Native.IsIconic(hwnd);
             Native.RECT wr;
-            if (Native.GetWindowRect(hwnd, out wr)) d["rect"] = new object[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top };
-            d["minimized"] = Native.IsIconic(hwnd);
+            bool placed = false;
+            if (minimized)
+            {
+                Native.WINDOWPLACEMENT p = new Native.WINDOWPLACEMENT();
+                p.length = Marshal.SizeOf(typeof(Native.WINDOWPLACEMENT));
+                if (Native.GetWindowPlacement(hwnd, ref p)) { wr = p.rcNormalPosition; placed = true; }
+                else wr = new Native.RECT();
+            }
+            else placed = Native.GetWindowRect(hwnd, out wr);
+            if (placed) d["rect"] = new object[] { wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top };
+            d["minimized"] = minimized;
             return d;
+        }
+
+        // -- the windows a person could use --
+        // ONE FILTER, for the windows list and for a window asked for by its title or by its handle, so
+        // the ghost is never offered, and cannot pick, a window the person does not see: not one its
+        // program keeps hidden, not one DWM keeps cloaked, not one with no size, and not a child. A
+        // Store app showed why: a chat app from the Store was asked for by its title and answered, twice,
+        // that two windows had that name, while the person saw one. Such an app is drawn in a frame of
+        // the system's (ApplicationFrameWindow) around a content window of its own (CoreWindow); while
+        // the app runs, the content is a child of the frame, and while it is suspended or minimized it
+        // sits at the top level, cloaked, under the frame's title.
+        //   A FRAME AND THE CONTENT IT HOSTS ARE ONE WINDOW, and the one kept is the frame: it is what the
+        // person sees, moves and brings forward, so it is what the guard is shown and what is focused. A
+        // content window that is at the top level and NOT cloaked beside its frame (as it can be for a
+        // moment, while an app comes back) is folded into the frame the same way.
+        const string FrameClass = "ApplicationFrameWindow", ContentClass = "Windows.UI.Core.CoreWindow";
+        static string ClassOf(IntPtr h)
+        {
+            StringBuilder sb = new StringBuilder(256);
+            Native.GetClassName(h, sb, sb.Capacity);
+            return sb.ToString();
+        }
+        static bool Cloaked(IntPtr h)
+        {
+            int c;
+            return Native.DwmGetWindowAttributeI(h, 14 /* DWMWA_CLOAKED */, out c, 4) == 0 && c != 0;
+        }
+        // A minimized window is one: the person can open it from the taskbar, and look opens it behind.
+        static bool Usable(IntPtr h)
+        {
+            if (h == IntPtr.Zero || !Native.IsWindow(h) || !Native.IsWindowVisible(h)) return false;
+            if (Native.GetAncestor(h, 2 /* GA_ROOT */) != h || Cloaked(h)) return false;
+            Native.RECT r;
+            return Native.GetWindowRect(h, out r) && r.Right > r.Left && r.Bottom > r.Top;
+        }
+        // A window's title as UI Automation says it, which is what the guard has always been shown; its
+        // window text when UI Automation says nothing.
+        static string Title(IntPtr h)
+        {
+            string n = "";
+            try { n = AutomationElement.FromHandle(h).Current.Name ?? ""; } catch { }
+            return n.Length > 0 ? n : WindowText(h);
+        }
+        // The content window a frame hosts: its child while the app runs, or the content at the top level
+        // with the frame's title while it is suspended. Zero when there is none.
+        static IntPtr FrameContent(IntPtr frame)
+        {
+            IntPtr c = Native.FindWindowEx(frame, IntPtr.Zero, ContentClass, null);
+            if (c != IntPtr.Zero) return c;
+            string t = WindowText(frame);
+            return t.Length == 0 ? IntPtr.Zero : Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, ContentClass, t);
+        }
+        static uint PidOf(IntPtr h)
+        {
+            uint pid;
+            Native.GetWindowThreadProcessId(h, out pid);
+            return pid;
+        }
+        // Every window a person could use, front to back, with its title; none without one (the banner
+        // has none, so it is never offered).
+        static List<KeyValuePair<IntPtr, string>> UsableWindows()
+        {
+            List<IntPtr> all = new List<IntPtr>();
+            Native.EnumWindowsProc each = delegate (IntPtr h, IntPtr l) { all.Add(h); return true; };
+            Native.EnumWindows(each, IntPtr.Zero);
+            GC.KeepAlive(each);
+            List<KeyValuePair<IntPtr, string>> found = new List<KeyValuePair<IntPtr, string>>();
+            Dictionary<string, bool> hosts = new Dictionary<string, bool>();
+            foreach (IntPtr h in all)
+            {
+                if (!Usable(h)) continue;
+                string t = Title(h);
+                if (t.Length == 0) continue;
+                found.Add(new KeyValuePair<IntPtr, string>(h, t));
+                if (ClassOf(h) != FrameClass) continue;
+                IntPtr c = FrameContent(h);
+                if (c != IntPtr.Zero) hosts[PidOf(c) + "\u0000" + t] = true;
+            }
+            // The fold: a content window whose own app's frame, under the same title, is in the list.
+            found.RemoveAll(delegate (KeyValuePair<IntPtr, string> w)
+            {
+                return ClassOf(w.Key) == ContentClass && hosts.ContainsKey(PidOf(w.Key) + "\u0000" + w.Value);
+            });
+            return found;
+        }
+
+        // EVERY top-level window with a title or of a Store app's two classes, as Windows has it, usable or
+        // not: what the self-test reads to know which twin a window is (frame or content, cloaked, hidden)
+        // instead of assuming it. For the self-test only: it lists windows the ghost is never offered.
+        static Dictionary<string, object> AllWindows()
+        {
+            if (!selfTest) throw new Problem("bad-request", "every window is for the self-test only");
+            List<IntPtr> all = new List<IntPtr>();
+            Native.EnumWindowsProc each = delegate (IntPtr h, IntPtr l) { all.Add(h); return true; };
+            Native.EnumWindows(each, IntPtr.Zero);
+            GC.KeepAlive(each);
+            Dictionary<long, bool> usable = new Dictionary<long, bool>();
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) usable[w.Key.ToInt64()] = true;
+            List<object> list = new List<object>();
+            foreach (IntPtr h in all)
+            {
+                string cls = ClassOf(h), text = WindowText(h);
+                bool store = cls == FrameClass || cls == ContentClass;
+                if (text.Length == 0 && !store) continue;
+                Dictionary<string, object> d = new Dictionary<string, object>();
+                d["handle"] = h.ToInt64();
+                d["className"] = cls;
+                d["text"] = text;
+                d["visible"] = Native.IsWindowVisible(h);
+                d["cloaked"] = Cloaked(h);
+                d["minimized"] = Native.IsIconic(h);
+                uint pid = PidOf(h);
+                d["pid"] = (long)pid;
+                string proc = "";
+                try { proc = Process.GetProcessById((int)pid).ProcessName; } catch { }
+                d["process"] = proc;
+                Native.RECT r;
+                if (Native.GetWindowRect(h, out r)) d["rect"] = new object[] { r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top };
+                d["usable"] = usable.ContainsKey(h.ToInt64());
+                if (cls == FrameClass)
+                {
+                    IntPtr child = Native.FindWindowEx(h, IntPtr.Zero, ContentClass, null);
+                    d["child"] = child.ToInt64();
+                    if (child != IntPtr.Zero) d["childPid"] = (long)PidOf(child);
+                }
+                list.Add(d);
+            }
+            Dictionary<string, object> o = new Dictionary<string, object>();
+            o["windows"] = list.ToArray();
+            o["foreground"] = Native.GetForegroundWindow().ToInt64();
+            return o;
         }
         // The window that has the keyboard's focus inside a program's own thread. Every thread keeps
         // its own, in front or not, so this is the field a person would type into on going back there,
@@ -828,28 +983,46 @@ namespace GhostScreen
             return tid != 0 && Native.GetGUIThreadInfo(tid, ref gi) ? gi.hwndFocus : IntPtr.Zero;
         }
 
-        // A window by its handle or by words in its title; `need` refuses none.
+        // A window by its handle or by words in its title, among the windows a person could use
+        // (UsableWindows); with neither, `need` is the window in front.
+        //   BY TITLE, the whole title beats a part of it: "Notes" is the window called that, and not also
+        // "Notes - archive" beside it. TWO WINDOWS THAT ARE BOTH REAL ARE NEVER CHOSEN BETWEEN HERE: the
+        // answer gives each one, by its handle and what would tell them apart, for the ghost to choose and
+        // to say which it chose.
+        //   BY HANDLE, only one the windows list would show now: a handle is a number, and one the ghost
+        // kept from before may be a window that closed, or one no person could use.
         static IntPtr WindowArg(Dictionary<string, object> req, bool need)
         {
             long h = Long(req, "handle", 0);
-            if (h != 0) return new IntPtr(h);
+            if (h != 0)
+            {
+                foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) if (w.Key.ToInt64() == h) return w.Key;
+                throw new Problem("gone", "no window open now has the handle " + h + ": list the windows again");
+            }
             string title = Str(req, "window");
             if (title.Length == 0) return need ? Native.GetForegroundWindow() : IntPtr.Zero;
-            List<IntPtr> found = new List<IntPtr>();
-            List<string> names = new List<string>();
-            foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+            string whole = title.Trim();
+            List<IntPtr> exact = new List<IntPtr>(), part = new List<IntPtr>();
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows())
             {
-                string n = w.Current.Name ?? "";
-                if (n.IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0 && w.Current.NativeWindowHandle != 0)
-                {
-                    found.Add(new IntPtr(w.Current.NativeWindowHandle)); names.Add(n);
-                }
+                if (string.Equals(w.Value.Trim(), whole, StringComparison.OrdinalIgnoreCase)) exact.Add(w.Key);
+                else if (w.Value.IndexOf(title, StringComparison.OrdinalIgnoreCase) >= 0) part.Add(w.Key);
             }
+            List<IntPtr> found = exact.Count > 0 ? exact : part;
             if (found.Count == 1) return found[0];
             if (found.Count == 0) throw new Problem("no-window", "no window's title has \"" + title + "\" in it");
+            IntPtr fg = Native.GetForegroundWindow();
+            List<object> each = new List<object>();
+            foreach (IntPtr w in found)
+            {
+                Dictionary<string, object> d = WindowInfo(w);
+                d["front"] = w == fg;
+                each.Add(d);
+            }
             Dictionary<string, object> extra = new Dictionary<string, object>();
-            extra["windows"] = names.ToArray();
-            throw new Problem("ambiguous", "more than one window's title has \"" + title + "\" in it", extra);
+            extra["windows"] = each.ToArray();
+            throw new Problem("ambiguous", exact.Count > 0 ? found.Count + " windows are called \"" + whole + "\""
+                : "more than one window's title has \"" + title + "\" in it", extra);
         }
 
         // -- tree --
@@ -980,6 +1153,16 @@ namespace GhostScreen
             IntPtr top = WindowArg(req, false);
             AutomationElement el;
             if (top == IntPtr.Zero) el = AutomationElement.FocusedElement;
+            else if (Chromium(top))
+            {
+                // A Chromium page's fields have no window of their own, and its thread has no focus window
+                // while it is behind; the one it has in front is the page's, whose element is the page
+                // and not the field, and a press with the person's hands that put the focus there took
+                // it out of the field. UI Automation says which element has the keyboard's focus in the
+                // page, in front or behind.
+                el = FocusedIn(top);
+                if (el == null) throw new Problem("not-found", "nothing in that window has the keyboard's focus: say the field by its name");
+            }
             else
             {
                 IntPtr f = ThreadFocus(top);
@@ -1005,17 +1188,23 @@ namespace GhostScreen
             return d;
         }
 
-        // -- windows --
-        static Dictionary<string, object> Windows()
+        // The element that has the keyboard's focus inside a window: the deepest that says so, since the
+        // page and the frames around a field may say so too.
+        static AutomationElement FocusedIn(IntPtr top)
         {
+            AutomationElementCollection all = AutomationElement.FromHandle(top).FindAll(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
+            return all.Count == 0 ? null : all[all.Count - 1];
+        }
+
+        // -- windows --
+        // The windows a person could use (UsableWindows), front to back: the same ones a title or a handle
+        // can name. `all`, for the self-test only, is every window, usable or not (AllWindows).
+        static Dictionary<string, object> Windows(Dictionary<string, object> req)
+        {
+            if (Bool(req, "all")) return AllWindows();
             List<object> list = new List<object>();
-            foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
-            {
-                int h = w.Current.NativeWindowHandle;
-                if (h == 0 || !Native.IsWindowVisible(new IntPtr(h))) continue;
-                if (string.IsNullOrEmpty(w.Current.Name)) continue;
-                list.Add(WindowInfo(new IntPtr(h)));
-            }
+            foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) list.Add(WindowInfo(w.Key));
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["windows"] = list.ToArray();
             d["foreground"] = Native.GetForegroundWindow().ToInt64();
@@ -1075,23 +1264,63 @@ namespace GhostScreen
             if (route == "select" && own0 == "True") return Result("done", "it was already selected", false);
             if ((route == "value" || route == "settext") && Bool(req, "replace") && own0 != null && !password && own0 == Str(req, "text"))
                 return Result("done", "it already held that", false);
-            string snap0 = Snapshot(top);
+            // KEYS IN A CHROMIUM WINDOW are judged by the field they went to. Telling the window it is
+            // active (ChromiumKeys) fires the page's own focus and blur, and an app may answer those by
+            // changing what it shows (an unread count in its title, its thread's focus window), which is
+            // not the key: so the focus window is left out of the comparison, and an Enter into a field
+            // whose text can be read counts only when that text changed.
+            bool chromium = route == "keys" && Chromium(top);
+            string field0 = route == "keys" && HasEnter(Strings(req, "keys")) ? FieldNow(el, password) : null;
+            if (field0 == Gone) field0 = null;
+            string snap0 = Snapshot(top, !chromium);
             IntPtr fg0 = Native.GetForegroundWindow();
             string why;
-            if (!Deliver(route, el, top, req, password, own0, out why)) return Result("none", why, false);
+            if (!Deliver(route, el, top, req, password, own0, out why)) return Keyed(Result("none", why, false), chromium, null);
             int[] waits = new int[] { 150, 250, 400 };
             string verdict = null;
             foreach (int ms in waits)
             {
                 Thread.Sleep(ms);
-                verdict = Effect(route, el, top, req, password, own0, snap0);
+                if (chromium && field0 != null)
+                {
+                    string now = FieldNow(el, password);
+                    verdict = now != null && now != field0 ? "done" : null;
+                }
+                else verdict = Effect(route, el, top, req, password, own0, snap0, !chromium);
                 if (verdict != null) break;
             }
             bool moved = Native.GetForegroundWindow() != fg0;
-            if (verdict != null) return Result(verdict, verdict == "unclear" ? "it changed, but not as asked" : "", moved);
+            object stayed = field0 != null ? Stayed(field0, FieldNow(el, password)) : null;
+            if (verdict != null) return Keyed(Result(verdict, verdict == "unclear" ? "it changed, but not as asked" : "", moved), chromium, stayed);
             // A state that can be read and did not move: the app refused it.
             if (own0 != null) return Result("none", RouteWords(route) + " was taken, and nothing it changes changed", moved);
-            return Result("unclear", "", moved);
+            return Keyed(Result("unclear", "", moved), chromium, null);
+        }
+        // What a keys answer adds: how it went, in a Chromium window, and after an Enter whether the
+        // field still holds its text.
+        static Dictionary<string, object> Keyed(Dictionary<string, object> d, bool chromium, object stayed)
+        {
+            if (chromium) d["how"] = "WM_ACTIVATE, then WM_KEYDOWN/WM_KEYUP";
+            if (stayed != null) d["stayed"] = stayed;
+            return d;
+        }
+        // A field's text now, or Gone when the field is no longer there (an app that draws a new box
+        // after sending): a change all the same. Null when it cannot be read.
+        const string Gone = "\u0000gone";
+        static string FieldNow(AutomationElement el, bool password)
+        {
+            try { return FieldText(el, password); }
+            catch (ElementNotAvailableException) { return Gone; }
+            catch (InvalidOperationException) { return null; }
+        }
+        // After an Enter: whether the field still holds what was in it, untouched or with a line break
+        // added, which a field that sends on Enter does not. Null when that cannot be told.
+        static object Stayed(string before, string after)
+        {
+            if (before == null || after == null || after == Gone) return null;
+            string b = before.Replace("\r\n", "\n").TrimEnd(), a = after.Replace("\r\n", "\n").TrimEnd();
+            if (b.Length == 0) return null;
+            return a.StartsWith(b, StringComparison.Ordinal);
         }
         static Dictionary<string, object> Result(string result, string why, bool focusMoved)
         {
@@ -1162,7 +1391,7 @@ namespace GhostScreen
         // What the program shows, as one string to compare: its windows (a dialog that opened, a
         // window that closed), the window's title and its own focus, and up to 300 of its elements'
         // names, states and values. Kept in memory for the comparison and never sent anywhere.
-        static string Snapshot(IntPtr top)
+        static string Snapshot(IntPtr top, bool focus)
         {
             StringBuilder sb = new StringBuilder();
             uint pid;
@@ -1179,7 +1408,7 @@ namespace GhostScreen
             GC.KeepAlive(each);
             wins.Sort();
             foreach (long w in wins) sb.Append(w).Append(',');
-            sb.Append('|').Append(WindowText(top)).Append('|').Append(ThreadFocus(top).ToInt64());
+            sb.Append('|').Append(WindowText(top)).Append('|').Append(focus ? ThreadFocus(top).ToInt64() : 0);
             AutomationProperty[] props = new AutomationProperty[] {
                 AutomationElement.NameProperty, AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty,
                 TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty, ExpandCollapsePattern.ExpandCollapseStateProperty,
@@ -1221,7 +1450,7 @@ namespace GhostScreen
             }
             catch { return ""; }
         }
-        static string Effect(string route, AutomationElement el, IntPtr top, Dictionary<string, object> req, bool password, string own0, string snap0)
+        static string Effect(string route, AutomationElement el, IntPtr top, Dictionary<string, object> req, bool password, string own0, string snap0, bool focus)
         {
             if (own0 != null)
             {
@@ -1231,7 +1460,7 @@ namespace GhostScreen
                 if (route == "value" || route == "settext") return TookText(req, own0, own1, password) ? "done" : "unclear";
                 return "done";
             }
-            return Snapshot(top) != snap0 ? "done" : null;
+            return Snapshot(top, focus) != snap0 ? "done" : null;
         }
         // Whether the field now holds what was typed: the whole of it when it replaced, or what was
         // there with the text added (a password field: by length).
@@ -1415,10 +1644,11 @@ namespace GhostScreen
                 }
                 case "keys":
                 {
+                    List<string> keys = Strings(req, "keys");
+                    if (Chromium(top)) return ChromiumKeys(el, top, keys, out why);
                     IntPtr h = new IntPtr(c.NativeWindowHandle);
                     if (h == IntPtr.Zero) h = ThreadFocus(top);
                     if (h == IntPtr.Zero) { why = "there is no window to send the keys to"; return false; }
-                    List<string> keys = Strings(req, "keys");
                     foreach (string k in keys)
                     {
                         int vk;
@@ -1439,6 +1669,126 @@ namespace GhostScreen
             }
             if (err != null) { why = err.GetType().Name == "ElementNotEnabledException" ? "it is disabled" : err.Message; return false; }
             return true;
+        }
+        // A Chromium window: a browser's, or an app built on one (Electron). Its pages draw their own
+        // fields, with no window of their own, inside one top-level of this class.
+        static bool Chromium(IntPtr top)
+        {
+            if (top == IntPtr.Zero) return false;
+            StringBuilder sb = new StringBuilder(64);
+            Native.GetClassName(top, sb, sb.Capacity);
+            return sb.ToString().StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal);
+        }
+        // WHETHER ANY OF A WINDOW CAN BE SEEN. Chromium stops drawing a window that others cover wholly,
+        // and the page in it then tells UI Automation nothing new: measured on windows-latest, in a
+        // browser's app window and in Electron, a focus the page moved to another element and a text it
+        // set in its box were not in the tree after six seconds, after a look at the window, or while the
+        // window was told it was active; and a page nothing had read before it was covered had no fields
+        // in its tree at all. Once any of it showed again, the tree caught up within 60 ms.
+        //   So this answers as Chromium does, and errs toward covered: the window's frame as Windows draws
+        // it, on the screens, less every visible window above it, each counted at its whole rectangle,
+        // invisible borders and all. A window this calls seen is one Chromium draws.
+        static bool Unseen(IntPtr top)
+        {
+            if (!Native.IsWindowVisible(top) || Native.IsIconic(top)) return true;
+            int cloaked;
+            if (Native.DwmGetWindowAttributeI(top, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return true;
+            Native.RECT f;
+            if (Native.DwmGetWindowAttributeR(top, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out f, Marshal.SizeOf(typeof(Native.RECT))) != 0
+                && !Native.GetWindowRect(top, out f)) return true;
+            const int NULLREGION = 1, RGN_OR = 2, RGN_DIFF = 4;
+            IntPtr seen = Native.CreateRectRgn(0, 0, 0, 0);
+            int kind = NULLREGION;
+            try
+            {
+                foreach (Screen sc in Screen.AllScreens)
+                {
+                    Rectangle b = sc.Bounds;
+                    int l = Math.Max(f.Left, b.Left), t = Math.Max(f.Top, b.Top), r = Math.Min(f.Right, b.Right), btm = Math.Min(f.Bottom, b.Bottom);
+                    if (l >= r || t >= btm) continue;
+                    IntPtr part = Native.CreateRectRgn(l, t, r, btm);
+                    kind = Native.CombineRgn(seen, seen, part, RGN_OR);
+                    Native.DeleteObject(part);
+                }
+                for (IntPtr h = Native.GetWindow(top, 3 /* GW_HWNDPREV */); h != IntPtr.Zero && kind > NULLREGION; h = Native.GetWindow(h, 3))
+                {
+                    if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) continue;
+                    int c;
+                    if (Native.DwmGetWindowAttributeI(h, 14, out c, 4) == 0 && c != 0) continue;
+                    Native.RECT w;
+                    if (!Native.GetWindowRect(h, out w) || w.Right <= w.Left || w.Bottom <= w.Top) continue;
+                    IntPtr over = Native.CreateRectRgn(w.Left, w.Top, w.Right, w.Bottom);
+                    kind = Native.CombineRgn(seen, seen, over, RGN_DIFF);
+                    Native.DeleteObject(over);
+                }
+            }
+            finally { Native.DeleteObject(seen); }
+            // ERROR (0) too: what cannot be worked out is not counted as seen.
+            return kind <= NULLREGION;
+        }
+        // KEYS TO A CHROMIUM WINDOW BEHIND THE PERSON'S. Chromium hands a key to its page only while its
+        // widget is active, and it learns that from WM_ACTIVATE, not from the real foreground: so the
+        // window is told it is active, the keys are posted, and it is told it is not. Measured on
+        // windows-latest, in a browser's app window and in an Electron one, half and wholly covered:
+        // every KEYDOWN/CHAR/KEYUP without it did nothing (posted or sent, to the top-level or to its
+        // Chrome_RenderWidgetHostHWND, any scan code, extended or repeat bit, and its thread has no
+        // focus window to post to while it is behind); with it, Enter sent the page's message, and the
+        // person's window kept the foreground and stayed above it with the cursor still. UI Automation's
+        // SetFocus, Invoke and SetValue on the page each brought the app to the front instead.
+        //   THE KEYS GO WHERE THE PAGE'S FOCUS IS, so only to the field the guard was shown when it has
+        // that focus: putting the focus there from here is one of the ways that brings the app forward,
+        // and anywhere else the key would land on something the guard never saw. And only while some of
+        // the window can be seen (Unseen): a wholly covered page's tree says where its focus was when it
+        // was last drawn, and a key sent on that went, measured, to a button the guard was never shown.
+        //   No WM_CHAR: Chromium's own loop makes it from the KEYDOWN, as for a real key, and a second one
+        // is a second line break. Its own handling of WM_ACTIVATE is a task it posts to itself, so the
+        // keys wait ActivateMs for it, and the WM_ACTIVATE that says inactive is posted behind them, to
+        // be taken after them: it always goes, since a window left believing it is active is sent no
+        // WM_ACTIVATE when the person really comes back to it, and takes no key from them.
+        const int ActivateMs = 80, ChromiumCatchUpMs = 300;
+        static bool ChromiumKeys(AutomationElement el, IntPtr top, List<string> keys, out string why)
+        {
+            why = "";
+            List<int> vks = new List<int>();
+            foreach (string k in keys)
+            {
+                int vk;
+                if (k.IndexOf('+') >= 0 || !VK.TryGetValue(k.Trim(), out vk)) { why = k + " cannot be sent as a message"; return false; }
+                vks.Add(vk);
+            }
+            if (Unseen(top))
+            {
+                why = "the window is wholly covered, and an app built on Chromium tells other programs nothing new about a window nobody can see, so where the keys would land, and whether they did anything, cannot be read from here";
+                return false;
+            }
+            bool focused;
+            try { focused = el.Current.HasKeyboardFocus; }
+            catch (ElementNotAvailableException) { why = "it is no longer there"; return false; }
+            if (!focused)
+            { why = "it does not have the focus in its window, so the keys would go to something else, and putting the focus on it from here brings the app to the front"; return false; }
+            IntPtr fg = Native.GetForegroundWindow(), res;
+            bool behind = fg != top;
+            if (behind)
+            {
+                if (Native.SendMessageTimeoutI(top, Native.WM_ACTIVATE, new IntPtr(1) /* WA_ACTIVE */, fg, Native.SMTO_ABORTIFHUNG, 2000, out res) == IntPtr.Zero)
+                { why = Refused("it did not answer"); return false; }
+                Thread.Sleep(ActivateMs);
+            }
+            string failed = null;
+            foreach (int vk in vks)
+            {
+                uint bits = 1u | (Native.MapVirtualKey((uint)vk, 0) << 16) | (Extended(vk) ? 1u << 24 : 0u);
+                if (!Post(top, Native.WM_KEYDOWN, vk, new IntPtr(unchecked((int)bits))) || !Post(top, Native.WM_KEYUP, vk, new IntPtr(unchecked((int)(bits | 0xC0000000u)))))
+                { failed = Refused("Windows did not take the message"); break; }
+            }
+            if (behind) Post(top, Native.WM_ACTIVATE, 0 /* WA_INACTIVE */, fg);
+            if (failed != null) { why = failed; return false; }
+            return true;
+        }
+        static bool HasEnter(List<string> keys)
+        {
+            foreach (string k in keys) if (string.Equals(k.Trim(), "enter", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
         static int CharOf(int vk)
         {
@@ -1534,6 +1884,14 @@ namespace GhostScreen
             int quiet = Int(req, "quietMs", 1500);
             Probe();
             if (top != IntPtr.Zero) Bring(top);
+            // A Chromium window that was wholly covered has had a tree that stopped where the page was last
+            // drawn (Unseen): brought forward, the page draws again and its tree catches up, measured within
+            // 60 ms. Until then the focus it reports may be somewhere the page's focus no longer is.
+            if (top != IntPtr.Zero && Chromium(top)) Thread.Sleep(ChromiumCatchUpMs);
+            // THE KEYS GO INTO THE FIELD THE GUARD WAS SHOWN: the focus is put there first, and read back.
+            // A window brought forward gives its focus back to its page by a task of its own, so it is
+            // read a few times before it counts as somewhere else.
+            AutomationElement field = null;
             if (expect.Length > 0)
             {
                 AutomationElement f = AutomationElement.FocusedElement;
@@ -1542,10 +1900,15 @@ namespace GhostScreen
                     AutomationElement el = FindByRuntimeId(top, expect);
                     if (el == null) throw new Problem("gone", "that field is no longer there: look again");
                     try { el.SetFocus(); } catch { }
-                    Thread.Sleep(60);
-                    f = AutomationElement.FocusedElement;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Thread.Sleep(60);
+                        f = AutomationElement.FocusedElement;
+                        if (f != null && RuntimeId(f) == expect) break;
+                    }
                     if (f == null || RuntimeId(f) != expect) throw new Problem("changed", "the focus could not be put on that field, so nothing was typed");
                 }
+                field = f;
             }
             long f0 = Interlocked.Read(ref Watch.Fought);
             string text = Str(req, "text");
@@ -1565,12 +1928,34 @@ namespace GhostScreen
                 seq.Add(down); seq.Add(up);
                 Send(seq);
             }
+            // An Enter is read by what it did to the field: a field that sends on Enter is emptied by it.
+            string held = null;
+            bool secret = false;
+            if (field != null && HasEnter(keys))
+            {
+                try { secret = field.Current.IsPassword; } catch (ElementNotAvailableException) { }
+                if (text.Length > 0) Thread.Sleep(100);
+                held = FieldNow(field, secret);
+            }
             for (int j = 0; j < keys.Count; j++)
             {
                 Quiet(text.Length, j, quiet, f0, replaced);
                 Chord(keys[j]);
             }
             Dictionary<string, object> d = new Dictionary<string, object>();
+            if (held != null && held != Gone)
+            {
+                // Read until it changes, as a press in the background is: an app may empty its box only
+                // once its own round trip is back, and a box read too soon would say it never sent.
+                object stayed = null;
+                foreach (int ms in new int[] { 150, 250, 400, 600 })
+                {
+                    Thread.Sleep(ms);
+                    stayed = Stayed(held, FieldNow(field, secret));
+                    if (!(stayed is bool) || !(bool)stayed) break;
+                }
+                if (stayed != null) d["stayed"] = stayed;
+            }
             d["typed"] = text.Length;
             d["keys"] = keys.Count;
             d["fought"] = Interlocked.Read(ref Watch.Fought) - f0;
@@ -1627,6 +2012,10 @@ namespace GhostScreen
             Native.INPUT k = new Native.INPUT();
             k.type = Native.INPUT_KEYBOARD;
             k.U.ki.wVk = (ushort)vk;
+            // The key's scan code too, as a keyboard sends it: Chromium makes a page's KeyboardEvent.code
+            // out of the scan code alone, and without one its code is empty (measured: an Enter that read
+            // "Enter" by key and "" by code), so a page that asks which key by code never sees it.
+            k.U.ki.wScan = (ushort)Native.MapVirtualKey((uint)vk, 0);
             k.U.ki.dwFlags = (up ? Native.KEYEVENTF_KEYUP : 0) | (Extended(vk) ? Native.KEYEVENTF_EXTENDEDKEY : 0);
             k.U.ki.dwExtraInfo = Native.MARK;
             return k;

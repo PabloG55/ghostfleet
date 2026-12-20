@@ -482,6 +482,10 @@ textarea { resize: vertical; }
 .opt:disabled { opacity: .5; }
 .modal .ask-opts { display: grid; grid-template-columns: minmax(0, 1fr); }
 .modal .ask-opts > .opt { width: 100%; }
+/* WHY AN ANSWER DID NOT GO IN, in the card under the answers (session.jsx PromptCard `said`). Two
+ * lines are kept for it, empty or not: a line that appeared there would push the answers up under
+ * the finger about to press one again. */
+.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; }
 
 .tabs { display: flex; gap: 2px; padding: 12px 22px 0; border-bottom: 1px solid var(--hair); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: .45em .9em; cursor: pointer; color: var(--dim); font-weight: 500; }
@@ -491,6 +495,10 @@ textarea { resize: vertical; }
  * and WebKit — the phone — has none, so the browser's is switched off and the one behaviour is the
  * same on both. */
 .chat { flex: 1 1 auto; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-anchor: none; }
+/* A message swiped to answer it slides right, into the box's own edge (session.jsx REPLY_AT): the
+   box clips it there rather than scrolling sideways for it, and is where the arrow it leaves is
+   placed from (.reply-cue). */
+.chat { position: relative; overflow-x: hidden; }
 .msg { display: flex; flex-direction: column; gap: 4px; max-width: min(820px, 92%); }
 .msg.me { align-self: flex-end; align-items: flex-end; }
 .who { font-size: 12px; color: var(--dim); display: flex; align-items: center; gap: .4em; }
@@ -568,6 +576,60 @@ textarea { resize: vertical; }
 .steps-list.real li > span { font-family: var(--mono); font-size: 12.5px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bubble .plain { margin: 0; white-space: pre-wrap; }
+/* ── ANSWERING ONE MESSAGE (session.jsx Chat, reply.js) ─────────────────────────────────────────
+   THE REPLY BUTTON rides in a message's header row, on its inner side (after the time on the
+   agent's, before the name on the owner's), so it never pushes the name off the bubble's edge. Its
+   room is kept, unseen, and the row's height is the read button's (same negative margin). At a
+   desk it shows while the message is hovered or holds the focus; on a touch screen a finger swipes
+   instead, and the button is for a screen reader or a keyboard, out of the way of the thumb. */
+.reply-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; margin: -6px -2px; padding: 0 6px;
+  border: 0; border-radius: var(--r); background: none; color: var(--dim); font: inherit; font-size: var(--gf-text-xs); cursor: pointer; opacity: 0; }
+.msg.me .who .reply-btn { order: -1; }
+.reply-btn:hover { color: var(--cyan); background: var(--panel2); }
+.reply-btn:focus-visible { opacity: 1; outline: 2px solid var(--cyan); outline-offset: 0; }
+.msg:focus-within .reply-btn { opacity: 1; }
+@media (hover: hover) { .msg:hover .reply-btn { opacity: 1; } }
+@media (hover: none) { .reply-btn:not(:focus-visible) { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); } }
+@media (prefers-reduced-motion: no-preference) { .reply-btn { transition: opacity var(--t-out) var(--ease-out), color var(--t-out) ease; } }
+/* THE SWIPE: the row follows the finger with nothing easing it, and goes home on its own curve when
+   let go. The arrow it uncovers is drawn under every row, grey until the swipe is far enough to
+   answer, then the brand's teal. */
+.chat > .msg[data-swipe=on] { transition: none; will-change: transform; }
+@media (prefers-reduced-motion: no-preference) { .chat > .msg[data-swipe=back] { transition: transform var(--t-in) var(--ease-out); } }
+.chat > .reply-cue { position: absolute; top: 0; left: 0; width: 24px; height: 24px; display: grid; place-items: center;
+  color: var(--dim); opacity: 0; pointer-events: none; transform-origin: center; }
+.chat > .reply-cue[data-armed] { color: var(--cyan); }
+/* WHAT A REPLY ANSWERS, at the top of the owner's bubble: a quiet block with the author over the
+   first line, an edge in the author's colour (the agent's: a ghost's own hull where it has one).
+   Pressed, the chat goes to the original and lights it (data-lit) for a moment. */
+.bubble .quote { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; margin: 0 0 .55em; padding: 4px 10px 5px 9px;
+  border: 0; border-left: 2px solid var(--cyan); border-radius: var(--r); background: color-mix(in srgb, var(--gf-abyss) 45%, transparent);
+  font: inherit; font-size: var(--gf-text-sm); line-height: 1.4; color: var(--fg); text-align: start; }
+.bubble .quote.ai { border-left-color: var(--hull, var(--cyan)); }
+.bubble button.quote { cursor: pointer; }
+.bubble button.quote:hover { background: color-mix(in srgb, var(--gf-abyss) 70%, transparent); }
+.bubble button.quote:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.quote-who { font-weight: 600; color: var(--cyan); }
+.quote.ai > .quote-who, .reply-strip.ai .quote-who { color: var(--hull, var(--cyan)); }
+.quote-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat > .msg[data-lit] .bubble { outline: 2px solid var(--cyan); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat > .msg[data-lit] .bubble { animation: lit 1.6s var(--ease-out) both; }
+  @keyframes lit { 0%, 50% { outline-color: var(--cyan); } 100% { outline-color: transparent; } }
+}
+/* THE MESSAGE BEING ANSWERED, over the composer's row and on its grid: the arrow in the attach
+   button's column, the quote over the box, ✕ in the send button's. No box of its own: the edge in
+   the author's colour is the whole of its frame. */
+.reply-strip { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.reply-strip > .reply-ico { flex: none; width: var(--tap); display: grid; place-items: center; color: var(--cyan); }
+.reply-strip .reply-what { flex: 1 1 auto; min-width: 0; margin: 0; padding: 2px 0 2px 10px; display: flex; flex-direction: column;
+  border-left: 2px solid var(--cyan); font-size: var(--gf-text-sm); line-height: 1.4; }
+.reply-strip.ai .reply-what { border-left-color: var(--hull, var(--cyan)); }
+.reply-strip .quote-text { color: var(--dim); }
+.reply-x { flex: none; width: var(--tap); height: 36px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: var(--r);
+  background: none; color: var(--dim); cursor: pointer; }
+.reply-x:hover { color: var(--fg); background: var(--panel2); }
+.reply-x:focus-visible { outline: 2px solid var(--cyan); outline-offset: 0; }
 /* THE CONVERSATION ON ITS WAY: its shape, without words (transcript.js). Three bubbles of a turn's
  * proportions, so the screen does not jump when the real ones land in their place. */
 .msg.skel .bubble.skel { height: 3.4em; width: min(460px, 72vw); opacity: .55; }
@@ -659,7 +721,6 @@ textarea { resize: vertical; }
 .pane .c { display: inline-block; width: 1ch; text-align: center; font-style: normal; }
 .pane .c.w { width: 2ch; }
 .composer { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--hair); background: var(--bg); }
-.composer.drag { background: rgba(95,215,215,.06); box-shadow: inset 0 0 0 2px rgba(95,215,215,.45); }
 /* The composer stays in sight when the session is taller than the screen. A permission prompt at
    phone width is ~375px tall, and with the keyboard up head + prompt + tabs + composer measured 649px
    against 386 visible: .main scrolled, and the box being typed into sat below the fold. Sticky, not
@@ -855,6 +916,15 @@ textarea { resize: vertical; }
 
 /* ── modal, toast ────────────────────────────────────── */
 .scrim, .side-scrim { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50; display: grid; place-items: center; padding: 16px; }
+/* A SHEET OVER A SHEET OVER A SHEET DIMS WHAT IS UNDER IT ONCE, NOT ONCE PER SHEET. A sheet's
+   `over` is drawn inside its own scrim (ui.jsx Modal), so every scrim darkened everything below
+   it again: two deep left 16% of the page, which reads as dimmed, and four deep (a ghost's form,
+   its sign-ins, a sign-in, and a question or a setup over that) left 3%, which reads as a black
+   hole behind the sheet. From the third sheet on, the scrim draws nothing and the sheet just
+   under it is darkened by the same 0.4 instead: every sheet under the top one is dimmed once, and
+   the page stays as two deep leaves it. One and two deep draw exactly as before. */
+.scrim .scrim .scrim { background: none; }
+.scrim .scrim:has(> .scrim) > .modal { filter: brightness(.4); }
 /* The drawer's dark is only a phone's (ui.css, the drawer): a desk has the sidebar in the page. */
 @media (min-width: 901px) { .side-scrim { display: none; } }
 @media (max-width: 900px) and (prefers-reduced-motion: no-preference) {
@@ -928,9 +998,38 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .update-steps li.bad .px-ico { color: var(--red); }
 .update-steps li.bad { color: var(--fg); }
 .update-said { margin: 0; min-height: calc(2 * 1.45em); line-height: 1.45; max-width: 60ch; }
+/* A passkey for this computer (passkey-setup.jsx), the update sheet's column. Every sentence the line
+ * under the words can say is laid in one cell, unseen, so the line has the room of the longest in
+ * either language and the sheet keeps its height from one state to the next. */
+.modal-body.passkey-setup { display: flex; flex-direction: column; gap: 14px; }
+.passkey-setup > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.passkey-said { display: grid; }
+.passkey-said > p { grid-area: 1 / 1; margin: 0; display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; max-width: 60ch; }
+.passkey-said .px-ico { flex: none; margin-top: .15em; }
+.passkey-room { visibility: hidden; }
+/* Nothing to say (a notice not yet answered, a passkey sheet that ends elsewhere): the live line stays
+   mounted, out of the flow, so it takes no room and no gap. */
+.passkey-said.quiet { position: absolute; }
+.passkey-now[data-state="getting"] .px-ico, .passkey-now[data-state="waiting"] .px-ico { color: var(--cyan); }
+.passkey-now[data-state="done"] .px-ico { color: var(--green); }
+.passkey-now.err .px-ico { color: var(--red); }
+/* A new passkey, told to the other devices (enrol-notice.jsx): the passkey sheet's column, its facts
+ * as label and value in two columns that line up, a long device name broken anywhere rather than
+ * pushing the sheet wide, and its two answers side by side at one width, neither of them primary. */
+.modal-body.enrol-notice { display: flex; flex-direction: column; gap: 14px; }
+.enrol-notice > p { margin: 0; max-width: 60ch; line-height: 1.45; }
+.notice-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.notice-facts > div { display: contents; }
+.notice-facts dt { color: var(--dim); }
+.notice-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.notice-name { font-weight: 600; }
+.enrol-notice footer.notice-answers > .btn { flex: 1 1 0; justify-content: center; }
+
 /* The command, on a line of its own, in a permission card's command style (.ask-cmd). */
 .pair-cmd { margin: 10px 0 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
 .pair-cmd code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* ...and in Connect a phone, when the code has to come from elsewhere: as wide as the words above it. */
+.pair-body .pair-cmd, .pair-join .pair-cmd { align-self: stretch; text-align: left; margin: 0; }
 /* A SHEET (Modal `sheet`): the dialog docked to the bottom edge at a phone's width, where the
  * thumb is, full width, over the home indicator's inset. At a desk it stays the centred dialog. */
 @media (max-width: 900px) {
@@ -947,6 +1046,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
    entrance is the only thing that touches its opacity. */
 @media (prefers-reduced-motion: no-preference) {
   .scrim { animation: dim-in var(--t-in) var(--ease-out) both; }
+  /* ...and three deep, where the scrim draws nothing, the sheet under it darkens as a scrim fades */
+  .scrim .scrim > .modal { transition: filter var(--t-in) var(--ease-out); }
   .viewer { animation: fade-in var(--t-in) var(--ease-out) both; }
   .modal { animation: modal-in var(--t-in) var(--ease-out) both; }
   .viewer img { animation: img-in var(--t-in) var(--ease-out) both; }
@@ -1532,6 +1633,15 @@ button.nav:hover { background: var(--panel2); }
 .set-row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .set-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .set-row small { font-size: 12.5px; }
+/* ...and a row that opens a sheet (Settings → SMS codes, ghost-logins.jsx SmsSettings): the same
+   row as a button, a chevron where the switch is. Its state's two wordings share one cell, and
+   while it is read neither shows, so the row is its height before the answer comes. */
+button.set-row { width: 100%; min-height: var(--form-target); padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+button.set-row > .px-ico { flex: none; color: var(--dim); }
+button.set-row:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; border-radius: 4px; }
+.set-state { display: grid; }
+.set-state > * { grid-area: 1 / 1; min-width: 0; }
+.set-state > [aria-hidden] { visibility: hidden; }
 
 /* ══ the gate (gate.jsx): the team's sign-in and the phone's lock are one card ══════════ */
 /* Its own scroller: the shell (#app) is the screen and clips, so a card taller than a short phone
@@ -1706,3 +1816,20 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
   .settings-index button.on { color: var(--white); border-left-color: var(--cyan); }
   .settings-index button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 }
+
+/* THE WHOLE CHAT TAKES A DROP (filedrop.js). While files are dragged over the pane, a veil covers it
+   and says so. It is a pseudo-element drawn OVER the pane, out of the flow and deaf to the pointer,
+   so nothing moves and the drag does not flicker as it crosses children. A ghost's chat marks its
+   wider box (data-drop-root), whose header is outside the session. */
+.session, [data-drop-root] { position: relative; }
+[data-dropping]::before { content: ""; position: absolute; inset: 0; z-index: 30; pointer-events: none;
+  background: rgba(12, 16, 21, .94); box-shadow: inset 0 0 0 2px rgba(95, 215, 215, .55); }
+[data-dropping]::after { content: attr(data-drop-text); position: absolute; z-index: 31; pointer-events: none; left: 50%; top: 50%;
+  transform: translate(-50%, -50%); max-width: calc(100% - 48px); padding: 14px 24px; border-radius: var(--r); text-align: center;
+  font-size: 17px; font-weight: 600; color: var(--white); background: var(--bg); border: 1px solid rgba(95, 215, 215, .55); }
+/* The reason is open in a dialog: its toast said the same words, and sat over the dialog's buttons. */
+body:has(.att-why-text) .toasts { visibility: hidden; }
+/* A failed upload's tile is a button: its reason opens in a dialog (a sheet on a phone). */
+.att-why { cursor: pointer; border-radius: var(--r); }
+.att-why .att-ico { width: 34px; height: 34px; }
+.att-err:has(> .att-why) { gap: 8px; }

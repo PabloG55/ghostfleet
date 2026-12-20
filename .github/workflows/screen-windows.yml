@@ -21,6 +21,9 @@ on:
       - 'mcp/ghost-screen.mjs'
       - 'test/helpers/screen-windows-check.mjs'
       - 'test/helpers/screen-standin.ps1'
+      - 'test/helpers/screen-chat.html'
+      - 'test/helpers/screen-chat-electron.cjs'
+      - 'test/helpers/screen-chromium-*'
       - '.github/workflows/screen-windows.yml'
   push:
     branches: [main, staging]
@@ -31,6 +34,9 @@ on:
       - 'mcp/ghost-screen.mjs'
       - 'test/helpers/screen-windows-check.mjs'
       - 'test/helpers/screen-standin.ps1'
+      - 'test/helpers/screen-chat.html'
+      - 'test/helpers/screen-chat-electron.cjs'
+      - 'test/helpers/screen-chromium-*'
       - '.github/workflows/screen-windows.yml'
 
 jobs:
@@ -55,3 +61,43 @@ jobs:
           path: ${{ runner.temp }}\screen-looks
           if-no-files-found: ignore
           retention-days: 7
+
+  # A MEASUREMENT, not a check: which ways of pressing Enter reach a page in a Chromium window that
+  # is behind the person's window (test/helpers/screen-chromium-probe.mjs). Its table is the job's
+  # summary. It asserts nothing, so it cannot go red over what it finds.
+  chromium-enter:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Electron, for a window of the kind a chat app is
+        shell: pwsh
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$env:RUNNER_TEMP\electron" electron
+          "CHAT_ELECTRON=$env:RUNNER_TEMP\electron\node_modules\electron\dist\electron.exe" >> $env:GITHUB_ENV
+      - name: Enter, behind the person's window, every way
+        run: node test/helpers/screen-chromium-probe.mjs
+
+  # A CHECK, beside that measurement: the way the helper takes for keys into a Chromium window, held
+  # (test/helpers/screen-chromium-check.mjs). Enter sends from behind the person's window without
+  # their foreground or cursor moving; where it cannot, the helper says so, the owner is asked once
+  # for the person's hands, and the press is never handed back. Its rows are named before anything
+  # runs, so one that never ran fails it.
+  chromium-send:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Electron, for a window of the kind a chat app is
+        shell: pwsh
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$env:RUNNER_TEMP\electron" electron
+          "CHAT_ELECTRON=$env:RUNNER_TEMP\electron\node_modules\electron\dist\electron.exe" >> $env:GITHUB_ENV
+      - name: Enter in a chat app built on Chromium, from behind the person's window
+        run: node test/helpers/screen-chromium-check.mjs

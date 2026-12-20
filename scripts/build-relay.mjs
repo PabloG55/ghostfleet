@@ -17,10 +17,11 @@
 // policy and no inline script, and the frame, the worker, the manifest, the icons and CNAME are
 // all there. The service worker's file list and version are written from the emitted bytes.
 
+import { isMain } from '../lib/is-main.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { CLIENT_HOST } from '../lib/relay/join-code.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -164,7 +165,7 @@ export async function buildRelay({ out, origins: input, loopback = false, host =
   return { out, version, files: shell, policy: csp };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
   try {

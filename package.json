@@ -25,6 +25,7 @@
     "mods/ghostfleet/hooks/",
     ".claude-plugin/",
     "CHANGELOG.md",
+    ".build",
     "ee/LICENSE",
     "ee/install/",
     "!ee/install/test/",

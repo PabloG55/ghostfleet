@@ -32,6 +32,7 @@
 // NOTHING ABOUT THE OWNER'S JARVIS LIVES IN THIS REPO. Its home is created under
 // ~/.local/share/ghostfleet/jarvis on the machine that runs it; this repo ships only the
 // template of its contract.
+import { isMain } from '../lib/is-main.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -514,6 +515,4 @@ async function main() {
     default: die(`unknown command '${cmd}' (fleet-jarvis --help)`, 2);
   }
 }
-let direct = false;
-try { direct = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch {}
-if (direct) main().catch((e) => die(String((e && e.stack) || e)));
+if (isMain(import.meta.url)) main().catch((e) => die(String((e && e.stack) || e)));

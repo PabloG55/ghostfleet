@@ -213,7 +213,9 @@ try {
         pick.files = dt.files; pick.dispatchEvent(new Event('change', { bubbles: true }));
         return null;
       }, PNG);
-      const tile = () => b.evaluate(() => ((document.querySelector('.main .att') || {}).title || ''));
+      // The tile's title is the plain sentence a person reads; the upload's own refusal is kept on
+      // data-refused (session.jsx), which is what the code decided and so what proves it was reached.
+      const tile = () => b.evaluate(() => ((document.querySelector('.main .att') || {}).dataset || {}).refused || '');
       await until(async () => /fleet|fixture/.test(await tile()), 5000);
       is(`${at}: a photo for the vm's acme-api goes to the upload, as a local one does`, true, /attachments need a real fleet/.test(await tile()));
     });

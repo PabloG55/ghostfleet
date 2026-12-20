@@ -1,5 +1,6 @@
 // Shipped stack screens, fixture adapter and real browser. Emits phone-check's US rows.
 // Keep this harness free of build tools: CI and --served run without node_modules.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
@@ -106,4 +107,4 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
   if (errors.length) throw new Error(errors[0]);
   return rows;
 }
-if (process.argv[1] === new URL(import.meta.url).pathname) console.log((await stackChecks(process.argv[2], process.argv[3])).join('\n'));
+if (isMain(import.meta.url)) console.log((await stackChecks(process.argv[2], process.argv[3])).join('\n'));

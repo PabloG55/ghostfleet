@@ -461,16 +461,31 @@ The server grants local access only when all of these hold:
 - there are no forwarding headers, including pair signatures; unknown headers also fail
   closed, using a small allowlist of normal browser headers;
 - every state-changing request and terminal WebSocket upgrade has the exact local Origin;
-- on Linux, the client socket belongs to the daemon's uid. The daemon finds the client's
-  complete address/port tuple in `/proc/net/tcp` or `/proc/net/tcp6` and reads its uid.
-  Another user on the same box, or an unreadable proc table, gets the passkey lock.
+- the browser did not say the request came from another site: `Sec-Fetch-Site` is absent,
+  `same-origin` or `none`, and anything else fails closed, `same-site` included. An `<img>` or a
+  no-cors fetch from another site sends no Origin, and its answer is opaque, but what it asks for
+  is done; this closes that. Every client of ours sends one of the three: the desk page in Chrome
+  and in WebKit, curl, the hooks and the MCP tools;
+- the client socket belongs to the daemon's uid, on Linux and on a Mac alike:
+  - on Linux the daemon finds the client's complete address/port tuple in `/proc/net/tcp` or
+    `/proc/net/tcp6` and reads its uid;
+  - on a Mac it asks `lsof` for the process holding the client end of that tuple, in that
+    direction (the server's own end is always this uid), once per connection and before the
+    request is judged. An ordinary user's `lsof` sees only that user's processes, so another
+    account's connection finds no match. A lookup that has not answered within 2s is killed;
+  - another account on the same machine, an unreadable proc table, no `lsof`, a timeout or
+    output that cannot be read all get the passkey lock.
+
+A request with no Host, and every request at a listener that answers to no name, is refused. The
+403 says only "unexpected Host", and the names this server answers to go to its log, not to the
+client.
 
 These checks are per request. The client learns `local_trust` from `/api/health`; it never
 infers trust from the address bar and receives no reusable local bearer token. Every POST
 with a foreign Origin is refused, and no response grants access through CORS. The same
 checks protect local terminal tickets when the WebSocket connects. Local processes under
-the owner's account have the same access as the owner; on macOS this includes other local
-accounts, so shared Macs should turn local trust off.
+the owner's account have the same access as the owner. Other accounts on the same machine do
+not, so a Mac shared by a family keeps local trust for its owner's account alone.
 
 Local trust defaults **on** on both platforms. The installer creates
 `~/.config/ghostfleet/local-trust` containing `on` if it is absent and preserves an existing
@@ -513,6 +528,19 @@ Settings, **Connect a phone**, to either:
   trust (under WSL the browser reaches the daemon through a relay). The new passkey records
   which device opened its code (`fleet-serve clients`, and the audit log). Revoking
   a device closes a code it has open; devices it already added stay until revoked themselves.
+
+The computer's own app makes a passkey for itself through the same window. A switch that needs a
+passkey touched now (Use this computer, Use the screen, Use a browser, this Mac's Messages) opens
+**Set up a passkey** when the browser has none, and the sheet asks `POST /api/desk-enrol`:
+
+- it opens a window for a client named `desk`, numbered from the second one on, never a phone's
+  name;
+- it opens for this computer's own app on local trust, or for an enrolled device that has just
+  passed its passkey for this route;
+- a paired machine is refused, a relay is refused, and a session token alone is 428;
+- the code goes back to the page and on to `/api/auth/register`: it is never typed and never shown;
+- `fleet-serve clients` lists the desk, and the audit records `enroll_open`, confirmed `local` or
+  `passkey:desk-enrol`.
 
 A paired machine is refused in every case. With no HTTPS name a phone can reach, no QR is
 drawn and one line says what is missing. Under it, **Use it from anywhere** takes a join code

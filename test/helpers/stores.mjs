@@ -36,6 +36,7 @@
 //   - whatever still gets through: the run ends by comparing the ids in the owner's real connect
 //     store with the ones it had at the start (`ids`, `new`). Ids only — a token's value is never
 //     in the store, and the hash of it that is never leaves this process.
+import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,6 +59,10 @@ export const STORES = [
   { env: 'GHOSTFLEET_SENSITIVE_FILE', rel: '.config/ghostfleet/sensitive.json', ask: ['lib/know-sensitive.mjs', 'localFile'] },
   { env: 'GHOSTFLEET_SCREEN_APP', rel: 'Library/Application Support/ghostfleet/Ghostfleet Screen.app', ask: ['lib/ghost-screen.mjs', 'macApp'] },
   { env: 'GHOSTFLEET_LAUNCH_AGENTS', rel: 'Library/LaunchAgents' },
+  // Read, not written, and the owner's all the same: this Mac's Messages, which a ghost's codes by
+  // text are read from (lib/otp-sms.mjs). Anything that reached it under the owner's HOME would read
+  // every text on this Mac, so it is moved with HOME like the rest, and asked where it resolves.
+  { env: 'GHOSTFLEET_MESSAGES_DB', rel: 'Library/Messages/chat.db', ask: ['lib/otp-sms.mjs', 'messagesDb'] },
   { env: 'GHOSTFLEET_HOME', rel: '.local/libexec/ghostfleet', ask: ['ee/team/server/paths.mjs', 'GF_HOME'] },
   { env: 'CLAUDE_FLEET_DIR', rel: '.claude/fleet', ask: ['lib/attach.mjs', 'defaultFleetDir'] },
   { env: 'CLAUDE_FLEET_EXPERIMENTAL_DIR', rel: '.config/ghostfleet', ask: ['lib/experimental.mjs', 'cfgDir'] },
@@ -71,6 +76,8 @@ export const STORES = [
   { env: 'CLAUDE_FLEET_SEMANTIC_CACHE', rel: '.cache/ghostfleet/semantic', ask: ['lib/semantic.mjs', 'cacheDir'] },
   { env: 'CLAUDE_FLEET_PROJECTS', rel: '.config/ghostfleet/projects' },
   { env: 'CLAUDE_FLEET_SLOTS', rel: '.config/ghostfleet/slots' },
+  // fleet-seq's claims (bin/fleet-seq.mjs). No resolver to ask: a bin runs its command on import.
+  { env: 'CLAUDE_FLEET_SEQS', rel: '.config/ghostfleet/seq' },
   { env: 'CLAUDE_FLEET_DEMO_ROOT', rel: 'gf-demo' },
   // The runtime and the commands an install puts on PATH: the owner's live ghostfleet.
   { env: 'CLAUDE_FLEET_HOME', rel: '.local/libexec/ghostfleet' },
@@ -81,6 +88,8 @@ export const STORES = [
   { env: 'GFW_PIPER_CACHE', rel: '.cache/ghostfleet-web/speech' },
   // The suite's own choice since before this list: no holds, and nowhere a write could make one.
   { env: 'FLEET_HOLDS_FILE', rel: '.config/ghostfleet/holds.json', ask: ['lib/hold.mjs', 'holdsFile'] },
+  // When the owner last typed, on the web and in the grid (since you left).
+  { env: 'FLEET_PRESENCE_FILE', rel: '.config/ghostfleet/presence.json', ask: ['lib/since-you-left.mjs', 'presenceFile'] },
 ];
 // AN AGENT'S OWN PROFILE: not ghostfleet's, written by it all the same. Moved by HOME like the
 // rest; NOT pointed into the run for eng(), which needs the caller's own to be logged in.
@@ -322,8 +331,7 @@ export function ids(dir) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const isMain = (() => { try { return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
-if (isMain) {
+if (isMain(import.meta.url)) {
   const rows = (r) => r.forEach(([n, w, g]) => process.stdout.write(`${n}${US}${w}${US}${g}\n`));
   if (cmd === 'env' && rest[0]) process.stdout.write(envFor(rest[0]).join('\n') + '\n');
   else if (cmd === 'resolve') for (const r of await resolve()) process.stdout.write(r.join('\t') + '\n');

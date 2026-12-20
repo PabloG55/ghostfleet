@@ -6,10 +6,15 @@
   "automations": true,
   "conflict": null,
   "grid_error": null,
+  "browser_here": "ok",
+  "browser_install": "install Google Chrome or Chromium; none was found on this machine",
+  "browser_display": true,
   "ghosts": [
     {
       "name": "Steady Heron",
       "slug": "steady-heron",
+      "guard": { "switches": {}, "rules": [], "allows": [], "usesBrowser": true },
+      "browser": { "mode": "headless" },
       "color": "teal",
       "principal": true,
       "created": 1787300000,
