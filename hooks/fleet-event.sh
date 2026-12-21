@@ -1050,6 +1050,22 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
   fi
 fi
 [ "$EVENT" = "Stop" ] && rm -f "$FLEET_DIR/$SESSION.task" 2>/dev/null
+# A LEAD'S CONVERSATION PAST ITS LINE IS OFFERED A ROTATION (lib/rotate.mjs: why, and where the
+# line is). Asked at a Stop because that is between turns, which is the only time a rotation may
+# fire, and asked of master only: workers are disposable already. In the background, since the
+# first measurement of a months-old transcript reads all of it, and at most every ten minutes, by
+# the age of the measurement it leaves (<sock>.master.rotation.json): every later read is only
+# what was appended since, but a busy lead stops a few hundred times a day. Claude only — the
+# compactions are counted in claude's transcript.
+if [ "$EVENT" = "Stop" ] && [ "$SLOT" = master ] && [ -n "$SOCK" ] && [ -z "$NESTED" ] \
+   && [ -z "${CLAUDE_FLEET_EVENT_AGENT:-}" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] \
+   && [ "${CLAUDE_FLEET_ROTATE:-}" != off ]; then
+  _rk="$FLEET_DIR/$SOCK.$SLOT.rotation.json"
+  if [ ! -f "$_rk" ] || [ -n "$(find "$_rk" -mmin "+${CLAUDE_FLEET_ROTATE_EVERY_MIN:-10}" 2>/dev/null)" ]; then
+    nohup node "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/rotate.mjs" check \
+      --dir "$FLEET_DIR" --sock "$SOCK" --slot "$SLOT" --id "$SESSION" --transcript "$TRANSCRIPT" </dev/null >/dev/null 2>&1 &
+  fi
+fi
 # The Telegram turn is over (see the mark above): its Stop ends the allowlist, so the next
 # turn — typed at the desk, or a queued prompt from anyone else — runs as it always did.
 case "$EVENT" in Stop|StopFailure)

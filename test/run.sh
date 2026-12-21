@@ -8213,11 +8213,13 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # One long lead session's shapes, replayed (placeholder words; the helper says what each
   # line means). Against the ledger.js before this fix the same replay reads 10 nudge items,
   # 3 resends counted twice, the landed promise stale, the waiting item open, 2 answers as asks.
-  # Its four briefs from the lead the judge read as done stay open, answered with no proof:
-  # before that rule all four closed as judge-done and "open now" read 1. Its one request held
+  # Of its four briefs from the lead the judge read as done, three stay open, answered with no
+  # proof: before that rule all four closed as judge-done and "open now" read 1. The fourth is
+  # another agent's question (which branch holds the fixtures), which asks for no change and
+  # so closes on its answer (needsProof, readOnly): it read 4 and 5 before that. Its one request held
   # on the person has its step, what the person must do (ledger.js linkSteps): 19 items, not 18.
   is "ledger: a week's shapes replayed: no nudge items, resends folded, a landed stale promise closed, waiting held, answers folded" \
-     "items 19|nudge items 0|resent pairs counted twice 0|done-but-stale promise: done|waiting on the person: waiting|bare answers made items 0|briefs answered, no proof 4|open now 5" \
+     "items 19|nudge items 0|resent pairs counted twice 0|done-but-stale promise: done|waiting on the person: waiting|bare answers made items 0|briefs answered, no proof 3|open now 4" \
      "$(node --no-warnings "$ROOT/test/helpers/ledger-replay.mjs" "$ROOT/mods/ghostfleet/hooks/ledger.js" "$ROOT/test/fixtures/ledger-replay.json" 2>&1 | grep -v '^by source' | paste -sd'|' -)"
   # fleet-ledger, from outside: by name on THIS socket (another fleet's w1 is not this one's).
   LG="$(mktemp -d)" && LG="$(cd "${LG:?}" && pwd -P)"
@@ -8351,6 +8353,238 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "${LG:?}"
 else
   skip "the mod's ledger" "node or jq missing"
+fi
+
+# ── a read-only brief closes on its answer; a brief for work is still asked for proof ──────
+# ledger.js needsProof: a lead's brief is done only with proof, because "done" in a worker's
+# answer is the claim the judge cannot check. A brief that asks for NO change (a verifier's
+# check, a review, an explanation, a question) has nothing to prove, and the nag it drew was
+# noise: in one measured lead's ledgers, a third of a day's proof nags went to sessions that had
+# been told to change nothing. Read-only is the sender's word first (fleet-send --read-only /
+# --changes, fleet-spawn --read-only or --kind verify, MCP read_only), in both directions, and
+# the brief's own words only when no word was given, read so that a doubt asks for proof.
+group "a read-only brief closes on its answer with no proof nag, and a brief for work is still asked"
+if command -v node >/dev/null 2>&1; then
+  ro() {   # <text> [flag true|false] -> "<state> <nags> <readOnly>" once the judge reads the answer as done
+    node --no-warnings --input-type=module -e "
+      const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+      const now = 10 * 86400000, flag = process.argv[2];
+      let l = L.addPrompt(L.emptyLedger(), { text: process.argv[1], at: now - 60000, source: 'fleet', whole: true,
+                                             ...(flag ? { readOnly: flag === 'true' } : {}) });
+      l = L.applyVerdict(l, { items: l.items.map(i => ({ id: i.id, status: 'done', reason: 'answered' })), promises: [] },
+                         { nowMs: now, turnId: 't1', promises: 'show' });
+      const i = l.items[0];
+      // an answer to a brief for work leaves it open, marked answered, until the proof comes
+      process.stdout.write([i.state, L.proofTargets(l, now, 't1').length, i.readOnly || '-'].join(' '));" "$@" 2>&1
+  }
+  VERIFY='You are an independent verifier. Check PR #41 in acme-api against its brief and report what you observed.'
+  BUILD='Fix the login redirect in acme-web and open a PR against staging.'
+  is "a verifier's brief, answered, is closed by the answer, with no nag" "done 0 brief"     "$(ro "$VERIFY")"
+  is "...while an implementer's is held open for proof, and nagged once" "open 1 -"   "$(ro "$BUILD")"
+  is "the sender's --read-only closes a brief whose words say nothing"    "done 0 flag" \
+     "$(ro 'Check PR #44 in acme-web: run its suite group and report which rows fail.' true)"
+  is "...and its --changes holds one whose words read as a question"     "open 1 -" \
+     "$(ro 'Can the toolbox release go out today?' false)"
+  is "...even against a verifier's words: the sender's word wins"        "open 1 -"   "$(ro "$VERIFY" false)"
+  is "a brief that says do not merge is still work"                      "open 1 -" \
+     "$(ro 'Implement the retry backoff in billing-svc. Do not merge.')"
+  is "...and one that asks to verify AND merge is work"                  "open 1 -" \
+     "$(ro 'Can you verify the fix in billing-svc and then merge it if green?')"
+  is "an owner's prompt is never a fleet brief: not marked"              "-" \
+     "$(node --no-warnings --input-type=module -e "
+        const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+        const l = L.addPrompt(L.emptyLedger(), { text: 'Explain why the build went red.', at: 1, source: 'user', whole: true });
+        process.stdout.write(String(l.items[0].readOnly || '-'));" 2>&1)"
+  # A worker's open items go up to its lead (carryItems) still marked: the lead's ledger must not
+  # start nagging for proof of a review the worker was never asked to change anything for.
+  is "the mark rides up to the lead with the item"                       "brief" \
+     "$(node --no-warnings --input-type=module -e "
+        const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+        const w = L.addPrompt(L.emptyLedger(), { text: '$VERIFY', at: 1, source: 'fleet', whole: true });
+        const r = L.carryItems(w, L.emptyLedger(), { from: 'w1', nowMs: 2 });
+        const lead = r && (r.lead || r.here || r);
+        process.stdout.write(String(((lead.items || [])[0] || {}).readOnly || '-'));" 2>&1)"
+  # THE REPLAY (test/fixtures/readonly-briefs.json): briefs shaped like the ones a lead's ledger
+  # nagged, each labelled with what it asked for. Before this change every one was nagged; the
+  # number that must not move is the implementers', all of them still asked for proof.
+  RR="$(node "$ROOT/test/helpers/readonly-replay.mjs" "$ROOT/mods/ghostfleet/hooks/ledger.js" "$FIX/readonly-briefs.json" 2>&1)"
+  is "replay: no implementer's brief escapes the proof nag"              "15/15" \
+     "$(sed -n 's/.*implementer nagged \([0-9]*\/[0-9]*\).*/\1/p' <<< "$RR")"
+  is "replay: the read-only briefs close on their answer, but one"       "1/16" \
+     "$(sed -n 's/.*readonly nagged \([0-9]*\/[0-9]*\).*/\1/p' <<< "$RR")"
+  printf '    %s\n' "$RR"
+else
+  skip "read-only briefs" "node missing"
+fi
+
+# ── a master's conversation past its line is offered a rotation, and a rotation carries it ──
+# lib/rotate.mjs. A lead that ran for months on one conversation had been compacted 242 times,
+# each compaction a summary of the last; rotation starts it fresh in the same slot, handed the
+# fleet's own record of where things stand. These rows are its pieces: the line, the count, the
+# offer and its card, the handoff, and the two moves after it (the ledger, the resume target).
+# The whole of it against a real claude is in the PR that added it, which this cannot run.
+group "rotation: the line, the offer and its card, the handoff, and the resume target that follows it"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  # A project on the default profile, as fleet-project finds one: its list, and its fleet dir.
+  RT="$(cd "$(mktemp -d)" && pwd -P)"; RTF="$RT/home/.claude/fleet"; mkdir -p "$RTF" "$RT/home/.config/ghostfleet" "$RT/acme-api"
+  printf 'acme-api\t%s\twork\n' "$RT/acme-api" > "$RT/home/.config/ghostfleet/projects"
+  RS=cf-acme-api
+  OLD=aaaaaaaa-1111-4111-8111-111111111111; NEW=bbbbbbbb-2222-4222-8222-222222222222
+  RTR="$RT/$OLD.jsonl"
+  NOW=$(( 1797800000 * 1000 ))
+  R() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_NOW_MS="$NOW" \
+          node "$ROOT/lib/rotate.mjs" "$@" 2>&1; }
+  rj() { node --input-type=module -e "
+           const R = await import('$ROOT/lib/rotate.mjs');
+           const o = (c, mb, days, later) => ({ compactions: c, bytes: mb * 1048576, first: 1, ...(later ? { later } : {}) });
+           const out = await (async () => { $1 })();
+           process.stdout.write(typeof out === 'string' ? out : JSON.stringify(out));" 2>&1; }
+
+  # ── the line ─────────────────────────────────────────────────────────────
+  is "the default line: 20 compactions, 7 days or 100 MB" "20 compactions, 7 days or 100 MB" "$(rj "return R.atLabel(R.parseAt(''))")"
+  is "a part given keeps the others' defaults"           "5 compactions, 7 days or 1.5 GB"   "$(rj "return R.atLabel(R.parseAt('5c, 1.5gb'))")"
+  is "off is off, and nonsense is refused, not defaulted" "off null null" \
+     "$(rj "return [R.parseAt('off'), R.parseAt('20 turns'), R.parseAt('0c')].map(String).join(' ')")"
+  is "due: under every line is nothing"                  "[]" \
+     "$(rj "return R.due(o(19, 99), R.DEFAULTS, 6.9 * 86400000)")"
+  is "...and each line it crosses is named"              '["20 compactions","7 days","100 MB"]' \
+     "$(rj "return R.due(o(20, 100), R.DEFAULTS, 7 * 86400000 + 1)")"
+  is "...off is never due"                               "[]" \
+     "$(rj "return R.due(o(999, 1e9), 'off', 1e12)")"
+  # "Not now" moves each line out by a quarter of itself, from where the conversation stood.
+  is "after not-now at 20, 24 is not due and 25 is"      "[] [\"25 compactions\"]" \
+     "$(rj "return [24, 25].map(c => JSON.stringify(R.due(o(c, 0, 0, o(20, 0)), R.DEFAULTS, 1))).join(' ')")"
+
+  # ── the count: compactions in the transcript, read incrementally ──────────
+  # One marker placed ACROSS the edge of a read (a 100-byte read, for the test), where a count
+  # that looked at each read alone would miss it.
+  node -e '
+    const fs = require("fs"), M = "\"compact_boundary\"";
+    const head = "{\"timestamp\":\"" + new Date(Number(process.argv[2]) - 3600000).toISOString() + "\",\"t\":\"";
+    const first = head + "x".repeat(92 - 12 - head.length) + "\",\"subtype\":" + M + "}\n";
+    if (first.indexOf(M) !== 92) throw new Error("the marker is not across the edge");
+    fs.writeFileSync(process.argv[1], first + "{\"type\":\"user\"}\n" + "{\"subtype\":" + M + "}\n");' "$RTR" "$NOW"
+  is "the count finds a marker cut by the edge of a read" "2 compactions" \
+     "$(CLAUDE_FLEET_ROTATE_CHUNK=100 R measure --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  is "...and remembers how far it read"                  "$(wc -c < "$RTR" | tr -d ' ')" "$(jq -r .offset "$RTF/$RS.master.rotation.json" 2>/dev/null)"
+  # Incremental, proven: a counted marker unmade in place (same length) and one appended. A
+  # count that reread the whole file would say 2; one that reads only what was appended, 3.
+  node -e '
+    const fs = require("fs"), f = process.argv[1];
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"compact_boundary\"}\n{\"type\"", "\"compact_boundarY\"}\n{\"type\"") + "{\"subtype\":\"compact_boundary\"}\n");' "$RTR"
+  is "...and next time reads only what was appended"     "3 compactions" \
+     "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  is "another conversation in the slot counts from zero" "2 compactions" \
+     "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$NEW" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  rm -f "$RTF/$RS.master.rotation.json"
+
+  # ── the project's setting ────────────────────────────────────────────────
+  RFP() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" "$ROOT/bin/fleet-project" "$@" 2>&1; }
+  RFP set acme-api rotate-at '20 turns' >/dev/null; rc=$?
+  is "fleet-project refuses a line the reader would not read" "1 no" "$rc $([ -e "$RTF/$RS.rotate-at" ] && echo yes || echo no)"
+  RFP set acme-api rotate-at 2c >/dev/null
+  is "...and keeps one it would"                         "2 compactions, 7 days or 100 MB (project)	offer" \
+     "$(R config --dir "$RTF" --sock "$RS")"
+  RFP set acme-api rotate-auto on >/dev/null
+  is "rotate-auto on is a marker beside it"              "auto" "$(R config --dir "$RTF" --sock "$RS" | cut -f2)"
+  RFP set acme-api rotate-auto off >/dev/null
+  is "...off by default, and off again"                  "offer" "$(R config --dir "$RTF" --sock "$RS" | cut -f2)"
+
+  # ── the offer: a marker for the band, and ONE card in the ledger ─────────
+  node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.emptyLedger();
+    l = L.addPrompt(l, { text: 'Draft the acme-api 1.2 release notes', at: $NOW - 3600000, source: 'user', whole: true });
+    l = L.addPrompt(l, { text: 'Bump billing-svc to node 24', at: $NOW - 7200000, source: 'user', whole: true });
+    l.items[1].state = 'done';
+    fs.writeFileSync('$RTF/$OLD.ledger', JSON.stringify(l));" 2>&1
+  RCK="$(R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR")"
+  is "past the line (2c), check offers"                  "offered: 2 compactions" "$(cut -d' ' -f1-3 <<< "$RCK")"
+  is "...the band's marker names this conversation and why" "$OLD 2 compactions" \
+     "$(jq -r '[.id, .why[0]] | join(" ")' "$RTF/$RS.master.rotate-offer" 2>/dev/null)"
+  rcards() { jq -r '[.items[] | select(.text == "Start master on a fresh conversation?" and .state != "done")] | length' "$RTF/$OLD.ledger" 2>/dev/null; }
+  is "...and the ledger has one decision card for it"   "1" "$(rcards)"
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  is "...and still one after the next check"             "1" "$(rcards)"
+  RLT="$(R later --dir "$RTF" --sock "$RS" --slot master)"
+  is "not now: the marker goes, and says when it comes back" "no 1" \
+     "$([ -e "$RTF/$RS.master.rotate-offer" ] && echo yes || echo no) $(grep -c 'past 3 compactions' <<< "$RLT" || true)"
+  is "...and the next check, with nothing new, offers nothing" "below" \
+     "$(R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | cut -d' ' -f1)"
+
+  # ── the handoff: the fleet's record, not a summary ───────────────────────
+  printf 'acme-api\tw1\tfix/export\tAdd the CSV export to acme-api\n' > "$RTF/$RS.manifest.tsv"
+  RH="$(R handoff --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" --live 'master,w1,_term-x')"
+  is "the handoff names the old conversation"            "1" "$(grep -cx "  id $OLD" <<< "$RH" || true)"
+  is "...and how to reopen it beside the new one"         "1" "$(grep -c "fleet-open ${OLD:0:8} --as master-before" <<< "$RH" || true)"
+  is "...carries what is owed"                           "1" "$(grep -c 'Draft the acme-api 1.2 release notes' <<< "$RH" || true)"
+  is "...and not what is done"                           "0" "$(grep -c 'Bump billing-svc' <<< "$RH" || true)"
+  is "...the live workers and their tasks, not the tabs" "1 0" \
+     "$(grep -c '^  w1  fix/export  "Add the CSV export to acme-api"' <<< "$RH" || true) $(grep -c '_term' <<< "$RH" || true)"
+  is "...and where to look"                              "1" "$(grep -c '^WHERE TO LOOK:' <<< "$RH" || true)"
+  node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.emptyLedger();
+    for (let k = 0; k < 400; k++) l = L.addPrompt(l, { text: 'Re-check the acme-web invoice export row ' + k + ' '.padEnd(150, 'x'), at: $NOW - k, source: 'user', whole: true });
+    fs.writeFileSync('$RTF/cccccccc-3333-4333-8333-333333333333.ledger', JSON.stringify(l));" 2>&1
+  is "...and stays under the size a paste is read whole at" "yes" \
+     "$([ "$(R handoff --dir "$RTF" --sock "$RS" --slot master --id cccccccc-3333-4333-8333-333333333333 | wc -c)" -le 9000 ] && echo yes || echo no)"
+
+  # ── after: the ledger and the resume target follow the new conversation ──
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  printf '{"subtype":"compact_boundary"}\n{"subtype":"compact_boundary"}\n' >> "$RTR"
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  is "carry: what is owed goes to the new conversation"  "carried 1 item(s)" \
+     "$(R carry --dir "$RTF" --slot master --from "$OLD" --to "$NEW")"
+  is "...the release notes, and not the card that asked for the rotation" "1 0" \
+     "$(jq -r '[([.items[] | select(.text | test("release notes"))] | length), ([.items[] | select(.text == "Start master on a fresh conversation?")] | length)] | join(" ")' "$RTF/$NEW.ledger" 2>/dev/null)"
+  is "...which the rotation answered, in the old ledger"  "done rotated to $NEW" \
+     "$(jq -r '[.items[] | select(.text == "Start master on a fresh conversation?")][-1] | "\(.state) \(.reason)"' "$RTF/$OLD.ledger" 2>/dev/null)"
+  printf '%s\t1\n' "$OLD" > "$RTF/$RS.master.owner"
+  printf '{"claude":{"id":"%s","ts":1},"codex":{"id":"x","ts":1}}\n' "$OLD" > "$RTF/$RS.master.convs.json"
+  printf '{"id":"%s","ts":1}\n' "$OLD" > "$RTF/$RS.master.last"
+  R done --dir "$RTF" --sock "$RS" --slot master --from "$OLD" --to "$NEW" --transcript "$RT/$NEW.jsonl" >/dev/null
+  is "done: the next relaunch resumes the NEW conversation" "$NEW" "$(jq -r .id "$RTF/$RS.master.last" 2>/dev/null)"
+  is "...a placement that named the old one names the new" "$NEW" "$(cut -f1 "$RTF/$RS.master.owner")"
+  is "...switching agents and back comes back to it"     "$NEW x" "$(jq -r '"\(.claude.id) \(.codex.id)"' "$RTF/$RS.master.convs.json" 2>/dev/null)"
+  is "...the old one is on record, to reopen"            "$OLD" "$(jq -r .from "$RTF/$RS.master.rotations" 2>/dev/null)"
+  is "...and the offer is gone"                          "no no" \
+     "$([ -e "$RTF/$RS.master.rotate-offer" ] && echo yes || echo no) $([ -e "$RTF/$RS.master.rotation.json" ] && echo yes || echo no)"
+  printf 'dddddddd-4444-4444-8444-444444444444\t1\n' > "$RTF/$RS.master.owner"
+  R done --dir "$RTF" --sock "$RS" --slot master --from "$OLD" --to "$NEW" >/dev/null
+  is "...and a placement of something else is left alone" "dddddddd-4444-4444-8444-444444444444" "$(cut -f1 "$RTF/$RS.master.owner")"
+
+  # ── the band ─────────────────────────────────────────────────────────────
+  RB="$(node --no-warnings --input-type=module -e "
+    const B = await import('$ROOT/mods/ghostfleet/hooks/band-shape.js');
+    const o = B.rotateOffer(JSON.stringify({ id: 'me', why: ['24 compactions', '9 days'] }), 'me');
+    const bad = [];
+    for (let w = 7; w <= 200; w++) { const t = B.plain(B.rotateRuns(o, w)); if (!t || t.length > w) bad.push(w); }
+    process.stdout.write([
+      B.rotateOffer(JSON.stringify({ id: 'other', why: ['24 compactions'] }), 'me') === null,
+      B.rotateOffer(JSON.stringify({ id: 'me', why: [] }), 'me') === null,
+      bad.join(',') || 'none',
+      B.plain(B.rotateRuns(o, 200)).includes('fleet-rotate master'),
+    ].join(' '));" 2>&1)"
+  is "band: another conversation's offer is not this one's, nor one with no reason" "true true" "$(cut -d' ' -f1-2 <<< "$RB")"
+  is "band: the row fits every width from 7 to 200"     "none" "$(cut -d' ' -f3 <<< "$RB")"
+  is "band: ...and at full width names the command"     "true" "$(cut -d' ' -f4 <<< "$RB")"
+
+  # ── the hook asks at a master's Stop, and only a master's ────────────────
+  rstop() {  # slot
+    printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s"}' "$NEW" "$RT" "$RTR" \
+    | env -u TMUX -u TMUX_PANE HOME="$RT/home" CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_SOCK="$RS" CLAUDE_FLEET_DIR="$RTF" \
+          CLAUDE_CONFIG_DIR="$RT/home/.claude" CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  rm -f "$RTF/$RS".*.rotation.json
+  rstop w1; rstop master
+  wait_for 10 "the master's measurement" '[ -s "$RTF/$RS.master.rotation.json" ]'
+  is "a master's Stop measures its conversation"         "$NEW" "$(jq -r .id "$RTF/$RS.master.rotation.json" 2>/dev/null)"
+  is "...and a worker's does not"                        "no" "$([ -e "$RTF/$RS.w1.rotation.json" ] && echo yes || echo no)"
+  rm -rf "${RT:?}"
+else
+  skip "rotation" "node or jq missing"
 fi
 
 # ── decision cards: a question for the owner arrives explained, and its answer is told ─────
@@ -9775,7 +10009,10 @@ if command -v node >/dev/null 2>&1; then
     await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'the owner typed this' }, { human: true });
     m.callTool('fleet_send', { session: 'w1', prompt: 'after the acme-web build', after_turn: true });
     m.callTool('fleet_send', { session: 'w1', prompt: '--after-turn' });
-    await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'held for the owner', after_turn: true }, { human: true });" 2>/dev/null
+    await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'held for the owner', after_turn: true }, { human: true });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'review PR 41', read_only: true });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'can the release go out?', read_only: false });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'not a boolean', read_only: 'yes' });" 2>/dev/null
   # after_turn is the one way to HOLD a send to a working session (the default goes into its
   # turn), and like every flag it reaches fleet-send only as an option, never as the words.
   is "after_turn holds the send for the turn's end"  "1" "$(grep -cxF 'fleet-send [--after-turn] [--] [w1] [after the acme-web build]' "$MO/ran" || true)"
@@ -9787,12 +10024,18 @@ if command -v node >/dev/null 2>&1; then
   is "the async door adds nothing on its own"      "1" "$(grep -cxF 'fleet-send [--] [w1] [z]' "$MO/ran" || true)"
   is "only opts.human marks it"                    "1" "$(grep -cxF 'fleet-send [--owner] [--] [w1] [the owner typed this]' "$MO/ran" || true)"
   is "...and on no other call (the two opts.human)" "2" "$(grep -c '^fleet-send \[--owner\]' "$MO/ran" || true)"
-  # the handoff keeps the mark the mod reads, and only the two it knows
+  # read_only is the sender's word on whether a brief asks for a change: true and false are both
+  # words (--read-only, --changes), and anything else says nothing, so the brief's words decide
+  is "read_only: true is --read-only"              "1" "$(grep -cxF 'fleet-send [--read-only] [--] [w1] [review PR 41]' "$MO/ran" || true)"
+  is "read_only: false is --changes"               "1" "$(grep -cxF 'fleet-send [--changes] [--] [w1] [can the release go out?]' "$MO/ran" || true)"
+  is "read_only that is not a boolean says nothing" "1" "$(grep -cxF 'fleet-send [--] [w1] [not a boolean]' "$MO/ran" || true)"
+  # the handoff keeps the marks the mod reads, and only those: owner and nudge, and the sender's
+  # word on a brief (fleet-send --read-only / --changes), which decides whether its answer needs proof
   node --input-type=module -e "
     const { writeHandoff } = await import('$ROOT/lib/mod-target.mjs');
-    for (const [id, kind] of [['1-a', 'owner'], ['1-b', 'nudge'], ['1-c', ''], ['1-d', 'lead']]) writeHandoff('$MO/spool', id, 'hi', null, kind);" 2>/dev/null
-  is "the handoff carries owner and nudge, nothing else" "owner nudge - -" \
-     "$(for i in 1-a 1-b 1-c 1-d; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
+    for (const [id, kind] of [['1-a', 'owner'], ['1-b', 'nudge'], ['1-c', ''], ['1-d', 'lead'], ['1-e', 'readonly'], ['1-f', 'changes']]) writeHandoff('$MO/spool', id, 'hi', null, kind);" 2>/dev/null
+  is "the handoff carries owner, nudge, readonly and changes, nothing else" "owner nudge - - readonly changes" \
+     "$(for i in 1-a 1-b 1-c 1-d 1-e 1-f; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
   # the phone's daemon is the door that passes it, for every verb it runs; an automation goes
   # through the same function with nobody there, and so does a lead session on a paired machine
   # (client.agent): neither is the owner typing, so those two are the callers that do not pass it
@@ -17094,6 +17337,9 @@ Standing rules for this project — the owner keeps them (fleet-project rules) a
 
 $MARK" "$got"
   is "the role is recorded on the session"          "verifier" "$(cat "$RT/fleet/cf-roles.w1.role" 2>/dev/null)"
+  # A role that changes no code is read-only to the mod's ledger too: every brief fleet-send hands
+  # w1 carries the mark, so its answers close without a proof nag (mods/ghostfleet/hooks/ledger.js).
+  is "...and marks it read-only for every brief it is sent" "verifier" "$(cat "$RT/fleet/cf-roles.w1.readonly" 2>/dev/null)"
   if command -v node >/dev/null 2>&1; then
     is "...and the node reader reads it as read-only" "verifier	readonly" "$(node "$ROOT/lib/roles.mjs" of "$RT/fleet" cf-roles w1 2>&1)"
   fi
@@ -17102,6 +17348,7 @@ $MARK" "$got"
   is "no --role: the rules still ride, with no role text" "1 0" \
      "$(printf '%s %s' "$(grep -c '^2\. Never merge #396\.$' <<< "$got")" "$(grep -c '^Role:' <<< "$got")")"
   is "...and the last w1's role marker is not inherited" "no" "$([ -f "$RT/fleet/cf-roles.w1.role" ] && echo yes || echo no)"
+  is "...nor its read-only mark"                    "no" "$([ -f "$RT/fleet/cf-roles.w1.readonly" ] && echo yes || echo no)"
   printf 'Gate the release branch only.\n' > "$RT/fleet/cf-roles.role-gate"
   got="$(rtspawn --prompt "$ASK" --role gate)"
   is "--role gate uses the project's own gate text"  "1 0" \

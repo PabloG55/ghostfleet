@@ -273,7 +273,7 @@ export function requestAsks(text) {
 // the message speaks to is the agent's to act on again (wakeWaiting).
 // `made`, when given, is filled with only the items it created (a resend or a reply touches
 // one that was there before, and undoing the prompt must not delete it).
-export function addPrompt(ledger, { text, at, turnId, source, queued, whole = false, choiceTurn = '', asked = '' }, ids = [], made = []) {
+export function addPrompt(ledger, { text, at, turnId, source, queued, whole = false, choiceTurn = '', asked = '', readOnly }, ids = [], made = []) {
   if (isNudge(text) || isAppTurn(text) || isGhostNote(text)) return null
   const folded = !queued && choiceTurn ? foldReply(ledger, text, { at, choiceTurn, source, asked }) : null
   if (folded) { ids.push(folded.id); return folded.ledger }
@@ -287,6 +287,9 @@ export function addPrompt(ledger, { text, at, turnId, source, queued, whole = fa
   const window = queued && ledger.window ? ledger.window : prompt
   let next = { ...ledger, prompt, window }
   const inTurn = source === 'user'
+  // A lead's brief that asks for no change needs no proof (readOnlyBrief): decided on the whole
+  // message, as sent, before any work.
+  const ro = source === 'fleet' ? readOnlyOf(text, readOnly) : undefined
   for (const ask of asks) {
     const again = resendOf(next, ask, { at, source })
     if (again) {
@@ -322,7 +325,7 @@ export function addPrompt(ledger, { text, at, turnId, source, queued, whole = fa
       ids.push(same.id)
       continue
     }
-    next = addItem(next, { text: ask, at, turnId, source, queued, prompt, asIs: true, inTurn, asked: answers })
+    next = addItem(next, { text: ask, at, turnId, source, queued, prompt, asIs: true, inTurn, asked: answers, readOnly: ro })
     answers = ''
     ids.push(next.items[next.items.length - 1].id)
     made.push(next.items[next.items.length - 1].id)
@@ -579,13 +582,13 @@ export function stampTurn(ledger, text, turnId) {
 // `queued`: typed over a running turn. Such a message can still be pulled back out of the
 // queue (Up edits it) and never reach the model; see `withdrawn` below.
 // `prompt`: the message it came from (addPrompt). `asIs`: the text is already an item's.
-export function addItem(ledger, { text, at, turnId, source, queued, prompt, by, asIs, inTurn, asked }) {
+export function addItem(ledger, { text, at, turnId, source, queued, prompt, by, asIs, inTurn, asked, readOnly }) {
   const seq = (Number(ledger.seq) || 0) + 1
   const words = asIs ? String(text) : source === 'promise' ? excerpt(text) : requestItem(text)
   const item = {
     id: String(seq), text: words, at, ...(turnId ? { turnId } : {}), state: 'open', source,
     ...(queued ? { queued: true } : {}), ...(prompt ? { prompt } : {}), ...(by ? { addedBy: by } : {}),
-    ...(inTurn ? { inTurn: true } : {}), ...(asked ? { asked } : {}),
+    ...(inTurn ? { inTurn: true } : {}), ...(asked ? { asked } : {}), ...(readOnly ? { readOnly } : {}),
   }
   return { ...ledger, seq, items: kept([...ledger.items, item]) }
 }
@@ -936,7 +939,82 @@ export const PROMISE_CAP = 5
 // an item the judge closed before this keeps its state. An item carried to a lead from a
 // stopped worker is `fleet` too, and needs proof the same way (proofTargets says why it is
 // never nudged for it).
-export const needsProof = i => i.source === 'fleet'
+export const needsProof = i => i.source === 'fleet' && !i.readOnly
+
+// A BRIEF THAT ASKS FOR NO CHANGE IS DONE WHEN IT IS ANSWERED. The proof rule above is right for
+// a brief that asks for work, and wrong for one whose whole deliverable is the answer: a
+// verifier's PASS, a reviewer's findings, an explanation, a reply to a question, an FYI. Those
+// have no commit or PR to cite, so the nudge could only be answered by inventing one or by
+// repeating the answer, and the item then sat "[answered, no proof]" for good. Measured on the
+// owners' fleets: 535 proof nudges over four months, many of them to verifiers, explainers and
+// reviewers; of the 74 nudged briefs still in the current ledgers, a third were a hold, an FYI,
+// "stay idle" or a question.
+//   `readOnly` on a `fleet` item takes it out of needsProof, so the judge's "done" closes it as
+// it closes the person's own words. It is set when the item is made (addPrompt), from:
+//   'flag'   the sender said so: fleet-send --read-only, or a session spawned --read-only, whose
+//            every brief carries it (bin/fleet-send). A role that cannot change code (a verifier,
+//            a gate) sets the same mark. The sender knows; nothing else does as well
+//   'brief'  readOnlyBrief below read the brief's own words as asking for no change
+// A sender that says the opposite (`--changes`) sets readOnly false, and the words are not read.
+// Not retroactive: an item made before this has no mark and needs proof as it always did.
+//
+// WHY A RULE ON THE WORDS AND NOT THE JUDGE. The judge's "done" is exactly the reading the proof
+// rule exists to distrust; letting the same call also decide that no proof is owed hands the
+// decision back to it. A rule on the brief is decided before any work, is the same on every
+// run, and is measured below on a replayed set. And it leans one way on purpose: a read-only
+// brief it misses gets one nudge, as every brief did before, while an implementer brief it took
+// for read-only would close on prose with nothing landed, which is the 40% the rule above was
+// built against. So a brief is read-only only when it carries a sign that it is (a check, a
+// review, an explanation, a question, an FYI or hold) AND no sign of work: no branch or PR to
+// open, nothing to commit, push or merge, no work verb in command position. A negated one
+// ("never merge", "do not push") is not a sign of work: it is how a verifier's brief is written.
+const RO_PASTE = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content\b[^>]*>|$)|```[\s\S]*?(?:```|$)/g
+const RO_NEGATED = /\b(?:never|not|don'?t|do not|doesn'?t|without|no(?:thing)?(?: need)? to|no)\s+(?:\w+\s+){0,3}?(?:merge|push|commit|change|edit|modify|touch|fix|write|open|create|deploy|release|ship|rebase|install|build|implement|add|remove|delete|run cf-sync)\w*/gi
+// Deliverables, wherever they stand: a branch to cut, a PR to open or edit, a commit to make, and
+// the go-ahead words a lead uses to set work moving again ("proceed", "go ahead", "carry on":
+// that is a brief's continuation, and owes the brief's proof).
+const RO_WORK = [
+  /\b(?:open|opens|raise|create|file|send|mark)\s+(?:(?:a|the|an|one|another|your|its|their|separate|new|draft|follow-up)\s+){0,3}(?:PR|pull request)s?\b/i,
+  /\bPRs?\s+(?:against|onto|into|to)\s+\S+/i,
+  /\b(?:draft PR|PR (?:body|description|title)|pr:ready)\b/i,
+  /\bbranch\s+(?:off|from)\b/i,
+  /\b(?:on|in|cut)\s+(?:a\s+)?(?:new\s+)?branch\b/i,
+  /\bBranch:?\s+[\w.-]+\/[\w./-]+/,
+  /\b(?:commit|push|merge|rebase|cherry-pick|deploy|ship|publish)\b(?!\w)/i,
+  /\b(?:proceed|go ahead|carry on|continue with|keep going|get it done)\b/i,
+]
+// A work verb in command position: the first word of a sentence, a list line or a clause after
+// a colon or dash, or after "please", "then", "and", "also", "now", "to" ("I need you to fix").
+// As a noun ("the fix in #12", "review the change") it is not one.
+const RO_VERBS = 'fix|implement|build|add|write|rewrite|refactor|rename|remove|delete|change|update|edit|bump|migrate|port|wire|patch|replace|create|make|move|split|land|install|set up|clean up|revert|convert|extend|redo|rework|restore|bring|put|log|prove|start|do|apply|use|drop|rerun|re-run|retry|finish|accept|restart|stop|reseed|seed|configure|set|send|open|close|merge|push|commit|reply to'
+const LEAD = '(?:^|[.!?:;,\\n]\\s*|\\s[—–-]\\s*|^\\s*(?:\\d+[.)]|[-*•])\\s+|\\(\\d+\\)\\s*|\\b(?:please|pls|then|and|also|now|so|to|must|should|can you|could you|will you|would you)\\s+)'
+const RO_COMMAND = new RegExp(`${LEAD}(?:${RO_VERBS})\\b(?!\\s+not\\b)`, 'im')
+// Signs a brief asks for no change. A check or review counts only in command position ("Verify
+// #12 ...", "You are the reviewer"): "prove it to the verifier" is an implementer's brief.
+const RO_CHECK = new RegExp(`${LEAD}(?:verify|review|audit|double-check|check whether|check if|confirm whether|find out|investigate|look into|measure|explain|describe|summari[sz]e|walk me through|tell me)\\b|\\byou(?: are|'re)\\s+(?:a|an|the)\\s+(?:independent\\s+|read-only\\s+)?(?:verifier|reviewer|auditor|gate)\\b`, 'im')
+const RO_SIGNS = [
+  RO_CHECK,
+  /^\s*read[- ]only\b|\bread[- ]only\s+(?:brief|task|ask|job|review|check|pass|audit|question|session)\b|\b(?:brief|task|ask|job|session) is read[- ]only\b/i,
+  /\b(?:no|without)\s+code\s+changes?\b|\bdo not (?:change|edit|modify) (?:any )?(?:code|files|anything)\b/i,
+  /^\s*(?:FYI|for your information|heads[- ]up|thanks|thank you|acknowledged|noted)\b/i,
+  /\b(?:do no work|run no tools|(?:do not|don'?t|without) (?:run(?:ning)?|us(?:e|ing)|call(?:ing)?) (?:any )?tools|no code\b(?! change)|no (?:new )?task|stay idle|no need to reply|nothing (?:else |more )?(?:for you )?to do|(?:you(?:'re| are)) done for (?:today|now)|don'?t start|do not start|hold off)\b/i,
+]
+export function readOnlyBrief(text) {
+  // The fleet's own words around a question from another agent (bin/fleet-send --reply-to) say how
+  // to answer, not what is asked; what is asked is the paragraph after them.
+  const t = String(text || '').replace(/^\s*\[fleet\] This request comes from another agent[\s\S]*?\n\s*\n/, '')
+    .replace(RO_PASTE, ' ').replace(/\[ghostfleet ledger[\s\S]*$/, ' ').trim()
+  if (!t) return false
+  // "Nothing for you to do" says no work in words that hold a work verb (`to do`).
+  const left = t.replace(RO_NEGATED, ' ').replace(/\bnothing (?:else |more )?(?:for you )?to do\b/gi, ' ')
+  if (RO_WORK.some(re => re.test(left)) || RO_COMMAND.test(left)) return false
+  // A question: short, and ending on its question mark. A long brief that happens to end on one
+  // ("…, ok?") is a brief.
+  const question = t.length <= 400 && /\?\s*$/.test(t)
+  return question || RO_SIGNS.some(re => re.test(t))
+}
+// The mark an item is made with: the sender's word first, either way, then the words.
+export const readOnlyOf = (text, flag) => (flag === true ? 'flag' : flag === false ? undefined : readOnlyBrief(text) ? 'brief' : undefined)
 function answeredOnly(i, v, nowMs, turnId) {
   const { progress, ...rest } = i
   return { ...rest, answered: { at: nowMs, ...(turnId ? { turnId } : {}), ...(v.reason ? { reason: v.reason } : {}) } }
@@ -2371,7 +2449,8 @@ export function carryItems(worker, lead, { from, sessionId = '', to = 'master', 
     const note = (i.progress && i.progress.reason) || i.reason || ''
     // Always `fleet`, a worker's promise too: as a promise it would be the lead's own word
     // ("(you said you would)"), go stale on the lead's turns and close over PROMISE_CAP.
-    next = addItem(next, { text: excerpt(`[${from}] ${i.text}`), at: nowMs, source: 'fleet', asIs: true })
+    // A read-only brief stays read-only on the lead: its answer was the deliverable there too.
+    next = addItem(next, { text: excerpt(`[${from}] ${i.text}`), at: nowMs, source: 'fleet', asIs: true, readOnly: i.source === 'fleet' ? i.readOnly : undefined })
     const it = next.items[next.items.length - 1]
     const carried = {
       from, sessionId: sid, id: i.id, state: i.state, source: i.source, at: i.at, ...(note ? { note: excerpt(note) } : {}),
