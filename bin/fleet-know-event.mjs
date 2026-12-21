@@ -207,7 +207,7 @@ try {
   switch (verb) {
     case 'hook': hook(); break;
     case 'spawn':
-      put('spawn', { worker: a.worker, branch: a.branch, worktree: a.worktree, task: a.task, why: a.why, kind: a.kind, parent: a.parent, base: a.base, agent: a.agent }, ctx({ cwd: a.cwd || a.worktree || '' }));
+      put('spawn', { worker: a.worker, branch: a.branch, worktree: a.worktree, task: a.task, why: a.why, kind: a.kind, parent: a.parent, base: a.base, agent: a.agent, role: a.role }, ctx({ cwd: a.cwd || a.worktree || '' }));
       break;
     case 'purpose':
       if (a.why && a.why.trim()) put('purpose', { worker: a.worker, branch: a.branch, why: a.why }, ctx({ cwd: a.cwd || a.worktree || '' }));

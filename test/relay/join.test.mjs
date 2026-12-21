@@ -17,6 +17,7 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startRouter } from '../helpers/relay-router.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
+import { stopChild, stillRunning } from '../helpers/serve-up.mjs';
 import * as PEERS from '../../lib/peers.mjs';
 import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN } from '../../lib/relay/join-code.mjs';
 
@@ -119,7 +120,11 @@ test.before(async () => {
   c.relay_client_origins = [CLIENT];
   fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c, null, 2));
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', fs.openSync(path.join(D, 'serve.log'), 'w'), fs.openSync(path.join(D, 'serve.err'), 'w')] });
-  await until('the daemon to answer', async () => (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
+  // Ends as soon as the daemon has exited, with what it said (serve-up.mjs says why).
+  await until('the daemon to answer', async () => {
+    stillRunning(daemon, [path.join(D, 'serve.log'), path.join(D, 'serve.err')]);
+    return (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200;
+  }, 15000);
   mac = new Authenticator({ rpId: 'localhost', origin: LORIGIN, host: LHOST });
   const enrol = ((await cli('enroll', 'desk')).out.match(/[A-Z0-9]{5}-[A-Z0-9]{5}/) || [''])[0];
   assert.equal((await mac.enroll(LBASE, enrol)).status, 200);
@@ -127,7 +132,7 @@ test.before(async () => {
   code = joinCode({ url: router.url, invite: INVITE, client: CLIENT });
 });
 test.after(async () => {
-  if (daemon) await new Promise((res) => { daemon.once('exit', res); daemon.kill('SIGTERM'); setTimeout(() => { try { daemon.kill('SIGKILL'); } catch {} }, 8000).unref(); });
+  if (daemon) await stopChild(daemon);      // at once for a daemon that has already exited
   await router?.close();
   fs.rmSync(D, { recursive: true, force: true });
 });

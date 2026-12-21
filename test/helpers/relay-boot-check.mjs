@@ -61,6 +61,7 @@
 // machine; the tunnel's socket without setNoDelay; a kept challenge used on a newer tunnel; and
 // the refused sheet carrying the machine's own reason instead of §11's words.
 
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

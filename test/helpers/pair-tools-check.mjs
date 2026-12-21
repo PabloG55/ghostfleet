@@ -15,6 +15,11 @@
 // a slot naming the session. Nothing about the call is faked on the way: the tool process reads
 // the pairing secret itself, signs, and the vm's daemon decides.
 //
+// A FILE crosses the same way (fleet_send_file): the bytes go to the vm's /api/attach as kind 'file'
+// and the vm session is sent the path it landed at. Asserted byte for byte, refused while the switch
+// is off, refused over the cap on BOTH sides (before signing on the laptop, at the route on the vm),
+// and from the shell too (bin/fleet-send-file, which is the tool's own dispatch).
+//
 // TWO HOSTS: a (the laptop: acme-api) and b (the vm: acme-api, toolbox, and billing-svc hidden
 // from paired machines). acme-api is on BOTH, which is what "a bare name is this machine" has to
 // survive. The fleet commands are stubs that write their argv into that host's own file — a send
@@ -25,7 +30,8 @@
 //
 // The daemons and MCP servers are this script's children, killed by the pids it captured — never
 // by pattern — and the tmux servers live under the run's own $TMUX_TMPDIR.
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -49,7 +55,7 @@ function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   for (const s of SOCKS) TX(s, 'kill-server');
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });
@@ -82,7 +88,11 @@ fi`));
 W('fleet-spawn', stub(`[ -n "\${CLAUDE_FLEET_SOCK:-}" ] && [ -n "\${1:-}" ] && tmux -f /dev/null -L "$CLAUDE_FLEET_SOCK" new-session -d -s "$1" -x 80 -y 10 "printf 'worker $1 up on $MH_HOST\\\\n'; exec cat"`));
 // A list is the fleet server's own sessions.
 W('fleet-list', stub(`[ "\${1:-}" = -s ] && tmux -f /dev/null -L "$2" list-sessions -F 'session #{session_name}' 2>/dev/null`));
-W('fleet-read', stub(`echo "last message on $MH_HOST: the worker is halfway"`));
+// ...except for a session called not-here, which the REAL fleet-read is asked about, so the row
+// about "no such session on this machine" reads the words that command really prints.
+fs.renameSync(path.join(RT, 'bin', 'fleet-read'), path.join(RT, 'bin', 'fleet-read.real'));
+W('fleet-read', stub(`case " $* " in *" not-here "*) exec "$(dirname "$0")/fleet-read.real" "$@" ;; esac
+echo "last message on $MH_HOST: the worker is halfway"`));
 for (const c of ['fleet-pause', 'fleet-resume', 'fleet-stop', 'fleet-rename', 'fleet-worktrees', 'fleet-answer', 'fleet-clean', 'fleet-hibernate']) W(c, stub());
 W('fleet-grid.mjs', `#!/usr/bin/env node
 if (process.argv.includes('--json')) process.stdout.write(JSON.stringify({ project: process.env.CLAUDE_FLEET_SCOPE || '', cards: [], counts: {}, free_worktrees: [] }) + '\\n', () => process.exit(0));
@@ -238,7 +248,10 @@ const before = screen('cf-toolbox');
 o = await lapLead.call('fleet_send', { project: 'toolbox@vm', session: 'w1', prompt: 'SWITCHED-OFF-SEND' });
 is('switch off: a send to the vm is refused', true, o.isError);
 is('...in words that name the switch, the machine to run it on and the pairing', true,
-   /switched off/.test(o.text) && /fleet-serve pair --agents on laptop/.test(o.text) && /'vm' \(this machine\)/.test(o.text));
+   /switched off/.test(o.text) && /fleet-serve pair --agents on laptop/.test(o.text) && /type this ON vm \(the other machine, not here\)/.test(o.text));
+// THE WORDS ARE READ ON THE LAPTOP. "(this machine)" beside the vm's name told the laptop's session
+// to run it where it was standing, which is the one place it does nothing.
+is('...and never calls the vm "this machine" to a session on the laptop', false, /\(this machine\)/.test(o.text));
 await sleep(300);
 is('...and nothing reached the vm\'s pane', true, screen('cf-toolbox') === before && !screen('cf-toolbox').includes('SWITCHED-OFF-SEND'));
 o = await lapLead.call('fleet_spawn', { project: 'toolbox@vm', name: 'w-off', prompt: 'never' });
@@ -246,11 +259,19 @@ is('switch off: a spawn is refused, naming the switch', true, o.isError && /flee
 o = await lapLead.call('fleet_interrupt', { project: 'toolbox@vm', session: 'w1' });
 is('switch off: an interrupt is refused, naming the switch', true, o.isError && /fleet-serve pair --agents on laptop/.test(o.text));
 is('...none of the three ran on the vm', 0, ranLines(B, /^fleet-(send|spawn|pause)/).length);
+// A FILE is an act like a send: refused with the same words, and nothing stored on the vm.
+const FILES_B = path.join(B.fleet, 'attach', 'cf-toolbox.w1', 'files');
+const SRCF = path.join(T, 'report.xlsx');
+fs.writeFileSync(SRCF, crypto.randomBytes(200 * 1024));
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: SRCF });
+is('switch off: a file is refused, naming the switch and where to type it', true,
+   o.isError && /fleet-serve pair --agents on laptop/.test(o.text) && /type this ON vm/.test(o.text));
+is('...and nothing was stored on the vm', false, fs.existsSync(FILES_B) && fs.readdirSync(FILES_B).length > 0);
 is('...and no worker was started there', null, TX('cf-toolbox', 'has-session', '-t', '=w-off'));
 o = await lapLead.call('fleet_read', { project: 'toolbox@vm', session: 'w1' });
 is('switch off: the read still works', true, !o.isError && /the worker is halfway/.test(o.text));
 const refusedOnB = audit(B).filter(x => x.result === 'refused' && x.origin_session === 'cf-acme-api/master').map(x => x.verb).sort().join(' ');
-is('the vm audits each refused act, with the session that asked', 'fleet_interrupt fleet_send fleet_spawn', refusedOnB);
+is('the vm audits each refused act, with the session that asked', 'attach fleet_interrupt fleet_send fleet_spawn', refusedOnB);
 
 // ── the switch, on the machine being acted on ────────────────────────────────────────
 c = A.cli('pair', '--agents', 'maybe');
@@ -288,6 +309,71 @@ is('choosing a folder does not cross: reuse is refused before anything is signed
 clearRan();
 o = await lapLead.call('fleet_interrupt', { project: 'toolbox@vm', session: 'w1' });
 is('switch on: an interrupt runs on the vm', 1, ranLines(B, /^fleet-pause \[-s\] \[cf-toolbox\] \[--interrupt\] \[w1\] \{scope=toolbox /).length);
+
+// ── a FILE for a session on the peer (fleet_send_file) ───────────────────────────────
+// A spreadsheet that could not cross: the bytes go to the vm over the pairing, land in w1's file
+// store there, and w1 is SENT the path. Byte for byte, and the path is the vm's.
+clearRan();
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: SRCF, prompt: 'check the totals in this sheet', why: 'the laptop lead needs the totals' });
+const storedAt = (o.text.match(/the file: (\S+) on vm/) || [])[1] || '';
+is('switch on: a file is handed to a session on the vm', true, !o.isError && o.text.startsWith('on vm (toolbox@vm):') ? true : o.text.slice(0, 400));
+is('...stored in that session\'s file store on the vm', true, storedAt.startsWith(FILES_B + path.sep) && storedAt.endsWith('.xlsx'));
+is('...with the same bytes it had on the laptop', sha(fs.readFileSync(SRCF)), fs.existsSync(storedAt) ? sha(fs.readFileSync(storedAt)) : 'no file');
+is('...readable by the owner alone', '600', fs.existsSync(storedAt) ? (fs.statSync(storedAt).mode & 0o777).toString(8) : 'no file');
+// The whole of the vm's log, not a line of it: the prompt has line breaks, and the stub writes them.
+const ranB = fs.readFileSync(B.ran, 'utf8');
+const fileSend = ranB.slice(ranB.lastIndexOf('fleet-send '));
+is('...and the vm session is sent its prompt and the path there', true,
+   fileSend.includes('[check the totals in this sheet') && fileSend.includes(`file from laptop (cf-acme-api/master): ${storedAt} — 'report.xlsx', ${200 * 1024} bytes`));
+is('...with the reason, and not as the owner speaking', true, /\[--why\] \[the laptop lead needs the totals\]/.test(fileSend) && !/\[--owner\]/.test(fileSend));
+is('...which lands in the vm\'s pane', true, await (async () => { for (let i = 0; i < 30; i++) { if ((TX('cf-toolbox', 'capture-pane', '-p', '-J', '-t', 'w1') || '').includes(path.basename(storedAt))) return true; await sleep(100); } return false; })());
+is('...and nothing ran on the laptop', 0, ranLines(A, /./).length);
+is('the vm audits the file as an attach, naming the machine and the session that sent it', 1,
+   audit(B).filter(x => x.verb === 'attach' && x.result === 'ran' && x.origin_host === 'laptop' && x.origin_session === 'cf-acme-api/master' && x.subject === 'w1' && / a file/.test(x.output || '')).length);
+is('the laptop audits it, with where it went', 1,
+   audit(A).filter(x => x.verb === 'fleet_send_file' && x.result === 'ran' && x.project === 'toolbox@vm' && x.output === `stored at ${storedAt}`).length);
+
+// OVER THE CAP: refused on the laptop before a byte is read or signed, saying why and what instead.
+const BIG = path.join(T, 'dataset.csv');
+fs.writeFileSync(BIG, Buffer.alloc(6 * 1024 * 1024 + 1, 0x61));
+const attachesBefore = audit(B).filter(x => x.verb === 'attach').length;
+clearRan();
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: BIG });
+is('a file over 6 MB is refused', true, o.isError);
+is('...saying the cap, why it is that, and what to do instead', true,
+   /over the 6 MB limit \(6291457 bytes; the most is 6291456\)/.test(o.text) && /up to 6 MB/.test(o.text) && /one signed request/.test(o.text) && /photo/.test(o.text) && /Nothing was sent/.test(o.text) && /git/.test(o.text));
+is('...before anything reached the vm', '0 0', `${audit(B).filter(x => x.verb === 'attach').length - attachesBefore} ${ranLines(B, /./).length}`);
+// What else is refused here, before signing: a relative path, a folder, a session on THIS machine.
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: 'report.xlsx' });
+is('a relative path is refused: the tool reads an absolute one', true, o.isError && /must be an absolute path/.test(o.text));
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: T });
+is('a folder is refused, saying to archive it first', true, o.isError && /is not a file/.test(o.text) && /tar or zip/.test(o.text));
+o = await lapLead.call('fleet_send_file', { project: 'acme-api', session: 'master', path: SRCF });
+is('a file for a session on this machine is not copied: send it the path', true, o.isError && /fleet_send it the path/.test(o.text));
+// A send that is refused AFTER the file landed says where the file is, so it is not lost.
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: SRCF, after_turn: 'yes' });
+is('a bad send argument is refused before the file is sent', true, o.isError && /'after_turn' must be true or false/.test(o.text));
+
+// THE CLI is the tool's own dispatch: a relative path from the shell, and the same landing.
+clearRan();
+c = (() => { try { return { code: 0, out: execFileSync(path.join(RT, 'bin', 'fleet-send-file'), ['toolbox@vm', 'w1', 'report.xlsx', 'from', 'the', 'shell'],
+                                       { env: lapLead.env, cwd: T, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }) }; }
+             catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } })();
+const cliAt = (c.out.match(/the file: (\S+) on vm/) || [])[1] || '';
+is('fleet-send-file hands the same file over from a shell', true, c.code === 0 && cliAt.startsWith(FILES_B + path.sep) ? true : c.out.slice(0, 300));
+is('...byte for byte', sha(fs.readFileSync(SRCF)), fs.existsSync(cliAt) ? sha(fs.readFileSync(cliAt)) : 'no file');
+is('...and tells the session, with the words given', true, (ranLines(B, /^fleet-send /).pop() || '').includes('[from the shell'));
+c = (() => { try { execFileSync(path.join(RT, 'bin', 'fleet-send-file'), ['toolbox@vm', 'w1', BIG], { env: lapLead.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }); return { code: 0, out: '' }; }
+             catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } })();
+is('...and refuses the one over the cap, exiting 1 with the reason', true, c.code === 1 && /^fleet-send-file: .*up to 6 MB/.test(c.out));
+
+// ── a session that is not on this machine: the answer points at the other one ──────────
+o = await lapLead.call('fleet_send', { project: 'nosuch', session: 'w1', prompt: 'x' });
+is('an unknown project, on a paired machine, says how the other machine is reached', true,
+   o.isError && /unknown project 'nosuch'/.test(o.text) && /<name>@<machine>/.test(o.text) && /SendMessage reaches this machine only/.test(o.text));
+o = await lapLead.call('fleet_read', { project: 'acme-api', session: 'not-here' });
+is('a session this machine does not have says the same', true, /no such session/.test(o.text) && /fleet_send_file/.test(o.text) && /<name>@<machine>/.test(o.text));
 
 // ── the peer's inbox is read, not drained ────────────────────────────────────────────
 const seenBefore = fs.existsSync(seenFile) ? fs.readFileSync(seenFile, 'utf8') : 'none';
@@ -364,6 +450,13 @@ s = await signed(vmOnA.out, 'POST', '/api/verb', { tool: 'fleet_wake', args: { p
 is('a session cannot use what only the phone\'s proxy may (a wake)', true, s.res.status === 403 && /does not cross to another machine for a session's tools/.test(s.res.json?.text || ''));
 s = await signed(vmOnA.out, 'POST', '/api/verb', { tool: 'fleet_spawn', args: { project: 'toolbox', name: 'w-reuse', reuse: 'w1' } }, AG);
 is('the vm itself refuses a session\'s spawn that names a folder', true, s.res.status === 403 && /choosing a folder does not cross/.test(s.res.json?.text || ''));
+// THE VM HOLDS THE CAP ITSELF: a session's tools that skipped the laptop's check still meet it.
+const overBody = { project: 'toolbox', session: 'w1', kind: 'file', name: 'big.bin', data: Buffer.alloc(6 * 1024 * 1024 + 1, 0x62).toString('base64') };
+s = await signed(vmOnA.out, 'POST', '/api/attach', overBody, AG);
+is('the vm refuses an over-cap file itself, saying why', true, s.res.status === 413 && /over the 6 MB limit/.test(s.res.json?.text || '') && /signed request/.test(s.res.json?.text || ''));
+// ...and a session's attach is a file: the phone's photo route is not a session's to take.
+s = await signed(vmOnA.out, 'POST', '/api/attach', { project: 'toolbox', session: 'w1', data: crypto.randomBytes(64).toString('base64') }, AG);
+is('a session cannot send a photo, only a file', true, s.res.status === 403 && /a photo is the phone's to send/.test(s.res.json?.text || ''));
 
 // ── both directions, each with its own switch ───────────────────────────────────────
 clearRan();
@@ -375,16 +468,18 @@ is('...but its send is refused: the laptop has not switched it on', true, o.isEr
 
 // ── both machines audit every call ───────────────────────────────────────────────────
 const lapRows = audit(A).filter(x => x.via === 'tool');
+// The sends that named a handed-over file are counted with the file, above.
+const fileSendRow = (x) => /file from laptop/.test(JSON.stringify(x));
 const vmRows = audit(B).filter(x => x.via === 'pair' && x.origin_session === 'cf-acme-api/master');
 // The plain send: the reply_to one above is audited too, with its ticket, and is counted apart.
 is('the laptop audits its session\'s send to the vm', 1,
-   lapRows.filter(x => x.client === AG && x.verb === 'fleet_send' && x.project === 'toolbox@vm' && x.host === 'vm' && x.result === 'ran' && !x.args?.reply_ticket).length);
+   lapRows.filter(x => x.client === AG && x.verb === 'fleet_send' && x.project === 'toolbox@vm' && x.host === 'vm' && x.result === 'ran' && !x.args?.reply_ticket && !fileSendRow(x)).length);
 is('...and the one that asked for a reply, by its ticket', 1,
    lapRows.filter(x => x.verb === 'fleet_send' && x.result === 'ran' && /^[A-Za-z0-9_-]{24,64}$/.test(x.args?.reply_ticket || '')).length);
 is('...and its spawn and its read', 'yes yes', `${lapRows.some(x => x.verb === 'fleet_spawn' && x.result === 'ran') ? 'yes' : 'no'} ${lapRows.some(x => x.verb === 'fleet_read' && x.project === 'toolbox@vm') ? 'yes' : 'no'}`);
 is('...and the refusals it was given', true, lapRows.some(x => x.verb === 'fleet_send' && x.result === 'refused'));
 is('the vm audits the same send, naming the machine and the session', 1,
-   vmRows.filter(x => x.verb === 'fleet_send' && x.origin_host === 'laptop' && x.origin_client === AG && x.subject === 'w1' && x.result === 'ran' && !x.ticket).length);
+   vmRows.filter(x => x.verb === 'fleet_send' && x.origin_host === 'laptop' && x.origin_client === AG && x.subject === 'w1' && x.result === 'ran' && !x.ticket && !fileSendRow(x)).length);
 is('...and the one that asked for a reply, by the same ticket', 1,
    vmRows.filter(x => x.verb === 'fleet_send' && x.result === 'ran' && x.ticket && x.ticket === lapRows.find(y => y.args?.reply_ticket)?.args.reply_ticket).length);
 is('...and the session\'s reads too', true, vmRows.some(x => x.verb === 'fleet_read' && x.result === 'ran') && vmRows.some(x => x.verb === 'GET /api/projects'));

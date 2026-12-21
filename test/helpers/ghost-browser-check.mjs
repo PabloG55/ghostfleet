@@ -28,13 +28,15 @@ import http from 'node:http';
 import net from 'node:net';
 import zlib from 'node:zlib';
 import { spawn, execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as GB from '../../lib/ghost-browser.mjs';
 import * as GS from '../../lib/ghost-state.mjs';
 import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MCP = path.join(root, 'mcp/ghost-browser.mjs');
+// Moves a press's moments where a loaded machine puts them, as the file it is given says (see it).
+const PRESS_TIMING = path.join(root, 'test/helpers/press-timing.mjs');
 // A unix socket's path has a length limit (104 bytes on a Mac), and a Mac's temp folder is long: the
 // suite passes a short folder of its own.
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
@@ -302,10 +304,11 @@ function ghostDir(name, label) {
   fs.writeFileSync(path.join(d, '.ghost.json'), JSON.stringify({ name: label, slug: name, created: 1 }));
   return d;
 }
-function mcp(dir, serve, env = {}) {
+// `node`: flags for node itself, before the tool's path (the run-1 session's --import of press-timing).
+function mcp(dir, serve, env = {}, node = []) {
   const e = { ...process.env, CLAUDE_FLEET_SOCK: 'fleet-test', CLAUDE_FLEET_SLOT: path.basename(dir), ...env };
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete e[k];
-  const p = spawn(process.execPath, [MCP, '--dir', dir, '--serve', serve], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [...node, MCP, '--dir', dir, '--serve', serve], { env: e, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '', err = '', buf = '', id = 0;
   const waits = new Map();
   p.stdout.setEncoding('utf8');
@@ -468,7 +471,9 @@ if (!found.ok) {
     const state = GS.stateDirOf(dir);
     const profile = GS.PROFILE_OF(state);
     const sock = GS.SOCK_OF(state), tok = GS.TOKEN_OF(state);
-    const m = mcp(dir, serveFile);
+    // Its presses are timed as the file `timing` says, and as they are while it says nothing.
+    const timing = path.join(tmp, 'press-timing');
+    const m = mcp(dir, serveFile, { GF_PRESS_TIMING: timing }, [`--import=${pathToFileURL(PRESS_TIMING).href}`]);
     const init = await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     is('the server says it is ghost-browser', 'ghost-browser', init.result?.serverInfo?.name);
     const list = await m.rpc('tools/list', {});
@@ -578,29 +583,40 @@ if (!found.ok) {
     // answer for a second the new page lands long after the answer was read. 750 ms with no hold is
     // the shape a slow runner showed, where the new page lands while the old one is being read.
     const clickDid = () => asked.filter(a => a.action === 'click' && a.did).at(-1);
-    for (const [late, hold, how] of [[680, 1000, 'sends itself 680 ms after the press and its answer is held a second'], [750, 0, 'sends itself 750 ms after the press']]) {
-      await m.call('open', { url: `${site.base}/login?late=${late}${hold ? `&hold=${hold}` : ''}` });
+    // And all four again with the press's moments where a loaded machine puts them, on purpose
+    // (press-timing.mjs): the tool hearing of the press 800 ms late, the press's handler run 300 ms
+    // after it began, and the tool's thread held for 800 ms after the press, so that what the page
+    // sent meanwhile is read in one go. The first and the last turned the frame row red with settle()
+    // as #418 left it, its first window set after the press; the second is the one a window counted
+    // from before the press could lose a late form on, which is why the page's own window is set
+    // after it.
+    for (const [how, words] of [['', ''], ['after 800', ', the tool hearing of the press 800 ms late'], ['before 300', ', the press\'s handler run 300 ms after it began'], ['stall 800', ', the tool\'s thread held 800 ms after the press']]) {
+      fs.writeFileSync(timing, how);
+      for (const [late, hold, form] of [[680, 1000, 'sends itself 680 ms after the press and its answer is held a second'], [750, 0, 'sends itself 750 ms after the press']]) {
+        await m.call('open', { url: `${site.base}/login?late=${late}${hold ? `&hold=${hold}` : ''}` });
+        t = await m.call('tree');
+        await m.call('password', { signin: 'portal', ref: refOf(t.text, /textbox "Password"/), username_ref: refOf(t.text, /textbox "Username"/) });
+        t = await m.call('tree');
+        r = await m.call('click', { ref: refOf(t.text, /button "Sign in"/) });
+        is(`a sign-in form that ${form}${words}: the press went to the code page, which the answer and the server are told`,
+           [true, 'navigated', `${site.base}/login/code`], [r.text.includes(`went to ${site.base}/login/code`), clickDid()?.did?.effect, clickDid()?.did?.url]);
+      }
+      // And the other way: a press that changes the page and goes nowhere says so, and one that changes
+      // nothing while a frame of the page starts loading late (an ad reloading itself, 700 ms after the
+      // press, its answer held 4 s) is answered without waiting for that frame.
+      await m.call('open', { url: `${site.base}/ad-frame?late=700&hold=4000` });
       t = await m.call('tree');
-      await m.call('password', { signin: 'portal', ref: refOf(t.text, /textbox "Password"/), username_ref: refOf(t.text, /textbox "Username"/) });
+      r = await m.call('click', { ref: refOf(t.text, /button "Show more"/) });
+      is(`a press that changes the page and goes nowhere${words}: changed, and so said`, [true, 'changed', `${site.base}/ad-frame?late=700&hold=4000`],
+         [/Something on the page changed/.test(r.text), clickDid()?.did?.effect, clickDid()?.did?.url]);
       t = await m.call('tree');
-      r = await m.call('click', { ref: refOf(t.text, /button "Sign in"/) });
-      is(`a sign-in form that ${how}: the press went to the code page, which the answer and the server are told`,
-         [true, 'navigated', `${site.base}/login/code`], [r.text.includes(`went to ${site.base}/login/code`), clickDid()?.did?.effect, clickDid()?.did?.url]);
+      const ad0 = site.slow();
+      r = await m.call('click', { ref: refOf(t.text, /button "Refresh the ad"/) });
+      const ad1 = site.slow();
+      is(`a press that changes nothing while a frame of the page starts loading late${words}: none, answered while that frame still waits on its answer`,
+         [true, 'none', 1, 0], [/Nothing readable on the page changed/.test(r.text), clickDid()?.did?.effect, ad1.asked - ad0.asked, ad1.answered - ad0.answered]);
     }
-    // And the other way: a press that changes the page and goes nowhere says so, and one that changes
-    // nothing while a frame of the page starts loading late (an ad reloading itself, 700 ms after the
-    // press, its answer held 4 s) is answered without waiting for that frame.
-    await m.call('open', { url: `${site.base}/ad-frame?late=700&hold=4000` });
-    t = await m.call('tree');
-    r = await m.call('click', { ref: refOf(t.text, /button "Show more"/) });
-    is('a press that changes the page and goes nowhere: changed, and so said', [true, 'changed', `${site.base}/ad-frame?late=700&hold=4000`],
-       [/Something on the page changed/.test(r.text), clickDid()?.did?.effect, clickDid()?.did?.url]);
-    t = await m.call('tree');
-    const ad0 = site.slow();
-    r = await m.call('click', { ref: refOf(t.text, /button "Refresh the ad"/) });
-    const ad1 = site.slow();
-    is('a press that changes nothing while a frame of the page starts loading late: none, answered while that frame still waits on its answer',
-       [true, 'none', 1, 0], [/Nothing readable on the page changed/.test(r.text), clickDid()?.did?.effect, ad1.asked - ad0.asked, ad1.answered - ad0.answered]);
+    fs.writeFileSync(timing, '');
     // A code goes only into a field that reads as one: the engine refuses any other itself, though the
     // check here let it (SET_FN), and a field marked only by its autocomplete takes one, and takes
     // another once that autocomplete has been turned off.

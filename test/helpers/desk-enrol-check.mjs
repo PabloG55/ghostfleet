@@ -16,7 +16,7 @@
 //     shot at 390 and 360 wide, in English and in Spanish.
 // Prints one row per line, name \x1f want \x1f got; the browser half is #SKIP with no Chrome.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -595,7 +595,7 @@ try {
 } finally {
   if (browser) { try { await browser.close(); } catch {} }
   if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
-  if (!process.env.KEEP_DESK_ENROL_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  if (!process.env.KEEP_DESK_ENROL_CHECK) rmDir(tmp);
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

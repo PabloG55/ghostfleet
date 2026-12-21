@@ -63,6 +63,8 @@ export const adapterExtras = {
   since: api.getSince,
   watches: api.getWatches,
   watchPr: api.watchPr,
+  // permission dialogs waiting on the owner (web/ui/asks.jsx): [{ project, session, since, prompt }]
+  asks: api.getAsks,
   reviews: api.getShots,
   review: api.getShotsRun,
   saveReview: api.postShotsVerdict,

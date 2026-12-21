@@ -26,7 +26,7 @@
 // Prints one row per line, name \x1f want \x1f got. CONSENT_CHECK_SOURCE=<dir> copies the runtime
 // from there instead of this checkout, which is how these rows are watched going red.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -233,5 +233,5 @@ try {
   try { server?.kill('SIGTERM'); } catch {}
   try { execFileSync('tmux', ['-L', 'cf-ghosts', 'kill-server'], { env, stdio: 'ignore' }); } catch {}
   process.stdout.write(rows.join('\n') + '\n');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  rmDir(tmp);
 }

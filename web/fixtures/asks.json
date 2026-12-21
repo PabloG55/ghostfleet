@@ -1,0 +1,41 @@
+{
+ "ok": true,
+ "asks": [
+  {
+   "project": "acme-api",
+   "session": "api-fix",
+   "since_ago": 240,
+   "prompt": {
+    "kind": "permission",
+    "agent": "claude",
+    "tool": "Bash command",
+    "command": "pnpm test --filter api -- --runInBand",
+    "question": "Do you want to proceed?",
+    "options": [
+     { "n": "1", "label": "Yes" },
+     { "n": "2", "label": "Yes, and don't ask again for pnpm test commands in ~/src/acme-api" },
+     { "n": "3", "label": "No, and tell Claude what to do differently (esc)" }
+    ],
+    "fingerprint": "a1c3e5f700000001"
+   }
+  },
+  {
+   "project": "acme-api",
+   "session": "docs-pass",
+   "since_ago": 45,
+   "prompt": {
+    "kind": "permission",
+    "agent": "claude",
+    "tool": "Edit file",
+    "command": "docs/api/rate-limits.md",
+    "question": "Do you want to make this edit to rate-limits.md?",
+    "options": [
+     { "n": "1", "label": "Yes" },
+     { "n": "2", "label": "Yes, allow all edits during this session (shift+tab)" },
+     { "n": "3", "label": "No, and tell Claude what to do differently (esc)" }
+    ],
+    "fingerprint": "a1c3e5f700000002"
+   }
+  }
+ ]
+}

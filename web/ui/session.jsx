@@ -50,7 +50,7 @@ function answerLabel(prompt, label) {
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
 // `said`: why the last answer did not go in, in the page's words (SessionView `refused`), drawn in
 // the card under the answers rather than in a toast, which on a phone lay over the first of them.
-function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null, said = '' }) {
+export function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null, said = '' }) {
   // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
   // no answer under the finger about to press it again.
   const saidLine = <p class="ask-said err" role="status" aria-live="polite">{said}</p>;

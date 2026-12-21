@@ -732,7 +732,7 @@ const SHELL = [
   './fixtures/ports-acme-api-docs-pass.json',
   './fixtures/grid-scratch-leftovers.json', './fixtures/ports-scratch-playground.json', './fixtures/session-scratch-playground.json',
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
-  './fixtures/waiting.json', './fixtures/since.json',
+  './fixtures/waiting.json', './fixtures/since.json', './fixtures/asks.json',
   './fixtures/usage.json',
   './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
@@ -819,6 +819,16 @@ function pushText(d) {
     return { title: n === 1 ? '1 thing waits on you' : `${n} things wait on you`,
              body: 'while you were away — open ghostfleet to see what happened' };
   }
+  // A PERMISSION DIALOG (fleet-serve, lib/permission-asks.mjs): a session waits for the owner to
+  // approve a tool call. `tool` is a word from an enum, never Claude's label; the command itself is
+  // on the card the tap opens, read over the authenticated API, and never in a payload.
+  if (d.kind === 'permission') {
+    const TOOL = { command: 'run a command', edit: 'edit a file', fetch: 'fetch from the web', mcp: 'use an MCP tool', tool: 'use a tool' };
+    if (n === 1 && named.length === 1)
+      return { title: `${named[0].session} asks to ${TOOL[named[0].tool] || TOOL.tool}`, body: `${named[0].project} · open to approve or deny` };
+    return n === 1 ? { title: 'a session asks to use a tool', body: 'open ghostfleet to approve or deny' }
+      : { title: `${n} sessions wait for your OK`, body: named.length ? named.map(x => `${x.project}/${x.session}`).join(' · ') : 'open ghostfleet to approve or deny' };
+  }
   const kind = d.kind === 'needs-you' ? 'needs-you' : d.kind === 'mixed' ? 'mixed' : 'answer';
   const verb = kind === 'needs-you' ? 'needs you' : kind === 'mixed' ? 'needs you' : 'has an answer';
   if (n === 1) {
@@ -876,7 +886,7 @@ self.addEventListener('push', e => {
     icon: './icons/icon-192.png',
     badge: './icons/icon-192.png',
     // WHICH SCREEN A TAP OPENS, from the payload's one-word enum (fleet-serve pushPayload).
-    data: { at: (d && d.at) || 0, open: d && (d.open === 'jarvis' || d.open === 'waiting') ? d.open : '' },
+    data: { at: (d && d.at) || 0, open: d && (d.open === 'jarvis' || d.open === 'waiting' || d.open === 'asks') ? d.open : '' },
   }));
 });
 
@@ -891,7 +901,7 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   // ...AND A SECOND: an item a master is waiting on opens the Queue, where the list is.
   const open = e.notification.data && e.notification.data.open;
-  const to = open === 'jarvis' || open === 'waiting' ? open : '';
+  const to = open === 'jarvis' || open === 'waiting' || open === 'asks' ? open : '';
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) if ('focus' in c) {

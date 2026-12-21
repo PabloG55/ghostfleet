@@ -10,6 +10,7 @@
 // The short dir is the suite's own: a unix socket's path has a length limit (104 bytes on a Mac).
 // GB_GUARD_SOURCE runs another tree's code against these rows (how each was watched go red).
 // Prints one row per line, name \x1f want \x1f got.
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import { start as portal, reserveStubPorts } from './stub-portal.mjs';
 import { stubControl } from './stub-control.mjs';
+import { rmDir } from './reap.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = process.env.GB_GUARD_SOURCE || root;
@@ -1256,7 +1258,7 @@ try {
   if (ctl) await ctl.close();
   if (sctl) await sctl.close();
   if (server) { const s = server; s.kill('SIGTERM'); await new Promise(r => { s.once('exit', r); setTimeout(r, 4000); }); }
-  if (!process.env.KEEP_GUARD_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
+  if (!process.env.KEEP_GUARD_CHECK) { rmDir(tmp); fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

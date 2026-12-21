@@ -62,9 +62,10 @@ import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
-import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
+import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
+import * as PA from '../lib/permission-asks.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -900,7 +901,7 @@ const TOOLS_ALLOWED = {
   // The class of a wake or a reopen, minus the conversation: and so it refuses a lead that one
   // of those would bring back (see the check in runVerb), rather than starting a new one over it.
   fleet_lead_start:      { fields: ['project'],                                write: true, subject: 'project' },
-  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'reuse', 'force_new'],
+  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'reuse', 'force_new'],
                            write: true, passkey: true, subject: 'name' },
   fleet_stop:            { fields: ['project', 'session', 'reclaim', 'force'], write: true, passkey: true, subject: 'session' },
   fleet_rename:          { fields: ['project', 'session', 'new_name'],         write: true, passkey: true, subject: 'session' },
@@ -1198,6 +1199,10 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // ever read. Said as what happened to the message, with fleet-send's reason after it.
   const undelivered = tool === 'fleet_send' && typeof out === 'object' && !out.isError && out.code !== 0;
   if (undelivered) text = undeliveredText(args.session, text);
+  // AN ANSWER, TAKEN OR REFUSED, MEANS THE PANE MOVED: its dialog was answered, or it was not the one
+  // the tap named. The asks card (fleetAsks) re-reads a pane only when its status record changes, so
+  // without this the card would go on showing what was just answered, or the dialog the tap missed.
+  if (tool === 'fleet_answer' && t) askCache.delete(`${t.sock}/${args.session}`);
   if (tool === 'fleet_answer' && /^fleet-answer: the prompt changed/m.test(text))
     return { status: 409, json: { ok: false, changed: true, text: text.replace(/^fleet-answer: /, '') } };
   // A WAKE THAT DID NOT WAKE IS A FAILURE, for the send's reason. fleet-hibernate exits 1
@@ -1823,7 +1828,9 @@ function hostRefused(req, c) {
 // travel are matched against NAME_OK first. The sender never opens a transcript — its
 // whole input is the status files the hook writes, and those hold a status word, not
 // prose.
-const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'watch']);
+const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission', 'watch']);
+// A permission dialog's tool, as lib/permission-asks.mjs toolKind() words it: an enum, never the label.
+const TOOL_KINDS = new Set(['command', 'edit', 'fetch', 'mcp', 'tool']);
 // Deliberately narrow, and deliberately NOT a sanitiser: a name that does not look like
 // a name is dropped rather than trimmed into one. Project names come from the projects
 // file (a space is legal in a folder name) and session names from fleet-rename, which
@@ -2006,6 +2013,9 @@ export function pushPayload(events, detail) {
   // Projects screen), wherever the app was left: the answer is a reply to the item, not
   // whatever session happened to be on screen.
   else if (events.length && events.every(e => e.kind === 'waiting' || e.login)) out.open = 'waiting';
+  // A push that is only about permission dialogs opens the first page, where their card is: each
+  // one is answered there with Approve or Deny (web/ui/asks.jsx), whatever screen the app was on.
+  else if (events.length && events.every(e => e.kind === 'permission')) out.open = 'asks';
   // AN ACCOUNT NOTICE (fleet-accounts) is the one kind that is not about a session: which
   // profile moved to which login, or ran out until when. Same rule as the rest — every key
   // literal, every name through NAME_OK, numbers as numbers — so web/sw.js composes the
@@ -2041,7 +2051,8 @@ export function pushPayload(events, detail) {
     for (const e of events.slice(0, 4)) {
       const project = safeName(e.project), session = safeName(e.session);
       if (project && session) sessions.push({ project, session, kind: PUSH_KINDS.has(e.kind) ? e.kind : 'answer',
-        ...(e.login && safeName(e.server) ? { server: safeName(e.server) } : {}) });
+        ...(e.login && safeName(e.server) ? { server: safeName(e.server) } : {}),
+        ...(e.kind === 'permission' && TOOL_KINDS.has(e.tool) ? { tool: e.tool } : {}) });
     }
     if (sessions.length) out.sessions = sessions;
   }
@@ -2213,7 +2224,10 @@ export function pushEvents(rows) {
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
   if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
-  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;   // account, waiting
+  // account, waiting — and `permission`, A WORKER'S TOOL CALL, which the switch must never filter:
+  // the switch exists because a worker's block is usually its lead's to clear, and a tool call is
+  // the one block no lead may clear (bin/fleet-answer refuses an agent's approving key).
+  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;
   return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
 }
 // The fleet's answer to "is this session a worker", for one tick. `parents(sock)` is the set of
@@ -2454,6 +2468,21 @@ const waitingSeen = new Map();    // sock -> the waiting keys at the last scan
 function shownToPhone() {
   const jHide = jarvis.enabled() ? null : jarvis.readMarkerFile();
   return projects().filter(t => !(jHide && t.name === jHide.name && t.profile === jHide.profile));
+}
+
+// ── PERMISSION DIALOGS, fleet-wide (lib/permission-asks.mjs) ──────────────────
+// Every tool call a session is waiting on a human for, across the projects `list` names, read off
+// the need-you panes with the same detector and the same capture /api/pane serves the phone — so a
+// card's fingerprint is the one fleet-answer --expect compares against, and an Approve from the card
+// lands only on the dialog the card showed. One cache for the push and the route: a scan every three
+// seconds and an open card polling beside it capture a need-you pane once per record change between them.
+const askCache = new Map();
+const askSeen = new Map();
+export async function fleetAsks(list = shownToPhone(), rows = scanFleet()) {
+  const bySock = new Map(list.map(t => [t.sock, t]));
+  const projectOf = new Map(list.map(t => [t.sock, t.name]));
+  return PA.collectAsks(rows, { projectOf, cache: askCache, now: now(),
+    capture: async (sock, slot) => { const t = bySock.get(sock); if (!t) return null; const r = await paneCapture(t, slot, 0); return r.error ? null : r.pane; } });
 }
 
 // ── the Claude accounts each listed profile runs on (fleet-accounts) ─────────
@@ -2808,7 +2837,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2819,6 +2848,10 @@ async function pushTick() {
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
+  // ONE PUSH PER DIALOG (PA.askEvents): a session showing a permission dialog it was not showing at
+  // the last scan. Its need-you above is the same moment, and for a worker it is usually filtered
+  // out by the device's workers switch; this one never is (isWorkerEvent).
+  try { fresh.push(...PA.askEvents(await fleetAsks(shownToPhone(), rows), askSeen)); } catch (e) { log('push: asks failed:', e.message); }
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -3333,6 +3366,10 @@ const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secret
 //                agents switch on (`fleet-serve pair --agents on <host>`, stored as `agents: true`
 //                on the peer record; absent is off). Run on the machine being acted on, so the
 //                machine that would be worked decides whether it can be
+//   A FILE       fleet_send_file's first half: POST /api/attach with kind 'file', behind the same
+//                switch as a send, because a file exists here only to be named in the send that
+//                follows it (the photo's reasoning, pairAllows below). A photo stays the phone's:
+//                a session's attach is a file, stored as the bytes it sent and never converted
 // Everything else is refused by name — adding a project, choosing a folder (spawn's reuse, in
 // runVerb), and every passkey verb but spawn, whose gate here is the switch. A refusal names the
 // switch, so the lead that hits one can tell the owner exactly what to type, and where.
@@ -3341,18 +3378,31 @@ const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secret
 // the switch governs is what the fleet's own tools do, which is the ask. Said in docs/mobile.md.
 const AGENT_READS = new Set(['fleet_list', 'fleet_read', 'fleet_inbox']);
 const AGENT_ACTS = new Set(['fleet_send', 'fleet_interrupt', 'fleet_spawn']);
-const AGENT_WORDS = 'list, projects, read and inbox to read; send, interrupt and spawn to act, while this machine allows it';
-// null when a session's tools may make this request, or the words that say why not.
+const AGENT_WORDS = 'list, projects, read and inbox to read; send, a file, interrupt and spawn to act, while this machine allows it';
+// THE REFUSAL NAMES THE MACHINE TWICE, because it is read on the OTHER one. It used to say
+// "run on 'vm' (this machine)", and the session reading it sits on the laptop, where "this
+// machine" means the laptop: the one place the command does nothing. So it names the machine to
+// type it on and the one not to, and `needs`/`cmd`/`machine` ride beside the words for a caller
+// that wants to say it in its own terms (mcp/fleet-remote.mjs refusal).
+function switchedOff(what, peer) {
+  const here = P.selfLabel(peers());
+  const cmd = `fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
+  return { needs: 'agents', cmd, machine: here,
+           text: `${what} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${here}': its sessions may read here, not act. `
+             + `To let them send, hand over files, interrupt and spawn, type this on '${here}', the machine being acted on${peer ? ` (not on '${peer.label}', where the session is)` : ''}: ${cmd}` };
+}
+// null when a session's tools may make this request, or why not: the words, or {text, needs,
+// cmd, machine} when what is missing is this machine's switch.
 export function agentRefuses(method, p, body, peer) {
   if (method === 'GET') return PAIR_READS.has(p) ? null : `GET ${p} is not something a paired machine's session may ask for — its tools cross with ${AGENT_WORDS}`;
+  if (method === 'POST' && p === '/api/attach') {
+    if (body?.kind !== 'file') return `a photo is the phone's to send — a session's tools hand over a file (fleet_send_file), which crosses as kind 'file'`;
+    return peer && peer.agents === true ? null : switchedOff('a file', peer);
+  }
   const tool = method === 'POST' && p === '/api/verb' ? String(body?.tool || '') : '';
   if (!tool) return `${method} ${p} does not cross for a session's tools — they cross with ${AGENT_WORDS}`;
   if (AGENT_READS.has(tool)) return null;
-  if (AGENT_ACTS.has(tool)) {
-    if (peer && peer.agents === true) return null;
-    return `${tool} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${P.selfLabel(peers())}': its sessions may read here, not act. `
-      + `To let them send, interrupt and spawn, run on '${P.selfLabel(peers())}' (this machine): fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
-  }
+  if (AGENT_ACTS.has(tool)) return peer && peer.agents === true ? null : switchedOff(tool, peer);
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
 const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
@@ -3619,13 +3669,16 @@ async function pairAuth(req, res, p, url, ip) {
   if (replying) {
     // checked in pairReply, against this machine's own ticket
   } else if (agent) {
-    const why = agentRefuses(req.method, p, body, r.peer);
-    if (why) {
-      const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80) : null;
-      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : `${req.method} ${p}`,
-                    project: named, subject: named || '-', result: 'refused', output: why });
+    const no = agentRefuses(req.method, p, body, r.peer);
+    if (no) {
+      const why = typeof no === 'string' ? { text: no } : no;
+      const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80)
+        : p === '/api/attach' && typeof body?.project === 'string' ? body.project.slice(0, 80) : null;
+      // A refused file is an `attach`, the verb its stored twin is audited under, so one filter finds both.
+      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : req.method === 'POST' && p === '/api/attach' ? 'attach' : `${req.method} ${p}`,
+                    project: named, subject: named || '-', result: 'refused', output: why.text });
       log(`pair: refused ${r.peer.label}'s session ${agent.sock}/${agent.sess}: ${String(body.tool || p)}`);
-      send(res, 403, { ok: false, text: why });
+      send(res, 403, { ok: false, ...why });
       return null;
     }
   } else if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
@@ -5579,6 +5632,19 @@ async function api(req, res, url, ip) {
     return send(res, 200, { idle: a.idle, locked: a.locked });
   }
 
+  // PERMISSION DIALOGS (lib/permission-asks.mjs): every tool call a session is waiting on the owner
+  // to approve, for the card on the first page (web/ui/asks.jsx). Each carries the dialog as /api/pane
+  // serves it, fingerprint included, and is answered through /api/verb fleet_answer like the chat's
+  // own card: fleet-answer re-reads the pane and refuses a tap whose dialog is no longer there.
+  //   NOT A PAIRING READ, and not a session's: fleet_answer does not cross a pairing (PAIR_VERBS),
+  // so a card shown to another machine would offer buttons it cannot press, and an agent has no
+  // business holding a list of what it may not approve.
+  if (p === '/api/asks' && req.method === 'GET') {
+    if (req.client.pair || req.client.agent) return send(res, 403, { ok: false, text: 'the permission dialogs are answered on this machine\'s own devices only' });
+    const asks = await fleetAsks(shownTo(req));
+    return send(res, 200, { ok: true, at: now(), asks: asks.map(a => ({ project: a.project, session: a.session, since: a.since, prompt: a.prompt })) });
+  }
+
   // SINCE YOU LEFT (lib/since-you-left.mjs): asked by the app when it opens or comes back on
   // screen. A return — nothing typed here for the away threshold — answers the card for the
   // time away and records that it was shown, so the same absence never answers a second one.
@@ -5757,6 +5823,25 @@ async function api(req, res, url, ip) {
     let buf;
     try { buf = Buffer.from(String(body.data || ''), 'base64'); }
     catch { return send(res, 400, { ok: false, text: "'data' is not base64" }); }
+    // A FILE, NOT A PHOTO (fleet_send_file from a session on the paired machine): stored as the
+    // bytes that came, in the session's file store beside its photos — the one the Telegram
+    // channel's files use — under the cap of the hop it rode (PAIR_FILE_MAX_BYTES says why).
+    // Never sniffed or converted: what was sent is what the session reads.
+    if (body.kind === 'file') {
+      const st = storeFile({ buf, name: typeof body.name === 'string' ? body.name : '', sock: rp.t.sock, session,
+                             fleetDir: defaultFleetDir(), max: PAIR_FILE_MAX_BYTES });
+      if (!st.ok) return send(res, st.status, { ok: false, text: st.status === 413
+        ? `${st.text}: a file crosses machines inside one signed request, read whole on this side, so it is held to a photo's size` : st.text });
+      log(`attach: ${session} <- file ${Math.round(st.bytes / 1024)} KB${st.dropped ? ` (${st.dropped} older dropped)` : ''}`);
+      try {
+        auditAppend({ ts: now(), client: req.client.id, ip, verb: 'attach', project: rp.t.name,
+          ...(req.client.pair ? { via: 'pair', origin_host: req.client.pair.label, origin_client: req.client.onBehalf || 'host' } : {}),
+          ...(req.client.agent ? { origin_session: `${req.client.agent.sock}/${req.client.agent.sess}` } : {}),
+          subject: session, result: 'ran',
+          output: `${path.basename(st.path)} ${st.bytes} bytes, a file${st.dropped ? `, ${st.dropped} older dropped` : ''}` });
+      } catch {}
+      return send(res, 201, { ok: true, path: st.path, bytes: st.bytes, kind: 'file', dropped: st.dropped });
+    }
     // lib/attach.mjs: the same store, refusals and quota the Telegram channel uses.
     const st = storePhoto({ buf, sock: rp.t.sock, session, fleetDir: defaultFleetDir() });
     if (!st.ok) return send(res, st.status, { ok: false, text: st.text });
