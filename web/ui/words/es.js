@@ -368,7 +368,7 @@ export default {
   'sess.stopRmMenu': 'Detener y borrar worktree…',
   'sess.details': 'Detalles…',
   'watch.ask': 'Avísame cuando el PR {pr} esté {when}',
-  'watch.merged': 'fusionado',
+  'watch.merged': 'integrado',
   'watch.green': 'en verde',
   'watch.closed': 'cerrado',
   'watch.set': 'Vigilando el PR {pr}: te llega un aviso cuando esté {when}.',
