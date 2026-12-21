@@ -29827,6 +29827,16 @@ if [ -d "$ROOT/web" ]; then
   #   to the wake instead of the start: 10, the start look, the verb asked ("fleet_wake scratch"),
   #   the paired verb, and the failure sheet, which never came, because the fixture's wake says yes
   #   to anything. The failure sheet's "Try again" wired to the wake: 2, the retry row a size.
+  #   The sea in flight is read at the render that marks the camera close, not 150 ms after the
+  #   tap: a slow runner's first frames came later than that and the row said "flying far" of a
+  #   flight that landed. And the flight is told its time by its frames (50 ms each), not by the
+  #   wall: a frame later than the whole 420 ms flight IS the whole flight, the camera lands before
+  #   the render that says near, and the read said "still near 20 bobbing" of a flight with no
+  #   middle (a macOS runner, with the frames held 300 ms). Asked twice a size, once with every
+  #   frame held 500 ms. Watched red, with every frame held 500 ms: the 150 ms read, 2, "flying far
+  #   0 bobbing" a size; the wait on the wall's time, 2, "still near 20 bobbing" a size (the CI
+  #   value). The boats' in-flight pause taken out of the built CSS: 4, every in-flight row and no
+  #   other, "flying near 20 bobbing", so the read still asks a flight and not only its end.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
@@ -42208,6 +42218,17 @@ fi
 # sat out the frame's 4 s and read its new page as changed). A late check on a navigation that has
 # landed rather than one that has started turns nothing red: a call into a page whose navigation is
 # pending does not return until it lands, so signature() waits for it either way.
+#   Each of those four presses is asked again under three timings put into the MCP server by
+# test/helpers/press-timing.mjs, because both of them are races and a plain rerun proves nothing:
+# the tool hearing of the press 800 ms late, the press's handler run 300 ms after the press began,
+# and the tool's thread held 800 ms just after the press (so the window's answer and the frame's
+# load are read off the wire together). 12 rows. Watched red, one break at a time: settle() as #418
+# left it, its first window set after the press (2: the frame row, late and held, each answered
+# changed with the frame's 4 s waited out, exactly the red a loaded macOS runner showed); the window
+# armed before the press but its end taken by a .then() rather than as the answer is read (1: the
+# frame row, held); the second window counted from the end of the first instead of set after the
+# press (2: the 680 and 750 rows with the handler late, both none); and what was loading at the
+# window's end ignored, every load waited (2: the frame row, late and held).
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"
