@@ -37,7 +37,8 @@
 // --shots keeps run.txt (every MCP call and its answer, in order) and the `look` pictures in DIR;
 // without it they go in the run folder and leave with it. GB_LEAK_SOURCE runs another tree's code
 // against these rows (how each was watched go red). Prints one row per line, name \x1f want \x1f got.
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -171,7 +172,7 @@ const STORES = [['the home folder', os.homedir()], ['the ghosts\' profile, ~/.cl
   ['the browsers\' state root (lib/ghost-state.mjs)', GST.stateRoot()], ['tmux', process.env.TMUX_TMPDIR]];
 const outside = STORES.filter(([, p]) => !p || !inside(p)).map(([l]) => l);
 is(`every store this run touches is inside its own folder, as the libs in this process resolve them (${STORES.length})`, [], outside);
-if (outside.length) { console.log(rows.join('\n')); fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); process.exit(0); }
+if (outside.length) { console.log(rows.join('\n')); rmDir(tmp); fs.rmSync(HOME, { recursive: true, force: true }); process.exit(0); }
 const env = { ...process.env };
 
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -504,7 +505,7 @@ try {
 }
 
 // With no browser there is nothing of the fill's to search: the rows so far, and the skip.
-if (noBrowser) { if (!process.env.KEEP_LEAK_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); } console.log(rows.join('\n')); process.exit(0); }
+if (noBrowser) { if (!process.env.KEEP_LEAK_CHECK) { rmDir(tmp); fs.rmSync(HOME, { recursive: true, force: true }); } console.log(rows.join('\n')); process.exit(0); }
 
 // ── THE SEARCH ──────────────────────────────────────────────────────────────────────────────────
 // First, that it can find: each value written in each way a sink could hold it, inside other
@@ -553,6 +554,6 @@ const said = hitsIn(Buffer.from(`${summary}\n${rows.join('\n')}`));
 is('no byte of a value in the rows and counts this helper prints', 0, said.length);
 if (!said.length) fs.writeFileSync(path.join(SHOTS, 'search.txt'), `${summary}\n`);
 const out = said.length ? rows.map(r => { const [n, w] = r.split('\x1f'); return [n, w, JSON.stringify('(withheld: it would carry a value)')].join('\x1f'); }) : rows;
-if (!process.env.KEEP_LEAK_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(HOME, { recursive: true, force: true }); }
+if (!process.env.KEEP_LEAK_CHECK) { rmDir(tmp); fs.rmSync(HOME, { recursive: true, force: true }); }
 console.log(out.join('\n'));
 process.exit(0);

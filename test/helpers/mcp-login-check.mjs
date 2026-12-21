@@ -1,6 +1,6 @@
 // Two isolated hosts and an in-memory listener; no provider or live session is contacted.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -216,5 +216,5 @@ finally {
   for (const child of kids) { child.kill('SIGKILL'); await new Promise(r => child.exitCode !== null || child.signalCode !== null ? r() : child.once('exit', r)); }
   listener.close();
   console.log(rows.join('\n'));
-  fs.rmSync(T, { recursive: true, force: true });
+  rmDir(T);
 }

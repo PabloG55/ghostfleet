@@ -20,7 +20,7 @@
 // the run (a unix socket's path has a length limit, and a Mac's temp folder is long), and,
 // optionally, a folder for the sheet's photographs at 390pt, dark and light.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -754,6 +754,6 @@ try {
 }
 
 console.log(rows.join('\n'));
-fs.rmSync(tmp, { recursive: true, force: true });
+rmDir(tmp);
 fs.rmSync(HOME, { recursive: true, force: true });
 process.exit(0);

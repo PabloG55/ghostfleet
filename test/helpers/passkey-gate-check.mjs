@@ -21,7 +21,7 @@
 // revision exported to a folder), which is how each row is watched red at the revision before.
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -373,6 +373,6 @@ try {
      [/const ONCE_ONLY = new Set\(\[[^\]]*'enrol'/.test(card), /a\.enrol\) return t\('ghosts\.hold\.enrol'\)/.test(card)]);
 }
 
-if (!process.env.KEEP_PASSKEY_GATE_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(TT, { recursive: true, force: true }); }
+if (!process.env.KEEP_PASSKEY_GATE_CHECK) { rmDir(tmp); rmDir(TT); }
 else console.error(`kept ${tmp}`);
 console.log(rows.join('\n'));

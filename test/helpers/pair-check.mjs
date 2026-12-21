@@ -18,7 +18,7 @@
 // pattern — and titled the way the suite's orphan sweep recognises, so a killed run's
 // leftovers are still found.
 import './isolated.mjs';
-import './reap.mjs';
+import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -42,7 +42,7 @@ if (!process.env.TMUX_TMPDIR) { process.env.TMUX_TMPDIR = path.join(T, 'tx'); fs
 function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });

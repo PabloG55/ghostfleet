@@ -13,7 +13,7 @@
 //   node ghost-signins-check.mjs <short dir>   the suite's own: the control socket's path is the
 //                                              home plus 63 bytes, and a Mac holds 103
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -692,7 +692,7 @@ try {
   if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
   if (imapStub) await imapStub.close();
   if (ctl) await ctl.close();
-  if (!process.env.KEEP_SIGNINS_CHECK) { fs.rmSync(tmp, { recursive: true, force: true }); if (under) fs.rmSync(HOME, { recursive: true, force: true }); }
+  if (!process.env.KEEP_SIGNINS_CHECK) { rmDir(tmp); if (under) fs.rmSync(HOME, { recursive: true, force: true }); }
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

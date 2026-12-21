@@ -1,6 +1,6 @@
 // Exercise the governor's real functions in one shell: the empty-pass cache must survive
 // ticks. All commands see a private HOME, fleet directory and tmux namespace.
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -191,5 +191,5 @@ row 'ignoring the resource ceiling releases parks even with a cached plan' resum
   }
 } finally {
   if (measure) spawnSync(realTmux, ['-L', 'cf-acme-api', 'kill-server'], { env });
-  fs.rmSync(dir, { recursive: true, force: true });
+  rmDir(dir);
 }

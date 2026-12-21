@@ -1,4 +1,5 @@
 // A throwaway demo daemon: exercise the actual shared modal, phone sheet and Settings.
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -30,6 +30,23 @@ export function killTmux(dir, depth = 4) {
 // Only ever a directory the caller made: never the run's own $TMUX_TMPDIR, which other groups use.
 export function reapTmux(dir) { dirs.add(dir); }
 
+// A directory the caller made, its tmux servers killed FIRST and then removed. Removed the other
+// way round, its sockets went with it, and the reap above (on exit, after the helper's own
+// teardown) found an empty path: every server under it lived on with no path left to reach it by,
+// and with whatever it was running. A Claude sign-in's pane was one, working in the worktree the
+// helper ran from. So a helper whose servers live under a folder of its own ends with rmDir(that
+// folder), never with a bare fs.rmSync of it; the suite sweeps the helpers for the bare form.
+//   Never the run's namespace, nor a folder holding it: that is every other group's servers too.
+export function rmDir(dir) {
+  if (!dir) return;
+  const canon = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const run = process.env.GF_TEST_RUN ? canon(process.env.GF_TEST_RUN) : '';
+  const d = canon(dir);
+  if (run && (run === d || run.startsWith(d + path.sep))) throw new Error(`rmDir: ${dir} holds the run's own namespace`);
+  killTmux(dir);
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+}
+
 function descendants() {
   let out = '';
   try { out = execFileSync('ps', ['-A', '-o', 'pid=', '-o', 'ppid='], { encoding: 'utf8', timeout: 5000 }); } catch { return []; }
