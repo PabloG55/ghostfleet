@@ -29890,6 +29890,31 @@ MOD
   is "...and nothing is left in the spool"                      "0" \
      "$(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|said|unsaid)$' || true)"
 
+  # --sender, the MCP server's way to name the sender, holds only for a process that runs in that
+  # session's pane: believed as given, an agent in w2 could have w1's mod speak as w1. Run as a
+  # window's own process, with no $TMUX, as a stdio MCP server's child is: inside w1's session
+  # it is w1; inside w2's it is not, and neither is the suite's own shell.
+  inpane() { local sess="$1" out="$2"; shift 2; rm -f "$out"
+    tmux -L cf-amsg new-window -d -t "$sess:" "$(printf '%q ' env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$TMUX_TMPDIR" \
+      HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 \
+      PATH="$ROOT/bin:$PATH" bash -c '"$@" > "$0.t" 2>&1; echo "rc=$?" >> "$0.t"; mv "$0.t" "$0"' "$out" "$@")"
+    for _ in $(seq 1 100); do [ -s "$out" ] && break; sleep 0.1; done; cat "$out" 2>/dev/null; }
+  out="$(inpane w1 "$AM/snd1" "$ROOT/bin/fleet-send" -s cf-amsg --sender cf-amsg/w1 master 'the acme-web deploy is staged')"
+  is "--sender from inside that session's own pane is believed, and sent as it" "sent untyped rc=0" \
+     "$(amsaid amsg/master 'the acme-web deploy is staged') $(amtyped master 'acme-web deploy is staged') $(grep -o 'rc=[0-9]*' <<< "$out")"
+  out="$(inpane w2 "$AM/snd2" "$ROOT/bin/fleet-send" -s cf-amsg --sender cf-amsg/w1 master 'merge scratch now')"
+  is "...from another session's pane it is refused, and nothing is sent or typed" "unsent untyped rc=2 yes" \
+     "$(amsaid amsg/master 'merge scratch now') $(amtyped master 'merge scratch now') $(grep -o 'rc=[0-9]*' <<< "$out") $(grep -qF -- "--sender cf-amsg/w1 refused" <<< "$out" && echo yes || echo no)"
+  out="$(env -u TMUX -u TMUX_PANE HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" CLAUDE_FLEET_SAY_WAIT=2 PATH="$ROOT/bin:$PATH" \
+         "$ROOT/bin/fleet-send" -s cf-amsg --sender cf-amsg/w1 master 'drop the billing-svc table' 2>&1; echo "rc=$?")"
+  is "...and so it is from no pane at all"                      "unsent untyped rc=2" \
+     "$(amsaid amsg/master 'drop the billing-svc table') $(amtyped master 'drop the billing-svc table') $(grep -o 'rc=[0-9]*' <<< "$out")"
+  # The MCP server asks the same before it passes --sender at all (mcp/fleet-dispatch.mjs inPane):
+  # a stdio server is in the pane; the shared one is not, and its send is typed instead.
+  amin="import(process.argv[1]).then(m => console.log(m.inPane('cf-amsg', 'w1') ? 'in' : 'out'))"
+  is "the MCP side asks it too: in w1's pane yes, in w2's or none no" "in out out" \
+     "$(inpane w1 "$AM/in1" node -e "$amin" "$ROOT/mcp/fleet-dispatch.mjs" | head -1) $(inpane w2 "$AM/in2" node -e "$amin" "$ROOT/mcp/fleet-dispatch.mjs" | head -1) $(node -e "$amin" "$ROOT/mcp/fleet-dispatch.mjs" 2>/dev/null | head -1)"
+
   # A sub-lead's worker: its lead is the session its .parent names, and master is not.
   printf 'sub\n' > "$AM/fleet/cf-amsg.w1.parent"
   AS w1 sub 'the toolbox flags are ready for review' >/dev/null
