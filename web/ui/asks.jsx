@@ -13,15 +13,18 @@
 // is read again, so what is on screen is what the pane shows now.
 //   An adapter without `asks` (the team app) draws nothing.
 //
-// FOLDED UNTIL ASKED: one line at the foot of the sea, "2 waiting for your OK · api-fix: Bash command",
-// and a tap opens the cards. Open, it is up to 62% of the page tall and as wide as a reading column,
-// and the sea under it is where a fleet's boats sit once the map comes in close: drawn open on every
-// visit it covered them, and a pointer moved onto a boat landed on the card. It opens by itself when
-// the app was opened FOR it (the permission push, web/src/phone.jsx calls openAsks), which is the one
-// time it is certainly what the owner came for.
-import { useState, useEffect } from 'preact/hooks';
+// A ONE-LINE SUMMARY ON THE PAGE, THE CARDS IN A DIALOG. At the foot of the sea, as an overlay that
+// moves nothing: "2 waiting for your OK · api-fix: Bash command". Tapping it opens the cards in the
+// app's own dialog (ui.jsx Modal, sheet): a centred modal on a desk, a bottom sheet on a phone, the
+// same one the Claude sign-in and the new-passkey notice open in. Anything raised to the owner
+// while they are on a screen opens that way and is never an inline card. Drawn in place, open on
+// every visit, the cards covered the boats at the left of the map. Esc and a tap beside the dialog
+// close it, and the focus goes back to the line. It opens by itself when the app was opened FOR it
+// (the permission push: web/src/phone.jsx calls openAsks), the one time it is certainly what the
+// owner came for.
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { usePoll, toast } from './ui.jsx';
+import { usePoll, toast, Modal } from './ui.jsx';
 import { PromptCard } from './session.jsx';
 import { t } from './i18n.js';
 
@@ -44,6 +47,7 @@ export function Asks() {
   const [said, setSaid] = useState({});
   const [gone, setGone] = useState(() => new Set());
   const [open, setOpen] = useState(() => { const w = wantOpen; wantOpen = false; return w; });
+  const line = useRef(null);
   useEffect(() => {
     const f = () => { wantOpen = false; setOpen(true); };
     addEventListener(OPEN_EVENT, f);
@@ -67,31 +71,40 @@ export function Asks() {
       setSaid(s => ({ ...s, [whoOf(a)]: t(e && e.body && e.body.changed ? 'asks.changed' : 'sess.answerRefused') }));
     } finally { setBusy(''); reload(); }
   };
-  const first = asks[0];
-  return (
-    <section class={`asks-card${open ? '' : ' folded'}`} aria-label={t('asks.title', { n: asks.length })}>
+  const first = asks[0], title = t('asks.title', { n: asks.length });
+  // Closed, the focus goes back to the line that opened it (and to the line when the push opened
+  // it, since there is nothing else on the page it came from).
+  const close = () => { setOpen(false); requestAnimationFrame(() => line.current?.focus({ preventScroll: true })); };
+  return (<>
+    <section class="asks-card folded" aria-label={title}>
       <header class="asks-head">
-        <button type="button" class="asks-fold" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(o => !o)}>
-          <h2>{t('asks.title', { n: asks.length })}</h2>
-          {open ? null : <span class="asks-first muted">{first.session}: {first.prompt.tool || t('asks.tool')}</span>}
-          <span class="asks-chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <button ref={line} type="button" class="asks-fold" aria-haspopup="dialog" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(true)}>
+          <h2>{title}</h2>
+          <span class="asks-first muted">{first.session}: {first.prompt.tool || t('asks.tool')}</span>
+          <span class="asks-chev" aria-hidden="true">▸</span>
         </button>
       </header>
-      {open ? <ul class="asks-list">
-        {asks.map(a => {
-          const k = keyOf(a);
-          return (
-            <li key={k} class="asks-item">
-              <p class="asks-who">
-                <a href={`#/p/${encodeURIComponent(a.project)}/s/${encodeURIComponent(a.session)}`}><b>{a.session}</b> <span class="muted">{a.project}</span></a>
-                <small class="muted">{t('asks.waiting', { span: span(Math.max(0, nowS - (a.since || nowS))) })}</small>
-              </p>
-              <PromptCard prompt={a.prompt} busy={!!busy} said={said[whoOf(a)] || ''} typed="" setTyped={() => {}}
-                onAnswer={(text) => answer(a, text)} />
-            </li>
-          );
-        })}
-      </ul> : null}
     </section>
-  );
+    {/* Beside the line, not inside it: the line is a positioned layer of the sea, and a dialog drawn
+        inside it would stack inside it. */}
+    {open ? <Modal sheet wide title={title} onClose={close}>
+      <div class="modal-body asks-body">
+        <ul class="asks-list">
+          {asks.map(a => {
+            const k = keyOf(a);
+            return (
+              <li key={k} class="asks-item">
+                <p class="asks-who">
+                  <a href={`#/p/${encodeURIComponent(a.project)}/s/${encodeURIComponent(a.session)}`} onClick={() => setOpen(false)}><b>{a.session}</b> <span class="muted">{a.project}</span></a>
+                  <small class="muted">{t('asks.waiting', { span: span(Math.max(0, nowS - (a.since || nowS))) })}</small>
+                </p>
+                <PromptCard prompt={a.prompt} busy={!!busy} said={said[whoOf(a)] || ''} typed="" setTyped={() => {}}
+                  onAnswer={(text) => answer(a, text)} />
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      </Modal> : null}
+  </>);
 }

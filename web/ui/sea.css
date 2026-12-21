@@ -343,11 +343,12 @@
   .sea-page > .since-card { top: calc(var(--bar-y) + var(--find-h) + 8px + var(--chips-h) + 8px); }
 }
 
-/* THE PERMISSION DIALOGS (asks.jsx): at the foot of the sea, above everything on it, so a tool call
-   waiting on the owner is the one thing the first page cannot be looked at without seeing. Its
-   answers are the chat's own card (.ask, ui.css); this is only the frame around them. */
+/* THE PERMISSION DIALOGS (asks.jsx): one line at the foot of the sea, above everything on it, so a
+   tool call waiting on the owner is the one thing the first page cannot be looked at without seeing.
+   It is an overlay and moves nothing; the cards open from it in the app's own dialog (ui.jsx Modal,
+   sheet), and their answers are the chat's own card (.ask, ui.css). */
 .sea-page > .asks-card { position: absolute; z-index: 7; bottom: 12px; left: var(--bar-x); right: var(--bar-x);
-  max-width: 560px; max-height: 62%; overflow: auto; padding: 10px 12px 4px; background: var(--panel);
+  max-width: 560px; padding: 10px 12px; background: var(--panel);
   border: 1px solid color-mix(in srgb, var(--red) 50%, var(--line)); border-radius: var(--r);
   box-shadow: 0 6px 24px color-mix(in srgb, var(--gf-abyss) 60%, transparent); }
 .asks-card.folded { padding-bottom: 10px; }

@@ -1955,7 +1955,7 @@ export default {
   'since.nothing': 'No pasó nada.',
   // PERMISOS (asks.jsx): herramientas esperando tu OK, en la primera página
   'asks.title': '{n} esperan tu OK',
-  'asks.waiting': 'espera hace {span}',
+  'asks.waiting': 'espera desde hace {span}',
   'asks.tool': 'una herramienta',
   'asks.sent': 'Respondido a {session}.',
   'asks.changed': 'Ese pedido ya no está en su pantalla, así que no se envió nada. Esto es lo que muestra ahora.',

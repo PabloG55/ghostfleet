@@ -1448,9 +1448,10 @@ LAN-only and does not help from a café.
 > question picker or a limit notice: `lib/permission-asks.mjs`), and sends ONE push per dialog,
 > kind `permission`, keyed by its fingerprint — the same dialog on the next scan is none, a new
 > one on the same session is news. The payload names the session and the tool as an enum word
-> (`command`, `edit`, `fetch`, `mcp`, `tool`), never the command: that is on the card the tap
-> opens, `GET /api/asks` on the first page (`web/ui/asks.jsx`), which draws each dialog with the
-> chat's own card. Approve and Deny are `fleet_answer` with the dialog's fingerprint, so a tap
+> (`command`, `edit`, `fetch`, `mcp`, `tool`), never the command: that is in the dialog the tap
+> opens, `GET /api/asks` on the first page (`web/ui/asks.jsx`). The page shows one line at the foot
+> of the sea; the line, or the push, opens the app's own dialog (a modal on a desk, a bottom sheet
+> on a phone), which draws each dialog with the chat's own card. Approve and Deny are `fleet_answer` with the dialog's fingerprint, so a tap
 > whose dialog was answered at the desk or replaced since is refused (409, nothing typed) and
 > the card is read again. The list is not a pairing read and a session's tools cannot reach it:
 > `fleet_answer` does not cross a pairing, and an agent has no business holding the list of what
