@@ -20,6 +20,7 @@
 //   - A PHONE NAMES THE FILE, so it is checked: traversal, a file that is not media, a run
 //     that is not a folder, and a ticket for another run are all refused.
 //   - A VERDICT IS THE GATE'S INPUT: what the phone writes is what `fleet-shots --check` reads.
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

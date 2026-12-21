@@ -29,7 +29,8 @@
 // installed iOS app's process rules (a kill from the app switcher empties sessionStorage, measured
 // on the device and recorded in web/api.js). Here a kill is a reload whose new page starts with
 // sessionStorage empty (relaunch(), below, says why it is not "clear it, then reload").
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -58,7 +59,7 @@ async function finish(code = 0) {
   if (daemon) { try { process.kill(daemon.pid, 'SIGKILL'); } catch {} }
   if (process.env.SWAP_UNLOCK_LOG) { try { fs.copyFileSync(LOG, process.env.SWAP_UNLOCK_LOG); } catch {} }
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });

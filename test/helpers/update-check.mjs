@@ -16,7 +16,8 @@
 //   UPDATE_SHOTS=<dir>  also photograph the notice and the sheet in English and Spanish, 390 and 1280 wide
 //   UPDATE_BREAK=<name> run with one piece of the scratch runtime deliberately broken (BREAKS below)
 // Prints rows: name \x1f want \x1f got.
-import { reapTmux } from './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -334,7 +335,7 @@ try {
     if (/fleet-update/.test(who)) process.kill(Number(kv.pid), 'SIGTERM');
   } catch {}
   await sleep(300);
-  if (process.env.UPDATE_KEEP) console.error(`kept: ${tmp}`); else fs.rmSync(tmp, { recursive: true, force: true });
+  if (process.env.UPDATE_KEEP) console.error(`kept: ${tmp}`); else rmDir(tmp);
 }
 for (const r of rows) console.log(r);
 process.exit(0);

@@ -179,3 +179,30 @@ export function heldRuns(held, nowMs, columns) {
   for (const runs of forms) if (width(runs) <= cols) return runs
   return forms[forms.length - 1]
 }
+
+// A ROTATION ON OFFER (lib/rotate.mjs): this lead's conversation is past its project's line, and
+// starting over in the same slot is what is offered. The offer file is the producer's
+// (<sock>.<slot>.rotate-offer, written at a Stop); only a well-formed one for THIS conversation
+// draws, so an offer left by the conversation before a rotation says nothing in the new one.
+export function rotateOffer(text, sessionId) {
+  let o = null
+  try { o = JSON.parse(String(text || '')) } catch { return null }
+  if (!o || !Array.isArray(o.why) || !o.why.length || (sessionId && o.id && o.id !== sessionId)) return null
+  return { why: o.why.map(String).slice(0, 3), slot: String(o.slot || 'master') }
+}
+// The row: what crossed the line, then what to type, longest form that fits.
+export function rotateRuns(offer, columns) {
+  if (!offer) return null
+  const cols = Math.max(1, Number(columns) || 80)
+  const lead = t => ({ text: t, color: COLOR.working, bold: true })
+  const why = offer.why.join(' · ')
+  const forms = [
+    [lead('rotation offered'), { text: ` · ${why} · fleet-rotate ${offer.slot} starts a fresh conversation here, the old one kept; --later to wait`, dim: true }],
+    [lead('rotation offered'), { text: ` · ${why} · fleet-rotate ${offer.slot}`, dim: true }],
+    [lead('rotation offered'), { text: ` · ${why}`, dim: true }],
+    [lead('rotate?'), { text: ` ${offer.why[0]}`, dim: true }],
+    [lead('rotate?')],
+  ]
+  for (const runs of forms) if (width(runs) <= cols) return runs
+  return forms[forms.length - 1]
+}

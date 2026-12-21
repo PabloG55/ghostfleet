@@ -11,7 +11,7 @@
 // KEEPER_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -853,7 +853,7 @@ try {
   let pids = [];
   try { pids = fs.readFileSync(PIDS, 'utf8').split('\n').map(Number).filter(Boolean); } catch {}
   for (const p of pids) if (alive(p)) { try { process.kill(p, 'SIGKILL'); } catch {} }
-  fs.rmSync(tmp, { recursive: true, force: true });
+  rmDir(tmp);
   if (under) fs.rmSync(HOME, { recursive: true, force: true });
 }
 process.stdout.write(rows.join('\n') + '\n');

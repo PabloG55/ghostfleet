@@ -1,4 +1,5 @@
 // Fake values only. The daemon, CLI, logs and all profile state live under one temp HOME.
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';

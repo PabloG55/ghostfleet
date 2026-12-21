@@ -134,10 +134,23 @@ try {
   // held is gone, the authenticator signed one more time, and the page holds a NEW token.
   const signs = async () => ((await b.call('WebAuthn.getCredentials', { authenticatorId })).credentials || [])
     .reduce((n, x) => n + (x.signCount || 0), 0);
-  const tokens = () => b.evaluate(() => Object.keys(sessionStorage).sort().map(k => sessionStorage.getItem(k)).join('|'));
+  // The session token only (web/api.js tokenKey): the page keeps other things in sessionStorage
+  // too, and history.js's entry differs on every load, so a join of everything always "changed".
+  const tokens = () => b.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('gf.session')).sort().map(k => sessionStorage.getItem(k)).join('|'));
   const before = { signs: await signs(), tok: await tokens() };
+  //   A COLD OPEN IS A NEW PAGE, not this one emptied. This used to clear sessionStorage under the
+  // running app and reload it, and the app went on running until the reload replaced it. Every
+  // answer to its polls carries the session's new deadline, which it stores with the token
+  // (web/api.js slid), so the token it had was written back, and a reload keeps sessionStorage
+  // on purpose (the app reloads itself to take a new client). The "cold" open then resumed the
+  // old session and nobody was asked for the passkey: "signCount 1 -> 1" on a Linux runner,
+  // with the rows after it green. Measured here: the token was back 500 ms after the clear. So
+  // the app is left first. Its document is gone once this tab is on another page of the same
+  // origin, and the storage, which belongs to the tab and the origin, is emptied from there.
+  await b.call('Page.navigate', { url: `${URL_}healthz` });
+  if (!await until(() => b.evaluate(() => location.pathname === '/healthz' && document.readyState === 'complete'))) throw new Error('the tab never left the app for /healthz, so no cold open could be made');
   await b.evaluate(() => { sessionStorage.clear(); });
-  await b.call('Page.reload', {});
+  await b.call('Page.navigate', { url: URL_ });
   // The app may make its one automatic attempt on open; otherwise the button is the way.
   let in2 = await until(async () => (await page()).in && (await tokens()) !== '', 3000);
   if (!in2) {
