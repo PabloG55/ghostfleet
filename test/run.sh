@@ -42187,14 +42187,21 @@ https://example.com/acme-web/pricing" "$P"
 
   # ── the cap: a chat that never goes quiet still goes ──────────────────────
   TBC config coalesce-ms '' >/dev/null
-  cap0="$tn"; capat=""
+  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message,
+  # on its own clock. So the row measures seconds, from the first message, and never counts
+  # loop iterations as if each were one: an iteration is a post, a check and a sleep, ~1.5 s on a
+  # slow runner, which put the first turn at message 20 or 22 with the cap firing on time. The
+  # loop is paced against the clock for the same reason, so "every second" holds however long a
+  # post takes, and the first turn is read from when its prompt file was written, not from
+  # whichever iteration happened to look.
+  cap0="$tn"; cap_t0="$(node -p 'Date.now()')"; cap_s0=$SECONDS
   for i in $(seq 1 40); do
+    while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
-    [ -z "$capat" ] && [ -e "$TB/s/prompt.$((cap0 + 1))" ] && capat="$i"
-    sleep 1
   done
+  capat="$(node -e 'try { process.stdout.write(String(Math.round((require("fs").statSync(process.argv[1]).mtimeMs - process.argv[2]) / 1000))) } catch {}' "$TB/s/prompt.$((cap0 + 1))" "$cap_t0")"
   tbturn 120; C1="$P"; tbturn 120; C2="$P"
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn seen at message ${capat:-never})")"
+  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn ${capat:-never} s after the first message)")"
   is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
   is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
