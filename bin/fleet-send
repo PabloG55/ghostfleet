@@ -678,11 +678,29 @@ MOD_TARGET="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/mod-target.mjs"
 # <id>.say in the SENDER's spool, the mod sends it as this session's and answers in
 # <id>.said whether Claude Code queued it at the target. It is claimed by rename, so it is
 # never both sent and pasted.
-#   THE PASTE STANDS IN, and says why, when the message cannot go: a target that is not a
-# Claude session (codex, opencode: no such channel), one on another profile (a separate peer
-# registry, so the name cannot resolve), no mod in the sender, a mod from before this, or a
-# send Claude Code refused (nobody by that name, the session gone). Which path a message took
-# is printed, and kept as one line in <sender fleet dir>/<sock>.<sender>.said.
+#   A MESSAGE IS NEVER TYPED INTO A CLAUDE LEAD'S BOX. When the sender's mod cannot send it (no
+# mod, a mod from before messages, one that did not pick it up, a send Claude Code refused),
+# this used to paste it into the lead's box instead, and the box is where the lead's OWNER
+# types. Seen live: an idle master held the owner's half-typed `1 yes 2` (an answer to a
+# numbered question, Enter not pressed yet), a worker whose session predated messages sent
+# its report, and the paste went in after those words and submitted both as one prompt. The
+# owner's answer went out mangled and the master acted on it. A guard on the box would have
+# held that one paste and kept the wrong channel, so the fallback is a different channel:
+#   (b) THE LEAD'S OWN MOD, when it takes messages (`.tells`): left as <id>.tell in the lead's
+#       spool, handed to the lead's conversation framed as the ghostfleet plugin's, with the
+#       sender named, never as the owner's words and never through the box
+#       (mods/ghostfleet/hooks/register.js, MESSAGES). It needs nothing from the sender, which is
+#       the point: an old sender is exactly the one whose own mod cannot send.
+#   (a) THE SENDER'S OWN SendMessage, when the sender is a Claude session: nothing is typed, the
+#       send exits 2, and the agent is told the exact peer name to call SendMessage with. That
+#       tool is Claude Code's and works in a session of any age on the same profile, which is
+#       why an old worker can still use it when its mod cannot.
+#   (c) THE PASTE, only where neither channel exists: a lead that is not a Claude session
+#       (codex, opencode), one on another profile (a separate peer registry), or a sender that
+#       is not a Claude session. Even then not over the owner's words: a Claude lead whose box
+#       holds typed text gets it queued instead, and it goes once the box is empty.
+# Which path a message took is printed, and kept as one line in
+# <sender fleet dir>/<sock>.<sender>.said: agent-message, lead-mod, sendmessage, paste, held.
 SAY_PEER=""
 if [ "$SAY" != -1 ] && [ "$MODE" = send ] && [ -z "$KIND" ] && [ -z "$REPLY_TO" ] && [ "$AFTER" = 0 ] \
    && [ -n "$SELF_SOCK" ] && [ -n "$SELF_SESS" ] && ! { [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" = "$SESSION" ]; }; then
@@ -699,24 +717,38 @@ if [ "$SAY" != -1 ] && [ "$MODE" = send ] && [ -z "$KIND" ] && [ -z "$REPLY_TO" 
     fi ;;
   esac
 fi
-_said_log() {                                  # $1 = agent-message | paste, $2 = why (paste)
+_said_log() {                # $1 = agent-message|lead-mod|sendmessage|held|paste|prompt|unknown, $2 = why
   local f="${SENDER_DIR:-$FLEET_DIR}/$SELF_SOCK.$SELF_SESS.said"
   printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$SOCK/$SESSION" "$1" "$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | cut -c1-200)" >> "$f" 2>/dev/null || return 0
   # Bounded: one line a message, kept for the last few hundred.
   [ "$(wc -l < "$f" 2>/dev/null || echo 0)" -gt 400 ] && { tail -n 200 "$f" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"; }
   return 0
 }
+# The mod's spool of a TARGET session is under its own fleet dir, which on another profile is not
+# ours: its env first, then its profile's, then this fleet's.
+_target_mod_dir() {
+  local d c
+  d="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_FLEET_DIR 2>/dev/null)"
+  d="${d#CLAUDE_FLEET_DIR=}"; case "$d" in /*) printf '%s' "$d"; return ;; esac
+  c="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_CONFIG_DIR 2>/dev/null)"
+  c="${c#CLAUDE_CONFIG_DIR=}"; case "$c" in /*) printf '%s' "$c/fleet"; return ;; esac
+  printf '%s' "$FLEET_DIR"
+}
+SAY_PASTE=0
 if [ -n "$SAY_PEER" ]; then
   SAY_WHY=""
+  # 1 while the target is a Claude session on this profile: SendMessage, and the lead's own mod,
+  # can reach it. 0 for the two cases where only a paste can.
+  SAY_REACH=1
   _sdir="${SENDER_DIR:-$FLEET_DIR}"
   if [ -n "$_a" ] && [ "$_a" != claude ]; then
-    SAY_WHY="'$SESSION' runs $_a, which takes no agent messages"
+    SAY_WHY="'$SESSION' runs $_a, which takes no agent messages"; SAY_REACH=0
   else
     # Positive evidence only, as for --reply-to: both config dirs known, and different.
     _tcfg="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_CONFIG_DIR 2>/dev/null)"; _tcfg="${_tcfg#CLAUDE_CONFIG_DIR=}"
     _scfg="$(tmux -u -L "$SELF_SOCK" show-environment -t "$SELF_SESS" CLAUDE_CONFIG_DIR 2>/dev/null)"; _scfg="${_scfg#CLAUDE_CONFIG_DIR=}"
     case "$_scfg" in /*) ;; *) _scfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ;; esac
-    case "$_tcfg" in /*) [ "$_tcfg" = "$_scfg" ] || SAY_WHY="'$SESSION' is on another profile, whose sessions this one cannot message" ;; esac
+    case "$_tcfg" in /*) [ "$_tcfg" = "$_scfg" ] || { SAY_WHY="'$SESSION' is on another profile, whose sessions this one cannot message"; SAY_REACH=0; } ;; esac
   fi
   if [ -z "$SAY_WHY" ]; then
     _ssrv="$(tmux -u -L "$SELF_SOCK" display-message -p -t "$SELF_SESS" '#{pid}' 2>/dev/null)"
@@ -769,11 +801,77 @@ if [ -n "$SAY_PEER" ]; then
       fi
     fi
   fi
-  _said_log paste "$SAY_WHY"
-  echo "fleet-send: not an agent message ($SAY_WHY) — typing it into $SESSION's box instead" >&2
-  # Typed, it still says whose it is: without this the paste is exactly the `❯` prompt the
-  # owner could not tell from their own. The `[fleet]` head is also what keeps a message out
-  # of the --why nag below, which is for briefs.
+  if [ "$SAY_REACH" = 1 ]; then
+    # (b) The lead's own mod. Claimed by rename like a .say, so it is never both handed over and
+    # sent another way: an unclaimed .tell is taken back (.tell -> .untold) when the window
+    # closes, and the mod's claim (.tell -> .telling) fails if it lost that race.
+    TELL_WHY=""
+    if ! command -v node >/dev/null 2>&1 || [ ! -f "$MOD_TARGET" ]; then
+      TELL_WHY="node or the fleet's lib is missing here"
+    else
+      _tdir="$(_target_mod_dir)"
+      _tsrv="$(tmux -u -L "$SOCK" display-message -p -t "$SESSION" '#{pid}' 2>/dev/null)"
+      if ! _tsid="$(node "$MOD_TARGET" --hears "$_tdir" "$SOCK" "$SESSION" "$_tsrv" 2>/dev/null)" || [ -z "$_tsid" ]; then
+        TELL_WHY="its own mod does not take messages either (not running, or older than this)"
+      else
+        _tsp="$_tdir/$_tsid.handoff"; _tid="$(($(date +%s) * 1000))-$$-$RANDOM"
+        if ! printf '%s' "$MSG" | node "$MOD_TARGET" --tell "$_tsp" "$_tid" "${SELF_SOCK#cf-}/$SELF_SESS" 2>/dev/null; then
+          TELL_WHY="the message could not be left for its mod"
+        else
+          _told=""; _sw="${CLAUDE_FLEET_SAY_WAIT:-5}"; _i=0
+          while [ "$_i" -lt $((_sw * 10)) ]; do
+            [ -f "$_tsp/$_tid.told" ] && { _told="$(cat "$_tsp/$_tid.told" 2>/dev/null)"; break; }
+            sleep 0.1; _i=$((_i + 1))
+          done
+          if [ -z "$_told" ] && mv "$_tsp/$_tid.tell" "$_tsp/$_tid.untold" 2>/dev/null; then
+            rm -f "$_tsp/$_tid.untold"
+            TELL_WHY="its own mod did not pick it up within ${_sw}s"
+          elif [ -z "$_told" ]; then
+            for _i in $(seq 1 50); do
+              [ -f "$_tsp/$_tid.told" ] && { _told="$(cat "$_tsp/$_tid.told" 2>/dev/null)"; break; }
+              sleep 0.1
+            done
+            if [ -z "$_told" ]; then
+              _said_log unknown "claimed by $SESSION's mod, no receipt"
+              echo "fleet-send: the message to $SAY_PEER was taken by its own mod and never confirmed — it may or may not have arrived. Nothing was typed into its box. Check with fleet-read, or send it yourself with SendMessage to \"$SAY_PEER\"" >&2
+              exit 1
+            fi
+          fi
+          if [ -n "$_told" ]; then
+            rm -f "$_tsp/$_tid.told"
+            _tr="$(node -e 'let r={};try{r=JSON.parse(process.argv[1])}catch{};process.stdout.write(r.isDelivered===true?"yes":String(r.reason||"refused").replace(/\s+/g," "))' "$_told" 2>/dev/null)"
+            if [ "$_tr" = yes ]; then
+              _said_log lead-mod "$SAY_WHY"
+              echo "fleet-send: sent to $SAY_PEER as a message from ${SELF_SOCK#cf-}/$SELF_SESS, handed to it by its own mod (this session's could not send it: $SAY_WHY). Nothing was typed into its box"
+              exit 0
+            fi
+            TELL_WHY="its own mod could not hand it over: ${_tr:-refused}"
+          fi
+        fi
+      fi
+    fi
+    # (a) The sender's own SendMessage. A Claude session has the tool whatever its mod's age.
+    _sag="$(fleet-agent of "$SELF_SESS" -s "$SELF_SOCK" 2>/dev/null)"
+    if [ -z "$_sag" ] || [ "$_sag" = claude ]; then
+      _said_log sendmessage "$SAY_WHY; $TELL_WHY"
+      cat >&2 <<SAYSELF
+fleet-send: NOT SENT, and nothing was typed. A message to $SESSION goes as an agent message, never into its box, where its owner types.
+  This session's ghostfleet mod could not send it: $SAY_WHY.
+  $SESSION's own mod could not take it: $TELL_WHY.
+Send it yourself with your SendMessage tool:
+  to:      "$SAY_PEER"
+  message: the same text
+If SendMessage cannot reach it either, put it in your turn's last message: your Stop reaches your lead's inbox.
+SAYSELF
+      exit 2
+    fi
+    SAY_WHY="$SAY_WHY, and this session runs $_sag, which has no SendMessage"
+  fi
+  # (c) The paste, where no message channel exists. Typed, it still says whose it is: without
+  # this the paste is exactly the `❯` prompt the owner could not tell from their own. The
+  # `[fleet]` head is also what keeps a message out of the --why nag below, which is for briefs.
+  SAY_PASTE=1
+  echo "fleet-send: not an agent message ($SAY_WHY) — typing it into $SESSION's box instead, once that box is empty" >&2
   MSG="[fleet] A message from another agent (${SELF_SOCK#cf-}/$SELF_SESS), not typed by the owner:
 
 $MSG"
@@ -810,13 +908,7 @@ _mod_look() {
 }
 if { [ -z "$_a" ] || [ "$_a" = claude ]; } \
    && [ "${CLAUDE_FLEET_MOD_DELIVER:-on}" != off ] && [ -f "$MOD_TARGET" ] && command -v node >/dev/null 2>&1; then
-  MOD_DIR="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_FLEET_DIR 2>/dev/null)"
-  MOD_DIR="${MOD_DIR#CLAUDE_FLEET_DIR=}"; case "$MOD_DIR" in /*) ;; *) MOD_DIR="" ;; esac
-  if [ -z "$MOD_DIR" ]; then
-    _c="$(tmux -u -L "$SOCK" show-environment -t "$SESSION" CLAUDE_CONFIG_DIR 2>/dev/null)"
-    _c="${_c#CLAUDE_CONFIG_DIR=}"; case "$_c" in /*) MOD_DIR="$_c/fleet" ;; esac
-  fi
-  [ -n "$MOD_DIR" ] || MOD_DIR="$FLEET_DIR"
+  MOD_DIR="$(_target_mod_dir)"
   MOD_SID=pending; _mod_look || true
 fi
 # Prompts handed to the mod and not yet started are a backlog like the queue's: a send
@@ -1133,6 +1225,51 @@ _say_queued() {                        # $1 = the reason from _hold_why
   [ -n "${RSESS:-}" ] && echo "fleet-send: the answer to it comes back to $RWHO when that queued turn ends"
   return 0
 }
+
+# ── A MESSAGE THAT HAS TO BE PASTED WAITS FOR AN EMPTY BOX ─────────────────────
+# (c) above: a message with no channel but the paste, to a Claude lead whose box holds what its
+# owner is typing, is queued instead of typed onto those words, busy or idle. A busy lead's
+# Stop drains the queue already; an idle one has no Stop coming, so a drainer is started here,
+# the same loop the Stop hook runs (hooks/fleet-event.sh) and under the same lock: it reads the
+# box with lib/input-state.sh's _input_state, and delivers the head once the box is empty.
+# Limited to these messages on purpose: a lead's brief, the owner's words and the fleet's wakes
+# keep the gate they had.
+_drain_bg() {
+  local qd="$QUEUE.drain" p lib
+  p="$(cat "$qd" 2>/dev/null)"; case "$p" in ''|*[!0-9]*) p="" ;; esac
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+  lib="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)"
+  ( cd / 2>/dev/null; CLAUDE_FLEET_DIR="$FLEET_DIR" CF_UNDIM="$lib/undim.awk" nohup bash -c '
+      self="$1"; sock="$2"; slot="$3"; q="$4"; lock="$5"; every="$6"; tries="$7"; lib="$8"
+      . "$lib/input-state.sh" 2>/dev/null || exit 0
+      echo $$ > "$lock" 2>/dev/null
+      trap "rm -f \"$lock\"" EXIT
+      i=0
+      while [ "$i" -lt "$tries" ]; do
+        sleep "$every"; i=$((i + 1))
+        tmux -L "$sock" has-session -t "=$slot" 2>/dev/null || exit 0
+        [ -s "$q" ] || exit 0
+        _input_state "$sock" "$slot"; [ "$?" = 0 ] || continue
+        CLAUDE_FLEET_SEND_REPORT="a queued prompt" "$self" -s "$sock" --dequeue "$slot" >/dev/null 2>&1
+        [ "$?" = 3 ] || exit 0
+      done
+    ' _ "$SELF" "$SOCK" "$SESSION" "$QUEUE" "$qd" "${CLAUDE_FLEET_QUEUE_EVERY:-1}" \
+         "${CLAUDE_FLEET_QUEUE_TRIES:-1800}" "$lib" </dev/null >/dev/null 2>&1 & )
+}
+_typed_hold() {
+  [ "$SAY_PASTE" = 1 ] && [ "$QUEUEABLE" = 1 ] || return 0
+  _box_state; [ "$?" = 1 ] || return 0
+  SENT_OUT=queued
+  _qlock || { SENT_OUT=failed; echo "fleet-send: queue for '$SESSION' is locked — not sent (retry)" >&2; exit 1; }
+  _enqueue; _qunlock
+  _said_log held "$SAY_WHY; its box holds typed text"
+  echo "fleet-send: → $SESSION (queued #$_n — someone is typing in its box, and a paste would send their words with this; it goes once the box is empty, and what is typed there is neither cleared nor sent)"
+  _drain_bg
+  exit 0
+}
+# Before the gate: a lead whose mod takes prompts gets this through the mod, which never touches
+# the box, so only a lead that would be typed into is read.
+[ -z "$MOD_SID" ] && _typed_hold
 
 # The gate. Decided UNDER the lock, so a drain delivering the head right now either
 # finishes first (and this sees its turn running) or has not started (and this sees the
@@ -1562,6 +1699,8 @@ if [ -n "$CODEX_Q" ]; then
 fi
 
 if [ "$USE_MOD" = 1 ]; then
+# A (c) message to a lead whose mod takes prompts goes in as a prompt, never through the box.
+[ "$SAY_PASTE" = 1 ] && _said_log prompt "$SAY_WHY"
   _spool="$MOD_DIR/$MOD_SID.handoff"
   _hid="${MOD_NOW:-$(date +%s)000}-$$"
   _rargs=(); [ -n "$RSESS" ] && _rargs=("$RSOCK" "$RSESS" "$rdir")
@@ -1679,11 +1818,16 @@ if [ "$USE_MOD" = 1 ]; then
     echo "fleet-send: note — could not hand the prompt to the mod in '$SESSION'; pasting it instead" >&2
     USE_MOD=0
   fi
+  # The mod gave it back to be typed: a message is read for the owner's words first.
+  [ "$USE_MOD" = 0 ] && [ "$MODE" = send ] && _typed_hold
   # Fell back: the paste path below needs its reply marker, which was held for the mod.
   [ "$USE_MOD" = 0 ] && [ -n "$RSESS" ] && _paste_reply_marker
 fi
 
 if [ "$USE_MOD" = 0 ]; then
+# The (c) message is typed after all: the record says so here, where it is, not where it was
+# decided, so a send held behind typed text reads `held` and never `paste` as well.
+[ "$SAY_PASTE" = 1 ] && _said_log paste "$SAY_WHY"
 _jarvis_delivered
 _paste_marker
 _from_mark

@@ -660,6 +660,53 @@ test('a host with no session bound advertises no .says, and refuses a message th
   expect(json(w, `${SPOOL}/1000-1.said`).isDelivered).toBe(false)
 })
 
+// A message FOR this session whose sender's own mod could not send it (older than MESSAGES, or
+// none): fleet-send leaves <id>.tell here instead of typing it into the box. It is submitted
+// framed as this plugin's, never asUser, and without waiting for the turn to end.
+const tell = (id: string, from: string, text: string) =>
+  [`${SPOOL}/${id}.tell`, JSON.stringify({ id, from, text })] as const
+
+test('a message its sender could not send is handed to this conversation framed, mid-turn, and receipted', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await start($)
+  expect(w.files.get(`${SPOOL}/.tells`)).toBe('4242\n')
+  await $.turn.start({ text: 'the task in hand', turnId: 't1' })
+  w.files.set(...tell('1000-1', 'acme-api/w1', 'PASS #12: the toolbox flags are green'))
+  await clock.advance(500)
+  expect(w.submitted.length).toBe(1)
+  const s = w.submitted[0] as any
+  expect(s.asUser).toBeUndefined()
+  expect(s.wait).toBe(false)
+  expect(s.text).toContain('A message from acme-api/w1, another agent in this fleet, not typed by the owner')
+  expect(s.text.endsWith('PASS #12: the toolbox flags are green')).toBe(true)
+  expect(json(w, `${SPOOL}/1000-1.told`)).toEqual({ id: '1000-1', isDelivered: true })
+  expect(w.files.has(`${SPOOL}/1000-1.tell`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/1000-1.telling`)).toBe(false)
+})
+
+test('a message for this session with no sender name, or a host with no session, is refused, never submitted', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await start($)
+  w.files.set(...tell('1000-1', 'uds:/tmp/x.sock', 'hello'))
+  await clock.advance(500)
+  expect(w.submitted).toEqual([])
+  expect(json(w, `${SPOOL}/1000-1.told`).isDelivered).toBe(false)
+})
+
+test('a host with no session bound advertises no .tells', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  w.unbound = true
+  await start($)
+  expect(w.files.has(`${SPOOL}/.tells`)).toBe(false)
+  w.files.set(...tell('1000-1', 'acme-api/w1', 'hello'))
+  await clock.advance(500)
+  expect(w.submitted).toEqual([])
+  expect(json(w, `${SPOOL}/1000-1.told`).isDelivered).toBe(false)
+})
+
 // ── A HOST WITH NO SESSION ──────────────────────────────────────────────────
 // Claude Code moves a session that waits out a usage limit into its background daemon, and
 // the mod loads in that host with no session bound: every submit was refused, every refusal
