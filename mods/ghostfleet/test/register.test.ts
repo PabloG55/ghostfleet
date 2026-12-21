@@ -571,6 +571,95 @@ test('SessionEnd withdraws .ready, and the spool keeps what is waiting', async (
   expect(w.submitted).toEqual([])
 })
 
+// ── MESSAGES ────────────────────────────────────────────────────────────────
+// fleet-send, run by this session's own agent, leaves <id>.say in this session's spool; the mod
+// sends it with $.session.send as this session's message and answers in <id>.said. The sender
+// is mid-turn by definition (it is waiting on the receipt from inside its Bash call), so the
+// send must not wait for the turn to end the way a prompt does.
+type Sent = { to: string; text: string; origin: any }
+function sends(on: any, answer: (e: any) => any = () => ({ isDelivered: true })): Sent[] {
+  const out: Sent[] = []
+  on('session.send', (_$: any, e: any) => { out.push({ to: e.to, text: e.text, origin: e.origin }); return answer(e) })
+  return out
+}
+const say = (id: string, to: string, text: string) =>
+  [`${SPOOL}/${id}.say`, JSON.stringify({ id, to, text })] as const
+
+test('a message left for this session is sent as its own, mid-turn, and receipted', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  const out = sends(on)
+  await start($)
+  expect(w.files.get(`${SPOOL}/.says`)).toBe('4242\n')
+  await $.turn.start({ text: 'the task in hand', turnId: 't1' })
+  w.files.set(...say('1000-1', 'acme-api/master', 'item 4 conflicts with the spec: 1 or 2?'))
+  await clock.advance(500)
+  expect(out.map(m => [m.to, m.text])).toEqual([['acme-api/master', 'item 4 conflicts with the spec: 1 or 2?']])
+  expect(out[0].origin).toEqual(expect.objectContaining({ kind: 'plugin' }))
+  expect(json(w, `${SPOOL}/1000-1.said`)).toEqual({ id: '1000-1', isDelivered: true })
+  expect(w.files.has(`${SPOOL}/1000-1.say`)).toBe(false)
+  expect(w.files.has(`${SPOOL}/1000-1.saying`)).toBe(false)
+  // Nothing else in the spool is touched while the turn runs: a prompt still waits for it.
+  expect(w.submitted).toEqual([])
+})
+
+test('a send Claude Code refuses is receipted with its reason, for the sender to paste', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  sends(on, () => ({ isDelivered: false, reason: 'No agent named acme-api/master is reachable' }))
+  await start($)
+  w.files.set(...say('1000-1', 'acme-api/master', 'hello'))
+  await clock.advance(500)
+  expect(json(w, `${SPOOL}/1000-1.said`)).toEqual({ id: '1000-1', isDelivered: false, reason: 'No agent named acme-api/master is reachable' })
+})
+
+test('a message to a name outside the fleet\'s charset is refused, never handed to the host', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  const out = sends(on)
+  await start($)
+  w.files.set(...say('1000-1', 'uds:/tmp/x.sock', 'hello'))
+  w.files.set(...say('1000-2', 'acme-api/master', '   '))
+  await clock.advance(500)
+  expect(out).toEqual([])
+  expect(json(w, `${SPOOL}/1000-1.said`).isDelivered).toBe(false)
+  expect(json(w, `${SPOOL}/1000-2.said`).isDelivered).toBe(false)
+})
+
+test('a message the sender took back before the claim is left alone', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  const out = sends(on)
+  await start($)
+  w.files.set(`${SPOOL}/1000-1.unsaid`, JSON.stringify({ id: '1000-1', to: 'acme-api/master', text: 'pasted instead' }))
+  await clock.advance(1000)
+  expect(out).toEqual([])
+  expect(w.files.has(`${SPOOL}/1000-1.said`)).toBe(false)
+})
+
+test('SessionEnd withdraws .says with .ready', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  await start($)
+  expect(w.files.has(`${SPOOL}/.says`)).toBe(true)
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: ID, resume: { id: ID } } as any)
+  await clock.advance(1000)
+  expect(w.files.has(`${SPOOL}/.says`)).toBe(false)
+})
+
+test('a host with no session bound advertises no .says, and refuses a message that reaches it', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  const out = sends(on)
+  w.unbound = true
+  await start($)
+  expect(w.files.has(`${SPOOL}/.says`)).toBe(false)
+  w.files.set(...say('1000-1', 'acme-api/master', 'hello'))
+  await clock.advance(500)
+  expect(out).toEqual([])
+  expect(json(w, `${SPOOL}/1000-1.said`).isDelivered).toBe(false)
+})
+
 // ── A HOST WITH NO SESSION ──────────────────────────────────────────────────
 // Claude Code moves a session that waits out a usage limit into its background daemon, and
 // the mod loads in that host with no session bound: every submit was refused, every refusal
