@@ -28767,6 +28767,27 @@ else
   skip "permission dialogs reach the phone" "tmux, node or curl missing"
 fi
 
+# THE PERMISSION DIALOG'S CARDS AS THE APP DRAWS THEM FROM THE DEMO DATA (test/helpers/asks-dialog-check.mjs),
+# at 390x844 and 1280x800. The chat's card keeps two empty lines for a refusal so one appearing moves
+# no answer under the finger; inside the dialog that pair was a 56px hole between the last answer and
+# the note, on every card. The note sits right under the answers there now, a refusal is still said
+# in the dialog's card, and the chat's own card (the bypass consent) keeps its two lines. Watched red
+# on staging's sea.css: 56px on both cards at both widths (2), the other rows green.
+group "the permission dialog's cards: no empty line under the answers, a refusal still said, the chat's card unchanged"
+ADC_D="$(mktemp -d "$TEST_RUNS.$$.asksdialog.XXXXXX")"
+node "$ROOT/test/helpers/asks-dialog-check.mjs" "$ROOT/web" > "$ADC_D/rows" 2> "$ADC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$ADC_D/err"; then
+  skip "permission dialog cards drawn" "no chrome to render it in"
+else
+  is "asks dialog helper ran headlessly" "0" "$rc"
+  adc_n="$(grep -c "$US" "$ADC_D/rows" || true)"
+  is "...and produced its rows (it prints 11)" "yes" "$([ "${adc_n:-0}" -ge 11 ] && echo yes || echo "no: ${adc_n:-0} rows; $(head -c 300 "$ADC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$ADC_D/rows"
+fi
+rm -rf "${ADC_D:?}"
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not

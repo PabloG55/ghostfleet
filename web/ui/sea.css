@@ -366,3 +366,7 @@
 .asks-who a b { color: var(--white); }
 .asks-who small { flex: none; }
 .asks-item .ask { margin: 0; }
+/* The refusal line's two empty lines (ui.css .ask-said) are the chat's: there they keep the answers
+   still when one appears. In this dialog they were a 56px hole under the last answer on every card,
+   so here the line takes room only when it has something to say. */
+.asks-item .ask-said:empty { display: none; }
