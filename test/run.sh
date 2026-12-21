@@ -386,6 +386,25 @@ pane_has() {                       # <socket> <pattern> [target]
   if [ -n "$tgt" ]; then grep -qE "$pat" <<< "$(tmux -L "$sock" capture-pane -p -t "$tgt" 2>/dev/null)"
   else                   grep -qE "$pat" <<< "$(tmux -L "$sock" capture-pane -p 2>/dev/null)"; fi
 }
+# A KILLED SERVER IS NOT A GONE ONE. `kill-server` returns as soon as the server has been told,
+# and the server then takes a moment to exit, still holding its socket. A client that connects in
+# that moment is closed unanswered (tmux 3.4's server_accept: `if (server_exit) { close(newfd);
+# return; }`), so a `new-session` on the same socket straight after it says "server exited
+# unexpectedly" and starts nothing, and the next command reads "no server running". Seen on the
+# 3.4 leg: a stack row that read an empty client list, with "no server running on …/cfstkdrv" from
+# the send-keys after it. 3.7b exits too quickly to be caught, so only that leg shows it. A server
+# is gone once a new client cannot reach it at all, which is the case where `new-session` starts a
+# fresh one instead. `command`, because one group defines a tmux() function of its own.
+tmux_down() {                      # <socket>: true once no server answers on it
+  local e
+  e="$(command tmux -u -L "$1" list-sessions 2>&1 >/dev/null)"
+  case "$e" in *"no server running"*|*"error connecting"*) return 0 ;; esac
+  return 1
+}
+tmux_gone() {                      # <socket>: kill its server and return once it is gone
+  command tmux -L "$1" kill-server 2>/dev/null
+  wait_for 10 "the tmux server on $1 to exit" "tmux_down '$1'"
+}
 
 # ── 0. one tmux socket namespace per RUN ─────────────────────────────────────
 # Every server this file starts used to have a FIXED name — cftabh, cfstka,
@@ -7282,7 +7301,7 @@ if command -v tmux >/dev/null 2>&1; then
   else
     bad "the Projects screen came up under a real launcher" "a screen pid" "none"
   fi
-  tmux -L cfogdrv kill-server 2>/dev/null
+  tmux_gone cfogdrv
 
   # SIGTERM with the loop wedged: a tmux that stops answering once $OG/fk/hang exists.
   # `exec sleep` so the bound's SIGKILL lands on the sleeper itself, leaving no orphan.
@@ -14830,6 +14849,43 @@ else
   skip "cross-profile reply-to" "tmux missing"
 fi
 
+# A PROCESS A HOOK LEAVES RUNNING MUST NOT STAND IN THE WORKER'S TREE. The hook is started in
+# the session's cwd, and a detached sleeper inherits it: the gathered-DONE sleeper then sat in
+# the worker's worktree for the whole quiet window (600s, up to 3x), and fleet-stop --reclaim
+# refused to remove the tree for a live `sleep` it could name and nobody could explain. The
+# fix is at the spawn (each detached process starts from "/"), so fleet-occupants must still
+# report every real occupant: the second half of the row asks it about a process that IS
+# standing there.
+group "a detached hook process does not hold the worker's worktree"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  HS="$(mktemp -d "$TEST_RUNS.$$.hs.XXXXXX")"; HSF="$HS/fleet"; HSW="$HS/worktrees/api-fix"; HSS=cfhookcwd
+  mkdir -p "$HSF" "$HSW" "$HS/home"
+  tmux -u -L "$HSS" -f /dev/null new-session -d -s master -c "$HS" 'sleep 300' 2>/dev/null
+  # the quiet window is long, so the gather sleeper is still alive when we look
+  jq -nc --arg cwd "$HSW" '{hook_event_name:"Stop",session_id:"hs1",cwd:$cwd,transcript_path:""}' \
+    | ( cd "$HSW" && env -u TMUX -u TMUX_PANE HOME="$HS/home" CLAUDE_FLEET_DIR="$HSF" CLAUDE_FLEET_SOCK="$HSS" \
+          CLAUDE_FLEET_SLOT=api-fix CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_NOTIFY_LEAD=1 \
+          CLAUDE_FLEET_NOTIFY_QUIET=600 CLAUDE_FLEET_NOTIFY_TICK=1 "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1 )
+  wait_for 10 "the gather sleeper's pid file" '[ -s "$HSF/$HSS.notify.gather.pid" ]' || true
+  HSP="$(cat "$HSF/$HSS.notify.gather.pid" 2>/dev/null)"
+  case "$HSP" in ''|*[!0-9]*) HSP="" ;; esac
+  is "the real Stop arms the gather sleeper" "1" "$([ -n "$HSP" ] && kill -0 "$HSP" 2>/dev/null && echo 1 || echo 0)"
+  # every process the run left, in this tree or out of it: none may have its cwd in the worktree
+  HSO="$(node "$ROOT/bin/fleet-occupants.mjs" "$HSW" 2>&1)"; HSRC=$?
+  is "...and nothing it left running stands in the worktree" "0" "$HSRC"
+  [ "$HSRC" = 0 ] || printf '    %s\n' "$HSO"
+  # the other direction: a process that really is in the tree is still named
+  ( cd "$HSW" && exec sleep 300 ) & HSQ=$!
+  wait_for 5 "the stand-in's cwd" 'node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; [ $? = 1 ]' || true
+  node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; HSRC2=$?
+  is "...while a process that is standing there is still reported" "1" "$HSRC2"
+  kill "$HSQ" 2>/dev/null; [ -n "$HSP" ] && kill "$HSP" 2>/dev/null
+  tmux -L "$HSS" kill-server 2>/dev/null
+  rm -rf "$HS"
+else
+  skip "a detached hook process does not hold the worker's worktree" "tmux, jq or node missing"
+fi
+
 group "reply relay (hook routing)"
 if command -v jq >/dev/null 2>&1; then
   T="$(mktemp -d)"; RF="$T/resp/fleet"; AF="$T/ask/fleet"; mkdir -p "$RF" "$AF"
@@ -17427,10 +17483,10 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     for k in "$@"; do tmux -L cfstkui send-keys "$k"; sleep 0.6; done
     sleep 1
     cat "$T/out" 2>/dev/null
-    tmux -L cfstkui kill-server 2>/dev/null
+    tmux_gone cfstkui
   }
   # It has to LIST the fleet's sessions, or there is nothing to pick.
-  tmux -L cfstkui kill-server 2>/dev/null
+  tmux_gone cfstkui
   tmux -L cfstkui new-session -d -x 100 -y 30 -e HOME="$T" -e CLAUDE_FLEET_DIR="$T/fleet" \
     -e CLAUDE_FLEET_PROJECTS="$T/.config/ghostfleet/projects" \
     "node '$ROOT/bin/fleet-grid.mjs' - --screen stack; sleep 8" 2>/dev/null
@@ -17462,7 +17518,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   # session. That is the failure the grid's card hit-test actually shipped when a banner
   # was added above the cards, and a formula-based test would have agreed with the formula.
   mstart() {                 # bring the screen up and LEAVE it up
-    tmux -L cfstkui kill-server 2>/dev/null
+    tmux_gone cfstkui
     tmux -L cfstkui new-session -d -x 100 -y 30 \
       -e HOME="$T" -e CLAUDE_FLEET_DIR="$T/fleet" \
       -e CLAUDE_FLEET_PROJECTS="$T/.config/ghostfleet/projects" \
@@ -17694,6 +17750,42 @@ else
   skip "stack screen in a small window" "tmux or node not available"
 fi
 
+# tmux_gone (the preamble) is what lets a group kill a server and start another on the same
+# socket. The window it waits out is short on a quiet machine and longer on a busy one: a
+# killed server stays in its exit state until every client it has has gone, and refuses
+# each new one meanwhile. A client that is slow to leave holds that window open, so a STOPPED
+# one holds it open for as long as the test likes, on any tmux. Both directions: a new-session
+# sent into the window is lost (the failure), and one sent after tmux_gone returns runs. No
+# timing anywhere: the client is let go only once the helper is seen still waiting.
+group "a killed tmux server is waited out before its socket is used again (tmux_gone)"
+if command -v tmux >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+  TG="$(mktemp -d "$TEST_RUNS.$$.tmuxgone.XXXXXX")"
+  tmux -L cftgone -f /dev/null new-session -d -s held "sleep 120" 2>/dev/null
+  mkfifo "$TG/ctl"; exec 7<>"$TG/ctl"
+  tmux -L cftgone -C attach -t held <&7 >/dev/null 2>&1 & TGC=$!
+  tg_client() { [ "$(tmux -u -L cftgone list-clients 2>/dev/null | grep -c .)" -ge 1 ]; }
+  wait_for 10 "the control client" tg_client
+  kill -STOP "$TGC" 2>/dev/null
+  ( tmux_gone cftgone; echo "$?" > "$TG/rc" ) & TGW=$!
+  tg_dying() { [[ "$(tmux -u -L cftgone list-sessions 2>&1)" == *"exited unexpectedly"* ]]; }
+  wait_for 10 "the killed server to refuse clients" tg_dying
+  is "a server held by a slow client is still on its way out, and tmux_gone has not returned" "dying waiting" \
+     "$(tg_dying && echo dying || echo "not dying") $([ -e "$TG/rc" ] && echo "returned $(cat "$TG/rc")" || echo waiting)"
+  tmux -L cftgone -f /dev/null new-session -d -s early "sleep 120" 2>/dev/null
+  is "...a new-session sent into that window is lost (what a group without it hit)" "lost" \
+     "$(tmux -L cftgone has-session -t early 2>/dev/null && echo ran || echo lost)"
+  kill -CONT "$TGC" 2>/dev/null
+  wait "$TGW" 2>/dev/null
+  tmux -L cftgone -f /dev/null new-session -d -s after "sleep 120" 2>/dev/null
+  is "...and once tmux_gone has returned, a new session on the socket runs" "0 ran" \
+     "$(cat "$TG/rc" 2>/dev/null) $(tmux -L cftgone has-session -t after 2>/dev/null && echo ran || echo lost)"
+  tmux -L cftgone kill-server 2>/dev/null
+  kill "$TGC" 2>/dev/null; exec 7>&-; wait "$TGC" 2>/dev/null
+  rm -rf "${TG:?}"
+else
+  skip "tmux_gone" "tmux or mkfifo not available"
+fi
+
 # Panes cannot cross tmux servers, so the stack is nested attaches. The contract that
 # matters most: LEAVING must detach those clients and never kill a session. Driven
 # through real servers because "attach in a pane that dies leaves the session running"
@@ -17714,9 +17806,14 @@ if command -v tmux >/dev/null 2>&1; then
   # land on them and not on the test.
   tmux -L cfstkdrv -f /dev/null new-session -d -s drv -x 160 -y 40 \
     -e CLAUDE_FLEET_DIR="$T" -e CLAUDE_FLEET_STACK_SOCK=cfstkwin "bash --norc" 2>/dev/null
-  sleep 1
+  # Each step waits for what the next one reads, not for a length of time: the driver's shell
+  # at its prompt; the stack's two panes up with a client on each member; the stack gone again.
+  stk_prompt() { pane_has cfstkdrv '^bash-[0-9.]+[$#]' drv; }
+  stk_clients() { [ "$( { tmux -u -L cfstka list-sessions -F '#{session_attached}' 2>/dev/null; tmux -u -L cfstkb list-sessions -F '#{session_attached}' 2>/dev/null; } | tr '\n' ' ')" = "$1 $1 " ]; }
+  stk_up() { [ "$(tmux -u -L cfstkwin list-panes -t stack 2>/dev/null | grep -c .)" = 2 ] && stk_clients 1; }
+  wait_for 10 "the driver's shell" stk_prompt
   tmux -L cfstkdrv send-keys -t drv "'$ROOT/bin/fleet-stack' open" Enter
-  sleep 4
+  wait_for 15 "the stack up, a client on each member" stk_up
   is "one pane per member"        "2" "$(tmux -L cfstkwin list-panes -t stack 2>/dev/null | grep -c . || true)"
   # Every project has a `master`; the pane border is the only thing that can say whose.
   is "panes are labelled by socket" "2" "$(tmux -u -L cfstkwin list-panes -t stack -F '#{pane_title}' 2>/dev/null | grep -cE '^cfstk[ab] · master$' || true)"
@@ -17726,7 +17823,7 @@ if command -v tmux >/dev/null 2>&1; then
   is "window-size largest on member B" "largest" "$(tmux -L cfstkb show-options -gv window-size 2>/dev/null)"
   # ` leaves the whole stack (the one key the stack's config binds)
   tmux -L cfstkdrv send-keys -t drv '`'
-  sleep 3
+  wait_for 15 "the stack gone, both members detached" 'tmux_down cfstkwin && stk_clients 0'
   is "leaving tears the stack down"    "0" "$(tmux -L cfstkwin list-sessions 2>/dev/null | grep -c . || true)"
   is "member A SURVIVES, detached"     "master 0" "$(tmux -L cfstka list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null)"
   is "member B SURVIVES, detached"     "master 0" "$(tmux -L cfstkb list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null)"
@@ -17737,15 +17834,20 @@ if command -v tmux >/dev/null 2>&1; then
   # window gets built and then the attach fails. The visible symptom was a one-frame
   # flicker with no error, because the panes really were there. Assert the ATTACH, not
   # just the panes — panes alone were true while it was broken.
-  tmux -L cfstkwin kill-server 2>/dev/null
-  tmux -L cfstkdrv kill-server 2>/dev/null
+  # A NEW DRIVER ON THE SAME SOCKET, so the old one has to be GONE first (tmux_gone says why):
+  # a new-session that reached the dying server was dropped, the send-keys below said "no server
+  # running on …/cfstkdrv", and this row read an empty client list on the 3.4 leg.
+  tmux_gone cfstkwin
+  tmux_gone cfstkdrv
   tmux -L cfstkdrv -f /dev/null new-session -d -s drv -x 160 -y 40 \
     -e CLAUDE_FLEET_DIR="$T" -e CLAUDE_FLEET_STACK_SOCK=cfstkwin "bash --norc" 2>/dev/null
-  sleep 1
+  wait_for 10 "the driver's shell" stk_prompt
   tmux -L cfstkdrv send-keys -t drv "'$ROOT/bin/fleet-stack' open </dev/tty" Enter
-  sleep 4
-  is "opens with stdin on /dev/tty too" "stack" "$(tmux -L cfstkwin list-clients -F '#{client_session}' 2>/dev/null)"
-  tmux -L cfstkdrv send-keys -t drv '`'; sleep 2
+  stk_attached() { [ "$(tmux -u -L cfstkwin list-clients -F '#{client_session}' 2>/dev/null)" = stack ]; }
+  wait_for 15 "a client attached to the stack" stk_attached
+  is "opens with stdin on /dev/tty too" "stack" "$(tmux -u -L cfstkwin list-clients -F '#{client_session}' 2>/dev/null)"
+  tmux -L cfstkdrv send-keys -t drv '`'
+  wait_for 15 "the stack gone" 'tmux_down cfstkwin'
 
   for s in cfstka cfstkb cfstkdrv cfstkwin; do tmux -L "$s" kill-server 2>/dev/null; done
   rm -rf "$T"
@@ -17928,7 +18030,7 @@ if command -v tmux >/dev/null 2>&1; then
   is "...and no longer the stack" "0" "$(rk C-t | grep -c 'goto' || true)"
   is "C-n opens an edit tab"     "1" "$(rk C-n | grep -c 'fleet-tab edit' || true)"
   is "C-x opens the stack"       "1" "$(rk C-x | grep -c 'printf stack' || true)"
-  tmux -L cftabk kill-server 2>/dev/null
+  tmux_gone cftabk
   # C-n INSIDE THE EDITOR BELONGS TO THE EDITOR (completion-next in Neovim). A binding only
   # fires on a CLIENT's keystroke — `send-keys` into the pane bypasses the key table — so
   # this attaches a real client from inside a second server and types into THAT. Both
@@ -22570,11 +22672,11 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
     jq -nc --arg e "$e" --arg c "$BW/toolbox" --arg t "${BW_TR:-$T}" --arg p "$p" \
       '{hook_event_name:$e, session_id:"bw-toolbox", cwd:$c, transcript_path:$t}
        + (if $p != "" then {prompt:$p} else {} end)' \
-    | env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
+    | ( cd "${BW_CD:-.}" && env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
         CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_DIR="$BW/fleet" CLAUDE_FLEET_NOTIFIER=off \
         CLAUDE_FLEET_NOTIFY_DEBOUNCE=30 CLAUDE_FLEET_NOTIFY_QUIET=0 \
         CLAUDE_FLEET_WAIT_EVERY=1 CLAUDE_FLEET_WAIT_GRACE=2 CLAUDE_FLEET_WAIT_MAX=600 \
-        PATH="$BW/bin:$PATH" "$@" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+        PATH="$BW/bin:$PATH" "$@" bash "${BW_HOOK:-$ROOT/hooks/fleet-event.sh}" >/dev/null 2>&1 )
   }
   # A Bash call run in the background, as 2.1.319 writes it: the call (with its description)
   # and its result, whose structured half carries the job id and whose text names the file.
@@ -22704,6 +22806,20 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   wait_for 5 "the watcher's nudge" '[ "$(bw_nudged)" -ge 1 ]' || true
   is "...and it wakes the lead"                                "1"       "$(bw_nudged)"
   is "...without rewriting the session's record"               "waiting" "$(bw_turn)"
+  # THE HOOK RUN BY A RELATIVE PATH. The watcher is detached and starts from "/", and it later
+  # runs `bash "$hook"` on the path it was handed: the hook's own path, which is relative when
+  # the hook was. Before the detached processes left the worker's cwd that still resolved; from
+  # "/" it does not, and the DONE the watcher exists to file was lost with no error anywhere.
+  bwfire UserPromptSubmit "check the page again"
+  bw_start bjob5 "Serve the web client again"
+  kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
+  sleep 300 > "$BW/tasks/bjob5.output" 2>&1 & BWPID=$!
+  wait_for 5 "the fifth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob5.output" 2>/dev/null)" ]' || true
+  bw_reset
+  BW_CD="$ROOT" BW_HOOK=hooks/fleet-event.sh bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
+  is "a Stop run by a relative path is still WAITING"          "waiting" "$(bw_last)"
+  wait_for 15 "the watcher's DONE from a relative path" '[ "$(bw_last)" = done ]' || true
+  is "...and its watcher still files the DONE"                 "done"    "$(bw_last)"
   # The session dies with its job: no notification, no next turn.
   bwfire UserPromptSubmit "one more run"
   bw_start bjob4 "Run the suite a last time"
@@ -32646,7 +32762,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # A pane started with --resume of the old id has no note of its own; what it was told at
   # launch is believed only when nothing else in the folder was written since — and its own
   # successor, written since, is the same conversation rather than a rival for it.
-  tmux -L cf-toolbox kill-server 2>/dev/null; rm -f "$CLAUDE_CONFIG_DIR"/sessions/*.json "$CLAUDE_FLEET_DIR"/*.json
+  tmux_gone cf-toolbox; rm -f "$CLAUDE_CONFIG_DIR"/sessions/*.json "$CLAUDE_FLEET_DIR"/*.json
   printf '#!/bin/sh\nsleep 600\n' > "$HB/fakeagent"; chmod +x "$HB/fakeagent"
   hb_tr "$HBD/$HA.jsonl" 100 "$HN"
   touch -t "$(date -v-100H +%Y%m%d%H%M 2>/dev/null || date -d '-100 hours' +%Y%m%d%H%M)" "$HBD/$HA.jsonl"
@@ -37244,7 +37360,7 @@ STUB
   is "placement: fleet-open --into puts the conversation in"  "$T" \
      "$(sed -n 's/.*--resume \([^ ]*\).*/\1/p' "$OC/argv.claude" 2>/dev/null)"
   is "...and records that it was put there on purpose"       "$T" "$(cut -f1 "$OCF/$OCS.master.owner" 2>/dev/null)"
-  tmux -L "$OCS" kill-server 2>/dev/null
+  tmux_gone "$OCS"
   record "$M" master 3000 '%19@100'; record "$T" master 2000 '%0@200'
   : > "$OCF/slot-claim.log"
   is "placement: after a crash, both records claim master and the placed one comes back" "$T" "$(launch master)"
