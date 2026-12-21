@@ -37536,7 +37536,7 @@ STUB
   is "one reload per session for the whole deploy"     "4"   "$(cat "$MD"/fleet/*.got "$MD"/fleet2/*.got 2>/dev/null | grep -c /reload-plugins)"
   # THE SWITCH: off, and a changed mod is synced without a sweep.
   mdx "$ROOT/bin/fleet-mod" auto-reload off >/dev/null
-  is "switch: status says off"                         "yes" "$(mdx env CLAUDE_CONFIG_DIR="$MD/cfg" "$MD/rt/bin/fleet-mod" auto-reload status | grep -q 'auto reload off' && echo yes || echo no)"
+  is "switch: status says off"                         "yes" "$(grep -q 'auto reload off' <<< "$(mdx env CLAUDE_CONFIG_DIR="$MD/cfg" "$MD/rt/bin/fleet-mod" auto-reload status)" && echo yes || echo no)"
   printf '// another\n' >> "$MD/repo/mods/ghostfleet/hooks/shape.js"
   out="$(mdsync)"; sleep 2
   is "switch off: a changed mod starts no sweep"       "no"  "$(grep -q 'mod: changed' <<< "$out" && echo yes || echo no)"
