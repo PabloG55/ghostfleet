@@ -35,6 +35,20 @@
 #             --model is not given and the map has an entry; with no entry the worker starts
 #             on the account default exactly as without --kind. Recorded in the manifest, so
 #             fleet-worktrees shows it. See lib/model-kind.sh.
+#   --role    implementer | verifier | gate (lib/roles.sh). Appends that role's standing text
+#             under the brief — verifier: read-only, reports PASS/FAIL against a SHA; gate: runs
+#             the checks it is told to and reports; implementer: the default, and adds nothing
+#             unless the project set a text for it (fleet-project role). Recorded on the session
+#             as <fleet dir>/<sock>.<session>.role, which lib/roles.mjs reads for other code.
+#             THE PROJECT'S STANDING RULES (fleet-project rules) ride under every prompted
+#             brief whether or not --role is given — read here, at spawn, so a rule changed
+#             later reaches the next worker and not the running ones.
+#   --at      <ref|sha|pr:N> put the worktree at EXACTLY that commit: the branch (--branch,
+#             default <name>) is cut from it, and before the session starts HEAD is checked
+#             against the full SHA it resolved to. A mismatch refuses with both SHAs and starts
+#             nothing. pr:N is that pull request's head (gh pr view + git fetch pull/N/head).
+#             Instead of --from, not with it: --from is "a base to start from", --at is
+#             "this commit and no other".
 #   --agent   which coding CLI runs the session (claude | opencode | codex | agy | cursor).
 #             Default claude. See bin/fleet-agent for what each one can actually
 #             report back — a non-claude worker is not metered by the governor, and
@@ -72,7 +86,7 @@
 #   the fleet has said the last word, and a silent re-route is the same class of bug.
 set -uo pipefail
 
-NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; READ_ONLY=0
+NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; ROLE=""; AT=""; READ_ONLY=0
 SOCK_FORCE="${CLAUDE_FLEET_SOCK_FORCE:-}"
 AGENT="${CLAUDE_FLEET_AGENT:-claude}"
 while [ $# -gt 0 ]; do
@@ -84,6 +98,8 @@ while [ $# -gt 0 ]; do
     --why)    WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 ;;
     --model)  MODEL="${2:?}";  shift 2 ;;
     --kind)   KIND="${2:?}";   shift 2 ;;
+    --role)   ROLE="${2:?}";   shift 2 ;;
+    --at)     AT="${2:?}";     shift 2 ;;
     --agent)  AGENT="${2:?}";  shift 2 ;;
     --reuse)  REUSE="${2:?}";  shift 2 ;;
     --new)    NEW=1;           shift ;;
@@ -104,6 +120,19 @@ while [ -L "$_src_mk" ]; do _l="$(readlink "$_src_mk")"; case "$_l" in /*) _src_
   || { echo "fleet-spawn: lib/model-kind.sh is missing — run ./install.sh" >&2; exit 1; }
 if [ -n "$KIND" ] && ! model_kind_valid "$KIND"; then
   echo "fleet-spawn: unknown --kind '$KIND' (known: $MODEL_KINDS)" >&2; exit 1
+fi
+# THE ROLE, the same way and for the same reason: `--role verifer` must not start a worker with
+# no role text while the lead believes it sent a read-only one.
+. "$(cd "$(dirname "$_src_mk")/../lib" 2>/dev/null && pwd)/roles.sh" \
+  || { echo "fleet-spawn: lib/roles.sh is missing — run ./install.sh" >&2; exit 1; }
+if [ -n "$ROLE" ] && ! role_valid "$ROLE"; then
+  echo "fleet-spawn: unknown --role '$ROLE' (known: $ROLES)" >&2; exit 1
+fi
+[ -n "$ROLE" ] || ROLE=implementer
+# --at IS AN EXACT COMMIT, --from A STARTING POINT. Both at once has no single meaning, and
+# picking one silently is how a worker ends up on the tree nobody asked for.
+if [ -n "$AT" ] && [ -n "$FROM" ]; then
+  echo "fleet-spawn: --at and --from both name a base — pass one (--at <ref|sha|pr:N> is that exact commit)" >&2; exit 1
 fi
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
@@ -314,12 +343,7 @@ fi
 # shows in ASKED, and putting machinery in front of the human ask degrades both. $PROMPT
 # itself is left alone, so the manifest and the brief counter keep measuring the ASK rather
 # than the ask plus our own footer — fleet-send has its own log for what was really sent.
-DISPATCH_PROMPT="$PROMPT"
-[ -n "$PROMPT" ] && DISPATCH_PROMPT="$PROMPT
-${WHY:+
-Why: $WHY
-}
-$BRIEF_MARK"
+# (Composed further down, once the project's standing rules are known: see "THE BRIEF AS SENT".)
 
 PARENT="$(dirname "$GITROOT")"
 
@@ -560,7 +584,7 @@ fi
 if [ -n "$PARENT_SESS" ] && [ -n "$LINKED_ROOT" ]; then
   PARENT_BRANCH="$(git -C "$LINKED_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null)"
   # A linked parent integrates the child's PR into its own branch. An explicit --from wins.
-  [ -n "$FROM" ] || FROM="$PARENT_BRANCH"
+  [ -n "$FROM" ] || [ -n "$AT" ] || FROM="$PARENT_BRANCH"
   echo "fleet-spawn: spawning from the worktree of '$PARENT_SESS' — '$NAME' will be its child, on $PARENT_BRANCH" >&2
 fi
 
@@ -715,6 +739,70 @@ resolve_base() {
   fi
 }
 
+# ── --at: ONE COMMIT, NAMED IN FULL BEFORE ANYTHING IS CREATED ────────────────
+# Measured over four months of one owner's leads: about sixty messages were about a worker on
+# the wrong checkout — "your worktree is at origin/main, not the PR", some twenty times — and
+# every one was found after the worker had built on it. The base a spawn cuts from is whatever
+# a ref named at that moment, read in whichever checkout git was asked in; nothing compared it
+# with what the lead meant. --at turns the ref into a full SHA HERE, once, and everything after
+# is checked against that SHA rather than against the ref, which can move under us.
+#
+# A REMOTE REF IS FETCHED FIRST. `origin/staging` as last fetched can be days behind, and a
+# stale remote-tracking ref is exactly the "wrong checkout" shape: a real commit, the wrong one.
+# A sha this clone has never seen is fetched too (another worker pushed it a minute ago).
+AT_SHA=""; AT_DESC=""
+resolve_at() {
+  local at="$AT" n="" info="" head="" hb="" sha="" rem=""
+  case "$at" in
+    pr:*|PR:*|'#'*)
+      n="${at#*:}"; n="${n#\#}"
+      case "$n" in ''|*[!0-9]*) echo "fleet-spawn: --at $at — a pull request is pr:<number>" >&2; return 1 ;; esac
+      command -v gh >/dev/null 2>&1 \
+        || { echo "fleet-spawn: --at pr:$n needs gh (the GitHub CLI) to find the PR's head — or pass its sha" >&2; return 1; }
+      info="$(cd "$GITROOT" && gh pr view "$n" --json headRefOid,headRefName -q '.headRefOid + "\t" + .headRefName' 2>&1)" \
+        || { echo "fleet-spawn: --at pr:$n — gh could not read that PR: $(printf '%s' "$info" | tail -1)" >&2; return 1; }
+      head="${info%%$'\t'*}"; hb="${info#*$'\t'}"
+      [[ $head =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+        || { echo "fleet-spawn: --at pr:$n — gh answered '$info', which has no head sha in it" >&2; return 1; }
+      # pull/N/head, not the branch: a PR from a fork has no branch on origin, and a branch can
+      # have moved past the head gh just named. The ref GitHub keeps for the PR has the commit.
+      git -C "$GITROOT" cat-file -e "$head^{commit}" 2>/dev/null \
+        || git -C "$GITROOT" fetch --quiet origin "refs/pull/$n/head" 2>/dev/null \
+        || git -C "$GITROOT" fetch --quiet origin "$hb" 2>/dev/null || true
+      git -C "$GITROOT" cat-file -e "$head^{commit}" 2>/dev/null \
+        || { echo "fleet-spawn: --at pr:$n — its head $head could not be fetched from origin" >&2; return 1; }
+      AT_SHA="$head"; AT_DESC="PR #$n ($hb)"; return 0 ;;
+  esac
+  if head_relative "$at"; then
+    sha="$(git -C "$CALLER_ROOT" rev-parse --verify --quiet "$at^{commit}" 2>/dev/null)"
+  else
+    # <remote>/<branch> with a remote of that name: bring it up to date before reading it.
+    rem="${at%%/*}"
+    if [ "$rem" != "$at" ] && git -C "$GITROOT" remote 2>/dev/null | grep -qx -- "$rem"; then
+      git -C "$GITROOT" fetch --quiet "$rem" "${at#*/}" 2>/dev/null || true
+    fi
+    sha="$(git -C "$GITROOT" rev-parse --verify --quiet "$at^{commit}" 2>/dev/null)"
+    if [ -z "$sha" ]; then
+      git -C "$GITROOT" fetch --quiet origin 2>/dev/null || true
+      [[ $at =~ ^[0-9a-f]{40}$ ]] && git -C "$GITROOT" fetch --quiet origin "$at" 2>/dev/null
+      sha="$(git -C "$GITROOT" rev-parse --verify --quiet "$at^{commit}" 2>/dev/null)"
+    fi
+  fi
+  [ -n "$sha" ] || { echo "fleet-spawn: --at $at does not name a commit (not here, and not on origin). Nothing was created." >&2; return 1; }
+  AT_SHA="$sha"; AT_DESC="$at"
+}
+# A branch that already exists is taken as it is, so with --at it must already BE the commit:
+# checking it out would put the worker on its tip, whatever --at said.
+assert_branch_at() {               # <branch> — refuses, creating nothing
+  local tip=""
+  tip="$(git -C "$GITROOT" rev-parse --verify --quiet "refs/heads/$1^{commit}" 2>/dev/null)" || return 0
+  [ "$tip" = "$AT_SHA" ] && return 0
+  { echo "fleet-spawn: branch '$1' already exists at $tip — --at asked for $AT_SHA ($AT_DESC)."
+    echo "  Name a new branch for this worker:   fleet-spawn $NAME --at $AT --branch <new-name>"
+    echo "  Nothing was created: checking out the existing branch would have put the worker on its tip."; } >&2
+  exit 1
+}
+
 # What a new worktree was ACTUALLY cut from, for the success line: the base's name when it
 # is one, plus the short sha it landed on. Read off the worktree's own HEAD right after the
 # add, so it cannot name anything the code did not use. Empty base = git's default, the main
@@ -758,6 +846,11 @@ link_node_modules() {
     && echo "fleet-spawn: linked node_modules from the main checkout so tests/lint run (opt out: CLAUDE_FLEET_LINK_NM=0)" >&2
 }
 
+if [ -n "$AT" ]; then
+  resolve_at || exit 1
+  echo "fleet-spawn: --at $AT_DESC is $AT_SHA" >&2
+fi
+
 # --- resolve the worktree: reuse an existing free one, or create a new one -----
 if [ -n "$REUSE" ]; then
   # ACCEPT WHAT fleet-worktrees PRINTS. That list now spans every clone under the project
@@ -791,12 +884,13 @@ if [ -n "$REUSE" ]; then
   [ -z "$s" ] || { echo "fleet-spawn: worktree '$REUSE' is busy (session '$s'); pick a FREE one (fleet-worktrees)" >&2; exit 1; }
   s="$(occupied_by "$WT")"
   [ -z "$s" ] || { echo "fleet-spawn: worktree '$REUSE' is in use — $s; pick a FREE one (fleet-worktrees)" >&2; exit 1; }
-  if [ "$BRANCH_SET" = 1 ] || [ -n "$FROM" ]; then       # recycle: clean + rebranch in one step
+  if [ "$BRANCH_SET" = 1 ] || [ -n "$FROM" ] || [ -n "$AT" ]; then   # recycle: clean + rebranch in one step
     [ -n "$BRANCH" ] || BRANCH="$NAME"
     # BEFORE the reset --hard: a recycle throws the tree away, and doing that only to
     # fail on the checkout is the same half-done state the guard exists to prevent.
     assert_branch_nameable "$WT" "$BRANCH"
-    base="$(resolve_base "$FROM")" || exit 1
+    [ -n "$AT" ] && assert_branch_at "$BRANCH"
+    if [ -n "$AT" ]; then base="$AT_SHA"; else base="$(resolve_base "$FROM")" || exit 1; fi
     git -C "$WT" reset --hard >/dev/null 2>&1
     git -C "$WT" clean -fd   >/dev/null 2>&1
     if git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
@@ -842,11 +936,12 @@ else
   # `git worktree add` creates the leaf, not the path above it: with a .worktrees/
   # convention this is the call that has to bring that directory into being, and the
   # FIRST worktree in a fresh clone is exactly when it doesn't exist yet.
+  [ -n "$AT" ] && assert_branch_at "$BRANCH"
   mkdir -p "$WT_PARENT" 2>/dev/null || true
   if git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
     git -C "$GITROOT" worktree add "$WT" "$BRANCH" >&2 || exit 1
   else
-    base="$(resolve_base "$FROM")" || exit 1
+    if [ -n "$AT" ]; then base="$AT_SHA"; else base="$(resolve_base "$FROM")" || exit 1; fi
     git -C "$GITROOT" worktree add "$WT" -b "$BRANCH" ${base:+"$base"} >&2 || exit 1
     BASE_DESC="$(describe_base "$WT" "$base")"
   fi
@@ -885,7 +980,9 @@ case "$SLOT" in ''|*[!0-9]*) SLOT="" ;; esac
 # on purpose: the lead waits, but the alternative is a worker whose first test run fails
 # for a reason that has nothing to do with its task. A failure is loud and not fatal — a
 # worktree with no dependencies is still worth opening.
+POST_CREATE_RAN=0
 if [ -x "$POST_CREATE" ]; then
+  POST_CREATE_RAN=1     # remembered: a hook that checks out an older commit takes its own file with it
   echo "fleet-spawn: running .ghostfleet/post-create in $WT${SLOT:+ (slot $SLOT)} …" >&2
   if ( cd "$WT" && CLAUDE_FLEET_SLOT="$SLOT" CLAUDE_FLEET_WORKTREE="$WT" "$POST_CREATE" ) >&2; then
     echo "fleet-spawn: post-create finished" >&2
@@ -893,6 +990,41 @@ if [ -x "$POST_CREATE" ]; then
     echo "fleet-spawn: WARNING — .ghostfleet/post-create failed; starting '$NAME' anyway" >&2
   fi
 fi
+
+# ── --at: IS HEAD THE COMMIT THAT WAS ASKED FOR? ─────────────────────────────
+# LAST before the session starts, after everything that can move a tree: the checkout above,
+# a worktree that already existed under this name and was reused as it stood, and the repo's
+# own .ghostfleet/post-create — a hook is free to check something out, and the measured
+# wrong-checkout reports are exactly a tree that was somewhere other than where the lead
+# thought. Asked of git in the worktree itself, against the full SHA --at resolved to, never
+# against the ref again: a ref can have moved since, and comparing the ref with itself would
+# pass on precisely the drift this is for. A mismatch starts NOTHING — a worker that boots
+# on the wrong tree builds on it before anyone reads its first line.
+if [ -n "$AT" ]; then
+  AT_HAVE="$(git -C "$WT" rev-parse --verify --quiet HEAD 2>/dev/null)"
+  if [ "$AT_HAVE" != "$AT_SHA" ]; then
+    { echo "fleet-spawn: REFUSED — $WT is at ${AT_HAVE:-no commit}, not the asked $AT_SHA ($AT_DESC)."
+      echo "  No session was started."
+      echo "  Put it there and spawn into it:   fleet-spawn $NAME --reuse $(basename "$WT") --at $AT --branch <new-name>"
+      echo "  Still on disk:  worktree  $WT"
+      # The branch the spawn made or recycled, not what HEAD says now: a tree that was moved
+      # off it is usually detached, and "branch HEAD" names nothing anyone can delete.
+      _atb="$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null)"
+      if [ -z "$_atb" ];             then _atn=" (the tree is detached from it now)"
+      elif [ "$_atb" != "$BRANCH" ]; then _atn=" (the tree is on $_atb now)"
+      else _atn=""; fi
+      echo "                  branch    $BRANCH$_atn"
+      [ "$POST_CREATE_RAN" = 1 ] && echo "  .ghostfleet/post-create ran in it after the checkout — a hook that checks something out moves HEAD."; } >&2
+    exit 1
+  fi
+  echo "fleet-spawn: HEAD of $WT verified at $AT_SHA ($AT_DESC)" >&2
+fi
+
+# THE PROJECT'S STANDING TEXT for this worker (lib/roles.sh): the role's text, then the
+# project's rules. Read now, once the socket and fleet dir are final — route_to_owner can move
+# the worker to another project, and these are the rules of the project it lands in.
+STANDING="$(standing_block "$FLEET_DIR_NOW" "$SOCK" "$ROLE")"
+RULES_N="$(rules_count "$FLEET_DIR_NOW" "$SOCK")"
 
 # unique session name on this fleet's socket
 name="$NAME"; i=2
@@ -942,13 +1074,23 @@ else
   rm -f "$FLEET_DIR_NOW/$SOCK.$name.model" 2>/dev/null
 fi
 
+# THE ROLE MARKER, before the start for the reason the pin is: a killed same-named session may
+# have left one, and a new implementer must not read as a stranger's read-only verifier.
+# implementer writes nothing — absent means implementer (lib/roles.sh role_of, lib/roles.mjs).
+if [ "$ROLE" != implementer ]; then
+  printf '%s\n' "$ROLE" > "$FLEET_DIR_NOW/$SOCK.$name.role" 2>/dev/null
+else
+  rm -f "$FLEET_DIR_NOW/$SOCK.$name.role" 2>/dev/null
+fi
+
 # A SESSION THAT CHANGES NOTHING (--read-only, or --kind verify): every brief bin/fleet-send hands
 # it is marked read-only, the first one below and every later one, so its ledger closes each on
 # its answer instead of asking for proof of a commit it was told not to make. The mark is the
 # session's, beside its other markers, and a same-named session spawned without the flag loses a
-# stale one, as it loses a stale model pin. A role that cannot change code sets the same file.
-if [ "$READ_ONLY" = 1 ] || [ "$KIND" = verify ]; then
-  printf '%s\n' "${KIND:-read-only}" > "$FLEET_DIR_NOW/$SOCK.$name.readonly" 2>/dev/null
+# stale one, as it loses a stale model pin. A role that changes no code (lib/roles.sh
+# ROLES_READONLY: verifier, gate) sets the same file, so --role verifier needs no --read-only.
+if [ "$READ_ONLY" = 1 ] || [ "$KIND" = verify ] || role_readonly "$ROLE"; then
+  printf '%s\n' "$(role_readonly "$ROLE" && echo "$ROLE" || echo "${KIND:-read-only}")" > "$FLEET_DIR_NOW/$SOCK.$name.readonly" 2>/dev/null
 else
   rm -f "$FLEET_DIR_NOW/$SOCK.$name.readonly" 2>/dev/null
 fi
@@ -1058,6 +1200,20 @@ echo "fleet-spawn: started '$name' in $WT (branch $BRANCH)${AGENT:+ [agent: $AGE
 # A LINE OF ITS OWN, after the one fleet-grid.mjs parses (/started '([^']+)'/), so that
 # parse is untouched and a reader of either stream sees the tree.
 [ -n "$KIND_NOTE" ] && echo "fleet-spawn: $KIND_NOTE"
+# WHAT RODE UNDER THE BRIEF, said on stdout (the stream fleet_spawn returns), so a lead that
+# was about to re-type a rule can see it did not have to — and one that expected rules and got
+# none hears that too.
+if [ -n "$PROMPT" ]; then
+  _src="$(role_source "$FLEET_DIR_NOW" "$SOCK" "$ROLE")"
+  case "$_src" in none) _st="role $ROLE (no text)" ;; *) _st="role $ROLE ($_src text)" ;; esac
+  _rl="$RULES_N standing rule"; [ "$RULES_N" = 1 ] || _rl="${_rl}s"
+  _line="fleet-spawn: under the brief: $_st, $_rl"
+  [ -n "$AT" ] && _line="$_line, the checkout $AT_SHA"
+  [ "$RULES_N" = 0 ] && _line="$_line — a project's rules are set once with: fleet-project rules -s $SOCK edit"
+  echo "$_line"
+elif [ -n "$STANDING" ]; then
+  echo "fleet-spawn: no --prompt, so the role text and the $RULES_N standing rule(s) were not sent — they ride on a brief"
+fi
 if [ -n "$PARENT_BRANCH" ]; then
   echo "fleet-spawn: '$name' is a child of '$PARENT_SESS' — branched from ${BASE_DESC:-the existing branch $BRANCH (no new base was cut)}, its PR goes into $PARENT_BRANCH, and its done/need-you go to '$PARENT_SESS'"
 elif [ -n "$PARENT_SESS" ]; then
@@ -1085,7 +1241,7 @@ mtmp="$MANIFEST.$$.tmp"
 # characters (the writer keeps 1500). The writer never fails, so neither can this.
 "$(dirname "$0")/fleet-know-event" spawn "fleet=${CLAUDE_FLEET_DIR:-$CFG_DIR/fleet}" "sock=$SOCK" "cwd=$WT" \
   "worker=$name" "branch=$BRANCH" "worktree=$WT" "task=${PROMPT:--}" "why=$WHY" "kind=$KIND" \
-  "parent=${PARENT_SESS:-${CLAUDE_FLEET_SLOT:-}}" "base=${FROM:-$PARENT_BRANCH}" "agent=$AGENT" </dev/null >/dev/null 2>&1
+  "parent=${PARENT_SESS:-${CLAUDE_FLEET_SLOT:-}}" "base=${AT_SHA:-${FROM:-$PARENT_BRANCH}}" "agent=$AGENT" "role=$ROLE" </dev/null >/dev/null 2>&1
 #
 # THE KIND IS COLUMN SEVEN, written only when there is one, so a spawn without --kind still
 # writes the four-column row every reader was built for. Five and six are left EMPTY rather
@@ -1136,6 +1292,27 @@ fi
 # would wait the full fallback before its prompt landed. An agent with NO known ready
 # marker (an unverified adapter) skips straight to the timed fallback rather than
 # polling for a pattern that can't appear.
+# THE BRIEF AS SENT: the ask, its why, then what the project and the spawn add — the role's
+# text and the standing rules (lib/roles.sh), and for --at the commit HEAD was verified at —
+# then the brief-check marker. All of it TRAILS the ask, for the reason the marker does: the
+# head of the brief is what the worker reads first. The checkout line is said in the brief
+# because the worker is the one who will be asked "which tree did you build on", and the
+# answer should be in front of it from the first line it reads.
+DISPATCH_PROMPT="$PROMPT"
+if [ -n "$PROMPT" ]; then
+  _co=""
+  [ -n "$AT" ] && _co="Checkout: this worktree is at $AT_SHA ($AT_DESC), on branch $BRANCH. fleet-spawn verified HEAD against that SHA before sending this brief. Build on it; if the task needs a different base, say so before you start."
+  DISPATCH_PROMPT="$PROMPT
+${WHY:+
+Why: $WHY
+}${STANDING:+
+$STANDING
+}${_co:+
+$_co
+}
+$BRIEF_MARK"
+fi
+
 # A CHILD IS TOLD WHERE ITS WORK GOES, in the brief itself, because a brief is read once
 # and the default every worker carries is "open the PR against the integration branch".
 # The parent tag steers the events; only this steers the PR. After the brief-check marker,
@@ -1209,11 +1386,22 @@ if [ -n "$PROMPT" ]; then
       exit 1
     fi
     sleep 1
+    # --at, ONCE MORE, at the last moment the brief can still be held back: the agent has
+    # booted in that tree since the check before the start, and its own startup hooks ran there.
+    wt="${10}"; want="${11}"
+    if [ -n "$want" ]; then
+      have="$(git -C "$wt" rev-parse --verify --quiet HEAD 2>/dev/null)"
+      if [ "$have" != "$want" ]; then
+        row failed "its initial prompt was not delivered — its worktree moved to ${have:-no commit} after the spawn checked it at $want (--at)" \
+            "its initial prompt was NOT delivered — HEAD is ${have:-no commit}, --at asked for $want"
+        exit 1
+      fi
+    fi
     out="$(fleet-send -s "$sock" -- "$name" "$msg" 2>&1)" && exit 0
     why="$(printf "%s\n" "$out" | grep -v "^[[:space:]]*$" | tail -1 | tr "\t\r" "  " | cut -c1-300)"
     row failed "its initial prompt was not delivered — ${why:-fleet-send failed without a reason}" \
         "its initial prompt was NOT delivered — ${why:-fleet-send failed without a reason}"
     exit 1
-  ' _ "$SOCK" "$name" "$DISPATCH_PROMPT" "$READY_RE" "$_inbox" "$_tty" "${FLEET_ENV%/*}/permission-dialog.mjs" "$_rpolls" "$_revery" >/dev/null 2>&1 &
+  ' _ "$SOCK" "$name" "$DISPATCH_PROMPT" "$READY_RE" "$_inbox" "$_tty" "${FLEET_ENV%/*}/permission-dialog.mjs" "$_rpolls" "$_revery" "$WT" "$AT_SHA" >/dev/null 2>&1 &
   echo "fleet-spawn: will dispatch the initial prompt once '$name' is ready for input (a failure goes to fleet-inbox)"
 fi

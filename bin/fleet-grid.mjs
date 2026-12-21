@@ -36,6 +36,7 @@ import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-l
 import { accountLoginReason } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 import { occupants } from '../lib/occupants.mjs';
+import { rulesCount } from '../lib/roles.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
 // group runs a COPY of this file from a temp directory, where a static import of ../lib
 // resolves to nothing and the whole control plane fails to load. A grid that cannot start
@@ -4043,6 +4044,13 @@ const SETCOLS = [
       const m = projModel(p), i = MODEL_RING.indexOf(m);
       return { on: !!m, label: (m || 'default') + (i >= 0 ? ` ${i + 1}/${MODEL_RING.length}` : '') };
     } },
+  // THE PROJECT'S STANDING RULES (lib/roles.sh): what fleet-spawn puts under every worker's
+  // brief. The cell is the count; space hands the terminal to the editor on the file, through
+  // fleet-project (one writer), and takes it back. When a change lands is the one thing the
+  // count cannot say, so the blurb says it.
+  { title: 'RULES', onColor: C.cyan, toggle: editRules, verb: 'edit',
+    blurb: `${C.dim}rules: what fleet-spawn puts under ${C.reset}${C.bold}every${C.reset}${C.dim} worker's brief in this project, one per line — space opens your editor on them. A change reaches workers spawned after it, not the running ones. Role texts (--role verifier|gate): fleet-project role <p>${C.reset}`,
+    state: p => { const n = projRules(p); return { on: n > 0, label: n ? `${n} rule${n === 1 ? '' : 's'}` : 'none' }; } },
   // TWO OF THE BOUNDARIES (lib/boundary.sh), both OFF by default: a worker merging a PR, and an
   // agent approving another session's permission dialog. Project-wide here; the one-session
   // form (the sub-master of its task) is `fleet-project set … --session <s>`. Written
@@ -4066,6 +4074,25 @@ const SETCOLS = [
       return { on, label: on ? `on · ${m}` : 'off' };
     } },
 ];
+function projRules(proj) {
+  try { return rulesCount(path.join(profileDir(proj.profile), 'fleet'), sockOf(proj)); } catch { return 0; }
+}
+// THE EDITOR GETS THE TERMINAL, then the screen takes it back. Raw mode off and the alternate
+// screen left FIRST, written synchronously — tty is a stream, and a stream's write can still be
+// queued when the editor draws. stdin is paused so nothing here reads the keys meant for the
+// editor (libuv reads a tty through its own reopened descriptor, so the editor's is a plain
+// blocking one). fleet-project opens the editor on /dev/tty itself; its stdout, the one-line
+// summary, is not wanted on a screen about to be redrawn.
+function editRules(proj) {
+  try { process.stdin.pause(); process.stdin.setRawMode?.(false); } catch {}
+  try { fs.writeSync(ttyFd, '\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l'); } catch {}
+  for (const bin of [path.join(path.dirname(fileURLToPath(import.meta.url)), 'fleet-project'), 'fleet-project']) {
+    const r = spawnSync(bin, ['rules', proj.name, 'edit'], { stdio: ['inherit', 'pipe', 'pipe'] });
+    if (!r.error) break;
+  }
+  try { fs.writeSync(ttyFd, '\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h'); } catch {}
+  try { process.stdin.setRawMode?.(true); process.stdin.resume(); } catch {}
+}
 function boundaryOn(proj, b) {
   try { return fs.existsSync(path.join(profileDir(proj.profile), 'fleet', `${sockOf(proj)}.${b}`)); } catch { return false; }
 }
