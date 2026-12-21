@@ -1,6 +1,7 @@
 // test/helpers/limit-resume-check.mjs — a worker stopped on a usage limit is sent `continue` once
 // its reset has passed (lib/limit-resume.mjs), and an expired login is one push per profile
 // (bin/fleet-serve.mjs loginEventsFrom). Rows: name<US>want<US>got.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
