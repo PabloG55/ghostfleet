@@ -222,6 +222,25 @@ project's session looks ignored no matter how long you wait. When you want an an
   it answers.
 - One request, one answer — you won't get both copies.
 
+## A session on the OTHER machine — `<project>@<machine>`, never SendMessage
+
+When this machine is paired with another (`fleet-serve pairs`), its sessions are reached with
+the SAME fleet tools and an address in `project`: `fleet_projects` lists them as
+`acme-api@vm` with a MACHINE column, and `fleet_list`, `fleet_read`, `fleet_inbox`,
+`fleet_send` (with `reply_to` too), `fleet_interrupt` and `fleet_spawn` take that address.
+Claude Code's own **`SendMessage` and `ListAgents` see this machine only**: finding no such
+session there means nothing about the other machine, so do not give up on it.
+
+- **A file** for a session there: `fleet_send_file { project: "toolbox@vm", session: "w1",
+  path: "<absolute path here>", prompt: "what to do with it" }` (shell: `fleet-send-file
+  toolbox@vm w1 ./report.xlsx what to do with it`). It lands in that session's file store on
+  the vm and the session is sent its path. Up to 6 MB; bigger goes through git or compressed.
+  Never scp, and never "give me a link": the pairing is the way across.
+- **Refused as switched off**: sends, files, interrupts and spawns need that machine to allow
+  this one's sessions to act. The refusal names the command and the machine it is typed ON,
+  which is the other one, not yours. Tell the owner that line exactly; you cannot run it.
+- What does not cross (stop, rename, the queue, adding a project) is refused by name.
+
 ## A Telegram turn is the owner talking
 
 A prompt that starts with `[telegram] ` was sent by the owner from the Telegram chat that

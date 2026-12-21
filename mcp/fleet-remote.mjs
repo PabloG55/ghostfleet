@@ -18,7 +18,15 @@
 //     carries `agent:<socket>/<session>` (peers.mjs agentId). The peer keys three things off it:
 //     its `agents` switch (fleet-serve pair --agents), the owner mark a phone's send gets and an
 //     agent's must not, and the audit row that says which session on which machine acted.
-//   ONLY WHAT WAS ASKED FOR CROSSES: list, projects, read, send, inbox, interrupt, spawn. Every
+//   A FILE CROSSES AS A PHOTO DOES, then is SENT (fleet_send_file). Two signed calls on the hop
+//     above, no third path: the bytes go to the peer's /api/attach as kind 'file' — the route the
+//     phone's photos already take through the pairing, under the same body cap, so the size a
+//     file may have is a photo's (lib/attach.mjs PAIR_FILE_MAX_BYTES says why) — and the path the
+//     peer stored it at is handed to the session in an ordinary fleet_send, which brings every
+//     check a send has (the switch, a finished worker, reply_to). Measured need: a session on one
+//     machine had a finished spreadsheet for a session on the other, and scp between the two was
+//     refused by the network's policy every time it was tried.
+//   ONLY WHAT WAS ASKED FOR CROSSES: list, projects, read, send, a file, inbox, interrupt, spawn. Every
 //     other tool given an address is refused here by name, before anything is signed, and the peer
 //     refuses it again by name if something else asks — the allowlist is the peer's, this is the
 //     early answer. An argument that would cross into something the pairing does not cover (a
@@ -42,7 +50,10 @@
 // is on record at both ends: here that this session sent it, there that it ran.
 //
 // Node builtins only.
+import fs from 'node:fs';
+import path from 'node:path';
 import * as P from '../lib/peers.mjs';
+import { PAIR_FILE_MAX_BYTES, overCap } from '../lib/attach.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, auditFile } from '../lib/audit.mjs';
 
@@ -56,13 +67,15 @@ const CROSS = {
                            unless: 'json paging does not cross; use n' } },
   // reply_to crosses as a TICKET (runRemote): the peer is handed an id, never this session's address.
   fleet_send:      { carry: ['session', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
+  // `path` is a file on THIS machine: read here, never sent as a path (sendFile).
+  fleet_send_file: { carry: ['session', 'path', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
   fleet_inbox:     { carry: ['all'] },
   fleet_interrupt: { carry: ['session'], write: true },
   fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'force_new'], write: true, slow: true,
                      no: { reuse: 'a worker started from another machine gets a new worktree of its project\'s own checkout there; naming a folder on that machine stays with that machine' } },
 };
 export const CROSSING = Object.keys(CROSS);
-const WORDS = 'list, projects, read, send, inbox, interrupt and spawn';
+const WORDS = 'list, projects, read, send, send_file, inbox, interrupt and spawn';
 
 const fail = (msg) => ({ isError: true, text: `error: ${msg}` });
 const now = () => Math.floor(Date.now() / 1000);
@@ -125,6 +138,12 @@ function refusal(peer, tool, r, write) {
       return `${peer.label}'s fleet-serve is older than calls from a session's tools, and refuses them — update ghostfleet there (fleet-update), then try again`;
     return `${peer.label} no longer accepts this machine's pairing (${r.json.text}). Unpair it here: fleet-serve unpair ${peer.key}`;
   }
+  // THIS MACHINE'S SWITCH IS OFF THERE. Said from where the reader sits: the command is typed on
+  // the other machine, and here is the one place it does nothing. An older peer sends the words
+  // alone, and they are passed on whole.
+  if (r.status === 403 && r.json && r.json.needs === 'agents' && r.json.cmd)
+    return `${peer.label} has sessions from this machine switched off: they may read there, not act. Nothing ran. `
+      + `To allow it, type this ON ${r.json.machine || peer.label} (the other machine, not here): ${r.json.cmd}`;
   return `${peer.label} refused ${tool}: ${said(r)}`;
 }
 
@@ -136,6 +155,7 @@ export async function runRemote(p, me, env = process.env) {
   if (pv.error) return fail(pv.error);
   const peer = pv.v.peers.find(x => x.key === p.addr.key);
   if (!peer) return fail(`'${p.addr.key}' is not a machine paired with this one (fleet-serve pairs lists them; a bare project name is this machine)`);
+  if (p.tool === 'fleet_send_file') return sendFile(p, me, env, peer, P.selfLabel(pv.v));
   const timeout = p.slow ? 14 * 60e3 : p.write ? 5 * 60e3 : 30e3;
   // THE REPLY TICKET, made before the ask is signed and taken back if the ask does not land.
   // Only its id crosses, as `reply_ticket`: an argument a peer older than this refuses by name
@@ -162,6 +182,65 @@ export async function runRemote(p, me, env = process.env) {
   // machine — can tell whose it is.
   const back = ticket ? `\nits answer comes back to this session when that turn ends, once: an ANSWERED row in your fleet_inbox and a line here, as a local reply does. The whole reply stays on ${peer.label}: fleet_read on ${p.address}` : '';
   return `on ${peer.label} (${p.address}):\n${said(r)}${back}`;
+}
+
+// A FILE FOR A SESSION ON THE PAIRED MACHINE. Checked here before a byte is read — a path that is
+// not a file, an empty one, one over the cap — so a refusal costs nothing and says what to do;
+// then the bytes cross to the peer's /api/attach, and the path it answers with is SENT, through
+// runRemote's own fleet_send so the send is planned, ticketed and audited exactly as one typed by
+// hand. When the file lands and the send is refused, the answer says where the file is: it is
+// there, and a second fleet_send naming that path is all it takes.
+const mb = (n) => `${Math.round(n / 1048576 * 10) / 10} MB`;
+// The name the sender gave is DATA for the prompt, never a path on either side: the peer stores the
+// bytes under a name it generates (lib/attach.mjs storeFile), keeping at most a safe extension.
+const shownName = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 120);
+export async function sendFile(p, me, env, peer, selfLabel) {
+  const who = P.agentId(me);
+  const src = String(p.args.path || '');
+  if (!path.isAbsolute(src)) return fail(`fleet_send_file: 'path' must be an absolute path on this machine — got '${src.slice(0, 200)}'`);
+  let st;
+  try { st = fs.statSync(src); } catch { return fail(`fleet_send_file: there is no file at ${src} on this machine. Nothing was sent`); }
+  if (!st.isFile()) return fail(`fleet_send_file: ${src} is not a file. A folder crosses as one archive you make first (tar or zip it). Nothing was sent`);
+  if (!st.size) return fail(`fleet_send_file: ${src} is empty. Nothing was sent`);
+  if (st.size > PAIR_FILE_MAX_BYTES)
+    return fail(`fleet_send_file: ${path.basename(src)} ${overCap(st.size, PAIR_FILE_MAX_BYTES)}: a file crosses to another machine up to ${mb(PAIR_FILE_MAX_BYTES)}. `
+      + `It travels inside one signed request that the other machine reads whole before it can check it, on the route the phone's photos take, so it is held to a photo's size. `
+      + `Nothing was sent. Compress it or split it, or move it through git (a branch the other machine pulls)`);
+  let buf;
+  try { buf = fs.readFileSync(src); } catch (e) { return fail(`fleet_send_file: could not read ${src}: ${e.code || e.message}. Nothing was sent`); }
+  const name = path.basename(src);
+  // The photo's budget, as the phone's proxy gives a forwarded photo: half a minute plus 256 KB/s
+  // of what goes over the wire.
+  const timeout = 30e3 + Math.ceil(buf.length * 4 / 3 / (256 * 1024)) * 1000;
+  let r;
+  try {
+    r = await P.peerRequest(peer, { method: 'POST', pathq: '/api/attach', onBehalf: who, timeout,
+      body: { project: p.addr.project, session: String(p.args.session), kind: 'file', name, data: buf.toString('base64') } });
+  } catch (e) { r = { status: 0, error: e.message }; }
+  const stored = r.status === 201 && r.json && r.json.ok === true && typeof r.json.path === 'string' ? r.json.path : '';
+  // A peer from before files crossed answers a session's attach with "does not cross": said as
+  // what it is, and what fixes it.
+  const why = stored ? '' : r.status === 403 && /does not cross for a session's tools/.test(said(r))
+    ? `${peer.label}'s fleet-serve is older than files across machines — update ghostfleet there (fleet-update), then send it again. Nothing was sent`
+    : refusal(peer, 'fleet_send_file', r, true);
+  audit({ client: who, verb: 'fleet_send_file', project: p.address, subject: String(p.args.session), host: peer.label,
+          args: clip({ name, bytes: buf.length, project: p.address }), result: !r.status ? 'unreachable' : stored ? 'ran' : 'refused',
+          output: (stored ? `stored at ${stored}` : why).slice(0, 500) }, env);
+  if (!stored) return fail(why);
+  // What the session is told. Its own prompt first, when there is one, so the file reads as what
+  // that prompt is about; then the path, on a line of its own, never first (a message that begins
+  // with `/` is a slash command to the session that reads it).
+  const ask = String(p.args.prompt || '').trim();
+  const line = `file from ${selfLabel} (${me ? `${me.sock}/${me.sess}` : 'a session'}): ${stored} — '${shownName(name)}', ${buf.length} bytes. It is a copy; the original stays on ${selfLabel}.`;
+  const sendArgs = { session: p.args.session, prompt: ask ? `${ask}\n\n${line}` : line };
+  for (const k of ['why', 'anyway', 'after_turn', 'reply_to']) if (p.args[k] !== undefined) sendArgs[k] = p.args[k];
+  const sp = remotePlan('fleet_send', { project: p.address, ...sendArgs }, p.addr);
+  if (sp.kind === 'fail') return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} was refused here: ${sp.text.replace(/^error: /, '')}`);
+  const sent = await runRemote(sp, me, env);
+  if (sent && sent.isError)
+    return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} failed: ${sent.text.replace(/^error: /, '')}. `
+      + `Send that path with fleet_send on ${p.address} once it can be told`);
+  return `${sent}\nthe file: ${stored} on ${peer.label} (${buf.length} bytes, from ${src})`;
 }
 
 // fleet_projects, MERGED: this machine's rows, then each paired machine's under its address, every

@@ -61,7 +61,7 @@ import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
-import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, enforceQuota, storePhoto, defaultFleetDir } from '../lib/attach.mjs';
+import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope } from '../lib/projects.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import { createAutomations } from '../lib/automations.mjs';
@@ -3300,6 +3300,10 @@ const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secret
 //                agents switch on (`fleet-serve pair --agents on <host>`, stored as `agents: true`
 //                on the peer record; absent is off). Run on the machine being acted on, so the
 //                machine that would be worked decides whether it can be
+//   A FILE       fleet_send_file's first half: POST /api/attach with kind 'file', behind the same
+//                switch as a send, because a file exists here only to be named in the send that
+//                follows it (the photo's reasoning, pairAllows below). A photo stays the phone's:
+//                a session's attach is a file, stored as the bytes it sent and never converted
 // Everything else is refused by name — adding a project, choosing a folder (spawn's reuse, in
 // runVerb), and every passkey verb but spawn, whose gate here is the switch. A refusal names the
 // switch, so the lead that hits one can tell the owner exactly what to type, and where.
@@ -3308,18 +3312,31 @@ const PAIR_POSTS = new Set(['/api/shots/verdict', '/api/voice/ask', '/api/secret
 // the switch governs is what the fleet's own tools do, which is the ask. Said in docs/mobile.md.
 const AGENT_READS = new Set(['fleet_list', 'fleet_read', 'fleet_inbox']);
 const AGENT_ACTS = new Set(['fleet_send', 'fleet_interrupt', 'fleet_spawn']);
-const AGENT_WORDS = 'list, projects, read and inbox to read; send, interrupt and spawn to act, while this machine allows it';
-// null when a session's tools may make this request, or the words that say why not.
+const AGENT_WORDS = 'list, projects, read and inbox to read; send, a file, interrupt and spawn to act, while this machine allows it';
+// THE REFUSAL NAMES THE MACHINE TWICE, because it is read on the OTHER one. It used to say
+// "run on 'vm' (this machine)", and the session reading it sits on the laptop, where "this
+// machine" means the laptop: the one place the command does nothing. So it names the machine to
+// type it on and the one not to, and `needs`/`cmd`/`machine` ride beside the words for a caller
+// that wants to say it in its own terms (mcp/fleet-remote.mjs refusal).
+function switchedOff(what, peer) {
+  const here = P.selfLabel(peers());
+  const cmd = `fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
+  return { needs: 'agents', cmd, machine: here,
+           text: `${what} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${here}': its sessions may read here, not act. `
+             + `To let them send, hand over files, interrupt and spawn, type this on '${here}', the machine being acted on${peer ? ` (not on '${peer.label}', where the session is)` : ''}: ${cmd}` };
+}
+// null when a session's tools may make this request, or why not: the words, or {text, needs,
+// cmd, machine} when what is missing is this machine's switch.
 export function agentRefuses(method, p, body, peer) {
   if (method === 'GET') return PAIR_READS.has(p) ? null : `GET ${p} is not something a paired machine's session may ask for — its tools cross with ${AGENT_WORDS}`;
+  if (method === 'POST' && p === '/api/attach') {
+    if (body?.kind !== 'file') return `a photo is the phone's to send — a session's tools hand over a file (fleet_send_file), which crosses as kind 'file'`;
+    return peer && peer.agents === true ? null : switchedOff('a file', peer);
+  }
   const tool = method === 'POST' && p === '/api/verb' ? String(body?.tool || '') : '';
   if (!tool) return `${method} ${p} does not cross for a session's tools — they cross with ${AGENT_WORDS}`;
   if (AGENT_READS.has(tool)) return null;
-  if (AGENT_ACTS.has(tool)) {
-    if (peer && peer.agents === true) return null;
-    return `${tool} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${P.selfLabel(peers())}': its sessions may read here, not act. `
-      + `To let them send, interrupt and spawn, run on '${P.selfLabel(peers())}' (this machine): fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
-  }
+  if (AGENT_ACTS.has(tool)) return peer && peer.agents === true ? null : switchedOff(tool, peer);
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
 const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
@@ -3586,13 +3603,16 @@ async function pairAuth(req, res, p, url, ip) {
   if (replying) {
     // checked in pairReply, against this machine's own ticket
   } else if (agent) {
-    const why = agentRefuses(req.method, p, body, r.peer);
-    if (why) {
-      const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80) : null;
-      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : `${req.method} ${p}`,
-                    project: named, subject: named || '-', result: 'refused', output: why });
+    const no = agentRefuses(req.method, p, body, r.peer);
+    if (no) {
+      const why = typeof no === 'string' ? { text: no } : no;
+      const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80)
+        : p === '/api/attach' && typeof body?.project === 'string' ? body.project.slice(0, 80) : null;
+      // A refused file is an `attach`, the verb its stored twin is audited under, so one filter finds both.
+      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : req.method === 'POST' && p === '/api/attach' ? 'attach' : `${req.method} ${p}`,
+                    project: named, subject: named || '-', result: 'refused', output: why.text });
       log(`pair: refused ${r.peer.label}'s session ${agent.sock}/${agent.sess}: ${String(body.tool || p)}`);
-      send(res, 403, { ok: false, text: why });
+      send(res, 403, { ok: false, ...why });
       return null;
     }
   } else if (!pairAllows(req.method, p, body) && !(req.method === 'POST' && p === '/api/pair/revoke')) {
@@ -5703,6 +5723,25 @@ async function api(req, res, url, ip) {
     let buf;
     try { buf = Buffer.from(String(body.data || ''), 'base64'); }
     catch { return send(res, 400, { ok: false, text: "'data' is not base64" }); }
+    // A FILE, NOT A PHOTO (fleet_send_file from a session on the paired machine): stored as the
+    // bytes that came, in the session's file store beside its photos — the one the Telegram
+    // channel's files use — under the cap of the hop it rode (PAIR_FILE_MAX_BYTES says why).
+    // Never sniffed or converted: what was sent is what the session reads.
+    if (body.kind === 'file') {
+      const st = storeFile({ buf, name: typeof body.name === 'string' ? body.name : '', sock: rp.t.sock, session,
+                             fleetDir: defaultFleetDir(), max: PAIR_FILE_MAX_BYTES });
+      if (!st.ok) return send(res, st.status, { ok: false, text: st.status === 413
+        ? `${st.text}: a file crosses machines inside one signed request, read whole on this side, so it is held to a photo's size` : st.text });
+      log(`attach: ${session} <- file ${Math.round(st.bytes / 1024)} KB${st.dropped ? ` (${st.dropped} older dropped)` : ''}`);
+      try {
+        auditAppend({ ts: now(), client: req.client.id, ip, verb: 'attach', project: rp.t.name,
+          ...(req.client.pair ? { via: 'pair', origin_host: req.client.pair.label, origin_client: req.client.onBehalf || 'host' } : {}),
+          ...(req.client.agent ? { origin_session: `${req.client.agent.sock}/${req.client.agent.sess}` } : {}),
+          subject: session, result: 'ran',
+          output: `${path.basename(st.path)} ${st.bytes} bytes, a file${st.dropped ? `, ${st.dropped} older dropped` : ''}` });
+      } catch {}
+      return send(res, 201, { ok: true, path: st.path, bytes: st.bytes, kind: 'file', dropped: st.dropped });
+    }
     // lib/attach.mjs: the same store, refusals and quota the Telegram channel uses.
     const st = storePhoto({ buf, sock: rp.t.sock, session, fleetDir: defaultFleetDir() });
     if (!st.ok) return send(res, st.status, { ok: false, text: st.text });
