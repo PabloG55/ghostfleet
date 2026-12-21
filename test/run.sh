@@ -10056,15 +10056,17 @@ if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   SEQ() { CLAUDE_FLEET_SEQS="$SQ/store" "$ROOT/bin/fleet-seq" "$@"; }
 
   # THE RACE, two at once: both choose 43, exactly one may take it
-  ( CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-fix" > "$SQ/a.out" 2>&1 &
-    CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-retry" > "$SQ/b.out" 2>&1 &
-    wait )
+  CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-fix" > "$SQ/a.out" 2>&1 & SQP="$!"
+  CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-retry" > "$SQ/b.out" 2>&1 & SQP="$SQP $!"
+  wait $SQP
   A="$(cat "$SQ/a.out")"; B="$(cat "$SQ/b.out")"
   is "two concurrent claims get distinct numbers"   "1" "$([ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] && echo 1 || echo 0)"
   is "...the two next after the base's highest (42)" "0043 0044" "$(printf '%s\n%s\n' "$A" "$B" | sort | paste -sd' ' -)"
-  # and six more at once, so a lucky interleaving cannot pass it. In a subshell: a bare
-  # `wait` in the suite's own shell also waits for its long-lived watcher, and never returns.
-  ( for w in w1 w2 w3 w4 w5 w6; do CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/$w" & done; wait ) > "$SQ/race.out" 2>&1
+  # and six more at once, so a lucky interleaving cannot pass it. Each wait names its racers: a
+  # bare `wait` also waits for the preamble's real-claude watcher, which ends only with the run.
+  SQP=""
+  for w in w1 w2 w3 w4 w5 w6; do CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/$w" & SQP="$SQP $!"; done > "$SQ/race.out" 2>&1
+  wait $SQP
   is "six more at once: six numbers"                "6" "$(sort -u "$SQ/race.out" | grep -c '^00[0-9][0-9]$' || true)"
   is "...none of them duplicated"                   "0" "$(sort "$SQ/race.out" | uniq -d | grep -c . || true)"
   is "...and none one another worktree holds"       "0" "$(grep -cxF -e "$A" -e "$B" "$SQ/race.out" || true)"
