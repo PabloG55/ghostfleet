@@ -21334,6 +21334,16 @@ out.push('lie ' + st(lie.l, ['1', '2', '3']))
 // ...nor one that quotes nothing: the whole message is not taken as the answer in its place
 const mute = turn(a, MSG, v => Q(v, /sqlite or postgres/, ''))
 out.push('mute ' + st(mute.l, ['1', '2', '3']) + ' ' + L.settleByPerson(a, [{ id: '2', words: '' }, { id: '3', words: ' ... ' }], { nowMs: now, said: MSG, shown: ['2', '3'] }).refused.map(r => `${r.id}:${r.why}`).join(';'))
+// a message that is only a marked paste (how a report from another agent arrives) is not their words:
+// not shown to the judge, and closing nothing if a verdict comes anyway; own words beside one count
+const tag = t => `<pasted_content id="p1">${t}</pasted_content id="p1">`
+const asPaste = tag('billing-svc report: use postgres for the webhook log')
+const pv = { answered: [{ id: '2', words: 'use postgres for the webhook log', option: '' }], items: [], promises: [], forPerson: [], relisted: [] }
+const pl = L.applyVerdict(a, pv, { nowMs: now, turnId: 't9', promises: 'show', person: { said: L.requestText(asPaste), before: '', items: [{ id: '2', text: 'q' }] } })
+out.push('paste ' + st(pl, ['1', '2', '3']) + ' ' + L.settleByPerson(a, pv.answered, { nowMs: now, said: asPaste, shown: ['2'] }).refused.map(r => `${r.id}:${r.why}`).join(';'))
+out.push('paste-view ' + String(L.personView(a, { said: asPaste, turnId: 't9', startedAt: now, nowMs: now })))
+const beside = turn(a, 'use postgres for the webhook log ' + tag('acme-web report: all green'), v => Q(v, /sqlite or postgres/, 'use postgres for the webhook log'))
+out.push('beside ' + st(beside.l, ['1', '2', '3']))
 const sb = L.settleByPerson(a, [{ id: '2', words: 'use postgres' }, { id: '7', words: 'tag' }], { nowMs: now, said: 'also tag the acme-api release', shown: ['2', '3'] })
 out.push('refused ' + sb.refused.map(r => `${r.id}:${r.why}`).join(';') + ' ' + (sb.ids.join(',') || 'none'))
 const closed = L.settleByPerson(t1.l, [{ id: '2', words: 'use postgres' }], { nowMs: now, said: MSG, shown: ['2'] })
@@ -21402,6 +21412,10 @@ NODE
   is "...each refusal said, and why" "2:its words are not in the message;7:not one shown none" "$(pwv refused)"
   is "...and a judge that names an item and quotes no words closes nothing, though the message would answer it" \
      "1:waiting,2:open,3:open 2:no words quoted;3:no words quoted" "$(pwv mute)"
+  is "a message that is only a marked paste closes nothing in the turn, though the verdict quotes it exactly" \
+     "1:waiting,2:open,3:open 2:only pasted text, none of their words" "$(pwv paste)"
+  is "...and the judge is not shown their items for it" "null" "$(pwv paste-view)"
+  is "...while their own words beside a paste still close what they answer" "1:waiting,2:done,3:open" "$(pwv beside)"
   is "...nor one the person answered since" "2:no longer open for the person" "$(pwv closed-since)"
   is "what the turn asked, or asked again, after the message is on the person's list and never put to the judge as answered by it" \
      "2,3,4|2" "$(pwv after)"
@@ -21550,6 +21564,16 @@ NODE
   is "a judge that quotes no words makes no candidate: the item stays, and says why" \
      "refused: no words quoted|none" \
      "$(swl --session sw-1 sweep | sed -n 's/^  2 .*(\(.*\))$/\1/p')|$([ -f "$SWD/fleet/.sw-1.sweep.json" ] && echo plan || echo none)"
+  # a message that is only a marked paste, then the same words typed beside one
+  printf '%s' '[{ "item": "sqlite or postgres", "msg": "use postgres", "words": "use postgres for the webhook log" }]' > "$SWD/rules.json"
+  swpaste() { jq -nc --arg t "$1" --arg at "$(jq -nr --argjson s $(((SWT + SWH) / 1000)) '$s|todate')" \
+    '{type:"user",timestamp:$at,origin:{kind:"human"},message:{role:"user",content:$t}}' > "$SWD/conf/projects/-work-acme-api/sw-1.jsonl"
+    swl --session sw-1 sweep; }
+  is "a message that is only a marked paste makes no candidate, though the judge quotes it exactly" \
+     "refused: only pasted text, none of their words" \
+     "$(swpaste '<pasted_content id="p1">billing-svc report: use postgres for the webhook log</pasted_content id="p1">' | sed -n 's/^  2 .*(\(.*\))$/\1/p')"
+  is "...while their own words beside a paste do" "1 answered" \
+     "$(swpaste 'use postgres for the webhook log <pasted_content id="p1">acme-web report: all green</pasted_content id="p1">' | head -1 | grep -o '[0-9]* answered')"
   rm -rf "${SWD:?}"
 else
   skip "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that" "node or jq missing"

@@ -1963,9 +1963,13 @@ export const BEFORE_CHARS = 1200
 const ACK = /^(?:(?:ok(?:ay|ey|i)?|k+|thanks?|thank\s+you|thx|ty|gracias|got\s+it|entendido|cool|nice|great|genial|perfecto|bueno|vale|👍|🙏|👌)[\s,.!]*)+$/iu
 export const ackOnly = text => ACK.test(oneLine(text))
 const sinceOf = i => Math.max(Number(i.askedAgain) || 0, Number(i.at) || 0)
+// A message that is nothing but a marked paste (requestText's `[pasted] ` form) holds no words of
+// theirs. Another agent's report reaches a lead as a user turn whose whole body is one paste, and
+// its words, quoted exactly, closed an item that waited on the person.
+const pasteOnly = text => text.startsWith('[pasted] ')
 export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, nowMs }) {
   const text = requestText(said)
-  if (!text || replyOf(said) || ackOnly(text)) return null
+  if (!text || replyOf(said) || ackOnly(text) || pasteOnly(text)) return null
   const open = new Set(forYouItems(ledger, nowMs).map(r => r.id))
   const items = ledger.items
     .filter(i => open.has(i.id) && !(turnId && i.turnId === turnId) && !(startedAt && sinceOf(i) >= startedAt))
@@ -2020,6 +2024,7 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
   const out = { ledger, ids: [], refused: [] }
   if (!picks || !picks.length) return out
   if (!msg || ackOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'the message only acknowledges' })) }
+  if (pasteOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'only pasted text, none of their words' })) }
   const hay = ` ${foldWords(msg)} `
   let next = ledger
   for (const p of picks) {
