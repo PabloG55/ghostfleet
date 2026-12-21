@@ -160,12 +160,23 @@ try {
     //   An open on a slow runner once drew "no sea" and said nothing more; a fixture read held 16 s
     // gives that message, and a page started on the last one's storage does not. So the message
     // now says what the page was doing, and a navigation that never arrives says what it answered
-    // (a 404 answers with an errorText and still arrives, so that alone is not the test).
+    // (a 404 answers with an errorText and still arrives, so that alone is not the test), and
+    // every document the tab committed after it was sent. A navigation can arrive and be gone
+    // again before the first read: an earlier one still in flight commits over it a few ms later,
+    // and the tab is never seen where it was sent (`reload`, below, is the case that did this).
+    const commits = [];
+    b.onEvent((m, p) => { if (m === 'Page.frameNavigated' && p.frame && !p.frame.parentId) commits.push(p.frame); });
+    const committed = (from, r) => {
+      const went = commits.slice(from).map((f) => (r && r.loaderId && f.loaderId === r.loaderId ? `${f.url} (this navigation)` : f.url));
+      return went.length ? went.join(', then ') : 'nothing';
+    };
     const reach = async (to) => {
+      const from = commits.length;
       const r = await b.call('Page.navigate', { url: to });
       if (!(await until((h) => location.href.split('#')[0] === h.split('#')[0], 10000, to))) {
         const at = await b.evaluate(() => location.href).catch(() => 'nowhere that answered');
-        throw new Error(`${size}: the tab never reached ${to}: it is at ${at}${r && r.errorText ? `, and the navigation said ${r.errorText}` : ''}`);
+        throw new Error(`${size}: the tab never reached ${to}: it is at ${at}; the navigation answered `
+          + `${r && r.errorText ? r.errorText : 'with no error'}, and the tab committed ${committed(from, r)}`);
       }
     };
     const open = async (variant = '', { keep = false } = {}) => {
@@ -176,6 +187,34 @@ try {
         await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; });
       }
       await reach(url);
+      await land(variant || 'default');
+    };
+    // A RELOAD IS A NAVIGATION, AND THE STEP AFTER IT WAITS FOR IT LIKE ANY OTHER. It was asked of
+    // the page (`location.reload()`, not awaited), and the next step was an open, whose first
+    // navigation (about:blank) then raced it. Which one won was decided by the order the browser
+    // heard them in, 2 to 3 ms apart on an idle desk. Reload first: about:blank cancelled it, and
+    // the rows below read a fresh load, never the reload they are named for. Reload second (the
+    // page's request reaches the browser late when its renderer is starved): about:blank committed
+    // and the reload committed over it 5 ms later, so no 80 ms read ever saw about:blank, and the
+    // open gave up after 10 s "at index.html#/" with a navigation that had answered no error. Seen
+    // on two CI legs, each at this step. With the renderer throttled 20 times, 7 of 20 such pairs
+    // ended on the reloaded page.
+    //   Now the reload is the browser's own (Page.reload, as a person's reload button is), the old
+    // document is marked first, and the step waits for a document without that mark and then for
+    // its sea, as an open does. Nothing else is in flight when the next open starts, and the rows
+    // read the page the reload drew.
+    const reload = async () => {
+      await b.evaluate(() => { window.__seaDoc = 'before the reload'; return null; });
+      const from = commits.length;
+      await b.call('Page.reload', {});
+      if (!(await until(() => !window.__seaDoc, 10000))) {
+        const at = await b.evaluate(() => `${location.href} (${window.__seaDoc || 'unmarked'})`).catch(() => 'nowhere that answered');
+        throw new Error(`${size}: the reload never replaced the page: it is at ${at}, and the tab committed ${committed(from)}`);
+      }
+      await land('default, reloaded');
+    };
+    // The page the tab is on draws its sea, settles, and is marked.
+    const land = async (label) => {
       // THE WAIT IS FOR WHAT EVERY ROW BELOW READS, AND IT SAYS SO WHEN IT RUNS OUT. `until` answers
       // null on a timeout, and this one's answer went unread: a page that drew no sea in time went
       // on, and the first row to touch the camera died on `null.style` — a TypeError that names an
@@ -198,7 +237,7 @@ try {
             + `${navigator.serviceWorker && navigator.serviceWorker.controller ? 'a worker in control' : 'no worker in control'}, `
             + `${fx.length} fixture reads back, the slowest ${slowest} ms; it reads: "${text}")`;
         }).catch(() => 'a page that did not answer');
-        throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${variant || 'default'}): ${seen}`);
+        throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${label}): ${seen}`);
       }
       // Settled: the count of boats has not changed for a moment, and the camera is not flying.
       let last = -1;
@@ -334,8 +373,7 @@ try {
 
     // ── places that never move ──────────────────────────────────────────────────────────────
     const p0 = await places(), c0 = await cells();
-    await b.evaluate(() => location.reload());
-    await open('', { keep: true });
+    await reload();
     is(`${size}: after a reload every fleet and boat stands where it stood`, 'none moved', unmoved(p0, await places()));
     is(`${size}: ...in the same places on the sea`, c0, await cells());
     // The same browser, a project more: the cells this browser gave are kept (sea-layout.js

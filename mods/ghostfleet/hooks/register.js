@@ -66,7 +66,7 @@ import {
 import { PEEK_WINDOW } from './peek-window.js'
 import {
   spoolOf, entryId, waiting, staleReceipts, replyOf, replyMarker, armedMarker, isTurnOf,
-  commandOf, failureOf, headOf, hostRefusal,
+  commandOf, failureOf, headOf, hostRefusal, sayings, sayOf,
 } from './handoff.js'
 
 // ── the record ──────────────────────────────────────────────────────────────
@@ -519,7 +519,7 @@ async function sessionUnbound($) {
 // process of this conversation wrote is that one's to withdraw.
 async function withdraw($, dir) {
   if (!dir) return
-  for (const name of ['.ready', '.drafts']) {
+  for (const name of ['.ready', '.drafts', '.says']) {
     const who = await bounded($, $.fs.read(`${dir}/${name}`), IO_MS, null)
     if (typeof who === 'string' && Number(who.trim()) === pid) await runBounded($, ['rm', '-f', `${dir}/${name}`])
   }
@@ -528,6 +528,7 @@ async function withdraw($, dir) {
 async function advertise($, dir) {
   await writeSpool($, dir, '.ready', `${pid}\n`)
   await writeSpool($, dir, '.drafts', `${pid}\n`)
+  await writeSpool($, dir, '.says', `${pid}\n`)
 }
 
 // Asked again while unbound, at most every REPROBE_MS: bound now, it delivers from here on.
@@ -577,14 +578,20 @@ async function clearReceipts($, dir, names) {
 
 // One at a time, and only while idle: a prompt claimed mid-turn would sit inside the
 // engine, where fleet-send can no longer take it back and nothing shows it waiting.
+//   A MESSAGE THIS SESSION SENDS is the exception, and is sent mid-turn: the agent that asked
+// for it is running fleet-send from inside its own turn and waiting on the receipt, so a send
+// held for the turn's end would never be made (MESSAGES, below). The spool is listed during a
+// turn only for that, once a tick, and nothing else in it is touched until the turn ends.
 async function deliverTick($) {
   if (!claiming && pending && !turnRunning) await expirePending($)
-  if (claiming || pending || turnRunning || !spool) return
+  if (claiming || !spool) return
   claiming = true
   try {
-    if (unbound) await reprobe($)
     const entries = await bounded($, $.fs.list(spool), IO_MS, null)
     if (!entries) return
+    await answerSays($, entries)
+    if (pending || turnRunning) return
+    if (unbound) await reprobe($)
     await answerDrafts($, entries)
     const nowMs = await $.clock.now()
     const old = staleReceipts(entries, nowMs)
@@ -811,6 +818,46 @@ async function deliveryStart($) {
   })(), IO_MS * 6, null)
 }
 
+// ── MESSAGES ────────────────────────────────────────────────────────────────
+//
+// A message from this session to another one, sent as THIS SESSION'S, not typed into the
+// other's box. bin/fleet-send used to deliver everything by paste, so a worker's question to
+// its lead arrived in the lead's pane as a `❯` prompt, indistinguishable from the owner's own
+// words, and a paste into a lead that was mid-turn queued behind that turn. Claude Code has a
+// channel for exactly this, the one SendMessage uses: `$.session.send` delivers to another
+// session by its peer name, framed there as a message from this one, into a running turn at
+// its next step or as a turn of its own when the session is idle.
+//   The agent could call SendMessage itself, and may. The sender here is the shell instead,
+// because fleet-send is what every brief, skill and habit already names for "tell the lead",
+// and because the shell knows what the agent does not: whether the target is a Claude session
+// on this machine's registry at all, and so whether the paste has to stand in. fleet-send
+// leaves `<id>.say` in THIS session's spool, this sends it, and the receipt says whether the
+// host queued it, so fleet-send can paste when it did not, and say which way it went.
+//   CLAIMED BY RENAME like a prompt, so a message is never both sent and pasted: fleet-send
+// takes an unclaimed `.say` back (.say -> .unsaid) when its window closes, and the mod's claim
+// (.say -> .saying) fails if it lost that race.
+//   A process with no session bound sends nothing and advertises no `.says`: the sender pastes,
+// as for a session with no mod. Its receipt says so, so a sender that read an old `.says` is
+// not left waiting out its window.
+
+async function answerSays($, entries) {
+  for (const id of sayings(entries)) {
+    const took = await runBounded($, ['mv', `${spool}/${id}.say`, `${spool}/${id}.saying`])
+    if (took?.exitCode !== 0) continue                   // taken back under us: it is theirs
+    const msg = sayOf(await readRecord($, `${spool}/${id}.saying`))
+    let out
+    if (!msg) out = { isDelivered: false, reason: 'unreadable message' }
+    else if (unbound) out = { isDelivered: false, reason: UNBOUND_WHY }
+    else {
+      const r = await bounded($, Promise.resolve().then(() => $.session.send({ to: msg.to, text: msg.text })), IO_MS * 2, null)
+      out = r && r.isDelivered === true ? { isDelivered: true }
+        : { isDelivered: false, reason: (r && typeof r.reason === 'string' && r.reason) || 'the host did not answer the send' }
+    }
+    await writeSpool($, spool, `${id}.said`, JSON.stringify({ id, ...out }))
+    await runBounded($, ['rm', '-f', `${spool}/${id}.saying`])
+  }
+}
+
 // ── THE DRAFT, KEPT ACROSS A SLEEP ───────────────────────────────────────────
 // bin/fleet-hibernate used to keep a session up for as long as anything sat in its box,
 // because a sleep would have thrown the words away and the screen is not a copy of them: the
@@ -885,7 +932,7 @@ async function deliveryEnd($) {
   const dir = spool
   spool = ''
   deliverSid = ''
-  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`], { timeoutMs: 400 }), 450, null)
+  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`, `${dir}/.says`], { timeoutMs: 400 }), 450, null)
 }
 
 // ── wiring ──────────────────────────────────────────────────────────────────

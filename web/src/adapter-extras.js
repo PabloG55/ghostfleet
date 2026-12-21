@@ -61,6 +61,8 @@ export const adapterExtras = {
   waiting: api.getWaiting,
   // since-you-left (web/ui/since.jsx): the card for an absence, or null
   since: api.getSince,
+  watches: api.getWatches,
+  watchPr: api.watchPr,
   // permission dialogs waiting on the owner (web/ui/asks.jsx): [{ project, session, since, prompt }]
   asks: api.getAsks,
   reviews: api.getShots,

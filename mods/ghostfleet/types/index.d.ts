@@ -24,6 +24,10 @@ export type Ledger = {
   asOf: number
 }
 
+/** A rotation on offer (band-shape.js rotateOffer): the up-to-three reasons this lead's conversation
+ *  is past its project's line, and the slot `fleet-rotate` would restart. */
+export type RotateOffer = { why: string[]; slot: string }
+
 /** A pasted `[Image #N]` as PEEK read it (register.js peekLoad), or why it has no preview.
  *  Pixels for the cells stay in the module, never in $.state. */
 export type PeekPicture = {
@@ -58,6 +62,8 @@ declare module 'claude-code' {
   interface PluginState {
     ghostfleet: {
       band: Band | null; ledger: Ledger | null
+      /** The rotation on offer for this conversation; null when there is none. */
+      rotate: RotateOffer | null
       deliverySent: DeliverySent | null
       /** PEEK: the switch; the draft's `[Image #N]` numbers; each paste read, by N; the preview open. */
       peekOn: boolean; peekDraft: number[]; peekPics: Record<string, PeekPicture>; peekShown: PeekShown | null

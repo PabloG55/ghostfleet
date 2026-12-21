@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# fleet-notify --when merged|green|closed <pr> [-R owner/name]
+# fleet-notify --list
+# fleet-notify --remove <id>
+#
+# One push to the owner's phone, and one line in this fleet's inbox, when a pull request is merged,
+# goes green (or red), or is closed. Then the watch is gone. "lmk when merged" had nothing to fire
+# it: a lead could only promise to look again, and a lead that is not prompted does not look.
+#
+# The watch is a line in ~/.config/ghostfleet/watches.json (lib/pr-watch.mjs). fleet-serve asks
+# GitHub about every watch in one call a minute, and it is what pushes, so a watch waits while no
+# fleet-serve runs and fires when one does; a restart loses nothing.
+#   -R owner/name   the repository (default: the one this directory is a checkout of)
+# From inside a fleet session, the inbox line goes to the lead that session reports to (its own,
+# for a lead). The PR is asked about once, now: a PR that is already merged or closed is said so
+# and not watched.
+set -uo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do t="$(readlink "$src")"; case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac; done
+BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
+LIB="$BIN_DIR/../lib/pr-watch.mjs"
+FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
+
+WHEN=""; REPO=""; PR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --when)   WHEN="${2:-}"; shift 2 ;;
+    -R|--repo) REPO="${2:-}"; shift 2 ;;
+    --list)   exec node "$LIB" list ;;
+    --remove) shift; exec node "$LIB" remove "$@" ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "fleet-notify: unknown flag $1" >&2; exit 2 ;;
+    *) PR="${1#\#}"; shift ;;
+  esac
+done
+case "$WHEN" in merged|green|closed) ;; *) echo "fleet-notify: --when merged|green|closed <pr>" >&2; exit 2 ;; esac
+case "$PR" in ''|*[!0-9]*) echo "fleet-notify: a PR number, like 412" >&2; exit 2 ;; esac
+command -v gh >/dev/null 2>&1 || { echo "fleet-notify: needs gh (the GitHub CLI), signed in" >&2; exit 1; }
+if [ -z "$REPO" ]; then
+  REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" \
+    || { echo "fleet-notify: not in a GitHub checkout; say which with -R owner/name" >&2; exit 1; }
+fi
+state="$(gh pr view "$PR" -R "$REPO" --json state -q .state 2>/dev/null)" \
+  || { echo "fleet-notify: $REPO has no PR #$PR that gh can read" >&2; exit 1; }
+case "$state" in
+  MERGED) echo "PR #$PR is already merged — nothing to watch"; exit 0 ;;
+  CLOSED) echo "PR #$PR is already closed — nothing to watch"; exit 0 ;;
+esac
+INBOX=""
+if [ -n "${CLAUDE_FLEET_SOCK:-}" ]; then
+  INBOX="$(node "$LIB" inbox "dir=$FLEET_DIR" "sock=$CLAUDE_FLEET_SOCK" "slot=${CLAUDE_FLEET_SLOT:-master}" 2>/dev/null)"
+fi
+exec node "$LIB" add "repo=$REPO" "pr=$PR" "when=$WHEN" ${INBOX:+"inbox=$INBOX"} ${CLAUDE_FLEET_SLOT:+"by=$CLAUDE_FLEET_SLOT"}
