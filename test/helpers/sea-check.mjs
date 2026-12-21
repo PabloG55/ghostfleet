@@ -360,16 +360,36 @@ try {
     // ── the camera: in by a tap or ⏎, back by Esc or back ───────────────────────────────────
     await open();
     const flag = (p) => b.evaluate((x) => { document.querySelector(`.sea-flag[data-project="${x}"]`)?.click(); return null; }, p);
-    // Partway through the flight (420 ms), after the render the tap set off: the sea says it is
-    // flying, and the boats hold their bob while the camera moves.
-    const mid = await b.evaluate(async () => {
-      document.querySelector('.sea-flag[data-project="acme-api"]').click();
-      await new Promise(r => setTimeout(r, 150));
-      const m = document.querySelector('.sea-map');
-      const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
-      return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
-    });
-    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', mid);
+    // Partway through the flight (420 ms), at the render that marks the camera close: the sea says
+    // it is flying, and the boats hold their bob while the camera moves. READ AT THAT RENDER, NOT AT
+    // A FIXED TIME. The class is set by the flight's own frames (sea.jsx apply, once the scale passes
+    // closeAt, then setNear and a render), while data-moving is set by the tap itself; read 150 ms
+    // after the tap, a slow runner's first frames had not come yet and the row said "flying far" of a
+    // flight that went on to land exactly as it should. So the read waits for the class to change
+    // (a MutationObserver, which runs before the frame after that render can end the flight), and
+    // gives up at 3 s with whatever is there. The second flight runs with its frames held 300 ms
+    // each, the shape that runner showed: the fixed read said "flying far" of it on both sizes.
+    const inFlight = (late) => b.evaluate(async (late) => {
+      const m = document.querySelector('.sea-map'), raf = window.requestAnimationFrame;
+      if (late) window.requestAnimationFrame = (cb) => setTimeout(() => raf.call(window, cb), late);
+      const read = () => {
+        const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
+        return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
+      };
+      try {
+        return await new Promise((done) => {
+          const end = () => { o.disconnect(); clearTimeout(cap); done(read()); };
+          const o = new MutationObserver(() => { if (m.classList.contains('near')) end(); });
+          const cap = setTimeout(end, 3000);
+          o.observe(m, { attributes: true, attributeFilter: ['class'] });
+          document.querySelector('.sea-flag[data-project="acme-api"]').click();
+        });
+      } finally { window.requestAnimationFrame = raf; }
+    }, late);
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves, with the flight's frames 300 ms late`, 'flying near 0 bobbing', await inFlight(300));
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    await open();
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', await inFlight(0));
     await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
     let s = await state();
     is(`${size}: a tap on a fleet's flag flies the camera to it`, { near: true, entry: 'acme-api', hud: 'acme-api' }, s);
