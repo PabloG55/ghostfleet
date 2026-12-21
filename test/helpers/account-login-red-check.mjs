@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { rmDir } from './reap.mjs';
 const root = path.resolve(new URL('../..', import.meta.url).pathname);
 const cases = {
   'start-disabled': 'pending record is private',
@@ -39,4 +40,4 @@ try {
     console.log(`${name}: ${hit ? 'RED observed' : 'FAILED mutation proof'} (${failures.length} red assertions)`);
     if (!hit) process.exitCode = 1;
   }
-} finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+} finally { rmDir(tmp); }

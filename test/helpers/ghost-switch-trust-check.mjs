@@ -15,7 +15,7 @@
 // checked against a control that proves the request DID get local trust, so a 428 cannot pass
 // because the request was simply not local.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -181,7 +181,7 @@ try {
   is('the switch-trust check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 } finally {
   if (server) { server.kill('SIGTERM'); await new Promise(r => { server.once('exit', r); setTimeout(r, 3000); }); }
-  if (!process.env.KEEP_SWITCH_TRUST_CHECK) fs.rmSync(tmp, { recursive: true, force: true });
+  if (!process.env.KEEP_SWITCH_TRUST_CHECK) rmDir(tmp);
   else console.error(`kept ${tmp}`);
 }
 console.log(rows.join('\n'));

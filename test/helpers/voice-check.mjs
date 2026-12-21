@@ -1,7 +1,7 @@
 // Scratch-only integration: real fleet-serve, Telegram daemon, fleet-send queue and
 // hook relay. No owner credentials, paired machine, live daemon or model is used.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -271,6 +271,6 @@ finally {
   await sleep(300);
   for (const k of kids) if (k.exitCode === null && k.signalCode === null) { try { k.kill('SIGKILL'); } catch {} }
   console.log(rows.join('\n'));
-  fs.rmSync(T, { recursive: true, force: true });
+  rmDir(T);
 }
 process.exitCode = bad ? 1 : 0;

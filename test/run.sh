@@ -612,14 +612,31 @@ fi
 # non-zero by design, and gets ⌃C'd), and a sweep for the runs that never reached
 # theirs. The sweep is keyed on the pid in the directory name and only ever looks
 # at directories this file created and this user owns, so it can reach neither a
-# live sibling's servers nor anybody's real fleet. Two depths of glob because the
-# namespace check below builds fake run directories one level down, and a socket
-# the teardown cannot see is a server nothing ever kills.
+# live sibling's servers nor anybody's real fleet.
+#   AT ANY DEPTH, because a socket the teardown cannot see is a server nothing ever kills. It
+# was two depths of glob, enough for the namespace check below, which builds fake run
+# directories one level down — and a helper that makes a TMUX_TMPDIR of its own puts its
+# servers three and four levels down (<its folder>/<run>/t/tmux-UID/<name>), where nothing
+# looked. A socket counts when its own directory is a tmux-* one, which is where tmux puts
+# every -L name; find does not follow a link, so nothing outside the directory is reached.
 kill_servers_in() {                # $1 = a run directory
-  local s
-  for s in "$1"/tmux-*/* "$1"/*/tmux-*/*; do
-    [ -S "$s" ] && tmux -S "$s" kill-server 2>/dev/null
-  done
+  local s p
+  [ -d "$1" ] || return 0
+  while IFS= read -r s; do
+    p="${s%/*}"
+    case "${p##*/}" in tmux-*) tmux -S "$s" kill-server 2>/dev/null ;; esac
+  done <<EOF_SOCKS
+$(find "$1" -type s 2>/dev/null)
+EOF_SOCKS
+  return 0
+}
+# ...and every directory of THIS run, not only its namespace. A group's scratch folder is named
+# $TEST_RUNS.<this pid>.<what>.XXXXXX beside it, and a helper given one starts its servers there:
+# the next run's sweep would reach them, but only once this pid is gone, and a run that ended
+# normally left them running until then.
+kill_run_servers() {
+  local d
+  for d in "$TEST_RUNS.$$".*; do [ -d "$d" ] && kill_servers_in "$d"; done
   return 0
 }
 # A LEAKED fleet-serve is the same hazard wearing a TCP port. The suite's own teardown
@@ -751,7 +768,7 @@ run_children() {                   # $1 = a pid; prints every descendant of it
     { up[$1] = $2 }
     END { for (p in up) { q = p; for (i = 0; i < 64 && q > 1; i++) { q = up[q]; if (q == top) { print p; break } } } }'
 }
-trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
+trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_run_servers; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
 trap 'exit 130' INT
 NA_LOG="$TMUX_TMPDIR/na.rows"
 sweep_dead_runs "$TEST_RUNS"
@@ -23643,9 +23660,15 @@ else
   skip "free_port" "node missing"
 fi
 SERVE_PIDS=""
+# THE GHOSTS FLEET'S SERVER IS THE DAEMON'S, so it goes when the daemon does. A daemon starts
+# it on its own (the Claude sign-in's pane, a ghost's host), and it outlives the daemon by
+# design: tmux daemonizes. Under this run's TMUX_TMPDIR, so the name reaches this run's and
+# nobody else's; no group here keeps one across a daemon's stop.
+ghosts_stop() { tmux -L cf-ghosts kill-server 2>/dev/null; return 0; }
 serve_stop() {
   [ -n "${SERVE_PIDS:-}" ] && reap $SERVE_PIDS
   SERVE_PIDS=""
+  ghosts_stop
   # Wait for the port to come back, or the next group's listen() races a kill that has not
   # landed yet and dies with EADDRINUSE — which looks exactly like a broken server.
   [ -n "${BASE:-}" ] || return 0
@@ -24892,7 +24915,7 @@ lh_start() {                       # $1 = log name, $2 = the healthz URL that me
   reap "$LH_PID"; LH_PID=""
   return 1
 }
-lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; return 0; }
+lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; ghosts_stop; return 0; }
 # ::1 is the stand-in, so it has to be bindable here. Measured rather than assumed: a host
 # with IPv6 switched off has no ::1, and that is a missing capability, not a failure.
 lh_v6="$(node -e 'const s=require("net").createServer();s.on("error",()=>console.log("no"));s.listen(0,"::1",()=>{s.close(()=>console.log("yes"))})' 2>/dev/null)"
@@ -26899,6 +26922,97 @@ fi
 rm -rf "$SV"
 fi
 serve_stop
+
+# ── a daemon's ghosts server and its Claude sign-in leave with the group that started them ───────
+# FOUND OUTSIDE THE SUITE, CHECKED INSIDE IT. Six ghosts-fleet tmux servers were found still
+# running after the runs that made them had ended, each with the Claude sign-in's pane holding a
+# REAL claude, each working in the worktree it was started from, which kept fleet-stop --reclaim
+# from removing that worktree. The runs' folders were gone, and the servers' sockets with them.
+#   TWO ROUTES, AND THE SUITE TAKES NEITHER NOW. A browser check run BY HAND (the way its own
+# header says to read a failure) had the machine's claude on PATH, which this file walls off for
+# a run; its daemon asked that claude whether it was signed in from a HOME with no account; the
+# client raised the sign-in, and the daemon started claude in its pane. And the check ended by
+# removing its folder BEFORE killing the servers under it, so the reap that came after found no
+# socket to ask. So: no-real-claude.mjs builds the same wall for a helper run by hand, and
+# reap.mjs's rmDir kills what is under a folder before removing it. Both are swept below, and the
+# hand run itself is repeated here, against a stand-in that answers as a signed-out claude does.
+#   The daemon does not start a sign-in on its own at startup. Only the client's first open does,
+# after `claude auth status` reads loggedIn:false; absent, as here and on CI, it reads unknown.
+#   WATCHED GOING RED against staging's helpers: both sweeps (14 helpers without the wall, 31 bare
+# removals), and the hand run (the stand-in asked; a ghosts server and the stand-in's pane left
+# under the folder). The run-wide row was green on staging, where nothing in the suite leaked; it
+# was watched red against a ghosts server planted under this run's directory and not stopped.
+group "a daemon's ghosts server and Claude sign-in do not outlive the group that started them"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 \
+   && { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/fd ]; }; then
+  # A ghosts fleet's tmux server (its argv is the client's that started it, -L or -S), or a
+  # process whose argv0 is claude: "<pid> <command>" lines in, the ones that are either out.
+  gl_signin() { grep -E '^[0-9]+ ([^ ]*/)?claude( |$)|-L cf-ghosts( |$)|/cf-ghosts( |$)' <<< "$1" || true; }
+  gl_list() { local l="$1"; l="${l//$'\n'/; }"; printf '%s' "${l:0:400}"; }
+
+  # THE RULES, swept, and each sweep watched catching a decoy, so empty means kept and not blind.
+  is "every helper that runs fleet-serve walls the machine's claude off first" "" \
+     "$(gl_list "$(node "$ROOT/test/helpers/teardown-sweep.mjs" wall "$ROOT/test/helpers" 2>&1)")"
+  is "no helper removes a folder holding tmux servers before killing them" "" \
+     "$(gl_list "$(node "$ROOT/test/helpers/teardown-sweep.mjs" rm "$ROOT/test/helpers" 2>&1)")"
+  GLD="$(cd "$(mktemp -d "$TEST_RUNS.$$.gldecoy.XXXXXX")" && pwd -P)"
+  printf '%s\n' "import fs from 'node:fs';" "import { spawn } from 'node:child_process';" \
+    "import { reapTmux } from './reap.mjs';" "const tmp = fs.mkdtempSync('/tmp/x.'); reapTmux(tmp);" \
+    "spawn(process.execPath, ['bin/fleet-serve.mjs']);" "fs.rmSync(tmp, { recursive: true, force: true });" > "$GLD/decoy-check.mjs"
+  is "...the wall sweep catches a helper that runs fleet-serve without it" "1" \
+     "$(grep -c '^decoy-check.mjs ' <<< "$(node "$ROOT/test/helpers/teardown-sweep.mjs" wall "$GLD" 2>&1)" || true)"
+  is "...the removal sweep catches a bare fs.rmSync of a reaped folder" "1" \
+     "$(grep -c '^decoy-check.mjs:6 ' <<< "$(node "$ROOT/test/helpers/teardown-sweep.mjs" rm "$GLD" 2>&1)" || true)"
+  rm -rf "$GLD"
+
+  # THE RUN SO FAR: after every group above that started a daemon, nothing of the sign-in's holds
+  # a path in any of this run's folders. Anything found is this run's, so it is stopped by the
+  # pid just read, and only then.
+  gl_dirs=""; for gl_d in "$TEST_RUNS.$$".*; do [ -d "$gl_d" ] && gl_dirs="$gl_dirs $gl_d"; done
+  gl_left="$(gl_signin "$(node "$ROOT/test/helpers/under-dir.mjs" --tree $gl_dirs 2>&1)")"
+  is "after the daemons' groups, no ghosts server and no claude holds a path in this run" "" "$(gl_list "$gl_left")"
+  [ -n "$gl_left" ] && reap $(cut -d' ' -f1 <<< "$gl_left")
+
+  # BY HAND: a browser check run from a shell, the way it leaked. No GF_TEST_RUN and no
+  # TMUX_TMPDIR, so it makes its own; its temporary folders, and its working directory, inside a
+  # folder of this group's, so whatever it leaves is found there and is this group's to stop. The
+  # stand-in comes first on PATH, as the machine's claude would, and answers the app's question as
+  # a claude with no account does.
+  BH="$(cd "$(mktemp -d "$TEST_RUNS.$$.byhand.XXXXXX")" && pwd -P)"
+  mkdir -p "$BH/bin" "$BH/tmp" "$BH/cwd"
+  cat > "$BH/bin/claude" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> '$BH/asked'
+case "\$1" in
+  auth) echo '{"loggedIn": false}'; exit 1 ;;
+  --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
+esac
+printf '%s\n' ' Welcome' '' '────────────────────────────────────────' '❯ ' '────────────────────────────────────────'
+exec -a claude sleep 300
+EOF
+  chmod +x "$BH/bin/claude"
+  ( cd "$BH/cwd" && exec env -u GF_TEST_RUN -u TMUX_TMPDIR -u TMUX -u GF_REAL_CLAUDE_OK -u SUITE_KEEP_REAL_CLAUDE \
+      TMPDIR="$BH/tmp" PATH="$BH/bin:$PATH" node "$ROOT/test/helpers/startup-check.mjs" > "$BH/rows" 2> "$BH/err" )
+  bhrc=$?
+  if grep -q "${US}no chrome$" "$BH/rows"; then
+    skip "a browser check run by hand" "no chrome"
+  else
+    is "by hand: the check walled the machine's claude off, and said so" "yes" \
+       "$(grep -q '^no-real-claude.mjs: ' "$BH/err" && echo yes || echo no)"
+    is "by hand: ...and never asked the machine's claude anything" "" \
+       "$([ -f "$BH/asked" ] && gl_list "$(cat "$BH/asked")")"
+    is "by hand: ...having run its checks (so the rows around it are not vacuous)" "yes" \
+       "$([ "$(grep -c "$US" "$BH/rows")" -ge 12 ] && echo yes || echo "no: rc $bhrc, $(head -2 "$BH/err" | tr '\n' ' ')")"
+    bh_all="$(node "$ROOT/test/helpers/under-dir.mjs" --tree "$BH" 2>&1)"
+    is "by hand: no ghosts server and no claude is left holding a path in its folder" "" "$(gl_list "$(gl_signin "$bh_all")")"
+  fi
+  # Everything still holding a path under the folder is this group's: stopped by the pids read.
+  bh_all="$(node "$ROOT/test/helpers/under-dir.mjs" --tree "$BH" 2>&1)"
+  [ -n "$bh_all" ] && reap $(cut -d' ' -f1 <<< "$bh_all")
+  rm -rf "$BH"
+else
+  skip "a daemon's ghosts server and Claude sign-in" "node, tmux or lsof missing"
+fi
 
 # ── the web terminal: a fleet tab, from the browser, with chat access ───────
 # A real shell in the web client, attached to the project's `_term-<project>` tab on the
@@ -40472,7 +40586,7 @@ AGENT
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
   RT="$CT/rt"; mkdir -p "$RT/bin" "$RT/test/helpers"; cp -R "$ROOT/lib" "$RT/lib"
   # The driver with the helpers it imports: alone, it stops at `import './isolated.mjs'`.
-  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
+  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/no-real-claude.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
   cat > "$RT/bin/fleet-send" <<STUB
 #!/usr/bin/env bash
 case " \$* " in *' --would-queue '*) ;; *) tmux -L cf-personal-acme-web kill-session -t '=scratch-api' 2>/dev/null ;; esac

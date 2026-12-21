@@ -27,6 +27,10 @@
 //   test/run.sh's group "the owner's stores are out of reach" checks that every helper which can
 // reach a store imports this before anything else, and watches it move a HOME that stands in for
 // the owner's (GF_ISOLATED_ALSO_OWNER, below).
+//   A THROWAWAY HOME IS A CLAUDE WITH NO ACCOUNT. The machine's claude, asked from one, says "not
+// signed in", and a browser check's client then raises the Claude sign-in and starts that claude in
+// a pane. So the machine's claude goes off PATH first, as it is off the suite's (no-real-claude.mjs).
+import './no-real-claude.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

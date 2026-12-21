@@ -27,7 +27,8 @@
 //     way (4 runs with two agents), not three times (12).
 // Every budget is a fixed number against a hold several times larger: a tree that waits on the held
 // read cannot meet it, and one that does not wait has seconds to spare on a slow runner.
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -59,7 +60,7 @@ async function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   for (const s of socks) { try { execFileSync('tmux', ['-L', s, 'kill-server'], { stdio: 'ignore' }); } catch {} }
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });
