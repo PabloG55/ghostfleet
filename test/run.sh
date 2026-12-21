@@ -29682,6 +29682,14 @@ fi
 # the harness's (register.test.ts) and the live proof's. Each row asks two things: did the mod
 # send it, and did the lead's pane get typed into. The second is read off the pane, so a path
 # that both sends and pastes fails here.
+#   A MESSAGE IS NEVER TYPED INTO A CLAUDE LEAD'S BOX. When the sender's mod could not send it,
+# it used to be pasted, onto whatever the lead's owner had half-typed, and submitted with it.
+# Now the lead's own mod takes it (<id>.tell, receipted in <id>.told) when it can, and otherwise
+# a Claude sender is told to call SendMessage itself, with nothing typed. The paste is left only
+# for a lead that is not a Claude session, one on another profile, and a sender with no
+# SendMessage, and even then it waits for the lead's box to be empty.
+#   WATCHED GOING RED against origin/staging: the old-mod rows typed `[fleet] A message from
+# another agent` into master, after `1 yes 2` on the same line of its box, and exited 0.
 group "a worker's message to its lead goes as an agent message, and the paste stands in only when it cannot"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
    && AM="$(mktemp -d "$TEST_RUNS.$$.amsg.XXXXXX")" && [ -d "$AM" ]; then
@@ -29690,7 +29698,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # never reads fills the tty's input queue (about 1KB) a few pastes in, and the echo of the
   # rest stops mid-word, which reads as "not typed".
   printf '#!/bin/sh
-printf "────────────\n❯ \n────────────\n"
+printf "────────────\n❯ %%s\n────────────\n" "$1"
 exec cat >/dev/null
 ' > "$AM/composer"
   chmod +x "$AM/composer"
@@ -29698,13 +29706,22 @@ exec cat >/dev/null
 #!/usr/bin/env bash
 # A sender's mod: $1 = fleet dir, $2 = log, $3 = its slot. Answers each <id>.say by rename, as
 # register.js does.
-dir="$1"; log="$2"; slot="$3"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
+dir="$1"; log="$2"; slot="$3"; tells="${4:-}"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
 rec() { jq -n --arg sid "$sid" --arg slot "$slot" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
           '{session_id:$sid, sock:"cf-amsg", slot:$slot, status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
           > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
 rec; printf '%s\n' $$ > "$sp/.says"
+[ -n "$tells" ] && printf '%s\n' $$ > "$sp/.tells"
 while :; do
   rec
+  for f in "$sp"/*.tell; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.tell}"
+    mv "$f" "$sp/$id.telling" 2>/dev/null || continue
+    printf 'TELL %s %s\n' "$(jq -r .from "$sp/$id.telling")" "$(jq -r .text "$sp/$id.telling")" >> "$log"
+    jq -nc --arg id "$id" '{id:$id, isDelivered:true}' > "$sp/.$id.t" && mv -f "$sp/.$id.t" "$sp/$id.told"
+    rm -f "$sp/$id.telling"
+  done
   for f in "$sp"/*.say; do
     [ -e "$f" ] || continue
     id="${f##*/}"; id="${id%.say}"
@@ -29735,7 +29752,7 @@ MOD
                "$(tmux -L cf-amsg display-message -p -t "$1" '#{session_id}' | tr -d '$')"; }
   AS() { local who="$1"; shift
          env -u TMUX_PANE TMUX="$(amtmux "$who")" HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" \
-             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 PATH="$ROOT/bin:$PATH" \
+             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 CLAUDE_FLEET_QUEUE_EVERY=0.3 PATH="$ROOT/bin:$PATH" \
              "$ROOT/bin/fleet-send" "$@" 2>&1; }
   ampane() { tmux -L cf-amsg capture-pane -p -J -t "$1" 2>/dev/null; }
   amtyped() { grep -qF -- "$2" <<< "$(ampane "$1")" && echo typed || echo untyped; }
@@ -29778,34 +29795,73 @@ MOD
   is "--message sends any session a message"                    "sent untyped" \
      "$(amsaid amsg/w2 'w2: the billing-svc fixture moved') $(amtyped w2 'the billing-svc fixture moved')"
 
-  # The paste stands in, and says why, when a message cannot go.
-  out="$(AS w1 master 'NOPEER lead gone from the registry')"
-  is "a send Claude Code refuses is typed instead"              "sent typed" \
-     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone')"
-  is "...saying why, and keeping the path"                      "yes cf-amsg/master paste" \
-     "$(grep -qF 'not an agent message (Claude Code did not deliver it: No agent named amsg/master is reachable)' <<< "$out" && echo yes || echo no) $(amlast)"
-  is "...typed under a line that says whose it is, with no --why nag for a brief" "typed 0" \
-     "$(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:') $(grep -c 'no --why' <<< "$out" || true)"
-  out="$(AS w1 --message oc 'oc: acme-web is green')"
-  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
-     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
-  tmux -L cf-amsg set-environment -t master CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
-  out="$(AS w1 master 'scratch is on the other profile')"
-  is "...and so is a lead on another profile"                   "unsent typed yes" \
-     "$(amsaid amsg/master 'scratch is on the other profile') $(amtyped master 'scratch is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
-  tmux -L cf-amsg set-environment -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+  # A message its sender's mod cannot send is NOT typed. The lead's box holds what its owner is
+  # half-way through typing, the case that was seen live: `1 yes 2`, an answer not sent yet.
+  tmux -L cf-amsg respawn-pane -k -t master "$AM/composer '1 yes 2'" 2>/dev/null; sleep 0.3
+  amowner() { tmux -L cf-amsg capture-pane -p -t master 2>/dev/null | grep -c '^❯ 1 yes 2$' || true; }
+  out="$(AS w1 master 'NOPEER lead gone from the registry')"; rc=$?
+  is "a send Claude Code refuses is not typed: the owner's words stand alone" "sent untyped 1" \
+     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone') $(amowner)"
+  is "...the Claude sender is told to SendMessage the lead by its peer name, and it is not a success" "yes yes 2" \
+     "$(grep -qF 'NOT SENT, and nothing was typed' <<< "$out" && echo yes || echo no) $(grep -qF 'to:      "amsg/master"' <<< "$out" && echo yes || echo no) $rc"
+  is "...and the path is kept"                                  "cf-amsg/master sendmessage" "$(amlast)"
 
-  # A mod that does not answer in the window: the message is taken back, typed, and never sent
-  # after. Stopped, not killed, so its record still names a live process.
+  # A mod that does not answer in the window: the message is taken back, never sent after, and
+  # not typed either. Stopped, not killed, so its record still names a live process.
   kill -STOP "$AMP" 2>/dev/null
   out="$(AS w1 master 'the acme-api deploy is waiting')"
   kill -CONT "$AMP" 2>/dev/null; sleep 0.6
-  is "a mod that does not pick it up in time: taken back and typed, never also sent" "unsent typed yes 0" \
-     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
+  is "a mod that does not pick it up in time: taken back, never sent after, never typed" "unsent untyped yes yes 0" \
+     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(grep -qF 'to:      "amsg/master"' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
   kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
-  out="$(AS w1 master 'no mod in toolbox now')"
-  is "a sender with no mod running types it, and says so"       "typed yes" \
-     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no)"
+  out="$(AS w1 master 'no mod in toolbox now')"; rc=$?
+  is "a sender with no mod running types nothing, says why, and names SendMessage" "untyped yes yes 2 1" \
+     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no) $(grep -qF 'SendMessage' <<< "$out" && echo yes || echo no) $rc $(amowner)"
+
+  # (b) A lead whose own mod takes messages: the old sender needs nothing, and nothing is typed.
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+  bash "$AM/smod" "$AM/fleet" "$AM/said" master tells & AMPM=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-master.handoff/.tells" ] && break; sleep 0.1; done; sleep 0.3
+  out="$(AS w1 master 'PASS #12: the toolbox flags are green')"; rc=$?
+  is "an old sender's message goes through the lead's own mod, named as the sender's" "yes untyped 1 0" \
+     "$(grep -qxF 'TELL amsg/w1 PASS #12: the toolbox flags are green' "$AM/said" && echo yes || echo no) $(amtyped master 'toolbox flags are green') $(amowner) $rc"
+  is "...says so, and keeps the path"                           "yes cf-amsg/master lead-mod" \
+     "$(grep -qF "handed to it by its own mod" <<< "$out" && echo yes || echo no) $(amlast)"
+  is "...and nothing is left in the lead's spool"               "0" \
+     "$(ls "$AM/fleet/am-master.handoff" 2>/dev/null | grep -cE '\.(tell|telling|told|untold)$' || true)"
+  # A sender with no SendMessage (codex) reaches a lead that takes messages the same way.
+  printf 'codex\n' > "$AM/fleet/cf-amsg.w1.agent"
+  AS w1 master 'codex says the acme-web build is red' >/dev/null
+  is "...whatever runs the sender"                              "yes untyped" \
+     "$(grep -qxF 'TELL amsg/w1 codex says the acme-web build is red' "$AM/said" && echo yes || echo no) $(amtyped master 'acme-web build is red')"
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+
+  # (c) The paste, only where no message channel exists, and never onto the owner's words: a
+  # sender with no SendMessage, to a lead with no mod, is queued while the box holds text, and
+  # goes once the box is empty.
+  rm -rf "$AM/fleet/am-master.handoff" "$AM/fleet/am-master.json"
+  out="$(AS w1 master 'scratch has no channel but the box')"
+  is "a paste with no other channel waits while the owner is typing" "untyped 1 yes 1" \
+     "$(amtyped master 'scratch has no channel') $(amowner) $(grep -qF 'queued #1 — someone is typing in its box' <<< "$out" && echo yes || echo no) $(grep -c . "$AM/fleet/cf-amsg.master.queue" 2>/dev/null || echo 0)"
+  is "...the path says held"                                    "cf-amsg/master held" "$(amlast)"
+  tmux -L cf-amsg respawn-pane -k -t master "$AM/composer" 2>/dev/null
+  for _ in $(seq 1 60); do grep -qF 'scratch has no channel' <<< "$(ampane master)" && break; sleep 0.25; done
+  is "...and is typed once the box is empty, under the line that says whose it is" "typed typed" \
+     "$(amtyped master 'scratch has no channel but the box') $(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:')"
+  rm -f "$AM/fleet/cf-amsg.w1.agent"
+
+  out="$(AS w1 --message oc 'oc: acme-web is green')"
+  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
+     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
+  is "...and its record says it was typed"                     "cf-amsg/oc paste" "$(amlast)"
+  tmux -L cf-amsg set-environment -t w2 CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
+  bash "$AM/smod" "$AM/fleet" "$AM/said" w1 & AMP=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-w1.handoff/.says" ] && break; sleep 0.1; done; sleep 0.3
+  out="$(AS w1 --message w2 'w2 is on the other profile')"
+  is "...and so is a session on another profile"                "unsent typed yes" \
+     "$(amsaid amsg/w2 'w2 is on the other profile') $(amtyped w2 'w2 is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -u -t w2 CLAUDE_CONFIG_DIR 2>/dev/null
+  kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
   kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
   tmux -L cf-amsg kill-server 2>/dev/null
   rm -rf "${AM:?}"

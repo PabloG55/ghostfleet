@@ -38,6 +38,15 @@
 //   <id>.unsaid   the sender took it back unclaimed and pasted it instead
 //   .says         the pid of a mod process that sends these, as .ready is for prompts: an older
 //                 mod never reads a .say, and a sender would only wait out its window
+// A MESSAGE FOR THIS SESSION, from one whose own mod could not send it (absent, older than
+// messages, or silent). A message to a lead is never typed into the lead's box, so the lead's
+// mod takes it instead and hands it to its own conversation framed as the plugin's, with the
+// sender named, not as words its owner typed (register.js, MESSAGES).
+//   <id>.tell     { id, from, text }: `from` the sender's peer name (<project>/<slot>)
+//   <id>.telling  claimed by the mod; the sender can no longer take it back
+//   <id>.told     the receipt: { id, isDelivered, reason? }, which the sender reads and removes
+//   <id>.untold   the sender took it back unclaimed
+//   .tells        the pid of a mod process that takes these: an older mod never reads a .tell
 // <id> starts with the epoch milliseconds it was written at, so names sort in send order.
 
 export const spoolOf = (dir, sessionId) => `${dir}/${sessionId}.handoff`
@@ -63,6 +72,23 @@ export function sayOf(entry) {
   if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) return null
   const to = String(entry.to || '')
   return PEER.test(to) ? { to, text: entry.text } : null
+}
+
+// The messages left for this session by a sender that could not send them, oldest first.
+export const tellings = entries => entries
+  .filter(e => e && e.kind === 'file').map(e => entryId(e.name, '.tell')).filter(Boolean).sort()
+
+// A message for this session as fleet-send writes it, and the words the conversation reads.
+// The head is written HERE, from a sender name checked in the fleet's charset, so whatever
+// the text says it cannot pass for the owner or for the fleet itself.
+export function tellOf(entry) {
+  if (!entry || typeof entry.text !== 'string' || !entry.text.trim()) return null
+  const from = String(entry.from || '')
+  if (!PEER.test(from)) return null
+  return {
+    from,
+    text: `A message from ${from}, another agent in this fleet, not typed by the owner. Its own session could not send it, so the ghostfleet mod brings it here instead of typing it into the box:\n\n${entry.text}`,
+  }
 }
 
 // A receipt is kept for an hour, then cleared by the next claim.
