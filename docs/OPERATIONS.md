@@ -1996,7 +1996,14 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   answer in the chat settles the question it names ("1", "sí al 3", "5: no, use JSON"; a lone
   number picks that option of the one question that has it, or of the turn's closing choice),
   and the judge can never close a for-you item as `done`, because what it lacks is the person's
-  answer, not the agent's work. **A prompt the fleet pasted is never the person's**: `fleet-send`
+  answer, not the agent's work. **An answer in their own words closes what it answers**: on a
+  turn the person's own message started, the same judge call is also shown that session's
+  for-you items asked before the message (newest first, ten at most) and says which ones the
+  message answers, decides or reports done ("use postgres", "ya está"). Each closes as answered,
+  with their words, through the record the phone's answer writes, so a request held on it is
+  handed back; only when the words the judge quotes are in the message, and never on a bare
+  "ok" or "thanks". A card keeps the option its words name, over the judge's pick. Nothing
+  closes for its age, and nothing closes without their answer. **A prompt the fleet pasted is never the person's**: `fleet-send`
   (and so `fleet-spawn --prompt`) and `fleet-schedule` write `<sock>.<session>.pasted` before
   they paste, and the mod spends that mark at submit time: the item is the sender's
   (`source: fleet`), owed to it, and never listed as waiting on the owner; what that turn asks
@@ -2065,7 +2072,14 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   shell, by session name on that fleet or by session id; `/ledger` (same verbs) inside the
   session, without a turn. `fleet-ledger [session] drop-carried <worker> "<reason>"` drops
   every item still owed that was carried from one stopped worker, with one reason: the
-  person's or the lead's call after reading them, never run on anyone's behalf. `clear` closes every open item and keeps the history; `all` shows
+  person's or the lead's call after reading them, never run on anyone's behalf.
+  `fleet-ledger [session] sweep` is for what was answered in the chat before the judge read
+  the person's words: it reads their messages after each item still for them, from the
+  session's transcript (their typed and phone messages only, never a relay of them or a
+  brief the ledger recorded as a delivery), asks the judge in batches, and prints what it
+  would close with their words and what stays with why. A dry run: it writes only its plan;
+  `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
+  asked again or reworded since. The judge is a model, so read the plan first. `clear` closes every open item and keeps the history; `all` shows
   who closed each and the proof or reason. Items the agent owes drop off the band and the gate
   after 7 days; what is for the person stays until they answer it. The file keeps the newest
   200, and a for-you item is never what the trim takes.

@@ -4,6 +4,7 @@
 # fleet-ledger [-s SOCKET] [--session ID] [session] explain <id>
 # fleet-ledger [-s SOCKET] [--session ID] [session] answer <id> [--option <k>] [--no-send] [<answer>]
 # fleet-ledger [-s SOCKET] [--session ID] [session] ask   < questions.json
+# fleet-ledger [-s SOCKET] [--session ID] [session] sweep [--apply [--skip <id>,...]]
 #
 # A session's request LEDGER (the mod's LEDGER section, mods/ghostfleet/hooks/register.js):
 # every message submitted to it, held open until a final message answers it, and the
@@ -45,6 +46,15 @@
 #                      The answer is the person's OWN words: it is recorded as the owner's
 #                      decision, which never decays. Work done because of it is proof, for
 #                      `close`, which records no decision of theirs
+#   sweep [--apply [--skip <id>,...]]
+#                      for what is already open for the person: their messages since each item
+#                      was asked (or asked again), read from the session's own transcript, and the
+#                      judge asked, in batches, which items those messages answered. A DRY RUN: it
+#                      prints each item it would close with their words, and each that stays with
+#                      why, and writes nothing but that plan, beside the ledger. --apply closes
+#                      exactly the plan, as answered (their decision, which never decays), less
+#                      the ones --skip names: the judge is a model, so READ the plan first. An item
+#                      asked again, reworded or closed since the plan is left. Age closes nothing
 #
 # The last three are the mod's tools from Bash, for a session older than the tools: the mod
 # registers them once, at session start, and /reload-plugins does not register them again.
@@ -56,12 +66,12 @@ set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
-SESSION=""; VERB=""; ARG=""; WHY=""; OPTION=""; NOSEND=""; _SOCK_SET=""
+SESSION=""; VERB=""; ARG=""; WHY=""; OPTION=""; NOSEND=""; APPLY=""; _SOCK_SET=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -s) SOCK="${2:-}"; _SOCK_SET=1; shift 2 ;;
     --session) SESSION="${2:-}"; [ -n "$SESSION" ] || { echo "fleet-ledger: --session needs a session id" >&2; exit 1; }; shift 2 ;;
-    -h|--help) sed -n '2,51p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "fleet-ledger: unknown option $1" >&2; exit 1 ;;
     list|all|clear) [ -z "$VERB" ] || { echo "fleet-ledger: unexpected arg $1" >&2; exit 1; }; VERB="$1"; shift ;;
     close|drop)
@@ -95,6 +105,16 @@ while [ $# -gt 0 ]; do
     ask)
       [ -z "$VERB" ] || { echo "fleet-ledger: unexpected arg $1" >&2; exit 1; }
       VERB=ask; shift ;;
+    sweep)
+      [ -z "$VERB" ] || { echo "fleet-ledger: unexpected arg $1" >&2; exit 1; }
+      VERB=sweep; shift
+      if [ "${1:-}" = --apply ]; then
+        APPLY=1; shift
+        if [ "${1:-}" = --skip ]; then
+          ARG="${2:-}"; shift 2 || { echo "fleet-ledger: --skip needs the item ids, comma-separated" >&2; exit 1; }
+          case "$ARG" in ""|*[!0-9,]*) echo "fleet-ledger: --skip needs the item ids, comma-separated" >&2; exit 1 ;; esac
+        fi
+      fi ;;
     add)
       [ -z "$VERB" ] || { echo "fleet-ledger: unexpected arg $1" >&2; exit 1; }
       VERB=add; shift; WHY="$*"; set --
@@ -209,6 +229,25 @@ ledger_node() { node --no-warnings --input-type=module -e '
   // "1s ago" where the writer meant "0s" — and no sleep makes that gap a known size.
   const now = Number(process.env.CLAUDE_FLEET_NOW_MS) || Date.now()
   if (verb === "list" || verb === "all") { console.log(L.listing(L.parseLedger(text), now, { all: verb === "all" })); process.exit(0) }
+  // SWEEP (lib/ledger-sweep.mjs): the dry run reads and asks and writes only its plan; the plan is
+  // what --apply closes, through change() below like every other write here.
+  const S = verb === "sweep" || verb === "sweep-apply" ? await import(new URL("../../../lib/ledger-sweep.mjs", `file://${js}`).href) : null
+  if (verb === "sweep") {
+    const path = await import("node:path")
+    const homes = [process.env.CLAUDE_CONFIG_DIR, path.dirname(dir)].filter(Boolean)
+    const tx = homes.map(h => S.findTranscript(h, id)).find(Boolean)
+    if (!tx) { console.error(`fleet-ledger: no transcript of ${name} (${id}) under ${[...new Set(homes)].join(" or ")}/projects`); process.exit(1) }
+    const ledger = L.parseLedger(text)
+    const r = await S.sweep({ ledger, messages: await S.personMessages(tx, ledger, L), nowMs: now, L })
+    const plan = S.planFile(dir, id)
+    if (r.candidates.length) fs.writeFileSync(plan, JSON.stringify({ id, at: now, candidates: r.candidates }))
+    else fs.rmSync(plan, { force: true })
+    console.log(S.printSweep(r, name))
+    console.log(r.candidates.length
+      ? `\ndry run: nothing changed. \`fleet-ledger ${name} sweep --apply\` closes exactly the ${r.candidates.length} above, as answered; \`--apply --skip <id>,...\` leaves the ones you name open. The plan keeps for a day.`
+      : "\ndry run: nothing to close.")
+    process.exit(0)
+  }
   // What answering would say to the session, changing nothing: the shell sends it, then answers.
   // Nothing printed for an item already answered, so nothing is sent twice.
   if (verb === "answer-reply") {
@@ -236,6 +275,23 @@ ledger_node() { node --no-warnings --input-type=module -e '
       fs.rmSync(tmp, { force: true })
     }
     return { ledger: null, said: "ledger: the file kept changing under this write; nothing changed" }
+  }
+  if (verb === "sweep-apply") {
+    let plan = null
+    try { plan = JSON.parse(fs.readFileSync(S.planFile(dir, id), "utf8")) } catch {}
+    if (!plan || plan.id !== id || !Array.isArray(plan.candidates)) { console.error(`fleet-ledger: no sweep plan for ${name}: run \`fleet-ledger ${name} sweep\` first, and read it`); process.exit(1) }
+    if (!(now >= plan.at && now - plan.at <= S.PLAN_MAX_AGE_MS)) { console.error(`fleet-ledger: the sweep plan for ${name} is from ${new Date(plan.at).toISOString()}: run the dry run again, and read it`); process.exit(1) }
+    const skip = new Set(String(arg || "").split(",").filter(Boolean))
+    const unknown = [...skip].filter(x => !plan.candidates.some(c => c.id === x))
+    if (unknown.length) { console.error(`fleet-ledger: --skip ${unknown.join(",")}: not in the plan (it holds ${plan.candidates.map(c => c.id).join(", ")}); nothing closed`); process.exit(1) }
+    plan.candidates = plan.candidates.filter(c => !skip.has(c.id))
+    let res = null
+    const r = change(l => { res = S.applyPlan(l, plan, { nowMs: now, L }); return { ledger: res.ledger, said: "" } })
+    if (r.ledger || !res.closed.length) fs.rmSync(S.planFile(dir, id), { force: true })
+    if (!r.ledger && res && res.closed.length) { console.error(r.said); process.exit(1) }
+    console.log(`closed ${res.closed.length} of ${plan.candidates.length} as answered${res.closed.length ? `: ${res.closed.join(", ")}` : ""}${skip.size ? `; skipped ${[...skip].join(", ")}` : ""}`)
+    for (const x of res.left) console.log(`left ${x.id}: ${x.why}`)
+    process.exit(0)
   }
   const ctx = { nowMs: now, turnId: "" }
   const act = {
@@ -269,6 +325,7 @@ if [ "$VERB" = answer ] && [ "$NOSEND" != 1 ]; then
   [ -n "$REPLY" ] && said="$said; told $SESSION"
   printf '%s\n' "$said"; exit 0
 fi
+[ "$VERB" = sweep ] && [ "$APPLY" = 1 ] && VERB=sweep-apply
 if [ "$VERB" != explain ]; then ledger_node "$VERB" "$WHY"; exit $?; fi
 PROMPT="$(ledger_node explain "")" || exit 1
 out="$("$SEND" -s "$E_SOCK" --explain -- "$E_SLOT" "$PROMPT" 2>&1)"; rc=$?

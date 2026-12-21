@@ -2533,3 +2533,175 @@ test('the upgrade of a master whose person wrote after its last turn lists nothi
   expect(asksOf(w)).toEqual([])
   expect(book(w).forYouV).toBe(2)
 })
+
+// ── ANSWERED IN THE PERSON'S OWN WORDS ─────────────────────────────────────────────────────
+// What the person answered in a sentence closed nothing: only a number, the queue's buttons or
+// `fleet-ledger answer` did, and the item sat in their queue beside the conversation that had
+// settled it. Their own turn's judge is now shown their message and what is open for them, and
+// says which it answers. Only an answer closes one: these rows run both directions.
+// A judge that reads the person section as a model would, from a table: [what the item asks,
+// the words in the message that answer it, the option those words pick]. Everything else open.
+const reads = (table: [RegExp, string, string?][], status: (id: string) => string = () => 'open', extra: object = {}) => (prompt: string) => {
+  const ids = [...prompt.matchAll(/^(\d+) \[/gm)].map(m => m[1])
+  const k = prompt.indexOf("THE PERSON'S OWN MESSAGE")
+  const msg = k < 0 ? '' : prompt.slice(k).split('<<<\n')[1].split('\n>>>')[0]
+  const answered = k < 0 ? [] : [...prompt.slice(k).matchAll(/^Q(\d+)[^:]*: (.*)$/gm)].flatMap(m =>
+    table.filter(([re, words]) => re.test(m[2]) && msg.includes(words)).slice(0, 1).map(([, words, option]) => ({ id: `Q${m[1]}`, words, option: option ?? '' })))
+  return { isAnswered: true, text: JSON.stringify({ items: ids.map(id => ({ id, status: status(id), reason: 'r' })), promises: [], answered, ...extra }), usage: {} }
+}
+// A judge that reads an answer into anything: every item it is shown, answered with `words`.
+const claims = (words: string, option = '') => (prompt: string) => {
+  const ids = [...prompt.matchAll(/^(\d+) \[/gm)].map(m => m[1])
+  const qs = [...prompt.matchAll(/^Q(\d+)[^:]*: /gm)].map(m => ({ id: `Q${m[1]}`, words, option }))
+  return { isAnswered: true, text: JSON.stringify({ items: ids.map(id => ({ id, status: 'open', reason: 'r' })), promises: [], answered: qs }), usage: {} }
+}
+const PICKS = 'Wired the interface. Two calls before I go on:\n\n1. Should billing-svc use sqlite or postgres for the webhook log?\n2. Should billing-svc keep the webhook log for 30 days?'
+const personPart = (prompt: string) => { const k = prompt.indexOf("THE PERSON'S OWN MESSAGE"); return k < 0 ? '' : prompt.slice(k) }
+
+test('a question answered in free words closes as the person\'s, in their words; the request held on it is handed back once both are', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = said('waits on the person: their pick of store', () => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'choose the billing-svc store and wire it', PICKS)
+  const [q1, q2] = asksOf(w)
+  const owed = book(w).items.find((i: any) => i.source === 'user')
+  expect(owed.awaits).toEqual([q1.id, q2.id])
+  // no number in it: nothing settles as it is typed
+  w.judged = []
+  w.judge = reads([[/sqlite or postgres/, 'use postgres for the webhook log']])
+  await turnOf($, clock, 't2', 'use postgres for the webhook log, it is already backed up', 'Switched the store to postgres.')
+  // the judge was shown both, the message, and what it replied to
+  const shown = personPart(w.judged.join('\n'))
+  expect(shown).toContain('use postgres for the webhook log, it is already backed up')
+  expect(shown).toContain(`Q${q1.id}: Should billing-svc use sqlite or postgres`)
+  expect(shown).toContain(`Q${q2.id}: Should billing-svc keep the webhook log`)
+  expect(shown).toContain('Two calls before I go on')
+  const one = asksOf(w).find((i: any) => i.id === q1.id)
+  expect(one).toEqual(expect.objectContaining({ state: 'done', closedBy: 'person', answer: expect.objectContaining({ text: 'use postgres for the webhook log', via: 'chat' }) }))
+  expect(asksOf(w).find((i: any) => i.id === q2.id).state).toBe('open')
+  expect(book(w).items.find((i: any) => i.id === owed.id)).toEqual(expect.objectContaining({ state: 'waiting', awaits: [q2.id] }))
+  expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 1 }))
+  // the second, in Spanish: the request is the session's move again, with their words
+  w.judge = reads([[/30 days/, 'déjalo 30 días']])
+  await turnOf($, clock, 't3', 'sí, déjalo 30 días', 'Set the retention to 30 days.')
+  expect(asksOf(w).find((i: any) => i.id === q2.id)).toEqual(expect.objectContaining({ state: 'done', closedBy: 'person' }))
+  const woke = book(w).items.find((i: any) => i.id === owed.id)
+  expect(woke.state).toBe('open')
+  expect(woke.replies.map((r: any) => r.text)).toContain('sí, déjalo 30 días')
+  expect(rec(w).ledger.for_you ?? 0).toBe(0)
+})
+
+test('"ya está" closes the step it covers and hands its request back; the other step, and its request, stay', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = said('waits on the person: rotate the staging API key in the acme-web dashboard', () => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'deploy acme-web to staging', 'Built it. The deploy needs the staging key rotated first, in the dashboard.')
+  w.judge = (prompt: string) => {
+    const ids = [...prompt.matchAll(/^(\d+) \[request[^:]*: (.*)$/gm)].filter(m => /toolbox/.test(m[2])).map(m => m[1])
+    return { isAnswered: true, text: JSON.stringify({ items: ids.map(id => ({ id, status: 'in-progress', reason: 'waits on the person: their pick of the release day' })), promises: [], waitingOnPerson: true }), usage: {} }
+  }
+  await turnOf($, clock, 't2', 'publish the toolbox release', 'Ready to publish. Which day should it go out?')
+  const steps = asksOf(w).filter((i: any) => i.via === 'step')
+  expect(steps.map((i: any) => i.text)).toEqual(['Rotate the staging API key in the acme-web dashboard', 'Your pick of the release day'])
+  const [deploy, release] = book(w).items.filter((i: any) => i.source === 'user' && i.awaits)
+  w.judge = reads([[/Rotate the staging/, 'ya está']])
+  await turnOf($, clock, 't3', 'ya está, la rotamos', 'Deploying now.')
+  expect(asksOf(w).map((i: any) => [i.text, i.state])).toEqual([
+    ['Rotate the staging API key in the acme-web dashboard', 'done'], ['Your pick of the release day', 'open'],
+  ])
+  expect(steps[0].id && asksOf(w)[0].answer).toEqual(expect.objectContaining({ text: 'ya está', via: 'chat' }))
+  expect(book(w).items.find((i: any) => i.id === deploy.id).state).toBe('open')
+  expect(book(w).items.find((i: any) => i.id === release.id).state).toBe('waiting')
+})
+
+test('a message about something else leaves every item open: the judge answers none, and one that reads an answer into it is held to the message', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = said('waits on the person: their pick of store', () => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'choose the billing-svc store and wire it', PICKS)
+  // an honest judge: shown both, answers neither
+  w.judged = []
+  w.judge = reads([[/sqlite or postgres/, 'use postgres']])
+  await turnOf($, clock, 't2', 'also tag the acme-api release', 'Tagged v2.3.0.')
+  expect(personPart(w.judged.join('\n'))).toContain('also tag the acme-api release')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open'])
+  // one that claims both, quoting words the message does not hold
+  w.judge = claims('use postgres')
+  await turnOf($, clock, 't3', 'and bump the toolbox version', 'Bumped it to 1.4.0.')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open'])
+  expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 2 }))
+})
+
+test('"la 2" still closes the closing choice by its number as it is typed; the judge is shown only what is left', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'cómo vamos?', ES)
+  const choice = asksOf(w).find((i: any) => i.via === 'choice')
+  await clock.advance(COOLDOWN)
+  await type($, 'la 2')
+  expect(asksOf(w).find((i: any) => i.id === choice.id)).toEqual(expect.objectContaining({ state: 'done', answer: expect.objectContaining({ option: '2' }) }))
+  expect(asksOf(w).find((i: any) => i.id === choice.id).answer.via).toBeUndefined()
+  w.judged = []
+  w.judge = reads([])
+  await $.turn.start({ text: 'la 2', turnId: 't2' })
+  await $.turn.complete(done('t2', 'Saco #172 y #173 juntos.'))
+  await settle(clock)
+  const shown = personPart(w.judged.join('\n'))
+  expect(shown).toMatch(/^Q\d+: Revisar y mergear #171/m)
+  expect(shown).toMatch(/^Q\d+: Decidir si #172 y #173/m)
+  expect(shown).not.toContain(`Q${choice.id}:`)
+  expect(asksOf(w).filter((i: any) => i.via === 'section').map((i: any) => i.state)).toEqual(['open', 'open'])
+})
+
+test('an unrelated "ok" leaves the decision cards open: not by number, never shown to the judge, never closed by one that says so', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  await type($, 'what do you need from me on acme-api?')
+  await $.turn.start({ text: 'what do you need from me on acme-api?', turnId: 't1' })
+  await clock.advance(1000)
+  w.files.set(LEDGER, JSON.stringify(askOwner(book(w), CARDS, { nowMs: 1_001_000 }).ledger))
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await $.turn.complete(done('t1', 'Two calls for you, on your list as cards.'))
+  await settle(clock)
+  await turnOf($, clock, 't2', 'deploy acme-web', 'Deployed acme-web.')
+  w.judged = []
+  w.judge = claims('ok', 'a')
+  await turnOf($, clock, 't3', 'ok', 'Anything else?')
+  expect(w.judged.join('\n')).not.toContain("THE PERSON'S OWN MESSAGE")
+  expect(asksOf(w).filter((i: any) => i.via === 'ask').map((i: any) => i.state)).toEqual(['open', 'open'])
+  // the same judge on words that DO answer the second card: closed, with the option the words name
+  w.judge = reads([[/Which store/, 'postgres, it is already backed up', 'a']])
+  await turnOf($, clock, 't4', 'postgres, it is already backed up', 'Noted.')
+  const store = asksOf(w).find((i: any) => /Which store/.test(i.text))
+  expect(store).toEqual(expect.objectContaining({ state: 'done', closedBy: 'person', answer: expect.objectContaining({ option: 'b' }) }))
+  expect(asksOf(w).find((i: any) => /v1 routes/.test(i.text)).state).toBe('open')
+})
+
+test("a lead's brief turn is never read for the person's answers, though its words would answer one; the person's own next words are", async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdictOf(() => 'done', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'what is left on billing-svc?', PICKS)
+  expect(book(w).items.filter((i: any) => i.state === 'open' && i.source !== 'question')).toEqual([])
+  // a brief: no person section, nothing of theirs closes
+  w.judged = []
+  w.judge = claims('use postgres')
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: 'use postgres and rebase onto staging' }))
+  await clock.advance(COOLDOWN)
+  await $.turn.start({ text: 'use postgres and rebase onto staging', turnId: 't2' })
+  await $.turn.complete(done('t2', 'Rebased.'))
+  await settle(clock)
+  expect(w.judged.join('\n')).not.toContain("THE PERSON'S OWN MESSAGE")
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open'])
+  // the person's own words on the next turn are read, and close the one they answer
+  w.judge = reads([[/sqlite or postgres/, 'go with postgres']])
+  await turnOf($, clock, 't3', 'go with postgres', 'On it.')
+  expect(asksOf(w).map((i: any) => [i.state, i.answer?.text ?? ''])).toEqual([['done', 'go with postgres'], ['open', '']])
+})

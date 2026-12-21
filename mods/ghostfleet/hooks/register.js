@@ -53,7 +53,7 @@ import {
   deliverySource, isAppTurn, ledgerChanges, settleQuestions, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
   turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
-  claimCards, answerItem, replyFor, excerpt,
+  claimCards, answerItem, replyFor, excerpt, personView,
 } from './ledger.js'
 import { inferFacts, INFER_MODEL, INFER_TOKENS, INFER_MS } from './know-shape.js'
 import {
@@ -1531,6 +1531,7 @@ let choiceTurn = ''      // the last turn, when it ended on a numbered question 
 let choiceAsked = ''     // ...and what it asked, for quoting beside the answer (ledger.js askedIn)
 let personTexts = []     // the person's own messages, submitted and not yet started as a turn
 let personTurns = []     // the last few turns one of those started (ledger.js revisitTurn)
+let personSaid = new Map() // turnId -> the person's message that started it (ledger.js personView)
 let askTurn = null       // the turn whose numbered questions a "1" answers (ledger.js settleQuestions);
                          // '' once a later turn put another numbered list in front of the person,
                          // null when not known (a reload): then the newest open question's turn
@@ -1859,6 +1860,13 @@ function notePerson(text) {
   const t = String(text || '').trim()
   if (t) personTexts = [...personTexts.filter(x => x !== t), t].slice(-6)
 }
+// ...and the turn it started, with the words: its judge is asked which of their open items those
+// words answer (ledger.js personView).
+function personStarted(turnId, text) {
+  personTurns = [...personTurns, turnId].slice(-4)
+  personSaid.set(turnId, String(text || ''))
+  while (personSaid.size > 4) personSaid.delete(personSaid.keys().next().value)
+}
 
 // WHO STARTED A TURN, when it was not the person: a delivery (DELIVERY's pending) or a paste
 // the sender marked (pastedBy). Read at the turn's end: a turn a lead's brief started answers
@@ -1932,7 +1940,7 @@ async function ledgerTurnStart($, e) {
   }
   if (personTexts.includes(said)) {
     personTexts = personTexts.filter(x => x !== said)
-    personTurns = [...personTurns, e.turnId].slice(-4)
+    personStarted(e.turnId, said)
   }
   await changeLedger($, l => stampTurn(l, e.text, e.turnId))
 }
@@ -1987,7 +1995,7 @@ async function ledgerFleetItem($, p, turnId) {
   if (!cfg.on) return
   const source = deliverySource(deliveryKind(p), p.text)
   if (!source) return
-  if (source === 'user') personTurns = [...personTurns, turnId].slice(-4)
+  if (source === 'user') personStarted(turnId, p.text)
   const at = await $.clock.now()
   await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet', readOnly: p.readOnly }))
 }
@@ -2121,7 +2129,14 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   // A list held for pairing, and a turn that asks the person something in prose, are read too.
   const relist = cur.relist && cur.relist.turnId === e.turnId ? cur.relist : null
   const asksPerson = cfg.promises !== 'off' && !leadTurn && ASKS_PERSON.test(e.answer)
-  if (!open.length && !back.length && (closedOwn || !promises) && !relist && !asksPerson) return  // nothing to judge: no call
+  // On a turn the person's own message started: which of their open items that message answers.
+  // Read by the first call, never by a call of its own (ledger.js personView).
+  const mine = answers.findIndex(a => a.turnId === e.turnId)
+  const prior = mine > 0 ? answers[mine - 1] : null
+  const person = !leadTurn && personSaid.has(e.turnId)
+    ? personView(cur, { said: personSaid.get(e.turnId), before: prior ? prior.blocks[prior.blocks.length - 1] || '' : '', turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, nowMs })
+    : null
+  if (!open.length && !back.length && (closedOwn || !promises) && !relist && !asksPerson && !person) return  // nothing to judge: no call
   // The turns since the oldest open item was made, this one last: a request answered one
   // turn ago and only referred to now ("I ended my previous reply with it") is still
   // answered.
@@ -2150,11 +2165,11 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   for (const [k, batch] of batches.entries()) {
     const r = await $.model.complete({
       model: cfg.model,
-      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView }),
+      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView, person: k ? null : person }),
       maxTokens: JUDGE_TOKENS, effort: 'low', timeoutMs: JUDGE_MS,
     })
     if (r && r.usage) usage.push(r.usage)
-    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id)) : null
+    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id), !k && person ? person.items.map(i => i.id) : []) : null
     if (!verdict) {
       failed.push(!r ? 'no result' : !r.isAnswered ? `${r.reason}${r.error ? ` ${r.error}` : ''}` : 'reply was not the JSON asked for')
       continue
@@ -2163,7 +2178,7 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
     if (verdict.partial) failed.push(`reply cut off after ${verdict.items.length} of ${batch.length} items`)
     answered += verdict.items.length
     waitingOnPerson = waitingOnPerson || verdict.waitingOnPerson
-    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn })) || after
+    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn, person: k ? null : person })) || after
   }
   // What the judge added for the person (a step, a "by":"person" line) is answered by number or
   // a yes as the turn's own questions are, unless a turn has started since.

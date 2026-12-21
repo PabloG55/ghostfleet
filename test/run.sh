@@ -21268,6 +21268,323 @@ else
   skip "the ledger: the owner's words, a day of waiting, a one-line rule, carried work that landed" "node missing"
 fi
 
+# ── an answer in the person's own words closes what it answers, and nothing else does ──────
+# Measured: questions the person had answered in a sentence ("use postgres", "ya está, la
+# rotamos") sat in their queue for weeks, because only a number, the queue's buttons or
+# `fleet-ledger answer` closed one. On a turn their own message started, the judge is shown that
+# message and what is still open for them (personView), and says which it answers (`answered`);
+# each closes only through settleByPerson, which holds the judge to the message: a quote it does
+# not contain, an id it was never shown and a bare "ok" close nothing. The ledgers are built
+# through the real capture and verdict paths, so each has the shape a session writes. Time
+# closes nothing here: there is no row for it because there is no code for it.
+group "the ledger: an answer in the person's own words closes what it answers, and nothing else does"
+if command -v node >/dev/null 2>&1; then
+  pw="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const h = 3600000, now = 20 * 86400000
+const reply = (answered, extra = {}) => JSON.stringify({ items: [], waitingOnPerson: false, promises: [], answered, ...extra })
+const st = (l, ids) => ids.map(id => { const i = l.items.find(x => x.id === id); return `${id}:${i.state}` }).join(',')
+// A request the agent holds on the person, made the way a judged turn makes one.
+const held = (l, text, reason, turnId, at) => {
+  l = L.addItem(l, { text, at, source: 'user', turnId, asIs: true })
+  const id = l.items[l.items.length - 1].id
+  return L.applyVerdict(l, { items: [{ id, status: 'in-progress', reason }], promises: [], forPerson: [], relisted: [], answered: [], waitingOnPerson: true }, { nowMs: at + 1000, turnId, promises: 'show' })
+}
+// One turn of the person's: the view the judge is shown, its reply, the verdict applied.
+const turn = (l, said, answered, { before = '', turnId = 't9' } = {}) => {
+  const view = L.personView(l, { said, before, turnId, startedAt: now, nowMs: now })
+  const prompt = view ? L.judgePrompt([], 'Done.', { promises: 'show', person: view }) : ''
+  const v = L.parseVerdict(reply(answered(view)), [], view ? view.items.map(i => i.id) : [])
+  return { view, prompt, l: L.applyVerdict(l, v, { nowMs: now, turnId, promises: 'show', person: view }) }
+}
+const Q = (view, re, words, option = '') => { const i = view && view.items.find(x => re.test(x.text)); return i ? [{ id: `Q${i.id}`, words, option }] : [] }
+
+// (1) two numbered questions a turn ended on, and the request it holds on them
+const ASKED = 'Wired the interface. Two calls before I go on:\n\n1. Should billing-svc use sqlite or postgres for the webhook log?\n2. Should billing-svc keep the webhook log for 30 days?'
+let a = L.addItem(L.emptyLedger(), { text: 'choose the billing-svc store and wire it', at: now - 3 * h, source: 'user', turnId: 't1', asIs: true })
+a = L.captureForYou(a, L.turnForYou(ASKED), { at: now - 3 * h + 500, turnId: 't1' }).ledger
+a = L.applyVerdict(a, { items: [{ id: '1', status: 'in-progress', reason: 'waits on the person: their pick of store' }], promises: [], forPerson: [], relisted: [], answered: [], waitingOnPerson: true }, { nowMs: now - 3 * h + 1000, turnId: 't1', promises: 'show' })
+out.push('shape ' + a.items.map(i => `${i.id}:${i.state}:${i.via || i.source}${i.awaits ? ':' + i.awaits.join('+') : ''}`).join(','))
+// a free-words answer to the first
+const MSG = 'use postgres for the webhook log, it is already backed up'
+const t1 = turn(a, MSG, v => Q(v, /sqlite or postgres/, 'use postgres for the webhook log'), { before: ASKED })
+const q2 = t1.l.items.find(i => i.id === '2')
+out.push('shown ' + t1.view.items.map(i => i.id).join(',') + ' ' + [MSG, 'Q2: Should billing-svc use sqlite', 'Two calls before I go on'].map(s => (t1.prompt.includes(s) ? 'y' : 'n')).join(''))
+out.push('free ' + st(t1.l, ['1', '2', '3']) + ` ${q2.closedBy}|${q2.answer && q2.answer.text}|${q2.answer && q2.answer.via}|${(t1.l.items[0].awaits || []).join('+')}`)
+// ...and then the second: the request held on both is the session's move again, with their words
+const t2 = turn(t1.l, 'keep it for 30 days', v => Q(v, /30 days/, 'keep it for 30 days'))
+const r1 = t2.l.items.find(i => i.id === '1')
+out.push('woke ' + st(t2.l, ['1', '3']) + ` ${r1.woke ? 'woke' : 'asleep'}|${(r1.replies || []).map(r => r.text).join(';')}`)
+
+// (2) "ya está": the step it covers closes; the other step, and its request, stay
+let s = held(L.emptyLedger(), 'deploy acme-web to staging', 'waits on the person: rotate the staging API key in the acme-web dashboard', 't1', now - 3 * h)
+s = held(s, 'publish the toolbox release', 'waits on the person: their pick of the release day', 't2', now - 2 * h)
+out.push('steps ' + L.forYouItems(s, now).map(r => `${r.id}:${r.text}`).join(';'))
+const ya = turn(s, 'ya está, la rotamos', v => Q(v, /Rotate the staging/, 'ya está'))
+out.push('ya ' + st(ya.l, ['1', '2', '3', '4']))
+
+// (3) a message about something else: what an honest judge answers (nothing), and what a judge
+// that reads an answer into it cannot close: a quote the message does not hold, an id it was
+// never shown, one closed since
+const other = turn(a, 'also tag the acme-api release', () => [])
+out.push('other ' + st(other.l, ['1', '2', '3']) + ' ' + (other.view ? 'shown' : 'none'))
+const lie = turn(a, 'also tag the acme-api release', v => [...Q(v, /sqlite or postgres/, 'use postgres'), { id: 'Q99', words: 'tag', option: '' }])
+out.push('lie ' + st(lie.l, ['1', '2', '3']))
+const sb = L.settleByPerson(a, [{ id: '2', words: 'use postgres' }, { id: '7', words: 'tag' }], { nowMs: now, said: 'also tag the acme-api release', shown: ['2', '3'] })
+out.push('refused ' + sb.refused.map(r => `${r.id}:${r.why}`).join(';') + ' ' + (sb.ids.join(',') || 'none'))
+const closed = L.settleByPerson(t1.l, [{ id: '2', words: 'use postgres' }], { nowMs: now, said: MSG, shown: ['2'] })
+out.push('closed-since ' + closed.refused.map(r => `${r.id}:${r.why}`).join(';'))
+// what this turn asked, or asked again, came after the message: the agent still treats it as
+// open, so it is never put to the judge as answered by that message
+const g1 = L.captureForYou(a, L.turnForYou('One call left:\n\n1. Should billing-svc keep the webhook log for 30 days?'), { at: now + 1000, turnId: 't9' }).ledger
+const g2 = L.captureForYou(g1, L.turnForYou('Also:\n\n**Waiting on you**\n- Pick the archive store for billing-svc.'), { at: now + 1000, turnId: 't9' }).ledger
+out.push('after ' + L.forYouItems(g2, now + 2000).map(r => r.id).join(',') + '|'
+  + L.personView(g2, { said: 'use postgres for the archive', turnId: 't9', startedAt: now, nowMs: now + 2000 }).items.map(i => i.id).join(','))
+// a cut-off reply answers nothing
+const cut = L.parseVerdict('{"items":[{"id":"1","status":"open","reason":"r"}],"answered":[{"id":"Q2","words":"use post', ['1'], ['2'])
+out.push('cut ' + (cut && cut.partial ? 'partial' : 'whole') + ' ' + cut.answered.length)
+
+// (4) "la 2" still closes the closing choice by its number, at once; the judge is then shown
+// only what is left
+const ES = 'Listo, el fix de caché ya está en #171.\n\n**Pendiente tuyo**\n- Revisar y mergear #171 cuando puedas.\n- Decidir si #172 y #173 salen juntos.\n\n¿Sigo con 1 (#171), 2 (#172 y #173) o 3 (retomar los cuatro workers)?'
+const e = L.captureForYou(L.emptyLedger(), L.turnForYou(ES), { at: now - h, turnId: 't1' }).ledger
+const n2 = L.settleQuestions(e, 'la 2', { at: now, choiceTurn: 't1' })
+const ch = n2 && n2.ledger.items.find(i => i.via === 'choice')
+out.push('la2 ' + (!ch ? 'unsettled' : n2.ids.join(',') + ` ${ch.state}|${ch.answer.option}|${ch.answer.via || 'number'}|` + L.personView(n2.ledger, { said: 'la 2', turnId: 't2', startedAt: now, nowMs: now }).items.map(i => i.id).join(',')))
+
+// (5) "ok": never an answer to a card through the judge, whatever the judge says; nor by number
+// when there are two cards to answer
+const CARDS = [
+  { question: 'Turn off the old acme-api v1 routes this Friday, or wait a month?', options: { a: 'turn them off this Friday', b: 'wait a month' }, recommend: 'a', why: 'Two toolbox scripts still call v1.' },
+  { question: 'Which store should billing-svc use for the webhook log?', options: ['sqlite, a file beside the service', 'postgres, the database it already has'], recommend: 'b', why: 'postgres is already backed up.' },
+]
+let c = L.askOwner(L.emptyLedger(), CARDS, { nowMs: now - 2 * h }).ledger
+c = L.claimCards(c, 't1', now - 2 * h - 1000).ledger
+const [c1, c2] = c.items.filter(i => i.via === 'ask').map(i => i.id)
+out.push('ok ' + [L.settleQuestions(c, 'ok', { at: now, choiceTurn: 't1' }), L.personView(c, { said: 'ok', nowMs: now }), L.personView(c, { said: 'ok, thanks!', nowMs: now })].map(String).join(' ')
+  + ' ' + st(L.settleByPerson(c, [{ id: c1, words: 'ok', option: 'a' }], { nowMs: now, said: 'ok', shown: [c1] }).ledger, [c1, c2]))
+
+// (6) a card's answer keeps the option its words name: by the option's own word, over a judge
+// that picked the other; by place ("la segunda"); none when the words name none
+const pick = (said, words, option) => {
+  const r = L.settleByPerson(c, [{ id: c2, words, option }], { nowMs: now, said, shown: [c2] })
+  const i = r.ledger.items.find(x => x.id === c2)
+  return `${i.state}:${(i.answer && i.answer.option) || '-'}:${i.answer && i.answer.text}`
+}
+out.push('opt-word ' + pick('postgres, it is already backed up', 'postgres', ''))
+out.push('opt-over ' + pick('postgres, it is already backed up', 'postgres', 'a'))
+out.push('opt-place ' + pick('dale con la segunda', 'dale con la segunda', 'b'))
+out.push('opt-none ' + pick('neither, keep the log in memory for now', 'neither, keep the log in memory for now', 'b'))
+console.log(out.join('\n'))
+NODE
+)"
+  pwv() { grep "^$1 " <<< "$pw" | head -1 | cut -d' ' -f2-; }
+  is "the ledger the rows start from: a request held on the two numbered questions its turn ended on" \
+     "1:waiting:user:2+3,2:open:numbered,3:open:numbered" "$(pwv shape)"
+  is "the person's own turn shows the judge both, newest first, with their message and what the agent said before it" \
+     "3,2 yyy" "$(pwv shown)"
+  is "an answer in free words closes the question it answers, as the person's, in their words; the other stays, and the request waits on it alone" \
+     "1:waiting,2:done,3:open person|use postgres for the webhook log|chat|3" "$(pwv free)"
+  is "...and once both are answered the request is the session's move again, with their words" \
+     "1:open,3:done woke|keep it for 30 days" "$(pwv woke)"
+  is "the ledger with two held requests has one step for the person each" \
+     "2:Rotate the staging API key in the acme-web dashboard;4:Your pick of the release day" "$(pwv steps)"
+  is "\"ya está\" closes the step it covers and hands its request back; the other step and its request stay" \
+     "1:open,2:done,3:waiting,4:open" "$(pwv ya)"
+  is "a message about something else: the judge is shown the items, answers none, and every one stays open" \
+     "1:waiting,2:open,3:open shown" "$(pwv other)"
+  is "...and a judge that reads an answer into it closes nothing: its quote is not in the message, its id was never shown" \
+     "1:waiting,2:open,3:open" "$(pwv lie)"
+  is "...each refusal said, and why" "2:its words are not in the message;7:not one shown none" "$(pwv refused)"
+  is "...nor one the person answered since" "2:no longer open for the person" "$(pwv closed-since)"
+  is "what the turn asked, or asked again, after the message is on the person's list and never put to the judge as answered by it" \
+     "2,3,4|2" "$(pwv after)"
+  is "a reply cut off by its budget answers nothing of the person's" "partial 0" "$(pwv cut)"
+  is "\"la 2\" still closes the closing choice by its number, at once, and the judge is shown only what is left" \
+     "3 done|2|number|2,1" "$(pwv la2)"
+  is "an unrelated \"ok\" leaves both cards open: not by number, not shown to the judge, not closed when a judge says so" \
+     "null null null 1:open,2:open" "$(pwv ok)"
+  is "a card answered in words keeps the option the words name" \
+     "done:b:postgres (postgres, the database it already has)" "$(pwv opt-word)"
+  is "...over the judge's pick when the words name the other" \
+     "done:b:postgres (postgres, the database it already has)" "$(pwv opt-over)"
+  is "...by its place, \"la segunda\"" "done:b:dale con la segunda (postgres, the database it already has)" "$(pwv opt-place)"
+  is "...and none when the words name none: their words are the answer" "done:-:neither, keep the log in memory for now" "$(pwv opt-none)"
+else
+  skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
+fi
+
+group "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  SWD="$(mktemp -d)" && SWD="$(cd "${SWD:?}" && pwd -P)"
+  mkdir -p "$SWD/fleet" "$SWD/conf/projects/-work-acme-api"
+  SWT=1765000000000; SWH=3600000; SWNOW=$((SWT + 5 * SWH))
+  # The judge, held: it answers by rules (an item whose line holds `item`, in the message that
+  # holds `msg`), and keeps every prompt it was shown.
+  cat > "$SWD/judge" <<JUDGE
+#!/usr/bin/env node
+const fs = require('fs')
+const prompt = process.argv[process.argv.length - 1]
+fs.appendFileSync('$SWD/prompts', prompt + '\n=====\n')
+const rules = JSON.parse(fs.readFileSync('$SWD/rules.json', 'utf8'))
+const lines = prompt.split('\n')
+const msgs = []
+lines.forEach((l, k) => { const m = /^(M\d+) \(/.exec(l); if (m) msgs.push({ name: m[1], text: lines[k + 2] }) })
+const items = lines.map(l => /^Q(\d+)[^:]*: (.*)$/.exec(l)).filter(Boolean)
+const answered = []
+for (const r of rules) {
+  const it = items.find(m => m[2].includes(r.item)), msg = msgs.find(m => m.text.includes(r.msg))
+  if (it && msg) answered.push({ id: 'Q' + it[1], message: msg.name, words: r.words, option: r.option || '' })
+}
+console.log(JSON.stringify({ structured_output: { answered } }))
+JUDGE
+  chmod +x "$SWD/judge"
+  cat > "$SWD/rules.json" <<'RULES'
+[{ "item": "sqlite or postgres", "msg": "use postgres", "words": "use postgres for the webhook log" },
+ { "item": "Rotate the staging API key", "msg": "ya está", "words": "ya está" },
+ { "item": "30 days", "msg": "also tag", "words": "keep the log for 30 days" }]
+RULES
+  # The ledger: a request held on two numbered questions, one held on a step, a decision card
+  # asked after every message, and a lead's brief the ledger recorded as a delivery. Then the
+  # transcript, as Claude Code writes one.
+  node --no-warnings --input-type=module - "$ROOT" "$SWD" "$SWT" "$SWH" <<'NODE'
+const [root, dir, T, H] = [process.argv[2], process.argv[3], Number(process.argv[4]), Number(process.argv[5])]
+const L = await import(root + '/mods/ghostfleet/hooks/ledger.js')
+const fs = await import('node:fs')
+const held = (l, text, reason, turnId, at, asked) => {
+  l = L.addItem(l, { text, at, source: 'user', turnId, asIs: true })
+  const id = l.items[l.items.length - 1].id
+  if (asked) l = L.captureForYou(l, L.turnForYou(asked), { at: at + 500, turnId }).ledger
+  return L.applyVerdict(l, { items: [{ id, status: 'in-progress', reason }], promises: [], forPerson: [], relisted: [], answered: [], waitingOnPerson: true }, { nowMs: at + 1000, turnId, promises: 'show' })
+}
+const ASKED = 'Wired the interface. Two calls before I go on:\n\n1. Should billing-svc use sqlite or postgres for the webhook log?\n2. Should billing-svc keep the webhook log for 30 days?'
+let l = held(L.emptyLedger(), 'choose the billing-svc store and wire it', 'waits on the person: their pick of store', 't1', T, ASKED)
+l = held(l, 'deploy acme-web to staging', 'waits on the person: rotate the staging API key in the acme-web dashboard', 't2', T + 1000)
+l = L.addItem(l, { text: 'keep the webhook log for 30 days, the lead says', at: T + 2 * H, source: 'fleet', turnId: 't3' })
+l = L.askOwner(l, [{ question: 'Turn off the old acme-api v1 routes this Friday, or wait a month?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why: 'Two toolbox scripts still call v1.' }], { nowMs: T + 4 * H }).ledger
+fs.writeFileSync(`${dir}/fleet/sw-1.ledger`, JSON.stringify(l))
+// a second session with twelve questions open: two calls to the judge, ten and two
+let b = L.emptyLedger()
+b = L.captureForYou(b, L.turnForYou('Twelve calls:\n\n' + Array.from({ length: 12 }, (_, k) => `${k + 1}. Should toolbox ship step ${k + 1} today?`).join('\n')), { at: T, turnId: 't1' }).ledger
+fs.writeFileSync(`${dir}/fleet/sw-2.ledger`, JSON.stringify(b))
+const at = h => new Date(T + h * H).toISOString()
+const user = (h, content, origin, extra = {}) => ({ type: 'user', timestamp: at(h), ...(origin ? { origin } : {}), message: { role: 'user', content }, ...extra })
+const said = (h, text) => ({ type: 'assistant', timestamp: at(h), message: { role: 'assistant', content: [{ type: 'text', text }] } })
+const human = { kind: 'human' }, relay = { kind: 'plugin', name: 'ghostfleet', asUser: true }
+const tx = [
+  said(0, ASKED),
+  user(1, 'use postgres for the webhook log, it is already backed up', human),
+  user(1.1, [{ type: 'tool_result', tool_use_id: 'x', content: 'keep the webhook log for 30 days' }]),
+  user(1.2, 'keep the webhook log for 30 days', human, { isMeta: true }),
+  said(1.5, 'Postgres it is. The key rotation is still yours.'),
+  user(2, 'keep the webhook log for 30 days, the lead says', human),
+  user(2.5, 'From the owner, relayed by the toolbox master: keep the webhook log for 30 days', relay),
+  user(2.6, '[fleet] billing-svc finished: keep the webhook log for 30 days is wired', human),
+  user(3, '[telegram] ya está, rotated the staging key', relay),
+  user(3.5, 'also tag the acme-api release', human),
+]
+const lines = tx.map(e => JSON.stringify(e)).join('\n') + '\n'
+for (const id of ['sw-1', 'sw-2']) fs.writeFileSync(`${dir}/conf/projects/-work-acme-api/${id}.jsonl`, lines)
+NODE
+  swl() { env -u TMUX -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_DIR="$SWD/fleet" CLAUDE_CONFIG_DIR="$SWD/conf" CLAUDE_FLEET_KNOW=off \
+          CLAUDE_FLEET_SWEEP_AGENT="$SWD/judge" CLAUDE_FLEET_NOW_MS="${SWAT:-$SWNOW}" "$ROOT/bin/fleet-ledger" "$@" 2>&1; }
+  sws() { jq -r '[.items[]|select(.source=="question" or .source=="user")|"\(.id):\(.state)"]|join(",")' "$SWD/fleet/sw-1.ledger"; }
+  cp "$SWD/fleet/sw-1.ledger" "$SWD/sw-1.before"
+  swdry="$(swl --session sw-1 sweep)"
+  swplan="$([ -f "$SWD/fleet/.sw-1.sweep.json" ] && echo plan || echo none)"
+  swsame="$(cmp -s "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger" && echo same || echo changed)"
+  swp="$(cat "$SWD/prompts" 2>/dev/null)"
+  is "the dry run counts what is open for the person, what their words answered, and what stays" \
+     "sw-1: 4 items open for the person; 2 answered in their own words, 2 stay" "$(head -1 <<< "$swdry")"
+  swwords() { grep -A1 "^  $1 " <<< "$swdry" | sed -n 's/^      their words ([0-9: -]*): "\(.*\)"$/\1/p'; }
+  is "...prints each it would close with the person's own words" \
+     "use postgres for the webhook log|ya está" "$(swwords 2)|$(swwords 5)"
+  is "...says what answering them hands back to the session: the step's request, not the one still held on question 3" \
+     "4" "$(awk '/^and hand back/{f=1;next} /^$/{f=0} f' <<< "$swdry" | awk '{print $1}' | paste -sd, -)"
+  is "...and each that stays, with why: a quote the message does not hold, no message since it was asked" \
+     "refused: its words are not in the message|no message of theirs since it was asked" \
+     "$(grep '^  3 ' <<< "$swdry" | sed 's/.*(\(.*\))$/\1/')|$(grep '^  [0-9]*  Turn off the old acme-api' <<< "$swdry" | sed 's/.*(\(.*\))$/\1/')"
+  is "a dry run changes nothing in the ledger and keeps its plan beside it" "same plan" "$swsame $swplan"
+  # what the judge is shown: the person's typed words and their phone's, never a relay of them,
+  # a worker's report, a tool's output, the harness's own, or a brief the ledger recorded as one
+  is "the judge is shown the person's typed and phone messages, the phone's mark taken off" \
+     "yyy" "$(for s in 'use postgres for the webhook log, it is already backed up' 'ya está, rotated the staging key' 'also tag the acme-api release'; do grep -qxF -- "$s" <<< "$swp" && printf y || printf n; done)"
+  is "...and never a relay, a [fleet] report, a tool result, a meta entry, or a delivery the ledger recorded as the lead's" \
+     "0" "$(grep -cE '^keep the webhook log for 30 days$|the lead says|relayed by|\[fleet\]|\[telegram\]' <<< "$swp" || true)"
+  : > "$SWD/prompts"
+  swb="$(swl --session sw-2 sweep)"
+  is "twelve items open go to the judge in two calls, ten and two; none answered, all stay" \
+     "2 sw-2: 12 items open for the person; 0 answered in their own words, 12 stay" \
+     "$(grep -c '^=====$' "$SWD/prompts") $(head -1 <<< "$swb")"
+  # --apply: exactly the plan, with --skip leaving one open
+  is "--skip names only what the plan holds" "1 same" \
+     "$(swl --session sw-1 sweep --apply --skip 3 >/dev/null; echo $?) $(cmp -s "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger" && echo same || echo changed)"
+  swa="$(swl --session sw-1 sweep --apply --skip 5)"
+  is "--apply --skip closes the plan less the one named" "closed 1 of 1 as answered: 2; skipped 5" "$swa"
+  is "...as the person's answer, in their words, read by the sweep, dated when they said it" \
+     "done|person|use postgres for the webhook log|sweep|$((SWT + SWH))" \
+     "$(jq -r '.items[]|select(.id=="2")|"\(.state)|\(.closedBy)|\(.answer.text)|\(.answer.via)|\(.answer.at)"' "$SWD/fleet/sw-1.ledger")"
+  is "...and the plan is spent" "none" "$([ -f "$SWD/fleet/.sw-1.sweep.json" ] && echo plan || echo none)"
+  is "--apply with no plan closes nothing and says to run the dry run" "1 sw-1 sweep" \
+     "$(swl --session sw-1 sweep --apply >/dev/null; echo $?) $(swl --session sw-1 sweep --apply | grep -o 'sw-1 sweep' | head -1)"
+  # the whole plan, then an item asked again since the plan: left, and said
+  cp "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger"; swl --session sw-1 sweep >/dev/null
+  swfull="$(swl --session sw-1 sweep --apply)"
+  is "--apply closes exactly the printed plan, and hands the step's request back" \
+     "closed 2 of 2 as answered: 2, 5|1:waiting,2:done,3:open,4:open,5:done,7:open" "$swfull|$(sws)"
+  cp "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger"; swl --session sw-1 sweep >/dev/null
+  jq --argjson t $((SWNOW - 1000)) '.items |= map(if .id == "2" then .askedAgain = $t else . end)' "$SWD/fleet/sw-1.ledger" > "$SWD/x" && mv "$SWD/x" "$SWD/fleet/sw-1.ledger"
+  is "an item asked again since the plan is left open, and said; the rest of the plan closes" \
+     "closed 1 of 2 as answered: 5|left 2: asked again or reworded since the plan|2:open" \
+     "$(swl --session sw-1 sweep --apply | paste -sd'|' -)|$(jq -r '.items[]|select(.id=="2")|"2:\(.state)"' "$SWD/fleet/sw-1.ledger")"
+  cp "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger"; swl --session sw-1 sweep >/dev/null
+  is "a plan more than a day old closes nothing" "1 same" \
+     "$(SWAT=$((SWNOW + 25 * SWH)) swl --session sw-1 sweep --apply >/dev/null; echo $?) $(cmp -s "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger" && echo same || echo changed)"
+  rm -rf "${SWD:?}"
+else
+  skip "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that" "node or jq missing"
+fi
+
+# ── a lead's list of WORKERS under a waiting-on-you heading asks the person nothing ──────────
+# Items whose whole text was a worker's name sat in the person's queue: a lead's status put the
+# workers that wait on the person ("**Needs you (3)**" over `- merge-queue`, `- suite-hang`)
+# under the heading forYouSections reads as what the person is asked, and every bullet became
+# an item no answer could close, since there was no question in it. A name is a hyphenated,
+# dotted or slashed token alone on its line; a name with words around it is an ask and stays.
+group "the ledger: a list of worker names under a waiting-on-you heading is no list of asks"
+if command -v node >/dev/null 2>&1; then
+  nm="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const texts = t => { const s = L.forYouSections(t); return s === null ? 'null' : JSON.stringify(s.map(a => a.text)) }
+out.push('heading ' + texts('Where things stand.\n\n**Needs you (3)**\n- merge-queue\n- `acme-api-fix`\n- suite-hang\n\nThe rest is moving.'))
+out.push('nested ' + texts('Status:\n- **Working:** acme-web-docs\n- **Waiting on you:**\n  - toolbox-release\n  - billing-svc/webhooks\n- **Done:** scratch-cleanup'))
+out.push('inline ' + texts('**Needs you:** merge-queue, acme-api-fix and toolbox-release'))
+out.push('worded ' + texts('**Waiting on you**\n- merge-queue: merge #401 once you have looked at it\n- acme-api-fix\n- Approve the acme-web deploy window.'))
+out.push('word ' + texts('**Waiting on you**\n- Approve\n- Deploy'))
+// a status turn of names replaces no list: what the person was asked before stays open
+const now = 20 * 86400000
+const l = L.captureForYou(L.emptyLedger(), L.turnForYou('**Waiting on you**\n- Pick the billing-svc webhook store: sqlite or postgres.'), { at: now - 3600000, turnId: 't1' }).ledger
+const r = L.captureForYou(l, L.turnForYou('**Needs you (2)**\n- merge-queue\n- suite-hang'), { at: now, turnId: 't2' })
+const after = r ? r.ledger : l
+out.push('keeps ' + after.items.map(i => `${i.id}:${i.state}:${i.text}`).join(';'))
+console.log(out.join('\n'))
+NODE
+)"
+  nmv() { grep "^$1 " <<< "$nm" | head -1 | cut -d' ' -f2-; }
+  is "worker names under \"Needs you (3)\" are no asks: the heading is no list" "null" "$(nmv heading)"
+  is "...nor nested under a bullet heading, a slashed name too" "null" "$(nmv nested)"
+  is "...nor a row of them after the heading's colon" "null" "$(nmv inline)"
+  is "a name with words after it is an ask and stays; a bare name beside it does not" \
+     '["merge-queue: merge #401 once you have looked at it","Approve the acme-web deploy window."]' "$(nmv worded)"
+  is "one plain word is not a name: it stays an ask" '["Approve","Deploy"]' "$(nmv word)"
+  is "a status of names retires nothing the person was asked before" \
+     "1:open:Pick the billing-svc webhook store: sqlite or postgres." "$(nmv keeps)"
+else
+  skip "the ledger: a list of worker names under a waiting-on-you heading is no list of asks" "node missing"
+fi
+
 # ── a worker whose PR merged owes its lead nothing, and carried work closes when it lands ──
 # Measured: 23 items carried from stopped or paused workers sat open in one lead's ledger, many
 # for work already merged. Run for real: a repo with two worktrees, fleet-merged's cache seeded
