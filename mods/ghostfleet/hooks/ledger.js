@@ -712,8 +712,9 @@ export const ANSWER_CHARS = 6000
 export const EARLIER_CHARS = 1500
 // `forPerson`: what is already open for the person, so a line the turn asks of them again is named
 // (`same`) rather than added twice. `relist`: a waiting-on-you list held for pairing (captureForYou),
-// { items: [{ text }], old: [{ id, text }] }.
-export function judgePrompt(items, turn, { promises, earlier = [], openPromises = [], forPerson = [], relist = null }) {
+// { items: [{ text }], old: [{ id, text }] }. `person`: on a turn the person's own message started,
+// that message and what is still open for them (personView), to say which it answers.
+export function judgePrompt(items, turn, { promises, earlier = [], openPromises = [], forPerson = [], relist = null, person = null }) {
   const blocks = typeof turn === 'string' ? [turn] : turn || []
   const tail = turnText(blocks, ANSWER_CHARS)
   const final = blocks.length > 1 ? `the LAST block (${blocks.length} of ${blocks.length})` : 'the message'
@@ -772,11 +773,41 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
         ...relist.old.map(i => `${i.id}: ${excerpt(i.text, 160)}`),
         'Pair each N line with the earlier item it restates (the same thing asked of the person, in other words) in "relisted". A line that asks something different is left unpaired; [] if none.']
       : []),
+    ...(person && person.items.length ? ['', ...personSection(person)] : []),
     '',
     'Reply with ONLY this JSON, no prose, no code fence:',
     `{"items":[{"id":"<id>","status":"done|in-progress|not-done|open","reason":"<at most 12 words>"}],"waitingOnPerson":false,"promises":[${promises === 'off' ? '' : '{"text":"<at most 12 words>","by":"agent|person","same":"<open promise, in-progress item or waiting-on-the-person id, or empty>"}'}]${
-      relist && relist.items.length && relist.old.length ? ',"relisted":[{"new":"N1","old":"<id>"}]' : ''}}`,
+      relist && relist.items.length && relist.old.length ? ',"relisted":[{"new":"N1","old":"<id>"}]' : ''}${
+      person && person.items.length ? ',"answered":[{"id":"Q<id>","words":"<the part of the person\'s message that answers it, copied exactly>","option":"<the key of the option those words pick, or empty>"}]' : ''}}`,
   ].join('\n')
+}
+
+// WHAT THE PERSON ANSWERED IN THEIR OWN WORDS. A question the agent asked them closed only when
+// they answered it by its number, from the queue's buttons, or through `fleet-ledger answer`; the
+// same answer written as a sentence in the chat ("use postgres", "ya está, la rotamos") closed
+// nothing, and the item sat in their queue for weeks beside the conversation that had settled
+// it. So on a turn their own message started, the judge that already reads the turn is also
+// shown that message, what the agent had said just before it, and what is still open for them,
+// and says which of those the message answers (`answered`). Lines are `Q<id>`, never the
+// `<id> [` of the items it judges: an answer is the person's, never a verdict on the agent.
+// Only an answer closes one (settleByPerson): never time, never the turn's own work.
+function personSection(person) {
+  const line = i => `Q${i.id}${i.via === 'step' ? ' [a step for them to do]' : i.via === 'ask' ? ' [a decision card]' : ''}: ${excerpt(i.text, 200)}${
+    i.options && i.options.length ? ` [options: ${i.options.map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')}]` : ''}`
+  return [
+    "THE PERSON'S OWN MESSAGE, the one that started this turn:",
+    '<<<', person.said, '>>>',
+    ...(person.before ? ['What the agent had said just before that message (the end of its previous turn):', '<<<', person.before, '>>>'] : []),
+    'STILL OPEN FOR THE PERSON, asked of them before that message, newest first:',
+    ...person.items.map(line),
+    'List in "answered" each of these that THE PERSON\'S MESSAGE itself answers, decides, refuses or reports done. Judge by their message alone, never by what the agent did or wrote in this turn.',
+    '- A question or a decision is answered when the message gives its answer, in any words or language: the pick, the yes or the no, the go-ahead, or a different instruction in its place ("neither, keep the current store").',
+    '- A step for them to do is answered when the message says they did it or that it is done ("done", "ya está", "rotated it", "works now"), or that they will not do it.',
+    '- A message about something else answers none of them, and neither does a bare "ok" or "thanks". When unsure, leave the item out: it stays in front of the person, which is the safe side.',
+    '- Text they pasted from an agent (its list of options, a report, a summary) is not their answer: only what they wrote themselves is.',
+    '- "words" is the part of the message that answers that item, copied exactly as they wrote it. "option" is the key of the option those words pick, only when they name one; "" otherwise.',
+    '[] when the message answers none of them.',
+  ]
 }
 
 // The judge's reply, held to the shape asked for. null when nothing in it has that shape: the
@@ -789,7 +820,9 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
 // kept, `partial` says the reply was cut, and an item it never reached is simply not judged.
 const ITEM_OBJ = /\{[^{}]*"id"[^{}]*\}/g
 const STATUSES = ['done', 'in-progress', 'not-done', 'open']
-export function parseVerdict(text, ids) {
+// `asked`: the ids the person section showed (`Q<id>` there). A cut-off reply answers none of
+// them: what the judge never finished saying closes nothing of the person's.
+export function parseVerdict(text, ids, asked = []) {
   const s = String(text || '')
   const a = s.indexOf('{'), b = s.lastIndexOf('}')
   if (a < 0) return null
@@ -831,7 +864,11 @@ export function parseVerdict(text, ids) {
     .filter(p => p.text && !waitsOnPerson(p.text)).slice(0, 8)
   const relisted = (Array.isArray(v.relisted) ? v.relisted : []).filter(p => p && typeof p === 'object')
     .map(p => ({ new: String(p.new ?? ''), old: String(p.old ?? '') })).filter(p => p.new && p.old)
-  return { items, promises, forPerson, relisted, waitingOnPerson: v.waitingOnPerson === true, ...(partial ? { partial: true } : {}) }
+  const shown = new Set(asked.map(String))
+  const answered = partial ? [] : (Array.isArray(v.answered) ? v.answered : []).filter(p => p && typeof p === 'object')
+    .map(p => ({ id: String(p.id ?? '').trim().replace(/^Q/i, ''), words: String(p.words ?? '').slice(0, 600), option: String(p.option ?? '').trim().toLowerCase() }))
+    .filter(p => shown.has(p.id))
+  return { items, promises, forPerson, relisted, answered, waitingOnPerson: v.waitingOnPerson === true, ...(partial ? { partial: true } : {}) }
 }
 
 // The judge asks about at most JUDGE_BATCH items per call, the newest first. One verdict is
@@ -1027,12 +1064,17 @@ function answeredOnly(i, v, nowMs, turnId) {
 // being worked, and naming it again only gets the same report back. A promise whose words
 // are the follow-through of such an item ("ship it when the worker lands") is that item.
 // `relist`: this call was shown the turn's held list (the first batch); `forPerson`: the turn was
-// the person's, not a lead's brief, whose asks are the lead's to answer.
-export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist = false, forPerson = true }) {
+// the person's, not a lead's brief, whose asks are the lead's to answer. `person`: this call was
+// shown the person's message (personView); what it answered is settled FIRST, so a request the
+// answer hands back (wakeAwaiting) is the one this verdict then judges, and never one it closed.
+export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist = false, forPerson = true, person = null }) {
   const by = new Map(verdict.items.map(i => [i.id, i]))
+  const base = person && verdict.answered && verdict.answered.length
+    ? settleByPerson(ledger, verdict.answered, { nowMs, said: person.said, shown: person.items.map(i => i.id) }).ledger
+    : ledger
   let next = {
-    ...ledger,
-    items: ledger.items.map(i => {
+    ...base,
+    items: base.items.map(i => {
       const v = by.get(i.id)
       if (!v) return i
       if (DORMANT.has(i.state)) return revisited(i, v, nowMs, turnId)
@@ -1489,7 +1531,16 @@ function forYouHeading(line) {
   if ((md || bold) && rest.length <= 48 && !/[.?!,]/.test(rest)) return { inline: '' }
   return null
 }
+// A line that is nothing but names: "merge-queue", "`acme-api-fix`, `toolbox-docs`". A lead's
+// status puts the WORKERS that wait on the person under the same heading as what it asks the
+// person, and a name asks nothing: each became an item whose whole text was a worker's name,
+// which no answer could close because there was no question in it. A name with words around it
+// ("acme-api-fix: merge #12 once CI is green") asks, and stays. A name here is a hyphenated,
+// dotted or slashed token, the shape a worker, branch or file takes; one plain word is not.
+const NAME = String.raw`\x60?[a-z0-9]+(?:[-_./][a-z0-9]+)+\x60?`
+const NAMES_ONLY = new RegExp(String.raw`^${NAME}(?:\s*(?:,|&|\band\b|\by\b)\s*${NAME})*\s*[.;]?$`, 'i')
 // null when the turn has no such heading at all; else every item under every one (maybe none).
+// A heading with only names under it is not one: it lists who waits, so it replaces no list.
 export function forYouSections(answer) {
   const lines = turnLines(answer)
   let found = null
@@ -1497,7 +1548,6 @@ export function forYouSections(answer) {
     const li = LIST_LINE.exec(lines[k])
     const h = forYouHeading(li ? li[3] : lines[k])
     if (!h) continue
-    found = found || []
     // A heading that is itself a bullet ("- **Needs you:** …") owns only what is indented under it.
     const own = li ? li[1].length : -1
     const got = []
@@ -1524,16 +1574,20 @@ export function forYouSections(answer) {
       }
       break
     }
+    k = j - 1
+    const lineOf = it => tidy([it.text, ...it.more].join(' '))
+    const names = got.length ? got.every(it => NAMES_ONLY.test(lineOf(it))) : NAMES_ONLY.test(h.inline)
+    if (names) continue
+    found = found || []
     for (const it of got) {
-      const text = tidy([it.text, ...it.more].join(' '))
-      if (!text || (text.length <= 40 && NONE.test(text))) continue
+      const text = lineOf(it)
+      if (!text || (text.length <= 40 && NONE.test(text)) || NAMES_ONLY.test(text)) continue
       found.push({
         text: excerpt(text), via: 'section', ...(it.n ? { n: it.n } : {}),
         ...(it.subs.length ? { options: it.subs.slice(0, 8).map(o => ({ key: o.key, text: excerpt(o.text, 120) })) } : {}),
       })
     }
     if (!got.length && h.inline && !(h.inline.length <= 40 && NONE.test(h.inline))) found.push({ text: excerpt(h.inline), via: 'section' })
-    k = j - 1
   }
   return found
 }
@@ -1894,6 +1948,109 @@ export function answerItem(ledger, id, text, { nowMs, option = '' }) {
 // the answer is bound to the item by its id and never read as "1 a" against whatever the latest
 // numbered list was.
 export const replyFor = (item, words) => `Re your ledger item ${item.id}: "${oneLine(item.text)}"\n\n${String(words || '').trim()}`
+
+// ── ANSWERED IN THE PERSON'S OWN WORDS (judgePrompt's person section) ─────────────
+// What the judge is shown on a turn the person's own message started: that message, the end of
+// the agent's turn before it (what they were replying to), and what is open for them that was
+// asked BEFORE it, newest first, at most JUDGE_BATCH. Null when there is nothing to ask: no
+// message, a reply the queue already bound to its item (replyOf), a bare acknowledgement, or
+// nothing open. An item this turn asked, or asked again, came after the message: the agent
+// itself still treats it as open, so the message cannot be what answered it.
+export const PERSON_CHARS = 1500
+export const BEFORE_CHARS = 1200
+// "ok", "thanks", "got it": an acknowledgement answers nothing, whatever a judge reads into it.
+// A yes to the one question just asked is settled by number (settleQuestions), not here.
+const ACK = /^(?:(?:ok(?:ay|ey|i)?|k+|thanks?|thank\s+you|thx|ty|gracias|got\s+it|entendido|cool|nice|great|genial|perfecto|bueno|vale|👍|🙏|👌)[\s,.!]*)+$/iu
+export const ackOnly = text => ACK.test(oneLine(text))
+const sinceOf = i => Math.max(Number(i.askedAgain) || 0, Number(i.at) || 0)
+// A message that is nothing but a marked paste (requestText's `[pasted] ` form) holds no words of
+// theirs. Another agent's report reaches a lead as a user turn whose whole body is one paste, and
+// its words, quoted exactly, closed an item that waited on the person.
+const pasteOnly = text => text.startsWith('[pasted] ')
+export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, nowMs }) {
+  const text = requestText(said)
+  if (!text || replyOf(said) || ackOnly(text) || pasteOnly(text)) return null
+  const open = new Set(forYouItems(ledger, nowMs).map(r => r.id))
+  const items = ledger.items
+    .filter(i => open.has(i.id) && !(turnId && i.turnId === turnId) && !(startedAt && sinceOf(i) >= startedAt))
+    .sort((a, b) => sinceOf(b) - sinceOf(a) || Number(b.id) - Number(a.id))
+    .slice(0, JUDGE_BATCH)
+    .map(i => ({ id: i.id, text: i.text, ...(i.via ? { via: i.via } : {}), ...(i.options ? { options: i.options } : {}) }))
+  if (!items.length) return null
+  const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 401)} […] ${t.slice(-400)}` : t)
+  const prev = oneLine(before)
+  return { said: cut(text, PERSON_CHARS), before: prev.length > BEFORE_CHARS ? `…${prev.slice(-(BEFORE_CHARS - 1))}` : prev, items }
+}
+// Which options of a card the words NAME: by key ("b", "la 2", "option b", "(b)"), by the
+// option's own words, or by a word only that option has ("postgres" of sqlite/postgres). The
+// judge's pick is kept only when the words name it too: an option recorded on an answer is a
+// decision the fleet remembers for good (ownerAnswers), so it comes from what the person wrote.
+const foldWords = t => fold(t).replace(/[^a-z0-9#]+/g, ' ').trim()
+// "the second one", "la segunda": the option in that place on the card.
+const ORDINALS = [/\b(?:first|primer[ao]?)\b/, /\b(?:second|segund[ao])\b/, /\b(?:third|tercer[ao]?)\b/, /\b(?:fourth|cuart[ao])\b/]
+function optionsNamed(q, words) {
+  const opts = (q.options || []).map(o => ({ key: String(o.key).toLowerCase(), text: o.text }))
+  if (!opts.length) return []
+  const named = new Set()
+  const lead = optionPicked(q, oneLine(words))
+  if (lead) named.add(lead)
+  const w = fold(words)
+  ORDINALS.forEach((re, k) => { if (opts[k] && re.test(w)) named.add(opts[k].key) })
+  for (const o of opts) {
+    const k = o.key.replace(/[^a-z0-9]/g, '')
+    if (!k) continue
+    const re = /^\d+$/.test(k)
+      ? new RegExp(String.raw`(?<![\w.#$])${k}(?![\w.%:])`)
+      : new RegExp(String.raw`\(${k}\)|(?<![\w'])${k}\)|\b(?:option|opcion|choice|la|el)\s+\(?${k}\b`)
+    if (re.test(w)) named.add(o.key)
+  }
+  const sets = opts.map(o => [o.key, askWords(o.text)])
+  const said = askWords(words)
+  for (const [k, ws] of sets) {
+    const own = [...ws].filter(x => !sets.some(([k2, ws2]) => k2 !== k && ws2.has(x)))
+    if (own.some(x => said.has(x))) named.add(k)
+  }
+  return [...named]
+}
+// The judge's `answered`, held to what the person wrote. Each one closes only when: it was shown
+// (`shown`) and is still open for the person; the words it quotes are in the message (a quote
+// the message does not contain is the judge's reading, not their answer, and the item stays; so
+// is a pick that quotes nothing, which would close it on the whole message, held to no words);
+// and the message is more than an acknowledgement. Closed as answerItem closes one, the person's
+// words as the answer, `via` saying where they were read; then a request that waited on it is
+// the session's move again (wakeAwaiting).
+export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = 'chat', saidAt = 0 }) {
+  const msg = requestText(said)
+  const out = { ledger, ids: [], refused: [] }
+  if (!picks || !picks.length) return out
+  if (!msg || ackOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'the message only acknowledges' })) }
+  if (pasteOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'only pasted text, none of their words' })) }
+  const hay = ` ${foldWords(msg)} `
+  let next = ledger
+  for (const p of picks) {
+    const id = String(p.id)
+    const it = next.items.find(i => i.id === id)
+    if (!shown.map(String).includes(id) || out.ids.includes(id)) { out.refused.push({ id, why: 'not one shown' }); continue }
+    if (!it || !forYou(it)) { out.refused.push({ id, why: 'no longer open for the person' }); continue }
+    const quote = oneLine(p.words)
+    const q = foldWords(quote)
+    if (!q) { out.refused.push({ id, why: 'no words quoted' }); continue }
+    if (!hay.includes(` ${q} `)) { out.refused.push({ id, why: 'its words are not in the message' }); continue }
+    const words = quote
+    const named = optionsNamed(it, words)
+    const key = named.includes(String(p.option || '').toLowerCase()) ? String(p.option).toLowerCase() : named.length === 1 ? named[0] : ''
+    const o = key ? optionText(it, key) : ''
+    const text = excerpt(o && !fold(words).includes(fold(o)) ? `${words} (${o})` : words, 200)
+    // closed now; answered when they said it (fleet-ledger sweep reads words from weeks ago, and
+    // the memory's newest decision must not be an old one recorded late)
+    const rec = answered(it, { text, ...(o ? { option: key } : {}), via }, nowMs)
+    if (saidAt && saidAt < nowMs) rec.answer = { ...rec.answer, at: saidAt }
+    next = { ...next, items: next.items.map(i => (i === it ? rec : i)) }
+    out.ids.push(id)
+  }
+  if (out.ids.length) next = wakeAwaiting(next, out.ids, msg, nowMs)
+  return { ...out, ledger: next }
+}
 
 // What the person sees as theirs, one row per for-you item, oldest first and a turn's questions
 // in their order: the phone's list (fleet-serve /api/waiting, the team app's), the band's count
