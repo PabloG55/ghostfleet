@@ -115,6 +115,14 @@ AFTER=0
 # session as part of the prompt, left the Why line empty, and exited 0.
 #   A flag with its value missing shifts what is there: `shift 2` with one word left shifts
 # nothing, and the loop would read the same flag for ever.
+# --sender cf-<project>/<slot>: checked in the charset of a reply address, because it names a
+# spool the message is left in and must not walk out of the dir. Anything else is ignored.
+_set_sender() {
+  case "$1" in
+    cf-*/*) local _sv="${1%%/*}" _ss="${1#*/}"
+            case "$_sv$_ss" in *[!A-Za-z0-9._~-]*) ;; *) SELF_SOCK="$_sv"; SELF_SESS="$_ss" ;; esac ;;
+  esac
+}
 SESSION=""; HAVE_SESSION=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -124,13 +132,9 @@ while [ $# -gt 0 ]; do
     --anyway)    ANYWAY=1;           shift ;;
     --message)   SAY=1;              shift ;;
     --dispatch)  SAY=-1;             shift ;;
-    # The sender, for a caller with no $TMUX of its own. Checked in the charset of a reply
-    # address: it names a spool the message is left in, so it must not walk out of the dir.
-    --sender)    case "${2:-}" in
-                   cf-*/*) _sv="${2%%/*}"; _ss="${2#*/}"
-                           case "$_sv$_ss" in *[!A-Za-z0-9._~-]*) ;; *) SELF_SOCK="$_sv"; SELF_SESS="$_ss" ;; esac ;;
-                 esac
-                 shift 2 || shift ;;
+    # The sender, for a caller with no $TMUX of its own (_set_sender, above). One line, as every
+    # flag here is: lib/ghost-guard.mjs SEND_FLAGS mirrors this loop and the suite reads it.
+    --sender)    _set_sender "${2:-}"; shift 2 || shift ;;
     --sender-dir) SENDER_DIR="${2:-}"; shift 2 || shift ;;
     # One line, whatever arrives: a pasted paragraph is folded onto one.
     --why)       WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 || shift ;;
