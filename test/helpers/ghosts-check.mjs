@@ -2299,14 +2299,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const installPin = () => browser.evaluate((p) => {
         window.__macPin = p;
         if (window.__macWrapped) return;
-        window.__macWrapped = true; window.__macReads = 0; window.__macRoster = 0;
+        window.__macWrapped = true; window.__macReads = 0; window.__macAnswered = 0; window.__macRoster = 0;
         const f = window.fetch.bind(window);
         window.fetch = async (u, init) => {
           const s = String(u && u.url || u);
           if (/\/api\/ghosts\/screen-here$/.test(s)) window.__macReads++;
           const r = await f(u, init);
+          // Answered: the daemon has read the stand-in Mac for this read. Gone out is not that: the
+          // daemon reads the Mac when it gets to the request, which can be after a row's next write.
+          if (/\/api\/ghosts\/screen-here$/.test(s)) window.__macAnswered++;
           // A read of the Mac held on its way back, when a row asks (__macHold ms): the answer is
-          // the Mac as it was when the read went out, and the sheet is still waiting on it.
+          // the Mac as the daemon found it, and the sheet is still waiting on it.
           if (window.__macHold && /\/api\/ghosts\/screen-here$/.test(s)) await new Promise(ok => setTimeout(ok, window.__macHold));
           if (/\/api\/ghosts$/.test(s)) window.__rosterSeen = (window.__rosterSeen || 0) + 1;
           if (!window.__macPin || !/\/api\/ghosts$/.test(s) || !r.ok) return r;
@@ -2431,7 +2434,19 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       //    And that slow read is held on its way back, so the focus (or the page being seen again)
       //    lands while it is still out, which is how a staging run went red: a sheet that drops the
       //    read asked for then waits for the next slow one, seconds later.
-      const afterPoll = async () => { const r = await reads(); await until(async () => (await reads()) > r, 8000); return reads(); };
+      //    The switch is written only once the daemon has ANSWERED that slow read, not as soon as it
+      //    went out: the daemon reads the Mac when it gets to the request, and a busy one got there
+      //    after the write. That slow read then came back with the switch on and turned the step on
+      //    itself, and, having gone out before he came back, rightly raised no help; the help came a
+      //    held read later, with the read the focus asked for, after the rows below had looked (a
+      //    staging run went red so: the step on, the help missing). With the daemon starved to a
+      //    fifth of the CPU, 5 tries in 40 went red, each one a slow read answered after the write;
+      //    waiting for the answer, none in 30.
+      const afterPoll = async () => {
+        const r = await reads(); await until(async () => (await reads()) > r, 8000);
+        await until(() => browser.evaluate(() => window.__macAnswered >= window.__macReads), 8000);
+        return reads();
+      };
       await browser.evaluate(() => { window.__macHold = 400; });
       let r0 = await afterPoll();
       setMacSwitches({ accessibility: true });
