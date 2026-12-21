@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# fleet-lease <kind> [options] -- <command> [args…]   run a heavy job under a machine-wide lease
+# fleet-lease list                                    who holds what, who waits, and the machine
+#
+# Kinds: suite (or gate), dev, port, db, or a name of your own. The job waits its turn in one
+# queue the whole machine shares, says on stderr what it waits for and its place in line, and
+# gives the lease back however it exits — a kill -9 included. While it runs, a job that prints
+# nothing and uses no CPU for --hang-after (10m) is reported to its session's lead inbox, and
+# killed only under --kill-on-hang. Limits are the machine's, in ~/.config/ghostfleet/leases.conf.
+# lib/lease.mjs has the whole account.
+#
+# A launcher, as bin/fleet-ports is for its node: this puts `fleet-lease` on PATH with a
+# readable error when node or perl is missing.
+set -uo pipefail
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
+
+command -v node >/dev/null 2>&1 || { echo "fleet-lease: node is required (>=18)" >&2; exit 1; }
+command -v perl >/dev/null 2>&1 || { echo "fleet-lease: perl is required for the lease lock (flock(1) does not ship on macOS)" >&2; exit 1; }
+exec node "$BIN_DIR/../lib/lease.mjs" "$@"

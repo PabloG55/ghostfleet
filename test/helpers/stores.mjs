@@ -90,6 +90,10 @@ export const STORES = [
   { env: 'FLEET_HOLDS_FILE', rel: '.config/ghostfleet/holds.json', ask: ['lib/hold.mjs', 'holdsFile'] },
   // When the owner last typed, on the web and in the grid (since you left).
   { env: 'FLEET_PRESENCE_FILE', rel: '.config/ghostfleet/presence.json', ask: ['lib/since-you-left.mjs', 'presenceFile'] },
+  // Machine leases (fleet-lease): the lock files every heavy job queues on, and the limits read on
+  // each check. A run that reached the owner's would queue behind, or hold a slot from, a real job.
+  { env: 'CLAUDE_FLEET_LEASES', rel: '.config/ghostfleet/leases', ask: ['lib/lease.mjs', 'leasesDir'] },
+  { env: 'CLAUDE_FLEET_LEASES_CONF', rel: '.config/ghostfleet/leases.conf', ask: ['lib/lease.mjs', 'confPath'] },
 ];
 // AN AGENT'S OWN PROFILE: not ghostfleet's, written by it all the same. Moved by HOME like the
 // rest; NOT pointed into the run for eng(), which needs the caller's own to be logged in.

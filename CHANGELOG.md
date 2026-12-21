@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A heavy job waits its turn, and a hung one is noticed.** `fleet-lease suite -- ./test/run.sh`
+(also `dev`, `port` and `db`) admits a job only when a slot is free and the machine is under the
+load and memory limits in `~/.config/ghostfleet/leases.conf`. Until then the job says what it is
+waiting for and its place in line. The lease is a kernel lock, so it is freed however the job
+exits, `kill -9` included. A leased job that prints nothing and uses no CPU for ten minutes is
+reported in its lead's inbox as `HUNG`, and it is killed only under `--kill-on-hang`.
+
 **A review PASS covers one commit, whether or not the review gate is on.** With the setting off,
 the merge guard used to check nothing, so a pass recorded at one head still read as "reviewed"
 after a push, and a PR merged on that stale verdict. Now a merge is refused whenever a pass is on

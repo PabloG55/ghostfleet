@@ -10364,6 +10364,169 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
 else
   skip "post-create hook" "git/tmux missing"
 fi
+# ── 4a9b. machine leases (bin/fleet-lease) ───────────────────────────────────
+# A heavy job wraps itself in `fleet-lease <kind> -- <cmd>` and waits its turn in one queue
+# the machine shares, instead of a hand-written `ps | awk` wait loop in every brief — two of
+# which matched their own command line and waited on themselves forever. What has to hold:
+# with the limit at one, the second job does NOT start and SAYS WHY; and a holder killed with
+# -9, which runs no handler at all, still hands its lease on, because the lock is the
+# kernel's (lib/lease-lock.pl). Every condition below is false against a lock that is not
+# exclusive (B would run at once), and against a release that lives in a handler (B would
+# wait forever) — both watched going red that way.
+#   The machine is a file here (CLAUDE_FLEET_LEASE_READING), never the runner's own load:
+# a loaded CI runner would otherwise decide which rows pass.
+group "machine leases: one runs, one waits and says why, and a killed holder frees its lease"
+# The fixture the other machine-lease groups stand on: a private lease dir, fleet dir and
+# HOME, and a machine that is a file rather than the runner's real load. Defined in a group,
+# not up with the utilities, so a change to bin/fleet-lease reaches these groups and not the
+# whole suite (test/helpers/affected.mjs reads a preamble helper as run by every group).
+lease_env() {
+  LS="$(mktemp -d "$TEST_RUNS.$$.lease.XXXXXX")"; mkdir -p "$LS/home" "$LS/fleet"
+  printf 'load=1 free_gb=64\n' > "$LS/reading"
+}
+LEASE() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT HOME="$LS/home" \
+            CLAUDE_FLEET_LEASES="$LS/leases" CLAUDE_FLEET_LEASE_READING="$LS/reading" CLAUDE_FLEET_DIR="$LS/fleet" \
+            CLAUDE_FLEET_LEASE_POLL=0.1 CLAUDE_FLEET_LEASE_SAY_EVERY=600 "$@" "$ROOT/bin/fleet-lease" "${LEASE_ARGS[@]}"; }
+lease_field() { sed -n "s/.*\"$2\":\\([0-9]*\\).*/\\1/p" "$1" 2>/dev/null; }    # <slot json> <key>
+if command -v perl >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  lease_env
+  LEASE_ARGS=(suite --max 1 --no-watch -- bash -c 'echo ran > "$1/a.ran"; while [ ! -e "$1/a.go" ]; do sleep 0.05; done' _ "$LS")
+  LEASE > "$LS/a.out" 2> "$LS/a.err" & LA=$!
+  wait_for 10 "the first job starts" '[ -e "$LS/a.ran" ] && [ -n "$(lease_field "$LS/leases/suite/slot.1.json" pgid)" ]'
+  LEASE_ARGS=(suite --max 1 --no-watch -- bash -c 'echo ran > "$1/b.ran"' _ "$LS")
+  LEASE > "$LS/b.out" 2> "$LS/b.err" & LB=$!
+  wait_for 10 "the second says it is waiting" 'grep -q "waiting for a suite lease" "$LS/b.err"'
+  sleep 0.5                                  # five polls in which a broken lock would let it in
+  is "the first job runs"                       "1" "$([ -e "$LS/a.ran" ] && echo 1 || echo 0)"
+  is "the second does not start while it runs"  "0" "$([ -e "$LS/b.ran" ] && echo 1 || echo 0)"
+  is "...and says why: the one lease, and the command holding it" "1" \
+     "$(grep -c 'first in line; all 1 held: `bash -c .*a\.ran' "$LS/b.err" | awk '{print ($1 >= 1)}')"
+  is "...once, not on every poll"               "1" "$(grep -c 'waiting for a suite lease' "$LS/b.err")"
+  HOLDER="$(lease_field "$LS/leases/suite/slot.1.json" pid)"; JOB="$(lease_field "$LS/leases/suite/slot.1.json" pgid)"
+  LIST="$(LEASE_ARGS=(list); LEASE 2>&1)"
+  is "list: the holder, and the one behind it" "1" \
+     "$(grep -q 'suite    1/2 held · 1 waiting' <<< "$LIST" && grep -q '1st waiting' <<< "$LIST" && echo 1 || echo 0)"
+  # SIGKILL: no handler of the holder's runs, so only the kernel can let the lease go
+  [ -n "$HOLDER" ] && kill -9 "$HOLDER" 2>/dev/null
+  wait_for 10 "the second job starts" '[ -e "$LS/b.ran" ]'
+  is "kill -9 of the holder hands the lease to the next in line" "1" "$([ -e "$LS/b.ran" ] && echo 1 || echo 0)"
+  wait "$LB"; is "...which says it waited, and exits with its job's status" "0:1" \
+     "$?:$(grep -c 'suite lease 1/1 after waiting' "$LS/b.err" | awk '{print ($1 >= 1)}')"
+  # ...and the holder's JOB went with it, rather than running on unleased and unwatched
+  wait_for 10 "the orphaned job is gone" '! kill -0 -- "-$JOB"'
+  is "the dead holder's job is stopped, not left running unleased" "gone" \
+     "$([ -n "$JOB" ] && ! kill -0 -- "-$JOB" 2>/dev/null && echo gone || echo "running (pgid ${JOB:-?})")"
+  [ -n "$JOB" ] && kill -9 -- "-$JOB" 2>/dev/null
+  touch "$LS/a.go"                           # A's own way out, for a lock broken enough to leave it running
+  # NAMED pids only: a bare `wait` in this shell waits on the run's own watchers too, which
+  # is a 13-hour hang of the kind this feature is for (#396).
+  wait "$LA" 2>/dev/null
+  rm -rf "$LS"
+else
+  skip "machine leases" "perl or node missing"
+fi
+
+group "machine leases: the front of the line waits on the machine, the rest say their place"
+# needs: machine leases: one runs, one waits and says why, and a killed holder frees its lease
+if command -v perl >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  lease_env
+  printf 'load=20 free_gb=64\n' > "$LS/reading"
+  LEASE_ARGS=(suite --max 2 --load-max 15 --no-watch -- sh -c 'echo c >> "$1/order"; touch "$1/c.ran"' _ "$LS")
+  LEASE 2> "$LS/c.err" & LC=$!
+  wait_for 10 "C waits on the load" 'grep -q "waiting for a suite lease" "$LS/c.err"'
+  LEASE_ARGS=(suite --max 2 --load-max 15 --no-watch -- sh -c 'echo d >> "$1/order"; touch "$1/d.ran"' _ "$LS")
+  LEASE 2> "$LS/d.err" & LD=$!
+  wait_for 10 "D says its place" 'grep -q "waiting for a suite lease" "$LS/d.err"'
+  sleep 0.5
+  is "a free slot is not enough while the load is over the limit" "00" \
+     "$([ -e "$LS/c.ran" ] && echo 1 || echo 0)$([ -e "$LS/d.ran" ] && echo 1 || echo 0)"
+  is "...and the front of the line says so, with the number"      "1" \
+     "$(grep -c 'first in line; load 20.0 ≥ 15' "$LS/c.err" | awk '{print ($1 >= 1)}')"
+  is "the one behind it says its place, and who is ahead"           "1" \
+     "$(grep -c '2nd in line, behind `sh -c .*c\.ran' "$LS/d.err" | awk '{print ($1 >= 1)}')"
+  printf 'load=1 free_gb=64\n' > "$LS/reading"            # read fresh on every poll
+  wait_for 10 "both run once the load drops" '[ -e "$LS/c.ran" ] && [ -e "$LS/d.ran" ]'
+  is "the load drops and both run, the first in line first" "c d" "$(paste -sd' ' "$LS/order" 2>/dev/null)"
+  wait "$LC" "$LD"
+  # memory is the other half of the machine
+  printf 'load=1 free_gb=3\n' > "$LS/reading"
+  LEASE_ARGS=(suite --free-gb 25 --no-wait -- true); LEASE 2> "$LS/e.err"; rc=$?
+  is "--no-wait: under the memory floor it does not run, and says so" "75:1" \
+     "$rc:$(grep -c '3.0 GB free < 25 GB floor' "$LS/e.err" | awk '{print ($1 >= 1)}')"
+  # a port is an allocation, not a load: it never waits on the machine
+  printf 'load=99 free_gb=0\n' > "$LS/reading"
+  printf 'port.base 47%s0\n' "$(( RANDOM % 9 + 1 ))" > "$LS/home/leases.conf"
+  LEASE_ARGS=(port --no-wait -- sh -c 'echo "$FLEET_LEASE_SLOT $FLEET_LEASE_PORT"')
+  PORT_OUT="$(LEASE CLAUDE_FLEET_LEASES_CONF="$LS/home/leases.conf" 2>/dev/null)"; rc=$?
+  is "a port lease ignores the load and hands the command its port" "0:1" \
+     "$rc:$(awk -v b="$(sed 's/[^0-9]//g' "$LS/home/leases.conf")" '$2 == b + $1 { print 1 }' <<< "$PORT_OUT")"
+  rm -rf "$LS"
+else
+  skip "machine leases: the line" "perl or node missing"
+fi
+
+# ── 4a9b'. the lease watchdog ────────────────────────────────────────────────
+# A full local run of the suite once sat 13 hours on a bare `wait`, and an 18-hour gate hung
+# with nothing noticing. A hung job prints nothing AND burns nothing; a busy one does at
+# least one of the two. So both directions, three jobs: the hang (`sleep & wait`, the exact
+# shape) is reported into the lead's inbox with its command and its idle time and is NOT
+# killed; a slow job that keeps printing is left alone; a silent one that keeps a CPU busy
+# is left alone too, or a long compile would page the lead. Watched red both ways: a watchdog
+# that only reads output reports the compile, one that only reads CPU never reports anything
+# printing, and one that never fires passes every "left alone" row — which is why the hang
+# row comes first.
+group "machine leases: the watchdog reports a hung wait to the lead, and not a busy job"
+# needs: machine leases: one runs, one waits and says why, and a killed holder frees its lease
+if command -v perl >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  lease_env
+  WD=(CLAUDE_FLEET_SOCK=cf-leasewd CLAUDE_FLEET_SLOT=worker-1 CLAUDE_FLEET_LEASE_WATCH_TICK=0.25 CLAUDE_FLEET_LEASE_KILL_GRACE=1)
+  LEASE_ARGS=(suite --no-gate --hang-after 2s -- bash -c 'sleep 60 & echo $! > "$1/hung.pid"; wait' _ "$LS")
+  LEASE "${WD[@]}" > "$LS/hung.out" 2> "$LS/hung.err" & LH=$!
+  # ONE process that prints and sleeps without forking: a loop of `sleep` would look busy by its
+  # new pids alone, and this row would pass against a watchdog that never reads the output.
+  LEASE_ARGS=(dev --no-gate --hang-after 2s -- perl -e '$| = 1; for (1 .. 20) { print "tick\n"; select(undef, undef, undef, 0.25) }')
+  LEASE "${WD[@]}" > "$LS/busy.out" 2> "$LS/busy.err" & LBZ=$!
+  LEASE_ARGS=(db --no-gate --hang-after 3s -- bash -c 'e=$((SECONDS + 6)); while [ $SECONDS -lt $e ]; do :; done')
+  LEASE "${WD[@]}" > "$LS/cpu.out" 2> "$LS/cpu.err" & LCPU=$!
+  IN="$LS/fleet/cf-leasewd.inbox"; : > "$IN"      # exists, so a count of 0 is a 0 and not a missing file
+  wait_for 20 "the hung job is reported" 'grep -q "sleep 60" "$IN"'
+  is "the hung wait is reported to the lead's inbox, as the worker" "1" \
+     "$(awk -F'\t' '$2 == "worker-1" && $3 == "hung" && $4 ~ /sleep 60 & echo/ && $4 ~ /no CPU for [0-9]+s/ { n++ } END { print n + 0 }' "$IN" 2>/dev/null)"
+  is "...and in its own output"                 "1" "$(grep -c 'HUNG: `bash -c .sleep 60' "$LS/hung.err" | awk '{print ($1 >= 1)}')"
+  HP="$(cat "$LS/hung.pid" 2>/dev/null)"
+  is "...and is NOT killed without --kill-on-hang" "alive" "$([ -n "$HP" ] && kill -0 "$HP" 2>/dev/null && echo alive || echo dead)"
+  wait "$LBZ"; rc=$?
+  is "a slow job that keeps printing runs to the end, unreported" "0:20:0" \
+     "$rc:$(grep -c tick "$LS/busy.out"):$(grep -c 'tick' "$IN")"
+  wait "$LCPU"; rc=$?
+  is "a silent job that keeps a CPU busy is not reported either" "0:0" "$rc:$(grep -c 'SECONDS' "$IN")"
+  # the lease's own pid, as `fleet-lease list` shows it — not $LH, which is this shell's subshell
+  HOLDER="$(lease_field "$LS/leases/suite/slot.1.json" pid)"
+  [ -n "$HOLDER" ] && kill -TERM "$HOLDER" 2>/dev/null; wait "$LH" 2>/dev/null
+  wait_for 10 "the hung job's sleep is gone" '! kill -0 "$HP"'
+  is "TERM to the lease reaches the job it wraps" "dead" "$([ -n "$HP" ] && kill -0 "$HP" 2>/dev/null && echo alive || echo dead)"
+  # --kill-on-hang: killed, said so, and the exit code says why
+  LEASE_ARGS=(suite --no-gate --hang-after 1s --kill-on-hang -- bash -c 'sleep 60 & echo $! > "$1/k.pid"; wait' _ "$LS")
+  LEASE "${WD[@]}" 2> "$LS/k.err"; rc=$?
+  KP="$(cat "$LS/k.pid" 2>/dev/null)"
+  is "--kill-on-hang kills it: exit 124, the job gone, the row says killed" "124:dead:1" \
+     "$rc:$([ -n "$KP" ] && kill -0 "$KP" 2>/dev/null && echo alive || echo dead):$(awk -F'\t' '$4 ~ /k\.pid/ && $4 ~ /killed/ { n++ } END { print n + 0 }' "$IN")"
+  # A SUB-LEAD'S worker reports to the sub-lead, the way its done does (hooks/fleet-event.sh)
+  if command -v tmux >/dev/null 2>&1; then
+    tmux -L cf-leasewd new-session -d -s lead 'sleep 60' 2>/dev/null
+    printf 'lead\n' > "$LS/fleet/cf-leasewd.worker-2.parent"
+    LEASE_ARGS=(suite --no-gate --hang-after 1s --kill-on-hang -- bash -c 'sleep 60 & wait')
+    LEASE CLAUDE_FLEET_SOCK=cf-leasewd CLAUDE_FLEET_SLOT=worker-2 CLAUDE_FLEET_LEASE_WATCH_TICK=0.25 CLAUDE_FLEET_LEASE_KILL_GRACE=1 2>/dev/null
+    is "a sub-lead's worker reports into the sub-lead's inbox, not master's" "1:0" \
+       "$(awk -F'\t' '$2 == "worker-2" && $3 == "hung" { n++ } END { print n + 0 }' "$LS/fleet/cf-leasewd.lead.inbox" 2>/dev/null):$(grep -c 'worker-2' "$IN")"
+    tmux -L cf-leasewd kill-server 2>/dev/null
+  else
+    skip "a sub-lead's worker reports to the sub-lead" "tmux missing"
+  fi
+  rm -rf "$LS"
+else
+  skip "lease watchdog" "perl or node missing"
+fi
 
 # ── sequence numbers: the project's "next migration", to exactly one worktree ──
 # bin/fleet-seq.mjs. Two workers each taking N+1 is the collision this exists to remove, so
