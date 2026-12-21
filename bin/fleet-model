@@ -231,6 +231,7 @@ agent_tail() {
   st="$(bash "$SWITCH" state "$FLEET_DIR" "$SOCK" "$SESSION" 2>/dev/null)"
   case "$st" in
     switching*) echo "  switch:  to ${st#switching } — waiting for its turn to end" ;;
+    rotating)   echo "  switch:  a rotation to a fresh conversation (fleet-rotate) — waiting for its turn to end" ;;
     failed*)    echo "  switch:  last one failed — ${st#failed }" ;;
   esac
   convs="$FLEET_DIR/$SOCK.$SESSION.convs.json"

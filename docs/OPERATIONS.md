@@ -1202,6 +1202,79 @@ the manifest's seventh column, and `fleet-worktrees` puts it in front of ASKED, 
 per file, and a worker reads it when it is spawned. Workers can't change it, because the guard
 blocks every `fleet-project set` from a worker.
 
+## Standing rules, roles, and an exact checkout
+
+Three things a lead used to put in every brief by hand, and that went wrong when one brief left
+them out. Over four months of one owner's leads, about two hundred messages re-typed the same
+rules into brief after brief, and a rule left out of one brief was broken by that worker. About
+sixty more were about a worker on the wrong checkout ("your worktree is at origin/main, not the
+PR"), each one noticed after the worker had built on it.
+
+**Standing rules.** A project keeps its rules in one place, and `fleet-spawn` adds them, numbered,
+under the brief of every worker it starts in that project:
+
+```bash
+fleet-project rules acme-api add "Acknowledge the brief with fleet-ack before anything else."
+fleet-project rules acme-api add "Never merge #396; it is the owner's."
+fleet-project rules acme-api            # show them, numbered
+fleet-project rules acme-api rm 2       # by the number show gives
+fleet-project rules acme-api edit       # your $EDITOR, one rule per line
+```
+
+They live in `<fleet dir>/<socket>.rules`, beside the project's other settings, and not in the
+repo: they are the owner's operating rules for this machine's fleet ("never merge #396" is about
+this week, not about the code), and a repo can be public. A line that starts with `# ` is a
+comment; `#396 stays open` is still a rule. The grid's settings page (`,` on Projects) has a
+RULES column with the count, and space on it opens the editor.
+
+**A rule changed later applies to new spawns only.** A brief is read once, so the running
+workers keep the brief they were given. Every command that changes a rule says so; `fleet-send`
+a running worker the change if it must reach it now.
+
+**Roles.** `fleet-spawn --role <role>` (MCP: `role`) adds that role's text under the brief and
+records the role on the session:
+
+| role | its text says |
+|------|---------------|
+| `implementer` | nothing: it is the default, and a project with no rules sends the brief exactly as before |
+| `verifier` | read-only: no edit, commit, push or merge, nothing destructive; name the SHA, report PASS or FAIL against it, criterion by criterion |
+| `gate` | run exactly the checks the brief names and nothing else; report each as PASS or FAIL against the SHA with the command; take a lease with `fleet-lease` first, once that command exists |
+
+A project can replace a role's text with its own: `fleet-project role acme-api verifier edit`
+(or `set "<text>"`), and `default` goes back to the built-in. `fleet-project role acme-api`
+lists the three and where each text comes from.
+
+The role is recorded as `<fleet dir>/<socket>.<session>.role`. A missing marker means
+implementer. `fleet-rename` moves the marker and `fleet-stop` removes it. Code that needs it
+reads it with `lib/roles.mjs` (`roleOf`, `isReadOnlyRole`), or from a shell with
+`node lib/roles.mjs of <fleet dir> <socket> <session>`.
+
+A worker can read the rules, the role texts and its own role. It can't change any of them: the
+guard refuses those commands and file writes from a linked worktree, the same way it refuses
+`fleet-project set`.
+
+**An exact checkout.** `fleet-spawn --at <ref|sha|pr:N>` (MCP: `at`) puts the worktree at exactly
+that commit:
+
+```bash
+fleet-spawn verify-396 --role verifier --at pr:396 --prompt "…"   # the PR's head
+fleet-spawn fix-totals --at origin/staging --prompt "…"           # fetched first, never stale
+fleet-spawn bisect-1 --at 3f2a9c1 --prompt "…"
+```
+
+The ref is resolved to a full SHA once, before anything is created. A remote ref is fetched
+first, and so is a SHA this clone has not seen. `pr:N` asks `gh pr view N` for the head and
+fetches `refs/pull/N/head`, which also covers a PR from a fork. The branch (`--branch`, default
+the worker's name) is cut from that SHA. If the branch already exists at another commit, the
+spawn refuses before creating anything.
+
+Then, just before the session starts, the spawn asks git in the worktree where HEAD is. If HEAD
+isn't the asked SHA, it refuses with both SHAs and starts nothing. This also catches a
+`.ghostfleet/post-create` that checks something out. Just before the brief is sent, the check
+runs once more. If the agent's own start moved the tree, the brief is held back and the lead's
+inbox gets a row with both SHAs. The brief tells the worker which commit it is on. `--at` is
+used instead of `--from`, never together with it.
+
 ## Two ways to register a project, and what each one costs
 
 A project's `path` (2nd column of the projects file) is read as **either** the repo

@@ -42,7 +42,7 @@ import {
   SETTING_REFUSAL, failedClosed, answerCalls, JARVIS_TOOLS, fleetTool, callArgs, markerSock,
   jarvisMightAct,
 } from './guard-shape.js'
-import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWake, heldRuns } from './band-shape.js'
+import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWake, heldRuns, rotateOffer, rotateRuns } from './band-shape.js'
 import {
   ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
@@ -626,7 +626,10 @@ async function deliverTick($) {
     // (fleet-send --owner; ledger.js deliverySource), recorded as the person's.
     // `kind: "explain"`: a request to explain one ledger item to the person (fleet-ledger
     // explain), no item of its own; its turn's answer is kept on that item (EXPLÍCAME).
-    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain' }
+    // `kind: "readonly"` / `"changes"`: a lead's brief the sender said asks for no change, or
+    // for one (fleet-send --read-only / --changes): it is a brief all the same, and the mark
+    // only decides whether its answer needs proof (ledger.js readOnlyBrief).
+    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain', ...readOnlyMark(entry.kind) }
     // The ledger's item for it is made HERE: a plugin's own submit passes every prompt.submit
     // hook but its own, so LEDGER's never sees it.
     await ledgerDelivery($, pending)
@@ -765,7 +768,7 @@ async function resumeSent($, dir, ids) {
     const text = entry && typeof entry.text === 'string' ? entry.text : ''
     const p = {
       id, text, command: commandOf(text), reply: replyOf(entry), at: nowMs, resumed: true,
-      nudge: entry?.kind === 'nudge', owner: entry?.kind === 'owner', explain: entry?.kind === 'explain',
+      nudge: entry?.kind === 'nudge', owner: entry?.kind === 'owner', explain: entry?.kind === 'explain', ...readOnlyMark(entry?.kind),
       ...(kept && kept.id === id ? { ledgered: kept.ledgered, ledgerMade: kept.made } : {}),
     }
     if (i === all.length - 1) { pending = p; continue }
@@ -1358,6 +1361,23 @@ async function heldOf($, dir, entries, sock, me, nowMs) {
   return held ? { ...held, asOf: Math.floor(nowMs / 60_000) * 60_000 } : null
 }
 
+// A ROTATION ON OFFER (lib/rotate.mjs, band-shape.js rotateOffer): its own key, not the team's,
+// because a master with no workers has no team row and is exactly the lead that runs alone for
+// months. Read from the producer's file each tick; only an offer for this conversation draws.
+const ROTATE = /** @type {const} */ ({ plugin: 'ghostfleet', key: 'rotate' })
+async function rotateRefresh($) {
+  const who = await identity($, await ownRecord($))
+  let offer = null
+  if (who.sock && who.slot) {
+    const dir = await fleetDir($)
+    const text = await soon($, $.fs.read(`${dir}/${who.sock}.${who.slot}.rotate-offer`), '')
+    offer = text ? rotateOffer(text, await $.session.id()) : null
+  }
+  const cur = await soon($, $.state.get(ROTATE), null)
+  if (JSON.stringify((cur && cur.value) || null) === JSON.stringify(offer)) return
+  await soon($, $.state.set(ROTATE, offer), null)
+}
+
 async function refreshPrs($) {
   if (!lead) return
   const { me, dir, sock } = lead
@@ -1390,8 +1410,10 @@ async function onBandRender($, e, next) {
   const hold = value && value.held ? heldRuns(value.held, value.held.asOf, e.props.bodyColumns) : null
   const led = (await $.state.get(LEDGER)).value
   const book = led ? ledgerRuns(led, led.asOf, e.props.bodyColumns) : null
+  const rot = (await $.state.get(ROTATE)).value
+  const turn = rot ? rotateRuns(rot, e.props.bodyColumns) : null
   const below = await next(e)
-  if (!team && !hold && !book) return below
+  if (!team && !hold && !book && !turn) return below
   const { Box, Text } = $.ui.resolve(e)
   const row = (runs, k) => h(Box, { key: k, flexDirection: 'row' },
     ...runs.map((r, i) => h(Text, {
@@ -1399,7 +1421,7 @@ async function onBandRender($, e, next) {
       ...(r.color ? { color: r.color } : {}), ...(r.dim ? { dimColor: true } : {}), ...(r.bold ? { bold: true } : {}),
     }, r.text)))
   return h(Box, { flexDirection: 'column' }, ...(hold ? [row(hold, 'held')] : []), ...(team ? [row(team, 'team')] : []),
-    ...(book ? [row(book, 'ledger')] : []), ...(below ? [below] : []))
+    ...(book ? [row(book, 'ledger')] : []), ...(turn ? [row(turn, 'rotate')] : []), ...(below ? [below] : []))
 }
 
 // Started from onSessionStart (one session.start hook per module), after the record exists.
@@ -1407,7 +1429,8 @@ function startBand($) {
   if (bandTick) bandTick.cancel()
   if (prTick) prTick.cancel()
   refresh($).catch(() => {})
-  bandTick = $.clock.every(BAND_TICK_MS, () => { refresh($).catch(() => {}); ledgerRefresh($).catch(() => {}) })
+  rotateRefresh($).catch(() => {})
+  bandTick = $.clock.every(BAND_TICK_MS, () => { refresh($).catch(() => {}); ledgerRefresh($).catch(() => {}); rotateRefresh($).catch(() => {}) })
   prTick = $.clock.every(BAND_PR_MS, () => { refreshPrs($).catch(() => {}) })
 }
 
@@ -1743,7 +1766,7 @@ async function ledgerPromptSubmit($, e, next) {
     const base = answered ? answered.ledger : l
     // A message that settled a question is that question's answer on record (ownerAnswers);
     // quoted as `asked` on the reply too, it would be the same decision twice.
-    return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true } : {}) }, ids, made)
+    return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true, readOnly: via && via.readOnly } : {}) }, ids, made)
       || (answered ? base : null)
   }) : null
   if (!cur) {
@@ -1843,7 +1866,13 @@ async function pastedBy($, text, nowMs) {
   const rest = lines.filter((_, j) => j !== k).map(m => [m.at, m.kind, m.reply ? 1 : 0, Number.isFinite(m.size) ? m.size : ''].join('\t'))
   if (rest.length) await writeSpool($, dir, `${rec.sock}.${rec.slot}.pasted`, `${rest.join('\n')}\n`)
   else await runBounded($, ['rm', '-f', file])
-  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply } : null
+  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply, ...readOnlyMark(hit.kind) } : null
+}
+// The sender's word on whether a brief asks for a change, as a delivery carries it: `readonly`
+// and `changes` are kinds on the wire (the handoff entry, the queue record, the paste mark) and a
+// brief either way, so only this reads them.
+function readOnlyMark(kind) {
+  return kind === 'readonly' ? { readOnly: true } : kind === 'changes' ? { readOnly: false } : {}
 }
 
 async function ledgerTurnStart($, e) {
@@ -1888,7 +1917,7 @@ async function ledgerDelivery($, p) {
   if (source) await changeLedger($, l => {
     const answered = source === 'user' ? settleQuestions(l, p.text, { at, choiceTurn: askTurnOf(l) }) : null
     const base = answered ? answered.ledger : l
-    return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet' }, ids, made) || (answered ? base : null)
+    return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
   if (source === 'user') notePerson(p.text)
   // `ledgered` is every item it names (its turn stamps them); `ledgerMade` only the ones it
@@ -1924,7 +1953,7 @@ async function ledgerFleetItem($, p, turnId) {
   if (!source) return
   if (source === 'user') personTurns = [...personTurns, turnId].slice(-4)
   const at = await $.clock.now()
-  await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet' }))
+  await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet', readOnly: p.readOnly }))
 }
 
 // Kept for the last few turns only: a turn that never completes (a crash, a reload) must

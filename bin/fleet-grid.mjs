@@ -36,6 +36,7 @@ import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-l
 import { accountLoginReason } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 import { occupants } from '../lib/occupants.mjs';
+import { rulesCount } from '../lib/roles.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
 // group runs a COPY of this file from a temp directory, where a static import of ../lib
 // resolves to nothing and the whole control plane fails to load. A grid that cannot start
@@ -1196,7 +1197,9 @@ function gather({ lead = false, sub = '' } = {}) {
     // --json gets it from the same producer.
     const switchingTo = pendingSwitch(s.name);
     return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason,
-             msg: switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
+             // A rotation (bin/fleet-rotate) is the same wish file with `rotate` in it: the same agent
+             // on a fresh conversation, which "switching to rotate" would only misname.
+             msg: switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
              // Where `status` came from: `mod` when the session's own plugin wrote it,
              // `pane` when it was read off the screen. --json only; the card looks the same.
              statusFrom: ms ? 'mod' : 'pane',
@@ -4041,6 +4044,13 @@ const SETCOLS = [
       const m = projModel(p), i = MODEL_RING.indexOf(m);
       return { on: !!m, label: (m || 'default') + (i >= 0 ? ` ${i + 1}/${MODEL_RING.length}` : '') };
     } },
+  // THE PROJECT'S STANDING RULES (lib/roles.sh): what fleet-spawn puts under every worker's
+  // brief. The cell is the count; space hands the terminal to the editor on the file, through
+  // fleet-project (one writer), and takes it back. When a change lands is the one thing the
+  // count cannot say, so the blurb says it.
+  { title: 'RULES', onColor: C.cyan, toggle: editRules, verb: 'edit',
+    blurb: `${C.dim}rules: what fleet-spawn puts under ${C.reset}${C.bold}every${C.reset}${C.dim} worker's brief in this project, one per line — space opens your editor on them. A change reaches workers spawned after it, not the running ones. Role texts (--role verifier|gate): fleet-project role <p>${C.reset}`,
+    state: p => { const n = projRules(p); return { on: n > 0, label: n ? `${n} rule${n === 1 ? '' : 's'}` : 'none' }; } },
   // TWO OF THE BOUNDARIES (lib/boundary.sh), both OFF by default: a worker merging a PR, and an
   // agent approving another session's permission dialog. Project-wide here; the one-session
   // form (the sub-master of its task) is `fleet-project set … --session <s>`. Written
@@ -4064,6 +4074,25 @@ const SETCOLS = [
       return { on, label: on ? `on · ${m}` : 'off' };
     } },
 ];
+function projRules(proj) {
+  try { return rulesCount(path.join(profileDir(proj.profile), 'fleet'), sockOf(proj)); } catch { return 0; }
+}
+// THE EDITOR GETS THE TERMINAL, then the screen takes it back. Raw mode off and the alternate
+// screen left FIRST, written synchronously — tty is a stream, and a stream's write can still be
+// queued when the editor draws. stdin is paused so nothing here reads the keys meant for the
+// editor (libuv reads a tty through its own reopened descriptor, so the editor's is a plain
+// blocking one). fleet-project opens the editor on /dev/tty itself; its stdout, the one-line
+// summary, is not wanted on a screen about to be redrawn.
+function editRules(proj) {
+  try { process.stdin.pause(); process.stdin.setRawMode?.(false); } catch {}
+  try { fs.writeSync(ttyFd, '\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l'); } catch {}
+  for (const bin of [path.join(path.dirname(fileURLToPath(import.meta.url)), 'fleet-project'), 'fleet-project']) {
+    const r = spawnSync(bin, ['rules', proj.name, 'edit'], { stdio: ['inherit', 'pipe', 'pipe'] });
+    if (!r.error) break;
+  }
+  try { fs.writeSync(ttyFd, '\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h'); } catch {}
+  try { process.stdin.setRawMode?.(true); process.stdin.resume(); } catch {}
+}
 function boundaryOn(proj, b) {
   try { return fs.existsSync(path.join(profileDir(proj.profile), 'fleet', `${sockOf(proj)}.${b}`)); } catch { return false; }
 }
@@ -4102,6 +4131,7 @@ function toggleBoundary(proj, b) {
 function switchNote(proj) {
   const dir = path.join(profileDir(proj.profile), 'fleet'), k = path.join(dir, `${sockOf(proj)}.master`);
   const pend = pendingSwitchIn(dir, sockOf(proj), 'master');
+  if (pend === 'rotate') return `${C.yellow}rotating master to a fresh conversation…${C.reset}`;
   if (pend) {
     let fresh = '';
     try {
@@ -4112,6 +4142,13 @@ function switchNote(proj) {
     return `${C.yellow}switching to ${pend}…${fresh}${C.reset}`;
   }
   try { const f = fs.readFileSync(k + '.switch-failed', 'utf8').trim(); if (f) return `${C.red}${f}${C.reset}`; } catch {}
+  // A ROTATION ON OFFER (lib/rotate.mjs): the master's conversation is past the project's line.
+  // Said here as well as on the master's own band, because this is where the project's
+  // rotate-at and rotate-auto are set, and the offer is what those two decide.
+  try {
+    const o = JSON.parse(fs.readFileSync(k + '.rotate-offer', 'utf8'));
+    if (o && Array.isArray(o.why) && o.why.length) return `${C.yellow}rotation offered: ${o.why.join(' · ')} — fleet-rotate master${C.reset}`;
+  } catch {}
   return '';
 }
 // One line naming only the agents that HAVE a caveat, so a fully-capable fourth agent

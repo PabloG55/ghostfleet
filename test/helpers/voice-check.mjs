@@ -171,6 +171,19 @@ try {
   } else if (mode === 'leaks') {
     const otherToken = voice.addDevice('scratch-other');
     is('request carrying bearers in dictation completes', 200, (await ask(`status ${token} ${otherToken}`)).status);
+    // EVERY FILE IS READ ONCE THE TURN'S LAST WRITER IS DONE. The answer comes back before the
+    // turn's Stop has finished with it: the Stop hook hands the turn to a detached writer
+    // (hooks/fleet-event.sh _know), which takes a lock directory beside the fleet's files, records
+    // the turn's end with what it said, and removes the lock. The walk below used to start at the
+    // answer, so it could list that directory and then find it gone ("ENOENT: scandir
+    // …/.voice-session.knowlock", seen on a Linux runner), or read the memory before the turn's
+    // end was in it, and a token that leaked there would not have been seen. So: the turn's end
+    // recorded, and its lock released.
+    const know = path.join(ff, 'know.jsonl'), lock = path.join(ff, '.voice-session.knowlock');
+    const ended = () => read(know).split('\n').some(l => l.includes('"kind":"turn.end"') && l.includes('"session":"voice-session"'));
+    if (!(await until(() => ended() && !fs.existsSync(lock)))) {
+      throw new Error(`the turn's memory writer never finished: its end ${ended() ? 'recorded' : 'not recorded'}, its lock ${fs.existsSync(lock) ? 'still held' : 'released'}`);
+    }
     const collect = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? collect(path.join(dir, d.name)) : [path.join(dir, d.name)]);
     const files = collect(h.dir).filter(f => !f.includes('/keys/'));
     is('serve.log was actually written', true, read(h.log).includes('/api/voice/ask -> 200'));

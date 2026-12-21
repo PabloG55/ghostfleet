@@ -1259,17 +1259,29 @@ await section('authority', () => {
   // that look like one and are not.
   const V = newHome('authority-tty');
   const q = (s) => `'${s}'`;
+  // ONE SERVER FOR ALL FOUR PANES, held open by a session of its own. Each pane is a session whose
+  // command ends when its decide does, and a tmux server with no session left exits. A new-session
+  // that reaches it while it is on its way out is closed unanswered: tmux 3.4 says "server exited
+  // unexpectedly" and runs nothing, so the decide this row reads was never made and the row read
+  // `undefined` (3 of 15 runs against a 3.4 build, every one with that line from new-session; 0 of
+  // 15 on 3.7b, whose exit is too quick to be caught in). The keeper's `cat` reads its own pane and
+  // so never ends; kill-server below takes it.
+  const tmuxA = (...a) => spawnSync('tmux', ['-L', 'know-authority', ...a], { env: base(), encoding: 'utf8' });
+  const kept = tmuxA('new-session', '-d', '-s', 'keep', 'cat');
+  const notRun = kept.status === 0 ? [] : [`keeper: ${(kept.stderr || '').trim()}`];
   const inPane = (label, prefix) => {
     const cmd = `${prefix} HOME=${q(V.h)} CLAUDE_FLEET_KNOW_MACHINE=laptop node ${q(KNOW)} decide acme-api ${q(label)}`;
-    spawnSync('tmux', ['-L', 'know-authority', 'new-session', '-d', '-x', '120', '-y', '30', 'sh', '-c', cmd], { env: base(), encoding: 'utf8' });
-    waitFor(() => text(V.log).includes(label));
+    const r = tmuxA('new-session', '-d', '-x', '120', '-y', '30', 'sh', '-c', cmd);
+    if (r.status !== 0) { notRun.push(`${label}: ${(r.stderr || '').trim()}`); return; }
+    if (!waitFor(() => text(V.log).includes(label))) notRun.push(`${label}: no decision in 8s`);
   };
   const clean = 'env -u CLAUDECODE -u CLAUDE_FLEET_SLOT';
   inPane('tty-plain', clean);
   inPane('tty-agent', `${clean} CLAUDECODE=1`);
   inPane('tty-slot', `${clean} CLAUDE_FLEET_SLOT=master`);
   inPane('tty-worker', `${clean} CLAUDE_FLEET_SLOT=api-fix`);
-  spawnSync('tmux', ['-L', 'know-authority', 'kill-server'], { env: base() });
+  tmuxA('kill-server');
+  row('the four panes all ran', '', notRun.join('; '));
   run('node', [KNOW, 'decide', 'acme-api', 'no-tty'], { home: V.h, env: { CLAUDECODE: '' } });
   const vg = K.rebuild(V.fl, { save: false }).graph;
   const vauth = (s) => Object.values(vg.nodes).find(x => x.type === 'decision' && K.attr(x, 'text') === s)?.a.authority?.[0];

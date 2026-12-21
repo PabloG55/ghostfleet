@@ -7,12 +7,16 @@
 # fleet-project set <name | -s SOCK> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]
 # fleet-project set <name | -s SOCK> review-<model|level|stalled|rounds> <value|default>
 # fleet-project set <name | -s SOCK> context-window <300k|off|default>
+# fleet-project set <name | -s SOCK> rotate-at <20c,7d,100mb|off|default>
+# fleet-project set <name | -s SOCK> rotate-auto <on|off>
 # fleet-project set <name | -s SOCK> model-<verify|ci|docs|video|build> <model|default>
 # fleet-project set <name | -s SOCK> model <model|default>
 # fleet-project set <name | -s SOCK> pair <share|hide|default>
 # fleet-project set <name | -s SOCK> account <saved-account|default>
 # fleet-project set --profile P pair <share|hide|default>
 # fleet-project get <name | -s SOCK> [--session S]
+# fleet-project rules <name | -s SOCK> [show|edit|add "<rule>"|rm <n>|clear]
+# fleet-project role <name | -s SOCK> [<implementer|verifier|gate> [show|edit|set "<text>"|default]]
 # fleet-project pair [--json]
 #
 # Register a PROJECT (a new fleet) from the command line — the thing the Projects
@@ -46,6 +50,13 @@
 #           session of the project is launched with (lib/context-window.sh): 300k when
 #           unset, `off` for the model's whole window, `default` to drop the override.
 #           Sessions read it when they start, so a running one takes it at its next start.
+#           set <name> rotate-at <line|off|default> — when the master's conversation is
+#           offered a ROTATION, a fresh conversation in the same slot (lib/rotate.mjs,
+#           fleet-rotate): any of `20c,7d,100mb` (compactions, days, size; a part left out
+#           keeps its default), `off` for no offer. Read at the master's next Stop.
+#           set <name> rotate-auto <on|off> — rotate without asking once the line is crossed,
+#           still only between turns. Off by default: a rotation ends the conversation the
+#           person is in, and when is theirs to say.
 #           set <name> model-<kind> <model|default> — the model `fleet-spawn --kind <kind>`
 #           starts a worker on (lib/model-kind.sh). Unset, a kind gets the account default,
 #           exactly as a spawn without --kind does; an explicit --model always wins.
@@ -71,6 +82,15 @@
 #           set --profile <p> pair <share|hide|default> — the same, as the default for every
 #           project of profile <p> that has no value of its own (most specific wins).
 #   get     what those resolve to, for the project or one session
+#   rules   the project's STANDING RULES (lib/roles.sh): one per line, kept in
+#           <fleet dir>/<sock>.rules and appended, numbered, under the brief of every worker
+#           fleet-spawn starts in the project — so a lead stops re-typing them. show (the
+#           default), edit (your $EDITOR), add "<rule>", rm <n>, clear. Read at spawn: a change
+#           reaches the NEXT worker, never a running one, and every change says so.
+#   role    the text `fleet-spawn --role <role>` appends: verifier (read-only, PASS/FAIL against
+#           a SHA), gate (runs the checks it is told to, reports), implementer (the default,
+#           no text). Built-in unless the project sets its own (<sock>.role-<role>): show,
+#           edit, set "<text>", default. With no role, lists all three and where each comes from.
 #   pair    read only: every project, its profile, its pair value, where the value comes from
 #           (project, profile or default) and whether a paired machine sees it — what the
 #           daemon decides, from the same reader. --json for the rows.
@@ -89,6 +109,25 @@ CFG_HOME="$HOME/.config/ghostfleet"
 profile_dir() { case "$1" in work|default|"") echo "$HOME/.claude" ;; *) echo "$HOME/.claude-$1" ;; esac; }
 cfg_for()     { case "$1" in work|default|"") echo "$CFG_HOME/projects" ;; *) echo "$CFG_HOME/projects.$1" ;; esac; }
 sock_for()    { case "$2" in work|default|"") echo "cf-$1" ;; *) echo "cf-$2-$1" ;; esac; }
+# find_project <name> <sock> -> sets NAME PROF SOCK DIR, or returns 1. By name, or by socket
+# (what a refusal knows), across every profile's list — the profile decides both the socket
+# and the fleet dir a project's settings live in.
+find_project() {
+  local want="${1:-}" wsock="${2:-}" f n _p prof _a
+  for f in "$CFG_HOME"/projects "$CFG_HOME"/projects.*; do
+    [ -f "$f" ] || continue
+    case "${f##*/}" in projects) ;; *) case "${f##*/projects.}" in *[!A-Za-z0-9_-]*) continue ;; esac ;; esac
+    while IFS=$'\x1f' read -r n _p prof _a; do
+      case "$n" in ''|\#*) continue ;; esac
+      prof="${prof:-work}"
+      if { [ -n "$want" ] && [ "$n" = "$want" ]; } || { [ -n "$wsock" ] && [ "$(sock_for "$n" "$prof")" = "$wsock" ]; }; then
+        NAME="$n"; PROF="$prof"; SOCK="$(sock_for "$n" "$prof")"; DIR="$(profile_dir "$prof")/fleet"
+        return 0
+      fi
+    done < <(awk -F'\t' 'BEGIN{ OFS = sprintf("%c", 31) } { print $1, $2, $3, $4 }' "$f")
+  done
+  return 1
+}
 
 # ── STARTING A PROJECT'S MASTER ──────────────────────────────────────────────
 # One function for `add --start` and `start`, so the two cannot start a lead two ways.
@@ -432,20 +471,8 @@ case "$cmd" in
     [ -n "$BSOCK" ] || { NAME="${POS[0]:-}"; POS=("${POS[@]:1}"); }
     # Find the project's profile — it decides both the socket and the fleet dir the markers
     # live in. By name, or by socket (what a refusal knows), across every profile's list.
-    PROF=""; found=0
-    for f in "$CFG_HOME"/projects "$CFG_HOME"/projects.*; do
-      [ -f "$f" ] || continue
-      case "${f##*/}" in projects) ;; *) case "${f##*/projects.}" in *[!A-Za-z0-9_-]*) continue ;; esac ;; esac
-      while IFS=$'\x1f' read -r n _p prof _a; do
-        case "$n" in ''|\#*) continue ;; esac
-        prof="${prof:-work}"
-        if { [ -n "$NAME" ] && [ "$n" = "$NAME" ]; } || { [ -n "$BSOCK" ] && [ "$(sock_for "$n" "$prof")" = "$BSOCK" ]; }; then
-          NAME="$n"; PROF="$prof"; found=1; break 2
-        fi
-      done < <(awk -F'\t' 'BEGIN{ OFS = sprintf("%c", 31) } { print $1, $2, $3, $4 }' "$f")
-    done
-    [ "$found" = 1 ] || { echo "fleet-project: no project '${NAME:-$BSOCK}'" >&2; exit 1; }
-    SOCK="$(sock_for "$NAME" "$PROF")"; DIR="$(profile_dir "$PROF")/fleet"
+    PROF=""
+    find_project "$NAME" "$BSOCK" || { echo "fleet-project: no project '${NAME:-$BSOCK}'" >&2; exit 1; }
     # The memory's setting as it resolves: the project's marker, then the profile's default
     # (<fleet-dir>/know.privacy, set by `fleet-know privacy --profile`), then include.
     know_label() {
@@ -484,7 +511,15 @@ case "$cmd" in
       IFS=$'\t' read -r cw cwsrc < <(context_window_resolve "$DIR" "$SOCK")
       printf '%-15s %-4s  (context ceiling, from %s; a session takes it when it next starts)\n' \
         context-window "$(context_window_label "$cw")" "$cwsrc"
+      IFS=$'\t' read -r rot rotmode < <(node "$BIN_DIR/../lib/rotate.mjs" config --dir "$DIR" --sock "$SOCK" 2>/dev/null)
+      printf '%-15s %s\n' rotate-at "${rot:-?} — a rotation is offered to master past it (fleet-rotate)"
+      printf '%-15s %s\n' rotate-auto "$([ "${rotmode:-}" = auto ] && echo on || echo off)"
       printf '%-15s %s\n' know "$(know_label)"
+      . "$BIN_DIR/../lib/roles.sh"
+      _rn="$(rules_count "$DIR" "$SOCK")"; _ro=""
+      for _r in $ROLES; do [ "$(role_source "$DIR" "$SOCK" "$_r")" = project ] && _ro="$_ro $_r"; done
+      printf '%-15s %-4s  (standing rules under every brief, from the next spawn: fleet-project rules %s%s)\n' \
+        rules "$_rn" "$NAME" "${_ro:+; own role text for:$_ro}"
       printf '%-15s %s\n' pair "$(pair_label)"
       get_rc=0
       acct="$(node "$BIN_DIR/../lib/accounts.mjs" project-get "$SOCK" 2>/dev/null)"; arc=$?
@@ -581,6 +616,31 @@ case "$cmd" in
       echo "fleet-project: context ceiling for project '$NAME': $(context_window_label "$cw") (from $cwsrc) — sessions pick it up when they next start"
       exit 0
     fi
+    # THE ROTATION LINE AND WHETHER IT ROTATES BY ITSELF (lib/rotate.mjs). Project-wide only, like
+    # the ceiling: the line is about a lead's conversation, and a project has one lead. Validated by
+    # the same parser that reads it, so a value it would not read is refused here, not ignored.
+    if [ "$B" = rotate-at ] || [ "$B" = rotate-auto ]; then
+      [ -z "$SESS" ] || { echo "fleet-project: $B is set for the whole project, not --session" >&2; exit 1; }
+      mkdir -p "$DIR" 2>/dev/null
+      if [ "$B" = rotate-auto ]; then
+        case "$V" in
+          on)  : > "$DIR/$SOCK.rotate-auto" ;;
+          off|default) rm -f "$DIR/$SOCK.rotate-auto" ;;
+          *) echo "fleet-project: rotate-auto takes on or off" >&2; exit 1 ;;
+        esac
+      elif [ "$V" = default ]; then
+        rm -f "$DIR/$SOCK.rotate-at"
+      # Through the environment, not argv: under `node -e` the first argument is process.argv[1],
+      # which is what rotate.mjs asks to know whether it was RUN, so it would run its CLI instead.
+      elif R_JS="$BIN_DIR/../lib/rotate.mjs" R_AT="$V" node -e 'import(process.env.R_JS).then(R => process.exit(R.parseAt(process.env.R_AT) ? 0 : 1))' 2>/dev/null; then
+        printf '%s\n' "$V" > "$DIR/$SOCK.rotate-at"
+      else
+        echo "fleet-project: rotate-at takes compactions, days and size, like 20c,7d,100mb (any of them), off, or default" >&2; exit 1
+      fi
+      IFS=$'\t' read -r rot rotmode < <(node "$BIN_DIR/../lib/rotate.mjs" config --dir "$DIR" --sock "$SOCK" 2>/dev/null)
+      echo "fleet-project: '$NAME' master rotation: past ${rot:-?}, $([ "${rotmode:-}" = auto ] && echo 'rotated by itself between turns' || echo 'offered, never done without a yes') — read at its next Stop"
+      exit 0
+    fi
     # THE MODEL FOR A KIND OF TASK (lib/model-kind.sh): what `fleet-spawn --kind <kind>` starts
     # a worker on. Project-wide, like the ceiling, and it changes no running session — a worker
     # takes its model when it is spawned. `default` drops the entry, so that kind goes back to
@@ -645,7 +705,7 @@ case "$cmd" in
       exit 0 ;;
     esac
     case " $BOUNDARY_SETTINGS " in *" $B "*) ;; *)
-      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
+      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  set <name|-s sock> rotate-auto <on|off>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
     mkdir -p "$DIR" 2>/dev/null
     if [ -n "$SESS" ]; then
       m="$DIR/$SOCK.$SESS.$B"
@@ -664,6 +724,117 @@ case "$cmd" in
         *) echo "fleet-project: set takes on or off for a project (inherit is for --session)" >&2; exit 1 ;;
       esac
       echo "fleet-project: '$(boundary_label "$B")' for project '$NAME': $V"
+    fi
+    ;;
+
+  # ── STANDING RULES AND ROLE TEXTS (lib/roles.sh) ─────────────────────────────
+  # Both are text a person writes and fleet-spawn appends under a brief. One writer for each
+  # file, this one, like every other per-project setting here. The note every change prints is
+  # the one thing a person could not guess: a brief is read once, so a rule changed now reaches
+  # the NEXT worker and none of the running ones.
+  rules|role)
+    . "$BIN_DIR/../lib/roles.sh"
+    NAME=""; BSOCK=""; POS=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -s) BSOCK="${2:?}"; shift 2 ;;
+        --) shift; POS+=("$@"); break ;;
+        *)  POS+=("$1"); shift ;;
+      esac
+    done
+    [ -n "$BSOCK" ] || { NAME="${POS[0]:-}"; POS=("${POS[@]:1}"); }
+    if [ -z "$NAME$BSOCK" ]; then
+      if [ "$cmd" = rules ]; then echo "fleet-project: usage: fleet-project rules <name|-s sock> [show|edit|add \"<rule>\"|rm <n>|clear]" >&2
+      else echo "fleet-project: usage: fleet-project role <name|-s sock> [<implementer|verifier|gate> [show|edit|set \"<text>\"|default]]" >&2; fi
+      exit 1
+    fi
+    PROF=""
+    find_project "$NAME" "$BSOCK" || { echo "fleet-project: no project '${NAME:-$BSOCK}'" >&2; exit 1; }
+    NEW_ONLY="Workers spawned from now on get the change under their brief; running workers keep the brief they were given (fleet-send one the change if it must reach it now)."
+    open_editor() {                    # <file> — the editor fleet-tab and the grid's ^N use
+      local ed="${CLAUDE_FLEET_EDITOR:-${EDITOR:-vi}}"
+      if [ ! -t 1 ] && [ ! -t 0 ]; then
+        echo "fleet-project: edit opens an editor and needs a terminal — without one, use: fleet-project $cmd $NAME $( [ "$cmd" = rules ] && echo 'add "<rule>" / rm <n>' || echo "${R:-<role>} set \"<text>\"")" >&2
+        exit 1
+      fi
+      # Word-split on purpose: an EDITOR of `code -w` is a command and its flag.
+      # shellcheck disable=SC2086
+      $ed "$1" </dev/tty >/dev/tty || { echo "fleet-project: the editor ($ed) exited non-zero — the file is as it left it: $1" >&2; exit 1; }
+    }
+    mkdir -p "$DIR" 2>/dev/null
+    if [ "$cmd" = rules ]; then
+      F="$DIR/$SOCK.rules"
+      rules_said() {
+        local n; n="$(rules_count "$DIR" "$SOCK")"
+        echo "fleet-project: '$NAME' has $n standing rule$([ "$n" = 1 ] || echo s). $NEW_ONLY"
+      }
+      case "${POS[0]:-show}" in
+        show)
+          n="$(rules_count "$DIR" "$SOCK")"
+          if [ "$n" = 0 ]; then
+            echo "fleet-project: '$NAME' has no standing rules. Add one:  fleet-project rules $NAME add \"<rule>\"   (or: edit)"
+          else
+            echo "Standing rules for '$NAME' — fleet-spawn puts these under every brief ($F):"
+            rules_list "$DIR" "$SOCK" | awk '{ printf "  %d. %s\n", NR, $0 }'
+          fi ;;
+        edit)
+          if [ ! -f "$F" ]; then
+            { echo "# Standing rules for $NAME, one per line. fleet-spawn numbers them under the brief of"
+              echo "# every worker it starts in this project, so a lead never re-types them."
+              echo "# A line that starts with \"# \" is a comment (\"#396 is the owner's\" is still a rule)."
+              echo "# A change reaches workers spawned AFTER it; running ones keep the brief they got."; } > "$F"
+          fi
+          open_editor "$F"; rules_said ;;
+        add)
+          r="$(printf '%s' "${POS[*]:1}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"
+          [ -n "$r" ] || { echo "fleet-project: rules add takes the rule's text: fleet-project rules $NAME add \"<rule>\"" >&2; exit 1; }
+          case "$r" in '#'|'# '*) echo "fleet-project: a rule that starts with \"# \" reads as a comment — drop the space or the #" >&2; exit 1 ;; esac
+          printf '%s\n' "$r" >> "$F"; rules_said ;;
+        rm)
+          k="${POS[1]:-}"; n="$(rules_count "$DIR" "$SOCK")"
+          case "$k" in ''|*[!0-9]*) echo "fleet-project: rules rm takes a rule's number (fleet-project rules $NAME shows them)" >&2; exit 1 ;; esac
+          { [ "$k" -ge 1 ] && [ "$k" -le "$n" ]; } || { echo "fleet-project: '$NAME' has no rule $k (it has $n)" >&2; exit 1; }
+          # The same predicate rules_list counts with, so rule N here is rule N in `show`.
+          tmp="$F.$$.tmp"
+          awk -v k="$k" '
+            /^[[:space:]]*#([[:space:]]|$)/ { print; next }
+            { t = $0; sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); sub(/^([-*•]|[0-9]+[.)])[[:space:]]+/, "", t) }
+            t == "" { print; next }
+            { if (++i == k) next; print }' "$F" > "$tmp" && mv -f "$tmp" "$F" || { rm -f "$tmp"; exit 1; }
+          rules_said ;;
+        clear) rm -f "$F"; rules_said ;;
+        *) echo "fleet-project: rules takes show, edit, add \"<rule>\", rm <n> or clear" >&2; exit 1 ;;
+      esac
+    else
+      R="${POS[0]:-}"
+      if [ -z "$R" ]; then
+        echo "Roles for '$NAME' — fleet-spawn --role <role> puts the role's text under the brief:"
+        for r in $ROLES; do
+          printf '  %-12s %-9s %s\n' "$r" "$(role_source "$DIR" "$SOCK" "$r")" "$(role_label "$r")"
+        done
+        echo "  (built-in = the default text; project = this project's own; none = adds nothing. Show one: fleet-project role $NAME <role>)"
+        exit 0
+      fi
+      role_valid "$R" || { echo "fleet-project: unknown role '$R' (known: $ROLES)" >&2; exit 1; }
+      F="$DIR/$SOCK.role-$R"
+      case "${POS[1]:-show}" in
+        show)
+          echo "Role '$R' for '$NAME' ($(role_source "$DIR" "$SOCK" "$R") text):"
+          t="$(role_text "$DIR" "$SOCK" "$R")"; printf '%s\n' "${t:-  (none — a $R spawn adds nothing)}" ;;
+        edit)
+          [ -f "$F" ] || role_text "$DIR" "$SOCK" "$R" > "$F"
+          open_editor "$F"
+          echo "fleet-project: role '$R' for '$NAME' now uses this project's text ($F; 'default' goes back to the built-in). $NEW_ONLY" ;;
+        set)
+          t="${POS[*]:2}"
+          [ -n "${t//[[:space:]]/}" ] || echo "fleet-project: an empty text means a $R spawn adds nothing for '$NAME' ('default' goes back to the built-in)" >&2
+          printf '%s\n' "$t" > "$F"
+          echo "fleet-project: role '$R' for '$NAME' now uses this project's text. $NEW_ONLY" ;;
+        default|unset)
+          rm -f "$F"
+          echo "fleet-project: role '$R' for '$NAME' is back on the built-in text. $NEW_ONLY" ;;
+        *) echo "fleet-project: role $R takes show, edit, set \"<text>\" or default" >&2; exit 1 ;;
+      esac
     fi
     ;;
 
@@ -697,6 +868,7 @@ case "$cmd" in
     echo "  fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]" >&2
     echo "  fleet-project set <name|-s sock> review-<model|level|stalled|rounds> <value|default>" >&2
     echo "  fleet-project set <name|-s sock> context-window <300k|off|default>" >&2
+    echo "  fleet-project set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  rotate-auto <on|off>" >&2
     echo "  fleet-project set <name|-s sock> model-<verify|ci|docs|video|build> <model|default>" >&2
     echo "  fleet-project set <name|-s sock> model <model|default>" >&2
     echo "  fleet-project set <name|-s sock> know <include|private|sealed|exclude|default>" >&2
@@ -705,5 +877,7 @@ case "$cmd" in
     echo "  fleet-project set --profile <p> pair <share|hide|default>" >&2
     echo "  fleet-project pair [--json]" >&2
     echo "  fleet-project get <name|-s sock> [--session S]" >&2
+    echo "  fleet-project rules <name|-s sock> [show|edit|add \"<rule>\"|rm <n>|clear]" >&2
+    echo "  fleet-project role <name|-s sock> [<implementer|verifier|gate> [show|edit|set \"<text>\"|default]]" >&2
     exit 1 ;;
 esac

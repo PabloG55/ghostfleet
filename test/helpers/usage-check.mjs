@@ -212,7 +212,7 @@ try {
     const st = await until(sheetText, 4000);
     await shot('sheet');
     const want = ['switch at 97% of the 5h or 7d limit, spending the week that ends first',
-      "on 'main' by hand — held there until it reaches the threshold or runs out",
+      "on 'main' by hand — held there: left only while it is spent, and gone back to once it has room",
       'personal' + en['acct.profExhausted'].replace('{until}', en['acct.until'].replace('{at}', '17:00'))];
     for (const p of V.on.profiles) for (const a of p.accounts) {
       want.push(a.state + (a.active && a.state !== 'active' ? ' (active)' : ''));

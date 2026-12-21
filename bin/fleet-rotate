@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# fleet-rotate [-s SOCK] <session> [--why "<line>"]
+#                                 start <session> on a FRESH conversation in the same slot, seeded
+#                                 with the fleet's state; waits for its turn to end, never mid-turn
+# fleet-rotate [-s SOCK] <session> --later     not now: the offer goes quiet until the conversation
+#                                              has grown by another quarter of the line
+# fleet-rotate [-s SOCK] <session> --status    where it stands against the line, and what is pending
+# fleet-rotate [-s SOCK] <session> --cancel    drop a rotation that has not fired yet
+#
+# Why a lead rotates, where the line is (20 compactions, 7 days or 100 MB by default, per project:
+# the project's rotate-at setting) and what the handoff carries: lib/rotate.mjs. The swap itself
+# is lib/agent-switch.sh's: the request returns at once, a detached watcher waits for the pane to
+# read idle, and a fresh claude that never reaches its prompt is replaced by the old conversation,
+# resumed. So this is safe to run from inside the session it rotates: it fires after the turn that
+# ran it has ended.
+#
+# What it leaves: the old conversation, untouched on disk (its id is in the handoff and in
+# <fleet-dir>/<sock>.<session>.rotations; `fleet-open <id> --as <name>` opens it beside the new
+# one), its open ledger items carried to the new one, and the slot's resume target (.last, a
+# placement in .owner that named the old id, .convs.json) moved to the new conversation, so an
+# /exit or a crash afterwards resumes the NEW one.
+set -uo pipefail
+
+_self="${BASH_SOURCE[0]}"
+while [ -L "$_self" ]; do _l="$(readlink "$_self")"; case "$_l" in /*) _self="$_l" ;; *) _self="$(dirname "$_self")/$_l" ;; esac; done
+BIN_DIR="$(cd "$(dirname "$_self")" && pwd)"
+LIB_DIR="$(cd "$BIN_DIR/../lib" && pwd)"
+SWITCH="$LIB_DIR/agent-switch.sh"
+
+FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
+export CLAUDE_FLEET_DIR="$FLEET_DIR"
+SOCK="${CLAUDE_FLEET_SOCK:-}"
+# $TMUX before the env var, as every fleet command does: a --resume'd session can hold a stale
+# CLAUDE_FLEET_SOCK. -s overrides both.
+_t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
+
+usage() { sed -n '2,8p' "$_self" | sed 's/^# \{0,1\}//'; }
+MODE=rotate; WHY=""; POS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s)       SOCK="${2:-}"; shift 2 2>/dev/null || shift $# ;;
+    --why)    WHY="${2:-}"; shift 2 2>/dev/null || shift $# ;;
+    --later)  MODE=later; shift ;;
+    --status) MODE=status; shift ;;
+    --cancel) MODE=cancel; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "fleet-rotate: unknown flag '$1'" >&2; usage >&2; exit 1 ;;
+    *) POS+=("$1"); shift ;;
+  esac
+done
+SESSION="${POS[0]:-}"
+[ -n "$SESSION" ] && [ "${#POS[@]}" -eq 1 ] || { usage >&2; exit 1; }
+[ -n "$SOCK" ] || { echo "fleet-rotate: no fleet socket — run it in a fleet session or pass -s <sock>" >&2; exit 1; }
+case "$SESSION" in */*|.*|-*|*[!A-Za-z0-9._~+-]*) echo "fleet-rotate: bad session name '$SESSION'" >&2; exit 1 ;; esac
+case "$SOCK" in */*|.*|-*|*[!A-Za-z0-9._~+-]*) echo "fleet-rotate: bad socket '$SOCK'" >&2; exit 1 ;; esac
+K="$FLEET_DIR/$SOCK.$SESSION"
+alive() { tmux -L "$SOCK" has-session -t "=$SESSION" 2>/dev/null; }
+
+case "$MODE" in
+  later)
+    node "$LIB_DIR/rotate.mjs" later --dir "$FLEET_DIR" --sock "$SOCK" --slot "$SESSION"
+    exit $? ;;
+  cancel)
+    if [ "$(tr -d '[:space:]' < "$K.switch" 2>/dev/null)" = rotate ]; then
+      rm -f "$K.switch"; echo "fleet-rotate: $SESSION's rotation cancelled"
+    else
+      echo "fleet-rotate: no rotation pending for $SESSION"
+    fi
+    exit 0 ;;
+  status)
+    st="$(bash "$SWITCH" state "$FLEET_DIR" "$SOCK" "$SESSION" 2>/dev/null)"
+    id=""; tr=""
+    IFS=$'\x1f' read -r id tr _ <<< "$("$BIN_DIR/fleet-hibernate" --resolve "$SOCK" "$SESSION" 2>/dev/null)"
+    if [ -n "$id" ] && [ -n "$tr" ] && [ -f "$tr" ]; then
+      echo "fleet-rotate: $SESSION is on $id"
+      echo "  $(node "$LIB_DIR/rotate.mjs" measure --dir "$FLEET_DIR" --sock "$SOCK" --slot "$SESSION" --id "$id" --transcript "$tr")"
+    else
+      echo "fleet-rotate: $SESSION has no conversation to measure (not running, or no turn yet)"
+    fi
+    [ "$st" = rotating ] && echo "  pending: rotation, waiting for its turn to end"
+    case "$st" in failed*) echo "  last:    ${st#failed }" ;; esac
+    [ -s "$K.rotations" ] && echo "  rotated: $(wc -l < "$K.rotations" | tr -d ' ') time(s), last $(tail -1 "$K.rotations" | jq -r '"\(.at / 1000 | floor | todate): \(.from) -> \(.to)"' 2>/dev/null)"
+    exit 0 ;;
+esac
+
+alive || { echo "fleet-rotate: $SESSION is not running on $SOCK — nothing to rotate" >&2; exit 1; }
+res="$(CLAUDE_FLEET_ROTATE_WHY="$WHY" bash "$SWITCH" request "$FLEET_DIR" "$SOCK" "$SESSION" rotate 2>&1)"
+case "$res" in
+  pending-busy) echo "fleet-rotate: $SESSION rotates when its current turn ends (fleet-rotate $SESSION --cancel to drop it)" ;;
+  pending)      echo "fleet-rotate: rotating $SESSION now — the old conversation is kept; the new one's first message is the handoff" ;;
+  not-claude*)  echo "fleet-rotate: $SESSION runs ${res#not-claude }; rotation is for claude sessions" >&2; exit 1 ;;
+  switching*)   echo "fleet-rotate: $SESSION has an agent switch pending (${res#switching }); rotate after it lands" >&2; exit 1 ;;
+  not-running)  echo "fleet-rotate: $SESSION is not running — nothing to rotate" >&2; exit 1 ;;
+  *)            echo "fleet-rotate: ${res:-no answer from the switch}" >&2; exit 1 ;;
+esac

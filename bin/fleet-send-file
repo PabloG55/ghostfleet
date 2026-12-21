@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# fleet-send-file — hand a file to a session on the paired machine; `fleet-send-file --help`.
+# A launcher, like bin/fleet-find: the work is bin/fleet-send-file.mjs, and this puts it on PATH
+# with a readable error when node is missing.
+set -uo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+command -v node >/dev/null 2>&1 || { echo "fleet-send-file: node is required (>=18)" >&2; exit 1; }
+exec node --no-warnings "$(cd "$(dirname "$src")" && pwd)/fleet-send-file.mjs" "$@"
