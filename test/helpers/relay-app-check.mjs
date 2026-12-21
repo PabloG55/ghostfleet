@@ -28,6 +28,7 @@
 // boot's language not read by the client (web/ui/lang.js), the machine's saved choice read after
 // the page's, the sheet's check of a pasted code before the passkey, and the relay's QR drawn with
 // the tailnet's typed code under it.
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +37,7 @@ import http from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { rmDir } from './reap.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 import { joinCode, parseJoinCode } from '../../lib/relay/join-code.mjs';
 import { TABLES } from '../../web/relay/src/words.js';
@@ -110,7 +112,7 @@ function decode(m) {
 const D = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-app-'));
 // RELAY_APP_KEEP=1 keeps it, with the relay's and the machine's logs, for a run that needs reading.
 if (process.env.RELAY_APP_KEEP) process.stderr.write(`keeping ${D}\n`);
-else cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
+else cleanups.push(() => rmDir(D));
 
 // A process of this check's own, stopped by the pid it was given and by nothing broader.
 function own(args, env, log) {

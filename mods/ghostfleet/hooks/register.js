@@ -42,7 +42,7 @@ import {
   SETTING_REFUSAL, failedClosed, answerCalls, JARVIS_TOOLS, fleetTool, callArgs, markerSock,
   jarvisMightAct,
 } from './guard-shape.js'
-import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWake, heldRuns } from './band-shape.js'
+import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWake, heldRuns, rotateOffer, rotateRuns } from './band-shape.js'
 import {
   ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
@@ -66,7 +66,7 @@ import {
 import { PEEK_WINDOW } from './peek-window.js'
 import {
   spoolOf, entryId, waiting, staleReceipts, replyOf, replyMarker, armedMarker, isTurnOf,
-  commandOf, failureOf, headOf, hostRefusal,
+  commandOf, failureOf, headOf, hostRefusal, sayings, sayOf,
 } from './handoff.js'
 
 // ── the record ──────────────────────────────────────────────────────────────
@@ -519,7 +519,7 @@ async function sessionUnbound($) {
 // process of this conversation wrote is that one's to withdraw.
 async function withdraw($, dir) {
   if (!dir) return
-  for (const name of ['.ready', '.drafts']) {
+  for (const name of ['.ready', '.drafts', '.says']) {
     const who = await bounded($, $.fs.read(`${dir}/${name}`), IO_MS, null)
     if (typeof who === 'string' && Number(who.trim()) === pid) await runBounded($, ['rm', '-f', `${dir}/${name}`])
   }
@@ -528,6 +528,7 @@ async function withdraw($, dir) {
 async function advertise($, dir) {
   await writeSpool($, dir, '.ready', `${pid}\n`)
   await writeSpool($, dir, '.drafts', `${pid}\n`)
+  await writeSpool($, dir, '.says', `${pid}\n`)
 }
 
 // Asked again while unbound, at most every REPROBE_MS: bound now, it delivers from here on.
@@ -577,14 +578,20 @@ async function clearReceipts($, dir, names) {
 
 // One at a time, and only while idle: a prompt claimed mid-turn would sit inside the
 // engine, where fleet-send can no longer take it back and nothing shows it waiting.
+//   A MESSAGE THIS SESSION SENDS is the exception, and is sent mid-turn: the agent that asked
+// for it is running fleet-send from inside its own turn and waiting on the receipt, so a send
+// held for the turn's end would never be made (MESSAGES, below). The spool is listed during a
+// turn only for that, once a tick, and nothing else in it is touched until the turn ends.
 async function deliverTick($) {
   if (!claiming && pending && !turnRunning) await expirePending($)
-  if (claiming || pending || turnRunning || !spool) return
+  if (claiming || !spool) return
   claiming = true
   try {
-    if (unbound) await reprobe($)
     const entries = await bounded($, $.fs.list(spool), IO_MS, null)
     if (!entries) return
+    await answerSays($, entries)
+    if (pending || turnRunning) return
+    if (unbound) await reprobe($)
     await answerDrafts($, entries)
     const nowMs = await $.clock.now()
     const old = staleReceipts(entries, nowMs)
@@ -619,7 +626,10 @@ async function deliverTick($) {
     // (fleet-send --owner; ledger.js deliverySource), recorded as the person's.
     // `kind: "explain"`: a request to explain one ledger item to the person (fleet-ledger
     // explain), no item of its own; its turn's answer is kept on that item (EXPLÍCAME).
-    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain' }
+    // `kind: "readonly"` / `"changes"`: a lead's brief the sender said asks for no change, or
+    // for one (fleet-send --read-only / --changes): it is a brief all the same, and the mark
+    // only decides whether its answer needs proof (ledger.js readOnlyBrief).
+    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain', ...readOnlyMark(entry.kind) }
     // The ledger's item for it is made HERE: a plugin's own submit passes every prompt.submit
     // hook but its own, so LEDGER's never sees it.
     await ledgerDelivery($, pending)
@@ -758,7 +768,7 @@ async function resumeSent($, dir, ids) {
     const text = entry && typeof entry.text === 'string' ? entry.text : ''
     const p = {
       id, text, command: commandOf(text), reply: replyOf(entry), at: nowMs, resumed: true,
-      nudge: entry?.kind === 'nudge', owner: entry?.kind === 'owner', explain: entry?.kind === 'explain',
+      nudge: entry?.kind === 'nudge', owner: entry?.kind === 'owner', explain: entry?.kind === 'explain', ...readOnlyMark(entry?.kind),
       ...(kept && kept.id === id ? { ledgered: kept.ledgered, ledgerMade: kept.made } : {}),
     }
     if (i === all.length - 1) { pending = p; continue }
@@ -806,6 +816,46 @@ async function deliveryStart($) {
     if (poll) poll.cancel()
     poll = $.clock.every(POLL_MS, () => { void deliverTick($) })
   })(), IO_MS * 6, null)
+}
+
+// ── MESSAGES ────────────────────────────────────────────────────────────────
+//
+// A message from this session to another one, sent as THIS SESSION'S, not typed into the
+// other's box. bin/fleet-send used to deliver everything by paste, so a worker's question to
+// its lead arrived in the lead's pane as a `❯` prompt, indistinguishable from the owner's own
+// words, and a paste into a lead that was mid-turn queued behind that turn. Claude Code has a
+// channel for exactly this, the one SendMessage uses: `$.session.send` delivers to another
+// session by its peer name, framed there as a message from this one, into a running turn at
+// its next step or as a turn of its own when the session is idle.
+//   The agent could call SendMessage itself, and may. The sender here is the shell instead,
+// because fleet-send is what every brief, skill and habit already names for "tell the lead",
+// and because the shell knows what the agent does not: whether the target is a Claude session
+// on this machine's registry at all, and so whether the paste has to stand in. fleet-send
+// leaves `<id>.say` in THIS session's spool, this sends it, and the receipt says whether the
+// host queued it, so fleet-send can paste when it did not, and say which way it went.
+//   CLAIMED BY RENAME like a prompt, so a message is never both sent and pasted: fleet-send
+// takes an unclaimed `.say` back (.say -> .unsaid) when its window closes, and the mod's claim
+// (.say -> .saying) fails if it lost that race.
+//   A process with no session bound sends nothing and advertises no `.says`: the sender pastes,
+// as for a session with no mod. Its receipt says so, so a sender that read an old `.says` is
+// not left waiting out its window.
+
+async function answerSays($, entries) {
+  for (const id of sayings(entries)) {
+    const took = await runBounded($, ['mv', `${spool}/${id}.say`, `${spool}/${id}.saying`])
+    if (took?.exitCode !== 0) continue                   // taken back under us: it is theirs
+    const msg = sayOf(await readRecord($, `${spool}/${id}.saying`))
+    let out
+    if (!msg) out = { isDelivered: false, reason: 'unreadable message' }
+    else if (unbound) out = { isDelivered: false, reason: UNBOUND_WHY }
+    else {
+      const r = await bounded($, Promise.resolve().then(() => $.session.send({ to: msg.to, text: msg.text })), IO_MS * 2, null)
+      out = r && r.isDelivered === true ? { isDelivered: true }
+        : { isDelivered: false, reason: (r && typeof r.reason === 'string' && r.reason) || 'the host did not answer the send' }
+    }
+    await writeSpool($, spool, `${id}.said`, JSON.stringify({ id, ...out }))
+    await runBounded($, ['rm', '-f', `${spool}/${id}.saying`])
+  }
 }
 
 // ── THE DRAFT, KEPT ACROSS A SLEEP ───────────────────────────────────────────
@@ -882,7 +932,7 @@ async function deliveryEnd($) {
   const dir = spool
   spool = ''
   deliverSid = ''
-  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`], { timeoutMs: 400 }), 450, null)
+  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`, `${dir}/.says`], { timeoutMs: 400 }), 450, null)
 }
 
 // ── wiring ──────────────────────────────────────────────────────────────────
@@ -1311,6 +1361,23 @@ async function heldOf($, dir, entries, sock, me, nowMs) {
   return held ? { ...held, asOf: Math.floor(nowMs / 60_000) * 60_000 } : null
 }
 
+// A ROTATION ON OFFER (lib/rotate.mjs, band-shape.js rotateOffer): its own key, not the team's,
+// because a master with no workers has no team row and is exactly the lead that runs alone for
+// months. Read from the producer's file each tick; only an offer for this conversation draws.
+const ROTATE = /** @type {const} */ ({ plugin: 'ghostfleet', key: 'rotate' })
+async function rotateRefresh($) {
+  const who = await identity($, await ownRecord($))
+  let offer = null
+  if (who.sock && who.slot) {
+    const dir = await fleetDir($)
+    const text = await soon($, $.fs.read(`${dir}/${who.sock}.${who.slot}.rotate-offer`), '')
+    offer = text ? rotateOffer(text, await $.session.id()) : null
+  }
+  const cur = await soon($, $.state.get(ROTATE), null)
+  if (JSON.stringify((cur && cur.value) || null) === JSON.stringify(offer)) return
+  await soon($, $.state.set(ROTATE, offer), null)
+}
+
 async function refreshPrs($) {
   if (!lead) return
   const { me, dir, sock } = lead
@@ -1343,8 +1410,10 @@ async function onBandRender($, e, next) {
   const hold = value && value.held ? heldRuns(value.held, value.held.asOf, e.props.bodyColumns) : null
   const led = (await $.state.get(LEDGER)).value
   const book = led ? ledgerRuns(led, led.asOf, e.props.bodyColumns) : null
+  const rot = (await $.state.get(ROTATE)).value
+  const turn = rot ? rotateRuns(rot, e.props.bodyColumns) : null
   const below = await next(e)
-  if (!team && !hold && !book) return below
+  if (!team && !hold && !book && !turn) return below
   const { Box, Text } = $.ui.resolve(e)
   const row = (runs, k) => h(Box, { key: k, flexDirection: 'row' },
     ...runs.map((r, i) => h(Text, {
@@ -1352,7 +1421,7 @@ async function onBandRender($, e, next) {
       ...(r.color ? { color: r.color } : {}), ...(r.dim ? { dimColor: true } : {}), ...(r.bold ? { bold: true } : {}),
     }, r.text)))
   return h(Box, { flexDirection: 'column' }, ...(hold ? [row(hold, 'held')] : []), ...(team ? [row(team, 'team')] : []),
-    ...(book ? [row(book, 'ledger')] : []), ...(below ? [below] : []))
+    ...(book ? [row(book, 'ledger')] : []), ...(turn ? [row(turn, 'rotate')] : []), ...(below ? [below] : []))
 }
 
 // Started from onSessionStart (one session.start hook per module), after the record exists.
@@ -1360,7 +1429,8 @@ function startBand($) {
   if (bandTick) bandTick.cancel()
   if (prTick) prTick.cancel()
   refresh($).catch(() => {})
-  bandTick = $.clock.every(BAND_TICK_MS, () => { refresh($).catch(() => {}); ledgerRefresh($).catch(() => {}) })
+  rotateRefresh($).catch(() => {})
+  bandTick = $.clock.every(BAND_TICK_MS, () => { refresh($).catch(() => {}); ledgerRefresh($).catch(() => {}); rotateRefresh($).catch(() => {}) })
   prTick = $.clock.every(BAND_PR_MS, () => { refreshPrs($).catch(() => {}) })
 }
 
@@ -1696,7 +1766,7 @@ async function ledgerPromptSubmit($, e, next) {
     const base = answered ? answered.ledger : l
     // A message that settled a question is that question's answer on record (ownerAnswers);
     // quoted as `asked` on the reply too, it would be the same decision twice.
-    return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true } : {}) }, ids, made)
+    return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true, readOnly: via && via.readOnly } : {}) }, ids, made)
       || (answered ? base : null)
   }) : null
   if (!cur) {
@@ -1796,7 +1866,13 @@ async function pastedBy($, text, nowMs) {
   const rest = lines.filter((_, j) => j !== k).map(m => [m.at, m.kind, m.reply ? 1 : 0, Number.isFinite(m.size) ? m.size : ''].join('\t'))
   if (rest.length) await writeSpool($, dir, `${rec.sock}.${rec.slot}.pasted`, `${rest.join('\n')}\n`)
   else await runBounded($, ['rm', '-f', file])
-  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply } : null
+  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply, ...readOnlyMark(hit.kind) } : null
+}
+// The sender's word on whether a brief asks for a change, as a delivery carries it: `readonly`
+// and `changes` are kinds on the wire (the handoff entry, the queue record, the paste mark) and a
+// brief either way, so only this reads them.
+function readOnlyMark(kind) {
+  return kind === 'readonly' ? { readOnly: true } : kind === 'changes' ? { readOnly: false } : {}
 }
 
 async function ledgerTurnStart($, e) {
@@ -1841,7 +1917,7 @@ async function ledgerDelivery($, p) {
   if (source) await changeLedger($, l => {
     const answered = source === 'user' ? settleQuestions(l, p.text, { at, choiceTurn: askTurnOf(l) }) : null
     const base = answered ? answered.ledger : l
-    return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet' }, ids, made) || (answered ? base : null)
+    return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
   if (source === 'user') notePerson(p.text)
   // `ledgered` is every item it names (its turn stamps them); `ledgerMade` only the ones it
@@ -1877,7 +1953,7 @@ async function ledgerFleetItem($, p, turnId) {
   if (!source) return
   if (source === 'user') personTurns = [...personTurns, turnId].slice(-4)
   const at = await $.clock.now()
-  await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet' }))
+  await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet', readOnly: p.readOnly }))
 }
 
 // Kept for the last few turns only: a turn that never completes (a crash, a reload) must

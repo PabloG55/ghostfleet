@@ -160,12 +160,23 @@ try {
     //   An open on a slow runner once drew "no sea" and said nothing more; a fixture read held 16 s
     // gives that message, and a page started on the last one's storage does not. So the message
     // now says what the page was doing, and a navigation that never arrives says what it answered
-    // (a 404 answers with an errorText and still arrives, so that alone is not the test).
+    // (a 404 answers with an errorText and still arrives, so that alone is not the test), and
+    // every document the tab committed after it was sent. A navigation can arrive and be gone
+    // again before the first read: an earlier one still in flight commits over it a few ms later,
+    // and the tab is never seen where it was sent (`reload`, below, is the case that did this).
+    const commits = [];
+    b.onEvent((m, p) => { if (m === 'Page.frameNavigated' && p.frame && !p.frame.parentId) commits.push(p.frame); });
+    const committed = (from, r) => {
+      const went = commits.slice(from).map((f) => (r && r.loaderId && f.loaderId === r.loaderId ? `${f.url} (this navigation)` : f.url));
+      return went.length ? went.join(', then ') : 'nothing';
+    };
     const reach = async (to) => {
+      const from = commits.length;
       const r = await b.call('Page.navigate', { url: to });
       if (!(await until((h) => location.href.split('#')[0] === h.split('#')[0], 10000, to))) {
         const at = await b.evaluate(() => location.href).catch(() => 'nowhere that answered');
-        throw new Error(`${size}: the tab never reached ${to}: it is at ${at}${r && r.errorText ? `, and the navigation said ${r.errorText}` : ''}`);
+        throw new Error(`${size}: the tab never reached ${to}: it is at ${at}; the navigation answered `
+          + `${r && r.errorText ? r.errorText : 'with no error'}, and the tab committed ${committed(from, r)}`);
       }
     };
     const open = async (variant = '', { keep = false } = {}) => {
@@ -176,6 +187,34 @@ try {
         await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; });
       }
       await reach(url);
+      await land(variant || 'default');
+    };
+    // A RELOAD IS A NAVIGATION, AND THE STEP AFTER IT WAITS FOR IT LIKE ANY OTHER. It was asked of
+    // the page (`location.reload()`, not awaited), and the next step was an open, whose first
+    // navigation (about:blank) then raced it. Which one won was decided by the order the browser
+    // heard them in, 2 to 3 ms apart on an idle desk. Reload first: about:blank cancelled it, and
+    // the rows below read a fresh load, never the reload they are named for. Reload second (the
+    // page's request reaches the browser late when its renderer is starved): about:blank committed
+    // and the reload committed over it 5 ms later, so no 80 ms read ever saw about:blank, and the
+    // open gave up after 10 s "at index.html#/" with a navigation that had answered no error. Seen
+    // on two CI legs, each at this step. With the renderer throttled 20 times, 7 of 20 such pairs
+    // ended on the reloaded page.
+    //   Now the reload is the browser's own (Page.reload, as a person's reload button is), the old
+    // document is marked first, and the step waits for a document without that mark and then for
+    // its sea, as an open does. Nothing else is in flight when the next open starts, and the rows
+    // read the page the reload drew.
+    const reload = async () => {
+      await b.evaluate(() => { window.__seaDoc = 'before the reload'; return null; });
+      const from = commits.length;
+      await b.call('Page.reload', {});
+      if (!(await until(() => !window.__seaDoc, 10000))) {
+        const at = await b.evaluate(() => `${location.href} (${window.__seaDoc || 'unmarked'})`).catch(() => 'nowhere that answered');
+        throw new Error(`${size}: the reload never replaced the page: it is at ${at}, and the tab committed ${committed(from)}`);
+      }
+      await land('default, reloaded');
+    };
+    // The page the tab is on draws its sea, settles, and is marked.
+    const land = async (label) => {
       // THE WAIT IS FOR WHAT EVERY ROW BELOW READS, AND IT SAYS SO WHEN IT RUNS OUT. `until` answers
       // null on a timeout, and this one's answer went unread: a page that drew no sea in time went
       // on, and the first row to touch the camera died on `null.style` — a TypeError that names an
@@ -198,7 +237,7 @@ try {
             + `${navigator.serviceWorker && navigator.serviceWorker.controller ? 'a worker in control' : 'no worker in control'}, `
             + `${fx.length} fixture reads back, the slowest ${slowest} ms; it reads: "${text}")`;
         }).catch(() => 'a page that did not answer');
-        throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${variant || 'default'}): ${seen}`);
+        throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${label}): ${seen}`);
       }
       // Settled: the count of boats has not changed for a moment, and the camera is not flying.
       let last = -1;
@@ -334,8 +373,7 @@ try {
 
     // ── places that never move ──────────────────────────────────────────────────────────────
     const p0 = await places(), c0 = await cells();
-    await b.evaluate(() => location.reload());
-    await open('', { keep: true });
+    await reload();
     is(`${size}: after a reload every fleet and boat stands where it stood`, 'none moved', unmoved(p0, await places()));
     is(`${size}: ...in the same places on the sea`, c0, await cells());
     // The same browser, a project more: the cells this browser gave are kept (sea-layout.js
@@ -360,16 +398,51 @@ try {
     // ── the camera: in by a tap or ⏎, back by Esc or back ───────────────────────────────────
     await open();
     const flag = (p) => b.evaluate((x) => { document.querySelector(`.sea-flag[data-project="${x}"]`)?.click(); return null; }, p);
-    // Partway through the flight (420 ms), after the render the tap set off: the sea says it is
-    // flying, and the boats hold their bob while the camera moves.
-    const mid = await b.evaluate(async () => {
-      document.querySelector('.sea-flag[data-project="acme-api"]').click();
-      await new Promise(r => setTimeout(r, 150));
-      const m = document.querySelector('.sea-map');
-      const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
-      return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
-    });
-    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', mid);
+    // Partway through the flight (420 ms), at the render that marks the camera close: the sea says
+    // it is flying, and the boats hold their bob while the camera moves. READ AT THAT RENDER, NOT AT
+    // A FIXED TIME, AND WITH A FLIGHT THAT HAS A MIDDLE.
+    //   The class is set by the flight's own frames (sea.jsx apply, once the scale passes closeAt,
+    // then setNear and a render), while data-moving is set by the tap itself; read 150 ms after the
+    // tap, a slow runner's first frames had not come yet and the row said "flying far" of a flight
+    // that went on to land as it should. So the read waits for the class to change (a
+    // MutationObserver, which runs before the next frame can end the flight), and gives up at 3 s
+    // with whatever is there.
+    //   And the flight is told its time by its frames, not by the wall: its nth frame is given n × 50
+    // ms since the tap, so it is nine frames long however late each one comes. On the wall's time a
+    // frame later than the whole flight (macOS runners have drawn frames 500 ms late) is the whole
+    // flight: the camera lands, data-moving goes, and only then does the render that says near
+    // come, so the row read "still near 20 bobbing" of a camera that never was close and moving at
+    // once. That is a flight with no middle, not a sea that bobs in flight; the frames are what is
+    // asked about here, so they are what is held.
+    //   The second flight runs with every frame held 500 ms, longer than the flight: the 150 ms read
+    // said "flying far" of it, and the wait on the wall's time said "still near".
+    const inFlight = (late) => b.evaluate(async (late) => {
+      const m = document.querySelector('.sea-map'), raf = window.requestAnimationFrame;
+      const t0 = performance.now(), nth = new Map();
+      window.requestAnimationFrame = (cb) => {
+        const n = (nth.get(cb) || 0) + 1;
+        nth.set(cb, n);
+        const go = () => raf.call(window, () => cb(t0 + n * 50));
+        return late ? setTimeout(go, late) : go();
+      };
+      const read = () => {
+        const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
+        return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
+      };
+      try {
+        return await new Promise((done) => {
+          const end = () => { o.disconnect(); clearTimeout(cap); done(read()); };
+          const o = new MutationObserver(() => { if (m.classList.contains('near')) end(); });
+          const cap = setTimeout(end, 3000);
+          o.observe(m, { attributes: true, attributeFilter: ['class'] });
+          document.querySelector('.sea-flag[data-project="acme-api"]').click();
+        });
+      } finally { window.requestAnimationFrame = raf; }
+    }, late);
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves, with every frame of the flight 500 ms late`, 'flying near 0 bobbing', await inFlight(500));
+    await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
+    await open();
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', await inFlight(0));
     await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
     let s = await state();
     is(`${size}: a tap on a fleet's flag flies the camera to it`, { near: true, entry: 'acme-api', hud: 'acme-api' }, s);
@@ -574,13 +647,13 @@ try {
     // ── legible over the brightest water ──────────────────────────────────────────────────────
     // Every boat name and every word on a flag reads at 4.5:1 or more over the brightest water the
     // sea draws, asked of the pixels: the water alone (the world, the bar, the moon and the
-    // since-you-left card hidden: the card is an opaque panel, and its white heading read as the
-    // brightest water, 1.46:1), photographed across its cycle, its brightest pixel taken, and each
+    // since-you-left and permission cards hidden: each is an opaque panel over the sea, not water, and
+    // its white heading read as the brightest water, 1.46:1), photographed across its cycle, its brightest pixel taken, and each
     // label's own colour laid over it (a flag's over its own ground, laid over the water). A name's
     // shadow is not counted. A label dimmed by the search is not one to read, and is left out.
     const legible = async () => {
       if (!(await until(() => document.querySelectorAll('.sea-world .fboat-name').length && document.querySelectorAll('.sea-world .sea-flag').length, 8000))) return 'no sea drawn to read';
-      await b.evaluate(() => { const st = document.createElement('style'); st.id = 'sea-check-water-only'; st.textContent = '.sea-world, .sea-bar, .sea-hud, .sea-moon, .since-card { visibility: hidden !important; }'; document.head.append(st); return null; });
+      await b.evaluate(() => { const st = document.createElement('style'); st.id = 'sea-check-water-only'; st.textContent = '.sea-world, .sea-bar, .sea-hud, .sea-moon, .since-card, .asks-card { visibility: hidden !important; }'; document.head.append(st); return null; });
       const r = await b.evaluate(() => { const q = document.querySelector('.sea-stage').getBoundingClientRect(); return { x: q.left, y: q.top, width: q.width, height: q.height }; });
       let top = [0, 0, 0, -1];
       for (let i = 0; i < 16; i++) {

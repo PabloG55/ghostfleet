@@ -732,7 +732,7 @@ const SHELL = [
   './fixtures/ports-acme-api-docs-pass.json',
   './fixtures/grid-scratch-leftovers.json', './fixtures/ports-scratch-playground.json', './fixtures/session-scratch-playground.json',
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
-  './fixtures/waiting.json', './fixtures/since.json',
+  './fixtures/waiting.json', './fixtures/since.json', './fixtures/asks.json',
   './fixtures/usage.json',
   './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
@@ -800,6 +800,14 @@ function pushText(d) {
   const named = Array.isArray(d.sessions) ? d.sessions.filter(x => x && x.project && x.session) : [];
   // A MASTER HOLDING AN ITEM FOR THE OWNER (fleet-serve waitingEvents): one event per project, so
   // `n` counts projects. Named by project, because "master" is every fleet's lead's name.
+  // A PR watch that fired (lib/pr-watch.mjs): the number and what it came to, both from an enum.
+  if (d.kind === 'watch' && d.watch && typeof d.watch === 'object') {
+    const w = d.watch, pr = Number.isInteger(w.pr) && w.pr > 0 ? `PR #${w.pr}` : 'A pull request';
+    const SAID = { merged: 'is merged', closed: 'was closed without merging', green: 'is green', red: 'went red' };
+    const what = SAID[w.outcome] || 'changed';
+    const asked = w.when && w.when !== w.outcome && !(w.when === 'closed' && w.outcome === 'merged') ? `you were waiting for ${w.when}` : 'that was the one you were waiting for';
+    return { title: `${pr} ${what}`, body: typeof w.project === 'string' && w.project ? `${w.project} · ${asked}` : asked };
+  }
   if (d.kind === 'waiting') {
     return n === 1
       ? { title: named.length === 1 ? `${named[0].project} is waiting on you` : 'a master is waiting on you', body: 'open to answer it' }
@@ -810,6 +818,16 @@ function pushText(d) {
   if (d.kind === 'since') {
     return { title: n === 1 ? '1 thing waits on you' : `${n} things wait on you`,
              body: 'while you were away — open ghostfleet to see what happened' };
+  }
+  // A PERMISSION DIALOG (fleet-serve, lib/permission-asks.mjs): a session waits for the owner to
+  // approve a tool call. `tool` is a word from an enum, never Claude's label; the command itself is
+  // on the card the tap opens, read over the authenticated API, and never in a payload.
+  if (d.kind === 'permission') {
+    const TOOL = { command: 'run a command', edit: 'edit a file', fetch: 'fetch from the web', mcp: 'use an MCP tool', tool: 'use a tool' };
+    if (n === 1 && named.length === 1)
+      return { title: `${named[0].session} asks to ${TOOL[named[0].tool] || TOOL.tool}`, body: `${named[0].project} · open to approve or deny` };
+    return n === 1 ? { title: 'a session asks to use a tool', body: 'open ghostfleet to approve or deny' }
+      : { title: `${n} sessions wait for your OK`, body: named.length ? named.map(x => `${x.project}/${x.session}`).join(' · ') : 'open ghostfleet to approve or deny' };
   }
   const kind = d.kind === 'needs-you' ? 'needs-you' : d.kind === 'mixed' ? 'mixed' : 'answer';
   const verb = kind === 'needs-you' ? 'needs you' : kind === 'mixed' ? 'needs you' : 'has an answer';
@@ -868,7 +886,7 @@ self.addEventListener('push', e => {
     icon: './icons/icon-192.png',
     badge: './icons/icon-192.png',
     // WHICH SCREEN A TAP OPENS, from the payload's one-word enum (fleet-serve pushPayload).
-    data: { at: (d && d.at) || 0, open: d && (d.open === 'jarvis' || d.open === 'waiting') ? d.open : '' },
+    data: { at: (d && d.at) || 0, open: d && (d.open === 'jarvis' || d.open === 'waiting' || d.open === 'asks') ? d.open : '' },
   }));
 });
 
@@ -883,7 +901,7 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   // ...AND A SECOND: an item a master is waiting on opens the Queue, where the list is.
   const open = e.notification.data && e.notification.data.open;
-  const to = open === 'jarvis' || open === 'waiting' ? open : '';
+  const to = open === 'jarvis' || open === 'waiting' || open === 'asks' ? open : '';
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) if ('focus' in c) {

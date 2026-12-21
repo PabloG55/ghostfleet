@@ -367,6 +367,12 @@ export default {
   'sess.stopMenu': 'Detener sesión…',
   'sess.stopRmMenu': 'Detener y borrar worktree…',
   'sess.details': 'Detalles…',
+  'watch.ask': 'Avísame cuando el PR {pr} esté {when}',
+  'watch.merged': 'integrado',
+  'watch.green': 'en verde',
+  'watch.closed': 'cerrado',
+  'watch.set': 'Vigilando el PR {pr}: te llega un aviso cuando esté {when}.',
+  'watch.already': 'Ya vigilas el PR {pr} hasta que esté {when}.',
   'sess.switchAgent': 'Cambiar de agente…',
   'sess.switchingTo': 'Pasa a {to} cuando termine su turno actual',
   'switch.title': '{name} · cambiar de agente',
@@ -1953,4 +1959,10 @@ export default {
   'since.merged': '{n} integrados',
   'since.finished': '{n} terminados',
   'since.nothing': 'No pasó nada.',
+  // PERMISOS (asks.jsx): herramientas esperando tu OK, en la primera página
+  'asks.title': '{n} esperan tu OK',
+  'asks.waiting': 'espera desde hace {span}',
+  'asks.tool': 'una herramienta',
+  'asks.sent': 'Respondido a {session}.',
+  'asks.changed': 'Ese pedido ya no está en su pantalla, así que no se envió nada. Esto es lo que muestra ahora.',
 };

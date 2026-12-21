@@ -13,7 +13,7 @@
 //   node test/helpers/connect-media-check.mjs local|pair|voice|voice-pair
 // prints one row per assertion, `name \x1f want \x1f got` (JSON), for test/run.sh to judge.
 import './isolated.mjs';
-import { reapTmux } from './reap.mjs';
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -689,6 +689,6 @@ finally {
   await sleep(300);
   for (const k of kids) if (k.exitCode === null && k.signalCode === null) { try { k.kill('SIGKILL'); } catch {} }
   console.log(rows.join('\n'));
-  fs.rmSync(T, { recursive: true, force: true });
+  rmDir(T);
 }
 process.exitCode = bad ? 1 : 0;

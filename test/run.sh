@@ -612,14 +612,31 @@ fi
 # non-zero by design, and gets ⌃C'd), and a sweep for the runs that never reached
 # theirs. The sweep is keyed on the pid in the directory name and only ever looks
 # at directories this file created and this user owns, so it can reach neither a
-# live sibling's servers nor anybody's real fleet. Two depths of glob because the
-# namespace check below builds fake run directories one level down, and a socket
-# the teardown cannot see is a server nothing ever kills.
+# live sibling's servers nor anybody's real fleet.
+#   AT ANY DEPTH, because a socket the teardown cannot see is a server nothing ever kills. It
+# was two depths of glob, enough for the namespace check below, which builds fake run
+# directories one level down — and a helper that makes a TMUX_TMPDIR of its own puts its
+# servers three and four levels down (<its folder>/<run>/t/tmux-UID/<name>), where nothing
+# looked. A socket counts when its own directory is a tmux-* one, which is where tmux puts
+# every -L name; find does not follow a link, so nothing outside the directory is reached.
 kill_servers_in() {                # $1 = a run directory
-  local s
-  for s in "$1"/tmux-*/* "$1"/*/tmux-*/*; do
-    [ -S "$s" ] && tmux -S "$s" kill-server 2>/dev/null
-  done
+  local s p
+  [ -d "$1" ] || return 0
+  while IFS= read -r s; do
+    p="${s%/*}"
+    case "${p##*/}" in tmux-*) tmux -S "$s" kill-server 2>/dev/null ;; esac
+  done <<EOF_SOCKS
+$(find "$1" -type s 2>/dev/null)
+EOF_SOCKS
+  return 0
+}
+# ...and every directory of THIS run, not only its namespace. A group's scratch folder is named
+# $TEST_RUNS.<this pid>.<what>.XXXXXX beside it, and a helper given one starts its servers there:
+# the next run's sweep would reach them, but only once this pid is gone, and a run that ended
+# normally left them running until then.
+kill_run_servers() {
+  local d
+  for d in "$TEST_RUNS.$$".*; do [ -d "$d" ] && kill_servers_in "$d"; done
   return 0
 }
 # A LEAKED fleet-serve is the same hazard wearing a TCP port. The suite's own teardown
@@ -751,7 +768,7 @@ run_children() {                   # $1 = a pid; prints every descendant of it
     { up[$1] = $2 }
     END { for (p in up) { q = p; for (i = 0; i < 64 && q > 1; i++) { q = up[q]; if (q == top) { print p; break } } } }'
 }
-trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
+trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_run_servers; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
 trap 'exit 130' INT
 NA_LOG="$TMUX_TMPDIR/na.rows"
 sweep_dead_runs "$TEST_RUNS"
@@ -8213,11 +8230,13 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # One long lead session's shapes, replayed (placeholder words; the helper says what each
   # line means). Against the ledger.js before this fix the same replay reads 10 nudge items,
   # 3 resends counted twice, the landed promise stale, the waiting item open, 2 answers as asks.
-  # Its four briefs from the lead the judge read as done stay open, answered with no proof:
-  # before that rule all four closed as judge-done and "open now" read 1. Its one request held
+  # Of its four briefs from the lead the judge read as done, three stay open, answered with no
+  # proof: before that rule all four closed as judge-done and "open now" read 1. The fourth is
+  # another agent's question (which branch holds the fixtures), which asks for no change and
+  # so closes on its answer (needsProof, readOnly): it read 4 and 5 before that. Its one request held
   # on the person has its step, what the person must do (ledger.js linkSteps): 19 items, not 18.
   is "ledger: a week's shapes replayed: no nudge items, resends folded, a landed stale promise closed, waiting held, answers folded" \
-     "items 19|nudge items 0|resent pairs counted twice 0|done-but-stale promise: done|waiting on the person: waiting|bare answers made items 0|briefs answered, no proof 4|open now 5" \
+     "items 19|nudge items 0|resent pairs counted twice 0|done-but-stale promise: done|waiting on the person: waiting|bare answers made items 0|briefs answered, no proof 3|open now 4" \
      "$(node --no-warnings "$ROOT/test/helpers/ledger-replay.mjs" "$ROOT/mods/ghostfleet/hooks/ledger.js" "$ROOT/test/fixtures/ledger-replay.json" 2>&1 | grep -v '^by source' | paste -sd'|' -)"
   # fleet-ledger, from outside: by name on THIS socket (another fleet's w1 is not this one's).
   LG="$(mktemp -d)" && LG="$(cd "${LG:?}" && pwd -P)"
@@ -8351,6 +8370,238 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "${LG:?}"
 else
   skip "the mod's ledger" "node or jq missing"
+fi
+
+# ── a read-only brief closes on its answer; a brief for work is still asked for proof ──────
+# ledger.js needsProof: a lead's brief is done only with proof, because "done" in a worker's
+# answer is the claim the judge cannot check. A brief that asks for NO change (a verifier's
+# check, a review, an explanation, a question) has nothing to prove, and the nag it drew was
+# noise: in one measured lead's ledgers, a third of a day's proof nags went to sessions that had
+# been told to change nothing. Read-only is the sender's word first (fleet-send --read-only /
+# --changes, fleet-spawn --read-only or --kind verify, MCP read_only), in both directions, and
+# the brief's own words only when no word was given, read so that a doubt asks for proof.
+group "a read-only brief closes on its answer with no proof nag, and a brief for work is still asked"
+if command -v node >/dev/null 2>&1; then
+  ro() {   # <text> [flag true|false] -> "<state> <nags> <readOnly>" once the judge reads the answer as done
+    node --no-warnings --input-type=module -e "
+      const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+      const now = 10 * 86400000, flag = process.argv[2];
+      let l = L.addPrompt(L.emptyLedger(), { text: process.argv[1], at: now - 60000, source: 'fleet', whole: true,
+                                             ...(flag ? { readOnly: flag === 'true' } : {}) });
+      l = L.applyVerdict(l, { items: l.items.map(i => ({ id: i.id, status: 'done', reason: 'answered' })), promises: [] },
+                         { nowMs: now, turnId: 't1', promises: 'show' });
+      const i = l.items[0];
+      // an answer to a brief for work leaves it open, marked answered, until the proof comes
+      process.stdout.write([i.state, L.proofTargets(l, now, 't1').length, i.readOnly || '-'].join(' '));" "$@" 2>&1
+  }
+  VERIFY='You are an independent verifier. Check PR #41 in acme-api against its brief and report what you observed.'
+  BUILD='Fix the login redirect in acme-web and open a PR against staging.'
+  is "a verifier's brief, answered, is closed by the answer, with no nag" "done 0 brief"     "$(ro "$VERIFY")"
+  is "...while an implementer's is held open for proof, and nagged once" "open 1 -"   "$(ro "$BUILD")"
+  is "the sender's --read-only closes a brief whose words say nothing"    "done 0 flag" \
+     "$(ro 'Check PR #44 in acme-web: run its suite group and report which rows fail.' true)"
+  is "...and its --changes holds one whose words read as a question"     "open 1 -" \
+     "$(ro 'Can the toolbox release go out today?' false)"
+  is "...even against a verifier's words: the sender's word wins"        "open 1 -"   "$(ro "$VERIFY" false)"
+  is "a brief that says do not merge is still work"                      "open 1 -" \
+     "$(ro 'Implement the retry backoff in billing-svc. Do not merge.')"
+  is "...and one that asks to verify AND merge is work"                  "open 1 -" \
+     "$(ro 'Can you verify the fix in billing-svc and then merge it if green?')"
+  is "an owner's prompt is never a fleet brief: not marked"              "-" \
+     "$(node --no-warnings --input-type=module -e "
+        const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+        const l = L.addPrompt(L.emptyLedger(), { text: 'Explain why the build went red.', at: 1, source: 'user', whole: true });
+        process.stdout.write(String(l.items[0].readOnly || '-'));" 2>&1)"
+  # A worker's open items go up to its lead (carryItems) still marked: the lead's ledger must not
+  # start nagging for proof of a review the worker was never asked to change anything for.
+  is "the mark rides up to the lead with the item"                       "brief" \
+     "$(node --no-warnings --input-type=module -e "
+        const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+        const w = L.addPrompt(L.emptyLedger(), { text: '$VERIFY', at: 1, source: 'fleet', whole: true });
+        const r = L.carryItems(w, L.emptyLedger(), { from: 'w1', nowMs: 2 });
+        const lead = r && (r.lead || r.here || r);
+        process.stdout.write(String(((lead.items || [])[0] || {}).readOnly || '-'));" 2>&1)"
+  # THE REPLAY (test/fixtures/readonly-briefs.json): briefs shaped like the ones a lead's ledger
+  # nagged, each labelled with what it asked for. Before this change every one was nagged; the
+  # number that must not move is the implementers', all of them still asked for proof.
+  RR="$(node "$ROOT/test/helpers/readonly-replay.mjs" "$ROOT/mods/ghostfleet/hooks/ledger.js" "$FIX/readonly-briefs.json" 2>&1)"
+  is "replay: no implementer's brief escapes the proof nag"              "15/15" \
+     "$(sed -n 's/.*implementer nagged \([0-9]*\/[0-9]*\).*/\1/p' <<< "$RR")"
+  is "replay: the read-only briefs close on their answer, but one"       "1/16" \
+     "$(sed -n 's/.*readonly nagged \([0-9]*\/[0-9]*\).*/\1/p' <<< "$RR")"
+  printf '    %s\n' "$RR"
+else
+  skip "read-only briefs" "node missing"
+fi
+
+# ── a master's conversation past its line is offered a rotation, and a rotation carries it ──
+# lib/rotate.mjs. A lead that ran for months on one conversation had been compacted 242 times,
+# each compaction a summary of the last; rotation starts it fresh in the same slot, handed the
+# fleet's own record of where things stand. These rows are its pieces: the line, the count, the
+# offer and its card, the handoff, and the two moves after it (the ledger, the resume target).
+# The whole of it against a real claude is in the PR that added it, which this cannot run.
+group "rotation: the line, the offer and its card, the handoff, and the resume target that follows it"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  # A project on the default profile, as fleet-project finds one: its list, and its fleet dir.
+  RT="$(cd "$(mktemp -d)" && pwd -P)"; RTF="$RT/home/.claude/fleet"; mkdir -p "$RTF" "$RT/home/.config/ghostfleet" "$RT/acme-api"
+  printf 'acme-api\t%s\twork\n' "$RT/acme-api" > "$RT/home/.config/ghostfleet/projects"
+  RS=cf-acme-api
+  OLD=aaaaaaaa-1111-4111-8111-111111111111; NEW=bbbbbbbb-2222-4222-8222-222222222222
+  RTR="$RT/$OLD.jsonl"
+  NOW=$(( 1797800000 * 1000 ))
+  R() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_NOW_MS="$NOW" \
+          node "$ROOT/lib/rotate.mjs" "$@" 2>&1; }
+  rj() { node --input-type=module -e "
+           const R = await import('$ROOT/lib/rotate.mjs');
+           const o = (c, mb, days, later) => ({ compactions: c, bytes: mb * 1048576, first: 1, ...(later ? { later } : {}) });
+           const out = await (async () => { $1 })();
+           process.stdout.write(typeof out === 'string' ? out : JSON.stringify(out));" 2>&1; }
+
+  # ── the line ─────────────────────────────────────────────────────────────
+  is "the default line: 20 compactions, 7 days or 100 MB" "20 compactions, 7 days or 100 MB" "$(rj "return R.atLabel(R.parseAt(''))")"
+  is "a part given keeps the others' defaults"           "5 compactions, 7 days or 1.5 GB"   "$(rj "return R.atLabel(R.parseAt('5c, 1.5gb'))")"
+  is "off is off, and nonsense is refused, not defaulted" "off null null" \
+     "$(rj "return [R.parseAt('off'), R.parseAt('20 turns'), R.parseAt('0c')].map(String).join(' ')")"
+  is "due: under every line is nothing"                  "[]" \
+     "$(rj "return R.due(o(19, 99), R.DEFAULTS, 6.9 * 86400000)")"
+  is "...and each line it crosses is named"              '["20 compactions","7 days","100 MB"]' \
+     "$(rj "return R.due(o(20, 100), R.DEFAULTS, 7 * 86400000 + 1)")"
+  is "...off is never due"                               "[]" \
+     "$(rj "return R.due(o(999, 1e9), 'off', 1e12)")"
+  # "Not now" moves each line out by a quarter of itself, from where the conversation stood.
+  is "after not-now at 20, 24 is not due and 25 is"      "[] [\"25 compactions\"]" \
+     "$(rj "return [24, 25].map(c => JSON.stringify(R.due(o(c, 0, 0, o(20, 0)), R.DEFAULTS, 1))).join(' ')")"
+
+  # ── the count: compactions in the transcript, read incrementally ──────────
+  # One marker placed ACROSS the edge of a read (a 100-byte read, for the test), where a count
+  # that looked at each read alone would miss it.
+  node -e '
+    const fs = require("fs"), M = "\"compact_boundary\"";
+    const head = "{\"timestamp\":\"" + new Date(Number(process.argv[2]) - 3600000).toISOString() + "\",\"t\":\"";
+    const first = head + "x".repeat(92 - 12 - head.length) + "\",\"subtype\":" + M + "}\n";
+    if (first.indexOf(M) !== 92) throw new Error("the marker is not across the edge");
+    fs.writeFileSync(process.argv[1], first + "{\"type\":\"user\"}\n" + "{\"subtype\":" + M + "}\n");' "$RTR" "$NOW"
+  is "the count finds a marker cut by the edge of a read" "2 compactions" \
+     "$(CLAUDE_FLEET_ROTATE_CHUNK=100 R measure --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  is "...and remembers how far it read"                  "$(wc -c < "$RTR" | tr -d ' ')" "$(jq -r .offset "$RTF/$RS.master.rotation.json" 2>/dev/null)"
+  # Incremental, proven: a counted marker unmade in place (same length) and one appended. A
+  # count that reread the whole file would say 2; one that reads only what was appended, 3.
+  node -e '
+    const fs = require("fs"), f = process.argv[1];
+    fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"compact_boundary\"}\n{\"type\"", "\"compact_boundarY\"}\n{\"type\"") + "{\"subtype\":\"compact_boundary\"}\n");' "$RTR"
+  is "...and next time reads only what was appended"     "3 compactions" \
+     "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  is "another conversation in the slot counts from zero" "2 compactions" \
+     "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$NEW" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
+  rm -f "$RTF/$RS.master.rotation.json"
+
+  # ── the project's setting ────────────────────────────────────────────────
+  RFP() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" "$ROOT/bin/fleet-project" "$@" 2>&1; }
+  RFP set acme-api rotate-at '20 turns' >/dev/null; rc=$?
+  is "fleet-project refuses a line the reader would not read" "1 no" "$rc $([ -e "$RTF/$RS.rotate-at" ] && echo yes || echo no)"
+  RFP set acme-api rotate-at 2c >/dev/null
+  is "...and keeps one it would"                         "2 compactions, 7 days or 100 MB (project)	offer" \
+     "$(R config --dir "$RTF" --sock "$RS")"
+  RFP set acme-api rotate-auto on >/dev/null
+  is "rotate-auto on is a marker beside it"              "auto" "$(R config --dir "$RTF" --sock "$RS" | cut -f2)"
+  RFP set acme-api rotate-auto off >/dev/null
+  is "...off by default, and off again"                  "offer" "$(R config --dir "$RTF" --sock "$RS" | cut -f2)"
+
+  # ── the offer: a marker for the band, and ONE card in the ledger ─────────
+  node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.emptyLedger();
+    l = L.addPrompt(l, { text: 'Draft the acme-api 1.2 release notes', at: $NOW - 3600000, source: 'user', whole: true });
+    l = L.addPrompt(l, { text: 'Bump billing-svc to node 24', at: $NOW - 7200000, source: 'user', whole: true });
+    l.items[1].state = 'done';
+    fs.writeFileSync('$RTF/$OLD.ledger', JSON.stringify(l));" 2>&1
+  RCK="$(R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR")"
+  is "past the line (2c), check offers"                  "offered: 2 compactions" "$(cut -d' ' -f1-3 <<< "$RCK")"
+  is "...the band's marker names this conversation and why" "$OLD 2 compactions" \
+     "$(jq -r '[.id, .why[0]] | join(" ")' "$RTF/$RS.master.rotate-offer" 2>/dev/null)"
+  rcards() { jq -r '[.items[] | select(.text == "Start master on a fresh conversation?" and .state != "done")] | length' "$RTF/$OLD.ledger" 2>/dev/null; }
+  is "...and the ledger has one decision card for it"   "1" "$(rcards)"
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  is "...and still one after the next check"             "1" "$(rcards)"
+  RLT="$(R later --dir "$RTF" --sock "$RS" --slot master)"
+  is "not now: the marker goes, and says when it comes back" "no 1" \
+     "$([ -e "$RTF/$RS.master.rotate-offer" ] && echo yes || echo no) $(grep -c 'past 3 compactions' <<< "$RLT" || true)"
+  is "...and the next check, with nothing new, offers nothing" "below" \
+     "$(R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" | cut -d' ' -f1)"
+
+  # ── the handoff: the fleet's record, not a summary ───────────────────────
+  printf 'acme-api\tw1\tfix/export\tAdd the CSV export to acme-api\n' > "$RTF/$RS.manifest.tsv"
+  RH="$(R handoff --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" --live 'master,w1,_term-x')"
+  is "the handoff names the old conversation"            "1" "$(grep -cx "  id $OLD" <<< "$RH" || true)"
+  is "...and how to reopen it beside the new one"         "1" "$(grep -c "fleet-open ${OLD:0:8} --as master-before" <<< "$RH" || true)"
+  is "...carries what is owed"                           "1" "$(grep -c 'Draft the acme-api 1.2 release notes' <<< "$RH" || true)"
+  is "...and not what is done"                           "0" "$(grep -c 'Bump billing-svc' <<< "$RH" || true)"
+  is "...the live workers and their tasks, not the tabs" "1 0" \
+     "$(grep -c '^  w1  fix/export  "Add the CSV export to acme-api"' <<< "$RH" || true) $(grep -c '_term' <<< "$RH" || true)"
+  is "...and where to look"                              "1" "$(grep -c '^WHERE TO LOOK:' <<< "$RH" || true)"
+  node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.emptyLedger();
+    for (let k = 0; k < 400; k++) l = L.addPrompt(l, { text: 'Re-check the acme-web invoice export row ' + k + ' '.padEnd(150, 'x'), at: $NOW - k, source: 'user', whole: true });
+    fs.writeFileSync('$RTF/cccccccc-3333-4333-8333-333333333333.ledger', JSON.stringify(l));" 2>&1
+  is "...and stays under the size a paste is read whole at" "yes" \
+     "$([ "$(R handoff --dir "$RTF" --sock "$RS" --slot master --id cccccccc-3333-4333-8333-333333333333 | wc -c)" -le 9000 ] && echo yes || echo no)"
+
+  # ── after: the ledger and the resume target follow the new conversation ──
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  printf '{"subtype":"compact_boundary"}\n{"subtype":"compact_boundary"}\n' >> "$RTR"
+  R check --dir "$RTF" --sock "$RS" --slot master --id "$OLD" --transcript "$RTR" >/dev/null
+  is "carry: what is owed goes to the new conversation"  "carried 1 item(s)" \
+     "$(R carry --dir "$RTF" --slot master --from "$OLD" --to "$NEW")"
+  is "...the release notes, and not the card that asked for the rotation" "1 0" \
+     "$(jq -r '[([.items[] | select(.text | test("release notes"))] | length), ([.items[] | select(.text == "Start master on a fresh conversation?")] | length)] | join(" ")' "$RTF/$NEW.ledger" 2>/dev/null)"
+  is "...which the rotation answered, in the old ledger"  "done rotated to $NEW" \
+     "$(jq -r '[.items[] | select(.text == "Start master on a fresh conversation?")][-1] | "\(.state) \(.reason)"' "$RTF/$OLD.ledger" 2>/dev/null)"
+  printf '%s\t1\n' "$OLD" > "$RTF/$RS.master.owner"
+  printf '{"claude":{"id":"%s","ts":1},"codex":{"id":"x","ts":1}}\n' "$OLD" > "$RTF/$RS.master.convs.json"
+  printf '{"id":"%s","ts":1}\n' "$OLD" > "$RTF/$RS.master.last"
+  R done --dir "$RTF" --sock "$RS" --slot master --from "$OLD" --to "$NEW" --transcript "$RT/$NEW.jsonl" >/dev/null
+  is "done: the next relaunch resumes the NEW conversation" "$NEW" "$(jq -r .id "$RTF/$RS.master.last" 2>/dev/null)"
+  is "...a placement that named the old one names the new" "$NEW" "$(cut -f1 "$RTF/$RS.master.owner")"
+  is "...switching agents and back comes back to it"     "$NEW x" "$(jq -r '"\(.claude.id) \(.codex.id)"' "$RTF/$RS.master.convs.json" 2>/dev/null)"
+  is "...the old one is on record, to reopen"            "$OLD" "$(jq -r .from "$RTF/$RS.master.rotations" 2>/dev/null)"
+  is "...and the offer is gone"                          "no no" \
+     "$([ -e "$RTF/$RS.master.rotate-offer" ] && echo yes || echo no) $([ -e "$RTF/$RS.master.rotation.json" ] && echo yes || echo no)"
+  printf 'dddddddd-4444-4444-8444-444444444444\t1\n' > "$RTF/$RS.master.owner"
+  R done --dir "$RTF" --sock "$RS" --slot master --from "$OLD" --to "$NEW" >/dev/null
+  is "...and a placement of something else is left alone" "dddddddd-4444-4444-8444-444444444444" "$(cut -f1 "$RTF/$RS.master.owner")"
+
+  # ── the band ─────────────────────────────────────────────────────────────
+  RB="$(node --no-warnings --input-type=module -e "
+    const B = await import('$ROOT/mods/ghostfleet/hooks/band-shape.js');
+    const o = B.rotateOffer(JSON.stringify({ id: 'me', why: ['24 compactions', '9 days'] }), 'me');
+    const bad = [];
+    for (let w = 7; w <= 200; w++) { const t = B.plain(B.rotateRuns(o, w)); if (!t || t.length > w) bad.push(w); }
+    process.stdout.write([
+      B.rotateOffer(JSON.stringify({ id: 'other', why: ['24 compactions'] }), 'me') === null,
+      B.rotateOffer(JSON.stringify({ id: 'me', why: [] }), 'me') === null,
+      bad.join(',') || 'none',
+      B.plain(B.rotateRuns(o, 200)).includes('fleet-rotate master'),
+    ].join(' '));" 2>&1)"
+  is "band: another conversation's offer is not this one's, nor one with no reason" "true true" "$(cut -d' ' -f1-2 <<< "$RB")"
+  is "band: the row fits every width from 7 to 200"     "none" "$(cut -d' ' -f3 <<< "$RB")"
+  is "band: ...and at full width names the command"     "true" "$(cut -d' ' -f4 <<< "$RB")"
+
+  # ── the hook asks at a master's Stop, and only a master's ────────────────
+  rstop() {  # slot
+    printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s"}' "$NEW" "$RT" "$RTR" \
+    | env -u TMUX -u TMUX_PANE HOME="$RT/home" CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_SOCK="$RS" CLAUDE_FLEET_DIR="$RTF" \
+          CLAUDE_CONFIG_DIR="$RT/home/.claude" CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off \
+          "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  rm -f "$RTF/$RS".*.rotation.json
+  rstop w1; rstop master
+  wait_for 10 "the master's measurement" '[ -s "$RTF/$RS.master.rotation.json" ]'
+  is "a master's Stop measures its conversation"         "$NEW" "$(jq -r .id "$RTF/$RS.master.rotation.json" 2>/dev/null)"
+  is "...and a worker's does not"                        "no" "$([ -e "$RTF/$RS.w1.rotation.json" ] && echo yes || echo no)"
+  rm -rf "${RT:?}"
+else
+  skip "rotation" "node or jq missing"
 fi
 
 # ── decision cards: a question for the owner arrives explained, and its answer is told ─────
@@ -9775,7 +10026,10 @@ if command -v node >/dev/null 2>&1; then
     await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'the owner typed this' }, { human: true });
     m.callTool('fleet_send', { session: 'w1', prompt: 'after the acme-web build', after_turn: true });
     m.callTool('fleet_send', { session: 'w1', prompt: '--after-turn' });
-    await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'held for the owner', after_turn: true }, { human: true });" 2>/dev/null
+    await m.callToolAsync('fleet_send', { session: 'w1', prompt: 'held for the owner', after_turn: true }, { human: true });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'review PR 41', read_only: true });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'can the release go out?', read_only: false });
+    m.callTool('fleet_send', { session: 'w1', prompt: 'not a boolean', read_only: 'yes' });" 2>/dev/null
   # after_turn is the one way to HOLD a send to a working session (the default goes into its
   # turn), and like every flag it reaches fleet-send only as an option, never as the words.
   is "after_turn holds the send for the turn's end"  "1" "$(grep -cxF 'fleet-send [--after-turn] [--] [w1] [after the acme-web build]' "$MO/ran" || true)"
@@ -9787,12 +10041,18 @@ if command -v node >/dev/null 2>&1; then
   is "the async door adds nothing on its own"      "1" "$(grep -cxF 'fleet-send [--] [w1] [z]' "$MO/ran" || true)"
   is "only opts.human marks it"                    "1" "$(grep -cxF 'fleet-send [--owner] [--] [w1] [the owner typed this]' "$MO/ran" || true)"
   is "...and on no other call (the two opts.human)" "2" "$(grep -c '^fleet-send \[--owner\]' "$MO/ran" || true)"
-  # the handoff keeps the mark the mod reads, and only the two it knows
+  # read_only is the sender's word on whether a brief asks for a change: true and false are both
+  # words (--read-only, --changes), and anything else says nothing, so the brief's words decide
+  is "read_only: true is --read-only"              "1" "$(grep -cxF 'fleet-send [--read-only] [--] [w1] [review PR 41]' "$MO/ran" || true)"
+  is "read_only: false is --changes"               "1" "$(grep -cxF 'fleet-send [--changes] [--] [w1] [can the release go out?]' "$MO/ran" || true)"
+  is "read_only that is not a boolean says nothing" "1" "$(grep -cxF 'fleet-send [--] [w1] [not a boolean]' "$MO/ran" || true)"
+  # the handoff keeps the marks the mod reads, and only those: owner and nudge, and the sender's
+  # word on a brief (fleet-send --read-only / --changes), which decides whether its answer needs proof
   node --input-type=module -e "
     const { writeHandoff } = await import('$ROOT/lib/mod-target.mjs');
-    for (const [id, kind] of [['1-a', 'owner'], ['1-b', 'nudge'], ['1-c', ''], ['1-d', 'lead']]) writeHandoff('$MO/spool', id, 'hi', null, kind);" 2>/dev/null
-  is "the handoff carries owner and nudge, nothing else" "owner nudge - -" \
-     "$(for i in 1-a 1-b 1-c 1-d; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
+    for (const [id, kind] of [['1-a', 'owner'], ['1-b', 'nudge'], ['1-c', ''], ['1-d', 'lead'], ['1-e', 'readonly'], ['1-f', 'changes']]) writeHandoff('$MO/spool', id, 'hi', null, kind);" 2>/dev/null
+  is "the handoff carries owner, nudge, readonly and changes, nothing else" "owner nudge - - readonly changes" \
+     "$(for i in 1-a 1-b 1-c 1-d 1-e 1-f; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
   # the phone's daemon is the door that passes it, for every verb it runs; an automation goes
   # through the same function with nobody there, and so does a lead session on a paired machine
   # (client.agent): neither is the owner typing, so those two are the callers that do not pass it
@@ -17215,6 +17475,9 @@ Standing rules for this project — the owner keeps them (fleet-project rules) a
 
 $MARK" "$got"
   is "the role is recorded on the session"          "verifier" "$(cat "$RT/fleet/cf-roles.w1.role" 2>/dev/null)"
+  # A role that changes no code is read-only to the mod's ledger too: every brief fleet-send hands
+  # w1 carries the mark, so its answers close without a proof nag (mods/ghostfleet/hooks/ledger.js).
+  is "...and marks it read-only for every brief it is sent" "verifier" "$(cat "$RT/fleet/cf-roles.w1.readonly" 2>/dev/null)"
   if command -v node >/dev/null 2>&1; then
     is "...and the node reader reads it as read-only" "verifier	readonly" "$(node "$ROOT/lib/roles.mjs" of "$RT/fleet" cf-roles w1 2>&1)"
   fi
@@ -17223,6 +17486,7 @@ $MARK" "$got"
   is "no --role: the rules still ride, with no role text" "1 0" \
      "$(printf '%s %s' "$(grep -c '^2\. Never merge #396\.$' <<< "$got")" "$(grep -c '^Role:' <<< "$got")")"
   is "...and the last w1's role marker is not inherited" "no" "$([ -f "$RT/fleet/cf-roles.w1.role" ] && echo yes || echo no)"
+  is "...nor its read-only mark"                    "no" "$([ -f "$RT/fleet/cf-roles.w1.readonly" ] && echo yes || echo no)"
   printf 'Gate the release branch only.\n' > "$RT/fleet/cf-roles.role-gate"
   got="$(rtspawn --prompt "$ASK" --role gate)"
   is "--role gate uses the project's own gate text"  "1 0" \
@@ -23517,9 +23781,15 @@ else
   skip "free_port" "node missing"
 fi
 SERVE_PIDS=""
+# THE GHOSTS FLEET'S SERVER IS THE DAEMON'S, so it goes when the daemon does. A daemon starts
+# it on its own (the Claude sign-in's pane, a ghost's host), and it outlives the daemon by
+# design: tmux daemonizes. Under this run's TMUX_TMPDIR, so the name reaches this run's and
+# nobody else's; no group here keeps one across a daemon's stop.
+ghosts_stop() { tmux -L cf-ghosts kill-server 2>/dev/null; return 0; }
 serve_stop() {
   [ -n "${SERVE_PIDS:-}" ] && reap $SERVE_PIDS
   SERVE_PIDS=""
+  ghosts_stop
   # Wait for the port to come back, or the next group's listen() races a kill that has not
   # landed yet and dies with EADDRINUSE — which looks exactly like a broken server.
   [ -n "${BASE:-}" ] || return 0
@@ -24766,7 +25036,7 @@ lh_start() {                       # $1 = log name, $2 = the healthz URL that me
   reap "$LH_PID"; LH_PID=""
   return 1
 }
-lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; return 0; }
+lh_stop() { [ -n "$LH_PID" ] && reap "$LH_PID"; LH_PID=""; ghosts_stop; return 0; }
 # ::1 is the stand-in, so it has to be bindable here. Measured rather than assumed: a host
 # with IPv6 switched off has no ::1, and that is a missing capability, not a failure.
 lh_v6="$(node -e 'const s=require("net").createServer();s.on("error",()=>console.log("no"));s.listen(0,"::1",()=>{s.close(()=>console.log("yes"))})' 2>/dev/null)"
@@ -26774,6 +27044,97 @@ rm -rf "$SV"
 fi
 serve_stop
 
+# ── a daemon's ghosts server and its Claude sign-in leave with the group that started them ───────
+# FOUND OUTSIDE THE SUITE, CHECKED INSIDE IT. Six ghosts-fleet tmux servers were found still
+# running after the runs that made them had ended, each with the Claude sign-in's pane holding a
+# REAL claude, each working in the worktree it was started from, which kept fleet-stop --reclaim
+# from removing that worktree. The runs' folders were gone, and the servers' sockets with them.
+#   TWO ROUTES, AND THE SUITE TAKES NEITHER NOW. A browser check run BY HAND (the way its own
+# header says to read a failure) had the machine's claude on PATH, which this file walls off for
+# a run; its daemon asked that claude whether it was signed in from a HOME with no account; the
+# client raised the sign-in, and the daemon started claude in its pane. And the check ended by
+# removing its folder BEFORE killing the servers under it, so the reap that came after found no
+# socket to ask. So: no-real-claude.mjs builds the same wall for a helper run by hand, and
+# reap.mjs's rmDir kills what is under a folder before removing it. Both are swept below, and the
+# hand run itself is repeated here, against a stand-in that answers as a signed-out claude does.
+#   The daemon does not start a sign-in on its own at startup. Only the client's first open does,
+# after `claude auth status` reads loggedIn:false; absent, as here and on CI, it reads unknown.
+#   WATCHED GOING RED against staging's helpers: both sweeps (14 helpers without the wall, 31 bare
+# removals), and the hand run (the stand-in asked; a ghosts server and the stand-in's pane left
+# under the folder). The run-wide row was green on staging, where nothing in the suite leaked; it
+# was watched red against a ghosts server planted under this run's directory and not stopped.
+group "a daemon's ghosts server and Claude sign-in do not outlive the group that started them"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 \
+   && { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/fd ]; }; then
+  # A ghosts fleet's tmux server (its argv is the client's that started it, -L or -S), or a
+  # process whose argv0 is claude: "<pid> <command>" lines in, the ones that are either out.
+  gl_signin() { grep -E '^[0-9]+ ([^ ]*/)?claude( |$)|-L cf-ghosts( |$)|/cf-ghosts( |$)' <<< "$1" || true; }
+  gl_list() { local l="$1"; l="${l//$'\n'/; }"; printf '%s' "${l:0:400}"; }
+
+  # THE RULES, swept, and each sweep watched catching a decoy, so empty means kept and not blind.
+  is "every helper that runs fleet-serve walls the machine's claude off first" "" \
+     "$(gl_list "$(node "$ROOT/test/helpers/teardown-sweep.mjs" wall "$ROOT/test/helpers" 2>&1)")"
+  is "no helper removes a folder holding tmux servers before killing them" "" \
+     "$(gl_list "$(node "$ROOT/test/helpers/teardown-sweep.mjs" rm "$ROOT/test/helpers" 2>&1)")"
+  GLD="$(cd "$(mktemp -d "$TEST_RUNS.$$.gldecoy.XXXXXX")" && pwd -P)"
+  printf '%s\n' "import fs from 'node:fs';" "import { spawn } from 'node:child_process';" \
+    "import { reapTmux } from './reap.mjs';" "const tmp = fs.mkdtempSync('/tmp/x.'); reapTmux(tmp);" \
+    "spawn(process.execPath, ['bin/fleet-serve.mjs']);" "fs.rmSync(tmp, { recursive: true, force: true });" > "$GLD/decoy-check.mjs"
+  is "...the wall sweep catches a helper that runs fleet-serve without it" "1" \
+     "$(grep -c '^decoy-check.mjs ' <<< "$(node "$ROOT/test/helpers/teardown-sweep.mjs" wall "$GLD" 2>&1)" || true)"
+  is "...the removal sweep catches a bare fs.rmSync of a reaped folder" "1" \
+     "$(grep -c '^decoy-check.mjs:6 ' <<< "$(node "$ROOT/test/helpers/teardown-sweep.mjs" rm "$GLD" 2>&1)" || true)"
+  rm -rf "$GLD"
+
+  # THE RUN SO FAR: after every group above that started a daemon, nothing of the sign-in's holds
+  # a path in any of this run's folders. Anything found is this run's, so it is stopped by the
+  # pid just read, and only then.
+  gl_dirs=""; for gl_d in "$TEST_RUNS.$$".*; do [ -d "$gl_d" ] && gl_dirs="$gl_dirs $gl_d"; done
+  gl_left="$(gl_signin "$(node "$ROOT/test/helpers/under-dir.mjs" --tree $gl_dirs 2>&1)")"
+  is "after the daemons' groups, no ghosts server and no claude holds a path in this run" "" "$(gl_list "$gl_left")"
+  [ -n "$gl_left" ] && reap $(cut -d' ' -f1 <<< "$gl_left")
+
+  # BY HAND: a browser check run from a shell, the way it leaked. No GF_TEST_RUN and no
+  # TMUX_TMPDIR, so it makes its own; its temporary folders, and its working directory, inside a
+  # folder of this group's, so whatever it leaves is found there and is this group's to stop. The
+  # stand-in comes first on PATH, as the machine's claude would, and answers the app's question as
+  # a claude with no account does.
+  BH="$(cd "$(mktemp -d "$TEST_RUNS.$$.byhand.XXXXXX")" && pwd -P)"
+  mkdir -p "$BH/bin" "$BH/tmp" "$BH/cwd"
+  cat > "$BH/bin/claude" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> '$BH/asked'
+case "\$1" in
+  auth) echo '{"loggedIn": false}'; exit 1 ;;
+  --version) echo '9.9.9 (Claude Code)'; exit 0 ;;
+esac
+printf '%s\n' ' Welcome' '' '────────────────────────────────────────' '❯ ' '────────────────────────────────────────'
+exec -a claude sleep 300
+EOF
+  chmod +x "$BH/bin/claude"
+  ( cd "$BH/cwd" && exec env -u GF_TEST_RUN -u TMUX_TMPDIR -u TMUX -u GF_REAL_CLAUDE_OK -u SUITE_KEEP_REAL_CLAUDE \
+      TMPDIR="$BH/tmp" PATH="$BH/bin:$PATH" node "$ROOT/test/helpers/startup-check.mjs" > "$BH/rows" 2> "$BH/err" )
+  bhrc=$?
+  if grep -q "${US}no chrome$" "$BH/rows"; then
+    skip "a browser check run by hand" "no chrome"
+  else
+    is "by hand: the check walled the machine's claude off, and said so" "yes" \
+       "$(grep -q '^no-real-claude.mjs: ' "$BH/err" && echo yes || echo no)"
+    is "by hand: ...and never asked the machine's claude anything" "" \
+       "$([ -f "$BH/asked" ] && gl_list "$(cat "$BH/asked")")"
+    is "by hand: ...having run its checks (so the rows around it are not vacuous)" "yes" \
+       "$([ "$(grep -c "$US" "$BH/rows")" -ge 12 ] && echo yes || echo "no: rc $bhrc, $(head -2 "$BH/err" | tr '\n' ' ')")"
+    bh_all="$(node "$ROOT/test/helpers/under-dir.mjs" --tree "$BH" 2>&1)"
+    is "by hand: no ghosts server and no claude is left holding a path in its folder" "" "$(gl_list "$(gl_signin "$bh_all")")"
+  fi
+  # Everything still holding a path under the folder is this group's: stopped by the pids read.
+  bh_all="$(node "$ROOT/test/helpers/under-dir.mjs" --tree "$BH" 2>&1)"
+  [ -n "$bh_all" ] && reap $(cut -d' ' -f1 <<< "$bh_all")
+  rm -rf "$BH"
+else
+  skip "a daemon's ghosts server and Claude sign-in" "node, tmux or lsof missing"
+fi
+
 # ── the web terminal: a fleet tab, from the browser, with chat access ───────
 # A real shell in the web client, attached to the project's `_term-<project>` tab on the
 # fleet's own tmux server (bin/fleet-tab), through fleet-serve's WebSocket and a tmux
@@ -28428,6 +28789,206 @@ else
   skip "since you left" "node or curl missing"
 fi
 
+# ── "TELL ME WHEN PR N IS MERGED": a watch, one push, one inbox line, then gone ─────────────────
+# THE RULES AS A TABLE (test/helpers/pr-watch-check.mjs): one watch per (PR, event) however often it is
+# asked, kept on disk; every watch asked about in ONE gh call and none when there is none; what fires
+# for merged / closed / green (and red); gh failing fires and removes nothing; the inbox line routed
+# to the asker's lead; a payload with the number and two enum words, and no repository.
+# THE LIVE HALF: `fleet-notify` and the web client's POST write the same watch; the real daemon, with
+# a stand-in gh on its PATH that answers from a file, polls it; a restart keeps it; a faked merge
+# is ONE decrypted push and ONE inbox line, the watch is gone, and gh is not asked again.
+group "notify me when: a PR watch survives a restart and fires once, as one push and one inbox line"
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  NW="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/pr-watch-check.mjs" > "$NW/out" 2> "$NW/err"
+  is "pr-watch-check ran"            "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$NW/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$NW/out") rows: $(head -c 300 "$NW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$NW/out"
+
+  mkdir -p "$NW/home/.config/ghostfleet" "$NW/home/.claude/fleet" "$NW/repo" "$NW/path"
+  printf 'acme-api\t%s\twork\n' "$NW/repo" > "$NW/home/.config/ghostfleet/projects"
+  printf 'OPEN\n' > "$NW/state"
+  # gh, answering from $NW/state: the PR's state for `pr view`, every alias of a GraphQL query, and
+  # the repository for `repo view`. Each GraphQL call is one line in $NW/gh-calls.
+  cat > "$NW/path/gh" <<SH
+#!/bin/sh
+st="\$(cat "$NW/state")"
+case "\$1 \$2" in
+  "repo view") echo acme/acme-api ;;
+  "pr view") echo "\$st" ;;
+  "api graphql")
+    echo graphql >> "$NW/gh-calls"
+    m=false; [ "\$st" = MERGED ] && m=true
+    printf '{"data":{"p0":{"pullRequest":{"state":"%s","merged":%s,"commits":{"nodes":[]}}}}}\n' "\$st" "\$m" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$NW/path/gh"; : > "$NW/gh-calls"
+  nw_env() { env HOME="$NW/home" PATH="$NW/path:$PATH" TMUX= CLAUDE_FLEET_AWAKE=off "$@"; }
+  is "fleet-notify: a merged PR is said so, and not watched" "PR #411 is already merged — nothing to watch" \
+     "$(printf 'MERGED\n' > "$NW/state"; nw_env "$ROOT/bin/fleet-notify" --when merged 411 -R acme/acme-api 2>&1; printf 'OPEN\n' > "$NW/state")"
+  nw_out="$(nw_env CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_DIR="$NW/home/.claude/fleet" \
+            "$ROOT/bin/fleet-notify" --when merged '#412' -R acme/acme-api 2>&1)"
+  is "fleet-notify: an open PR is watched"   "yes" "$(grep -q '^watching acme/acme-api#412 until merged' <<< "$nw_out" && echo yes || echo "no: $nw_out")"
+  is "...with the asking lead's inbox"       "$NW/home/.claude/fleet/cf-acme-api.inbox" \
+     "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).watches[0].inbox)' "$NW/home/.config/ghostfleet/watches.json")"
+
+  printf '{"idle":9999,"locked":false}' > "$NW/atmac.json"
+  NWPORT="$(free_port)"; NWPORT="${NWPORT:-18931}"; NWOK="$(free_port)"; NWOK="${NWOK:-18932}"
+  nw_vars() { nw_env GHOSTFLEET_SERVE_CONFIG="$NW/serve.json" GHOSTFLEET_SERVE_AUDIT="$NW/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 CLAUDE_FLEET_GHOSTS_KEEP=off CLAUDE_FLEET_WATCH_EVERY=5 \
+         GHOSTFLEET_AT_MAC_FILE="$NW/atmac.json" "$@"; }
+  nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" init --bind 127.0.0.1 --port "$NWPORT" >/dev/null 2>&1
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$NWOK" --status 201 --sub "$NW/sub.json" --out "$NW/ok.jsonl" > "$NW/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$NW/sub.json" ]' || true
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"phone",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$NW/serve.json" "$NW/sub.json"
+  # The daemon's OWN pid, so the restart below stops this one process and nothing else.
+  nw_start() { nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" >> "$NW/serve.log" 2>&1 & NW_PID=$!; SERVE_PIDS="${SERVE_PIDS:-} $NW_PID"; sv_reg "$NW_PID"; }
+  nw_start
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "http://localhost:$NWPORT/healthz" >/dev/null 2>&1'; then
+    bad "the watch daemon comes up" "listening on $NWPORT" "$(tr '\n' ' ' < "$NW/serve.log" | cut -c1-160)"
+  else
+    # The tap, as the phone makes it: an enrolled passkey's token on a POST. Without one it is refused.
+    nw_tap() { node --input-type=module -e '
+      const [sc, base, code, body] = process.argv.slice(1), { Authenticator } = await import(sc);
+      const a = new Authenticator({ rpId: "localhost", origin: base });
+      if (code) { const e = await a.enroll(base, code); if (e.status !== 200) { console.log("enrol " + e.status); process.exit(0); } }
+      const r = await a.api(base, "POST", "/api/watches", JSON.parse(body));
+      console.log(r.status === 200 && r.json.ok ? (r.json.existed ? "existed" : "added") : r.status);' \
+      "$ROOT/test/helpers/serve-client.mjs" "http://localhost:$NWPORT" "$1" "$2" 2>&1; }
+    is "a tap with no session is refused"               "401" "$(nw_tap '' '{"project":"acme-api","pr":"413","when":"merged"}')"
+    nw_code="$(nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" enroll watch-probe 2>&1 | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}' | head -1)"
+    is "the web client's tap on the same PR is the same watch" "existed" "$(nw_tap "$nw_code" '{"project":"acme-api","pr":"412","when":"merged"}')"
+    wait_for 15 "a poll" '[ "$(grep -c . "$NW/gh-calls")" -ge 1 ]' || true
+    nw_n() { local n; n="$(grep -c '"kind":"watch"' "$NW/ok.jsonl" 2>/dev/null)"; echo "${n:-0}"; }
+    is "open: polled, and no push"                     "0" "$(nw_n)"
+    kill "$NW_PID" 2>/dev/null; wait_for 10 "the daemon to stop" '! kill -0 "$NW_PID" 2>/dev/null' || true
+    nw_start
+    wait_for 10 "the daemon again" 'curl -s -m1 "http://localhost:$NWPORT/healthz" >/dev/null 2>&1' || true
+    is "a restart keeps the watch" "412:merged" \
+       "$(curl -s -m10 "http://localhost:$NWPORT/api/watches" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{console.log(JSON.parse(d).watches.map(w=>w.pr+":"+w.when).join(","))}catch{console.log(d.slice(0,160))}})')"
+    printf 'MERGED\n' > "$NW/state"
+    wait_for 20 "the merge's push" '[ "$(nw_n)" -ge 1 ]' || true
+    nw_calls="$(grep -c . "$NW/gh-calls")"
+    sleep 12                                    # two more polls and a dozen scans, each free to push again
+    is "a faked merge: ONE push"                       "1" "$(nw_n)"
+    is "...decrypted: the number, the event, what it came to" '{"pr":412,"when":"merged","outcome":"merged"}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify(p.watch))' "$(grep '"kind":"watch"' "$NW/ok.jsonl" | head -1)")"
+    is "...ONE line in the asking lead's inbox"        "1" "$(grep -c $'\twatch\tpr\tPR #412 merged' "$NW/home/.claude/fleet/cf-acme-api.inbox" 2>/dev/null || echo 0)"
+    is "...the watch is gone"                          "0" "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).watches.length)' "$NW/home/.config/ghostfleet/watches.json")"
+    is "...and gh is not asked again"                  "$nw_calls" "$(grep -c . "$NW/gh-calls")"
+  fi
+  rm -rf "${NW:?}"
+else
+  skip "notify me when" "node or curl missing"
+fi
+
+# ── PERMISSION DIALOGS ON THE PHONE: one card per dialog, one push per dialog, a stale tap refused ──
+# THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
+# sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again
+# when their record changes, one push per dialog, a payload with the tool as an enum word and no
+# command, the workers switch not swallowing it, and no paired session reaching the list or the answer.
+# THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
+# the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
+# need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
+# 409 with nothing typed, and the push for a dialog that appeared rings once over several scans.
+# Watched red: with the debounce taken out of askEvents (a push every scan), with need-you no longer
+# required (a working pane captured and listed), with a sign-in counted as an ask, with Claude's tool
+# label sent in the payload, with `permission` filtered by the workers switch, and with the cache not
+# dropped after an answer (the answered dialog stayed on the card).
+group "permission dialogs reach the phone: a card, one push per dialog, Approve answers it, a stale tap is refused"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  PK="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/asks-check.mjs" > "$PK/out" 2> "$PK/err"
+  is "asks-check ran"                "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$PK/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$PK/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/out"
+
+  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo"
+  printf 'off\n' > "$PK/home/.config/ghostfleet/local-trust"
+  printf 'acme-api\t%s\twork\n' "$PK/repo" > "$PK/home/.config/ghostfleet/projects"
+  printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
+  cat > "$PK/replay.sh" <<'SH'
+#!/bin/sh
+clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+SH
+  chmod +x "$PK/replay.sh"
+  pk_pane() { tmux -L cf-acme-api new-session -d -s "$1" -x 100 -y 30 "$PK/replay.sh $ROOT/test/fixtures/$2" 2>/dev/null; }
+  pk_status() {   # $1=slot $2=status — atomically, as hooks/fleet-event.sh writes one
+    printf '{"session_id":"%s","sock":"cf-acme-api","slot":"%s","status":"%s","ts":%s}\n' "$1" "$1" "$2" "$(date +%s)" > "$PK/home/.claude/fleet/.$1.tmp"
+    mv -f "$PK/home/.claude/fleet/.$1.tmp" "$PK/home/.claude/fleet/$1.json"; }
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  pk_pane d1 claude-permission-bash.txt          # need-you, a dialog: listed, approved
+  pk_pane d2 claude-permission-bash.txt          # working, a dialog: never read
+  pk_pane d3 claude-idle.txt                     # need-you, no dialog: not listed
+  pk_pane d4 claude-permission-bash.txt          # need-you, a dialog that is replaced before the tap
+  pk_status d2 working; pk_status d3 need-you; pk_status d4 need-you
+  PKPORT="$(free_port)"; PKPORT="${PKPORT:-18921}"; PKOK="$(free_port)"; PKOK="${PKOK:-18922}"
+  PKBASE="http://localhost:$PKPORT"
+  pk() { env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u TMUX_PANE \
+         GHOSTFLEET_SERVE_CONFIG="$PK/serve.json" GHOSTFLEET_SERVE_AUDIT="$PK/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 HOME="$PK/home" TMUX= CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_GHOSTS_KEEP=off \
+         GHOSTFLEET_AT_MAC_FILE="$PK/atmac.json" node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" "$@"; }
+  pk init --bind 127.0.0.1 --port "$PKPORT" >/dev/null 2>&1
+  : > "$PK/ok.jsonl"
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$PKOK" --status 201 --sub "$PK/sub.json" --out "$PK/ok.jsonl" > "$PK/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$PK/sub.json" ]' || true
+  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and its
+  # dialog must reach this device all the same.
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"pocket",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$PK/serve.json" "$PK/sub.json"
+  pk > "$PK/serve.log" 2>&1 &
+  PK_PID=$!; SERVE_PIDS="${SERVE_PIDS:-} $PK_PID"; sv_reg "$PK_PID"
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "$PKBASE/healthz" >/dev/null 2>&1'; then
+    bad "the asks daemon comes up" "listening on $PKPORT" "$(tr '\n' ' ' < "$PK/serve.log" | cut -c1-160)"
+  else
+    sleep 2                                      # the first scans: a baseline, d4's open dialog rings nothing
+    pk_n() { grep -c '"kind":"permission"' "$PK/ok.jsonl" 2>/dev/null || true; }
+    is "a dialog already open when the daemon started: no push"        "0" "$(pk_n)"
+    pk_status d1 need-you                        # ...and now a worker stops on one
+    wait_for 15 "the dialog's push" '[ "$(pk_n)" -ge 1 ]' || true
+    sleep 4                                      # four more scans, each free to push again
+    is "a worker stops on a dialog: ONE push over several scans, workers off" "1" "$(pk_n)"
+    pk_p="$(grep '"kind":"permission"' "$PK/ok.jsonl" | head -1)"
+    is "...decrypted: the session, the tool as a word, the first page" '{"kind":"permission","open":"asks","sessions":[{"project":"acme-api","session":"d1","kind":"permission","tool":"command"}]}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify({kind:p.kind,open:p.open,sessions:p.sessions}))' "$pk_p")"
+    is "...and not the command itself"                                "0" "$(grep -c 'git log\|notes.txt' <<< "$pk_p" || true)"
+    node "$ROOT/test/helpers/asks-probe.mjs" "$PKBASE" "$(pk enroll asks-probe | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')" cf-acme-api \
+      "$ROOT/test/fixtures" "$PK/replay.sh" > "$PK/probe" 2> "$PK/probe.err"
+    is "asks-probe ran"                  "0" "$?"
+    is "...and produced its checks"      "yes" "$([ "$(wc -l < "$PK/probe")" -ge 10 ] && echo yes || echo "no: $(wc -l < "$PK/probe") rows; $(head -c 200 "$PK/probe.err")")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$PK/probe"
+    # AN AGENT'S CALL IS REFUSED: the MCP's fleet_answer, as a lead would make it, on the dialog d4
+    # now shows. It may decline; the yes is refused and the pane keeps its dialog.
+    pk_mcp="$(env -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR HOME="$PK/home" TMUX= node --input-type=module -e "
+      import { callToolAsync } from '$ROOT/mcp/fleet-dispatch.mjs';
+      const r = await callToolAsync('fleet_answer', { project: 'acme-api', session: 'd4', text: '1' }, { timeout: 30000 });
+      console.log(typeof r === 'string' ? r : r.text);" 2>&1)"
+    is "an agent's fleet_answer on the dialog is refused"             "1" "$(grep -c 'REFUSED' <<< "$pk_mcp" || true)"
+    is "...and the dialog is still waiting for the owner"             "0" "$(tmux -L cf-acme-api capture-pane -p -t d4 2>/dev/null | grep -c ANSWERED || true)"
+  fi
+  kill "$PK_PID" 2>/dev/null; wait "$PK_PID" 2>/dev/null
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "${PK:?}"
+else
+  skip "permission dialogs reach the phone" "tmux, node or curl missing"
+fi
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not
@@ -29232,6 +29793,147 @@ else
   skip "fleet-send --why" "tmux, git or node missing"
 fi
 
+# ── a worker's message to its lead is an agent message, not a typed prompt ─────
+# Every send was a paste into the target's box, so a worker's question arrived in its lead's
+# pane as a `❯` prompt the owner seemed to have typed. A send from a fleet session to its own
+# lead is now a MESSAGE: left as <id>.say in the SENDER's spool, sent by the sender's own mod
+# with $.session.send, and receipted in <id>.said (bin/fleet-send, "a message, not a
+# dispatch"; mods/ghostfleet/hooks/register.js, MESSAGES). The sender's mod is played here by a
+# process of its own, speaking that protocol in bash; what the engine does with the send is
+# the harness's (register.test.ts) and the live proof's. Each row asks two things: did the mod
+# send it, and did the lead's pane get typed into. The second is read off the pane, so a path
+# that both sends and pastes fails here.
+group "a worker's message to its lead goes as an agent message, and the paste stands in only when it cannot"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && AM="$(mktemp -d "$TEST_RUNS.$$.amsg.XXXXXX")" && [ -d "$AM" ]; then
+  mkdir -p "$AM/fleet" "$AM/home"
+  # The pane READS what it is given (and drops it), so the tty echoes every paste: one that
+  # never reads fills the tty's input queue (about 1KB) a few pastes in, and the echo of the
+  # rest stops mid-word, which reads as "not typed".
+  printf '#!/bin/sh
+printf "────────────\n❯ \n────────────\n"
+exec cat >/dev/null
+' > "$AM/composer"
+  chmod +x "$AM/composer"
+  cat > "$AM/smod" <<'MOD'
+#!/usr/bin/env bash
+# A sender's mod: $1 = fleet dir, $2 = log, $3 = its slot. Answers each <id>.say by rename, as
+# register.js does.
+dir="$1"; log="$2"; slot="$3"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
+rec() { jq -n --arg sid "$sid" --arg slot "$slot" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
+          '{session_id:$sid, sock:"cf-amsg", slot:$slot, status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
+          > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
+rec; printf '%s\n' $$ > "$sp/.says"
+while :; do
+  rec
+  for f in "$sp"/*.say; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.say}"
+    mv "$f" "$sp/$id.saying" 2>/dev/null || continue
+    to="$(jq -r .to "$sp/$id.saying")"; text="$(jq -r .text "$sp/$id.saying")"
+    printf 'SAY %s %s\n' "$to" "$text" >> "$log"
+    case "$text" in
+      *NOPEER*) jq -nc --arg id "$id" --arg to "$to" '{id:$id, isDelivered:false, reason:("No agent named " + $to + " is reachable")}' ;;
+      *)        jq -nc --arg id "$id" '{id:$id, isDelivered:true}' ;;
+    esac > "$sp/.$id.t" && mv -f "$sp/.$id.t" "$sp/$id.said"
+    rm -f "$sp/$id.saying"
+  done
+  sleep 0.1
+done
+MOD
+  tmux -L cf-amsg kill-server 2>/dev/null
+  for s in master w1 w2 sub oc; do tmux -u -L cf-amsg new-session -d -s "$s" -c "$AM" "$AM/composer" 2>/dev/null; done
+  printf 'opencode\n' > "$AM/fleet/cf-amsg.oc.agent"
+  : > "$AM/said"
+  # master has one too, so a lead's brief stays typed by the RULE, not for want of a mod.
+  bash "$AM/smod" "$AM/fleet" "$AM/said" w1 & AMP=$!
+  bash "$AM/smod" "$AM/fleet" "$AM/said" master & AMPM=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-w1.handoff/.says" ] && [ -s "$AM/fleet/am-master.handoff/.says" ] && break; sleep 0.1; done
+  sleep 0.3
+  # fleet-send run AS a session: $TMUX names its server and session, as inside its pane.
+  amtmux() { printf '%s,%s,%s' "$(tmux -L cf-amsg display-message -p -t "$1" '#{socket_path}')" \
+               "$(tmux -L cf-amsg display-message -p -t "$1" '#{pid}')" \
+               "$(tmux -L cf-amsg display-message -p -t "$1" '#{session_id}' | tr -d '$')"; }
+  AS() { local who="$1"; shift
+         env -u TMUX_PANE TMUX="$(amtmux "$who")" HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" \
+             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 PATH="$ROOT/bin:$PATH" \
+             "$ROOT/bin/fleet-send" "$@" 2>&1; }
+  ampane() { tmux -L cf-amsg capture-pane -p -J -t "$1" 2>/dev/null; }
+  amtyped() { grep -qF -- "$2" <<< "$(ampane "$1")" && echo typed || echo untyped; }
+  amsaid()  { grep -qxF -- "SAY $1 $2" "$AM/said" && echo sent || echo unsent; }
+  amlast()  { tail -n 1 "$AM/fleet/cf-amsg.w1.said" 2>/dev/null | cut -f2,3 | tr '\t' ' '; }
+
+  out="$(AS w1 master 'item 4 conflicts with the acme-api spec, 1 or 2')"
+  is "a worker's send to master is sent by its own mod, to the lead's peer name" "sent untyped" \
+     "$(amsaid amsg/master 'item 4 conflicts with the acme-api spec, 1 or 2') $(amtyped master 'item 4 conflicts')"
+  is "...the sender is told it went as an agent message"       "yes" \
+     "$(grep -qF 'sent to amsg/master as an agent message from amsg/w1' <<< "$out" && echo yes || echo no)"
+  is "...and the path is kept"                                  "cf-amsg/master agent-message" "$(amlast)"
+  is "...and nothing is left in the spool"                      "0" \
+     "$(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|said|unsaid)$' || true)"
+
+  # A sub-lead's worker: its lead is the session its .parent names, and master is not.
+  printf 'sub\n' > "$AM/fleet/cf-amsg.w1.parent"
+  AS w1 sub 'the toolbox flags are ready for review' >/dev/null
+  AS w1 master 'billing-svc needs a migration first' >/dev/null
+  is "a worker's lead is the session its parent tag names"      "sent untyped" \
+     "$(amsaid amsg/sub 'the toolbox flags are ready for review') $(amtyped sub 'toolbox flags are ready')"
+  is "...and a send past it to master is a dispatch, typed"     "unsent typed" \
+     "$(amsaid amsg/master 'billing-svc needs a migration first') $(amtyped master 'billing-svc needs a migration')"
+  rm -f "$AM/fleet/cf-amsg.w1.parent"
+
+  # Dispatches stay dispatches, whoever sends them.
+  AS master w1 'Brief: fix the acme-web header' >/dev/null
+  is "a lead's brief to its worker is typed, never sent as a message" "unsent typed" \
+     "$(amsaid amsg/w1 'Brief: fix the acme-web header') $(amtyped w1 'fix the acme-web header')"
+  AS w1 --dispatch master 'a dispatch on purpose to scratch' >/dev/null
+  is "--dispatch types a send to the lead"                      "unsent typed" \
+     "$(amsaid amsg/master 'a dispatch on purpose to scratch') $(amtyped master 'a dispatch on purpose to scratch')"
+  AS w1 master '/compact keep the acme-api notes' >/dev/null
+  is "a slash command is typed: it only runs typed"             "unsent" \
+     "$(grep -q 'compact keep the acme-api notes' "$AM/said" && echo sent || echo unsent)"
+  AS w1 --reply-to me master 'which acme-api branch is live' >/dev/null
+  is "a --reply-to question keeps its own path"                 "unsent" \
+     "$(grep -q 'which acme-api branch is live' "$AM/said" && echo sent || echo unsent)"
+  AS w1 --message w2 'w2: the billing-svc fixture moved' >/dev/null
+  is "--message sends any session a message"                    "sent untyped" \
+     "$(amsaid amsg/w2 'w2: the billing-svc fixture moved') $(amtyped w2 'the billing-svc fixture moved')"
+
+  # The paste stands in, and says why, when a message cannot go.
+  out="$(AS w1 master 'NOPEER lead gone from the registry')"
+  is "a send Claude Code refuses is typed instead"              "sent typed" \
+     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone')"
+  is "...saying why, and keeping the path"                      "yes cf-amsg/master paste" \
+     "$(grep -qF 'not an agent message (Claude Code did not deliver it: No agent named amsg/master is reachable)' <<< "$out" && echo yes || echo no) $(amlast)"
+  is "...typed under a line that says whose it is, with no --why nag for a brief" "typed 0" \
+     "$(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:') $(grep -c 'no --why' <<< "$out" || true)"
+  out="$(AS w1 --message oc 'oc: acme-web is green')"
+  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
+     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -t master CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
+  out="$(AS w1 master 'scratch is on the other profile')"
+  is "...and so is a lead on another profile"                   "unsent typed yes" \
+     "$(amsaid amsg/master 'scratch is on the other profile') $(amtyped master 'scratch is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+
+  # A mod that does not answer in the window: the message is taken back, typed, and never sent
+  # after. Stopped, not killed, so its record still names a live process.
+  kill -STOP "$AMP" 2>/dev/null
+  out="$(AS w1 master 'the acme-api deploy is waiting')"
+  kill -CONT "$AMP" 2>/dev/null; sleep 0.6
+  is "a mod that does not pick it up in time: taken back and typed, never also sent" "unsent typed yes 0" \
+     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
+  kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
+  out="$(AS w1 master 'no mod in toolbox now')"
+  is "a sender with no mod running types it, and says so"       "typed yes" \
+     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no)"
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+  tmux -L cf-amsg kill-server 2>/dev/null
+  rm -rf "${AM:?}"
+else
+  skip "a worker's message to its lead" "tmux, jq or node missing"
+fi
+
 group "fleet-send: one ghost's request to another says which ghost sent it, whatever its flags"
 # Live, a principal made a helper and asked it for a test with `fleet-send <helper> --why … "…"`:
 # no --reply-to, so no preamble, and the helper's chat drew the request, the flags in it and all,
@@ -29948,6 +30650,16 @@ if [ -d "$ROOT/web" ]; then
   #   to the wake instead of the start: 10, the start look, the verb asked ("fleet_wake scratch"),
   #   the paired verb, and the failure sheet, which never came, because the fixture's wake says yes
   #   to anything. The failure sheet's "Try again" wired to the wake: 2, the retry row a size.
+  #   The sea in flight is read at the render that marks the camera close, not 150 ms after the
+  #   tap: a slow runner's first frames came later than that and the row said "flying far" of a
+  #   flight that landed. And the flight is told its time by its frames (50 ms each), not by the
+  #   wall: a frame later than the whole 420 ms flight IS the whole flight, the camera lands before
+  #   the render that says near, and the read said "still near 20 bobbing" of a flight with no
+  #   middle (a macOS runner, with the frames held 300 ms). Asked twice a size, once with every
+  #   frame held 500 ms. Watched red, with every frame held 500 ms: the 150 ms read, 2, "flying far
+  #   0 bobbing" a size; the wait on the wall's time, 2, "still near 20 bobbing" a size (the CI
+  #   value). The boats' in-flight pause taken out of the built CSS: 4, every in-flight row and no
+  #   other, "flying near 20 bobbing", so the read still asks a flight and not only its end.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"
@@ -40336,7 +41048,7 @@ AGENT
   kill "$CTPID" 2>/dev/null; wait "$CTPID" 2>/dev/null
   RT="$CT/rt"; mkdir -p "$RT/bin" "$RT/test/helpers"; cp -R "$ROOT/lib" "$RT/lib"
   # The driver with the helpers it imports: alone, it stops at `import './isolated.mjs'`.
-  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
+  cp "$ROOT/test/helpers/connect-turns-driver.mjs" "$ROOT/test/helpers/isolated.mjs" "$ROOT/test/helpers/no-real-claude.mjs" "$ROOT/test/helpers/stores.mjs" "$RT/test/helpers/"
   cat > "$RT/bin/fleet-send" <<STUB
 #!/usr/bin/env bash
 case " \$* " in *' --would-queue '*) ;; *) tmux -L cf-personal-acme-web kill-session -t '=scratch-api' 2>/dev/null ;; esac
@@ -42329,6 +43041,17 @@ fi
 # sat out the frame's 4 s and read its new page as changed). A late check on a navigation that has
 # landed rather than one that has started turns nothing red: a call into a page whose navigation is
 # pending does not return until it lands, so signature() waits for it either way.
+#   Each of those four presses is asked again under three timings put into the MCP server by
+# test/helpers/press-timing.mjs, because both of them are races and a plain rerun proves nothing:
+# the tool hearing of the press 800 ms late, the press's handler run 300 ms after the press began,
+# and the tool's thread held 800 ms just after the press (so the window's answer and the frame's
+# load are read off the wire together). 12 rows. Watched red, one break at a time: settle() as #418
+# left it, its first window set after the press (2: the frame row, late and held, each answered
+# changed with the frame's 4 s waited out, exactly the red a loaded macOS runner showed); the window
+# armed before the press but its end taken by a .then() rather than as the answer is read (1: the
+# frame row, held); the second window counted from the end of the first instead of set after the
+# press (2: the 680 and 750 rows with the handler late, both none); and what was loading at the
+# window's end ignored, every load waited (2: the frame row, late and held).
 group "Ghosts: a browser of its own starts headless over a pipe, masks what is secret, and leaves nothing behind"
 if command -v node >/dev/null 2>&1; then
   GB="$(mktemp -d "$TEST_RUNS.$$.gb.XXXXXX")"

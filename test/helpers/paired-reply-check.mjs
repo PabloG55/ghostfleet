@@ -21,7 +21,8 @@
 //
 // Daemons and MCP servers are this script's children, killed by the pids it captured — never by
 // pattern — and the tmux servers live under the run's own $TMUX_TMPDIR.
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   for (const s of SOCKS) TX(s, 'kill-server');
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });

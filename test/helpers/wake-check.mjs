@@ -27,7 +27,8 @@
 //
 // The daemons, the tmux server and Chrome are this script's own, stopped by the pids and the
 // socket it holds — never by pattern.
-import './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -52,7 +53,7 @@ async function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   try { if (B) bTmux('kill-server'); } catch {}
   console.log(rows.join('\n'));
-  try { fs.rmSync(T, { recursive: true, force: true }); } catch {}
+  try { rmDir(T); } catch {}
   process.exit(code);
 }
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); finish(1); });

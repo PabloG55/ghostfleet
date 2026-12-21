@@ -367,6 +367,12 @@ export default {
   'sess.stopMenu': 'Stop session…',
   'sess.stopRmMenu': 'Stop and delete worktree…',
   'sess.details': 'Details…',
+  'watch.ask': 'Tell me when PR {pr} is {when}',
+  'watch.merged': 'merged',
+  'watch.green': 'green',
+  'watch.closed': 'closed',
+  'watch.set': 'Watching PR {pr}: you get one notification when it is {when}.',
+  'watch.already': 'Already watching PR {pr} until it is {when}.',
   'sess.switchAgent': 'Switch agent…',
   'sess.switchingTo': 'Moves to {to} when its current turn ends',
   'switch.title': '{name} · switch agent',
@@ -1958,4 +1964,10 @@ export default {
   'since.merged': '{n} merged',
   'since.finished': '{n} finished',
   'since.nothing': 'Nothing happened.',
+  // PERMISSION DIALOGS (asks.jsx): tool calls waiting on the owner, on the first page
+  'asks.title': '{n} waiting for your OK',
+  'asks.waiting': 'waiting {span}',
+  'asks.tool': 'a tool call',
+  'asks.sent': 'Answered {session}.',
+  'asks.changed': 'That request is no longer on its screen, so nothing was sent. Here is what it shows now.',
 };

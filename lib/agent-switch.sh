@@ -10,8 +10,14 @@
 #   agent-switch.sh watch   <fleet-dir> <sock> <slot> [<project>]
 #                                    the watcher: waits for the turn to end, then switches
 #   agent-switch.sh state   <fleet-dir> <sock> <slot>
-#                                    one line for a UI: `switching <agent>`, `failed <msg>`,
-#                                    or nothing
+#                                    one line for a UI: `switching <agent>`, `rotating`,
+#                                    `failed <msg>`, or nothing
+#   agent-switch.sh request <fleet-dir> <sock> <slot> rotate [<project>]
+#                                    ROTATION (bin/fleet-rotate, lib/rotate.mjs): the same agent
+#                                    on a FRESH conversation, seeded with a handoff of the fleet's
+#                                    state. Same wish file, same watcher, same wait for idle, same
+#                                    hold on the server and the same way back if the new one never
+#                                    comes up — a rotation is a switch to the agent already running
 #
 # ── WHY A SETTING HAD TO REACH A RUNNING PROCESS ─────────────────────────────
 # CLAUDE_FLEET_AGENT is read once, by agent-here, when the tmux session is created. So the
@@ -133,6 +139,7 @@ wish_met() {   # wish
 }
 MSGF="$K.switch.msg"
 HO() { node "$LIB_DIR/handoff.mjs" "$@"; }
+ROT() { node "$LIB_DIR/rotate.mjs" "$@"; }
 
 # ── the per-agent conversation map ───────────────────────────────────────────
 conv_get() {   # agent field -> value or empty
@@ -290,10 +297,10 @@ handoff() {   # to from resumed [carried]
     printf 'You are now %s, taking over from %s.%s Run fleet-worktrees and fleet-inbox to see the state of the fleet.' "$who" "$2" "$carried"
   fi
 }
-send_prompt() {
+send_prompt() {   # text [fleet-send flags…]
   # a prompt typed before the input box is listening lands nowhere (fleet-restart)
   sleep "${CLAUDE_FLEET_SWITCH_PROMPT_DELAY:-2}"
-  "$BIN_DIR/fleet-send" -s "$SOCK" -- "$SLOT" "$1" >/dev/null 2>&1 \
+  "$BIN_DIR/fleet-send" -s "$SOCK" "${@:2}" -- "$SLOT" "$1" >/dev/null 2>&1 \
     || log "the handoff prompt to $SLOT did not send"
 }
 
@@ -424,6 +431,84 @@ do_switch() {
   return 1
 }
 
+# ── ROTATION: the same agent, a fresh conversation, the fleet's state as its first message ──
+# Why a slot rotates, where the line is and what the handoff holds: lib/rotate.mjs. Here is only
+# the swap, and it is a switch's swap: the outgoing conversation recorded before anything is
+# killed, a hold on the server across the gap, the new agent given READY_SECS to draw a prompt,
+# and the OLD conversation relaunched on its own id if it never does. Claude only: the handoff
+# carries the mod's ledger, which only claude has, and its id is read off the process.
+#   The handoff goes as a NUDGE (fleet-send --nudge): the fleet's own message, never an item on
+# the new ledger. What it lists as open is already there, carried by `rotate.mjs carry`, and a
+# brief would be one more fleet item to prove.
+#   The new id is known only once its first turn has written a transcript, so the resume target
+# moves after the handoff is sent: until then the old SessionEnd's `.last` still names the old
+# conversation, which is the right answer for a pane that dies in those seconds.
+ROTATE_ID_SECS="${CLAUDE_FLEET_ROTATE_ID_SECS:-90}"
+do_rotate() {
+  local from cwd omodel oid ofile hf live nid ntr out i=0
+  from="$(live_agent)"
+  if [ "$from" != claude ]; then
+    rm -f "${PENDING:?}" 2>/dev/null
+    fail "rotation is for claude sessions — $SLOT runs $from"; return 1
+  fi
+  cwd="$(tmux -u -L "$SOCK" display-message -p -t "$SLOT" '#{pane_current_path}' 2>/dev/null)"
+  [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$HOME"
+  capture_env
+  omodel="$(live_model)"
+  IFS=$'\x1f' read -r oid ofile <<< "$(outgoing_id claude)"
+  if [ -z "$oid" ] || [ -z "$ofile" ] || [ ! -f "$ofile" ]; then
+    rm -f "${PENDING:?}" 2>/dev/null
+    fail "$SLOT has no conversation to rotate from yet"; return 1
+  fi
+  # Built while the old conversation is idle and up, so the ledger it reads is final.
+  hf="$K.rotate.handoff"
+  live="$(tmux -u -L "$SOCK" list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^_' | paste -sd, -)"
+  if ! ROT handoff --dir "$DIR" --sock "$SOCK" --slot "$SLOT" --id "$oid" --transcript "$ofile" --live "$live" > "$hf" 2>>"$LOG" || [ ! -s "$hf" ]; then
+    rm -f "${PENDING:?}" 2>/dev/null
+    fail "could not build the rotation handoff — $SLOT left on its conversation"; return 1
+  fi
+  conv_put claude "$oid" "$omodel" "$ofile" || { rm -f "${PENDING:?}"; fail "could not record $SLOT's conversation — not rotated"; return 1; }
+  log "rotating $SLOT off $oid ($(wc -c < "$hf" | tr -d ' ') bytes of handoff) in $cwd"
+
+  hold_on
+  kill_slot
+  if launch claude "" "$omodel" "$cwd" && wait_ready claude; then
+    hold_off
+    rm -f "${FAILED:?}" 2>/dev/null
+    [ "$(cat "$PENDING" 2>/dev/null)" = rotate ] && rm -f "${PENDING:?}"
+    # From the file, and with a sentinel: a command substitution drops trailing newlines.
+    local text; text="$(cat "$hf"; printf x)"; text="${text%x}"
+    send_prompt "$text" --nudge
+    while [ "$i" -lt "$((ROTATE_ID_SECS * 2))" ]; do
+      out="$("$BIN_DIR/fleet-hibernate" --resolve "$SOCK" "$SLOT" 2>/dev/null)"
+      IFS=$'\x1f' read -r nid ntr _ <<< "$out"
+      [ -n "$nid" ] && [ "$nid" != "$oid" ] && [ -n "$ntr" ] && [ -f "$ntr" ] && break
+      nid=""; sleep 0.5; i=$((i+1))
+    done
+    if [ -z "$nid" ]; then
+      fail "$SLOT rotated, but its new conversation's id was not seen in ${ROTATE_ID_SECS}s — the next relaunch may resume $oid"
+      return 0
+    fi
+    log "$SLOT: $(ROT carry --dir "$DIR" --slot "$SLOT" --from "$oid" --to "$nid" 2>&1)"
+    log "$SLOT: $(ROT done --dir "$DIR" --sock "$SOCK" --slot "$SLOT" --from "$oid" --to "$nid" --transcript "$ntr" --cwd "$cwd" 2>&1)"
+    log "rotated $SLOT: $oid -> $nid"
+    return 0
+  fi
+  # ── the fresh one did not come up: the old conversation goes back in, resumed ──
+  local why="$WHY_NOT"
+  log "rotation: the fresh claude $why — resuming $oid"
+  kill_slot
+  if launch claude "$oid" "$omodel" "$cwd" && wait_ready claude; then
+    hold_off
+    fail "rotation failed ($why) — $SLOT is back on its old conversation"
+  else
+    hold_off
+    fail "rotation failed ($why) AND the old conversation did not come back — reopen it: fleet-open ${oid:0:8} --into $SLOT --force"
+  fi
+  rm -f "${PENDING:?}" 2>/dev/null
+  return 1
+}
+
 # ONE WATCHER PER SLOT, AND NEVER NONE. A request writes the wish and then starts a watcher
 # only if none is alive; a watcher leaves when the wish is gone. Cancel-then-ask in quick
 # succession hit the gap between the two: the watcher saw no wish and was on its way out,
@@ -464,12 +549,12 @@ watch_once() {
       rm -f "${PENDING:?}" "${MSGF:?}"; log "$SLOT is not running — nothing to switch"; break
     fi
     live="$(live_agent)"
-    if [ -z "$want" ] || wish_met "$want"; then rm -f "${PENDING:?}" "${MSGF:?}"; log "cancelled: $SLOT already runs ${live}"; break; fi
+    if [ -z "$want" ] || { [ "$want" != rotate ] && wish_met "$want"; }; then rm -f "${PENDING:?}" "${MSGF:?}"; log "cancelled: $SLOT already runs ${live}"; break; fi
     [ "$want" = "$seen" ] || { seen="$want"; since=$SECONDS; }
     # Working, blocked on a dialog, or idle: lib/session-idle.sh, shared with bin/fleet-model.
     if session_idle_sample "$SOCK" "$SLOT"; then idle=$((idle+1)); else idle=0; fi
     if [ "$idle" -ge "$IDLE_N" ] && [ $((SECONDS - since)) -ge "$SETTLE" ]; then
-      do_switch "$want"
+      if [ "$want" = rotate ]; then do_rotate; else do_switch "$want"; fi
       idle=0
       continue      # a newer wish may have landed while it ran; the loop reads it
     fi
@@ -480,7 +565,8 @@ watch_once() {
 PROJECT=""
 case "$cmd" in
   state)
-    if [ -f "$PENDING" ]; then printf 'switching %s\n' "$(tr -d '[:space:]' < "$PENDING")"
+    if [ "$(tr -d '[:space:]' < "$PENDING" 2>/dev/null)" = rotate ]; then printf 'rotating\n'
+    elif [ -f "$PENDING" ]; then printf 'switching %s\n' "$(tr -d '[:space:]' < "$PENDING")"
     elif [ -f "$FAILED" ]; then printf 'failed %s\n' "$(head -1 "$FAILED")"; fi ;;
   watch)
     PROJECT="${5:-}"
@@ -499,6 +585,22 @@ case "$cmd" in
       echo "not-running"; exit 0
     fi
     LIVE="$(live_agent)"
+    # A rotation is not a wish about WHICH agent runs, so none of the answers below fit it: it
+    # is for claude, and it always has something to do.
+    if [ "$WANT" = rotate ]; then
+      if [ "$LIVE" != claude ]; then echo "not-claude $LIVE"; exit 0; fi
+      if [ -f "$PENDING" ] && [ "$(tr -d '[:space:]' < "$PENDING")" != rotate ]; then echo "switching $(tr -d '[:space:]' < "$PENDING")"; exit 0; fi
+      printf 'rotate\n' > "$PENDING"
+      pid="$(cat "$PIDF" 2>/dev/null)"
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        log "request: rotate $SLOT${CLAUDE_FLEET_ROTATE_WHY:+ (${CLAUDE_FLEET_ROTATE_WHY})} (watcher $pid already up)"
+      else
+        nohup bash "$SELF" watch "$DIR" "$SOCK" "$SLOT" "$PROJECT" </dev/null >>"$LOG" 2>&1 &
+        log "request: rotate $SLOT${CLAUDE_FLEET_ROTATE_WHY:+ (${CLAUDE_FLEET_ROTATE_WHY})} (watcher $! started)"
+      fi
+      if FA busy "$SLOT" -s "$SOCK" >/dev/null 2>&1; then echo "pending-busy"; else echo "pending"; fi
+      exit 0
+    fi
     if wish_met "$WANT"; then
       if [ -f "$PENDING" ]; then rm -f "${PENDING:?}"; echo "cancelled $LIVE"; else echo "already $LIVE"; fi
       exit 0
