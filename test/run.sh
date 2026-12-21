@@ -28668,6 +28668,107 @@ else
   skip "since you left" "node or curl missing"
 fi
 
+# ── "TELL ME WHEN PR N IS MERGED": a watch, one push, one inbox line, then gone ─────────────────
+# THE RULES AS A TABLE (test/helpers/pr-watch-check.mjs): one watch per (PR, event) however often it is
+# asked, kept on disk; every watch asked about in ONE gh call and none when there is none; what fires
+# for merged / closed / green (and red); gh failing fires and removes nothing; the inbox line routed
+# to the asker's lead; a payload with the number and two enum words, and no repository.
+# THE LIVE HALF: `fleet-notify` and the web client's POST write the same watch; the real daemon, with
+# a stand-in gh on its PATH that answers from a file, polls it; a restart keeps it; a faked merge
+# is ONE decrypted push and ONE inbox line, the watch is gone, and gh is not asked again.
+group "notify me when: a PR watch survives a restart and fires once, as one push and one inbox line"
+if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  NW="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/pr-watch-check.mjs" > "$NW/out" 2> "$NW/err"
+  is "pr-watch-check ran"            "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$NW/out")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$NW/out") rows: $(head -c 300 "$NW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$NW/out"
+
+  mkdir -p "$NW/home/.config/ghostfleet" "$NW/home/.claude/fleet" "$NW/repo" "$NW/path"
+  printf 'acme-api\t%s\twork\n' "$NW/repo" > "$NW/home/.config/ghostfleet/projects"
+  printf 'OPEN\n' > "$NW/state"
+  # gh, answering from $NW/state: the PR's state for `pr view`, every alias of a GraphQL query, and
+  # the repository for `repo view`. Each GraphQL call is one line in $NW/gh-calls.
+  cat > "$NW/path/gh" <<SH
+#!/bin/sh
+st="\$(cat "$NW/state")"
+case "\$1 \$2" in
+  "repo view") echo acme/acme-api ;;
+  "pr view") echo "\$st" ;;
+  "api graphql")
+    echo graphql >> "$NW/gh-calls"
+    m=false; [ "\$st" = MERGED ] && m=true
+    printf '{"data":{"p0":{"pullRequest":{"state":"%s","merged":%s,"commits":{"nodes":[]}}}}}\n' "\$st" "\$m" ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$NW/path/gh"; : > "$NW/gh-calls"
+  nw_env() { env HOME="$NW/home" PATH="$NW/path:$PATH" TMUX= CLAUDE_FLEET_AWAKE=off "$@"; }
+  is "fleet-notify: a merged PR is said so, and not watched" "PR #411 is already merged — nothing to watch" \
+     "$(printf 'MERGED\n' > "$NW/state"; nw_env "$ROOT/bin/fleet-notify" --when merged 411 -R acme/acme-api 2>&1; printf 'OPEN\n' > "$NW/state")"
+  nw_out="$(nw_env CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_DIR="$NW/home/.claude/fleet" \
+            "$ROOT/bin/fleet-notify" --when merged '#412' -R acme/acme-api 2>&1)"
+  is "fleet-notify: an open PR is watched"   "yes" "$(grep -q '^watching acme/acme-api#412 until merged' <<< "$nw_out" && echo yes || echo "no: $nw_out")"
+  is "...with the asking lead's inbox"       "$NW/home/.claude/fleet/cf-acme-api.inbox" \
+     "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).watches[0].inbox)' "$NW/home/.config/ghostfleet/watches.json")"
+
+  printf '{"idle":9999,"locked":false}' > "$NW/atmac.json"
+  NWPORT="$(free_port)"; NWPORT="${NWPORT:-18931}"; NWOK="$(free_port)"; NWOK="${NWOK:-18932}"
+  nw_vars() { nw_env GHOSTFLEET_SERVE_CONFIG="$NW/serve.json" GHOSTFLEET_SERVE_AUDIT="$NW/audit.jsonl" \
+         GHOSTFLEET_PUSH_ALLOW_HTTP=1 CLAUDE_FLEET_GHOSTS_KEEP=off CLAUDE_FLEET_WATCH_EVERY=5 \
+         GHOSTFLEET_AT_MAC_FILE="$NW/atmac.json" "$@"; }
+  nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" init --bind 127.0.0.1 --port "$NWPORT" >/dev/null 2>&1
+  node "$ROOT/test/helpers/push-probe.mjs" --port "$NWOK" --status 201 --sub "$NW/sub.json" --out "$NW/ok.jsonl" > "$NW/probe.log" 2>&1 &
+  SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
+  wait_for 10 "the fake push service" '[ -s "$NW/sub.json" ]' || true
+  node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
+    c.rate={window:60,read:4000,write:4000,auth:4000};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.clients=[...(c.clients||[]),{id:"phone",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
+    fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$NW/serve.json" "$NW/sub.json"
+  # The daemon's OWN pid, so the restart below stops this one process and nothing else.
+  nw_start() { nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" >> "$NW/serve.log" 2>&1 & NW_PID=$!; SERVE_PIDS="${SERVE_PIDS:-} $NW_PID"; sv_reg "$NW_PID"; }
+  nw_start
+  if ! wait_for 10 "the daemon" 'curl -s -m1 "http://localhost:$NWPORT/healthz" >/dev/null 2>&1'; then
+    bad "the watch daemon comes up" "listening on $NWPORT" "$(tr '\n' ' ' < "$NW/serve.log" | cut -c1-160)"
+  else
+    # The tap, as the phone makes it: an enrolled passkey's token on a POST. Without one it is refused.
+    nw_tap() { node --input-type=module -e '
+      const [sc, base, code, body] = process.argv.slice(1), { Authenticator } = await import(sc);
+      const a = new Authenticator({ rpId: "localhost", origin: base });
+      if (code) { const e = await a.enroll(base, code); if (e.status !== 200) { console.log("enrol " + e.status); process.exit(0); } }
+      const r = await a.api(base, "POST", "/api/watches", JSON.parse(body));
+      console.log(r.status === 200 && r.json.ok ? (r.json.existed ? "existed" : "added") : r.status);' \
+      "$ROOT/test/helpers/serve-client.mjs" "http://localhost:$NWPORT" "$1" "$2" 2>&1; }
+    is "a tap with no session is refused"               "401" "$(nw_tap '' '{"project":"acme-api","pr":"413","when":"merged"}')"
+    nw_code="$(nw_vars node "$SV_TAG" "$ROOT/bin/fleet-serve.mjs" enroll watch-probe 2>&1 | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}' | head -1)"
+    is "the web client's tap on the same PR is the same watch" "existed" "$(nw_tap "$nw_code" '{"project":"acme-api","pr":"412","when":"merged"}')"
+    wait_for 15 "a poll" '[ "$(grep -c . "$NW/gh-calls")" -ge 1 ]' || true
+    nw_n() { local n; n="$(grep -c '"kind":"watch"' "$NW/ok.jsonl" 2>/dev/null)"; echo "${n:-0}"; }
+    is "open: polled, and no push"                     "0" "$(nw_n)"
+    kill "$NW_PID" 2>/dev/null; wait_for 10 "the daemon to stop" '! kill -0 "$NW_PID" 2>/dev/null' || true
+    nw_start
+    wait_for 10 "the daemon again" 'curl -s -m1 "http://localhost:$NWPORT/healthz" >/dev/null 2>&1' || true
+    is "a restart keeps the watch" "412:merged" \
+       "$(curl -s -m10 "http://localhost:$NWPORT/api/watches" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{console.log(JSON.parse(d).watches.map(w=>w.pr+":"+w.when).join(","))}catch{console.log(d.slice(0,160))}})')"
+    printf 'MERGED\n' > "$NW/state"
+    wait_for 20 "the merge's push" '[ "$(nw_n)" -ge 1 ]' || true
+    nw_calls="$(grep -c . "$NW/gh-calls")"
+    sleep 12                                    # two more polls and a dozen scans, each free to push again
+    is "a faked merge: ONE push"                       "1" "$(nw_n)"
+    is "...decrypted: the number, the event, what it came to" '{"pr":412,"when":"merged","outcome":"merged"}' \
+       "$(node -e 'const p=JSON.parse(process.argv[1]).payload||{};console.log(JSON.stringify(p.watch))' "$(grep '"kind":"watch"' "$NW/ok.jsonl" | head -1)")"
+    is "...ONE line in the asking lead's inbox"        "1" "$(grep -c $'\twatch\tpr\tPR #412 merged' "$NW/home/.claude/fleet/cf-acme-api.inbox" 2>/dev/null || echo 0)"
+    is "...the watch is gone"                          "0" "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).watches.length)' "$NW/home/.config/ghostfleet/watches.json")"
+    is "...and gh is not asked again"                  "$nw_calls" "$(grep -c . "$NW/gh-calls")"
+  fi
+  rm -rf "${NW:?}"
+else
+  skip "notify me when" "node or curl missing"
+fi
+
 # ── PERMISSION DIALOGS ON THE PHONE: one card per dialog, one push per dialog, a stale tap refused ──
 # THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
 # sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again

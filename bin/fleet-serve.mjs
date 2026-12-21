@@ -55,6 +55,7 @@ import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
 import * as A from '../lib/accounts.mjs';
 import * as X from '../lib/experimental.mjs';
+import * as PW from '../lib/pr-watch.mjs';
 import * as shots from '../lib/shots.mjs';
 import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
@@ -1827,7 +1828,7 @@ function hostRefused(req, c) {
 // travel are matched against NAME_OK first. The sender never opens a transcript — its
 // whole input is the status files the hook writes, and those hold a status word, not
 // prose.
-const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission']);
+const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission', 'watch']);
 // A permission dialog's tool, as lib/permission-asks.mjs toolKind() words it: an enum, never the label.
 const TOOL_KINDS = new Set(['command', 'edit', 'fetch', 'mcp', 'tool']);
 // Deliberately narrow, and deliberately NOT a sanitiser: a name that does not look like
@@ -2036,6 +2037,14 @@ export function pushPayload(events, detail) {
       const nl = (Array.isArray(a.needs_login) ? a.needs_login : []).map(safeName).filter(Boolean).slice(0, 4);
       if (nl.length) out.account.needs_login = nl;
     }
+  }
+  // A PR WATCH THAT FIRED (lib/pr-watch.mjs): the number, what was watched for and what it came to,
+  // each an enum or a number, and the project by name outside anonymous mode. Not the repository:
+  // owner/name is a name this payload has no field for, and the project already says which.
+  const pw = events.find(e => e.kind === 'watch');
+  if (pw && Number.isInteger(pw.pr) && pw.pr > 0) {
+    out.watch = { pr: pw.pr, when: PW.WHEN.includes(pw.when) ? pw.when : 'merged', outcome: PW.OUTCOMES.includes(pw.outcome) ? pw.outcome : 'merged' };
+    if (detail !== 'anonymous' && safeName(pw.project)) out.watch.project = safeName(pw.project);
   }
   if (detail !== 'anonymous') {
     const sessions = [];
@@ -2828,7 +2837,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2837,7 +2846,7 @@ async function pushTick() {
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
-                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(),
+                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
   // ONE PUSH PER DIALOG (PA.askEvents): a session showing a permission dialog it was not showing at
   // the last scan. Its need-you above is the same moment, and for a worker it is usually filtered
@@ -2941,6 +2950,30 @@ const automations = createAutomations({
   clientLive: (id) => { if (id === localClient.id) return localTrustOn(); const cl = clientById(id); return !!cl && !cl.revoked; },
   log,
 });
+
+// ── PR WATCHES (lib/pr-watch.mjs, bin/fleet-notify) ─────────────────────────────────────────
+// One `gh` call a minute for every watch there is, none when there is none. A watch that fired
+// has written its inbox line and left the file before its push is queued here, and the push goes
+// out with the next scan: so a phone that subscribes later is not told yesterday's merge, and a
+// daemon that stops between the two has lost a push and not a watch's inbox line.
+const watchFired = [];
+export async function watchTick(opts = {}) {
+  const fired = await PW.tick({ log, ...opts });
+  for (const { watch: w, outcome } of fired) {
+    log(`watch: ${w.repo}#${w.pr} ${outcome} (watched for ${w.when})`);
+    watchFired.push({ kind: 'watch', project: w.project || '', session: '', pr: w.pr, when: w.when, outcome });
+  }
+  return fired;
+}
+function armWatchPoller() {
+  const every = Math.max(5, Number(process.env.CLAUDE_FLEET_WATCH_EVERY) || 60) * 1000;
+  let running = false;
+  setInterval(() => {
+    if (running) return;
+    running = true;
+    watchTick().catch(e => log('watch: tick failed:', e.message)).finally(() => { running = false; });
+  }, every).unref();
+}
 
 function armPushWatch() {
   const c = loadConfig();
@@ -5617,6 +5650,27 @@ async function api(req, res, url, ip) {
   // time away and records that it was shown, so the same absence never answers a second one.
   // Anything else answers `card: null`. Not a pairing read: a card is about the person at
   // THIS device, and a paired host's owner has their own.
+  // A tap on a PR in the web client: watch it. The repository is the project's own checkout's, asked
+  // of gh there, so the client names a project and a number and nothing else. The owner's devices
+  // only: a paired host has its own owner, and a session's tools have fleet-notify.
+  if (p === '/api/watches') {
+    if (req.client.pair || req.client.agent) return send(res, 403, { ok: false, text: 'a watch is set from this machine\'s own devices' });
+    if (req.method === 'GET') return send(res, 200, { ok: true, watches: PW.read().map(w => ({ id: w.id, pr: w.pr, when: w.when, project: w.project || null })) });
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
+    const b = body || {};
+    const t = shownTo(req).find(x => x.name === b.project);
+    if (!t) return send(res, 404, { ok: false, text: 'no such project' });
+    if (!PW.WHEN.includes(b.when) || !/^\d{1,9}$/.test(String(b.pr))) return send(res, 400, { ok: false, text: `when is ${PW.WHEN.join(' | ')}, pr a number` });
+    let repo = '';
+    try {
+      repo = (await new Promise((resolve, reject) => execFile('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'],
+        { cwd: t.path, encoding: 'utf8', timeout: 15000 }, (e, out) => (e ? reject(e) : resolve(out))))).trim();
+    } catch { return send(res, 502, { ok: false, text: `gh could not say which GitHub repository ${t.name} is` }); }
+    try {
+      const w = PW.add({ repo, pr: Number(b.pr), when: b.when, project: t.name, inbox: path.join(t.cfg, 'fleet', `${t.sock}.inbox`), by: 'phone' });
+      return send(res, 200, { ok: true, watch: { id: w.id, pr: w.pr, when: w.when, project: w.project }, existed: !!w.existed });
+    } catch (e) { return send(res, 400, { ok: false, text: e.message }); }
+  }
   if (p === '/api/since' && req.method === 'GET') {
     if (req.client.pair) return send(res, 403, { ok: false, text: 'since-you-left is answered to the owner\'s own device only' });
     const r = SYL.checkReturn('web', { now: now() });
@@ -7115,6 +7169,7 @@ async function serve(argv) {
     try { media.sweepAudio(); } catch (e) { log(`connect: audio sweep failed: ${e.message}`); }
   }, 10 * 60 * 1000).unref();
   armPushWatch();
+  armWatchPoller();
   automations.start();
   armGhostKeeper();
   // RELAY (above): a link while this machine has joined one, matched to relay.json every two
