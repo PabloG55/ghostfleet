@@ -148,11 +148,34 @@ try {
     // open differs from it only after the #, and Chrome takes that as a jump within the page and
     // loads nothing. The reduced-motion row read the page a row before had marked hidden, and
     // said "nothing runs" whatever the reduced-motion rule did.
+    //   EACH STEP WAITS FOR ITS DOCUMENT, AND THE STORAGE IS EMPTIED WITH NO APP RUNNING.
+    // Page.navigate answers before the page it asked for has replaced the one before, so a read
+    // straight after it can be a read of the page being left. And the storage was cleared under the
+    // app itself, 300 ms into its load, so what the app wrote after that was there for the next one:
+    // on the way out its pagehide writes its history back to sessionStorage (web/ui/history.js),
+    // every time. Now the storage is emptied on a page of the app's origin with no app on it (a 404:
+    // the worker keeps only an ok answer, and gives the shell only when the network fails), and the
+    // app is loaded once, after that. Addresses are compared without the place after the #, which
+    // the app keeps and may rewrite as it lands.
+    //   An open on a slow runner once drew "no sea" and said nothing more; a fixture read held 16 s
+    // gives that message, and a page started on the last one's storage does not. So the message
+    // now says what the page was doing, and a navigation that never arrives says what it answered
+    // (a 404 answers with an errorText and still arrives, so that alone is not the test).
+    const reach = async (to) => {
+      const r = await b.call('Page.navigate', { url: to });
+      if (!(await until((h) => location.href.split('#')[0] === h.split('#')[0], 10000, to))) {
+        const at = await b.evaluate(() => location.href).catch(() => 'nowhere that answered');
+        throw new Error(`${size}: the tab never reached ${to}: it is at ${at}${r && r.errorText ? `, and the navigation said ${r.errorText}` : ''}`);
+      }
+    };
     const open = async (variant = '', { keep = false } = {}) => {
       const url = `${srv.base}/index.html${variant ? `?sea=${variant}` : ''}#/`;
-      const load = async () => { await b.call('Page.navigate', { url: 'about:blank' }); await b.call('Page.navigate', { url }); };
-      await load();
-      if (!keep) { await sleep(300); await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; }); await load(); }
+      await reach('about:blank');
+      if (!keep) {
+        await reach(`${srv.base}/no-app-here`);
+        await b.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} return null; });
+      }
+      await reach(url);
       // THE WAIT IS FOR WHAT EVERY ROW BELOW READS, AND IT SAYS SO WHEN IT RUNS OUT. `until` answers
       // null on a timeout, and this one's answer went unread: a page that drew no sea in time went
       // on, and the first row to touch the camera died on `null.style` — a TypeError that names an
@@ -164,7 +187,17 @@ try {
         return !!document.querySelector('.sea-map .sea-stage:not(.sk) .sea-flag');
       }, 15000);
       if (!drawn) {
-        const seen = await b.evaluate(() => `${document.querySelector('.auth-card') ? 'the lock' : document.querySelector('.sea-stage.sk') ? 'a sea still a skeleton' : document.querySelector('.sea-map') ? 'a sea with no fleet' : 'no sea'}`).catch(() => 'a page that did not answer');
+        // What the page was doing, so the next time this happens it names its own cause: whether
+        // the app ran at all, whether its fixture reads came back, and what it shows instead.
+        const seen = await b.evaluate(() => {
+          const what = document.querySelector('.auth-card') ? 'the lock' : document.querySelector('.sea-stage.sk') ? 'a sea still a skeleton' : document.querySelector('.sea-map') ? 'a sea with no fleet' : 'no sea';
+          const fx = performance.getEntriesByType('resource').filter((e) => e.name.includes('/fixtures/'));
+          const slowest = fx.reduce((m, e) => Math.max(m, Math.round(e.duration)), 0);
+          const text = ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+          return `${what} (${location.pathname}${location.search}, ${document.readyState}, ${document.querySelectorAll('body *').length} elements, `
+            + `${navigator.serviceWorker && navigator.serviceWorker.controller ? 'a worker in control' : 'no worker in control'}, `
+            + `${fx.length} fixture reads back, the slowest ${slowest} ms; it reads: "${text}")`;
+        }).catch(() => 'a page that did not answer');
         throw new Error(`${size}: the first page drew no sea with a fleet on it within 15 s (${variant || 'default'}): ${seen}`);
       }
       // Settled: the count of boats has not changed for a moment, and the camera is not flying.

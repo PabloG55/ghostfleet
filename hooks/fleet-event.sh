@@ -106,7 +106,11 @@ _know() {                             # $1 = event, rest = key=value for the wri
   [ "${CLAUDE_FLEET_KNOW:-}" = off ] && return 0
   _know_bin
   [ -x "$_kn" ] || return 0
-  nohup "$_kn" hook "event=$1" "fleet=$FLEET_DIR" "${@:2}" <<< "$input" >/dev/null 2>&1 &
+  # Detached from the worker's cwd (see _wake_bg); the writer takes the project from the
+  # payload and cwd= keys, never from its own cwd, but its path may be relative to it.
+  ( case "$_kn" in /*) ;; *) _kn="$PWD/$_kn" ;; esac
+    cd / 2>/dev/null
+    nohup "$_kn" hook "event=$1" "fleet=$FLEET_DIR" "${@:2}" <<< "$input" >/dev/null 2>&1 & )
   return 0
 }
 
@@ -665,14 +669,90 @@ _bg_running() {
   return 0
 }
 
+# ── THE TURN'S FINAL MESSAGE IS THE STOP'S, NOT THE TRANSCRIPT'S ─────────────────
+# Three Stops hand somebody the turn's final message: a Telegram reply and a connected app's
+# reply, both whole, and a peer's relayed answer, an excerpt. They read it off the transcript,
+# and the transcript is not where it reliably is at Stop time. A session that runs as a
+# background job (CLAUDE_JOB_DIR set, no $TMUX, its hooks run by the daemon-hosted process)
+# writes the final message to the file only AFTER the Stop hooks return. Watched at 20 ms on a
+# live turn: the answer was stamped three seconds before the file moved past the line before
+# it, and then it landed in one write with the Stop's hook_success, stop_hook_summary and
+# turn_duration. So the scan found no text this turn, retried five times for nothing (no wait
+# inside the hook can see a write that comes after it), and the phone was told the turn ended
+# without a message. A turn that wrote a line of text before a tool call had THAT flushed, and
+# the scan sent it: the wrong message rather than none.
+#   The Stop's own `last_assistant_message` carries the final text whatever the file says, so
+# when it is there it is the answer. It is only the message's FINAL TEXT BLOCK
+# (hooks/fleet-observe.sh), and a message's text blocks are separate lines of the transcript,
+# so the file is read ONCE, to recover the whole message, and what it gives is used only when
+# the LAST LINE of its last message IS that block, whitespace aside. Equal, not a suffix of the
+# whole: a phone's answer is often one word or a number, and a line written before a tool call
+# that closes on the same words ("Checking the total: 12", then "12") would have gone out in its
+# place. Anything else means the file has not caught up, and the block alone goes; were the
+# field ever to carry every block, the match fails and what goes is still the whole message.
+# With no such field (an older Claude Code; the cursor and agy
+# bridges, which build the payload themselves) the transcript is all there is, retried as
+# before. The codex bridge passes codex's field through and writes the same text into the
+# transcript it hands this hook, so the two agree there.
+#
+# This turn's transcript lines: those after line $1, or the last 400 when $1 is empty
+# (unknown), of the file $2 (the transcript when there is none). sed, not `tail -n +N`: BSD
+# tail walks to line N a line at a time, measured at 0.7 s on a 67 MB transcript against
+# sed's 0.02 s, and a Stop hook runs on the session's path.
+_turn_lines() {
+  local f="${2:-$TRANSCRIPT}"
+  if [ -n "$1" ]; then sed -n "$(( $1 + 1 )),\$p" "$f" 2>/dev/null
+  else tail -n 400 "$f" 2>/dev/null; fi
+}
+# The last message of this turn that has text in it: its lines grouped by message id, as a
+# JSON array of each line's text (one text block a line). Nothing when the turn has none.
+_turn_last_blocks() {
+  _turn_lines "$1" \
+    | jq -Rc 'fromjson? // empty | select(.type == "assistant")
+              | { id: (.message.id // ""),
+                  t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
+              | select(.t | test("\\S"))' 2>/dev/null \
+    | jq -sc 'if length == 0 then empty
+              else (last.id) as $i
+                | (if $i == "" then [last] else map(select(.id == $i)) end)
+                | map(.t) end' 2>/dev/null
+}
+# The Stop's final text block, or nothing (no field, or only blanks in it).
+_stop_said() {
+  local s
+  s="$(printf '%s' "$input" | jq -r '.last_assistant_message // "" | strings' 2>/dev/null)"
+  case "$s" in *[![:space:]]*) printf '%s' "$s" ;; esac
+}
+# $1 = the line this turn starts at, or empty. The turn's final message, whole.
+_turn_answer() {
+  local said blocks last ls ss txt _try
+  said="$(_stop_said)"
+  if [ -n "$said" ]; then
+    blocks="$(_turn_last_blocks "$1")"
+    last="$(jq -r '.[-1] // empty' <<< "$blocks" 2>/dev/null)"
+    ls="$(printf '%s' "$last" | tr -d '[:space:]')"; ss="$(printf '%s' "$said" | tr -d '[:space:]')"
+    if [ "$ls" = "$ss" ]; then
+      jq -r 'join("\n\n")' <<< "$blocks" 2>/dev/null
+    else
+      printf '%s' "$said"
+    fi
+    return 0
+  fi
+  for _try in 1 2 3 4 5; do
+    txt="$(_turn_last_blocks "$1" | jq -r 'join("\n\n")' 2>/dev/null)"
+    [ -n "$txt" ] && break
+    sleep 0.2
+  done
+  printf '%s' "$txt"
+}
+
 # A CONNECTED APP'S TURN IS OVER (see its mark, in the prompt block below): its answer, or
 # why there is none, goes where lib/connect-turns.mjs reads it, and the mark goes with it.
 # $1 is the failure to record, or empty on a Stop, when the turn's FINAL message is the
 # answer: whole, not the 220-character excerpt an inbox row carries. Read the way the
-# Telegram reply is read below, and for the same reasons: scoped to the transcript after
-# this turn's own prompt, so an earlier turn's message cannot be taken for it; grouped by
-# message id, because one message's text blocks are separate lines there; and retried,
-# because the final message can land in the same second the Stop hook runs. A turn with no
+# Telegram reply is read below (_turn_answer): the Stop's own final text first, and the
+# transcript after this turn's own prompt only to make it whole, so neither an earlier turn's
+# message nor this turn's text before a tool call can be taken for it. A turn with no
 # armed record was never this app's to answer (a forged prefix): its mark goes, nothing more.
 #   TWO ENDS ARE NOT ANSWERS (docs/CONNECT.md, MCP sign-in). A run that asked an MCP server to
 # sign in is HELD: the PostToolUse capture left .app.held beside the mark, the app is being
@@ -681,7 +761,7 @@ _bg_running() {
 # finished (<turn>.authed), so the server re-runs the held turn and never takes the step's
 # last message for its answer.
 _app_end() {
-  local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n _try _from
+  local m="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${SLOT}.app" a_start="" a_turn="" a_dir="" a_extra="" a_txt="" a_n
   if [ -f "$m.armed" ]; then
     IFS=$'\x1f' read -r a_start a_turn a_dir a_extra < "$m.armed" 2>/dev/null
     case "$a_start" in ''|*[!0-9]*) a_start="" ;; esac
@@ -698,20 +778,9 @@ _app_end() {
     elif [[ "${a_turn:-}" =~ ^t_[0-9a-z]{9}[0-9a-f]{16}$ ]] && [ -z "$a_extra" ] && [ ! -f "$m.held" ] \
        && case "${a_dir:-}" in /?*) [ -d "$a_dir" ] ;; *) false ;; esac; then
       if [ -z "$1" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
-        for _try in 1 2 3 4 5; do
-          if [ -n "$a_start" ]; then _from="+$(( a_start + 1 ))"; else _from="-400"; fi
-          a_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-            | jq -Rc 'fromjson? // empty | select(.type == "assistant")
-                      | { id: (.message.id // ""),
-                          t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
-                      | select(.t | test("\\S"))' 2>/dev/null \
-            | jq -sr 'if length == 0 then empty
-                      else (last.id) as $i
-                        | (if $i == "" then [last] else map(select(.id == $i)) end)
-                        | map(.t) | join("\n\n") end' 2>/dev/null)"
-          [ -n "$a_txt" ] && break
-          sleep 0.2
-        done
+        a_txt="$(_turn_answer "$a_start")"
+      elif [ -z "$1" ]; then
+        a_txt="$(_stop_said)"          # no transcript to make it whole: the Stop's own words
       fi
       if [ -n "$a_txt" ]; then
         jq -n --arg t "$a_txt" --argjson at "$now" '{state: "answered", text: $t, at: $at}'
@@ -1160,6 +1229,10 @@ while [ -L "$_cf_src" ]; do
   _cf_t="$(readlink "$_cf_src")"
   case "$_cf_t" in /*) _cf_src="$_cf_t" ;; *) _cf_src="$(dirname "$_cf_src")/$_cf_t" ;; esac
 done
+# Absolute, once, here: the detached watcher is handed this path and runs it later from "/"
+# (every detached process leaves the worker's cwd), where a path relative to the hook's own
+# cwd names nothing and its DONE would be lost without a word.
+case "$_cf_src" in /*) ;; *) _cf_src="$PWD/$_cf_src" ;; esac
 CF_UNDIM="$(cd "$(dirname "$_cf_src")" 2>/dev/null && pwd)/../lib/undim.awk"; export CF_UNDIM
 _cf_lib="$(cd "$(dirname "$_cf_src")/../lib" 2>/dev/null && pwd)"
 _cf_bin="$(cd "$(dirname "$_cf_src")/../bin" 2>/dev/null && pwd)"
@@ -1295,7 +1368,10 @@ _wake_follow() {                      # $1=dir $2=socket $3=kind $4=target $5=me
 # return at once. nohup, like every other sleeper here, so a pane closing does not take it.
 _wake_bg() {                          # same arguments as _wake
   export -f _wake _wake_failed _wake_follow _dbg _pane_text _input_state _input_empty
-  FLEET_DIR="${FLEET_DIR:-}" nohup bash -c '_wake "$@"' _ "$@" >/dev/null 2>&1 &
+  # From "/", in its own subshell: a detached process inherits the cwd of the session that
+  # fired the hook, so a sleeper left running there keeps that worker's worktree occupied and
+  # fleet-stop --reclaim refuses to remove it until the sleeper exits. Nothing it runs reads $PWD.
+  ( cd / 2>/dev/null; FLEET_DIR="${FLEET_DIR:-}" nohup bash -c '_wake "$@"' _ "$@" >/dev/null 2>&1 & )
 }
 
 # A SKIPPED WAKE MUST NOT VANISH.
@@ -1364,7 +1440,7 @@ _defer_nudge() {                      # $1=socket [$2=fleet dir $3=kind $4=messa
   fi ;; esac
   export -f _pane_text _input_state _input_empty _wake _wake_failed _wake_follow _dbg
   rm -f "$dir/$sock.$kind.msg" 2>/dev/null
-  FLEET_DIR="$dir" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$dir" nohup bash -c '
     sock="$1"; lock="$2"; every="${3:-20}"; tries="${4:-30}"; kind="${5:-notify}"; msg="$6"; to="${7:-master}"; slow="${8:-30}"
     case "$slow" in ""|*[!0-9]*) slow=30 ;; esac
     echo $$ > "$lock" 2>/dev/null
@@ -1422,7 +1498,7 @@ _defer_nudge() {                      # $1=socket [$2=fleet dir $3=kind $4=messa
       [ "$i" -ge "$tries" ] && printf "%s\037%s\037%s\n" "$since" "$why" "$to" > "$blocked" 2>/dev/null
     done
   ' _ "$sock" "$lock" "${CLAUDE_FLEET_NOTIFY_RETRY_EVERY:-20}" \
-       "${CLAUDE_FLEET_NOTIFY_RETRY_TRIES:-30}" "$kind" "$msg" "$to" "${CLAUDE_FLEET_NOTIFY_BLOCKED_EVERY:-30}" >/dev/null 2>&1 &
+       "${CLAUDE_FLEET_NOTIFY_RETRY_TRIES:-30}" "$kind" "$msg" "$to" "${CLAUDE_FLEET_NOTIFY_BLOCKED_EVERY:-30}" >/dev/null 2>&1 & )
 }
 
 # ── A WORKER'S DONE WAITS FOR A QUIET WINDOW, THEN WAKES THE LEAD ONCE ─────────
@@ -1522,7 +1598,7 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
   p="$(cat "$g.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
   export -f _pane_text _input_state _input_empty _defer_nudge _notify_quiet _notify_away _owner_away _done_news _dbg _wake _wake_failed _wake_follow
-  FLEET_DIR="$dir" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$dir" nohup bash -c '
     sock="$1"; kind="$2"; to="$3"; inbox="$4"; tick="${5:-15}"
     case "$tick" in ""|*[!0-9]*|0) tick=15 ;; esac
     g="$FLEET_DIR/$sock.$kind.gather"; lock="$g.pid"; sep="$(printf "\037")"
@@ -1596,7 +1672,7 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
     # one more look after letting go: a row left behind has no other event to come for it.
     rm -f "$lock"; [ -s "$g" ] || exit 0; echo $$ > "$lock" 2>/dev/null
     done
-  ' _ "$sock" "$kind" "$to" "$inbox" "${CLAUDE_FLEET_NOTIFY_TICK:-15}" >/dev/null 2>&1 &
+  ' _ "$sock" "$kind" "$to" "$inbox" "${CLAUDE_FLEET_NOTIFY_TICK:-15}" >/dev/null 2>&1 & )
 }
 
 # Did this turn already hand the answer to the asker DIRECTLY? fleet-send --reply-to now
@@ -1628,7 +1704,7 @@ _peer_answered() {              # $1=transcript $2=line this turn starts at $3=a
   # `.content` of a tool_result is an ARRAY of blocks, and `tostring` on it JSON-escapes
   # the payload's own quotes ("success" becomes \"success\") — which is exactly how the
   # first version of this matched nothing at all. Join the text blocks instead.
-  n="$(tail -n "+$(( from + 1 ))" "$tr" 2>/dev/null | jq -s --arg to "$to" '
+  n="$(_turn_lines "$from" "$tr" | jq -s --arg to "$to" '
         ([ .[] | select(.type=="assistant") | (.message.content // [])
            | if type=="array" then .[] else empty end
            | select(.type=="tool_use" and .name=="SendMessage" and ((.input.to // "") == $to))
@@ -1721,7 +1797,7 @@ _wait_watch() {                       # $1=the jobs, as _bg_running printed them
   p="$(cat "$f.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
   export -f _dbg _bg_alive
-  FLEET_DIR="$FLEET_DIR" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$FLEET_DIR" nohup bash -c '
     f="$1"; hook="$2"; payload="$3"; every="$4"; grace="$5"; max="$6"
     for v in "$every" "$grace" "$max"; do case "$v" in ""|*[!0-9]*) exit 0 ;; esac; done
     [ "$every" -gt 0 ] || every=15
@@ -1744,7 +1820,7 @@ _wait_watch() {                       # $1=the jobs, as _bg_running printed them
     printf "%s" "$payload" | CLAUDE_FLEET_WAIT_FIRE="$why:$(( now - armed ))" CLAUDE_FLEET_NOTIFIER=off \
       bash "$hook" >/dev/null 2>&1
   ' _ "$f" "$_cf_src" "$input" "${CLAUDE_FLEET_WAIT_EVERY:-15}" "${CLAUDE_FLEET_WAIT_GRACE:-90}" \
-       "${CLAUDE_FLEET_WAIT_MAX:-1800}" >/dev/null 2>&1 &
+       "${CLAUDE_FLEET_WAIT_MAX:-1800}" >/dev/null 2>&1 & )
 }
 
 # ── A DONE THAT SAYS NOTHING NEW IS THE SAME DONE ─────────────────────────────
@@ -2041,7 +2117,7 @@ if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n
       case "$j_p" in ''|*[!0-9]*) j_p="" ;; esac
       if [ -z "$j_p" ] || ! kill -0 "$j_p" 2>/dev/null; then
         export -f _pane_text _input_state _input_empty _wake _wake_failed _wake_follow _dbg
-        FLEET_DIR="$j_dir" CLAUDE_CONFIG_DIR="$j_cfg" nohup bash -c '
+        ( cd / 2>/dev/null; FLEET_DIR="$j_dir" CLAUDE_CONFIG_DIR="$j_cfg" nohup bash -c '
           sock="$1"; lock="$2"; stamp="$3"; after="$4"; armed="$5"; dir="$6"
           echo $$ > "$lock" 2>/dev/null; trap "rm -f \"$lock\"" EXIT
           sleep "$after"
@@ -2050,7 +2126,7 @@ if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n
           tmux -L "$sock" has-session -t master 2>/dev/null || exit 0
           _input_empty "$sock" master || exit 0
           _wake "$dir" "$sock" jarvis master "[fleet] batch: work finished across the fleets in the last $(( after / 60 )) minutes. Run fleet_digest and tell the owner only what he would want to know unprompted, in one line. Automated wake."
-        ' _ "$j_sock" "$j_lock" "$j_stamp" "$j_batch" "$now" "$j_dir" >/dev/null 2>&1 &
+        ' _ "$j_sock" "$j_lock" "$j_stamp" "$j_batch" "$now" "$j_dir" >/dev/null 2>&1 & )
       fi
     fi
   fi
@@ -2141,9 +2217,10 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       # and a wake's one line, and not flattened — a phone shows paragraphs and lists, and
       # the daemon turns the markdown into what Telegram renders. Nor is there a peer to
       # SendMessage, a row or a wake: the daemon sends what lands in <dir>/outbox/.
-      #   Scoped to this turn and retried for the same reason as the excerpt (the final
-      # message can land in the transcript in the same second the Stop hook runs), and
-      # grouped by message id, because one message's text blocks are separate lines there.
+      #   The Stop's own final text, made whole from the transcript when the transcript has
+      # caught up with it (_turn_answer): a background job's final message reaches the file
+      # only after this hook, so the file alone answered with nothing, or with this turn's
+      # text from before a tool call. Scoped to this turn, so an earlier turn's never.
       r_start="$(head -n 1 "$rt.armed" 2>/dev/null | tr -d '[:space:]')"
       case "$r_start" in ''|*[!0-9]*) r_start="" ;; esac
       if [ -n "$r_start" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
@@ -2154,20 +2231,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       r_txt=""
       if [ "$EVENT" = "Stop" ]; then
         r_ev="answered"
-        for _try in 1 2 3 4 5; do
-          if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-          r_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-            | jq -Rc 'fromjson? // empty | select(.type == "assistant")
-                      | { id: (.message.id // ""),
-                          t: ([(.message.content // [])[] | select(.type == "text") | .text] | join("")) }
-                      | select(.t | test("\\S"))' 2>/dev/null \
-            | jq -sr 'if length == 0 then empty
-                      else (last.id) as $i
-                        | (if $i == "" then [last] else map(select(.id == $i)) end)
-                        | map(.t) | join("\n\n") end' 2>/dev/null)"
-          [ -n "$r_txt" ] && break
-          sleep 0.2
-        done
+        r_txt="$(_turn_answer "$r_start")"
       else
         r_ev="asks"; r_txt="$NEED_DETAIL"
       fi
@@ -2184,8 +2248,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
       # is stale and is dropped. Spoken if any message it answers was spoken.
       r_held=""
       if [ "$EVENT" = "Stop" ] && [ -s "$rt.fold" ] && mv "$rt.fold" "$rt.fold.$$" 2>/dev/null; then
-        if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-        _fi="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null | jq -Rn --rawfile f "$rt.fold.$$" '
+        _fi="$(_turn_lines "$r_start" | jq -Rn --rawfile f "$rt.fold.$$" '
                  def flat: (if type == "string" then . elif type == "array" then map(.text? // "") | join("") else "" end) | gsub("\\s"; "");
                  [inputs | fromjson? // empty | select(.type == "attachment") | .attachment | objects
                   | select(.type == "queued_command") | .prompt | flat] as $q
@@ -2284,15 +2347,24 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
           # impossible (nothing from an earlier turn is in range); the retry is what turns the
           # racy case from "(no text)" back into the real answer. Bounded, and never reached
           # unless somebody is owed an answer this relay still has to carry.
-          for _try in 1 2 3 4 5; do
-            if [ -n "$r_start" ]; then _from="+$(( r_start + 1 ))"; else _from="-400"; fi
-            r_txt="$(tail -n "$_from" "$TRANSCRIPT" 2>/dev/null \
-              | jq -r 'select(.type=="assistant") | (.message.content // [])
-                       | map(select(.type=="text")|.text) | join(" ")' 2>/dev/null \
-              | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
-            [ -n "$r_txt" ] && break
-            sleep 0.2
-          done
+          #   ...and the retry cannot win against a background job, whose final message reaches
+          # the file only after this hook has returned (_turn_answer), so the Stop's own final
+          # text comes first. The excerpt is the last line of the final text block, and that
+          # block is exactly what the field carries: the transcript has nothing to add to it,
+          # so with the field it is not read at all.
+          r_txt="$(_stop_said)"
+          if [ -n "$r_txt" ]; then
+            r_txt="$(printf '%s\n' "$r_txt" | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
+          else
+            for _try in 1 2 3 4 5; do
+              r_txt="$(_turn_lines "$r_start" \
+                | jq -r 'select(.type=="assistant") | (.message.content // [])
+                         | map(select(.type=="text")|.text) | join(" ")' 2>/dev/null \
+                | grep -v '^[[:space:]]*$' | tail -1 | tr '\n\r\t' '   ')"
+              [ -n "$r_txt" ] && break
+              sleep 0.2
+            done
+          fi
         else
           r_ev="asks"; r_txt="$NEED_DETAIL"
         fi
@@ -2307,7 +2379,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
           # waited on another machine would hold the session's turn for as long as it is down.
           # The text goes on stdin, never on a command line.
           if [ -r "${_cf_bin:-}/fleet-paired-reply.mjs" ] && command -v node >/dev/null 2>&1; then
-            nohup node "$_cf_bin/fleet-paired-reply.mjs" "$r_dir" "$r_sess" "$CLAUDE_FLEET_SOCK" "$SLOT" <<< "$r_txt" >/dev/null 2>&1 &
+            ( cd / 2>/dev/null; nohup node "$_cf_bin/fleet-paired-reply.mjs" "$r_dir" "$r_sess" "$CLAUDE_FLEET_SOCK" "$SLOT" <<< "$r_txt" >/dev/null 2>&1 & )
           else
             _dbg "relay: no fleet-paired-reply.mjs (or no node) beside this hook; the answer to the paired machine stays readable with fleet_read"
           fi
@@ -2364,7 +2436,7 @@ if [ "$EVENT" = "Stop" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] \
     # only when the composer is NOT empty, and asked again each time: a mod that has died
     # since means the paste, and the paste still waits.
     _qmt="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/mod-target.mjs"
-    FLEET_DIR="$FLEET_DIR" nohup bash -c '
+    ( cd / 2>/dev/null; FLEET_DIR="$FLEET_DIR" nohup bash -c '
       sock="$1"; slot="$2"; lock="$3"; every="$4"; tries="$5"; mt="$6"
       echo $$ > "$lock" 2>/dev/null
       trap "rm -f \"$lock\"" EXIT
@@ -2383,7 +2455,7 @@ if [ "$EVENT" = "Stop" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] \
         [ "$?" = 3 ] || exit 0
       done
     ' _ "$CLAUDE_FLEET_SOCK" "$SLOT" "$_qd" "${CLAUDE_FLEET_QUEUE_EVERY:-1}" \
-         "${CLAUDE_FLEET_QUEUE_TRIES:-300}" "$_qmt" >/dev/null 2>&1 &
+         "${CLAUDE_FLEET_QUEUE_TRIES:-300}" "$_qmt" >/dev/null 2>&1 & )
   fi
 fi
 
@@ -2463,9 +2535,9 @@ if [ "$EVENT_QUIET" = 0 ] \
   # which old versions often never register for.
   if [ "${CLAUDE_FLEET_NOTIFIER:-osascript}" = "terminal-notifier" ] && [ -n "$tn" ] && [ -x "$JUMP" ]; then
     zs="${ZELL//\'/}"
-    "$tn" -title "$title" -subtitle "${chord:+$chord · }$sub" -message "${SLOT:+$SLOT · }click → master" \
+    ( cd / 2>/dev/null; "$tn" -title "$title" -subtitle "${chord:+$chord · }$sub" -message "${SLOT:+$SLOT · }click → master" \
       -sound "$sound" -group "cf-$SESSION" \
-      -execute "$JUMP '$zs' 'master' '${CLAUDE_FLEET_SOCK:-}'" >/dev/null 2>&1 &
+      -execute "$JUMP '$zs' 'master' '${CLAUDE_FLEET_SOCK:-}'" >/dev/null 2>&1 & )
   else
     # Chord FIRST: a notification is truncated from the right, and the one part you act
     # on must survive that. Absent when it can't be worked out (unknown project, or a
@@ -2474,12 +2546,12 @@ if [ "$EVENT_QUIET" = 0 ] \
     # macOS: osascript. Linux: notify-send. Neither: stay silent — the status file and
     # the lead's inbox already carry the event, so nothing depends on the popup.
     if command -v osascript >/dev/null 2>&1; then
-      ( osascript -e "display notification \"$msg\" with title \"$ttl\" sound name \"$sound\"" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; osascript -e "display notification \"$msg\" with title \"$ttl\" sound name \"$sound\"" >/dev/null 2>&1 & )
     elif command -v notify-send >/dev/null 2>&1; then
-      ( notify-send "$ttl" "$msg" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; notify-send "$ttl" "$msg" >/dev/null 2>&1 & )
     elif grep -qi microsoft "${CLAUDE_FLEET_PROC_VERSION:-/proc/version}" 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
       # WSL: notify-send usually has no DBus/X, so raise a Windows toast instead
-      ( powershell.exe -NoProfile -Command "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(5000, '$ttl', '$msg', 'Info')" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; powershell.exe -NoProfile -Command "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(5000, '$ttl', '$msg', 'Info')" >/dev/null 2>&1 & )
     fi
   fi
 fi

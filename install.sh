@@ -755,7 +755,7 @@ TGGUARD="$FLEET_HOME/hooks/fleet-telegram-guard.sh"
 OBSERVE="$FLEET_HOME/hooks/fleet-observe.sh"
 
 mkdir -p "$BIN_DIR"
-CF_BINS=(ghostfleet claude-here cf-sync fleet-schedule fleet-send fleet-list fleet-read
+CF_BINS=(ghostfleet claude-here cf-sync fleet-schedule fleet-send fleet-send-file fleet-list fleet-read
          fleet-spawn fleet-jump fleet-pause fleet-resume fleet-governor fleet-statusbar
          fleet-worktrees fleet-ack fleet-answer fleet-inbox fleet-stop fleet-scratch fleet-companion fleet-tab fleet-copy fleet-merged fleet-shipped fleet-look.mjs fleet-shots.mjs
          fleet-clean fleet-open fleet-restart fleet-project fleet-demo fleet-phone fleet-adopt fleet-awake fleet-cycle
@@ -890,6 +890,8 @@ wire_hooks() {
     # linked worktree merging its own PR — and the guard leaves a non-merge Bash call
     # before it has so much as started jq. AskUserQuestion is there for the look before a lead
     # asks the owner (the `know-lookfirst` switch); with the switch off it leaves at once.
+    # SendMessage and ListAgents are there to be STEERED, never refused: on a machine with a
+    # pairing they reach this machine only, and the guard says how the other one is reached.
     #   The Telegram guard is a SECOND stanza with an empty matcher, because the question it
     # asks — did the owner start this turn from Telegram — is about every tool, and a regex
     # of the ones to refuse would let through whatever tool shipped after it was written.
@@ -898,7 +900,7 @@ wire_hooks() {
     | .hooks.PreToolUse = (
         [ (.hooks.PreToolUse // [])[]
           | select([.hooks[]?.command] | (index($guard) or index($tgguard)) | not) ]
-        + [ { matcher: "EnterWorktree|Agent|Task|Bash|AskUserQuestion|mcp__.*__merge_pull_request",
+        + [ { matcher: "EnterWorktree|Agent|Task|Bash|AskUserQuestion|SendMessage|ListAgents|mcp__.*__merge_pull_request",
               hooks: [ { type: "command", command: $guard } ] },
             { matcher: "",
               hooks: [ { type: "command", command: $tgguard } ] } ] )
