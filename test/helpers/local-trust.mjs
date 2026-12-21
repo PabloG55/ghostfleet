@@ -2,7 +2,8 @@
 // Direct localhost trust, with a scratch HOME, runtime, tmux namespace and headless browser.
 // Every refusal includes the same request accepted directly, so blanket denial fails too.
 // LOCAL_TRUST_SHOTS saves fixture-only proof outside this helper's disposable runtime.
-import { reapTmux } from './reap.mjs';
+import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
+import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,7 +65,7 @@ const stopNow = () => {
   for (const pid of stubPids) try { process.kill(pid, 'SIGKILL'); } catch {}
   try { elsewhere?.close(); elsewhere?.closeAllConnections?.(); } catch {}
   killTmux();
-  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+  try { rmDir(tmp); } catch {}
 };
 // Longer than any one wait inside the step that is bounded already (a browser call's minute), so a
 // failure that names its own call still does.
@@ -623,6 +624,6 @@ try {
   for (const pid of stubPids) try { process.kill(pid, 'SIGKILL'); } catch {}
   if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(r => server.once('exit', r)); }
   killTmux();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  rmDir(tmp);
 }
 finish(0);

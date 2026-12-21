@@ -23,6 +23,7 @@ import { run as admin } from '../admin.mjs';
 import * as S from '../store.mjs';
 import { TestPhone } from '../../../test/helpers/relay-phone.mjs';
 import { request } from '../../../test/helpers/serve-client.mjs';
+import { stopChild, stillRunning } from '../../../test/helpers/serve-up.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
@@ -76,7 +77,11 @@ test.before(async () => {
   fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify({ ...conf, relay_client_origins: [CLIENT] }, null, 2));
   const log = fs.openSync(path.join(D, 'serve.log'), 'w');
   daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', log, log] });
-  await until('the daemon', async () => (await request(`http://127.0.0.1:${PORT}`, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200, 15000);
+  // Ends as soon as the daemon has exited, with what it said (test/helpers/serve-up.mjs says why).
+  await until('the daemon', async () => {
+    stillRunning(daemon, path.join(D, 'serve.log'));
+    return (await request(`http://127.0.0.1:${PORT}`, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200;
+  }, 15000);
   // Pasted into Connect a phone: the app sends the code as it was given, and nothing else.
   const j = await request(`http://127.0.0.1:${PORT}`, 'POST', '/api/relay/join', { headers: local(), body: { code: `${joinCode}\n` } });
   assert.equal(j.status, 200, JSON.stringify(j.json));
@@ -86,7 +91,7 @@ test.before(async () => {
   await until('the link to the real relay', () => readJson(path.join(MACHINE_DIR, 'status.json'))?.state === 'up' && relay.live.has(machine));
 });
 test.after(async () => {
-  if (daemon) await new Promise((res) => { daemon.once('exit', res); daemon.kill('SIGTERM'); setTimeout(() => { try { daemon.kill('SIGKILL'); } catch {} }, 8000).unref(); });
+  if (daemon) await stopChild(daemon);      // at once for a daemon that has already exited
   await relay?.close();
   fs.rmSync(D, { recursive: true, force: true });
 });

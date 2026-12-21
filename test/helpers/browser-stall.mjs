@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { launch, serveDir } from '../../lib/browser.mjs';
+import { launch, serveDir, findChrome } from '../../lib/browser.mjs';
 
 const US = '\x1f';
 const rows = [];
@@ -25,7 +25,7 @@ const done = (code = 0) => { console.log(rows.join('\n')); process.exit(code); }
 setTimeout(() => { is('a stalled browser is let go', 'yes', 'no: browser-stall itself ran past 120s'); done(1); }, 120000).unref();
 
 const CALL_MS = 2000;
-let b = null, r = null, srv = null, webdir = '', firstTmp = '';
+let b = null, r = null, srv = null, webdir = '', firstTmp = '', tmpTmp = '', shimDir = '';
 try {
   try { b = await launch({ width: 400, height: 300, callMs: CALL_MS }); }
   catch (e) {
@@ -109,6 +109,28 @@ try {
   is('a launch whose first tab never opens throws, naming the call', 'Target.createTarget: no answer from Chrome in 0s', said.split('\n')[0]);
   is('...and its caller ends by itself, with no browser left on that profile and no profile left', 'yes|0|[]',
      `${ended ? 'yes' : 'no: still running 20s later'}|${left}|${JSON.stringify(profiles)}`);
+
+  // ── what the browser itself writes to its temp folder goes with its profile ───────────────
+  // The row above went red on a Linux runner with ["com.google.Chrome.chrome_url_fetcher_.yBr3Vy"]:
+  // nothing of the profile was left, but Chrome had written a file of its own to TMPDIR, outside
+  // the profile, and was killed before it removed it. Chrome writes one only now and then, so the
+  // row above could not show it on demand. A STAND-IN BROWSER does: it writes that file into the
+  // TMPDIR it was started with, as Chrome does, and runs the real one. The same stalled launch as
+  // above, and the caller's temp folder must be as empty after it as before.
+  const real = findChrome();
+  if (real) {
+    tmpTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-stall-tmp-'));
+    shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-stall-shim-'));
+    const shim = path.join(shimDir, 'chrome');
+    fs.writeFileSync(shim, `#!/bin/sh\nmktemp "\${TMPDIR%/}/com.google.Chrome.chrome_url_fetcher_.XXXXXX" >/dev/null\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+    const c2 = spawn(process.execPath, ['--input-type=module', '-e',
+      `const { launch } = await import(${JSON.stringify(lib)}); try { await launch({ width: 400, height: 300, callMs: 0 }); } catch {}`],
+      { env: { ...process.env, CHROME: shim, TMPDIR: tmpTmp + path.sep }, stdio: 'ignore' });
+    const done2 = await new Promise((res) => { const t = setTimeout(() => res(false), 20000); c2.once('exit', () => { clearTimeout(t); res(true); }); });
+    if (!done2) { c2.kill('SIGTERM'); await new Promise((res) => { const t = setTimeout(res, 8000); c2.once('exit', () => { clearTimeout(t); res(); }); }); }
+    is('...and what the browser wrote to its own temp folder is gone with its profile, not left in the caller\'s', 'yes|[]',
+       `${done2 ? 'yes' : 'no: still running 20s later'}|${JSON.stringify(fs.readdirSync(tmpTmp))}`);
+  }
 } catch (e) {
   is('browser-stall ran', 'yes', `no: ${String((e && e.message) || e)}`);
 } finally {
@@ -117,5 +139,6 @@ try {
   if (srv) srv.close();
   if (webdir) { try { fs.rmSync(webdir, { recursive: true, force: true }); } catch {} }
   if (firstTmp) { try { fs.rmSync(firstTmp, { recursive: true, force: true }); } catch {} }
+  for (const d of [tmpTmp, shimDir]) if (d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
 }
 done(0);
