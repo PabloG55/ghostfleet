@@ -14606,6 +14606,43 @@ else
   skip "cross-profile reply-to" "tmux missing"
 fi
 
+# A PROCESS A HOOK LEAVES RUNNING MUST NOT STAND IN THE WORKER'S TREE. The hook is started in
+# the session's cwd, and a detached sleeper inherits it: the gathered-DONE sleeper then sat in
+# the worker's worktree for the whole quiet window (600s, up to 3x), and fleet-stop --reclaim
+# refused to remove the tree for a live `sleep` it could name and nobody could explain. The
+# fix is at the spawn (each detached process starts from "/"), so fleet-occupants must still
+# report every real occupant: the second half of the row asks it about a process that IS
+# standing there.
+group "a detached hook process does not hold the worker's worktree"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  HS="$(mktemp -d "$TEST_RUNS.$$.hs.XXXXXX")"; HSF="$HS/fleet"; HSW="$HS/worktrees/api-fix"; HSS=cfhookcwd
+  mkdir -p "$HSF" "$HSW" "$HS/home"
+  tmux -u -L "$HSS" -f /dev/null new-session -d -s master -c "$HS" 'sleep 300' 2>/dev/null
+  # the quiet window is long, so the gather sleeper is still alive when we look
+  jq -nc --arg cwd "$HSW" '{hook_event_name:"Stop",session_id:"hs1",cwd:$cwd,transcript_path:""}' \
+    | ( cd "$HSW" && env -u TMUX -u TMUX_PANE HOME="$HS/home" CLAUDE_FLEET_DIR="$HSF" CLAUDE_FLEET_SOCK="$HSS" \
+          CLAUDE_FLEET_SLOT=api-fix CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_NOTIFY_LEAD=1 \
+          CLAUDE_FLEET_NOTIFY_QUIET=600 CLAUDE_FLEET_NOTIFY_TICK=1 "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1 )
+  wait_for 10 "the gather sleeper's pid file" '[ -s "$HSF/$HSS.notify.gather.pid" ]' || true
+  HSP="$(cat "$HSF/$HSS.notify.gather.pid" 2>/dev/null)"
+  case "$HSP" in ''|*[!0-9]*) HSP="" ;; esac
+  is "the real Stop arms the gather sleeper" "1" "$([ -n "$HSP" ] && kill -0 "$HSP" 2>/dev/null && echo 1 || echo 0)"
+  # every process the run left, in this tree or out of it: none may have its cwd in the worktree
+  HSO="$(node "$ROOT/bin/fleet-occupants.mjs" "$HSW" 2>&1)"; HSRC=$?
+  is "...and nothing it left running stands in the worktree" "0" "$HSRC"
+  [ "$HSRC" = 0 ] || printf '    %s\n' "$HSO"
+  # the other direction: a process that really is in the tree is still named
+  ( cd "$HSW" && exec sleep 300 ) & HSQ=$!
+  wait_for 5 "the stand-in's cwd" 'node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; [ $? = 1 ]' || true
+  node "$ROOT/bin/fleet-occupants.mjs" "$HSW" >/dev/null 2>&1; HSRC2=$?
+  is "...while a process that is standing there is still reported" "1" "$HSRC2"
+  kill "$HSQ" 2>/dev/null; [ -n "$HSP" ] && kill "$HSP" 2>/dev/null
+  tmux -L "$HSS" kill-server 2>/dev/null
+  rm -rf "$HS"
+else
+  skip "a detached hook process does not hold the worker's worktree" "tmux, jq or node missing"
+fi
+
 group "reply relay (hook routing)"
 if command -v jq >/dev/null 2>&1; then
   T="$(mktemp -d)"; RF="$T/resp/fleet"; AF="$T/ask/fleet"; mkdir -p "$RF" "$AF"
@@ -22392,11 +22429,11 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
     jq -nc --arg e "$e" --arg c "$BW/toolbox" --arg t "${BW_TR:-$T}" --arg p "$p" \
       '{hook_event_name:$e, session_id:"bw-toolbox", cwd:$c, transcript_path:$t}
        + (if $p != "" then {prompt:$p} else {} end)' \
-    | env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
+    | ( cd "${BW_CD:-.}" && env -u TMUX -u TMUX_PANE HOME="$BW/home" CLAUDE_CONFIG_DIR="$BW/cfg" CLAUDE_FLEET_SOCK=cfbgw \
         CLAUDE_FLEET_SLOT=toolbox CLAUDE_FLEET_DIR="$BW/fleet" CLAUDE_FLEET_NOTIFIER=off \
         CLAUDE_FLEET_NOTIFY_DEBOUNCE=30 CLAUDE_FLEET_NOTIFY_QUIET=0 \
         CLAUDE_FLEET_WAIT_EVERY=1 CLAUDE_FLEET_WAIT_GRACE=2 CLAUDE_FLEET_WAIT_MAX=600 \
-        PATH="$BW/bin:$PATH" "$@" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+        PATH="$BW/bin:$PATH" "$@" bash "${BW_HOOK:-$ROOT/hooks/fleet-event.sh}" >/dev/null 2>&1 )
   }
   # A Bash call run in the background, as 2.1.319 writes it: the call (with its description)
   # and its result, whose structured half carries the job id and whose text names the file.
@@ -22526,6 +22563,20 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   wait_for 5 "the watcher's nudge" '[ "$(bw_nudged)" -ge 1 ]' || true
   is "...and it wakes the lead"                                "1"       "$(bw_nudged)"
   is "...without rewriting the session's record"               "waiting" "$(bw_turn)"
+  # THE HOOK RUN BY A RELATIVE PATH. The watcher is detached and starts from "/", and it later
+  # runs `bash "$hook"` on the path it was handed: the hook's own path, which is relative when
+  # the hook was. Before the detached processes left the worker's cwd that still resolved; from
+  # "/" it does not, and the DONE the watcher exists to file was lost with no error anywhere.
+  bwfire UserPromptSubmit "check the page again"
+  bw_start bjob5 "Serve the web client again"
+  kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
+  sleep 300 > "$BW/tasks/bjob5.output" 2>&1 & BWPID=$!
+  wait_for 5 "the fifth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob5.output" 2>/dev/null)" ]' || true
+  bw_reset
+  BW_CD="$ROOT" BW_HOOK=hooks/fleet-event.sh bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
+  is "a Stop run by a relative path is still WAITING"          "waiting" "$(bw_last)"
+  wait_for 15 "the watcher's DONE from a relative path" '[ "$(bw_last)" = done ]' || true
+  is "...and its watcher still files the DONE"                 "done"    "$(bw_last)"
   # The session dies with its job: no notification, no next turn.
   bwfire UserPromptSubmit "one more run"
   bw_start bjob4 "Run the suite a last time"

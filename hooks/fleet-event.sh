@@ -106,7 +106,11 @@ _know() {                             # $1 = event, rest = key=value for the wri
   [ "${CLAUDE_FLEET_KNOW:-}" = off ] && return 0
   _know_bin
   [ -x "$_kn" ] || return 0
-  nohup "$_kn" hook "event=$1" "fleet=$FLEET_DIR" "${@:2}" <<< "$input" >/dev/null 2>&1 &
+  # Detached from the worker's cwd (see _wake_bg); the writer takes the project from the
+  # payload and cwd= keys, never from its own cwd, but its path may be relative to it.
+  ( case "$_kn" in /*) ;; *) _kn="$PWD/$_kn" ;; esac
+    cd / 2>/dev/null
+    nohup "$_kn" hook "event=$1" "fleet=$FLEET_DIR" "${@:2}" <<< "$input" >/dev/null 2>&1 & )
   return 0
 }
 
@@ -1225,6 +1229,10 @@ while [ -L "$_cf_src" ]; do
   _cf_t="$(readlink "$_cf_src")"
   case "$_cf_t" in /*) _cf_src="$_cf_t" ;; *) _cf_src="$(dirname "$_cf_src")/$_cf_t" ;; esac
 done
+# Absolute, once, here: the detached watcher is handed this path and runs it later from "/"
+# (every detached process leaves the worker's cwd), where a path relative to the hook's own
+# cwd names nothing and its DONE would be lost without a word.
+case "$_cf_src" in /*) ;; *) _cf_src="$PWD/$_cf_src" ;; esac
 CF_UNDIM="$(cd "$(dirname "$_cf_src")" 2>/dev/null && pwd)/../lib/undim.awk"; export CF_UNDIM
 _cf_lib="$(cd "$(dirname "$_cf_src")/../lib" 2>/dev/null && pwd)"
 _cf_bin="$(cd "$(dirname "$_cf_src")/../bin" 2>/dev/null && pwd)"
@@ -1360,7 +1368,10 @@ _wake_follow() {                      # $1=dir $2=socket $3=kind $4=target $5=me
 # return at once. nohup, like every other sleeper here, so a pane closing does not take it.
 _wake_bg() {                          # same arguments as _wake
   export -f _wake _wake_failed _wake_follow _dbg _pane_text _input_state _input_empty
-  FLEET_DIR="${FLEET_DIR:-}" nohup bash -c '_wake "$@"' _ "$@" >/dev/null 2>&1 &
+  # From "/", in its own subshell: a detached process inherits the cwd of the session that
+  # fired the hook, so a sleeper left running there keeps that worker's worktree occupied and
+  # fleet-stop --reclaim refuses to remove it until the sleeper exits. Nothing it runs reads $PWD.
+  ( cd / 2>/dev/null; FLEET_DIR="${FLEET_DIR:-}" nohup bash -c '_wake "$@"' _ "$@" >/dev/null 2>&1 & )
 }
 
 # A SKIPPED WAKE MUST NOT VANISH.
@@ -1429,7 +1440,7 @@ _defer_nudge() {                      # $1=socket [$2=fleet dir $3=kind $4=messa
   fi ;; esac
   export -f _pane_text _input_state _input_empty _wake _wake_failed _wake_follow _dbg
   rm -f "$dir/$sock.$kind.msg" 2>/dev/null
-  FLEET_DIR="$dir" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$dir" nohup bash -c '
     sock="$1"; lock="$2"; every="${3:-20}"; tries="${4:-30}"; kind="${5:-notify}"; msg="$6"; to="${7:-master}"; slow="${8:-30}"
     case "$slow" in ""|*[!0-9]*) slow=30 ;; esac
     echo $$ > "$lock" 2>/dev/null
@@ -1487,7 +1498,7 @@ _defer_nudge() {                      # $1=socket [$2=fleet dir $3=kind $4=messa
       [ "$i" -ge "$tries" ] && printf "%s\037%s\037%s\n" "$since" "$why" "$to" > "$blocked" 2>/dev/null
     done
   ' _ "$sock" "$lock" "${CLAUDE_FLEET_NOTIFY_RETRY_EVERY:-20}" \
-       "${CLAUDE_FLEET_NOTIFY_RETRY_TRIES:-30}" "$kind" "$msg" "$to" "${CLAUDE_FLEET_NOTIFY_BLOCKED_EVERY:-30}" >/dev/null 2>&1 &
+       "${CLAUDE_FLEET_NOTIFY_RETRY_TRIES:-30}" "$kind" "$msg" "$to" "${CLAUDE_FLEET_NOTIFY_BLOCKED_EVERY:-30}" >/dev/null 2>&1 & )
 }
 
 # ── A WORKER'S DONE WAITS FOR A QUIET WINDOW, THEN WAKES THE LEAD ONCE ─────────
@@ -1587,7 +1598,7 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
   p="$(cat "$g.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
   export -f _pane_text _input_state _input_empty _defer_nudge _notify_quiet _notify_away _owner_away _done_news _dbg _wake _wake_failed _wake_follow
-  FLEET_DIR="$dir" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$dir" nohup bash -c '
     sock="$1"; kind="$2"; to="$3"; inbox="$4"; tick="${5:-15}"
     case "$tick" in ""|*[!0-9]*|0) tick=15 ;; esac
     g="$FLEET_DIR/$sock.$kind.gather"; lock="$g.pid"; sep="$(printf "\037")"
@@ -1661,7 +1672,7 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
     # one more look after letting go: a row left behind has no other event to come for it.
     rm -f "$lock"; [ -s "$g" ] || exit 0; echo $$ > "$lock" 2>/dev/null
     done
-  ' _ "$sock" "$kind" "$to" "$inbox" "${CLAUDE_FLEET_NOTIFY_TICK:-15}" >/dev/null 2>&1 &
+  ' _ "$sock" "$kind" "$to" "$inbox" "${CLAUDE_FLEET_NOTIFY_TICK:-15}" >/dev/null 2>&1 & )
 }
 
 # Did this turn already hand the answer to the asker DIRECTLY? fleet-send --reply-to now
@@ -1786,7 +1797,7 @@ _wait_watch() {                       # $1=the jobs, as _bg_running printed them
   p="$(cat "$f.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
   export -f _dbg _bg_alive
-  FLEET_DIR="$FLEET_DIR" nohup bash -c '
+  ( cd / 2>/dev/null; FLEET_DIR="$FLEET_DIR" nohup bash -c '
     f="$1"; hook="$2"; payload="$3"; every="$4"; grace="$5"; max="$6"
     for v in "$every" "$grace" "$max"; do case "$v" in ""|*[!0-9]*) exit 0 ;; esac; done
     [ "$every" -gt 0 ] || every=15
@@ -1809,7 +1820,7 @@ _wait_watch() {                       # $1=the jobs, as _bg_running printed them
     printf "%s" "$payload" | CLAUDE_FLEET_WAIT_FIRE="$why:$(( now - armed ))" CLAUDE_FLEET_NOTIFIER=off \
       bash "$hook" >/dev/null 2>&1
   ' _ "$f" "$_cf_src" "$input" "${CLAUDE_FLEET_WAIT_EVERY:-15}" "${CLAUDE_FLEET_WAIT_GRACE:-90}" \
-       "${CLAUDE_FLEET_WAIT_MAX:-1800}" >/dev/null 2>&1 &
+       "${CLAUDE_FLEET_WAIT_MAX:-1800}" >/dev/null 2>&1 & )
 }
 
 # ── A DONE THAT SAYS NOTHING NEW IS THE SAME DONE ─────────────────────────────
@@ -2106,7 +2117,7 @@ if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n
       case "$j_p" in ''|*[!0-9]*) j_p="" ;; esac
       if [ -z "$j_p" ] || ! kill -0 "$j_p" 2>/dev/null; then
         export -f _pane_text _input_state _input_empty _wake _wake_failed _wake_follow _dbg
-        FLEET_DIR="$j_dir" CLAUDE_CONFIG_DIR="$j_cfg" nohup bash -c '
+        ( cd / 2>/dev/null; FLEET_DIR="$j_dir" CLAUDE_CONFIG_DIR="$j_cfg" nohup bash -c '
           sock="$1"; lock="$2"; stamp="$3"; after="$4"; armed="$5"; dir="$6"
           echo $$ > "$lock" 2>/dev/null; trap "rm -f \"$lock\"" EXIT
           sleep "$after"
@@ -2115,7 +2126,7 @@ if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n
           tmux -L "$sock" has-session -t master 2>/dev/null || exit 0
           _input_empty "$sock" master || exit 0
           _wake "$dir" "$sock" jarvis master "[fleet] batch: work finished across the fleets in the last $(( after / 60 )) minutes. Run fleet_digest and tell the owner only what he would want to know unprompted, in one line. Automated wake."
-        ' _ "$j_sock" "$j_lock" "$j_stamp" "$j_batch" "$now" "$j_dir" >/dev/null 2>&1 &
+        ' _ "$j_sock" "$j_lock" "$j_stamp" "$j_batch" "$now" "$j_dir" >/dev/null 2>&1 & )
       fi
     fi
   fi
@@ -2368,7 +2379,7 @@ if [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ]; then
           # waited on another machine would hold the session's turn for as long as it is down.
           # The text goes on stdin, never on a command line.
           if [ -r "${_cf_bin:-}/fleet-paired-reply.mjs" ] && command -v node >/dev/null 2>&1; then
-            nohup node "$_cf_bin/fleet-paired-reply.mjs" "$r_dir" "$r_sess" "$CLAUDE_FLEET_SOCK" "$SLOT" <<< "$r_txt" >/dev/null 2>&1 &
+            ( cd / 2>/dev/null; nohup node "$_cf_bin/fleet-paired-reply.mjs" "$r_dir" "$r_sess" "$CLAUDE_FLEET_SOCK" "$SLOT" <<< "$r_txt" >/dev/null 2>&1 & )
           else
             _dbg "relay: no fleet-paired-reply.mjs (or no node) beside this hook; the answer to the paired machine stays readable with fleet_read"
           fi
@@ -2425,7 +2436,7 @@ if [ "$EVENT" = "Stop" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] \
     # only when the composer is NOT empty, and asked again each time: a mod that has died
     # since means the paste, and the paste still waits.
     _qmt="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/mod-target.mjs"
-    FLEET_DIR="$FLEET_DIR" nohup bash -c '
+    ( cd / 2>/dev/null; FLEET_DIR="$FLEET_DIR" nohup bash -c '
       sock="$1"; slot="$2"; lock="$3"; every="$4"; tries="$5"; mt="$6"
       echo $$ > "$lock" 2>/dev/null
       trap "rm -f \"$lock\"" EXIT
@@ -2444,7 +2455,7 @@ if [ "$EVENT" = "Stop" ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] \
         [ "$?" = 3 ] || exit 0
       done
     ' _ "$CLAUDE_FLEET_SOCK" "$SLOT" "$_qd" "${CLAUDE_FLEET_QUEUE_EVERY:-1}" \
-         "${CLAUDE_FLEET_QUEUE_TRIES:-300}" "$_qmt" >/dev/null 2>&1 &
+         "${CLAUDE_FLEET_QUEUE_TRIES:-300}" "$_qmt" >/dev/null 2>&1 & )
   fi
 fi
 
@@ -2524,9 +2535,9 @@ if [ "$EVENT_QUIET" = 0 ] \
   # which old versions often never register for.
   if [ "${CLAUDE_FLEET_NOTIFIER:-osascript}" = "terminal-notifier" ] && [ -n "$tn" ] && [ -x "$JUMP" ]; then
     zs="${ZELL//\'/}"
-    "$tn" -title "$title" -subtitle "${chord:+$chord · }$sub" -message "${SLOT:+$SLOT · }click → master" \
+    ( cd / 2>/dev/null; "$tn" -title "$title" -subtitle "${chord:+$chord · }$sub" -message "${SLOT:+$SLOT · }click → master" \
       -sound "$sound" -group "cf-$SESSION" \
-      -execute "$JUMP '$zs' 'master' '${CLAUDE_FLEET_SOCK:-}'" >/dev/null 2>&1 &
+      -execute "$JUMP '$zs' 'master' '${CLAUDE_FLEET_SOCK:-}'" >/dev/null 2>&1 & )
   else
     # Chord FIRST: a notification is truncated from the right, and the one part you act
     # on must survive that. Absent when it can't be worked out (unknown project, or a
@@ -2535,12 +2546,12 @@ if [ "$EVENT_QUIET" = 0 ] \
     # macOS: osascript. Linux: notify-send. Neither: stay silent — the status file and
     # the lead's inbox already carry the event, so nothing depends on the popup.
     if command -v osascript >/dev/null 2>&1; then
-      ( osascript -e "display notification \"$msg\" with title \"$ttl\" sound name \"$sound\"" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; osascript -e "display notification \"$msg\" with title \"$ttl\" sound name \"$sound\"" >/dev/null 2>&1 & )
     elif command -v notify-send >/dev/null 2>&1; then
-      ( notify-send "$ttl" "$msg" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; notify-send "$ttl" "$msg" >/dev/null 2>&1 & )
     elif grep -qi microsoft "${CLAUDE_FLEET_PROC_VERSION:-/proc/version}" 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
       # WSL: notify-send usually has no DBus/X, so raise a Windows toast instead
-      ( powershell.exe -NoProfile -Command "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(5000, '$ttl', '$msg', 'Info')" >/dev/null 2>&1 & )
+      ( cd / 2>/dev/null; powershell.exe -NoProfile -Command "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(5000, '$ttl', '$msg', 'Info')" >/dev/null 2>&1 & )
     fi
   fi
 fi
