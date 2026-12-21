@@ -508,6 +508,20 @@ if [ "$ANYWAY" != 1 ] && [ "$KIND" != owner ] && [ "$MODE" != dequeue ] && [ "$M
   exit 1
 fi
 
+# ── A READ-ONLY BRIEF, ON THE WIRE ─────────────────────────────────────────────
+# The mark rides where the kind does (the handoff entry, the queue record, the paste mark), and
+# only on a brief: a nudge, the owner's words and an explain request are no brief, and keep
+# their own kind. With no --read-only or --changes, the session's own word stands: fleet-spawn
+# --read-only leaves <sock>.<session>.readonly, so a verifier is not asked for proof of a commit
+# by its second brief any more than by its first. Set HERE, before the wake below: a prompt the
+# wake keeps carries the mark too, and under `set -u` a read of it before this line killed the
+# send before it could keep anything.
+WIRE_KIND="$KIND"
+if [ -z "$KIND" ]; then
+  [ -z "$RO" ] && [ -f "$FLEET_DIR/$SOCK.$SESSION.readonly" ] && RO=readonly
+  WIRE_KIND="$RO"
+fi
+
 # ── A SLEEPING SESSION IS WOKEN FIRST ────────────────────────────────────────
 # A send that would DELIVER wakes it with the wake the card uses — a success only once the
 # session is still up a few seconds after its first prompt — and then goes on exactly as a
@@ -880,18 +894,6 @@ $MSG"
   esac
 fi
 RAW_MSG="$MSG"
-
-# ── A READ-ONLY BRIEF, ON THE WIRE ─────────────────────────────────────────────
-# The mark rides where the kind does (the handoff entry, the queue record, the paste mark), and
-# only on a brief: a nudge, the owner's words and an explain request are no brief, and keep
-# their own kind. With no --read-only or --changes, the session's own word stands: fleet-spawn
-# --read-only leaves <sock>.<session>.readonly, so a verifier is not asked for proof of a commit
-# by its second brief any more than by its first.
-WIRE_KIND="$KIND"
-if [ -z "$KIND" ]; then
-  [ -z "$RO" ] && [ -f "$FLEET_DIR/$SOCK.$SESSION.readonly" ] && RO=readonly
-  WIRE_KIND="$RO"
-fi
 
 # ── INTO THE RUNNING TURN, OR HELD: WHICH, AND WHY ────────────────────────────
 # A send to a working session goes into the turn that is running (see "the queue" above),
