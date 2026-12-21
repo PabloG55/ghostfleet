@@ -13,6 +13,27 @@ waiting for and its place in line. The lease is a kernel lock, so it is freed ho
 exits, `kill -9` included. A leased job that prints nothing and uses no CPU for ten minutes is
 reported in its lead's inbox as `HUNG`, and it is killed only under `--kill-on-hang`.
 
+**A review PASS covers one commit, whether or not the review gate is on.** With the setting off,
+the merge guard used to check nothing, so a pass recorded at one head still read as "reviewed"
+after a push, and a PR merged on that stale verdict. Now a merge is refused whenever a pass is on
+record for the PR and none is at its current head, and the refusal names the SHA the pass saw and
+the current head. A PR nobody reviewed merges as before, and the guard asks GitHub nothing for it.
+`fleet-review round|pass` also takes `--sha`, or a `HEAD <sha>` line from the reviewer, and refuses
+a round for a head the PR has already left.
+
+**`fleet-seq`: the next migration number, to exactly one worktree.** A project declares its
+numbered sequences in `.ghostfleet/sequences` (`migration db/migrations/{n}_*.sql`,
+`req-row docs/requirements.md:REQ-{n}`). `fleet-seq claim migration` then hands out the lowest
+number above what the integration branch already uses that no other worktree holds. Two
+concurrent claims never get the same number, and `fleet-clean` frees a worktree's numbers when the
+worktree is removed.
+
+What it changes for you:
+
+- **A lead with the gate off may now be refused a merge.** That happens only when a pass on record
+  names an older head. Review the new head, or merge the head that was reviewed.
+- **Run `./install.sh` once** to put `fleet-seq` on your PATH.
+
 **The memory reads what a row says, and an account is a boundary.** Who may read an event used to
 be its project's setting alone. A plain fact from a private project now reaches every project of
 the same profile unmarked. A line about the owner's own affairs (immigration, personal money,

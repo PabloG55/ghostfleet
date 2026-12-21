@@ -66,7 +66,7 @@ import {
 import { PEEK_WINDOW } from './peek-window.js'
 import {
   spoolOf, entryId, waiting, staleReceipts, replyOf, replyMarker, armedMarker, isTurnOf,
-  commandOf, failureOf, headOf, hostRefusal, sayings, sayOf,
+  commandOf, failureOf, headOf, hostRefusal, sayings, sayOf, tellings, tellOf,
 } from './handoff.js'
 
 // ── the record ──────────────────────────────────────────────────────────────
@@ -519,7 +519,7 @@ async function sessionUnbound($) {
 // process of this conversation wrote is that one's to withdraw.
 async function withdraw($, dir) {
   if (!dir) return
-  for (const name of ['.ready', '.drafts', '.says']) {
+  for (const name of ['.ready', '.drafts', '.says', '.tells']) {
     const who = await bounded($, $.fs.read(`${dir}/${name}`), IO_MS, null)
     if (typeof who === 'string' && Number(who.trim()) === pid) await runBounded($, ['rm', '-f', `${dir}/${name}`])
   }
@@ -529,6 +529,7 @@ async function advertise($, dir) {
   await writeSpool($, dir, '.ready', `${pid}\n`)
   await writeSpool($, dir, '.drafts', `${pid}\n`)
   await writeSpool($, dir, '.says', `${pid}\n`)
+  await writeSpool($, dir, '.tells', `${pid}\n`)
 }
 
 // Asked again while unbound, at most every REPROBE_MS: bound now, it delivers from here on.
@@ -590,6 +591,7 @@ async function deliverTick($) {
     const entries = await bounded($, $.fs.list(spool), IO_MS, null)
     if (!entries) return
     await answerSays($, entries)
+    await answerTells($, entries)
     if (pending || turnRunning) return
     if (unbound) await reprobe($)
     await answerDrafts($, entries)
@@ -832,11 +834,13 @@ async function deliveryStart($) {
 // and because the shell knows what the agent does not: whether the target is a Claude session
 // on this machine's registry at all, and so whether the paste has to stand in. fleet-send
 // leaves `<id>.say` in THIS session's spool, this sends it, and the receipt says whether the
-// host queued it, so fleet-send can paste when it did not, and say which way it went.
+// host queued it, so fleet-send can try another channel when it did not (the lead's own mod,
+// then the agent's own SendMessage; a paste only for a lead no message can reach), and say
+// which way it went.
 //   CLAIMED BY RENAME like a prompt, so a message is never both sent and pasted: fleet-send
 // takes an unclaimed `.say` back (.say -> .unsaid) when its window closes, and the mod's claim
 // (.say -> .saying) fails if it lost that race.
-//   A process with no session bound sends nothing and advertises no `.says`: the sender pastes,
+//   A process with no session bound sends nothing and advertises no `.says`: the sender goes on
 // as for a session with no mod. Its receipt says so, so a sender that read an old `.says` is
 // not left waiting out its window.
 
@@ -855,6 +859,38 @@ async function answerSays($, entries) {
     }
     await writeSpool($, spool, `${id}.said`, JSON.stringify({ id, ...out }))
     await runBounded($, ['rm', '-f', `${spool}/${id}.saying`])
+  }
+}
+
+// AND THE OTHER WAY ROUND: A MESSAGE FOR THIS SESSION THAT ITS SENDER COULD NOT SEND. A worker
+// whose session started before MESSAGES existed has no mod that reads a `.say`, and fleet-send
+// used to type its message into this session's box instead, onto whatever the owner had
+// half-written there, and submit both as one prompt. A message to a lead is never typed now:
+// fleet-send leaves it here as `<id>.tell` when this mod advertises `.tells`, and this hands it
+// to the conversation with `$.prompt.submit`, which never touches the box.
+//   FRAMED, NOT `asUser`. The model reads it under this plugin's name ("The ghostfleet plugin
+// sent a message: …"), with the sender named by the head tellOf writes, so it is never taken
+// for the owner's words. `wait: false`, because the sender is waiting on the receipt from
+// inside its own turn, and a message reaches a running turn at its next step, as SendMessage's
+// does; an idle session takes it as a turn of its own.
+//   Not a brief: a plugin's own submit passes every prompt.submit hook but its own, so LEDGER
+// makes no item of it, which is right for a message.
+async function answerTells($, entries) {
+  for (const id of tellings(entries)) {
+    const took = await runBounded($, ['mv', `${spool}/${id}.tell`, `${spool}/${id}.telling`])
+    if (took?.exitCode !== 0) continue                   // taken back under us: it is theirs
+    const msg = tellOf(await readRecord($, `${spool}/${id}.telling`))
+    let out
+    if (!msg) out = { isDelivered: false, reason: 'unreadable message' }
+    else if (unbound) out = { isDelivered: false, reason: UNBOUND_WHY }
+    else {
+      const r = await bounded($, Promise.resolve().then(() => $.prompt.submit({ text: msg.text, wait: false })).then(
+        v => (v && v.drop !== undefined ? { isDelivered: false, reason: `dropped by a hook: ${String(v.drop) || 'no reason given'}` } : { isDelivered: true }),
+        err => ({ isDelivered: false, reason: String(err?.message || err) })), IO_MS * 2, null)
+      out = r || { isDelivered: false, reason: 'the host did not answer the submit' }
+    }
+    await writeSpool($, spool, `${id}.told`, JSON.stringify({ id, ...out }))
+    await runBounded($, ['rm', '-f', `${spool}/${id}.telling`])
   }
 }
 
@@ -932,7 +968,7 @@ async function deliveryEnd($) {
   const dir = spool
   spool = ''
   deliverSid = ''
-  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`, `${dir}/.says`], { timeoutMs: 400 }), 450, null)
+  if (dir) await bounded($, $.process.run(['rm', '-f', `${dir}/.ready`, `${dir}/.drafts`, `${dir}/.says`, `${dir}/.tells`], { timeoutMs: 400 }), 450, null)
 }
 
 // ── wiring ──────────────────────────────────────────────────────────────────

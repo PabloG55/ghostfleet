@@ -56,6 +56,7 @@ which is what keeps a long-running or restarted lead from getting lost:
 | **stop** a worker for good (or a dead orphan) | `fleet-stop <session>` |
 | what a stopped worker still **owed** | `fleet-ledger` — both stops hand its open, waiting and not-done ledger items to you, labelled `[<worker>]`; finish, re-dispatch or drop each |
 | the checkout's **dev-stack slot** | `fleet-slot of <path>` · `fleet-slot list` |
+| the **next migration** (or any numbered sequence), one per worktree | `fleet-seq claim <seq>` · `fleet-seq show`; [details](#sequence-numbers--the-next-migration-to-exactly-one-worktree) |
 | what a session **left running** (ports, containers, simulators), and how each was tied to it | `fleet-ports` · `fleet-ports -s <socket> <session>` — read only; `--cached` prints the governor's last scan (every 5 minutes) without starting one. A session's **Details** on the web client shows the same, and a done or asleep session that still holds something is flagged there ("Ready — still listening on :5173", in its header chip's word) and nowhere on a card |
 | **stop one thing** a session left | `fleet-ports stop :5173` · `fleet-ports stop <pid>` · `fleet-ports stop <container>` · `fleet-ports stop <simulator UDID or name>` — one item, never a pattern: TERM to the pid the scan captured after re-reading its start time and command, `docker stop <id>`, or `xcrun simctl shutdown <udid>`. Exit 0 stopped, 1 still running, 3 refused. `fleet-ports stop --kill <pid>` only after a TERM from here left that same process running. Refused: another profile's, the work profile's, an agent's own socket, and anything not tied to a session or project of this profile. Nothing is restarted. Details on the desktop at localhost offers the same per row, behind a modal; the phone and a paired host never can |
 | run a **heavy job** (a suite, a gate, a dev server) without overloading the machine | `fleet-lease suite -- ./test/run.sh` · kinds `suite` (or `gate`), `dev`, `port`, `db` — waits its turn and says why on stderr; [details](#leases--a-heavy-job-waits-its-turn) |
@@ -289,6 +290,15 @@ fleet-review round <PR> --findings <f>
   guess. **Whose setting:** the PR author's — the session whose branch is the PR's head in
   the manifest — so `--session docs-pass review-gate off` exempts that worker's PRs whoever
   merges them; a PR no session owns falls back to the merging session.
+- **Every pass is pinned, gate or no gate.** The setting decides whether a review is
+  *required*; it never makes an old one count. With it off, a PR with no pass on record
+  merges exactly as before (the guard reads one glob and asks GitHub nothing), but a PR
+  whose recorded pass is not at its current head is refused, and the refusal names both:
+  `PR #12's review PASS saw <sha>, but the PR's head is now <sha>`. `--auto` is refused
+  for such a PR too. And a round can say which commit the reviewer read: `--sha <sha>`, or
+  a `HEAD <sha>` first line in the reviewer's answer (the contract asks the subagent for
+  it). A round naming any other head is refused, with nothing recorded, so a push between
+  the review and the record cannot pin a pass to commits nobody read.
 - **READY is not DONE.** With the gate on, a worker's `done` row in the inbox says which it
   is: `READY to merge — review passed at <sha7> (PR #N)` when this session's newest record
   passed at its local head, `review STUCK on PR #N — needs you`, or `unreviewed — not ready
@@ -399,6 +409,46 @@ does.
 The job runs in its own process group, and the interrupts and terminations sent to
 `fleet-lease` are forwarded to that group. When the terminal is its stdin, the job gets
 `/dev/null` instead, because a leased job is a batch job.
+
+### Sequence numbers — the next migration, to exactly one worktree
+
+Two workers that each need "the next migration" both take N+1. Each branch is green on its
+own, and the second one to land collides. When the file names differ it doesn't even
+conflict: only the number does. `fleet-seq` hands out a project's sequence numbers once,
+fleet-wide:
+
+```bash
+N=$(fleet-seq claim migration)       # e.g. 0043; the same answer every time from this checkout
+N2=$(fleet-seq next migration)       # a second one for the same branch
+fleet-seq show                       # what the project declares, the base's highest, who holds what
+```
+
+**The project declares its sequences**, in a tracked `.ghostfleet/sequences`. Each line
+gives a name, plus a pattern for where that sequence's numbers already live in the repo:
+
+```
+migration  db/migrations/{n}_*.sql
+req-row    docs/requirements.md:REQ-{n}
+```
+
+A path with `{n}` reads file names; `<file>:<line pattern>` reads numbered rows out of a
+file's contents. Optional `width=N start=N`. Without `width`, zero-padding follows what is
+already there (`0042` gives `0043`). ghostfleet hardcodes no sequence. The file is read
+from the integration branch, so every worktree agrees on it.
+
+- **The next number** is the lowest one above everything the integration branch already
+  uses (fetched first) that no worktree holds. A number released by a branch that never
+  landed is free again. A number below the base is never handed out, so a merge can't be
+  followed by an out-of-order migration.
+- **One pool per repository**, keyed by the `origin` remote: linked worktrees and sibling
+  clones of one repo share it. Claims are per checkout path, in `~/.config/ghostfleet/seq/`.
+  The claim is `fleet-slot`'s atom: an exclusive create of `<n>`, so of two racers exactly
+  one gets the number.
+- **Released when the checkout is gone.** `fleet-clean` sweeps claims whose checkout no
+  longer exists, and every removal goes through it (`fleet-stop --reclaim`, the grid's `x`,
+  `fleet_worktree_remove`). A stop that keeps the worktree keeps its numbers, because its
+  branch still uses them. `fleet-seq release <seq> <n>` gives one back early. A worktree
+  can't release another's.
 
 ### `.ghostfleet/post-create` — the repo sets its own worktree up
 

@@ -104,6 +104,34 @@ review_last_pass() {
   awk -F'\t' '$8 == "pass" { s = $4 } END { if (s != "") print s }' "$1" 2>/dev/null
 }
 
+# EVERY PASS IS PINNED, GATE OR NO GATE. With the setting off nothing used to be checked at
+# all, and that is where the failure was measured: a PASS recorded at one head, a push, and
+# the PR merged on the old verdict — the lead read "review passed" and nobody asked which
+# commit it passed. The setting decides whether a review is REQUIRED; it never made a stale
+# one true. So with the gate off a merge is still refused when a pass is on record for that
+# PR and none is at its current head — and a PR nobody reviewed is untouched, as before.
+#
+# review_pass_maybe <fleet-dir> <sock> <selector> -> 0 when a pass MAY be on record for the
+# PR a merge names, asked of the record files alone. It is what keeps the gate-off merge
+# free: no record with a pass in it, no `gh` call — the same one-glob cost the gate's own
+# off path has. A numeric selector (or a PR URL) narrows it to that PR's file; a branch name
+# or an empty one (the current branch's PR) cannot be resolved offline, so any pass in the
+# fleet's records sends it on to GitHub, which answers which PR it is.
+review_pass_maybe() {
+  local d="$1/$2.reviews" sel="${3:-}" f n
+  [ -d "$d" ] || return 1
+  case "$sel" in
+    */pull/[0-9]*) n="${sel%/}"; n="${n##*/pull/}" ;;
+    ''|*[!0-9]*) n="" ;;
+    *) n="$sel" ;;
+  esac
+  for f in "$d"/*${n:+~$n}.tsv; do
+    [ -f "$f" ] || continue
+    awk -F'\t' '$8 == "pass" { found = 1; exit } END { exit !found }' "$f" 2>/dev/null && return 0
+  done
+  return 1
+}
+
 # review_local_state <fleet-dir> <sock> <session> <local-head> -> "<state>\t<pr>\t<sha>"
 # for the Stop hook, which must not go to the network on every turn. The newest record this
 # session wrote decides: a pass at the commit checked out here is READY (the pass was taken

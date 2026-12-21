@@ -759,7 +759,7 @@ CF_BINS=(ghostfleet claude-here cf-sync fleet-schedule fleet-send fleet-send-fil
          fleet-spawn fleet-jump fleet-pause fleet-resume fleet-governor fleet-statusbar
          fleet-worktrees fleet-ack fleet-answer fleet-inbox fleet-stop fleet-scratch fleet-companion fleet-tab fleet-copy fleet-merged fleet-shipped fleet-look.mjs fleet-shots.mjs
          fleet-clean fleet-open fleet-restart fleet-project fleet-demo fleet-phone fleet-adopt fleet-awake fleet-cycle
-         fleet-rename fleet-agent fleet-stack fleet-slot fleet-serve fleet-hibernate fleet-meter.mjs fleet-review
+         fleet-rename fleet-agent fleet-stack fleet-slot fleet-seq fleet-serve fleet-hibernate fleet-meter.mjs fleet-review
          fleet-digest fleet-jarvis fleet-experimental fleet-accounts fleet-update fleet-mod fleet-ledger fleet-web fleet-know fleet-know-event fleet-find fleet-ghost
          fleet-telegram fleet-voice fleet-transcribe fleet-model fleet-ports fleet-lease fleet-handoff fleet-mcp fleet-secret fleet-connect fleet-hold fleet-rotate fleet-notify
          fleet-attach agent-here opencode-here codex-here agy-here cursor-here)

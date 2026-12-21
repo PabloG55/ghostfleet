@@ -210,16 +210,23 @@ idle. The result line says which way it went:
 
 - `sent to <project>/master as an agent message from <project>/<you>`: it arrived as yours.
   The lead can answer you the same way, with SendMessage to that name.
-- `not an agent message (<why>) — typing it into master's box instead`: the paste stood in,
-  for one of these reasons: a lead that is not a Claude session, a lead on another profile,
-  your own session's mod not running, or Claude Code refusing the name. It still arrives,
-  but as typed text.
+- `… handed to it by its own mod`: your session's mod could not send it, so the lead's mod
+  took it and put it in the lead's conversation as a message from you. It still arrived as
+  yours, and nothing was typed into the lead's box.
+- **`NOT SENT, and nothing was typed`** (exit 2): neither mod could carry it. **Call your own
+  SendMessage tool now**, with `to` set to the exact name the line prints
+  (`"<project>/master"`) and the same text. SendMessage is Claude Code's own tool and works
+  whatever your mod's age. If SendMessage cannot reach the lead either, say it in your turn's
+  last message: your Stop reaches your lead's inbox. Do not retry with `--dispatch` to force
+  it in: a message is never typed into a lead's box, where its owner types.
+- `not an agent message (<why>) — typing it into master's box instead`: only where no message
+  channel exists: a lead that is not a Claude session, or one on another profile. Even then it
+  is never typed over what the lead's owner is writing: a box with text in it gets it queued
+  (`queued #N — someone is typing in its box`), and it goes once the box is empty.
 
-Calling SendMessage yourself with `to: "<project>/master"` works too, and reaches the same
-place. `fleet-send` is the one to reach for, because it knows when the message cannot go
-that way and types it in instead. `--message` (MCP `message: true`) sends any session a
-message this way. `--dispatch` (MCP `message: false`) types it in as a task even to your
-lead. A brief from a lead to a worker is always a dispatch: it has to start a task.
+`--message` (MCP `message: true`) sends any session a message this way. `--dispatch` (MCP
+`message: false`) types it in as a task even to your lead. A brief from a lead to a worker is
+always a dispatch: it has to start a task.
 
 ## Asking a session a question (not dispatching work)
 

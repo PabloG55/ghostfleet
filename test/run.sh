@@ -10520,6 +10520,84 @@ if command -v perl >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
 else
   skip "lease watchdog" "perl or node missing"
 fi
+
+# ── sequence numbers: the project's "next migration", to exactly one worktree ──
+# bin/fleet-seq.mjs. Two workers each taking N+1 is the collision this exists to remove, so
+# the race is FORCED rather than hoped for: CLAUDE_FLEET_SEQ_RACE_MS holds every racer
+# between choosing a number and taking it, so all of them want the same one at once, and
+# only the exclusive create can tell them apart. A real origin with a real integration
+# branch, because the used numbers are read from it, and a stub gh so fleet-clean's
+# merged-PR question goes nowhere.
+group "sequence numbers: one per worktree, project-wide"
+if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  SQ="$(cd "$(mktemp -d)" && pwd -P)"
+  git init -q --bare -b staging "$SQ/origin.git" 2>/dev/null
+  git clone -q "$SQ/origin.git" "$SQ/acme-api" 2>/dev/null
+  git -C "$SQ/acme-api" config user.email t@t; git -C "$SQ/acme-api" config user.name t
+  git -C "$SQ/acme-api" checkout -q -b staging 2>/dev/null
+  mkdir -p "$SQ/acme-api/db/migrations" "$SQ/acme-api/.ghostfleet" "$SQ/acme-api/docs" "$SQ/stub"
+  : > "$SQ/acme-api/db/migrations/0041_users.sql"; : > "$SQ/acme-api/db/migrations/0042_teams.sql"
+  printf '# name  where its numbers live\nmigration  db/migrations/{n}_*.sql\nreq-row    docs/requirements.md:REQ-{n}\n' > "$SQ/acme-api/.ghostfleet/sequences"
+  printf '| REQ-7 | sign in |\n| REQ-12 | sign out |\n' > "$SQ/acme-api/docs/requirements.md"
+  git -C "$SQ/acme-api" add -A; git -C "$SQ/acme-api" commit -qm init 2>/dev/null
+  git -C "$SQ/acme-api" push -q origin staging 2>/dev/null
+  git -C "$SQ/acme-api" remote set-head origin staging 2>/dev/null
+  for w in api-fix api-retry api-docs w1 w2 w3 w4 w5 w6; do git -C "$SQ/acme-api" worktree add -q "$SQ/$w" -b "$w" 2>/dev/null; done
+  printf '#!/bin/sh\nexit 1\n' > "$SQ/stub/gh"; chmod +x "$SQ/stub/gh"
+  SEQ() { CLAUDE_FLEET_SEQS="$SQ/store" "$ROOT/bin/fleet-seq" "$@"; }
+
+  # THE RACE, two at once: both choose 43, exactly one may take it
+  CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-fix" > "$SQ/a.out" 2>&1 & SQP="$!"
+  CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/api-retry" > "$SQ/b.out" 2>&1 & SQP="$SQP $!"
+  wait $SQP
+  A="$(cat "$SQ/a.out")"; B="$(cat "$SQ/b.out")"
+  is "two concurrent claims get distinct numbers"   "1" "$([ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] && echo 1 || echo 0)"
+  is "...the two next after the base's highest (42)" "0043 0044" "$(printf '%s\n%s\n' "$A" "$B" | sort | paste -sd' ' -)"
+  # and six more at once, so a lucky interleaving cannot pass it. Each wait names its racers: a
+  # bare `wait` also waits for the preamble's real-claude watcher, which ends only with the run.
+  SQP=""
+  for w in w1 w2 w3 w4 w5 w6; do CLAUDE_FLEET_SEQ_RACE_MS=400 SEQ claim migration --path "$SQ/$w" & SQP="$SQP $!"; done > "$SQ/race.out" 2>&1
+  wait $SQP
+  is "six more at once: six numbers"                "6" "$(sort -u "$SQ/race.out" | grep -c '^00[0-9][0-9]$' || true)"
+  is "...none of them duplicated"                   "0" "$(sort "$SQ/race.out" | uniq -d | grep -c . || true)"
+  is "...and none one another worktree holds"       "0" "$(grep -cxF -e "$A" -e "$B" "$SQ/race.out" || true)"
+  is "claim is idempotent per worktree"             "$A" "$(SEQ claim migration --path "$SQ/api-fix")"
+  N2="$(SEQ next migration --path "$SQ/api-fix")"
+  is "next takes another, held by the same worktree" "2" "$(SEQ held migration --path "$SQ/api-fix" | grep -c . || true)"
+  is "...and it is a fresh number"                  "1" "$([ "$N2" != "$A" ] && [ "$N2" -gt 50 ] 2>/dev/null && echo 1 || echo 0)"
+  is "a row sequence reads the file's contents"     "13" "$(SEQ claim req-row --path "$SQ/api-docs")"
+  SEQ claim billing --path "$SQ/api-docs" > "$SQ/err" 2>&1; RC=$?
+  is "an undeclared sequence is refused"            "1" "$RC"
+  is "...naming the ones the project declares"      "1" "$(grep -c 'it has: migration, req-row' "$SQ/err" || true)"
+  SEQ release migration "$((10#$B))" --path "$SQ/api-fix" > "$SQ/err" 2>&1; RC=$?
+  is "one worktree cannot release another's number" "1" "$RC"
+
+  # RECLAIM: a removed checkout's numbers go back — through fleet-clean, the path every
+  # removal takes (fleet-stop --reclaim, the grid's x, fleet_worktree_remove)
+  RB="$((10#$B))"
+  git -C "$SQ/acme-api" worktree remove "$SQ/api-retry" 2>/dev/null
+  is "a removed worktree's number is still held before the sweep" "1" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$RB" '$2 == n' | grep -c . || true)"
+  ( cd "$SQ/acme-api" && env -u TMUX PATH="$SQ/stub:$PATH" HOME="$SQ/home" CLAUDE_FLEET_DIR="$SQ/fleet" \
+      CLAUDE_FLEET_SLOTS="$SQ/slots" CLAUDE_FLEET_SEQS="$SQ/store" "$ROOT/bin/fleet-clean" -s cfseq --only "$SQ/api-retry" --go ) > "$SQ/clean.out" 2>&1
+  [ -d "$SQ/api-fix" ] && [ -d "$SQ/w1" ] || echo "fleet-clean removed a worktree this test still uses" >> "$SQ/clean.out"
+  is "fleet-clean's sweep releases it"              "0" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$RB" '$2 == n' | grep -c . || true)"
+  is "...and says so"                               "1" "$([ "$(grep -c "reclaimed migration $RB" "$SQ/clean.out")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and --only removed nothing else"           "0" "$(grep -c "removed a worktree this test still uses" "$SQ/clean.out" || true)"
+  is "...leaving a live worktree's numbers alone"   "1" "$(SEQ list migration --path "$SQ/acme-api" | awk -F'\t' -v n="$((10#$A))" '$2 == n' | grep -c . || true)"
+  git -C "$SQ/acme-api" worktree add -q "$SQ/api-new" -b api-new 2>/dev/null
+  is "the released number is handed out again"      "$B" "$(SEQ claim migration --path "$SQ/api-new")"
+  # ...but never below what the integration branch already uses: once 0045 has merged, a
+  # number under it is a gap, not a slot for an out-of-order migration
+  SEQ release --all "$SQ/api-new" >/dev/null
+  : > "$SQ/acme-api/db/migrations/0045_merged.sql"
+  git -C "$SQ/acme-api" add -A; git -C "$SQ/acme-api" commit -qm merged 2>/dev/null; git -C "$SQ/acme-api" push -q origin staging 2>/dev/null
+  NB="$(SEQ claim migration --path "$SQ/api-new")"
+  is "a merged number is fetched, and nothing at or below it is reissued" "1" "$([ "$((10#$NB))" -gt 45 ] && echo 1 || echo 0)"
+  rm -rf "${SQ:?}"
+else
+  skip "sequence numbers" "git or node missing"
+fi
+
 # ── 4a9c. a spawn that says "started" must have started something ────────────
 # fleet-spawn printed its success line one statement below a `new-session` whose exit
 # status nobody read, so EVERY failure mode printed "started '<name>' in <worktree>" and
@@ -11793,17 +11871,19 @@ EOF
   rg "$RG/api-fix" 'gh pr merge 12' STUB_SHA="$A1" CLAUDE_FLEET_SLOT=api-fix
   is "...and merges the reviewed head"                    "0" "$RRC"
   rm -f "$RGF/cf-x.workers-merge"
-  # WHOSE SETTING: the PR author's, found by head branch in the manifest
+  # WHOSE SETTING: the PR author's, found by head branch in the manifest. PR 40 has no review
+  # on record, so what decides here is the setting alone — PR 12's pass at A1 would be
+  # pinned whatever the setting (the PIN block below), and would refuse a B2 merge for that.
   : > "$RGF/cf-x.api-fix.review-gate-off"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2"
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40
   is "the author's session is off: its PR is not gated"   "0" "$RRC"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_BRANCH=docs-pass
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40 STUB_BRANCH=docs-pass
   is "...a PR no session owns falls back to the project"  "2" "$RRC"
   rm -f "$RGF/cf-x.api-fix.review-gate-off" "$RGF/cf-x.review-gate"
   : > "$RGF/cf-x.api-fix.review-gate"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2"
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40
   is "on for one session only: its PR is gated"           "2" "$RRC"
-  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_BRANCH=docs-pass
+  rg "$RG/repo" 'gh pr merge 40' STUB_SHA="$B2" STUB_NUM=40 STUB_BRANCH=docs-pass
   is "...and a sibling's is not"                          "0" "$RRC"
   rm -f "$RGF/cf-x.api-fix.review-gate"; : > "$RGF/cf-x.review-gate"
 
@@ -11866,6 +11946,48 @@ EOF
   is "the total-rounds cap: STUCK at round 3 of 3"        "3" "$FRC"
   is "...saying it was the round count"                   "1" "$([ "$(grep -c 'STUCK: 3 rounds (cap 3)' <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
   rm -f "$RGF/cf-x.review-rounds"
+
+  # ── PIN: with the gate OFF a pass on record is still pinned to its head ──
+  # The measured failure: a PASS at one head, a push, and a merge on the stale verdict with
+  # the setting off, where nothing was checked. PR 12's pass is at A1 (above); PR 21's at S3.
+  rm -f "$RGF/cf-x.review-gate" "$RGF"/cf-x.*.review-gate
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
+  is "pin, gate off: a pass at an older head is refused"  "2" "$RRC"
+  is "...naming the SHA the pass saw"                     "1" "$(has "PASS saw $A1")"
+  is "...against the head it is now"                      "1" "$(has "head is now $B2")"
+  is "...and not claiming the gate is on"                 "0" "$(has 'the review gate is on')"
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$A1"
+  is "pin: a pass at the CURRENT head merges"             "0" "$RRC"
+  rg "$RG/repo" 'gh pr merge --squash' STUB_SHA="$B2"
+  is "pin: the current branch's PR, found through GitHub" "2" "$RRC"
+  rgm "$B2"; is "pin: the MCP merge tool is refused the same"   "2" "$RRC"
+  rg "$RG/repo" 'gh pr merge 12 --auto' STUB_SHA="$A1"
+  is "pin: --auto would land a later head, refused"       "2" "$RRC"
+  : > "$STUB_LOG"
+  rg "$RG/repo" 'gh pr merge 30 --squash' STUB_SHA="$B2" STUB_NUM=30
+  is "pin: a PR with no pass on record merges as before"  "0" "$RRC"
+  is "...and GitHub is asked nothing for it"              "0" "$(grep -c . "$STUB_LOG" || true)"
+  rg "$RG/repo" 'gh pr merge 12' STUB_SHA="$B2" STUB_FAIL=1
+  is "pin: GitHub unreachable with a pass on record: refused" "2" "$RRC"
+  printf 'FINDING lib/q.sh:2 a late find\n' > "$RG/late"
+  frv STUB_NUM=21 STUB_SHA="$S3" round 21 --findings "$RG/late"
+  rg "$RG/repo" 'gh pr merge 21' STUB_SHA="$S3" STUB_NUM=21
+  is "pin: a pass withdrawn at the same head is refused"  "2" "$RRC"
+  is "...saying it was withdrawn"                         "1" "$(has 'withdrawn by a later round')"
+  # THE REVIEWER'S OWN HEAD: a round says which commit it read, and another head is refused
+  n0="$(grep -c . "$RGF/cf-x.reviews/acme~acme-api~12.tsv")"
+  frv STUB_SHA="$B2" pass 12 --sha "$A1"
+  is "fleet-review: a pass for a head the PR has left is refused" "1" "$FRC"
+  is "...naming both"                                     "1" "$([ "$(grep -c "read $A1, but PR #12's head is now $B2" <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and recording nothing"                           "$n0" "$(grep -c . "$RGF/cf-x.reviews/acme~acme-api~12.tsv")"
+  printf 'HEAD %s\nNO FINDINGS\n' "${A1:0:12}" > "$RG/headed"
+  frv STUB_SHA="$B2" round 12 --findings "$RG/headed"
+  is "...the same from a HEAD line in the answer"         "1" "$FRC"
+  printf 'HEAD %s\nNO FINDINGS\n' "$B2" > "$RG/headed"
+  frv STUB_SHA="$B2" round 12 --findings "$RG/headed"
+  is "a HEAD line at the current head records the pass"   "0" "$FRC"
+  rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
+  is "...and the merge at that head goes through"         "0" "$RRC"
   rm -rf "${RG:?}"
 else
   skip "the review gate" "git or jq missing"
@@ -29845,6 +29967,14 @@ fi
 # the harness's (register.test.ts) and the live proof's. Each row asks two things: did the mod
 # send it, and did the lead's pane get typed into. The second is read off the pane, so a path
 # that both sends and pastes fails here.
+#   A MESSAGE IS NEVER TYPED INTO A CLAUDE LEAD'S BOX. When the sender's mod could not send it,
+# it used to be pasted, onto whatever the lead's owner had half-typed, and submitted with it.
+# Now the lead's own mod takes it (<id>.tell, receipted in <id>.told) when it can, and otherwise
+# a Claude sender is told to call SendMessage itself, with nothing typed. The paste is left only
+# for a lead that is not a Claude session, one on another profile, and a sender with no
+# SendMessage, and even then it waits for the lead's box to be empty.
+#   WATCHED GOING RED against origin/staging: the old-mod rows typed `[fleet] A message from
+# another agent` into master, after `1 yes 2` on the same line of its box, and exited 0.
 group "a worker's message to its lead goes as an agent message, and the paste stands in only when it cannot"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
    && AM="$(mktemp -d "$TEST_RUNS.$$.amsg.XXXXXX")" && [ -d "$AM" ]; then
@@ -29853,7 +29983,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # never reads fills the tty's input queue (about 1KB) a few pastes in, and the echo of the
   # rest stops mid-word, which reads as "not typed".
   printf '#!/bin/sh
-printf "────────────\n❯ \n────────────\n"
+printf "────────────\n❯ %%s\n────────────\n" "$1"
 exec cat >/dev/null
 ' > "$AM/composer"
   chmod +x "$AM/composer"
@@ -29861,13 +29991,22 @@ exec cat >/dev/null
 #!/usr/bin/env bash
 # A sender's mod: $1 = fleet dir, $2 = log, $3 = its slot. Answers each <id>.say by rename, as
 # register.js does.
-dir="$1"; log="$2"; slot="$3"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
+dir="$1"; log="$2"; slot="$3"; tells="${4:-}"; sid="am-$slot"; sp="$dir/$sid.handoff"; mkdir -p "$sp"
 rec() { jq -n --arg sid "$sid" --arg slot "$slot" --argjson pid $$ --argjson hb "$(( $(date +%s) * 1000 ))" \
           '{session_id:$sid, sock:"cf-amsg", slot:$slot, status:"working", state:"working", source:"mod", mod:{v:"t", pid:$pid, hb:$hb}}' \
           > "$dir/.$sid.tmp" && mv -f "$dir/.$sid.tmp" "$dir/$sid.json"; }
 rec; printf '%s\n' $$ > "$sp/.says"
+[ -n "$tells" ] && printf '%s\n' $$ > "$sp/.tells"
 while :; do
   rec
+  for f in "$sp"/*.tell; do
+    [ -e "$f" ] || continue
+    id="${f##*/}"; id="${id%.tell}"
+    mv "$f" "$sp/$id.telling" 2>/dev/null || continue
+    printf 'TELL %s %s\n' "$(jq -r .from "$sp/$id.telling")" "$(jq -r .text "$sp/$id.telling")" >> "$log"
+    jq -nc --arg id "$id" '{id:$id, isDelivered:true}' > "$sp/.$id.t" && mv -f "$sp/.$id.t" "$sp/$id.told"
+    rm -f "$sp/$id.telling"
+  done
   for f in "$sp"/*.say; do
     [ -e "$f" ] || continue
     id="${f##*/}"; id="${id%.say}"
@@ -29898,7 +30037,7 @@ MOD
                "$(tmux -L cf-amsg display-message -p -t "$1" '#{session_id}' | tr -d '$')"; }
   AS() { local who="$1"; shift
          env -u TMUX_PANE TMUX="$(amtmux "$who")" HOME="$AM/home" CLAUDE_FLEET_DIR="$AM/fleet" \
-             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 PATH="$ROOT/bin:$PATH" \
+             CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_SAY_WAIT=2 CLAUDE_FLEET_QUEUE_EVERY=0.3 PATH="$ROOT/bin:$PATH" \
              "$ROOT/bin/fleet-send" "$@" 2>&1; }
   ampane() { tmux -L cf-amsg capture-pane -p -J -t "$1" 2>/dev/null; }
   amtyped() { grep -qF -- "$2" <<< "$(ampane "$1")" && echo typed || echo untyped; }
@@ -29941,34 +30080,73 @@ MOD
   is "--message sends any session a message"                    "sent untyped" \
      "$(amsaid amsg/w2 'w2: the billing-svc fixture moved') $(amtyped w2 'the billing-svc fixture moved')"
 
-  # The paste stands in, and says why, when a message cannot go.
-  out="$(AS w1 master 'NOPEER lead gone from the registry')"
-  is "a send Claude Code refuses is typed instead"              "sent typed" \
-     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone')"
-  is "...saying why, and keeping the path"                      "yes cf-amsg/master paste" \
-     "$(grep -qF 'not an agent message (Claude Code did not deliver it: No agent named amsg/master is reachable)' <<< "$out" && echo yes || echo no) $(amlast)"
-  is "...typed under a line that says whose it is, with no --why nag for a brief" "typed 0" \
-     "$(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:') $(grep -c 'no --why' <<< "$out" || true)"
-  out="$(AS w1 --message oc 'oc: acme-web is green')"
-  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
-     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
-  tmux -L cf-amsg set-environment -t master CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
-  out="$(AS w1 master 'scratch is on the other profile')"
-  is "...and so is a lead on another profile"                   "unsent typed yes" \
-     "$(amsaid amsg/master 'scratch is on the other profile') $(amtyped master 'scratch is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
-  tmux -L cf-amsg set-environment -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+  # A message its sender's mod cannot send is NOT typed. The lead's box holds what its owner is
+  # half-way through typing, the case that was seen live: `1 yes 2`, an answer not sent yet.
+  tmux -L cf-amsg respawn-pane -k -t master "$AM/composer '1 yes 2'" 2>/dev/null; sleep 0.3
+  amowner() { tmux -L cf-amsg capture-pane -p -t master 2>/dev/null | grep -c '^❯ 1 yes 2$' || true; }
+  out="$(AS w1 master 'NOPEER lead gone from the registry')"; rc=$?
+  is "a send Claude Code refuses is not typed: the owner's words stand alone" "sent untyped 1" \
+     "$(amsaid amsg/master 'NOPEER lead gone from the registry') $(amtyped master 'NOPEER lead gone') $(amowner)"
+  is "...the Claude sender is told to SendMessage the lead by its peer name, and it is not a success" "yes yes 2" \
+     "$(grep -qF 'NOT SENT, and nothing was typed' <<< "$out" && echo yes || echo no) $(grep -qF 'to:      "amsg/master"' <<< "$out" && echo yes || echo no) $rc"
+  is "...and the path is kept"                                  "cf-amsg/master sendmessage" "$(amlast)"
 
-  # A mod that does not answer in the window: the message is taken back, typed, and never sent
-  # after. Stopped, not killed, so its record still names a live process.
+  # A mod that does not answer in the window: the message is taken back, never sent after, and
+  # not typed either. Stopped, not killed, so its record still names a live process.
   kill -STOP "$AMP" 2>/dev/null
   out="$(AS w1 master 'the acme-api deploy is waiting')"
   kill -CONT "$AMP" 2>/dev/null; sleep 0.6
-  is "a mod that does not pick it up in time: taken back and typed, never also sent" "unsent typed yes 0" \
-     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
+  is "a mod that does not pick it up in time: taken back, never sent after, never typed" "unsent untyped yes yes 0" \
+     "$(amsaid amsg/master 'the acme-api deploy is waiting') $(amtyped master 'the acme-api deploy is waiting') $(grep -qF 'did not pick it up within 2s' <<< "$out" && echo yes || echo no) $(grep -qF 'to:      "amsg/master"' <<< "$out" && echo yes || echo no) $(ls "$AM/fleet/am-w1.handoff" 2>/dev/null | grep -cE '\.(say|saying|unsaid)$' || true)"
   kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
-  out="$(AS w1 master 'no mod in toolbox now')"
-  is "a sender with no mod running types it, and says so"       "typed yes" \
-     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no)"
+  out="$(AS w1 master 'no mod in toolbox now')"; rc=$?
+  is "a sender with no mod running types nothing, says why, and names SendMessage" "untyped yes yes 2 1" \
+     "$(amtyped master 'no mod in toolbox now') $(grep -qF 'mod is not running' <<< "$out" && echo yes || echo no) $(grep -qF 'SendMessage' <<< "$out" && echo yes || echo no) $rc $(amowner)"
+
+  # (b) A lead whose own mod takes messages: the old sender needs nothing, and nothing is typed.
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+  bash "$AM/smod" "$AM/fleet" "$AM/said" master tells & AMPM=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-master.handoff/.tells" ] && break; sleep 0.1; done; sleep 0.3
+  out="$(AS w1 master 'PASS #12: the toolbox flags are green')"; rc=$?
+  is "an old sender's message goes through the lead's own mod, named as the sender's" "yes untyped 1 0" \
+     "$(grep -qxF 'TELL amsg/w1 PASS #12: the toolbox flags are green' "$AM/said" && echo yes || echo no) $(amtyped master 'toolbox flags are green') $(amowner) $rc"
+  is "...says so, and keeps the path"                           "yes cf-amsg/master lead-mod" \
+     "$(grep -qF "handed to it by its own mod" <<< "$out" && echo yes || echo no) $(amlast)"
+  is "...and nothing is left in the lead's spool"               "0" \
+     "$(ls "$AM/fleet/am-master.handoff" 2>/dev/null | grep -cE '\.(tell|telling|told|untold)$' || true)"
+  # A sender with no SendMessage (codex) reaches a lead that takes messages the same way.
+  printf 'codex\n' > "$AM/fleet/cf-amsg.w1.agent"
+  AS w1 master 'codex says the acme-web build is red' >/dev/null
+  is "...whatever runs the sender"                              "yes untyped" \
+     "$(grep -qxF 'TELL amsg/w1 codex says the acme-web build is red' "$AM/said" && echo yes || echo no) $(amtyped master 'acme-web build is red')"
+  kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
+
+  # (c) The paste, only where no message channel exists, and never onto the owner's words: a
+  # sender with no SendMessage, to a lead with no mod, is queued while the box holds text, and
+  # goes once the box is empty.
+  rm -rf "$AM/fleet/am-master.handoff" "$AM/fleet/am-master.json"
+  out="$(AS w1 master 'scratch has no channel but the box')"
+  is "a paste with no other channel waits while the owner is typing" "untyped 1 yes 1" \
+     "$(amtyped master 'scratch has no channel') $(amowner) $(grep -qF 'queued #1 — someone is typing in its box' <<< "$out" && echo yes || echo no) $(grep -c . "$AM/fleet/cf-amsg.master.queue" 2>/dev/null || echo 0)"
+  is "...the path says held"                                    "cf-amsg/master held" "$(amlast)"
+  tmux -L cf-amsg respawn-pane -k -t master "$AM/composer" 2>/dev/null
+  for _ in $(seq 1 60); do grep -qF 'scratch has no channel' <<< "$(ampane master)" && break; sleep 0.25; done
+  is "...and is typed once the box is empty, under the line that says whose it is" "typed typed" \
+     "$(amtyped master 'scratch has no channel but the box') $(amtyped master '[fleet] A message from another agent (amsg/w1), not typed by the owner:')"
+  rm -f "$AM/fleet/cf-amsg.w1.agent"
+
+  out="$(AS w1 --message oc 'oc: acme-web is green')"
+  is "a lead that is not a Claude session is typed into"        "unsent typed yes" \
+     "$(amsaid amsg/oc 'oc: acme-web is green') $(amtyped oc 'acme-web is green') $(grep -qF 'runs opencode' <<< "$out" && echo yes || echo no)"
+  is "...and its record says it was typed"                     "cf-amsg/oc paste" "$(amlast)"
+  tmux -L cf-amsg set-environment -t w2 CLAUDE_CONFIG_DIR "$AM/other-profile" 2>/dev/null
+  bash "$AM/smod" "$AM/fleet" "$AM/said" w1 & AMP=$!
+  for _ in $(seq 1 30); do [ -s "$AM/fleet/am-w1.handoff/.says" ] && break; sleep 0.1; done; sleep 0.3
+  out="$(AS w1 --message w2 'w2 is on the other profile')"
+  is "...and so is a session on another profile"                "unsent typed yes" \
+     "$(amsaid amsg/w2 'w2 is on the other profile') $(amtyped w2 'w2 is on the other profile') $(grep -qF 'another profile' <<< "$out" && echo yes || echo no)"
+  tmux -L cf-amsg set-environment -u -t w2 CLAUDE_CONFIG_DIR 2>/dev/null
+  kill "$AMP" 2>/dev/null; wait "$AMP" 2>/dev/null
   kill "$AMPM" 2>/dev/null; wait "$AMPM" 2>/dev/null
   tmux -L cf-amsg kill-server 2>/dev/null
   rm -rf "${AM:?}"
@@ -34646,7 +34824,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -42350,14 +42528,21 @@ https://example.com/acme-web/pricing" "$P"
 
   # ── the cap: a chat that never goes quiet still goes ──────────────────────
   TBC config coalesce-ms '' >/dev/null
-  cap0="$tn"; capat=""
+  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message,
+  # on its own clock. So the row measures seconds, from the first message, and never counts
+  # loop iterations as if each were one: an iteration is a post, a check and a sleep, ~1.5 s on a
+  # slow runner, which put the first turn at message 20 or 22 with the cap firing on time. The
+  # loop is paced against the clock for the same reason, so "every second" holds however long a
+  # post takes, and the first turn is read from when its prompt file was written, not from
+  # whichever iteration happened to look.
+  cap0="$tn"; cap_t0="$(node -p 'Date.now()')"; cap_s0=$SECONDS
   for i in $(seq 1 40); do
+    while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
-    [ -z "$capat" ] && [ -e "$TB/s/prompt.$((cap0 + 1))" ] && capat="$i"
-    sleep 1
   done
+  capat="$(node -e 'try { process.stdout.write(String(Math.round((require("fs").statSync(process.argv[1]).mtimeMs - process.argv[2]) / 1000))) } catch {}' "$TB/s/prompt.$((cap0 + 1))" "$cap_t0")"
   tbturn 120; C1="$P"; tbturn 120; C2="$P"
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn seen at message ${capat:-never})")"
+  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn ${capat:-never} s after the first message)")"
   is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
   is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
