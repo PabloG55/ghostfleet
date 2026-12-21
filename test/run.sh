@@ -37423,11 +37423,12 @@ fi
 #   docs-pass   idle, box empty, ignores  -> reloaded ONCE, ✗, and never sent it again
 #   master      busy                       -> waits; reloaded the pass after it goes idle
 #   rate-limit  something typed           -> waits, reads nothing; the deploy closes when it ends
-# and one fleet of ANOTHER profile, csv-export, idle and empty: never touched (the scope).
+# and one fleet of ANOTHER profile than the one that ran cf-sync, csv-export, idle and empty:
+# reloaded too, with its own line, since every profile runs the runtime the deploy replaced.
 # WATCHED GOING RED: with the sent-key check removed, docs-pass read /reload-plugins on every
 # pass; with every cf-sync taken as a new deploy (not keyed on the runtime's code), the cf-sync
-# of an unchanged tree started a sweep and sent docs-pass a second reload; with the profile
-# filter removed, csv-export was reloaded and its fleet got a line.
+# of an unchanged tree started a sweep and sent docs-pass a second reload; with the sweep held
+# to the profile that ran cf-sync, csv-export was never reloaded and its fleet got no line.
 group "fleet-mod auto-reload: a deploy brings every live session onto the new mod, once each"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v rsync >/dev/null 2>&1; then
   MD="$(cd "$(mktemp -d "$TEST_RUNS.$$.mdeploy.XXXXXX")" && pwd -P)"
@@ -37455,7 +37456,7 @@ STUB
             FLEET_MOD_DEPLOY_TICK=1 FLEET_MOD_RELOAD_WAIT=3 "$@"; }
   mdsync() { mdx env CLAUDE_CONFIG_DIR="$MD/cfg" CLAUDE_FLEET_HOME="$MD/rt" "$ROOT/bin/cf-sync" "$MD/repo" 2>&1; }
   mdcode() { node --input-type=module -e "import { runtimeCode } from '$MD/rt/lib/mod-reload.mjs'; console.log(runtimeCode())"; }
-  mdstate() { jq -r "$1" "$MD/cfg/fleet/mod-deploy.json" 2>/dev/null; }
+  mdstate() { jq -r "$1" "$MD/x/mod-deploy.json" 2>/dev/null; }
   mdlines() { grep -c 'mod deploy:' "$MD/fleet/cf-billing-svc.inbox" 2>/dev/null || echo 0; }
   # Stop a sweep by the pid its state names, never by a pattern (CLAUDE.md, pattern kills).
   mdstop() { local p; p="$(mdstate .pid)"; [ -n "$p" ] && [ "$p" != null ] && kill "$p" 2>/dev/null; true; }
@@ -37506,11 +37507,15 @@ STUB
   # Several passes later (one a second), the reload that did not take has still been sent once.
   sleep 4
   is "docs-pass: one reload per deploy, though it never took" "1" "$(grep -c . "$MD/fleet/docs-pass.got" 2>/dev/null || echo 0)"
-  is "another profile's session: never touched"        "no"  "$([ -e "$MD/fleet2/csv-export.got" ] && echo yes || echo no)"
-  is "...and its fleet's inbox has no line"            "no"  "$([ -s "$MD/fleet2/cf-scratch.inbox" ] && echo yes || echo no)"
+  is "another profile's idle session: reloaded too, once" "/reload-plugins" "$(cat "$MD/fleet2/csv-export.got" 2>/dev/null)"
+  is "...and its record carries the new code"          "$NEWC" "$(jq -r .mod.code "$MD/fleet2/sid-csv-export.json" 2>/dev/null)"
+  is "...and its own fleet's inbox has its own line"   "mod deploy: reloaded 1 session onto the new mod; 0 waiting" \
+     "$(grep 'mod deploy:' "$MD/fleet2/cf-scratch.inbox" 2>/dev/null | cut -f4)"
   # master goes idle: the next pass reloads it, by itself.
   mdnote cf-billing-svc master cfg idle
-  md_master() { [ -s "$MD/fleet/master.got" ]; }
+  # The stub notes the line it read before it writes the record, so both are waited for: the
+  # record alone read straight after the note was, now and then, not there yet.
+  md_master() { [ -s "$MD/fleet/master.got" ] && [ "$(jq -r .mod.code "$MD/fleet/sid-master.json" 2>/dev/null)" = "$NEWC" ]; }
   wait_for 20 "master reloaded after going idle" md_master
   is "busy master: reloaded once it went idle, once"   "/reload-plugins" "$(cat "$MD/fleet/master.got" 2>/dev/null)"
   is "...and its record carries the new code"          "$NEWC" "$(jq -r .mod.code "$MD/fleet/sid-master.json" 2>/dev/null)"
@@ -37528,14 +37533,14 @@ STUB
   out="$(mdsync)"; sleep 2
   is "same code again: cf-sync starts nothing"         "no"  "$(grep -q 'mod: changed' <<< "$out" && echo yes || echo no)"
   is "...and no line is written"                       "2"   "$(mdlines)"
-  is "one reload per session for the whole deploy"     "3"   "$(cat "$MD"/fleet/*.got 2>/dev/null | grep -c /reload-plugins)"
+  is "one reload per session for the whole deploy"     "4"   "$(cat "$MD"/fleet/*.got "$MD"/fleet2/*.got 2>/dev/null | grep -c /reload-plugins)"
   # THE SWITCH: off, and a changed mod is synced without a sweep.
   mdx "$ROOT/bin/fleet-mod" auto-reload off >/dev/null
   is "switch: status says off"                         "yes" "$(mdx env CLAUDE_CONFIG_DIR="$MD/cfg" "$MD/rt/bin/fleet-mod" auto-reload status | grep -q 'auto reload off' && echo yes || echo no)"
   printf '// another\n' >> "$MD/repo/mods/ghostfleet/hooks/shape.js"
   out="$(mdsync)"; sleep 2
   is "switch off: a changed mod starts no sweep"       "no"  "$(grep -q 'mod: changed' <<< "$out" && echo yes || echo no)"
-  is "...and nobody is sent anything"                  "3"   "$(cat "$MD"/fleet/*.got 2>/dev/null | grep -c /reload-plugins)"
+  is "...and nobody is sent anything"                  "4"   "$(cat "$MD"/fleet/*.got "$MD"/fleet2/*.got 2>/dev/null | grep -c /reload-plugins)"
   mdx "$ROOT/bin/fleet-mod" auto-reload on >/dev/null
   mdstop
   tmux -L cf-billing-svc kill-server 2>/dev/null; tmux -L cf-scratch kill-server 2>/dev/null

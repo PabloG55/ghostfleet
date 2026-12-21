@@ -364,15 +364,16 @@ esac
 # compares the runtime's mod code with the last deploy this profile swept for, and only when
 # it moved starts a detached sweep that reloads idle sessions one at a time and waits for the
 # busy ones. It reads one file and spawns: it never blocks this script and never fails it.
-# Off with `fleet-mod auto-reload off`. The profile is the one this sync runs under.
+# Off with `fleet-mod auto-reload off`. Every profile's sessions, not only this sync's: they all
+# run the runtime this just replaced.
 _md=""
 if [ -f "$DEST/lib/mod-deploy.mjs" ] && command -v node >/dev/null 2>&1; then
-  _md="$(node "$DEST/lib/mod-deploy.mjs" kick --profile "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" </dev/null 2>/dev/null)" || _md=""
+  _md="$(node "$DEST/lib/mod-deploy.mjs" kick </dev/null 2>/dev/null)" || _md=""
 fi
 
 echo "cf-sync: synced runtime  $REPO  ->  $DEST"
 case "$_md" in
-  *started*) echo "  mod: changed — reloading the profile's live sessions onto it, one at a time (each fleet's inbox says when; fleet-mod auto-reload status)" ;;
+  *started*) echo "  mod: changed — reloading every profile's live sessions onto it, one at a time (each fleet's inbox says when; fleet-mod auto-reload status)" ;;
 esac
 # Which client a phone will be handed, as the worker names itself (the settings sheet's shell line).
 [ -z "$CLIENT" ] || echo "  phone client: $CLIENT"
