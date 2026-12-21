@@ -21331,6 +21331,9 @@ const other = turn(a, 'also tag the acme-api release', () => [])
 out.push('other ' + st(other.l, ['1', '2', '3']) + ' ' + (other.view ? 'shown' : 'none'))
 const lie = turn(a, 'also tag the acme-api release', v => [...Q(v, /sqlite or postgres/, 'use postgres'), { id: 'Q99', words: 'tag', option: '' }])
 out.push('lie ' + st(lie.l, ['1', '2', '3']))
+// ...nor one that quotes nothing: the whole message is not taken as the answer in its place
+const mute = turn(a, MSG, v => Q(v, /sqlite or postgres/, ''))
+out.push('mute ' + st(mute.l, ['1', '2', '3']) + ' ' + L.settleByPerson(a, [{ id: '2', words: '' }, { id: '3', words: ' ... ' }], { nowMs: now, said: MSG, shown: ['2', '3'] }).refused.map(r => `${r.id}:${r.why}`).join(';'))
 const sb = L.settleByPerson(a, [{ id: '2', words: 'use postgres' }, { id: '7', words: 'tag' }], { nowMs: now, said: 'also tag the acme-api release', shown: ['2', '3'] })
 out.push('refused ' + sb.refused.map(r => `${r.id}:${r.why}`).join(';') + ' ' + (sb.ids.join(',') || 'none'))
 const closed = L.settleByPerson(t1.l, [{ id: '2', words: 'use postgres' }], { nowMs: now, said: MSG, shown: ['2'] })
@@ -21397,6 +21400,8 @@ NODE
   is "...and a judge that reads an answer into it closes nothing: its quote is not in the message, its id was never shown" \
      "1:waiting,2:open,3:open" "$(pwv lie)"
   is "...each refusal said, and why" "2:its words are not in the message;7:not one shown none" "$(pwv refused)"
+  is "...and a judge that names an item and quotes no words closes nothing, though the message would answer it" \
+     "1:waiting,2:open,3:open 2:no words quoted;3:no words quoted" "$(pwv mute)"
   is "...nor one the person answered since" "2:no longer open for the person" "$(pwv closed-since)"
   is "what the turn asked, or asked again, after the message is on the person's list and never put to the judge as answered by it" \
      "2,3,4|2" "$(pwv after)"
@@ -21541,6 +21546,10 @@ NODE
   cp "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger"; swl --session sw-1 sweep >/dev/null
   is "a plan more than a day old closes nothing" "1 same" \
      "$(SWAT=$((SWNOW + 25 * SWH)) swl --session sw-1 sweep --apply >/dev/null; echo $?) $(cmp -s "$SWD/sw-1.before" "$SWD/fleet/sw-1.ledger" && echo same || echo changed)"
+  printf '%s' '[{ "item": "sqlite or postgres", "msg": "use postgres", "words": "" }]' > "$SWD/rules.json"
+  is "a judge that quotes no words makes no candidate: the item stays, and says why" \
+     "refused: no words quoted|none" \
+     "$(swl --session sw-1 sweep | sed -n 's/^  2 .*(\(.*\))$/\1/p')|$([ -f "$SWD/fleet/.sw-1.sweep.json" ] && echo plan || echo none)"
   rm -rf "${SWD:?}"
 else
   skip "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that" "node or jq missing"

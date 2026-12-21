@@ -2010,7 +2010,8 @@ function optionsNamed(q, words) {
 }
 // The judge's `answered`, held to what the person wrote. Each one closes only when: it was shown
 // (`shown`) and is still open for the person; the words it quotes are in the message (a quote
-// the message does not contain is the judge's reading, not their answer, and the item stays);
+// the message does not contain is the judge's reading, not their answer, and the item stays; so
+// is a pick that quotes nothing, which would close it on the whole message, held to no words);
 // and the message is more than an acknowledgement. Closed as answerItem closes one, the person's
 // words as the answer, `via` saying where they were read; then a request that waited on it is
 // the session's move again (wakeAwaiting).
@@ -2028,8 +2029,9 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
     if (!it || !forYou(it)) { out.refused.push({ id, why: 'no longer open for the person' }); continue }
     const quote = oneLine(p.words)
     const q = foldWords(quote)
-    if (quote && (!q || !hay.includes(` ${q} `))) { out.refused.push({ id, why: 'its words are not in the message' }); continue }
-    const words = quote || msg
+    if (!q) { out.refused.push({ id, why: 'no words quoted' }); continue }
+    if (!hay.includes(` ${q} `)) { out.refused.push({ id, why: 'its words are not in the message' }); continue }
+    const words = quote
     const named = optionsNamed(it, words)
     const key = named.includes(String(p.option || '').toLowerCase()) ? String(p.option).toLowerCase() : named.length === 1 ? named[0] : ''
     const o = key ? optionText(it, key) : ''
