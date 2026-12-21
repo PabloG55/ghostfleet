@@ -1,5 +1,6 @@
 // test/helpers/pr-watch-check.mjs — "tell me when PR N is merged / green / closed" (lib/pr-watch.mjs,
 // bin/fleet-serve.mjs pushPayload). Rows: name<US>want<US>got.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
