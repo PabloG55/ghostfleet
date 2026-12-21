@@ -541,13 +541,13 @@ try {
     // ── legible over the brightest water ──────────────────────────────────────────────────────
     // Every boat name and every word on a flag reads at 4.5:1 or more over the brightest water the
     // sea draws, asked of the pixels: the water alone (the world, the bar, the moon and the
-    // since-you-left card hidden: the card is an opaque panel, and its white heading read as the
-    // brightest water, 1.46:1), photographed across its cycle, its brightest pixel taken, and each
+    // since-you-left and permission cards hidden: each is an opaque panel over the sea, not water, and
+    // its white heading read as the brightest water, 1.46:1), photographed across its cycle, its brightest pixel taken, and each
     // label's own colour laid over it (a flag's over its own ground, laid over the water). A name's
     // shadow is not counted. A label dimmed by the search is not one to read, and is left out.
     const legible = async () => {
       if (!(await until(() => document.querySelectorAll('.sea-world .fboat-name').length && document.querySelectorAll('.sea-world .sea-flag').length, 8000))) return 'no sea drawn to read';
-      await b.evaluate(() => { const st = document.createElement('style'); st.id = 'sea-check-water-only'; st.textContent = '.sea-world, .sea-bar, .sea-hud, .sea-moon, .since-card { visibility: hidden !important; }'; document.head.append(st); return null; });
+      await b.evaluate(() => { const st = document.createElement('style'); st.id = 'sea-check-water-only'; st.textContent = '.sea-world, .sea-bar, .sea-hud, .sea-moon, .since-card, .asks-card { visibility: hidden !important; }'; document.head.append(st); return null; });
       const r = await b.evaluate(() => { const q = document.querySelector('.sea-stage').getBoundingClientRect(); return { x: q.left, y: q.top, width: q.width, height: q.height }; });
       let top = [0, 0, 0, -1];
       for (let i = 0; i < 16; i++) {
