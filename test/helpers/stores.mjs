@@ -76,6 +76,8 @@ export const STORES = [
   { env: 'CLAUDE_FLEET_SEMANTIC_CACHE', rel: '.cache/ghostfleet/semantic', ask: ['lib/semantic.mjs', 'cacheDir'] },
   { env: 'CLAUDE_FLEET_PROJECTS', rel: '.config/ghostfleet/projects' },
   { env: 'CLAUDE_FLEET_SLOTS', rel: '.config/ghostfleet/slots' },
+  // fleet-seq's claims (bin/fleet-seq.mjs). No resolver to ask: a bin runs its command on import.
+  { env: 'CLAUDE_FLEET_SEQS', rel: '.config/ghostfleet/seq' },
   { env: 'CLAUDE_FLEET_DEMO_ROOT', rel: 'gf-demo' },
   // The runtime and the commands an install puts on PATH: the owner's live ghostfleet.
   { env: 'CLAUDE_FLEET_HOME', rel: '.local/libexec/ghostfleet' },
