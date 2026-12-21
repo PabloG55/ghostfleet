@@ -11225,6 +11225,21 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...nor write the marker by hand"          "2" "$MRC"
   mg "$WM/repo" 'fleet-project set -s cf-x workers-merge on --session w1' CLAUDE_FLEET_SOCK=cf-x
   is "the lead in the main checkout may set it" "0" "$MRC"
+  # THE STANDING RULES AND ROLES are the same line (lib/roles.sh): a worker that could drop a
+  # rule, or mark itself a read-only verifier, would be lifting its own boundary. Reads pass.
+  mgs w1 'fleet-project rules -s cf-x rm 2'
+  is "a worker cannot change the project's rules" "2" "$MRC"
+  is "...and is told they are the lead's"        "1" "$(grep -c "standing rules and role" <<< "$MOUT" || true)"
+  mgs w1 'fleet-project role -s cf-x verifier set "anything goes"'
+  is "...nor a role's text"                      "2" "$MRC"
+  mgs w1 "printf 'verifier\n' > $WF/cf-x.w1.role"
+  is "...nor mark its own role by hand"          "2" "$MRC"
+  mgs w1 'fleet-project rules -s cf-x'
+  is "...while reading the rules is fine"        "0" "$MRC"
+  mgs w1 "cat $WF/cf-x.rules; grep -n user.role src/app.js"
+  is "...and so is reading the file, or code that says .role" "0" "$MRC"
+  mg "$WM/repo" 'fleet-project rules -s cf-x add "Never merge #12."' CLAUDE_FLEET_SOCK=cf-x
+  is "the lead in the main checkout may change the rules" "0" "$MRC"
 
   # ── NESTED LEADS: a sub-lead merges its CHILDREN's PRs into its OWN branch ──
   # With "workers can merge" off. That merge is the sub-lead's job (its children PR into its
@@ -16964,6 +16979,258 @@ if command -v node >/dev/null 2>&1; then
         process.stdout.write(m.TOOLS.find(t => t.name === 'fleet_spawn').inputSchema.properties.kind.enum.join(','));" 2>/dev/null)"
 fi
 rm -rf "$MK"
+
+# ── 4c4c. a project's STANDING RULES and the ROLE a worker is spawned in (lib/roles.sh) ──
+# The rules a lead used to re-type into every brief live once per project and ride under every
+# brief fleet-spawn sends; --role adds that role's text and records it on the session. What is
+# asserted is the BRIEF AS SENT — a stub fleet-send keeps the exact bytes — because a rule that
+# is stored and shown but not delivered is the failure this exists to end. And the default must
+# not move: a project with no rules and no role sends what it sent before, byte for byte.
+group "standing rules and roles (fleet-project rules, fleet-spawn --role)"
+RT="$(mktemp -d)"; mkdir -p "$RT/bin" "$RT/fleet" "$RT/cfg" "$RT/xdir" "$RT/home/.config/ghostfleet" "$RT/home/.claude/fleet"
+rts() { ( . "$ROOT/lib/roles.sh"; "$@" ) 2>&1; }
+printf '%s\n' '# a comment, not a rule' '' 'Acknowledge the brief with fleet-ack first.' \
+  '- Never merge #396; it is the owner'"'"'s.' '  3. Keep the load under 15 before a test run.  ' '#' '#396 stays open.' > "$RT/fleet/cf-acme-api.rules"
+is "rules_list drops comments and blanks, and a bullet or number"  \
+   "Acknowledge the brief with fleet-ack first.|Never merge #396; it is the owner's.|Keep the load under 15 before a test run.|#396 stays open." \
+   "$(rts rules_list "$RT/fleet" cf-acme-api | paste -sd'|' -)"
+is "...and a # with no space after it is a rule, not a comment" "4" "$(rts rules_count "$RT/fleet" cf-acme-api)"
+is "...and only that project's"                     "0" "$(rts rules_count "$RT/fleet" cf-acme-web)"
+if command -v node >/dev/null 2>&1; then
+  is "lib/roles.mjs counts the same rules"          "4" "$(node --input-type=module -e "
+     const m = await import('$ROOT/lib/roles.mjs'); process.stdout.write(String(m.rulesCount('$RT/fleet', 'cf-acme-api')));" 2>&1)"
+  is "...and knows the same roles and read-only roles as lib/roles.sh" \
+     "$( . "$ROOT/lib/roles.sh"; echo "$ROLES/$ROLES_READONLY" )" \
+     "$(node --input-type=module -e "
+       const m = await import('$ROOT/lib/roles.mjs'); process.stdout.write(m.ROLES.join(' ') + '/' + m.READONLY_ROLES.join(' '));" 2>&1)"
+fi
+is "implementer has no built-in text: the default adds nothing" "" "$(rts role_text "$RT/fleet" cf-acme-api implementer)"
+is "verifier's built-in text is read-only and asks for PASS/FAIL against a SHA" "1 1" \
+   "$(t="$(rts role_text "$RT/fleet" cf-acme-api verifier)"; [ "$(grep -c 'read-only' <<< "$t")" -ge 1 ] && printf 1 || printf 0; printf ' '; [ "$(grep -c 'PASS or FAIL against that SHA' <<< "$t")" -ge 1 ] && echo 1 || echo 0)"
+printf 'Verify on the staging box only.\n' > "$RT/fleet/cf-acme-api.role-verifier"
+is "a project's own text replaces the built-in"     "Verify on the staging box only." "$(rts role_text "$RT/fleet" cf-acme-api verifier)"
+is "...for that project only"                       "1" "$(rts role_text "$RT/fleet" cf-acme-web verifier | grep -c 'read-only' || true)"
+rm -f "$RT/fleet/cf-acme-api.role-verifier"
+is "a session with no role marker is an implementer" "implementer" "$(rts role_of "$RT/fleet" cf-acme-api w1)"
+printf 'reviewer\n' > "$RT/fleet/cf-acme-api.w1.role"
+is "...and so is one whose marker names no role"    "implementer" "$(rts role_of "$RT/fleet" cf-acme-api w1)"
+if command -v node >/dev/null 2>&1; then
+  is "...never read-only (the node reader agrees)"  "implementer	writes" "$(node "$ROOT/lib/roles.mjs" of "$RT/fleet" cf-acme-api w1 2>&1)"
+fi
+rm -f "$RT/fleet/cf-acme-api.w1.role"
+is "no rules and no role text: no block at all"     "" "$(rts standing_block "$RT/fleet" cf-acme-web implementer)"
+
+# ── fleet-project rules / role: where a person keeps them ──
+printf 'acme-api\t%s\twork\n' "$RT/work" > "$RT/home/.config/ghostfleet/projects"
+RTP() { HOME="$RT/home" CLAUDE_FLEET_EXPERIMENTAL_DIR="$RT/xdir" "$ROOT/bin/fleet-project" "$@" 2>&1; }
+RF="$RT/home/.claude/fleet/cf-acme-api.rules"
+is "show with none says how to add one"             "1" "$(RTP rules acme-api | grep -c 'has no standing rules. Add one' || true)"
+out="$(RTP rules acme-api add "Acknowledge the brief with fleet-ack first.")"
+is "add writes the project's file"                  "Acknowledge the brief with fleet-ack first." "$(cat "$RF" 2>/dev/null)"
+is "...and says a change reaches new spawns only"   "1" "$([ "$(grep -c 'Workers spawned from now on get the change under their brief; running workers keep the brief they were given' <<< "$out")" -ge 1 ] && echo 1 || echo 0)"
+RTP rules -s cf-acme-api add "Never merge #396." >/dev/null
+RTP rules acme-api add "Keep the load under 15." >/dev/null
+is "-s finds the project by its socket"             "3" "$(grep -c . "$RF")"
+is "show numbers them"                              "1" "$(RTP rules acme-api | grep -c '^  2\. Never merge #396\.$' || true)"
+RTP rules acme-api rm 2 >/dev/null
+is "rm takes the rule show numbered"                "Acknowledge the brief with fleet-ack first.|Keep the load under 15." "$(paste -sd'|' - < "$RF")"
+RTP rules acme-api rm 7 >/dev/null; rc=$?
+is "rm of a rule that is not there is refused"      "1" "$rc"
+RTP rules acme-api add "# keep it short" >/dev/null; rc=$?
+is "a rule that would read as a comment is refused" "1 2" "$rc $(grep -c . "$RF")"
+RTP rules acme-api edit </dev/null >/dev/null; rc=$?
+is "edit without a terminal refuses rather than hang" "1" "$rc"
+is "get shows the count"                            "1" "$(RTP get acme-api | grep -c '^rules  *2 ' || true)"
+is "role with no role lists all three and their source" "1 1 1" \
+   "$(o="$(RTP role acme-api)"; printf '%s %s %s' "$(grep -c '^  implementer  *none ' <<< "$o")" "$(grep -c '^  verifier  *built-in ' <<< "$o")" "$(grep -c '^  gate  *built-in ' <<< "$o")")"
+RTP role acme-api implementer set "Open the PR against staging." >/dev/null
+is "role set writes the project's own text"         "Open the PR against staging." "$(cat "$RT/home/.claude/fleet/cf-acme-api.role-implementer" 2>/dev/null)"
+RTP role acme-api implementer default >/dev/null
+is "role default goes back to the built-in"         "no" "$([ -f "$RT/home/.claude/fleet/cf-acme-api.role-implementer" ] && echo yes || echo no)"
+RTP role acme-api reviewer >/dev/null; rc=$?
+is "an unknown role is refused"                     "1" "$rc"
+
+# ── through the REAL spawn: fleet-spawn -> tmux -> agent-here -> claude-here -> claude ──
+# The claude stub draws the ready marker so the brief is sent at once; the fleet-send stub keeps
+# the exact message it was handed.
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  printf '#!/bin/sh\nprintf "\\342\\235\\257 \\n"\nsleep 30\n' > "$RT/bin/claude"
+  printf '#!/bin/sh\nfor a; do last="$a"; done\nprintf "%%s" "$last" > "$RT_MSG"\n' > "$RT/bin/fleet-send"
+  chmod +x "$RT/bin/claude" "$RT/bin/fleet-send"
+  rtenv() { env -u TMUX -u CLAUDE_FLEET_MODEL -u CLAUDE_FLEET_AGENT -u CLAUDE_FLEET_SLOT \
+      HOME="$RT/home" RT_MSG="$RT/msg" CLAUDE_FLEET_SOCK=cf-roles CLAUDE_FLEET_DIR="$RT/fleet" \
+      CLAUDE_CONFIG_DIR="$RT/cfg" CLAUDE_FLEET_EXPERIMENTAL_DIR="$RT/xdir" CLAUDE_FLEET_SLOTS="$RT/slots" \
+      CLAUDE_FLEET_READY_POLLS=40 CLAUDE_FLEET_READY_EVERY=0.25 \
+      PATH="$RT/bin:$ROOT/bin:$PATH" "$@"; }
+  # rtspawn <fleet-spawn args…> -> the brief as sent ("not sent" when none arrived)
+  rtspawn() {
+    rm -rf "$RT/repo" "$RT/w1" "$RT/slots" "$RT/msg"
+    git init -q -b main "$RT/repo" 2>/dev/null
+    git -C "$RT/repo" config user.email t@t; git -C "$RT/repo" config user.name t
+    : > "$RT/repo/f"; git -C "$RT/repo" add -A; git -C "$RT/repo" commit -qm init 2>/dev/null
+    ( cd "$RT/repo" && rtenv "$ROOT/bin/fleet-spawn" w1 --new "$@" > "$RT/spawn.out" 2>&1 ); RTRC=$?
+    local i; for i in $(seq 1 80); do [ -s "$RT/msg" ] && break; [ "$RTRC" = 0 ] || break; sleep 0.1; done
+    tmux -L cf-roles kill-server 2>/dev/null
+    cat "$RT/msg" 2>/dev/null || echo "not sent"
+  }
+  ASK="Check the CSV export. Done when: the totals match."
+  MARK="brief-check: ok done-criterion=yes deliverables=0"
+  is "THE DEFAULT DOES NOT MOVE: no rules, no role — the brief as before" "$ASK
+
+$MARK" "$(rtspawn --prompt "$ASK")"
+  is "...and no role marker is written"             "no" "$([ -f "$RT/fleet/cf-roles.w1.role" ] && echo yes || echo no)"
+  printf '%s\n' 'Acknowledge the brief with fleet-ack first.' 'Never merge #396.' > "$RT/fleet/cf-roles.rules"
+  got="$(rtspawn --prompt "$ASK" --role verifier --why "the totals feed the invoice")"
+  VT="$( . "$ROOT/lib/roles.sh"; role_builtin verifier )"
+  is "--role verifier with two rules: ask, why, role text, the rules numbered, then the marker" "$ASK
+
+Why: the totals feed the invoice
+
+$VT
+
+Standing rules for this project — the owner keeps them (fleet-project rules) and they apply to every worker:
+1. Acknowledge the brief with fleet-ack first.
+2. Never merge #396.
+
+$MARK" "$got"
+  is "the role is recorded on the session"          "verifier" "$(cat "$RT/fleet/cf-roles.w1.role" 2>/dev/null)"
+  if command -v node >/dev/null 2>&1; then
+    is "...and the node reader reads it as read-only" "verifier	readonly" "$(node "$ROOT/lib/roles.mjs" of "$RT/fleet" cf-roles w1 2>&1)"
+  fi
+  is "the spawn says what rode under the brief"     "1" "$(grep -c '^fleet-spawn: under the brief: role verifier (built-in text), 2 standing rules$' "$RT/spawn.out" || true)"
+  got="$(rtspawn --prompt "$ASK")"
+  is "no --role: the rules still ride, with no role text" "1 0" \
+     "$(printf '%s %s' "$(grep -c '^2\. Never merge #396\.$' <<< "$got")" "$(grep -c '^Role:' <<< "$got")")"
+  is "...and the last w1's role marker is not inherited" "no" "$([ -f "$RT/fleet/cf-roles.w1.role" ] && echo yes || echo no)"
+  printf 'Gate the release branch only.\n' > "$RT/fleet/cf-roles.role-gate"
+  got="$(rtspawn --prompt "$ASK" --role gate)"
+  is "--role gate uses the project's own gate text"  "1 0" \
+     "$(printf '%s %s' "$(grep -c '^Gate the release branch only\.$' <<< "$got")" "$(grep -c '^Role: gate\.' <<< "$got")")"
+  rm -f "$RT/fleet/cf-roles.role-gate"
+  rtspawn --role verifer --prompt "$ASK" >/dev/null
+  is "an unknown --role is refused"                  "1" "$RTRC"
+  is "...naming the roles, before any worktree is made" "1 no" \
+     "$(grep -c "unknown --role 'verifer' (known: implementer verifier gate)" "$RT/spawn.out" || true) $([ -d "$RT/w1" ] && echo yes || echo no)"
+fi
+
+# ── the MCP door: fleet_spawn passes role and at through ──
+if command -v node >/dev/null 2>&1; then
+  rtplan() { HOME="$RT/home" node --input-type=module -e "
+    const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+    const p = m.plan('fleet_spawn', JSON.parse(process.argv[1]));
+    process.stdout.write((p.args || []).join(' '));" "$1" 2>/dev/null; }
+  is "fleet_spawn's role becomes --role, its at --at" "1 1" \
+     "$(p="$(rtplan '{"name":"w1","role":"verifier","at":"pr:7"}')"; printf '%s %s' "$(grep -c -- '--role verifier' <<< "$p")" "$(grep -c -- '--at pr:7' <<< "$p")")"
+  is "...and neither passes nothing"               "0" "$(grep -cE -- '--role|--at' <<< "$(rtplan '{"name":"w1"}')" || true)"
+  is "...and the schema offers the three roles"    "implementer,verifier,gate" \
+     "$(node --input-type=module -e "
+        const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+        process.stdout.write(m.TOOLS.find(t => t.name === 'fleet_spawn').inputSchema.properties.role.enum.join(','));" 2>/dev/null)"
+fi
+rm -rf "$RT"
+
+# ── 4c4d. fleet-spawn --at: the worktree at EXACTLY that commit, or no session at all ──
+# Workers built on the wrong checkout about sixty times in four months of one owner's leads, each
+# found after the fact. --at resolves the ref to a full SHA once, cuts the branch from it, and
+# checks HEAD against that SHA before the session starts and again before the brief is sent.
+# Asserted against what git and tmux say, not against what the spawn printed.
+group "fleet-spawn --at (an exact commit, verified)"
+ATD="$(mktemp -d)"; mkdir -p "$ATD/bin" "$ATD/fleet" "$ATD/cfg" "$ATD/xdir" "$ATD/home"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  printf '#!/bin/sh\n[ -n "$AT_BOOT_MOVE" ] && git checkout -q --detach HEAD~1\nprintf "ran\\n" > "$AT_RAN"\nprintf "\\342\\235\\257 \\n"\nsleep 30\n' > "$ATD/bin/claude"
+  printf '#!/bin/sh\nfor a; do last="$a"; done\nprintf "%%s" "$last" > "$AT_MSG"\n' > "$ATD/bin/fleet-send"
+  # gh, for pr:N: answers `pr view` with the head the bare origin holds at refs/pull/7/head.
+  printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$(cat "$AT_PRHEAD")" feature-x\n' > "$ATD/bin/gh"
+  chmod +x "$ATD/bin/claude" "$ATD/bin/fleet-send" "$ATD/bin/gh"
+  atenv() { env -u TMUX -u CLAUDE_FLEET_MODEL -u CLAUDE_FLEET_AGENT -u CLAUDE_FLEET_SLOT \
+      HOME="$ATD/home" AT_MSG="$ATD/msg" AT_RAN="$ATD/ran" AT_PRHEAD="$ATD/prhead" CLAUDE_FLEET_SOCK=cf-at CLAUDE_FLEET_DIR="$ATD/fleet" \
+      CLAUDE_CONFIG_DIR="$ATD/cfg" CLAUDE_FLEET_EXPERIMENTAL_DIR="$ATD/xdir" CLAUDE_FLEET_SLOTS="$ATD/slots" \
+      CLAUDE_FLEET_READY_POLLS=40 CLAUDE_FLEET_READY_EVERY=0.25 \
+      PATH="$ATD/bin:$ROOT/bin:$PATH" "$@"; }
+  # A bare origin and a clone of it with three commits; the clone is then left BEHIND origin by
+  # one more, pushed from elsewhere — the stale remote-tracking ref the reports describe.
+  atrepo() {
+    rm -rf "$ATD/origin.git" "$ATD/repo" "$ATD/other" "$ATD/w1" "$ATD/slots" "$ATD/msg" "$ATD/ran"
+    git init -q --bare -b main "$ATD/origin.git" 2>/dev/null
+    git clone -q "$ATD/origin.git" "$ATD/repo" 2>/dev/null
+    git -C "$ATD/repo" config user.email t@t; git -C "$ATD/repo" config user.name t
+    for n in 1 2 3; do echo "$n" > "$ATD/repo/f"; git -C "$ATD/repo" add -A; git -C "$ATD/repo" commit -qm "c$n"; done
+    git -C "$ATD/repo" push -q origin main 2>/dev/null
+    git clone -q "$ATD/origin.git" "$ATD/other" 2>/dev/null
+    git -C "$ATD/other" config user.email t@t; git -C "$ATD/other" config user.name t
+    echo 4 > "$ATD/other/f"; git -C "$ATD/other" commit -qam c4; git -C "$ATD/other" push -q origin main 2>/dev/null
+    # a PR head that exists only on origin
+    git -C "$ATD/other" checkout -qb feature-x; echo pr > "$ATD/other/g"; git -C "$ATD/other" add -A; git -C "$ATD/other" commit -qm pr
+    git -C "$ATD/other" push -q origin feature-x:refs/pull/7/head 2>/dev/null
+    git -C "$ATD/other" rev-parse HEAD > "$ATD/prhead"
+  }
+  atspawn() {
+    rm -rf "$ATD/w1" "$ATD/slots" "$ATD/msg" "$ATD/ran"; git -C "$ATD/repo" worktree prune 2>/dev/null
+    git -C "$ATD/repo" branch -D w1 >/dev/null 2>&1
+    ( cd "$ATD/repo" && atenv "$ROOT/bin/fleet-spawn" w1 --new "$@" > "$ATD/spawn.out" 2>&1 ); ATRC=$?
+    local i; for i in $(seq 1 60); do [ -s "$ATD/msg" ] && break; [ "$ATRC" = 0 ] || break; sleep 0.1; done
+    ATLIVE=no; tmux -L cf-at has-session -t '=w1' 2>/dev/null && ATLIVE=yes
+    tmux -L cf-at kill-server 2>/dev/null
+    git -C "$ATD/w1" rev-parse HEAD 2>/dev/null > "$ATD/head" || echo "no worktree" > "$ATD/head"
+  }
+  # at <args…> -> where the worktree landed; ATRC and ATLIVE stay set in THIS shell, which a
+  # $(atspawn …) would have thrown away with its subshell.
+  athead() { cat "$ATD/head"; }
+  atrepo
+  C1="$(git -C "$ATD/repo" rev-parse HEAD~2)"; C3="$(git -C "$ATD/repo" rev-parse HEAD)"
+  C4="$(git -C "$ATD/other" rev-parse main)"; PRH="$(cat "$ATD/prhead")"
+  atspawn --at "${C1:0:10}" --prompt "Done when: x"
+  is "--at <sha>: the worktree is at that commit" "$C1" "$(athead)"
+  is "...on a new branch cut from it"               "$C1" "$(git -C "$ATD/repo" rev-parse w1 2>/dev/null)"
+  is "...the spawn says it verified HEAD"           "1" "$(grep -c "/w1 verified at $C1 (${C1:0:10})$" "$ATD/spawn.out" || true)"
+  is "...and the brief names the checkout"          "1" "$(grep -c "^Checkout: this worktree is at $C1 (${C1:0:10}), on branch w1\." "$ATD/msg" || true)"
+  atspawn --at HEAD~1
+  is "--at HEAD~1 is read in the caller's checkout" "$(git -C "$ATD/repo" rev-parse HEAD~1)" "$(athead)"
+  atspawn --at origin/main
+  is "--at origin/main is fetched first, not read stale" "$C4" "$(athead)"
+  atspawn --at pr:7 --prompt "Done when: x"
+  is "--at pr:7 lands on the PR's head, fetched from refs/pull/7/head" "$PRH" "$(athead)"
+  is "...and the brief names the PR"                "1" "$(grep -c "^Checkout: this worktree is at $PRH (PR #7 (feature-x)), on branch w1\." "$ATD/msg" || true)"
+
+  atspawn --at no-such-ref
+  is "--at something that is no commit is refused" "no worktree" "$(athead)"
+  is "...with exit 1 and no session"                "1 no" "$ATRC $ATLIVE"
+  atspawn --at "$C1" --from main
+  is "--at with --from is refused" "no worktree" "$(athead)"
+  is "...with exit 1"                               "1" "$ATRC"
+  git -C "$ATD/repo" branch w1 "$C3" 2>/dev/null
+  ( cd "$ATD/repo" && atenv "$ROOT/bin/fleet-spawn" w1 --new --at "$C1" > "$ATD/spawn.out" 2>&1 ); rc=$?
+  is "an existing branch at another commit is refused, nothing created" "1 no" "$rc $([ -d "$ATD/w1" ] && echo yes || echo no)"
+  is "...naming both commits"                       "1" "$(grep -c "branch 'w1' already exists at $C3 — --at asked for $C1" "$ATD/spawn.out" || true)"
+  git -C "$ATD/repo" branch -D w1 >/dev/null 2>&1
+
+  # THE FORCED MISMATCH: the repo's own post-create moves HEAD after the checkout.
+  mkdir -p "$ATD/repo/.ghostfleet"
+  printf '#!/bin/sh\ngit checkout -q --detach HEAD~1\n' > "$ATD/repo/.ghostfleet/post-create"; chmod +x "$ATD/repo/.ghostfleet/post-create"
+  git -C "$ATD/repo" add -A; git -C "$ATD/repo" commit -qm hook
+  HK="$(git -C "$ATD/repo" rev-parse HEAD)"
+  atspawn --at "$HK" --prompt "Done when: x"
+  is "a post-create that moves HEAD: the tree is not where --at asked" "$C3" "$(athead)"
+  is "...the spawn REFUSES, exit 1"                 "1" "$ATRC"
+  is "...naming both SHAs"                          "1" "$(grep -c "REFUSED — .*/w1 is at $C3, not the asked $HK (" "$ATD/spawn.out" || true)"
+  # The hook took its own file with it (HEAD~1 has no .ghostfleet), so asking for the file
+  # after the fact says nothing ran; and a detached tree's "current branch" is the word HEAD.
+  is "...says the post-create is what moved it"     "1" "$([ "$(grep -c 'post-create ran in it after the checkout' "$ATD/spawn.out")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and names the branch it left, not HEAD"    "1" "$(grep -c 'branch    w1 (the tree is detached from it now)' "$ATD/spawn.out" || true)"
+  is "...and no session was started, no agent ran, no brief was sent" "no no no" \
+     "$ATLIVE $([ -f "$ATD/ran" ] && echo yes || echo no) $([ -f "$ATD/msg" ] && echo yes || echo no)"
+  git -C "$ATD/repo" rm -q -r .ghostfleet; git -C "$ATD/repo" commit -qm unhook
+  # ...and the second check: the agent's own start moves the tree after the first one passed.
+  C5="$(git -C "$ATD/repo" rev-parse HEAD)"
+  rm -rf "$ATD/w1" "$ATD/msg" "$ATD/ran"; git -C "$ATD/repo" worktree prune; git -C "$ATD/repo" branch -D w1 >/dev/null 2>&1
+  ( cd "$ATD/repo" && AT_BOOT_MOVE=1 atenv "$ROOT/bin/fleet-spawn" w1 --new --at "$C5" --prompt "Done when: x" > "$ATD/spawn.out" 2>&1 )
+  for i in $(seq 1 80); do grep -q 'not delivered' "$ATD/fleet/cf-at.inbox" 2>/dev/null && break; sleep 0.1; done
+  tmux -L cf-at kill-server 2>/dev/null
+  is "HEAD moved after the start: the brief is held back" "no" "$([ -f "$ATD/msg" ] && echo yes || echo no)"
+  is "...and the lead's inbox says why, with both SHAs" "1" \
+     "$(grep -c "failed.its initial prompt was not delivered — its worktree moved to $(git -C "$ATD/repo" rev-parse "$C5~1") after the spawn checked it at $C5 (--at)" "$ATD/fleet/cf-at.inbox" 2>/dev/null || true)"
+fi
+rm -rf "$ATD"
 
 # ── 4c4b. a RUNNING session's model (bin/fleet-model, lib/session-model.*) ─────
 # A by-hand `/model sonnet` sent into a session kept the conversation and did two more things:

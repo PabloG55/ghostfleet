@@ -899,7 +899,7 @@ const TOOLS_ALLOWED = {
   // The class of a wake or a reopen, minus the conversation: and so it refuses a lead that one
   // of those would bring back (see the check in runVerb), rather than starting a new one over it.
   fleet_lead_start:      { fields: ['project'],                                write: true, subject: 'project' },
-  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'reuse', 'force_new'],
+  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'reuse', 'force_new'],
                            write: true, passkey: true, subject: 'name' },
   fleet_stop:            { fields: ['project', 'session', 'reclaim', 'force'], write: true, passkey: true, subject: 'session' },
   fleet_rename:          { fields: ['project', 'session', 'new_name'],         write: true, passkey: true, subject: 'session' },

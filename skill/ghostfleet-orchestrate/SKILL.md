@@ -337,7 +337,8 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | see live sessions + status | `fleet-list` |
 | check who needs you / what finished | `fleet-inbox` — its footer also names worktrees whose PR merged and are safe to reclaim |
 | a worker is done for good | `fleet-stop --reclaim <session>` — stops it AND removes its worktree when safe, or keeps it and says why. One call, not stop-then-remove: the worktree path is read from the live session, and a two-step teardown leaves a window for the session to come back |
-| a NEW task | `fleet-spawn <name> [--reuse <free worktree>] --kind <verify\|ci\|docs\|video\|build> --prompt "<self-contained brief>"` — always a new session |
+| a NEW task | `fleet-spawn <name> [--reuse <free worktree>] --kind <verify\|ci\|docs\|video\|build> [--role verifier\|gate] [--at <sha\|ref\|pr:N>] --prompt "<self-contained brief>"` — always a new session |
+| the project's standing rules (added to every brief) | `fleet-project rules <project>` to read them; the owner changes them (`add`, `rm <n>`, `edit`). Never re-type them into a brief |
 | a follow-up on the SAME PR (red CI, a review note) | `fleet-send <session> "<follow-up>"` — refused for a worker whose task already shipped; `--anyway` only for same-work follow-ups |
 | **record what you heard** (you are the worker) | `fleet-ack "<one line of what you understood>" --from "<the decisions you are working from>"` |
 | **ask** a session something (answer comes back) | `fleet-send --reply-to me <session> "<question>"` |
@@ -447,6 +448,14 @@ the screen lives. `fleet-shots verdict <run>` still reads the verdict in a termi
 - **A new task is a new session.** Never hand a finished worker a second task; retire it
   with `fleet-stop --reclaim` and `fleet-spawn` the next one (`--reuse <worktree>` keeps
   the folder, never the conversation).
+- **Don't re-type the project's rules into a brief.** `fleet-spawn` adds the project's standing
+  rules (`fleet-project rules <project>`) under every brief it sends. Put only the ask in the
+  brief. If a rule belongs on every brief, ask the owner to add it there.
+- **Say the role and the commit.** `--role verifier` for a worker that checks and reports, and
+  `--role gate` for one that runs checks: each adds its standing text and is recorded on the
+  session. For a worker that must start from a particular commit (a PR under review, a fix on a
+  known SHA), use `--at <sha|ref|pr:N>`. It refuses rather than starting a worker on the wrong
+  tree.
 - **Pick the model by kind.** `--kind verify|ci|docs|video` for the cheap work, `--kind
   build` for the code. Say which in every spawn. A running session moves with `fleet-model`:
   down for lists, lookups and formatting, up for graded, sworn or high-stakes reasoning, and
