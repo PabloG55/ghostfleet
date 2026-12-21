@@ -577,11 +577,18 @@ REAL_CLAUDE_EXE="$REAL_CLAUDE"
 # The real binary under its own name in a directory of its own, for the one helper that finds
 # `claude` by PATH (the model fixture drives bin/claude-here, which execs `claude`).
 # real_claude runs it as the CHILD OF A SHELL THAT CARRIES THE MARK (the trailing `exit` stops bash
-# from exec-ing the command in place): a quick start is a zombie the next moment, with no
-# environment of its own, and the watcher reads whose it was from the parent that is still there.
-real_claude() { GF_REAL_CLAUDE_OK=1 bash -c '"$@"; exit $?' _ "$REAL_CLAUDE" "$@"; }
+# from exec-ing the command in place), and that shell WRITES THE MARK DOWN first: its own pid, as
+# a file in $RC_OK, which the watcher reads instead of an environment that may be gone. A quick
+# start is often seen only as it exits, when ps lists it as `(claude.exe)` and its environment and
+# its marked shell's are already unreadable: read as unmarked, a sanctioned `claude plugin --help`
+# was this run's in 2 of 20 runs of the mod group alone (0 of 30 since). A file outlives both
+# (test/helpers/real-claude-watch.mjs says how an entry is retired). rc_marked is the shell, for
+# any opted-in command that starts a claude under it.
+RC_OK="$TMUX_TMPDIR/real-claude.ok"
+rc_marked() { GF_REAL_CLAUDE_OK=1 bash -c '{ : > "$1/$$"; } 2>/dev/null; shift; "$@"; exit $?' _ "$RC_OK" "$@"; }
+real_claude() { rc_marked "$REAL_CLAUDE" "$@"; }
 REAL_CLAUDE_DIR="$TMUX_TMPDIR/real-claude-bin"
-[ -n "$REAL_CLAUDE" ] && { mkdir -p "$REAL_CLAUDE_DIR"; ln -s "$REAL_CLAUDE" "$REAL_CLAUDE_DIR/claude"; }
+[ -n "$REAL_CLAUDE" ] && { mkdir -p "$REAL_CLAUDE_DIR" "$RC_OK"; ln -s "$REAL_CLAUDE" "$REAL_CLAUDE_DIR/claude"; }
 if [ "${SUITE_KEEP_REAL_CLAUDE:-}" != 1 ] && [ -n "$REAL_CLAUDE" ]; then
   cf_new=""; cf_n=0; cf_ifs="$IFS"; IFS=:
   for cf_d in $PATH; do
@@ -13541,6 +13548,51 @@ RWEOF
   rm -rf "${RW:?}"
 else
   skip "the slot race finishes beside a watcher" "node, git or perl missing"
+fi
+
+# ── 4a10b7d. a sanctioned claude is known by its marked shell, after both are gone ──
+# THE ROW AT THE END OF A LOCAL RUN NAMED A SANCTIONED START. Run alone, the mod group went red in
+# 2 of 20 runs, and a traced run of 27 groups named `74721 (claude.exe)`: its `claude plugin
+# --help`, started through real_claude. ps lists a process that exits between its read of the table and its read of the
+# arguments by its kernel name in parentheses, and that was the only time the watcher saw this
+# one (alive, it is listed by the link it was started through, which is no candidate). By the
+# read 16ms later, its environment and its four parent shells' were gone, the marked one among
+# them, and an environment that could not be read was read as unmarked. The marked shell now
+# writes its pid down before it starts anything (rc_marked, §0) and the watcher honours that
+# while the shell is in the table (test/helpers/real-claude-watch.mjs).
+#   A real machine shows that moment by luck, so the verdicts are asked of tables written out by
+# hand (test/helpers/real-claude-watch-check.mjs), each with its other direction beside it: no
+# mark anywhere is still this run's, alive or leaving. WATCHED GOING RED, one break at a time:
+# the written mark ignored (4 rows, the measured one first), a gone shell never retired, an
+# empty listing used, everything exempt (5), the environment's mark not read (2), and a pid
+# written again left retired. Each reddened its own rows and no others. CI has no claude, so
+# these rows are the only part of this that runs there.
+group "a sanctioned claude is known by its marked shell, after both are gone"
+if command -v node >/dev/null 2>&1; then
+  RCW="$(mktemp -d "$TEST_RUNS.$$.rcw.XXXXXX")"
+  node "$ROOT/test/helpers/real-claude-watch-check.mjs" > "$RCW/out" 2> "$RCW/err"; rcwrc=$?
+  is "real-claude-watch-check ran"    "0" "$rcwrc"
+  is "...without complaining"         ""  "$(head -2 "$RCW/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" \
+     "$([ "$(grep -c . "$RCW/out")" -ge 13 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$RCW/out"
+  # ...and the shell the suite's own opted-in starts go through writes the mark down: the file
+  # is named by the pid that is its child's parent, the child carries the mark in its
+  # environment, and the command's status comes back. Through real_claude, with a stub for the
+  # binary, so the function under test is the preamble's own.
+  mkdir -p "$RCW/ok" "$RCW/bin"
+  printf '#!/usr/bin/env bash\necho "$PPID ${GF_REAL_CLAUDE_OK:-} $*"\nexit 3\n' > "$RCW/bin/claude"
+  chmod +x "$RCW/bin/claude"
+  rcwout="$(RC_OK="$RCW/ok" REAL_CLAUDE="$RCW/bin/claude" real_claude plugin --help)"; rcwrc=$?
+  is "real_claude runs the claude under a marked shell, and its status comes back" \
+     "1 plugin --help 3" "$(cut -d' ' -f2- <<< "$rcwout") $rcwrc"
+  is "...which wrote its own pid down first" \
+     "${rcwout%% *}" "$(ls "$RCW/ok")"
+  rm -rf "${RCW:?}"
+else
+  skip "a sanctioned claude is known by its marked shell" "node missing"
 fi
 
 # ── 4a10b8. a command stub logs its call in ONE append ───────────────────────
@@ -34650,9 +34702,11 @@ done
 # rather than left to be discovered.
 group "a scripted model drives a real session"
 MFX="$(mktemp -d "$TEST_RUNS.$$.mfx.XXXXXX")"
-# The one group that finds `claude` by PATH: it is given the machine's own, marked as opted in.
+# The one group that finds `claude` by PATH: it is given the machine's own, under the marked
+# shell that writes the mark down (rc_marked, §0), since the fixture's node can exit the moment
+# its last session does and take its readable mark with it.
 if [ -n "$REAL_CLAUDE" ]; then
-  GF_REAL_CLAUDE_OK=1 PATH="$REAL_CLAUDE_DIR:$PATH" node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
+  rc_marked env PATH="$REAL_CLAUDE_DIR:$PATH" node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
 else
   node "$ROOT/test/helpers/model-fixture.mjs" > "$MFX/out" 2> "$MFX/err"
 fi
