@@ -2812,20 +2812,30 @@ async function loginPushEvents() {
   const fan = await loginFan({ client: { id: 'push' } }, 5000);
   for (const { peer, r } of fan || []) if (r.status === 200 && Array.isArray(r.json?.items))
     for (const item of r.json.items) items.push({ ...item, project: addrOf(item.project, peer), sock: `${peer.key}/${item.sock}` });
+  return loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() });
+}
+// ONE PUSH PER PROFILE for a Claude account that needs signing in. A login belongs to the profile
+// (its config dir), not to a session, so when it runs out every worker on it stops together:
+// eight workers on an expired login were eight pushes saying one thing. The key is the profile
+// (a paired machine's own, prefixed by its key); it is forgotten once no session of that profile
+// asks, so the next time it runs out is news again. A row with no profile keeps its session's key.
+export function loginEventsFrom(items, seen, saidByGhost = new Set(), { signinPane = '', ghostProject = '', now = Date.now() } = {}) {
   const accountKey = item => `${item.sock}/account:${item.session}`;
+  const profileKey = item => (item.profile
+    ? `${String(item.sock).includes('/') ? String(item.sock).split('/')[0] + '/' : ''}account-profile:${item.profile}`
+    : accountKey(item));
   const activeAccounts = new Set(items.filter(i => i.kind === 'account' && !i.used
-    && (i.status === 'needs-login' || i.expires > Date.now())).map(accountKey));
-  for (const key of loginSeen) if (key.includes('/account:') && !activeAccounts.has(key)) loginSeen.delete(key);
+    && (i.status === 'needs-login' || i.expires > now)).map(profileKey));
+  for (const key of seen) if ((key.includes('/account:') || key.includes('account-profile:')) && !activeAccounts.has(key)) seen.delete(key);
   const events = [];
-  const saidByGhost = ghostSaidSignin();
   for (const item of items) {
-    const key = item.kind === 'account' ? accountKey(item) : `${item.sock}/${item.id}`;
-    if (item.kind === 'account' && saidByGhost.has(key)) continue;
+    const key = item.kind === 'account' ? profileKey(item) : `${item.sock}/${item.id}`;
+    if (item.kind === 'account' && saidByGhost.has(accountKey(item))) continue;
     // The sign-in sheet's own pane (lib/ghosts.mjs SIGNIN_PANE) is asked for by a person at that
     // sheet: a push telling them so is noise.
-    if (item.kind === 'account' && item.session === ghosts.SIGNIN_PANE && item.project.split('@')[0] === ghosts.projectName()) continue;
-    if (item.used || (item.status !== 'needs-login' && item.expires <= Date.now()) || loginSeen.has(key)) continue;
-    loginSeen.add(key);
+    if (item.kind === 'account' && item.session === signinPane && item.project.split('@')[0] === ghostProject) continue;
+    if (item.used || (item.status !== 'needs-login' && item.expires <= now) || seen.has(key)) continue;
+    seen.add(key);
     events.push({ kind: 'needs-you', login: true, server: item.server, project: item.project.split('@')[0], session: item.session, sock: item.sock });
   }
   return events;

@@ -28790,6 +28790,80 @@ else
   skip "since you left" "node or curl missing"
 fi
 
+# ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
+# THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
+# directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
+# one that quotes the sentence and the expired login say nothing), what is done about one session
+# (the lead, a parked worker, a working one, an owner's scheduled message, no room), a bare reset
+# read from when it was SAID and not from now, one send per limit with an exclusive claim, and an
+# expired login as one push per profile (bin/fleet-serve.mjs loginEventsFrom).
+# THE LIVE HALF is the governor itself, `--once`, over a real tmux server under this run's own
+# $TMUX_TMPDIR whose panes show the real captures, on a stepped clock: nothing before the reset,
+# exactly one `continue` to each stopped worker after it (and none to the lead, the parked one, the
+# working one or the idle one), and nothing on the next pass. fleet-send is a stand-in that writes
+# down how it was called, as in the hibernate group: what is under test is who is sent what, when.
+group "a worker stopped on a usage limit is sent continue once its reset has passed; an expired login is one push per profile"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  LR="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/limit-resume-check.mjs" > "$LR/out" 2> "$LR/err"
+  is "limit-resume-check ran"        "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$LR/out")" -ge 40 ] && echo yes || echo "no: $(wc -l < "$LR/out") rows: $(head -c 300 "$LR/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$LR/out"
+
+  mkdir -p "$LR/gov/bin" "$LR/home" "$LR/path" "$LR/fleet"
+  cp "$ROOT/bin/fleet-governor" "$LR/gov/bin/fleet-governor"
+  ln -s "$ROOT/lib" "$LR/gov/lib"
+  for lrc in fleet-send fleet-pause fleet-resume fleet-hibernate fleet-jarvis; do
+    printf '#!/bin/sh\nprintf "%%s %%s\\n" "${0##*/}" "$*" >> "%s/calls"\n' "$LR" > "$LR/gov/bin/$lrc"
+    chmod +x "$LR/gov/bin/$lrc"
+  done
+  printf '#!/bin/sh\nexit 0\n' > "$LR/path/osascript"; printf '#!/bin/sh\nexit 0\n' > "$LR/path/notify-send"
+  chmod +x "$LR/path/osascript" "$LR/path/notify-send"
+  : > "$LR/calls"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  # name, capture, width
+  lr_pane() { tmux -L cf-acme-api new-session -d -s "$1" -x "$3" -y 50 "cat '$ROOT/test/fixtures/$2'; sleep 600" 2>/dev/null; }
+  lr_pane api-fix   claude-limit-hit-30col.txt 30
+  lr_pane docs-pass claude-limit-hit.txt       270
+  lr_pane api-2     claude-busy.txt            200
+  lr_pane scratch   claude-idle-narrow.txt     60
+  lr_pane billing   claude-limit-hit-30col.txt 30
+  lr_pane master    claude-limit-hit-30col.txt 30
+  # 22:00 in New York, twenty minutes before the captures' "resets 10:20pm (America/New_York)".
+  LR_SAID=$(node -e 'console.log(Date.UTC(2026, 11, 20, 3, 0) / 1000)'); LR_RESET=$(( LR_SAID + 1200 ))
+  for s in api-fix docs-pass api-2 scratch billing master; do
+    printf '{"session_id":"id-%s","sock":"cf-acme-api","slot":"%s","status":"ready","ts":%s}\n' "$s" "$s" "$LR_SAID" > "$LR/fleet/id-$s.json"
+  done
+  printf 'hand %s\n' "$LR_SAID" > "$LR/fleet/cf-acme-api.billing.parked"
+  wait_for 10 "the captures on screen" '[ -n "$(tmux -L cf-acme-api capture-pane -p -t docs-pass 2>/dev/null | grep -F "hit your session")" ]' || true
+  # One governor pass at epoch $1. The ceiling is set out of reach: the captures' footer reads 102%,
+  # and a budget park would be a different feature answering.
+  lr_gov() {
+    printf '%s\n' "$1" > "$LR/clock"
+    env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$LR/home" PATH="$LR/path:$PATH" \
+      CLAUDE_FLEET_DIR="$LR/fleet" CLAUDE_FLEET_ACCOUNTS_CLOCK="$1" CLAUDE_FLEET_GOV_CLOCK="$LR/clock" \
+      "$LR/gov/bin/fleet-governor" -s cf-acme-api --once --no-resource --pause-at 999 --resume 998 >> "$LR/log" 2>&1
+  }
+  lr_sends() { grep '^fleet-send ' "$LR/calls" | sort | tr '\n' '|'; }
+  lr_gov $(( LR_RESET - 600 ))
+  is "live: before the reset, nobody is sent anything"   "" "$(lr_sends)"
+  # Twenty-five minutes past it: a bare "10:20pm" read against this pass would be tomorrow's.
+  lr_gov $(( LR_RESET + 1500 ))
+  is "live: after it, each stopped worker is sent continue, once, and nobody else" \
+     "fleet-send -s cf-acme-api --nudge --anyway api-fix continue|fleet-send -s cf-acme-api --nudge --anyway docs-pass continue|" "$(lr_sends)"
+  is "live: ...the lead hears of each in its inbox"      "2" "$(grep -c $'\tresumed\tresumed after its session limit reset' "$LR/fleet/cf-acme-api.inbox" 2>/dev/null || echo 0)"
+  is "live: ...and the governor's log says why"          "yes" "$(grep -q 'limit: cf-acme-api/api-fix: sent "continue" — its session limit reset' "$LR/log" && echo yes || echo "no: $(grep 'limit:' "$LR/log" | head -3)")"
+  is "live: the parked worker is left to whoever parked it" "no" "$(grep -q 'billing' "$LR/calls" && echo yes || echo no)"
+  lr_gov $(( LR_RESET + 1700 ))
+  is "live: the next pass sends nothing more"            "2" "$(grep -c '^fleet-send ' "$LR/calls")"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "${LR:?}"
+else
+  skip "limit resume" "tmux or node missing"
+fi
+
 # ── "TELL ME WHEN PR N IS MERGED": a watch, one push, one inbox line, then gone ─────────────────
 # THE RULES AS A TABLE (test/helpers/pr-watch-check.mjs): one watch per (PR, event) however often it is
 # asked, kept on disk; every watch asked about in ONE gh call and none when there is none; what fires

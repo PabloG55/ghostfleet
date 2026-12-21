@@ -16,7 +16,8 @@ const SIGN = 'Claude account sign-in', FIRST = 'Claude first-run setup';
 const sets = { login: 0, chooser: 0, footer: 0, first: 0, other: 0 };
 for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.endsWith('.txt'))) {
   const pane = fs.readFileSync(path.join(root, 'test/fixtures', file), 'utf8');
-  const login = file.startsWith('claude-account-login-') || file.startsWith('claude-login-method-') || file === 'claude-account-expired-synthetic.txt';
+  const login = file.startsWith('claude-account-login-') || file.startsWith('claude-login-method-') || file === 'claude-account-expired-synthetic.txt'
+    || file === 'claude-account-time-limit-synthetic.txt';
   const chooser = file.startsWith('claude-login-method-');
   const footer = file.startsWith('claude-logged-out-');
   const first = file.startsWith('claude-first-run-');

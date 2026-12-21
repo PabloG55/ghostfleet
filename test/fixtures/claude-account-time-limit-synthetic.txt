@@ -1,0 +1,4 @@
+> hi
+  ⎿  Login reached its time limit · Please run /login
+
+❯
