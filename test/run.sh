@@ -29433,11 +29433,14 @@ if [ -d "$ROOT/web" ]; then
   #   to anything. The failure sheet's "Try again" wired to the wake: 2, the retry row a size.
   #   The sea in flight is read at the render that marks the camera close, not 150 ms after the
   #   tap: a slow runner's first frames came later than that and the row said "flying far" of a
-  #   flight that landed. Asked twice a size, once with the flight's frames held 300 ms each.
-  #   Watched red: the 150 ms read: 2, the held flight a size, "flying far 0 bobbing" (on a quiet
-  #   machine the unheld one passes either way, which is why the held one exists). The boats'
-  #   in-flight pause taken out of the built CSS: 4, every in-flight row and no other, "flying near
-  #   20 bobbing", so the wait still reads a flight and not only its end.
+  #   flight that landed. And the flight is told its time by its frames (50 ms each), not by the
+  #   wall: a frame later than the whole 420 ms flight IS the whole flight, the camera lands before
+  #   the render that says near, and the read said "still near 20 bobbing" of a flight with no
+  #   middle (a macOS runner, with the frames held 300 ms). Asked twice a size, once with every
+  #   frame held 500 ms. Watched red, with every frame held 500 ms: the 150 ms read, 2, "flying far
+  #   0 bobbing" a size; the wait on the wall's time, 2, "still near 20 bobbing" a size (the CI
+  #   value). The boats' in-flight pause taken out of the built CSS: 4, every in-flight row and no
+  #   other, "flying near 20 bobbing", so the read still asks a flight and not only its end.
   #   SKIPPED where there is no Chrome.
   SEA="$(mktemp -d "$TEST_RUNS.$$.sea.XXXXXX")"
   node "$ROOT/test/helpers/sea-check.mjs" > "$SEA/out" 2> "$SEA/err"

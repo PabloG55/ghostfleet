@@ -362,16 +362,31 @@ try {
     const flag = (p) => b.evaluate((x) => { document.querySelector(`.sea-flag[data-project="${x}"]`)?.click(); return null; }, p);
     // Partway through the flight (420 ms), at the render that marks the camera close: the sea says
     // it is flying, and the boats hold their bob while the camera moves. READ AT THAT RENDER, NOT AT
-    // A FIXED TIME. The class is set by the flight's own frames (sea.jsx apply, once the scale passes
-    // closeAt, then setNear and a render), while data-moving is set by the tap itself; read 150 ms
-    // after the tap, a slow runner's first frames had not come yet and the row said "flying far" of a
-    // flight that went on to land exactly as it should. So the read waits for the class to change
-    // (a MutationObserver, which runs before the frame after that render can end the flight), and
-    // gives up at 3 s with whatever is there. The second flight runs with its frames held 300 ms
-    // each, the shape that runner showed: the fixed read said "flying far" of it on both sizes.
+    // A FIXED TIME, AND WITH A FLIGHT THAT HAS A MIDDLE.
+    //   The class is set by the flight's own frames (sea.jsx apply, once the scale passes closeAt,
+    // then setNear and a render), while data-moving is set by the tap itself; read 150 ms after the
+    // tap, a slow runner's first frames had not come yet and the row said "flying far" of a flight
+    // that went on to land as it should. So the read waits for the class to change (a
+    // MutationObserver, which runs before the next frame can end the flight), and gives up at 3 s
+    // with whatever is there.
+    //   And the flight is told its time by its frames, not by the wall: its nth frame is given n × 50
+    // ms since the tap, so it is nine frames long however late each one comes. On the wall's time a
+    // frame later than the whole flight (macOS runners have drawn frames 500 ms late) is the whole
+    // flight: the camera lands, data-moving goes, and only then does the render that says near
+    // come, so the row read "still near 20 bobbing" of a camera that never was close and moving at
+    // once. That is a flight with no middle, not a sea that bobs in flight; the frames are what is
+    // asked about here, so they are what is held.
+    //   The second flight runs with every frame held 500 ms, longer than the flight: the 150 ms read
+    // said "flying far" of it, and the wait on the wall's time said "still near".
     const inFlight = (late) => b.evaluate(async (late) => {
       const m = document.querySelector('.sea-map'), raf = window.requestAnimationFrame;
-      if (late) window.requestAnimationFrame = (cb) => setTimeout(() => raf.call(window, cb), late);
+      const t0 = performance.now(), nth = new Map();
+      window.requestAnimationFrame = (cb) => {
+        const n = (nth.get(cb) || 0) + 1;
+        nth.set(cb, n);
+        const go = () => raf.call(window, () => cb(t0 + n * 50));
+        return late ? setTimeout(go, late) : go();
+      };
       const read = () => {
         const bobs = document.getAnimations().filter(a => a.effect?.target?.closest?.('.fship'));
         return `${m.hasAttribute('data-moving') ? 'flying' : 'still'} ${m.classList.contains('near') ? 'near' : 'far'} ${bobs.filter(a => a.playState === 'running').length} bobbing`;
@@ -386,7 +401,7 @@ try {
         });
       } finally { window.requestAnimationFrame = raf; }
     }, late);
-    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves, with the flight's frames 300 ms late`, 'flying near 0 bobbing', await inFlight(300));
+    is(`${size}: in flight the sea says so, and no boat bobs while the camera moves, with every frame of the flight 500 ms late`, 'flying near 0 bobbing', await inFlight(500));
     await until(() => !document.querySelector('.sea-map[data-moving]') && document.querySelector('.sea-map.near'), 3000);
     await open();
     is(`${size}: in flight the sea says so, and no boat bobs while the camera moves`, 'flying near 0 bobbing', await inFlight(0));
