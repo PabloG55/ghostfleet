@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fleet-mod install|uninstall|status [--dry-run] [--profile DIR]...
 # fleet-mod reload [--apply] [--only SOCK[/SESSION]] [--reload-only]
+# fleet-mod auto-reload [on|off|status]
 #
 # Installs ghostfleet's Claude Code mod (mods/ghostfleet) into every Claude profile the
 # fleet uses, removes it, or says where it stands. install.sh runs `install`; this is
@@ -50,6 +51,20 @@ if [ "${1:-}" = reload ]; then
     _lnk="$(readlink "$_src")"; case "$_lnk" in /*) _src="$_lnk" ;; *) _src="$(dirname "$_src")/$_lnk" ;; esac
   done
   FLEET_MOD_MIN="$MIN_VERSION" exec node "$(cd "$(dirname "$_src")" && pwd)/../lib/mod-reload.mjs" "$@"
+fi
+
+# `auto-reload` is the switch for what cf-sync does after a deploy: bring every live session of
+# the profile onto the new mod by itself (lib/mod-deploy.mjs). On unless turned off here.
+if [ "${1:-}" = auto-reload ]; then
+  shift
+  _src="${BASH_SOURCE[0]}"
+  while [ -L "$_src" ]; do
+    _lnk="$(readlink "$_src")"; case "$_lnk" in /*) _src="$_lnk" ;; *) _src="$(dirname "$_src")/$_lnk" ;; esac
+  done
+  case "${1:-status}" in
+    on|off|status) exec node "$(cd "$(dirname "$_src")" && pwd)/../lib/mod-deploy.mjs" "${1:-status}" ;;
+    *) echo "fleet-mod auto-reload on|off|status" >&2; exit 2 ;;
+  esac
 fi
 
 ACTION="${1:-}"; [ $# -gt 0 ] && shift

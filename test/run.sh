@@ -497,6 +497,12 @@ for v in $(compgen -e | grep -E '^(CLAUDE_FLEET_|GHOSTFLEET_)'); do
   printf '%s=%s\n' "$v" "${!v}" >> "$TMUX_TMPDIR/caller-fleet.env"; unset "$v"
 done
 HOME="$TMUX_TMPDIR/home"; export HOME; mkdir -p "$HOME"
+# NO DEPLOY SWEEP UNLESS A GROUP ASKS FOR ONE. A cf-sync or an install of a tree that carries
+# lib/mod-deploy.mjs starts a detached sweep that types /reload-plugins into idle Claude panes of
+# the profile it ran under (lib/mod-deploy.mjs). Here that profile is this run's HOME, and a
+# sweep outliving the group that started it would be reading the NEXT group's fixture panes.
+# The group about the sweep turns it on for its own commands.
+CLAUDE_FLEET_MOD_AUTORELOAD=off; export CLAUDE_FLEET_MOD_AUTORELOAD
 # THE OWNER'S STORES ARE OUT OF REACH BECAUSE OF THAT LINE, and the rest of this is what it
 # does not cover. test/helpers/stores.mjs lists every store ghostfleet keeps under a home
 # directory and the variable that moves each; the group "the owner's stores are out of reach"
@@ -37855,6 +37861,207 @@ STUB
   rm -rf "$MR"
 else
   skip "fleet-mod reload" "tmux, jq or node is not installed"
+fi
+
+# WHICH PROCESS A NOTE IS ABOUT. Claude's <profile>/sessions/<pid>.json carries `procStart`,
+# and it is believed only when that is the start time of the process under that pid now (a pid
+# is reused; a crashed Claude leaves its note). Its shape is the platform's: lstart in UTC on a
+# Mac, ticks since boot (/proc/<pid>/stat field 22) on Linux. Compared with lstart alone, a
+# Linux note never matched, and a dry run on a Linux host listed every live session as "no
+# Claude process in the pane". Each shape is asked both ways: the pane's own start time is
+# that process, and a reused pid's note (another start time) is not.
+#   The Mac note is the shape a real one has (pidDomain, startedAt, entrypoint...), with its
+# procStart taken from REAL `ps -o lstart=` output for the pane's process. The Linux note is
+# the shape a real one has too, read against a /proc/<pid>/stat moved by FLEET_PROC_ROOT, so
+# the row runs (and goes red) on a Mac; on Linux a further row reads the real /proc.
+# WATCHED GOING RED: on staging's code the Linux note read 0 (rejected); with every note read
+# as ticks, the Mac note read 0; with every start time taken as a match, the reused pid read 1
+# on both platforms, and so did the start time that could not be read.
+group "fleet-mod reload: a note is this process's by pid and start time, on Linux and macOS"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  PN="$(cd "$(mktemp -d "$TEST_RUNS.$$.pnote.XXXXXX")" && pwd -P)"
+  mkdir -p "$PN/cfg/sessions" "$PN/fleet" "$PN/home" "$PN/proc" "$PN/wt"
+  tmux -L cf-toolbox kill-server 2>/dev/null
+  tmux -L cf-toolbox new-session -d -s api-fix -c "$PN/wt" "sleep 600" 2>/dev/null
+  tmux -L cf-toolbox set-environment -g CLAUDE_CONFIG_DIR "$PN/cfg"
+  tmux -L cf-toolbox set-environment -g CLAUDE_FLEET_DIR "$PN/fleet"
+  PNP="$(tmux -L cf-toolbox list-panes -t api-fix -F '#{pane_pid}' | head -1)"
+  PNL="$(LC_ALL=C TZ=UTC ps -o lstart= -p "$PNP" | sed 's/^ *//; s/ *$//')"
+  # A note in the shape Claude writes on each platform; $1 is its procStart, $2 its pidDomain.
+  pnote() {
+    jq -n --argjson pid "$PNP" --arg st "$1" --arg dom "$2" --arg cwd "$PN/wt" \
+      '{pid:$pid, sessionId:"5d0c1f2e-7a3b-4c6d-8e9f-0a1b2c3d4e5f", cwd:$cwd, startedAt:1797861492200,
+        procStart:$st, version:"2.1.336", peerProtocol:1, kind:"interactive", entrypoint:"cli",
+        pidDomain:$dom, name:"toolbox/api-fix", status:"idle"}' > "$PN/cfg/sessions/$PNP.json"
+  }
+  # A /proc/<pid>/stat as Linux prints it, field 22 (starttime) = $1.
+  pstat() {
+    mkdir -p "$PN/proc/$PNP"
+    printf '%s (claude) S 1 %s %s 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 %s 74002432000 61234 18446744073709551615 1 1 0 0 0 0 0 16781312 17642 0 0 0 17 3 0 0 0 0 0 0 0 0 0 0 0 0 0\n' \
+      "$PNP" "$PNP" "$PNP" "$1" > "$PN/proc/$PNP/stat"
+  }
+  # 1 when the note was believed (the pane's Claude counted), 0 when it was not.
+  pcount() { env HOME="$PN/home" FLEET_PROC_ROOT="$PN/proc" "$ROOT/bin/fleet-mod" reload --count --only cf-toolbox/api-fix 2>&1; }
+  is "macOS: the fixture's lstart is real ps output" "yes" \
+     "$(grep -qE '^[A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$' <<< "$PNL" && echo yes || echo "no: '$PNL'")"
+  pnote "$PNL" darwin
+  is "macOS: a note with this process's lstart is believed"      "1" "$(pcount)"
+  pnote "Mon Dec 21 05:31:22 2026" darwin
+  is "macOS: ...and a reused pid's (another lstart) is not"      "0" "$(pcount)"
+  pstat 53799519; pnote 53799519 linux
+  is "Linux: a note with this process's start ticks is believed" "1" "$(pcount)"
+  pnote 41234567 linux
+  is "Linux: ...and a reused pid's (other ticks) is not"         "0" "$(pcount)"
+  rm -rf "$PN/proc/$PNP"; pnote 53799519 linux
+  is "Linux: a start time that cannot be read is not believed"    "0" "$(pcount)"
+  # The parse itself: field 22 counted from the LAST ')', since a command name can hold both.
+  is "Linux: starttime is counted past a ')' in the command name" "53799519" \
+     "$(cd "$ROOT" && node --input-type=module -e "import { statStart } from './lib/proc-start.mjs';
+        console.log(statStart('4242 (a) b) S 1 4242 4242 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 53799519 740024320'))")"
+  if [ -r "/proc/$PNP/stat" ]; then
+    pnote "$(awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$PNP/stat")" linux
+    is "Linux: a note with the REAL /proc starttime is believed" "1" \
+       "$(env HOME="$PN/home" "$ROOT/bin/fleet-mod" reload --count --only cf-toolbox/api-fix 2>&1)"
+  fi
+  tmux -L cf-toolbox kill-server 2>/dev/null
+  rm -rf "$PN"
+else
+  skip "process notes by start time" "tmux, jq or node is not installed"
+fi
+
+# AFTER A DEPLOY, EVERY LIVE SESSION ONTO THE NEW MOD, BY ITSELF (lib/mod-deploy.mjs). The real
+# cf-sync, into a scratch runtime, under a scratch profile; the panes are the stub agents of the
+# group above (they draw an input box, carry a process note, and answer /reload-plugins by
+# writing the record the mod would, with the code in $MD/fleet/code), and every line one reads
+# is written down. One fleet of the deploying profile:
+#   api-fix     idle, box empty, loads    -> reloaded on the first pass
+#   docs-pass   idle, box empty, ignores  -> reloaded ONCE, ✗, and never sent it again
+#   master      busy                       -> waits; reloaded the pass after it goes idle
+#   rate-limit  something typed           -> waits, reads nothing; the deploy closes when it ends
+# and one fleet of ANOTHER profile than the one that ran cf-sync, csv-export, idle and empty:
+# reloaded too, with its own line, since every profile runs the runtime the deploy replaced.
+# WATCHED GOING RED: with the sent-key check removed, docs-pass read /reload-plugins on every
+# pass; with every cf-sync taken as a new deploy (not keyed on the runtime's code), the cf-sync
+# of an unchanged tree started a sweep and sent docs-pass a second reload; with the sweep held
+# to the profile that ran cf-sync, csv-export was never reloaded and its fleet got no line.
+group "fleet-mod auto-reload: a deploy brings every live session onto the new mod, once each"
+if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v rsync >/dev/null 2>&1; then
+  MD="$(cd "$(mktemp -d "$TEST_RUNS.$$.mdeploy.XXXXXX")" && pwd -P)"
+  mkdir -p "$MD/repo" "$MD/cfg/plugins" "$MD/cfg2/plugins" "$MD/fleet" "$MD/fleet2" "$MD/home" "$MD/wt" "$MD/x"
+  # The runtime is what cf-sync copies from a tree: bin, lib and the mod are what the sweep runs.
+  for d in bin lib mods hooks; do cp -R "$ROOT/$d" "$MD/repo/"; done
+  for c in cfg cfg2; do printf '{"version":2,"plugins":{"ghostfleet@ghostfleet":[{"scope":"user"}]}}\n' > "$MD/$c/plugins/installed_plugins.json"; done
+  cat > "$MD/agent" <<'STUB'
+#!/usr/bin/env bash
+dir="$1" sock="$2" slot="$3" mode="$4"
+draw() { printf '\033[2J\033[H  agent %s\n──────────────────────\n❯ %s\n──────────────────────\n' "$slot" "$1"; }
+if [ "$mode" = typed ]; then draw "half a thought"; else draw ""; fi
+while IFS= read -r line; do
+  echo "$line" >> "$dir/$slot.got"
+  if [ "$line" = /reload-plugins ] && [ "$mode" = loads ]; then
+    now="$(perl -MTime::HiRes=time -e 'printf "%d", time * 1000')"
+    printf '{"session_id":"sid-%s","sock":"%s","slot":"%s","status":"ready","ts":%s,"source":"mod","state":"ready","mod":{"pid":%s,"hb":%s,"code":"%s"}}\n' \
+      "$slot" "$sock" "$slot" "${now%???}" "$$" "$now" "$(cat "$dir/code")" > "$dir/.t.$slot" && mv "$dir/.t.$slot" "$dir/sid-$slot.json"
+  fi
+  draw ""
+done
+STUB
+  chmod +x "$MD/agent"
+  mdx() { env HOME="$MD/home" CLAUDE_FLEET_EXPERIMENTAL_DIR="$MD/x" CLAUDE_FLEET_MOD_AUTORELOAD=on \
+            FLEET_MOD_DEPLOY_TICK=1 FLEET_MOD_RELOAD_WAIT=3 "$@"; }
+  mdsync() { mdx env CLAUDE_CONFIG_DIR="$MD/cfg" CLAUDE_FLEET_HOME="$MD/rt" "$ROOT/bin/cf-sync" "$MD/repo" 2>&1; }
+  mdcode() { node --input-type=module -e "import { runtimeCode } from '$MD/rt/lib/mod-reload.mjs'; console.log(runtimeCode())"; }
+  mdstate() { jq -r "$1" "$MD/x/mod-deploy.json" 2>/dev/null; }
+  mdlines() { grep -c 'mod deploy:' "$MD/fleet/cf-billing-svc.inbox" 2>/dev/null || echo 0; }
+  # Stop a sweep by the pid its state names, never by a pattern (CLAUDE.md, pattern kills).
+  mdstop() { local p; p="$(mdstate .pid)"; [ -n "$p" ] && [ "$p" != null ] && kill "$p" 2>/dev/null; true; }
+  # The runtime exists before the sessions start, as on a real machine: its code is the "old" one.
+  mkdir -p "$MD/rt"; rsync -a "$MD/repo/" "$MD/rt/"
+  OLDC="$(mdcode)"; echo "old-code-before-the-deploy" > "$MD/fleet/code"
+  tmux -L cf-billing-svc kill-server 2>/dev/null; tmux -L cf-scratch kill-server 2>/dev/null
+  tmux -L cf-billing-svc new-session -d -s _term -c "$MD/wt" "sleep 600" 2>/dev/null
+  tmux -L cf-billing-svc set-environment -g CLAUDE_CONFIG_DIR "$MD/cfg"
+  tmux -L cf-billing-svc set-environment -g CLAUDE_FLEET_DIR "$MD/fleet"
+  for s in api-fix:loads docs-pass:ignores master:loads rate-limit:typed; do
+    tmux -L cf-billing-svc new-session -d -s "${s%%:*}" -c "$MD/wt" -x 100 -y 20 \
+      "exec '$MD/agent' '$MD/fleet' cf-billing-svc '${s%%:*}' '${s#*:}'" 2>/dev/null
+  done
+  tmux -L cf-scratch new-session -d -s csv-export -c "$MD/wt" -x 100 -y 20 "exec '$MD/agent' '$MD/fleet2' cf-scratch csv-export loads" 2>/dev/null
+  tmux -L cf-scratch set-environment -g CLAUDE_CONFIG_DIR "$MD/cfg2"
+  tmux -L cf-scratch set-environment -g CLAUDE_FLEET_DIR "$MD/fleet2"
+  cp "$MD/fleet/code" "$MD/fleet2/code"
+  mdnote() {   # sock slot cfg status
+    CLAUDE_CONFIG_DIR="$MD/$3" "$ROOT/test/helpers/live-session.sh" "$1" "$2" "sid-$2" "$MD/wt" >/dev/null
+    local p; p="$(tmux -L "$1" list-panes -t "$2" -F '#{pane_pid}' | head -1)"
+    jq --arg s "$4" '. + {version:"2.1.292", status:$s}' "$MD/$3/sessions/$p.json" > "$MD/n" && mv "$MD/n" "$MD/$3/sessions/$p.json"
+  }
+  md_drawn() { local s; for s in api-fix docs-pass master rate-limit; do pane_has cf-billing-svc '❯' "$s" || return 1; done; pane_has cf-scratch '❯' csv-export; }
+  wait_for 5 "every stub drew its box" md_drawn
+  mdnote cf-billing-svc api-fix cfg idle; mdnote cf-billing-svc docs-pass cfg idle
+  mdnote cf-billing-svc master cfg busy;  mdnote cf-billing-svc rate-limit cfg idle
+  mdnote cf-scratch csv-export cfg2 idle
+
+  # THE DEPLOY: the mod's code moves in the tree, and cf-sync stages it.
+  printf '\n// a deploy\n' >> "$MD/repo/mods/ghostfleet/hooks/shape.js"
+  t0="$(date +%s)"; out="$(mdsync)"; t1="$(date +%s)"
+  NEWC="$(mdcode)"; echo "$NEWC" > "$MD/fleet/code"; echo "$NEWC" > "$MD/fleet2/code"
+  is "deploy: the runtime's mod code moved"            "yes" "$([ -n "$NEWC" ] && [ "$NEWC" != "$OLDC" ] && echo yes || echo no)"
+  is "deploy: cf-sync says it is reloading, and returns" "yes" \
+     "$(grep -q '^  mod: changed' <<< "$out" && [ $((t1 - t0)) -lt 30 ] && echo yes || echo "no ($((t1 - t0))s): $out")"
+  is "deploy: a sweep is running for the new code"     "$NEWC" "$(mdstate .code)"
+  md_first() { [ "$(mdlines)" -ge 1 ]; }
+  wait_for 30 "the first inbox line" md_first
+  is "inbox: one line after the first pass" \
+     "mod deploy: reloaded 1 session onto the new mod; 2 waiting (1 busy, 1 typing); 1 failed: docs-pass (" \
+     "$(grep -m1 'mod deploy:' "$MD/fleet/cf-billing-svc.inbox" | cut -f4 | grep -oE '^.*1 failed: docs-pass \(')"
+  is "idle api-fix: reloaded, once"                    "/reload-plugins" "$(cat "$MD/fleet/api-fix.got" 2>/dev/null)"
+  is "...and its record carries the new code"          "$NEWC" "$(jq -r .mod.code "$MD/fleet/sid-api-fix.json" 2>/dev/null)"
+  is "typed rate-limit: read nothing"                  "no"  "$([ -e "$MD/fleet/rate-limit.got" ] && echo yes || echo no)"
+  is "...and its draft is still there"                 "yes" "$(pane_has cf-billing-svc 'half a thought' rate-limit && echo yes || echo no)"
+  is "busy master: read nothing while busy"            "no"  "$([ -e "$MD/fleet/master.got" ] && echo yes || echo no)"
+  # Several passes later (one a second), the reload that did not take has still been sent once.
+  sleep 4
+  is "docs-pass: one reload per deploy, though it never took" "1" "$(grep -c . "$MD/fleet/docs-pass.got" 2>/dev/null || echo 0)"
+  is "another profile's idle session: reloaded too, once" "/reload-plugins" "$(cat "$MD/fleet2/csv-export.got" 2>/dev/null)"
+  is "...and its record carries the new code"          "$NEWC" "$(jq -r .mod.code "$MD/fleet2/sid-csv-export.json" 2>/dev/null)"
+  is "...and its own fleet's inbox has its own line"   "mod deploy: reloaded 1 session onto the new mod; 0 waiting" \
+     "$(grep 'mod deploy:' "$MD/fleet2/cf-scratch.inbox" 2>/dev/null | cut -f4)"
+  # master goes idle: the next pass reloads it, by itself.
+  mdnote cf-billing-svc master cfg idle
+  # The stub notes the line it read before it writes the record, so both are waited for: the
+  # record alone read straight after the note was, now and then, not there yet.
+  md_master() { [ -s "$MD/fleet/master.got" ] && [ "$(jq -r .mod.code "$MD/fleet/sid-master.json" 2>/dev/null)" = "$NEWC" ]; }
+  wait_for 20 "master reloaded after going idle" md_master
+  is "busy master: reloaded once it went idle, once"   "/reload-plugins" "$(cat "$MD/fleet/master.got" 2>/dev/null)"
+  is "...and its record carries the new code"          "$NEWC" "$(jq -r .mod.code "$MD/fleet/sid-master.json" 2>/dev/null)"
+  is "still open while rate-limit waits: one line"     "1" "$(mdlines)"
+  # rate-limit's session ends: nothing live is waiting, and the deploy says it is done.
+  tmux -L cf-billing-svc kill-session -t rate-limit
+  md_last() { [ "$(mdlines)" -ge 2 ]; }
+  wait_for 20 "the closing inbox line" md_last
+  is "inbox: one closing line" "mod deploy: done — 2 of 3 sessions on the new mod (2 reloaded by this deploy); 1 failed: docs-pass (" \
+     "$(grep 'mod deploy:' "$MD/fleet/cf-billing-svc.inbox" | sed -n 2p | cut -f4 | grep -oE '^.*1 failed: docs-pass \(')"
+  md_ended() { [ "$(mdstate .done)" = true ] && ! kill -0 "$(mdstate .pid)" 2>/dev/null; }
+  wait_for 10 "the sweep ended" md_ended
+  is "the sweep ended once every live session was settled" "yes" "$([ "$WAITED" = timeout ] && echo "no: $(mdstate .)" || echo yes)"
+  # NO LOOP: the reloads rewrote every record, and a cf-sync of the same tree is still no deploy.
+  out="$(mdsync)"; sleep 2
+  is "same code again: cf-sync starts nothing"         "no"  "$(grep -q 'mod: changed' <<< "$out" && echo yes || echo no)"
+  is "...and no line is written"                       "2"   "$(mdlines)"
+  is "one reload per session for the whole deploy"     "4"   "$(cat "$MD"/fleet/*.got "$MD"/fleet2/*.got 2>/dev/null | grep -c /reload-plugins)"
+  # THE SWITCH: off, and a changed mod is synced without a sweep.
+  mdx "$ROOT/bin/fleet-mod" auto-reload off >/dev/null
+  is "switch: status says off"                         "yes" "$(grep -q 'auto reload off' <<< "$(mdx env CLAUDE_CONFIG_DIR="$MD/cfg" "$MD/rt/bin/fleet-mod" auto-reload status)" && echo yes || echo no)"
+  printf '// another\n' >> "$MD/repo/mods/ghostfleet/hooks/shape.js"
+  out="$(mdsync)"; sleep 2
+  is "switch off: a changed mod starts no sweep"       "no"  "$(grep -q 'mod: changed' <<< "$out" && echo yes || echo no)"
+  is "...and nobody is sent anything"                  "4"   "$(cat "$MD"/fleet/*.got "$MD"/fleet2/*.got 2>/dev/null | grep -c /reload-plugins)"
+  mdx "$ROOT/bin/fleet-mod" auto-reload on >/dev/null
+  mdstop
+  tmux -L cf-billing-svc kill-server 2>/dev/null; tmux -L cf-scratch kill-server 2>/dev/null
+  rm -rf "$MD"
+else
+  skip "mod auto-reload after a deploy" "tmux, jq, node or rsync is not installed"
 fi
 
 # ── `exit` keeps the card ────────────────────────────────────────────────────
