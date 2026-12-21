@@ -60,7 +60,8 @@
 # --reply-to question, a slash command. --dispatch makes a send to a lead one anyway. See "a
 # message, not a dispatch" below for the rule, and for when the paste still stands in.
 #   --sender <socket>/<session> [--sender-dir DIR] names the sender for a caller that $TMUX
-# does not (the MCP server clears it); --reply-dir is the same idea for --reply-to.
+# does not (the MCP server clears it), and is believed only from inside that session's pane;
+# --reply-dir is the same idea for --reply-to.
 #
 # --reply-to makes it a CONVERSATION instead of a one-way dispatch. It asks the target to
 # answer the asker DIRECTLY, by name, with Claude Code's cross-session messaging
@@ -118,12 +119,28 @@ AFTER=0
 #   A flag with its value missing shifts what is there: `shift 2` with one word left shifts
 # nothing, and the loop would read the same flag for ever.
 # --sender cf-<project>/<slot>: checked in the charset of a reply address, because it names a
-# spool the message is left in and must not walk out of the dir. Anything else is ignored.
+# spool the message is left in and must not walk out of the dir. Anything else is ignored. What
+# it claims is checked after the loop (_runs_in_pane): only the session itself may say it.
+SENDER_ARG=""
 _set_sender() {
   case "$1" in
     cf-*/*) local _sv="${1%%/*}" _ss="${1#*/}"
-            case "$_sv$_ss" in *[!A-Za-z0-9._~-]*) ;; *) SELF_SOCK="$_sv"; SELF_SESS="$_ss" ;; esac ;;
+            case "$_sv$_ss" in *[!A-Za-z0-9._~-]*) ;; *) SELF_SOCK="$_sv"; SELF_SESS="$_ss"; SENDER_ARG="$1" ;; esac ;;
   esac
+}
+# Does this process run inside session $2's pane on socket $1? Walked up from $$ through each
+# parent to the pane's own process (#{pane_pid}), or to init. `ps -o ppid= -p` is POSIX, the same
+# on macOS and Linux. Bounded, so a cycle a dying process can leave in a ps answer cannot spin.
+_runs_in_pane() {
+  local pids p=$$ n=0
+  pids=" $(tmux -u -L "$1" list-panes -s -t "=$2:" -F '#{pane_pid}' 2>/dev/null | tr '\n' ' ') "
+  case "$pids" in *[0-9]*) ;; *) return 1 ;; esac
+  while [ $n -lt 64 ]; do
+    case "$p" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    case "$pids" in *" $p "*) return 0 ;; esac
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; n=$((n + 1))
+  done
+  return 1
 }
 SESSION=""; HAVE_SESSION=0
 while [ $# -gt 0 ]; do
@@ -179,6 +196,16 @@ while [ $# -gt 0 ]; do
        SESSION="$1"; HAVE_SESSION=1; shift ;;
   esac
 done
+# ── --sender IS A CLAIM, AND ONLY THE SESSION ITSELF MAY MAKE IT ─────────────────────────
+# --sender names whose ghostfleet mod sends a message, and that mod sends it AS its session:
+# the lead reads it framed as from that session. Believed as given, any agent could name another
+# session (its own lead, say) and speak as it. So it holds only for a process that runs inside
+# that session's pane, which is what a session's own Bash and its stdio MCP server are; anything
+# else is refused here, before a word is sent, rather than sent as someone it is not.
+if [ -n "$SENDER_ARG" ] && ! _runs_in_pane "$SELF_SOCK" "$SELF_SESS"; then
+  echo "fleet-send: --sender $SENDER_ARG refused: this process does not run in that session's pane, so it cannot send as it. Send from that session itself, or without --sender. Nothing was sent." >&2
+  exit 2
+fi
 [ "$HAVE_SESSION" = 1 ] || { SESSION="${1:-}"; shift || true; }
 MSG="$*"
 # Under the words, where the worker reads it after what it is asked to do: the head of a brief

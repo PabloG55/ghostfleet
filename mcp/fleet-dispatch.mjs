@@ -60,6 +60,22 @@ export function target(proj) {
 // OUR session name against the TARGET's socket: an address that validates perfectly and
 // relays the answer to whichever session answers that name over there. Never cached —
 // fleet_rename can change our own name while this server lives.
+// Does this process run inside session `sess`'s pane on `sock`? Walked up from our own pid,
+// parent by parent, to a pane's process (#{pane_pid}): the same question bin/fleet-send's
+// _runs_in_pane asks before it believes --sender. `ps -o ppid= -p` is POSIX (macOS and Linux).
+export function inPane(sock, sess, pid = process.pid) {
+  let panes;
+  try {
+    panes = new Set(execFileSync('tmux', ['-u', '-L', sock, 'list-panes', '-s', '-t', `=${sess}:`, '-F', '#{pane_pid}'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').map(s => s.trim()).filter(Boolean));
+  } catch { return false; }
+  for (let p = String(pid), n = 0; n < 64 && /^\d+$/.test(p) && Number(p) > 1; n++) {
+    if (panes.has(p)) return true;
+    try { p = execFileSync('ps', ['-o', 'ppid=', '-p', p], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+    catch { return false; }
+  }
+  return false;
+}
 export function self() {
   const t = process.env.TMUX || '';                     // <socket-path>,<pid>,<session-id>
   const [sp, , sid] = t.split(',');
@@ -533,8 +549,13 @@ export function plan(name, a = {}) {
       // would be typed into the lead's box as if its owner had written it (bin/fleet-send, "a
       // message, not a dispatch"). Whether it IS a message is fleet-send's rule; `message`
       // only overrides it, true for any session, false to type it in as a dispatch.
+      // Only from inside that session's pane, which fleet-send checks too and refuses otherwise.
+      // A stdio server is a child of the session's claude, so it passes; the shared server
+      // (fleet-mcp-shared.mjs) runs under its own daemon and names the session from headers,
+      // which fleet-send cannot check, so from there the send is typed in, as it was before
+      // messages, instead of refused.
       const me = self();
-      if (me) args.push('--sender', `${me.sock}/${me.sess}`, '--sender-dir', me.dir);
+      if (me && inPane(me.sock, me.sess)) args.push('--sender', `${me.sock}/${me.sess}`, '--sender-dir', me.dir);
       if (a.message === true) args.push('--message');
       if (a.message === false) args.push('--dispatch');
       // Held for after the turn only when asked, with a strict true like anyway's: a send to a
