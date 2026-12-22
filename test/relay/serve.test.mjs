@@ -581,6 +581,56 @@ test('a tunnel token outlives a daemon restart as a tunnel token', async () => {
   assert.equal((await request(LBASE, 'GET', '/api/pairs', { headers: { ...off, authorization: `Bearer ${phoneToken}` } })).status, 401, '...and still not good at localhost');
 });
 
+// A token presented by itself, so the answer is about the token and never a passkey given after it.
+const presented = async (t, token) => { await t.send({ t: 'auth', token }); return (await t.next((h) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(h.t))).header.t; };
+const opensWith = async (who, token) => { const t = await connect(who); const r = await presented(t, token); t.close(); return r; };
+
+test('a lock ends the sign-in it locks, on the disk too, and no other', async () => {
+  // Three sign-ins: this phone's, which is locked below; a second one of its own; another phone's.
+  const a = await connect(phone), b = await connect(phone);
+  const tokA = (await a.unlock()).token, tokB = (await b.unlock()).token;
+  const L = await openPairing();
+  const other = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
+  const o = await connect(other, { code: L.code });
+  const od = await o.pair('toolbox phone'), tokO = od.token;
+  assert.ok(tokA && tokB && tokO, 'three sign-ins');
+
+  // Not locks: a token nobody holds, and one another device holds. The tunnel stops carrying its
+  // sign-in, and every sign-in is as good as it was.
+  assert.equal(await presented(a, 'not-a-token'), 'need_passkey');
+  assert.equal(await opensWith(phone, tokA), 'auth_ok', 'a dead token ends nothing');
+  assert.equal(await presented(a, tokA), 'auth_ok');
+  assert.equal(await presented(a, tokO), 'need_passkey');
+  assert.equal(await opensWith(phone, tokA), 'auth_ok', 'another device\'s token ends nothing of this one');
+  assert.equal(await opensWith(other, tokO), 'auth_ok', '...nor of its own');
+
+  // A connection that ends is not a lock either, and neither is a new one that presents nothing.
+  assert.equal(await opensWith(phone, ''), 'need_passkey');
+  assert.equal(await opensWith(phone, tokA), 'auth_ok', 'a new connection comes back with no passkey');
+
+  // The lock, with the same sign-in open in a second tab.
+  assert.equal(await presented(a, tokA), 'auth_ok');
+  const tab = await connect(phone);
+  assert.equal(await presented(tab, tokA), 'auth_ok');
+  assert.equal((await tab.request('GET', '/api/pairs')).status, 200);
+  assert.equal(await presented(a, ''), 'need_passkey');
+  assert.equal((await a.request('GET', '/api/pairs')).status, 401, 'the session that locked');
+  assert.equal((await tab.request('GET', '/api/pairs')).status, 401, 'the tab on the same sign-in');
+  assert.equal(await opensWith(phone, tokA), 'need_passkey', 'the token after the lock');
+  assert.equal(await opensWith(phone, tokB), 'auth_ok', 'the phone\'s other sign-in');
+  assert.equal(await opensWith(other, tokO), 'auth_ok', 'the other phone\'s');
+  for (const t of [a, b, o, tab]) t.close();
+
+  // Killed, so nothing is written on the way out: what the lock left on the disk is what comes back.
+  const gone = new Promise((r) => daemon.once('exit', r));
+  daemon.kill('SIGKILL'); await gone; daemon = null;
+  await startDaemon('lock');
+  assert.equal(await opensWith(phone, tokA), 'need_passkey', 'the token after the lock and a restart');
+  assert.equal(await opensWith(phone, tokB), 'auth_ok', 'the phone\'s other sign-in, after the restart');
+  assert.equal(await opensWith(other, tokO), 'auth_ok', 'the other phone\'s, after the restart');
+  await cli('relay', 'revoke', od.device);
+});
+
 test('revoke from the terminal closes the device\'s open session, and its key opens nothing after', async () => {
   const t = await connect(phone);
   assert.equal((await t.unlock({ token: phoneToken })).t, 'auth_ok');

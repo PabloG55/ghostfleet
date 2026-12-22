@@ -92,7 +92,7 @@ const SPOKEN = {
   '‹ Computers': `‹ ${TABLES.es.W.back}`, 'Copy link': TABLES.es.W.install.copy, 'Copied': TABLES.es.W.install.copied,
   'Set up the unlock for acme-api': TABLES.es.W.makePasskey('acme-api'), 'Set up the unlock for acme-web': TABLES.es.W.makePasskey('acme-web'), 'Paste a pairing link': TABLES.es.W.paste.button,
   'Pair': TABLES.es.W.paste.go, 'Cancel': TABLES.es.W.cancel, 'Continue with Face ID': TABLES.es.W.confirm('Face ID'),
-  'Unlock with Face ID': TABLES.es.W.unlock('Face ID'), 'The link from the computer': 'El enlace del código QR de la computadora',
+  'Unlock with Face ID': TABLES.es.W.unlock('Face ID'), 'Try again': TABLES.es.W.tryAgain, 'The link from the computer': 'El enlace del código QR de la computadora',
 };
 const L = (en) => (ES ? SPOKEN[en] ?? en : en);
 const rows = [];
@@ -329,6 +329,11 @@ async function startMachine(name, { old = false, fleet = false, limits = null } 
   if (init.code) throw new Error(`${name}: init failed: ${init.err}`);
   const j = await cli('relay', 'join', relay.url, out[0], '--client', SITE);
   if (j.code) throw new Error(`${name}: join failed: ${j.err}`);
+  // The reads one phone may make in a minute (fleet-serve's `rate`), raised as the relay's limit on new
+  // connections is, and for the same reason: every opening reads the whole client again. The rows here
+  // reach 240 in one window, and the machine then answers `rate limited` to whichever row is next.
+  const CJ = path.join(M, 'serve.json');
+  fs.writeFileSync(CJ, JSON.stringify({ ...readJson(CJ), rate: { read: 4000 } }), { mode: 0o600 });
   const RJ = path.join(M, 'relay', 'relay.json');
   const id = readJson(RJ).machine;
   const log = fs.openSync(path.join(M, 'serve.log'), 'w');
@@ -1787,6 +1792,52 @@ try {
   await midway({ t: 'lock', id: 'lock9' });
   await until(() => tap.count(tap.last(), 'down') > 2, 10000, 20, 'the new connection to be asked to lock');
   is('a page locked as it reconnects is locked on the new connection: a read is refused', 401, await readAs('after9'));
+  await signedIn(TTL);
+
+  // ── a lock ends the sign-in ─────────────────────────────────────────────────────────────
+  // The connection is lost for good: every try to make it again is cut before it is answered, and
+  // the sheet that says so is up. `lock` is when the frame locks: before that, while it is down, or never.
+  const lostForGood = async (lock) => {
+    await signedIn(TTL);
+    const doLock = () => frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockE' }); return true; });
+    if (lock === 'before') {
+      const dn = tap.count(tap.last(), 'down');
+      await doLock();
+      await until(() => tap.count(tap.last(), 'down') > dn, 10000, 20, 'the machine to lock');
+    }
+    const n0 = tap.conns.length;
+    tap.bin = (dir, idx, bytes, c) => { if (dir === 'up' && idx === 0) { drop(c); return null; } return bytes; };
+    drop(tap.last());
+    if (lock === 'down') { await until(() => tap.conns.length > n0, 10000, 20, 'the first try to connect again'); await doLock(); }
+    await until(async () => (await page()).fail, 20000, 50, 'the page to give up');
+    tap.bin = null;
+  };
+  // Try again, with the sensor's sheet left up if it comes: what is on the screen under it, and then
+  // what a face given on the card's button does.
+  const tryAgain = async (shoot = false) => {
+    const said = (await page()).fail, asks0 = await asks();
+    await b.evaluate(() => { window.__gf.holdGet = 1; });
+    await click(L('Try again'));
+    await until(async () => (await b.evaluate(() => !!window.__gf.sheet)) || (await page()).frame, 20000, 20, 'Face ID, or the machine');
+    const up = await b.evaluate(() => !!window.__gf.sheet);
+    const under = `${said}; ${up ? `Face ID asked for over ${(await page()).status ? 'its card' : 'the list'}` : 'no Face ID'}, ${(await page()).frame || await b.evaluate(() => !!document.body.dataset.machine) ? 'the machine on screen' : 'nothing of the machine on screen'}`;
+    if (up) {
+      if (shoot) await shot('09g-lock-try-again');
+      await b.evaluate(() => window.__gf.sheet());
+      await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000, 20, 'the card\'s button');
+      if (shoot) await shot('09g-lock-try-again-closed');
+      await click(L('Unlock with Face ID'));
+    }
+    await b.evaluate(() => { window.__gf.holdGet = 0; });
+    const inn = await until(fleetIn, 20000, 50, 'the machine, opened again');
+    return `${under}; then ${inn ? 'in' : 'not in'}, Face ID given ${await asks() - asks0}`;
+  };
+  await lostForGood('never');
+  is('a connection lost for good and tried again, with no lock: still signed in', 'relay_down; no Face ID, the machine on screen; then in, Face ID given 0', await tryAgain());
+  await lostForGood('before');
+  is('...locked before it was lost: Face ID is asked for, and nothing of the machine is shown before it', 'relay_down; Face ID asked for over its card, nothing of the machine on screen; then in, Face ID given 1', await tryAgain(true));
+  await lostForGood('down');
+  is('...locked while it was down, which the machine never hears: the same', 'relay_down; Face ID asked for over its card, nothing of the machine on screen; then in, Face ID given 1', await tryAgain());
   await signedIn(TTL);
 
   // Left for the list while its page waits: the wait goes with it.

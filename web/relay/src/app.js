@@ -73,12 +73,15 @@ function fail(code, m, { info = {}, again = null, onClose = null } = {}) {
     : (FAIL[code] || FAIL.closed)(name);
   sheet?.close();
   const actions = [];
-  if (again) actions.push(btn('primary', W.tryAgain, () => { s.close(); again(); }));
+  // Trying again is not closing: what a close goes back to (the list) would be drawn over the card
+  // that `again` puts up, and the passkey asked for with nothing on the screen to say what for.
+  let trying = false;
+  if (again) actions.push(btn('primary', W.tryAgain, () => { trying = true; s.close(); again(); }));
   actions.push(btn(again ? 'ghost' : 'primary', W.close, () => s.close()));
   if (info.bye) log(`${name}: closed (${info.bye})`);
   // The header names the machine and §11's sentence is the body's, said once: the header's face
   // is the pixel one, which is for a name and not for a sentence.
-  const s = modal({ title: name, label: f.title, body: say(f, info.reason || info.text), actions, onClose: () => { sheet = null; onClose?.(); } });
+  const s = modal({ title: name, label: f.title, body: say(f, info.reason || info.text), actions, onClose: () => { sheet = null; if (!trying) onClose?.(); } });
   s.box.dataset.fail = code;
   sheet = s;
   return s;
@@ -332,6 +335,11 @@ function leaveMachine() {
   delete document.body.dataset.machine;
 }
 
+// THE SIGN-IN IS THE STORE'S, read at the moment it is presented and never taken from a row read
+// earlier: a lock clears the stored one, and a row may be older than the lock. No row, or no store:
+// nothing to present, and the machine asks for the passkey.
+const signInNow = async (id) => (await store.getMachine(id).catch(() => null))?.token || '';
+
 // `card`: the unlock card already up, when its tap has to connect again (tapped, below). It stays
 // as it is, its button saying the tap was taken, and Face ID follows.
 async function openMachine(m, { retry = 0, card: up = null } = {}) {
@@ -340,11 +348,12 @@ async function openMachine(m, { retry = 0, card: up = null } = {}) {
   const card = up || stepCard(m.name, { line: W.connecting });
   let tun = null;
   try {
+    m = (await store.getMachine(m.id).catch(() => null)) || m;
     tun = await openTunnel({ relay: m.relay, machine: m.id, pin: m.pin, device: m.device });
     current = { tun };
     // A token still live opens it without the passkey; after 15 minutes unused it is not, and
     // the machine asks for the passkey on a challenge bound to this tunnel (relay.md §8).
-    await tun.send({ t: 'auth', token: m.token || '' });
+    await tun.send({ t: 'auth', token: await signInNow(m.id) });
     let r = (await tun.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
     if (r.t === 'auth_ok') return enter(m, tun, r.expires_at);
     if (r.t === 'auth_fail') { log(`${m.name} refused:`, r.reason || '(no reason)'); throw new TunnelError('refused'); }
@@ -355,7 +364,7 @@ async function openMachine(m, { retry = 0, card: up = null } = {}) {
       await tun.send(a);
       const ok = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
       if (ok.t === 'auth_ok') {
-        const fresh = await store.patchMachine(m.id, { token: ok.token || m.token, token_exp: ok.expires_at || null });
+        const fresh = await store.patchMachine(m.id, { token: ok.token || null, token_exp: ok.expires_at || null });
         return enter(fresh || m, tun, ok.expires_at);
       }
       // Refused: §11's words, the machine's reason to the console, and a new challenge for the
@@ -468,7 +477,7 @@ async function mend(c, why) {
     try {
       const m = (await store.getMachine(c.m.id)) || c.m;
       t = await openTunnel({ relay: m.relay, machine: m.id, pin: m.pin, device: m.device });
-      await t.send({ t: 'auth', token: m.token || '' });
+      await t.send({ t: 'auth', token: await signInNow(m.id) });
       const r = (await t.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
       if (current !== c) { t.close(); return; }
       // A session that lapsed meanwhile: the frame finds out on its next request and shows its
@@ -612,7 +621,10 @@ function bridgeUi(c) {
     // The frame locked (its 401, or the person): the session is dropped here and on the machine,
     // and a challenge is kept for the unlock that follows. A connection made again meanwhile may
     // have presented the sign-in this drops, so it is asked to lock too, unless it already did.
+    // With no connection the machine never hears of it, so the copy in the row goes with the stored
+    // one: nothing here has a sign-in left to present.
     async lock() {
+      c.m = { ...c.m, token: null, token_exp: null };
       store.patchMachine(m.id, { token: null, token_exp: null }).catch(() => {});
       await c.up;
       if (current === c && !c.tun.closed && !ttlOk(c.locked, CHALLENGE_GOOD)) askUnlock().catch((e) => log('lock:', e?.message || e));

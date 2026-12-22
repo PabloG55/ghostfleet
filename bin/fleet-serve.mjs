@@ -7451,11 +7451,20 @@ function relayHooks(server) {
     },
     async auth(tun, h) {
       const s = sc();
-      const ses = typeof h.token === 'string' && h.token ? liveSession(h.token, s.rp_id) : null;
+      const given = typeof h.token === 'string' && h.token;
+      const ses = given ? liveSession(h.token, s.rp_id) : null;
       if (ses && ses.via === 'relay' && ses.client === tun.device.client) { tun.token = h.token; return { reply: { t: 'auth_ok', expires_at: ses.exp } }; }
       // Asked to authenticate again and not given a live session: the tunnel is locked from here
       // on. It was already locked for a token that died; this also covers the phone LOCKING an
       // open machine (auth with no token), which before this went on carrying the old session.
+      //   A LOCK ENDS THE SIGN-IN, as /api/auth/end does on the other listeners: the one this tunnel
+      // carries and no other, and on the disk too, so a restart does not bring it back. This half
+      // stands alone, because the phone's page is published separately and may be older. A token that
+      // is dead, or another device's, is not a lock: it says nothing about the session here.
+      if (!given && tun.token) {
+        sessions.delete(sha256(tun.token)); persistSessions();
+        log(`relay: device ${tun.device.id} locked, and its sign-in ended`);
+      }
       tun.token = null;
       const cl = clientById(tun.device.client);
       return { reply: { t: 'need_passkey', challenge: newChallenge(s.rp_id, tun.hash), rp_id: s.rp_id,
