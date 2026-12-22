@@ -80,6 +80,7 @@ FDIR="${CLAUDE_FLEET_DIR:-$CFG_DIR/fleet}"
 _src="${BASH_SOURCE[0]}"
 while [ -L "$_src" ]; do _l="$(readlink "$_src")"; case "$_l" in /*) _src="$_l" ;; *) _src="$(dirname "$_src")/$_l" ;; esac; done
 FLEET_ENV="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)/fleet-env.mjs"
+TITLED="${FLEET_ENV%/*}/titled-border.awk"
 if command -v node >/dev/null 2>&1 && [ -f "$FLEET_ENV" ] \
    && _env="$(node "$FLEET_ENV" of "$SOCK" 2>/dev/null)" && [ -n "$_env" ]; then
   IFS=$'\x1f' read -r _cfg _dir _prof _ <<< "$_env"
@@ -160,7 +161,7 @@ if [ -n "$AS" ]; then
       echo "fleet-companion: FAILED — '$name' stopped on the folder-trust dialog for $DIR, and was ended: the claude it ran does not trust that folder. Trust it once by hand (run claude in that folder under the same profile, $CFG_DIR, and answer Yes), then start it again." >&2
       exit 1
     fi
-    if printf '%s\n' "$pane" | awk '/^[ \t]*──────────/ { a = b; b = NR } END { exit !(a && b && b > a + 1) }' \
+    if printf '%s\n' "$pane" | LC_ALL=C awk -f "$TITLED" | awk '/^[ \t]*──────────/ { a = b; b = NR } END { exit !(a && b && b > a + 1) }' \
        || grep -qE 'mode on|permissions on|esc to interrupt|for shortcuts' <<< "$pane"; then
       break
     fi

@@ -438,8 +438,9 @@ is_trusted() { trusted_in "$1" "$TRUSTED"; }
 # through the same function.
 #   Ten literal box characters rather than a counted repeat: an interval expression is
 # syntax Ubuntu's default awk does not take.
+#   A top border with the session's title in it is made a plain rule first (lib/titled-border.awk).
 composer_lines() {
-  printf '%s\n' "$1" | awk '
+  printf '%s\n' "$1" | LC_ALL=C awk -f "$TITLED" | awk '
     /^[ \t]*──────────/ { a = b; b = NR }
     { L[NR] = $0 }
     END { if (!a || !b) exit 1; for (i = a + 1; i < b; i++) print L[i] }'
@@ -465,6 +466,7 @@ GHOST_WAKE="${FLEET_ENV%/*}/ghost-wake.mjs"
 DRAFT_RELAY="${FLEET_ENV%/*}/draft-relay.mjs"
 BIN_DIR="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)"
 undim() { LC_ALL=C awk -f "$UNDIM"; }
+TITLED="${UNDIM%/*}/titled-border.awk"
 
 # ── WHOSE FLEET IS THIS SOCKET ───────────────────────────────────────────────
 # sockets() walks every fleet on the machine, and everything this decides with — the switches,
