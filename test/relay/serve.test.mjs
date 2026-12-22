@@ -273,6 +273,37 @@ test('the tunnel signs in: a stored token first, then a passkey on this session\
   u.close();
 });
 
+// The security half of the 15-second ping: it holds the connection and never the sign-in. Beside it,
+// what does move the end, so a daemon that never moved it would not pass for one that is careful.
+test('a ping is not a request: the sign-in runs out under it, and the passkey is asked for', async () => {
+  const ttl = (s) => {
+    const c = readJson(env.GHOSTFLEET_SERVE_CONFIG);
+    if (s) c.session_ttl = s; else delete c.session_ttl;
+    fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c, null, 2));
+  };
+  const t = await connect(phone);
+  try {
+    assert.equal((await t.unlock({ token: 'not-a-token' })).t, 'auth_ok');
+    const ends = async () => Number((await t.request('GET', '/api/pairs')).headers['x-session-expires']);
+    const first = await ends();
+    assert.ok(first > 0);
+    await until('a request to move the end of the sign-in', async () => (await ends()) > first);
+    ttl(2);
+    const b = await t.unlock({ token: 'not-a-token' });
+    assert.equal(b.t, 'auth_ok');
+    let n = 0;
+    await until('the sign-in to end with nothing sent but pings', async () => {
+      await t.send({ t: 'ping', n: ++n });
+      await t.next((h) => h.t === 'pong' && h.n === n);
+      return Date.now() / 1000 > b.expires_at + 1;
+    }, 15000);
+    assert.equal(t.closed, null, 'the connection is still up');
+    assert.equal((await t.request('GET', '/api/pairs')).status, 401, 'the sign-in is not');
+    await t.send({ t: 'auth', token: b.token });
+    assert.equal((await t.next((h) => h.t === 'auth_ok' || h.t === 'need_passkey')).header.t, 'need_passkey', 'and its token opens nothing: the passkey is asked for');
+  } finally { ttl(null); t.close(); }
+});
+
 test('an assertion is good in its own session only', async () => {
   const A = await connect(phone), B = await connect(phone);
   await A.send({ t: 'auth', token: '' });

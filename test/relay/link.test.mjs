@@ -288,6 +288,23 @@ test('a change sent again with the same idem after a cut is answered from the st
   t2.close(); t3.close(); m.link.stop();
 });
 
+// The silence is the one clock here, and `kept` is the older of the two sessions: when it is still
+// open as `quiet` is closed, it has outlived the same silence.
+test('a ping holds a session open past the silence that ends one without it, and signs nothing in', async () => {
+  const m = await machine({ limits: { sessionSilence: 1500 } }), ph = await phoneFor(m), ph2 = await phoneFor(m);
+  const kept = await connect(ph, m), quiet = await connect(ph2, m);
+  let n = 0;
+  await until(async () => {
+    await kept.send({ t: 'ping', n: ++n });
+    assert.equal((await kept.next((h) => h.t === 'pong')).header.n, n, 'each ping is answered by its own number');
+    return quiet.closed;
+  }, 15000);
+  assert.ok(quiet.closed, 'the session with nothing said on it is closed');
+  assert.equal(kept.closed, null, 'the one that pinged is not');
+  assert.equal((await kept.request('GET', '/after')).json.auth, null, '...and its pings gave it no token');
+  kept.close(); m.link.stop();
+});
+
 test('a revoked device\'s open session is closed at its next record', async () => {
   const m = await machine(), ph = await phoneFor(m);
   const t = await connect(ph, m);

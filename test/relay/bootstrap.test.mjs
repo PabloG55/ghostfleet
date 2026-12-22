@@ -382,6 +382,90 @@ test('link: the one the page loaded with is taken out of the address and marked 
   } finally { Object.assign(globalThis, saved); }
 });
 
+// ── the ping: one timer a session, and what it takes for silence ────────────────────────────
+// The page's own Tunnel on a socket and a clock of this file's: a beat happens when the test says.
+// What the machine does with a ping is link.test.mjs's and serve.test.mjs's; what the person sees
+// is relay-boot-check's.
+const { Tunnel, PING_EVERY } = await import('../../web/relay/src/tunnel.js');
+const R = await import('../../lib/relay/records.mjs');
+async function bench(f) {
+  const was = { set: globalThis.setInterval, clear: globalThis.clearInterval, doc: Object.getOwnPropertyDescriptor(globalThis, 'document') };
+  const timers = new Map();
+  let id = 0;
+  globalThis.setInterval = (fn, ms) => { timers.set(++id, { fn, ms }); return id; };
+  globalThis.clearInterval = (x) => { timers.delete(x); };
+  const page = { visibilityState: 'visible' };
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  const plain = { seal: async (u) => u, open: async (u) => u };
+  const open = (rest = {}) => {
+    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { this.sent.push(R.decodeRecord(u).header); }, close() {} });
+    const tun = new Tunnel(ws, plain, rest, { machine: 'm' });
+    const says = async (h) => { ws.dispatchEvent(Object.assign(new Event('message'), { data: R.encodeRecord(h) })); await settle(); };
+    return { ws, tun, says, pings: () => ws.sent.filter((h) => h.t === 'ping').length };
+  };
+  const beat = async (n = 1) => { for (let i = 0; i < n; i++) { for (const t of [...timers.values()]) t.fn(); await settle(); } };
+  try { await f({ open, beat, timers, page, settle }); }
+  finally {
+    globalThis.setInterval = was.set; globalThis.clearInterval = was.clear;
+    if (was.doc) Object.defineProperty(globalThis, 'document', was.doc); else delete globalThis.document;
+  }
+}
+
+test('the ping: one timer a session, every 15 seconds, and it goes when the session does', () => bench(async ({ open, beat, timers, settle }) => {
+  const a = open();
+  assert.deepEqual([...timers.values()].map((t) => t.ms), [15000]);
+  assert.equal(PING_EVERY, 15000, 'relay.md §5.4\'s number');
+  for (let i = 1; i <= 6; i++) { await beat(); assert.equal(a.pings(), i); await a.says({ t: 'pong', n: a.ws.sent.at(-1).n }); }
+  assert.equal(a.tun.closed, null, 'answered, it goes on');
+  assert.equal(a.tun.inbox.length, 0, 'an answer to the timer is kept for nobody');
+  a.tun.close();
+  assert.equal(timers.size, 0);
+  // Ended by what was already waiting, before anyone held the tunnel.
+  const b = open({ backlog: [{ m: 'text', bin: false }] });
+  assert.equal(b.tun.closed.code, 'protocol');
+  const c = open({ closed: { code: 1006 } });
+  await settle();
+  assert.equal(c.tun.closed.code, 'closed');
+  assert.equal(timers.size, 0, 'none left behind');
+}));
+
+test('the ping: three with nothing heard since end the session as a close, and anything heard starts the count again', () => bench(async ({ open, beat, timers }) => {
+  const a = open();
+  await beat(3);
+  assert.equal(a.tun.closed, null);
+  await a.says({ t: 'data', id: 'r1', end: false });              // not a pong: a record of any kind is the machine
+  await beat(3);
+  assert.equal(a.tun.closed, null, 'counted from the last thing heard');
+  await beat();
+  assert.deepEqual(a.tun.closed, { code: 'closed', reason: 'silent' }, 'the machine\'s own silence is `closed` too: nothing new to say on screen');
+  assert.equal(a.pings(), 6);
+  assert.equal(timers.size, 0);
+}));
+
+test('the ping: a photo still going out is not silence; one that stopped moving is', () => bench(async ({ open, beat }) => {
+  const a = open();
+  for (let left = 8e6; left > 0; left -= 1e6) { a.ws.bufferedAmount = left; await beat(); }
+  assert.equal(a.tun.closed, null, 'eight beats with nothing heard, and bytes leaving at each');
+  const b = open();
+  b.ws.bufferedAmount = 8e6;
+  await beat(4);
+  assert.equal(b.tun.closed?.code, 'closed');
+}));
+
+test('the ping: a page behind another sends none, and the time it spends there is not counted', () => bench(async ({ open, beat, page }) => {
+  const a = open();
+  await beat(2);
+  page.visibilityState = 'hidden';
+  await beat(10);
+  assert.equal(a.pings(), 2);
+  assert.equal(a.tun.closed, null);
+  page.visibilityState = 'visible';
+  await beat(3);
+  assert.equal(a.pings(), 5, 'in front again, it goes on');
+  assert.equal(a.tun.closed, null, 'and has its three again');
+}));
+
 // ── the pilot relay's host is a build input, never a file ───────────────────────────────────
 test('the bootstrap names no relay of its own: the origins come from the build', () => {
   const src = path.join(ROOT, 'web', 'relay');

@@ -42658,7 +42658,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 123 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 129 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
 else
   skip "the phone relay" "node or ee/relay not present"
@@ -42686,7 +42686,9 @@ fi
 # and output, a link, a fresh assertion, the lock), §11's words read back off the page, the
 # frame's sandbox (no parent, no storage, no network, the phone client's faces carried in its one
 # document), the document fetched in parts the relay never holds a megabyte of and kept under its
-# sha256. And
+# sha256. The
+# ping that holds a waiting card's connection, one timer a session and none behind another app, and
+# what the person sees when a connection ends all the same (nothing). And
 # the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
 # the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
 # once, and a later machine's link is pasted.
@@ -42699,7 +42701,10 @@ fi
 # request and for a stream, the token handed to the frame at boot and with an unlock, a secret's
 # name kept, the port's settings cap, the stream cap, the unread-byte limit, a change re-sent
 # after a drop, settings keyed by nothing, the tunnel's socket without setNoDelay, a kept
-# challenge used on a newer tunnel, and the refused sheet in the machine's words, not §11's.
+# challenge used on a newer tunnel, and the refused sheet in the machine's words, not §11's. For
+# the ping: no timer at all (the flood's row too, with RELAY_BOOT_FLOOD_KBPS=20), one left running
+# past its session, one that goes on behind another app, a card that unlocks with no tap, a tap that
+# does not connect again, a reconnect that believes the first cut, and one that never believes it.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -42716,7 +42721,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 95 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 112 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

@@ -277,7 +277,8 @@ Once the handshake is done, the phone and the machine exchange records, one per 
 - `ws {id, path}`, `wsmsg`, `wsclose`: the terminal's WebSocket, carried as records;
 - `recheck {id, idem}` and `rechecked {id, ran}`: after a drop, what the machine kept for a
   change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`;
-- `ping` and `pong`, every 15 seconds while the app is open;
+- `ping {n}` and `pong {n}`, every 15 seconds while the app is in front (§5.5). A ping is not a
+  request: the machine answers it before it looks at any token, so it never extends the sign-in;
 - `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8).
 
 Every record is padded to a multiple of 256 bytes before it is sealed.
@@ -313,7 +314,19 @@ It cannot tell which route a record is for.
   from what it stored (§6.4); asking instead means the phone never has to decide whether that
   holds for a body that arrived in pieces.)
 - **A session ends** after 45 seconds with no record from the other side, and after 60 minutes in
-  any case. The next request makes a new handshake, and the person sees nothing.
+  any case. The phone keeps an open one alive with a `ping` every 15 seconds, on every screen that
+  holds a session (the unlock card and the pairing step too, where nothing else is sent), and only
+  while the page is in front. On its side it counts the same 45 seconds: with three pings
+  unanswered and nothing else heard, it closes the session. Three rather than one because the relay
+  takes up to 75 seconds to let go of a computer that went to sleep, and until then a new handshake
+  is answered by nobody.
+- **After a session ends** no error is raised. With the computer's page open, the phone makes a new
+  handshake by itself and the page stays where it was; a terminal that was open on it says the
+  connection dropped, and **Open again** picks the same one up. On the unlock card, the tap on
+  **Unlock with Face ID** makes the handshake and then asks for the face; so does a tap once the
+  card's challenge is too old to be taken (it is good for 2 minutes). The pairing step can do
+  neither, because its code is spent: a session lost there ends the pairing, and it starts again
+  from a new QR.
 
 **Holding the relay host:** it can cut connections whenever it likes. Each cut costs a round trip
 and never causes a second run of anything. It cannot hold a request back for later. Holding one
@@ -811,7 +824,7 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | sockets per client address | 16 at once, 60 new a minute | for a stranger who has an id |
 | a link that has not signed in | closed at 10 s | |
 | a phone stream with no first frame | closed at 10 s | |
-| a stream with no frame either way | closed at 60 s | the 15-second ping keeps a live one open |
+| a stream with no frame either way | closed at 60 s | while the app is in front, its 15-second ping keeps a live one open; one in the background is closed by the machine first, at 45 s |
 | a frame | 65,540 bytes | one Noise message plus the 5-byte header |
 | buffered for a slow reader | 1 MB per stream, then the stream closes | the relay must not soak up memory on a shared host |
 | bandwidth per machine | 4 MB/s averaged over 10 s, bursts up to 16 MB | a 6 MB photo crosses in about 2 s |
