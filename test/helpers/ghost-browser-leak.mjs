@@ -381,10 +381,7 @@ try {
   // the code's grant is still there for Enter.
   const trust = [];
   const a = await signIn(totpSite, A, { press: 'key', shoot: true,
-    // The stub takes only the code of the 30 s the POST lands in, and the Trust press takes its quiet
-    // second and more before Enter: the code is filled in a window with room left, so it is sent once.
-    before: async () => { await asked('open', { url: `${totpSite.base}/login/code?trust` }, 'always'); await call('wait', { text: 'Enter the code', timeout: 15 });
-      if (30000 - (Date.now() % 30000) < 12000) await pause(30200 - (Date.now() % 30000)); },
+    before: async () => { await asked('open', { url: `${totpSite.base}/login/code?trust` }, 'always'); await call('wait', { text: 'Enter the code', timeout: 15 }); },
     between: async () => { const r = await call('click', { ref: await fresh(/button "Trust this device"/) }); trust.push(r.error, /stopped before it left/.test(r.text), (await openHold())?.acts?.[0]?.reasons ?? null); await noAll(); } });
   await call('look');
   is('a sign-in with a password and an authenticator code: both filled, its submit (after the owner named its login page) not held, and the stub\'s signed-in page reached and read',

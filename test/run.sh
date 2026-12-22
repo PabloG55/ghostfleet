@@ -9308,8 +9308,12 @@ DIALOG
   since()  { tail -n +"$((SGM + 1))" "$SGLOG" 2>/dev/null | grep -c -- "$1" || true; }
   # A session at that size showing the prompt, and a step for it; the last step's turn is ended
   # first, so there is one step out on this agent as there is in a fleet.
+  #   Both servers are waited OUT, not only told to go (tmux_gone, the preamble, says why). A bare
+  # kill-server here lost the new session about once in a thousand on tmux 3.4: it reached the server
+  # still exiting and was dropped, and the four rows of that size read "no sign-in prompt" and an
+  # empty window size, as if the approver had misread a prompt that was never on any pane.
   fresh() {
-    SGO kill-server 2>/dev/null; SGT kill-server 2>/dev/null
+    tmux_gone sg-desk; tmux_gone cf-personal-acme-web
     rm -f "$SG/said" "$SG/noredraw" "$SG"/connect/turns/active/t_*
     SGT new-session -d -s master -x "${1%x*}" -y "${1#*x}" -c "$SGH/acme-web" "'$SGN' '$SG/dialog.mjs' acme_stub '$SGCB' '$SG'" 2>/dev/null
     sgwait 'grep -q "Do you want to proceed?" <<< "$(SGT capture-pane -p -t master 2>/dev/null)"'
@@ -9322,7 +9326,7 @@ DIALOG
     sgwait '[ "$(SGT list-clients -F "#{client_name}" 2>/dev/null | grep -c .)" -ge 1 ]'
   }
   # The person leaves: their tmux goes, and the session's server has let go of the client.
-  nodesk() { SGO kill-server 2>/dev/null; sgwait '[ "$(SGT list-clients -F "#{client_name}" 2>/dev/null | grep -c .)" -eq 0 ]'; }
+  nodesk() { tmux_gone sg-desk; sgwait '[ "$(SGT list-clients -F "#{client_name}" 2>/dev/null | grep -c .)" -eq 0 ]'; }
   said() { sgwait '[ -s "$SG/said" ]'; cat "$SG/said" 2>/dev/null; }
   # Within three passes; when not, the approver's last word on the step, so a red row says why.
   why() { grep "turn=$T " "$SGLOG" 2>/dev/null | sed -n 's/.*left alone: //p' | paste -sd '>' -; }
@@ -44325,8 +44329,10 @@ fi
 # by fetch, between them, claims nothing and is held at its write, and the code still goes once;
 # and right after, the password filled into /settings, /two and /newpw is held at each press, with
 # no POST. Watched red with a press's writes passed whenever a fill is held for its site, whatever
-# the press's own answer (1: that type=button's write left). The code is filled with 12 s of its
-# 30 left, since the stub takes only the current one and the press between takes a second or two.
+# the press's own answer (1: that type=button's write left). The code's 30 s may end before it is
+# sent: the stub takes the step before its own too, as a site does (stub-portal.mjs says why), and the
+# first real sign-in is sent across that edge every time. Watched red with a stub that takes only the
+# current code (2: that sign-in, and the stub's own row).
 #   Ruling 2. (i) A form the ghost typed into, any field of it, is no sign-in: on the server, at the
 # press and at the fill; on the engine, an email change beside the current password, and the real
 # login with its username typed, each held saying it typed. (ii) A sign-in's first submit asks which
@@ -44338,7 +44344,7 @@ fi
 # nothing (18), the check not given the learned pages (14), the held act losing its page (17), a
 # click that submits nothing claiming nothing (2: the script's sign-in) or claiming the code too (2:
 # the seam's type=button inside the code's form, and the code after it).
-# 97 rows with no browser here (the engine's are one skip), 126 with.
+# 97 rows with no browser here (the engine's are one skip), 131 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
