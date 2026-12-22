@@ -46,6 +46,8 @@ vite, and the root vite that builds `web/screens.js`).
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |
 | `accounts.jsx` | which Claude login each profile is spending, read only, at the top of the first page (an adapter with `usage`) |
 | `queue.jsx`, `held.jsx`, `sign-ins.jsx` | what the leads hold for the person, a held wake, and the sign-ins waiting on someone |
+| `queue-filter.js` | the Queue's chips, framework-free: one per project (its address and its profile), what each counts, and the choice kept on this device |
+| `ghost-waits.js` | what waits on the owner across every ghost, framework-free: one list, read by the Ghosts page's own page for it, the count on the way in, and the Queue |
 | `reviews.jsx`, `stacks.jsx`, `search.jsx`, `automations.jsx` | recorded runs and their verdicts, several sessions at once, finding a project or a session, and automations |
 | `phone-screen.jsx`, `phone-places.js` | the frame those screens share, and their names for the back link |
 | `views.jsx` | Activity and Settings |
@@ -324,7 +326,7 @@ same names the apps show.
 | --- | --- | --- | --- |
 | `hasPeople` | boolean, default `false` | Show automation scopes, ownership tags and people tabs only when explicitly `true`; the team adapter sets it, the phone sets `false` | No endpoint (app capability) |
 | `screenProjects()` | → `{ projects: [{ name, path?, host?, sessions?, canPrompt? }] }` | Search and the stack picker; project names retain paired-host addresses | `GET /api/projects` |
-| `waiting()` | → `{ items: [{ id, project, session?, state, text, reason?, since?, host? }] }` | Ledger asks and held wakes; a held wake opens its input box; a reply uses existing `act('fleet_send', …)` quoting the item | `GET /api/waiting` |
+| `waiting()` | → `{ items: [{ id, project, profile?, session?, state, text, reason?, since?, host? }], away?: [{ key, label, last_seen? }] }`; `away` is the paired machines that did not answer | Ledger asks and held wakes; a held wake opens its input box; a reply uses existing `act('fleet_send', …)` quoting the item | `GET /api/waiting` |
 | `reviews()` | → `{ groups, multi?, missing? }` or `null` when disabled; a group has `{ key, project, profile, branch, host_key?, host?, latest, earlier }` | One newest run per branch, with earlier runs folded below it | `GET /api/shots` |
 | `review(profile, run, host?)` | → `{ run: { id, project, profile?, branch, kind, provenance?, videoSrc?, steps: [{ n, name, src?, start?, notes?, requests? }], verdict, state? } }` | One recording or set of stills; adapter prepares media URLs | `GET /api/shots/run?profile=&run=&host=` and `GET /api/shots/media` with the run's media ticket |
 | `saveReview(body)` | `{ profile, run, host?, flow?, chapters?, state? }` → `{ ok, state? }` | Autosave the whole verdict, serialized; notes flush on blur or leaving the run | `POST /api/shots/verdict` (paired host retained in body) |
@@ -340,7 +342,7 @@ same names the apps show.
 | `automationsSeen()` | optional, → promise | Mark daemon notices seen; the team uses the shared local seen timestamp | `POST /api/automations/seen` |
 | `uiMode()` | → `{ mode: 'ghostfleet' \| 'ghosts' \| null, ask }` | Which app opens; `ask: true` shows the chooser | `GET /api/ui-mode` (team: `GET /api/me`, the user's `uiMode`) |
 | `setUiMode(mode)` | → `{ ok }` | The chooser's and Settings' choice, kept by the server | `POST /api/ui-mode` |
-| `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card }] }` | The Ghosts roster; an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
+| `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card, setup?, asks?, holds?, signin?, sms? }] }` | The Ghosts roster, and from its last five what waits on the owner (`ghost-waits.js`; `sms` is `{ at }`, a text being waited for); an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
 | `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`, `computer` (Use this computer, `{slug, on}`); the phone asks for the passkey for `new`, `remove` and turning `computer` on | `POST /api/ghosts/<verb>` |
 | `passkeySetup` | optional, `{ able(), prepare(), ready(), make() }` | A passkey for this computer's own app: `prepare` opens the one-use window and fetches its challenge before the tap, `make` creates and registers the passkey inside it. A switch turned on there with none rejects with `needs: 'passkey-setup'`, which opens the sheet | `POST /api/desk-enrol`, then `/api/auth/register` |
 

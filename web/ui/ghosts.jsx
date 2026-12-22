@@ -40,10 +40,13 @@ import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
+import { WAITS, introducing, idOf, ghostWaits, waitRoute, awayHosts } from './ghost-waits.js';
+import { readdress } from './history.js';
+import { joinMeta } from './phone-screen.jsx';
 import './ghosts.css';
 
-// A ghost still being introduced has no session yet, and that is not "Stopped": it is new.
-const introducing = (g) => !!g.setup && g.setup.step !== 'done';
+// A ghost still being introduced has no session yet, and that is not "Stopped": it is new
+// (`introducing`, ghost-waits.js).
 const stateOf = (g) => (introducing(g) ? 'new' : g.status);
 // DEAD AND WANTED (lib/ghosts.mjs keep): coming back on its own, waiting for memory to come back,
 // or crashed three times and left stopped for the owner. Each is drawn as the fleet status it is
@@ -135,8 +138,8 @@ const route = (id) => `/ghosts/${encodeURIComponent(id)}`;
 // The roster carries each paired machine's ghosts after this one's, each with `host` (the machine's
 // label, as every other screen names it) and `host_key`; this machine's have an empty key. Its
 // address is `<slug>@<key>`, as a paired project's is, so a link to one never opens a ghost of the
-// same name here. With no paired machine there is no key, no `hosts`, and every id is the bare slug.
-const idOf = (g) => (g && g.host_key ? `${g.slug}@${g.host_key}` : g ? g.slug : '');
+// same name here. With no paired machine there is no key, no `hosts`, and every id is the bare slug
+// (`idOf`, ghost-waits.js).
 // A verb goes to the machine the ghost runs on: this one, or the paired one it names.
 const onHost = (g, body) => (g && g.host_key ? { ...body, host: g.host_key } : body);
 // The machines, when there is more than one: this one first, then each paired one that has ghosts
@@ -280,6 +283,7 @@ function DrawerList({ close, id }) {
   );
   return (
     <div class="side-list ghost-drawer">
+      <WaitsLink data={data} on={id === WAITS} cls="nav" onGo={() => { close(); fleet.go(WAITS_AT); }} />
       {error && !data ? <p class="err small">{error.message}</p> : !data ? <Skeleton shape="lines" n={3} /> : null}
       {hosts ? hostGroups(ghosts, hosts).map(({ h, items }) => (h.online === false || items.length ? (
         <Fragment key={`h:${h.key}`}>
@@ -362,6 +366,71 @@ function NewGhost({ hosts, onClose, onMade }) {
   );
 }
 
+// ── WHAT THE GHOSTS WAIT ON THE OWNER FOR (ghost-waits.js) ───────────────────────────────────
+// A list of its own beside the roster on a desk, a page on a phone. The Queue draws the same items
+// with the same card, so what one says the other does. The roster's status word says one ghost
+// needs an answer; it cannot say how many, or for what, and a ghost stopped with a question open
+// says "Stopped".
+const WAITS_AT = `/ghosts/${WAITS}`;
+const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.question', hold: 'ghosts.waits.hold', signin: 'ghosts.needsSignin', sms: 'ghosts.waits.sms' };
+// In the words its chat has for it, and never more than the chat shows: a held call is what it would
+// do as the guard read it (actWords), never its command line, and a text is that one is awaited.
+function waitWords({ kind, g, ask, hold, step }) {
+  if (kind === 'ask') return ask.q;
+  if (kind === 'intro') return t(step === 'name' ? 'ghosts.intro.hi' : `ghosts.intro.${step}`, { name: g.setup.from });
+  if (kind === 'signin') return t('ghosts.signinSay', { name: g.name });
+  if (kind === 'sms') return t('ghosts.waits.smsSay', { name: g.name });
+  const acts = hold.acts || [], login = acts.find(a => typeof a.login === 'string');
+  const words = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : acts.map(a => actWords(a, g.name)).filter(Boolean).join(' · ');
+  return withSites(words, acts.flatMap(sitesOf));
+}
+export function GhostWaitCard({ w }) {
+  const fleet = useFleet();
+  const { g } = w, to = waitRoute(w);
+  return (
+    <a class="card extra-card s-yellow ghost-wait" href={`#${to}`} data-wait={w.key} onClick={(e) => { e.preventDefault(); fleet.go(to); }}>
+      <span class="pill c-yellow">{t(WAIT_WORD[w.kind])}</span>
+      <h3><Ship state={shipState(stateOf(g))} size={24} hull={g.color} /><span class="ellipsis">{g.name}</span></h3>
+      <p class="ghost-wait-say">{waitWords(w)}</p>
+      <p class="muted">{joinMeta(g.host_key ? g.host : null, w.at ? ago(Math.max(0, Date.now() / 1000 - w.at)) : '')}</p>
+    </a>
+  );
+}
+// A MACHINE THAT DID NOT ANSWER IS SAID, at the end of the list, where a machine going quiet moves
+// nothing: left out, what waits on it is missing from a list that reads as whole.
+export function WaitsAway({ hosts }) {
+  return hosts.map(h => (
+    <p key={h.key} class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.hostAway', { host: h.label })}{h.last_seen
+      ? ` ${t('phone.hostAwaySeen', { ago: ago(Math.max(0, Math.floor(Date.now() / 1000) - h.last_seen)) })}` : ''}</span></p>
+  ));
+}
+// The way in, always there and always one height, with how many are waiting when some are.
+function WaitsLink({ data, on, onGo, cls = '' }) {
+  const n = ghostWaits(data).length;
+  return (
+    <a class={`${cls} ghost-waits-link${on ? ' on' : ''}`} href={`#${WAITS_AT}`} aria-current={on ? 'true' : undefined} onClick={(e) => { e.preventDefault(); onGo(); }}>
+      <Icon name="hourglass" /><span class="grow ellipsis">{t('ghosts.waits.title')}</span>{n ? <span class="badge need">{n}</span> : null}</a>
+  );
+}
+function GhostWaits({ data, error, only }) {
+  const items = ghostWaits(data), away = awayHosts(data);
+  return (
+    <div class="ghost-waits">
+      <header class="ghost-head">
+        {only ? <MenuBtn /> : <BackLink parent="/ghosts" />}
+        <div class="ghost-head-text"><h2><span class="ghost-name">{t('ghosts.waits.title')}</span></h2></div>
+      </header>
+      <div class="ghost-waits-list fleet-extra" data-keep-scroll="waits">
+        {error ? <p class="err" role="alert">{error.message}</p> : null}
+        {!data && !error ? <Skeleton shape="cards" box="extra-grid" n={3} /> : null}
+        <div class="extra-grid">{items.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
+        {data && !items.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : 'ghosts.waits.none')}</p> : null}
+        <WaitsAway hosts={away} />
+      </div>
+    </div>
+  );
+}
+
 // A GHOST ON ANOTHER MACHINE IS TALKED TO HERE AND CHANGED THERE (fleet-serve GHOSTS): its name and
 // colour, Ask me first, its rules, its skills, its routines and removing it are that machine's to
 // decide, and the server refuses each one named. So Edit says so, in a sheet like the form it stands
@@ -405,7 +474,8 @@ function useWide() {
   return w;
 }
 
-export function Ghosts({ id, signin = null }) {
+export function Ghosts({ id, signin = null, openAt = null }) {
+  const waits = id === WAITS;
   const fleet = useFleet();
   const wide = useWide();
   const only = useUiMode(fleet).mode === 'ghosts';
@@ -442,7 +512,7 @@ export function Ghosts({ id, signin = null }) {
   const away = id && id.includes('@') && hosts ? hosts.find(h => !h.self && h.online === false && id.endsWith(`@${h.key}`)) || null : null;
   // A desk always has someone open: the one asked for, else the principal (the one the owner
   // talks to), else the first. A phone opens one only when asked.
-  const sel = ghosts.find(g => idOf(g) === id) || (wide && !away ? principal || ghosts[0] : null) || null;
+  const sel = ghosts.find(g => idOf(g) === id) || (wide && !away && !waits ? principal || ghosts[0] : null) || null;
   const [memOpen, setMemOpen] = useState(false);
   // This machine's ghosts: its memory line and its sheet count these, not the other machine's.
   const mine = ghosts.filter(g => !g.host_key).length;
@@ -494,13 +564,13 @@ export function Ghosts({ id, signin = null }) {
   // Not while the gate holds it; a refusal the gate took (the server said Claude first) is asked
   // again once the gate lets it through, rather than left as an error with a retry.
   useEffect(() => {
-    if (!data || ghosts.length || data.conflict || asked.current || away || gate.blocked || gate.held) return;
+    if (!data || ghosts.length || data.conflict || asked.current || away || waits || gate.blocked || gate.held) return;
     asked.current = true;
     setMaking({ busy: true, err: '' });
     fleet.ghostVerb('setup', {})
       .then((r) => { setMaking({ busy: false, err: '' }); reload(); fleet.go(route(r.ghost.slug), { replace: true }); },
             (e) => { if (e?.shown) asked.current = false; setMaking({ busy: false, err: e?.shown ? '' : e.message || String(e) }); });
-  }, [data, ghosts.length, gate.blocked, gate.held]);
+  }, [data, ghosts.length, gate.blocked, gate.held, waits]);
   const again = () => { asked.current = false; setMaking({ busy: false, err: '' }); reload(); };
 
   const problem = error ? <p class="err" role="alert">{error.message}</p>
@@ -508,7 +578,7 @@ export function Ghosts({ id, signin = null }) {
     : making.err ? <p class="err" role="alert">{making.err} <button type="button" class="link-btn" onClick={again}>{t('phone.retry')}</button></p> : null;
   // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
   // already, so the roster does not flash up first and give way to the chat a moment later.
-  const opening = !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !gate.held) || !!id);
+  const opening = !waits && !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !gate.held) || !!id);
   const row = (g) => (
     <li key={idOf(g)}>
       <a class="ghost-row" href={`#${route(idOf(g))}`} aria-current={sel && idOf(sel) === idOf(g) ? 'true' : undefined}
@@ -530,7 +600,7 @@ export function Ghosts({ id, signin = null }) {
   const groups = hosts ? hostGroups(ghosts, hosts).filter(({ h, items }) => h.online === false || items.length) : null;
 
   return (
-    <div class={`page ghosts${sel || opening || away ? ' has-open' : ''}`}>
+    <div class={`page ghosts${sel || opening || away || waits ? ' has-open' : ''}`}>
       <div class="ghosts-split">
         <aside class="ghost-roster" aria-label={t('phone.nav.ghosts')}>
           <header class={`ghost-roster-head${gate.blocked ? ' is-gated' : ''}`}>
@@ -544,6 +614,7 @@ export function Ghosts({ id, signin = null }) {
                        aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>}
             </span>
           </header>
+          <WaitsLink data={data} on={waits} onGo={() => fleet.go(WAITS_AT)} />
           {problem}
           {data && gate.blocked && !ghosts.length ? <p class="ghost-gate muted">{gate.hint}</p> : null}
           {loading && !data ? <Skeleton shape="rows" n={3} /> : groups ? (
@@ -567,7 +638,8 @@ export function Ghosts({ id, signin = null }) {
           </button>
         </aside>
         <section class="ghost-pane">
-          {sel ? <GhostChat key={idOf(sel)} g={sel} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
+          {waits ? <GhostWaits data={data} error={error} only={only} />
+            : sel ? <GhostChat key={idOf(sel)} g={sel} openAt={openAt} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
                             project={sel.host_key ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
             : away ? <GhostAway h={away} id={id} /> : null}
         </section>
@@ -588,7 +660,7 @@ export function Ghosts({ id, signin = null }) {
 // so its chat is its introduction (GhostIntro); once that is answered its session starts, and the
 // session's chat opens with the introduction still at its top, as the first thing that was said. A
 // ghost that is not running (stopped, or a start that failed) has the one thing that brings it back.
-function GhostChat({ g: polled, team = [], project, only = false, display = true, onEdit, onChanged }) {
+function GhostChat({ g: polled, team = [], project, only = false, display = true, openAt = null, onEdit, onChanged }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
   // AN ANSWER IS SHOWN WHEN THE SERVER HAS IT, not a poll later: the ghost the answer returned is
@@ -676,13 +748,13 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   // ITS QUESTIONS, answered here the moment the server says so, before the roster's next read.
   const [answers, setAnswers] = useState({});
   const asks = (g.asks || []).map(x => (!x.answered && answers[x.id] ? answers[x.id] : x));
-  const cards = asks.map(x => ({ key: x.id, at: x.at, rev: x.answered ? x.answered.kind : '',
+  const cards = asks.map(x => ({ key: x.id, row: `ask-${x.id}`, at: x.at, rev: x.answered ? x.answered.kind : '',
     node: <AskCard key={x.id} g={g} x={x} display={display} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
   // ITS HELD CALLS, the same way: answered here at once, the roster catching up after.
   const [held, setHeld] = useState({});
   for (const h of g.holds || []) {
     const x = !h.state && held[h.id] ? held[h.id] : h;
-    cards.push({ key: `hold-${x.id}`, at: x.at, goesOn: true, rev: x.state ? `${x.state}${x.ran ? '-ran' : ''}` : '',
+    cards.push({ key: `hold-${x.id}`, row: `hold-${x.id}`, at: x.at, goesOn: true, rev: x.state ? `${x.state}${x.ran ? '-ran' : ''}` : '',
                  node: <HoldCard key={x.id} g={g} h={x} onAnswered={(a) => { setHeld(m => ({ ...m, [a.id]: a })); onChanged(); }} /> });
   }
   // A SKILL IT LEARNED is one line where it learned it, in the place of no message: the folder's
@@ -744,7 +816,10 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
       {card ? (
         <SessionView project={project} name={g.slug} speaker={g.name} simple card={card} embedded keepName onChanged={onChanged} onGone={onChanged}
                      prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
-                     eventOf={(m, next) => eventOf(m, next, { g, team })} />
+                     eventOf={(m, next) => eventOf(m, next, { g, team })}
+                     // Opened at an item of the list, once: its address then goes back to the ghost's
+                     // own, so a reload or a step back to it finds the chat where it was left.
+                     openAt={openAt} onOpened={() => readdress(route(idOf(g)))} />
       ) : showIntro ? (
         <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
       ) : (

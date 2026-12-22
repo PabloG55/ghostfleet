@@ -69,10 +69,11 @@ const V = {
 // six: the sweep below looks for each one in files full of 13-digit timestamps, where a six-digit
 // run turns up by chance often enough to fail a run now and then.
 const eights = new Set();
-while (eights.size < 5) eights.add(String(10000000 + crypto.randomInt(90000000)));
-[V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsCode2] = [...eights];
+while (eights.size < 6) eights.add(String(10000000 + crypto.randomInt(90000000)));
+[V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsCode2, V.smsCode3] = [...eights];
 V.smsText = `Your verification code is ${V.smsCode}. Ref ${R}`;
 V.smsText2 = `Your verification code is ${V.smsCode2}. Ref ${R}`;
+V.smsText3 = `Your verification code is ${V.smsCode3}. Ref ${R}`;
 const OP_REF = 'op://Private/billing-svc/password';
 const BW_ITEM = '5f2c8d1e-0b7a-4c3e-9a61-2d4f8e7b1c09';
 
@@ -324,7 +325,7 @@ try {
   // Every value planted, every code made from them, and the door's token.
   const VALUES_OF = () => [V.pw, V.otterPw, V.imap, V.seed, OTP.base32Encode(SEED_KEY).replace(/=+$/, ''), V.opToken, V.opPw, V.bwClientid, V.bwClientsecret,
     V.bwPassword, V.bwSession, V.bwPw, V.bwUser, V.bwCode, V.stderr, V.canary, ...codes,
-    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, V.smsCode2, V.smsText2, ...(smsToken ? [smsToken] : [])];
+    V.emailCode, V.oldEmail, V.otherEmail, V.smsCode, V.smsText, V.smsCode2, V.smsText2, V.smsCode3, V.smsText3, ...(smsToken ? [smsToken] : [])];
 
   // ── the fill ─────────────────────────────────────────────────────────────────────────────
   // The heron's browser, stood in for: the server sets a value through its control socket, for a
@@ -401,6 +402,19 @@ try {
   const f6 = await fill({ signin: s6.json?.signin?.id, what: 'code', origin: 'https://texted.example.com' });
   is('a texted code: posted through a door with its token, it reaches the page through browser-fill',
      [200, 200, [200, { ok: true }], 200, V.smsCode], [door.status, s6.status, [texted.status, texted.json], f6.status, f6.got]);
+  // WHILE IT WAITS FOR THE TEXT, the roster says so, for the owner's list of what the ghosts wait for
+  // (web/ui/ghost-waits.js): that it waits and since when, and never which sign-in, sender or code.
+  const smsOf = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(x => x.slug === HERON)?.sms ?? null;
+  const calm = await smsOf(), waitFrom = Date.now();
+  const f7p = fill({ signin: s6.json?.signin?.id, what: 'code', origin: 'https://texted.example.com', since: waitFrom });
+  let seen = null;
+  for (let i = 0; i < 40 && !seen; i++) { seen = await smsOf(); if (!seen) await pause(50); }
+  const texted3 = await request(`http://127.0.0.1:${port}`, 'POST', '/api/sms', { headers: { host: `localhost:${port}`, authorization: `Bearer ${smsToken}` },
+    body: { text: V.smsText3, from: '+15550100' } });
+  const f7 = await f7p;
+  is('a ghost waiting for a text says so on the roster, with when and nothing else, and stops once the text is in',
+     [null, ['at'], true, 200, [200, V.smsCode3], null],
+     [calm, Object.keys(seen || {}), Math.abs((seen?.at || 0) * 1000 - waitFrom) < 5000, texted3.status, [f7.status, f7.got], await smsOf()]);
 
   // ── USE THIS COMPUTER: no password or code (docs/ghosts/browser.md §4) ─────────────────────
   // While it is on, the ghost can do what this account does, a listener of its own at its browser's

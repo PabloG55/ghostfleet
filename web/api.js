@@ -741,7 +741,9 @@ export async function getWaiting() {
     const replied = overlay.replied.get(`${i.project}#${i.id}`);
     return replied && row.state === 'waiting' ? { ...row, state: 'replied', since: replied } : row;
   });
-  return { ...j, items };
+  // The other machine switched off: named, as fleet-serve names one that did not answer (mergeWaiting).
+  const away = pr && pr.mode === 'offline' ? { away: [{ key: pr.j.peer.key, label: pr.peerLabel, last_seen: nowS - 3 * 3600 }] } : {};
+  return { ...j, items, ...away };
 }
 
 export async function getLogins() {

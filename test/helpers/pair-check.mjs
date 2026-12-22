@@ -339,6 +339,7 @@ is('a read outside the scope does not cross', 400, r.status);
 r = await pa.api(A.base, 'GET', '/api/waiting');
 const items = ((r.json && r.json.items) || []).map(i => `${i.project}:${i.host}:${i.text}`).sort().join(' | ');
 is('the queue is merged: each master\'s item, with its host', 'acme-api:laptop:the laptop ask | toolbox@vm:vm:the vm ask', items);
+is('...and with every machine answering, none is named as silent', '[]', JSON.stringify(r.json && r.json.away));
 r = await pa.api(A.base, 'GET', '/api/usage');
 is('usage is merged without failing on a host whose accounts are off', 200, r.status);
 
@@ -717,6 +718,12 @@ is('with the vm down, its presence is no reading: nothing would be held', true, 
 
 is('...with when it was last seen', true, Number(vmRow.last_seen) > 0 && /ago|just now/.test(String(vmRow.last_seen_ago)));
 is('...and its projects are not drawn as if they were there', 'acme-api scratch', names(r));
+// The Queue says so too (web/ui/queue.jsx): left out, what waits on the vm is missing from a list
+// that reads as whole, and an empty one says nothing is waiting there.
+r = await pa.api(A.base, 'GET', '/api/waiting');
+const silent = (r.json && r.json.away) || [];
+is('...and the queue names it as a machine that did not answer, with when it was last seen', '200 vm true', `${r.status} ${silent.map(h => h.label).join()} ${Number((silent[0] || {}).last_seen) > 0}`);
+is('...with its own items still there, and none of the vm\'s', 'acme-api', ((r.json && r.json.items) || []).map(i => i.project).join());
 r = await pa.api(A.base, 'GET', '/api/grid?project=toolbox@vm');
 is('opening one of its projects says offline · last seen', true, r.status === 502 && /vm is offline .*· last seen/.test(r.json && r.json.text));
 r = await pa.verb(A.base, 'fleet_send', { project: 'toolbox@vm', session: 'w1', prompt: 'into the void' });

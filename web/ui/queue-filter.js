@@ -1,0 +1,45 @@
+// web/ui/queue-filter.js — the Queue's chips: which project each item is under, and what is chosen.
+// Framework-free, so the suite asks it directly.
+//
+// A PROJECT IS ITS ADDRESS AND ITS PROFILE. Two profiles can each have an `acme-web`, and so can two
+// machines: a paired one's is addressed `acme-web@vm` (ui.jsx splitAddr), and the profile is on the
+// row beside it. Keyed by the name alone, two projects were one chip with both counts, and an item
+// numbered the same in each was one item to the screen.
+export const ALL = 'all', GHOSTS = 'ghosts';
+export const projectKey = (r) => `p/${r.profile || ''}/${r.project || ''}`;
+
+// One chip per project with something in the list. By name, so a chip stays where it is as items come
+// and go: in the list's own order, answering the oldest item moved every chip under the finger.
+//   `profile` only where the same address is in more than one, as the sidebar heads its groups by
+// profile only then (shell.jsx profileGroups).
+export function projectChips(rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const k = projectKey(r), c = by.get(k);
+    if (c) c.n++; else by.set(k, { key: k, project: r.project || '', profile: r.profile || '', n: 1 });
+  }
+  const chips = [...by.values()], twice = (c) => chips.some(x => x !== c && x.project === c.project);
+  return chips.map(c => ({ ...c, profile: twice(c) ? c.profile || 'work' : '' }))
+    .sort((a, b) => a.project.localeCompare(b.project) || a.profile.localeCompare(b.profile));
+}
+
+// THE SIGN-INS THE COUNTS TAKE IN. They are drawn above the list, so left out, a project whose one item
+// was a sign-in had no chip and All said one fewer than it showed. Only one still open: the server
+// also lists those finished and those run out, which wait on nobody. Not a ghost's Claude account
+// either when that ghost is in the list for the same thing (ghost-waits.js), or one need is two.
+//   A sign-in recorded without a profile takes the one its project has in the list.
+export const openSignIn = (r, nowMs = Date.now()) => r.status === 'needs-login' || (r.status === 'pending' && (r.kind === 'connector' || !r.expires || r.expires > nowMs));
+export function countedSignIns(signIns, items, waits, ghosts = new Set(), nowMs = Date.now()) {
+  const said = new Set((waits || []).filter(w => w.kind === 'signin').map(w => `${w.g.host_key || ''}/${w.g.slug}`));
+  return (signIns || []).filter(r => openSignIn(r, nowMs) && !(r.kind === 'account' && ghosts.has(r.project) && said.has(`${r.host_key || ''}/${r.session}`)))
+    .map(r => ({ ...r, profile: r.profile || (items || []).find(i => i.project === r.project)?.profile || '' }));
+}
+// The project the ghosts live in, on each machine: its sessions are the ghosts, so what waits there is
+// theirs and stands in All, not under a chip named `ghosts` beside the one named Ghosts.
+export const ghostProjects = (data) => new Set([data?.project, ...(data?.ghosts || []).map(g => (g.host_key ? `${g.project || data.project}@${g.host_key}` : g.project))].filter(Boolean));
+
+// THE CHOICE, REMEMBERED IN THIS BROWSER: which project a person is on is theirs and this device's.
+// A store that throws (a private window, a full one) leaves the chips working and forgetting.
+const STORE = 'gf.queue.filter';
+export const readChoice = () => { try { return localStorage.getItem(STORE) || ALL; } catch { return ALL; } };
+export const keepChoice = (k) => { try { localStorage.setItem(STORE, k); } catch {} };
