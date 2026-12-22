@@ -84,6 +84,13 @@ function fail(code, m, { info = {}, again = null, onClose = null } = {}) {
   return s;
 }
 
+// §11: too many connections retries by itself after 30 seconds, for as long as the sheet is up.
+function busy(m, again, onClose) {
+  let go = false;
+  const s = fail('busy', m, { onClose: () => { clearTimeout(t); if (go) again(); else onClose(); } });
+  const t = setTimeout(() => { if (sheet === s) { go = true; s.close(); } }, 30000);
+}
+
 // ── the list ───────────────────────────────────────────────────────────────────────────────
 async function home(note = '') {
   leaveMachine();
@@ -194,71 +201,126 @@ async function seenKey(L) {
 // Failures that never reached the machine's handshake: the code is unspent, so the link stays live.
 const UNSPENT = new Set(['relay_down', 'offline', 'busy', 'allowance', 'timeout', 'other_relay', 'no_passkey']);
 
+// Failures the passkey step waits out: nobody has said the pairing is over, so its button stays and
+// the next tap connects again.
+const WAITABLE = new Set(['relay_down', 'offline', 'busy', 'allowance', 'timeout', 'closed']);
+// How long a challenge is used for: the machine's 120 seconds (fleet-serve CHALLENGE_TTL), less the
+// time a person takes in front of the sensor.
+const CHALLENGE_GOOD = 100000;
+let abandon = null;            // lets go of the pairing on screen, when another link takes its place
+
+// THE PASSKEY STEP CAN BE LEFT AND COME BACK TO (relay.md §6.2). It waits for a person, and a page
+// that nobody is looking at loses its session in 45 seconds, with the code already spent. The code
+// is never used again: what opens the next session is this phone's own device key, which the code
+// let in, and the machine takes it for as long as the code would have been good. The key is kept
+// under the link's hash until then, so the same QR scanned again, or the app opened again after
+// iOS threw it away, finds it. No other phone has it.
 async function pair(L) {
+  abandon?.();
   if (L.bad) return fail('bad_link', L, { onClose: () => home() });
   if (!relayAllowed(L.relay)) return fail('other_relay', L, { onClose: () => home() });
   if (!pk.available()) return fail('no_passkey', L, { onClose: () => home() });
   const card = stepCard(W.pairWith(L.name), { line: W.connecting });
   const be = backend();
-  let tun = null;
+  let tun = null, p = null, asked = 0, out = false;
+  const mine = abandon = () => { out = true; tun?.close(); };
   const seen = await seenKey(L).catch(() => null);
-  if (seen) await store.markSeen(seen).catch((e) => log('seen:', e?.message || e));
-  try {
-    // The device key is made here, where it will be kept, and never leaves as bytes.
-    const device = await be.generateKeyPair({ extractable: false });
-    card.line(W.checking(L.name));
-    tun = await openTunnel({ relay: L.relay, machine: L.machine, pin: L.pin, device, code: L.code, be });
-    L.code = null;                                              // used: the window it opened is spent
+  let device = seen ? await store.halfPaired(seen).catch(() => null) : null;
+  let known = !!device;                                         // the code let this key in already
+  if (seen && !known) await store.markSeen(seen).catch((e) => log('seen:', e?.message || e));
+  // A session, if there is none, and a challenge made in it (one is good nowhere else).
+  const offer = async () => {
+    const was = tun;
+    if (!tun || tun.closed) {
+      const t = await openTunnel({ relay: L.relay, machine: L.machine, pin: L.pin, device, code: known ? null : L.code, be });
+      L.code = null; known = true;                              // used: the window it opened is spent
+      if (out) { t.close(); throw new TunnelError('closed'); }
+      tun = t;
+    }
     await tun.send({ t: 'pair', name: phoneName() });
-    const p = (await tun.next((x) => x.t === 'paired' || x.t === 'auth_fail')).header;
-    if (p.t !== 'paired') { log('pairing refused:', p.reason || p.text || '(no reason)'); throw new TunnelError('refused'); }
-    if (p.rp_id !== location.hostname) throw new TunnelError('other_host', { rp_id: p.rp_id });
-    let challenge = p.challenge;
-    const finish = async (reg) => {
-      await tun.send(reg);
-      const r = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
-      if (r.t === 'auth_ok') {
-        await store.putMachine({ id: L.machine, relay: L.relay, pin: L.pin, name: L.name, device, device_id: r.device || p.device,
-          cred: reg.id, rp_id: p.rp_id, token: r.token || null, token_exp: r.expires_at || null, paired_at: Date.now(), ui_hash: null });
-        tun.close();
-        log(`paired ${L.name} (${L.machine})`);
-        return home(W.paired(L.name));
-      }
-      // Refused, with a fresh challenge while tries remain; after the last the machine says bye.
-      if (r.challenge) challenge = r.challenge;
-      log('pairing refused:', r.reason || '(no reason)');
-      fail('refused', L);
-      ask();
-    };
-    const ceremony = () => pk.create({ challenge, rpId: p.rp_id, user: p.user, label: L.name });
-    const tapped = () => {
-      card.button(btn('primary', W.waitingFor(sensor()), null, { disabled: true }));
-      ceremony().then(finish, onPasskeyError).catch(failOut);
-    };
-    const ask = () => { card.line(W.passkeyWhy(L.name, sensor())); card.button(btn('primary', W.makePasskey(L.name), tapped)); };
-    const onPasskeyError = (e) => {
-      if (e.code === 'other_host') return failOut(new TunnelError('other_host', { rp_id: p.rp_id }));
-      if (e.code !== 'not_allowed') log('passkey:', e.cause?.name || e.code, e.cause?.message || '');
-      ask();
-    };
-    let out = false;
-    const failOut = (e) => { if (out) return; out = true; tun?.close(); fail(e.code || 'closed', L, { info: e.info || {}, onClose: () => home() }); };
-    // One automatic try, with the challenge in hand; a system that wants a tap gets the button.
-    card.line(W.waitingFor(sensor()));
-    ceremony().then(finish, onPasskeyError).catch(failOut);
-    tun.onRecord((rec) => { if (rec === null && tun.closed?.code !== 'closed') failOut(new TunnelError(tun.closed.code)); });
-  } catch (e) {
-    tun?.close();
+    const r = (await tun.next((x) => x.t === 'paired' || x.t === 'auth_fail')).header;
+    if (r.t !== 'paired') { log('pairing refused:', r.reason || r.text || '(no reason)'); throw new TunnelError('refused'); }
+    if (r.rp_id !== location.hostname) throw new TunnelError('other_host', { rp_id: r.rp_id });
+    p = r; asked = Date.now();
+    if (seen && r.left > 0) store.keepHalf(seen, device, asked + r.left * 1000).catch((e) => log('half:', e?.message || e));
+    if (tun !== was) { const t = tun; t.onRecord((rec) => { if (rec === null && t === tun && t.closed.code !== 'closed') failOut(new TunnelError(t.closed.code)); }); }
+  };
+  const paired = async ({ cred, device_id, token = null, exp = null }) => {
+    await store.putMachine({ id: L.machine, relay: L.relay, pin: L.pin, name: L.name, device, device_id: device_id || p.device,
+      cred, rp_id: p.rp_id, token, token_exp: exp, paired_at: Date.now(), ui_hash: null });
+    over();
+    log(`paired ${L.name} (${L.machine})`);
+    return home(W.paired(L.name));
+  };
+  const finish = async (reg) => {
+    await tun.send(reg);
+    const r = (await tun.next((x) => x.t === 'auth_ok' || x.t === 'auth_fail')).header;
+    if (r.t === 'auth_ok') return paired({ cred: reg.id, device_id: r.device, token: r.token || null, exp: r.expires_at || null });
+    // Refused, with a fresh challenge while tries remain; after the last the machine says bye.
+    if (r.challenge) { p = { ...p, challenge: r.challenge }; asked = Date.now(); }
+    log('pairing refused:', r.reason || '(no reason)');
+    fail('refused', L);
+    ask();
+  };
+  // `done`: the machine has this phone's passkey already, and its answer was lost on the way.
+  const step = () => (p.done ? paired({ cred: p.cred }) : pk.create({ challenge: p.challenge, rpId: p.rp_id, user: p.user, label: L.name }).then(finish, onPasskeyError)).catch(lost);
+  // Connected first when what is behind the button has gone, so no face is asked for a passkey that
+  // nobody would take. A machine that sends no `left` cannot be asked for a second challenge.
+  const stale = () => !p || !tun || tun.closed || (p.left != null && Date.now() - asked > CHALLENGE_GOOD);
+  const tapped = () => {
+    card.button(btn('primary', W.waitingFor(sensor()), null, { disabled: true }));
+    if (!stale()) return step();
+    offer().then(step, comeBack);
+  };
+  const ask = () => { if (out) return; card.line(W.passkeyWhy(L.name, sensor())); card.button(btn('primary', W.makePasskey(L.name), tapped)); };
+  const onPasskeyError = (e) => {
+    if (e.code === 'other_host') return failOut(new TunnelError('other_host', { rp_id: p.rp_id }));
+    if (e.code !== 'not_allowed') log('passkey:', e.cause?.name || e.code, e.cause?.message || '');
+    ask();
+  };
+  // The session went while the passkey was being made, or before the answer to it came. Asked again
+  // before anything is said, because the machine may have it.
+  const lost = async (e) => {
+    if (out || !WAITABLE.has(e?.code)) return failOut(e);
+    try { await offer(); } catch (x) { return comeBack(x); }
+    if (p.done) return step();
+    comeBack(e);
+  };
+  const comeBack = (e) => {
+    if (out) return;
     if (!(e instanceof TunnelError)) log('pairing failed:', e);
     const code = e instanceof TunnelError ? e.code : 'relay_down';
+    // The machine let go of this phone's key: the time to finish in has passed.
+    if (code === 'forgotten') return failOut(new TunnelError('pair_timeout'));
+    if (!WAITABLE.has(code)) return failOut(e);
+    if (code === 'busy') return busy(L, tapped, ask);
+    fail(code, L, { info: e.info || {}, again: tapped, onClose: ask });
+  };
+  // Over, one way or the other: nothing of it is kept but that the link was acted on.
+  const over = () => {
+    out = true; tun?.close();
+    if (abandon === mine) abandon = null;
+    if (seen) store.markSeen(seen).catch(() => {});
+  };
+  const failOut = (e) => { if (out) return; over(); fail(e?.code || 'closed', L, { info: e?.info || {}, onClose: () => home() }); };
+  try {
+    // The device key is made here, where it will be kept, and never leaves as bytes.
+    device = device || await be.generateKeyPair({ extractable: false });
+    card.line(W.checking(L.name));
+    await offer();
+  } catch (e) {
+    if (known) return comeBack(e);
+    if (out) return;
+    if (!(e instanceof TunnelError)) log('pairing failed:', e);
+    const code = e instanceof TunnelError ? e.code : 'relay_down';
+    over();
     if (seen && UNSPENT.has(code)) store.forgetSeen(seen).catch(() => {});
-    fail(code, L, { info: e.info || {}, onClose: () => home() });
+    return void fail(code, L, { info: e.info || {}, onClose: () => home() });
   }
+  // One automatic try, with the challenge in hand; a system that wants a tap gets the button.
+  card.line(W.waitingFor(sensor()));
+  step();
 }
-
-// How long a challenge is used for: the machine's 120 seconds (fleet-serve CHALLENGE_TTL), less the
-// time a person takes in front of the sensor.
-const CHALLENGE_GOOD = 100000;
 
 // ── a machine ──────────────────────────────────────────────────────────────────────────────
 function leaveMachine() {
@@ -325,13 +387,7 @@ async function openMachine(m, { retry = 0, card: up = null } = {}) {
     leaveMachine();
     const code = e instanceof TunnelError ? e.code : 'relay_down';
     if (!(e instanceof TunnelError)) log('open failed:', e);
-    // §11: too many connections retries by itself after 30 seconds, for as long as the sheet is up.
-    if (code === 'busy' && retry < 10) {
-      let again = false;
-      const s = fail('busy', m, { onClose: () => { clearTimeout(t); if (again) openMachine(m, { retry: retry + 1 }); else home(); } });
-      const t = setTimeout(() => { if (sheet === s) { again = true; s.close(); } }, 30000);
-      return;
-    }
+    if (code === 'busy' && retry < 10) return busy(m, () => openMachine(m, { retry: retry + 1 }), () => home());
     fail(code, m, { info: e.info || {}, again: ['relay_down', 'offline', 'closed', 'tampered', 'timeout'].includes(code) ? () => openMachine(m) : null, onClose: () => home() });
   }
 }
@@ -403,11 +459,10 @@ function watch(c, tun) {
 async function mend(c, why) {
   c.frame.dropped();
   c.locked = null;
-  let doubted = false;
   for (let i = 0; i < 3 && current === c; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** (i - 1)));
     // Back in front it starts over: a try spent on the way out is not one of the three.
-    if (!inFront()) { await front(c); i = 0; doubted = false; }
+    if (!inFront()) { await front(c); i = 0; }
     if (current !== c) return;
     let t = null;
     try {
@@ -426,15 +481,12 @@ async function mend(c, why) {
       return;
     } catch (e) {
       t?.close();
-      const cut = e?.code === 'wrong_key' && e.info.unanswered && (!doubted || !inFront());
+      // Told from a computer that went to sleep by openTunnel, which asks twice; but a page hidden
+      // meanwhile has its connections cut under it, so a try that ended there settles nothing.
+      const cut = e?.code === 'wrong_key' && e.info.unanswered && !inFront();
       if (e?.code === 'forgotten' || (e?.code === 'wrong_key' && !cut)) { why = e.code; break; }
-      // A computer that goes to sleep is let go by the relay some way into a try, and that close is
-      // the same one a machine without the pinned key gives. This one held the key a moment ago, so
-      // it is asked once more before the person is told it is somebody else: asleep, the relay now
-      // says so. The key is the QR's both times, and nothing goes out past message 0.
-      if (cut) { doubted = true; i--; }
       why = e?.code || why;
-      if (!inFront()) { i = -1; doubted = false; }   // hidden again: nothing is counted, and nothing raised
+      if (!inFront()) i = -1;                        // hidden again: nothing is counted, and nothing raised
     }
   }
   if (current !== c) return;
@@ -606,10 +658,11 @@ async function handle(L) {
   if (L.bad) { fail('bad_link', L, { onClose: () => home() }); return true; }
   if (isIOS() && !standalone()) { landing(L); return true; }
   // The installed app reopens the link it was added with on every cold launch (link.js): acted on
-  // once, and after that the app opens on its list as if it had come with none.
+  // once, and after that the app opens on its list as if it had come with none. Unless its pairing
+  // is only half done: iOS closes an app it has no room for, and the passkey step is where one waits.
   if (L.launch) {
     const k = await seenKey(L).catch(() => null);
-    if (k && await store.wasSeen(k).catch(() => false)) { log('the link this app opened with was acted on before'); return false; }
+    if (k && await store.wasSeen(k).catch(() => false) && !(await store.halfPaired(k).catch(() => null))) { log('the link this app opened with was acted on before'); return false; }
   }
   pair(L);
   return true;
@@ -621,6 +674,7 @@ export async function start() {
     return;
   }
   onLink((L) => { takeLink(); handle(L); });
+  store.dropHalves().catch((e) => log('half:', e?.message || e));
   if (!(await handle(takeLink()))) await home();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => log('no service worker:', e?.message || e));
 }

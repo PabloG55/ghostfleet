@@ -279,7 +279,9 @@ Once the handshake is done, the phone and the machine exchange records, one per 
   change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`;
 - `ping {n}` and `pong {n}`, every 15 seconds while the app is in front (§5.5). A ping is not a
   request: the machine answers it before it looks at any token, so it never extends the sign-in;
-- `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8).
+- `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8);
+- `pair {name}`, `paired {device, challenge, left}` and `register {…}`: pairing (§6.2), on a session
+  the code opened or one opened by a phone that has not made its passkey yet.
 
 Every record is padded to a multiple of 256 bytes before it is sealed.
 
@@ -339,9 +341,21 @@ It cannot tell which route a record is for.
   the page stays where it was, with what was typed in it; a terminal that was open on it says the
   connection dropped, and **Open again** picks the same one up. On the unlock card, the tap on
   **Unlock with Face ID** makes the handshake and then asks for the face; so does a tap once the
-  card's challenge is too old to be taken (it is good for 2 minutes). The pairing step can do
-  neither, because its code is spent: a session lost there ends the pairing, and it starts again
-  from a new QR.
+  card's challenge is too old to be taken (it is good for 2 minutes). The pairing step's button
+  does the same, with the phone's own key in place of the code, until the QR's five minutes are
+  over (§6.2).
+- **A computer that does not answer is not called another one.** Two things end a try with no
+  answer to the first handshake message: a machine that cannot read it, because it does not hold
+  the pinned key, and the relay letting go of a computer that fell asleep before it could. They
+  close alike. So the phone asks once more, with the same key, before it says anything: a sleeping
+  computer is not on the relay any more, which now says so, and a machine without the key closes
+  again and is refused as another computer (§6.6). When the relay has not noticed yet, the phone
+  waits 12 seconds and says that vm isn't answering. An answer that does not decrypt under the
+  pinned key is refused at the first one. Nothing but the first handshake message is sent in any
+  of these.
+- **The lock is shown to who is locked.** When the machine's page opens with a sign-in that may
+  still be good, it draws neither the lock nor anything of the machine's until its first read is
+  answered. That answer opens it, or brings the lock.
 
 **Holding the relay host:** it can cut connections whenever it likes. Each cut costs a round trip
 and never causes a second run of anything. It cannot hold a request back for later. Holding one
@@ -385,8 +399,32 @@ https://<client-host>/#pair=<code, 26 chars>&v=1&r=<pilot-host>/relay&m=<machine
 The phone makes its device key (non-extractable), connects (§5.2), and runs `Noise_IKpsk2` with
 `k` as the machine's static key and a pre-shared key derived from the code's 16 bytes. The
 machine accepts this pattern only while a pairing window is open. The first record it can
-decrypt proves that the phone had the code. It then stores the phone's public key as a device, and on the same session the
-phone creates its passkey (§8).
+decrypt proves that the phone had the code. It then stores the phone's public key as a device, and
+the phone creates its passkey (§8), on the same session if that one lasts.
+
+**The passkey step can be left and come back to.** It waits for a person, and a page nobody is
+looking at loses its session after 45 seconds (§5.5). By then the code is spent, and it stays
+spent: what opens the next session is `Noise_IK` (§6.3) with the device key that the code let in.
+The phone sends `pair` again and gets `paired` again, with a challenge made for the new session.
+
+- **Until when:** the end of the window its code came from. The machine writes that time on the
+  device when the code is used (`exp` in `relay.json`) and nothing moves it. `paired` carries
+  what is left of it in seconds (`left`). A new session after it is refused as an unknown device,
+  and the phone says that the pairing timed out. A session already open at that moment may finish,
+  as it always could.
+- **Who:** the phone that used the code, and no other. The key is non-extractable, and the QR
+  shown to a second phone is still a spent code.
+- **What it may do:** `pair`, `register` and `ping`. Any other record from a device with no
+  passkey closes its session: having had the code is not a sign-in.
+- **How it ends without a passkey:** the third refused passkey, counted across its sessions, or
+  the window's end. The device and its client are then removed.
+- **When the answer is lost:** a phone whose passkey was registered and never heard so sends
+  `pair`, and is told `done` with the credential's id. It is paired, and not signed in by that:
+  opening the machine asks for Face ID.
+
+A machine from before this sends no `left` and removes the device as soon as the session ends, so a
+phone that comes back to one is told that the pairing timed out. A phone from before this never
+comes back, and the machine removes its half pairing at the window's end.
 
 Why:
 
@@ -430,6 +468,8 @@ by XCUITest:
   is refused.
 - **Every cold launch reopens the address the clip was added with**, its code long spent. The app
   acts on that link once. It keeps a hash of the code, under a label of its own, to know it has.
+  The exception is a pairing left at the passkey step, which the link reopens: iOS closes an app
+  it has no room for, and that step is where one waits.
 
 Typing the code alone cannot pair through a relay, because the phone also needs the relay, the
 machine's id and its key, which only the link carries. That is why the fallback is the link,
@@ -608,7 +648,9 @@ tag `connect-v*` and on nothing else.
   this phone's device key pair for it, the private half a non-extractable X25519 `CryptoKey`;
   the credential id the machine registered; and the session token it last issued. `ui` holds each
   machine's document under its sha256. `seen` holds a hash of each pairing code the app has acted
-  on, under a label of its own, so the link a cold launch reopens is acted on once (§6.2). The
+  on, under a label of its own, so the link a cold launch reopens is acted on once (§6.2); while a
+  pairing waits at its passkey step, that row holds its device key too, non-extractable as the
+  others are, until the pairing ends or its five minutes do. The
   pairing code itself is never stored. It leaves the address when the page reads it, and the
   handshake spends it. The one exception is Safari on iOS, where the landing puts it back for
   Add to Home Screen to take (§6.2), and iOS then keeps that address in the clip it adds. What it
@@ -882,6 +924,7 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 | the machine that answered does not hold the pinned key | **This is not the vm you paired with.** Its key does not match the one in the QR code, so nothing was sent. If ghostfleet was reinstalled on vm, open ghostfleet there and choose Connect a phone to pair again. If not, something between this phone and vm is pretending to be vm. Do not pair from a link anyone sends you. | **Esta computadora no es vm, la que vinculaste.** Su llave no coincide con la del código QR, así que no se envió nada. Si reinstalaste ghostfleet en vm, abre ghostfleet allí y elige Conectar un teléfono para vincular de nuevo. Si no, algo entre este teléfono y vm se está haciendo pasar por vm. No te vincules desde un enlace que te envíe otra persona. |
 | the machine does not know this phone | **vm no longer knows this phone.** It may have been removed from vm's phones. On vm, open ghostfleet and choose Connect a phone to pair again. | **vm ya no reconoce este teléfono.** Puede que lo hayan quitado de los teléfonos de vm. En vm, abre ghostfleet y elige Conectar un teléfono para vincular de nuevo. |
 | the QR's code was used or has expired | **That code has expired or was already used.** On vm, open ghostfleet and choose Connect a phone, then scan the new code. | **Ese código se venció o ya se usó.** En vm, abre ghostfleet y elige Conectar un teléfono, y escanea el código nuevo. |
+| the passkey step was left until the QR's five minutes were over | **Pairing with vm timed out.** On vm, open ghostfleet and choose Connect a phone, then scan the new code. | **Se acabó el tiempo para vincular este teléfono con vm.** En vm, abre ghostfleet y elige Conectar un teléfono, y escanea el código nuevo. |
 | the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. | **Hay demasiadas conexiones con vm en este momento.** Se vuelve a intentar en 30 segundos. |
 | the machine used up its monthly transfer | **vm has used up this month's phone connections.** It can connect to this phone again on the 1st. | **vm ya usó las conexiones de teléfono de este mes.** Podrá conectarse con este teléfono otra vez el día 1. |
 | the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. | **Comprobando si vm lo recibió…** Este teléfono pregunta; no vuelve a enviar el cambio. Luego la respuesta guardada: **vm lo recibió.** Se hizo una sola vez. O bien: **vm no lo recibió.** No se hizo. Nunca dos veces. |
@@ -896,7 +939,8 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 
 The relay's own answers (offline, busy, the allowance) are its word and nothing authenticates
 them. The first row words the last-seen time as "as far as ghostfleet can tell" for that reason: a compromised relay can claim a
-machine is offline when it is not, or when it was last seen. Only a wrong key gets a warning, and the warning has no button
+machine is offline when it is not, or when it was last seen. It can also make another machine look like a sleeping one, by closing a try and then
+calling it offline, which gains it nothing: nothing was sent past the first handshake message. Only a wrong key gets a warning, and the warning has no button
 that accepts the key.
 
 On the machine, in `fleet-serve relay status` and `serve.log`:
@@ -998,6 +1042,11 @@ Each check runs in both directions:
   files;
 - the relay's database copied into a second relay lets nobody pass as any machine;
 - a used pairing code and an expired one are refused, and a valid one pairs;
+- a phone that lost its session before its passkey finishes with its own key until the window's end
+  and not after; meanwhile the same code is refused to it and to a second phone, and a read, a
+  token or an assertion from it closes its session;
+- a computer that stopped answering is said not to answer, and one with another identity in its
+  place is refused as another computer;
 - an assertion from one session, presented on another, is refused;
 - a sandboxed machine UI that asks the bridge for another machine is refused;
 - the desktop client's relay QR is refused to a client holding only a session token, and to a

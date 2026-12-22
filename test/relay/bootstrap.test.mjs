@@ -50,6 +50,7 @@ for (const lang of ['en', 'es']) {
         'the machine that answered does not hold the pinned key': md(FAIL.wrong_key('vm')),
         'the machine does not know this phone': md(FAIL.forgotten('vm')),
         'the QR\'s code was used or has expired': md(FAIL.code_spent('vm')),
+        'the passkey step was left until the QR\'s five minutes were over': md(FAIL.pair_timeout('vm')),
         'the relay refused because of a limit': md(FAIL.busy('vm')),
         'the machine used up its monthly transfer': md(FAIL.allowance('vm')),
         'the app\'s storage on this phone was cleared': md(FAIL.none('vm')),

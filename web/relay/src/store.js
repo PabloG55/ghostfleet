@@ -15,6 +15,8 @@
 //   seen      the pairing links this app has acted on, each as a hash of its code (app.js seenKey),
 //             so the link the installed app reopens on every cold launch is acted on once. The hash
 //             is domain-separated and one-way: it is not the code, nor the key derived from it.
+//             While a pairing waits at its passkey, the row also holds this phone's device key for
+//             it, non-extractable as in `machines`, for the few minutes the machine still takes it.
 // The pairing code is never stored: it lives in the page's memory from the moment the address
 // lets go of it until the handshake has used it.
 const NAME = 'ghostfleet-relay';
@@ -85,6 +87,18 @@ export async function putDoc(hash, text) {
 export const wasSeen = async (hash) => !!(await tx('seen', 'readonly', (s) => s.get(hash)));
 export const markSeen = (hash) => tx('seen', 'readwrite', (s) => s.put({ hash, at: Date.now() }));
 export const forgetSeen = (hash) => tx('seen', 'readwrite', (s) => s.delete(hash));
+// A pairing this phone is halfway through: its device key, until the machine stops taking it.
+// markSeen writes the row without it, which is how one ends.
+export const keepHalf = (hash, device, until) => tx('seen', 'readwrite', (s) => s.put({ hash, at: Date.now(), device, until }));
+export async function halfPaired(hash) {
+  const r = await tx('seen', 'readonly', (s) => s.get(hash));
+  return r?.device && r.until > Date.now() ? r.device : null;
+}
+// The ones whose time ran out with the app closed.
+export const dropHalves = () => tx('seen', 'readwrite', (s) => {
+  const q = s.getAll();
+  q.onsuccess = () => { for (const r of q.result) if (r.device && !(r.until > Date.now())) s.put({ hash: r.hash, at: r.at }); };
+});
 
 // One machine's settings, as { name: value }; {} when it has none yet.
 export async function getSettings(id) { return ((await tx('settings', 'readonly', (s) => s.get(id))) || {}).kv || {}; }

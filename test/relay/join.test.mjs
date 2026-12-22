@@ -322,7 +322,7 @@ test('the relay\'s QR from the app: the other purpose is refused, and the sheet 
   const local = await pair(await app('relay-pair'));
   assert.equal(local.status, 200, JSON.stringify(local.json));
   const cur = relayJson();
-  cur.devices.push({ id: 'dev0000test', pub: 'x', client: 'relay-dev0000test', name: 'phone', created: 0, pending: true });
+  cur.devices.push({ id: 'dev0000test', pub: 'x', client: 'relay-dev0000test', name: 'phone', created: 0, pending: true, exp: Math.floor(Date.now() / 1000) + 300 });
   cur.pair = null; cur.pair_used = { wid: local.json.id, by: '', device: 'dev0000test' };
   fs.writeFileSync(path.join(RELAY, 'relay.json'), JSON.stringify(cur));
   await until('the daemon to read it', async () => (await st(browser())).window?.pending);

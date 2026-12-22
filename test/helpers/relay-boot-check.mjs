@@ -90,7 +90,7 @@ const US = '\x1f';
 const ES = process.env.RELAY_CHECK_LANG === 'es';
 const SPOKEN = {
   '‹ Computers': `‹ ${TABLES.es.W.back}`, 'Copy link': TABLES.es.W.install.copy, 'Copied': TABLES.es.W.install.copied,
-  'Set up the unlock for acme-api': TABLES.es.W.makePasskey('acme-api'), 'Paste a pairing link': TABLES.es.W.paste.button,
+  'Set up the unlock for acme-api': TABLES.es.W.makePasskey('acme-api'), 'Set up the unlock for acme-web': TABLES.es.W.makePasskey('acme-web'), 'Paste a pairing link': TABLES.es.W.paste.button,
   'Pair': TABLES.es.W.paste.go, 'Cancel': TABLES.es.W.cancel, 'Continue with Face ID': TABLES.es.W.confirm('Face ID'),
   'Unlock with Face ID': TABLES.es.W.unlock('Face ID'), 'The link from the computer': 'El enlace del código QR de la computadora',
 };
@@ -156,7 +156,10 @@ else cleanups.push(() => fs.rmSync(D, { recursive: true, force: true }));
 const { startRelay } = await import('../../ee/relay/server.mjs');
 const { run: admin } = await import('../../ee/relay/admin.mjs');
 const RELAY_DATA = path.join(D, 'relay-data');
-const relay = await startRelay({ data: RELAY_DATA, port: 0, limits: { dbPoll: 50 } });
+// Its limits on NEW connections are the one thing raised (ee/relay/test asks about those). One phone
+// here makes in a minute what a person makes in a day, and the faster the runner, the more of them
+// land in the same minute: 30 a machine answered `busy` to whichever row came 31st.
+const relay = await startRelay({ data: RELAY_DATA, port: 0, limits: { dbPoll: 50, newPerMin: 600, addrPerMin: 1200 } });
 cleanups.push(() => relay.close());
 
 // ── the tap ───────────────────────────────────────────────────────────────────────────────
@@ -332,7 +335,7 @@ async function startMachine(name, { old = false, fleet = false, limits = null } 
   const daemon = spawn(process.execPath, [serve], { env, stdio: ['ignore', log, log] });
   const stop = () => new Promise((res) => {
     if (daemon.exitCode !== null || daemon.signalCode) return res();
-    daemon.once('exit', res); daemon.kill('SIGTERM');
+    daemon.once('exit', res); daemon.kill('SIGCONT'); daemon.kill('SIGTERM');
     setTimeout(() => { try { daemon.kill('SIGKILL'); } catch {} }, 8000).unref();
   });
   cleanups.push(stop);
@@ -348,7 +351,8 @@ async function startMachine(name, { old = false, fleet = false, limits = null } 
     f.set('r', tap.url);
     return { link: `${u.origin}/#${f}`, code, raw };
   };
-  return { name, id, cli, pair, stop, relayJson: RJ, routes, devices: () => readJson(RJ)?.devices || [], transcript,
+  // A computer asleep: its processes stopped where they stand, its sockets still open at the far end.
+  return { name, id, cli, pair, stop, asleep: () => daemon.kill('SIGSTOP'), wake: () => daemon.kill('SIGCONT'), relayJson: RJ, routes, devices: () => readJson(RJ)?.devices || [], transcript,
            log: () => { try { return fs.readFileSync(path.join(M, 'serve.log'), 'utf8'); } catch { return ''; } } };
 }
 
@@ -559,7 +563,7 @@ async function as({ standalone }) {
     if (window.top !== window) return;
     ${standalone ? "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" : ''}
     const G = window.__gf = { denyCreate: 0, denyGet: 0, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
-                              port: [], seen: [], fails: [], beatMs: 0, fired: 0, beats: new Set() };
+                              port: [], seen: [], fails: [], beatMs: 0, fired: 0, beats: new Set(), held: null, waits: new Map() };
     // The tunnel's 15-second ping (tunnel.js PING_EVERY), counted, and as often as a row asks
     // (beatMs, read when a connection is made).
     const si = window.setInterval, ci = window.clearInterval;
@@ -569,6 +573,16 @@ async function as({ standalone }) {
       G.beats.add(id); return id;
     };
     window.clearInterval = (id) => { G.beats.delete(id); return ci(id); };
+    // How long the page waits for each thing it asks of a connection (tunnel.js openTunnel, 12 s):
+    // giveUp() ends the waits there are now, as if that long had passed.
+    const st = window.setTimeout, ct = window.clearTimeout;
+    window.setTimeout = (f, ms, ...a) => {
+      if (ms !== 12000) return st(f, ms, ...a);
+      const go = () => { ct(id); G.waits.delete(id); f(...a); }, id = st(go, ms);
+      G.waits.set(id, go); return id;
+    };
+    window.clearTimeout = (id) => { G.waits.delete(id); return ct(id); };
+    G.giveUp = () => { for (const go of [...G.waits.values()]) go(); };
     // What waits for the page to be in front again (app.js front), counted the same way.
     G.vis = new Set();
     const al = document.addEventListener.bind(document), rl = document.removeEventListener.bind(document);
@@ -584,7 +598,12 @@ async function as({ standalone }) {
     const om = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
     Object.defineProperty(MessagePort.prototype, 'onmessage', { configurable: true, get() { return om.get.call(this); },
       set(f) { if (typeof f === 'function') G.asFrame = (d) => f.call(this, { data: d });
-        return om.set.call(this, typeof f === 'function' ? function (e) { G.port.push('up ' + asText(e.data)); return f.call(this, e); } : f); } });
+        // held: while it is an array, what the frame asks the machine waits in it (letGo sends it on).
+        return om.set.call(this, typeof f === 'function' ? function (e) {
+          G.port.push('up ' + asText(e.data));
+          if (G.held && e.data?.t === 'req') { G.held.push(() => f.call(this, e)); return; }
+          return f.call(this, e); } : f); } });
+    G.letGo = () => { const q = G.held || []; G.held = null; for (const go of q) go(); };
     // ...and the one message that goes to the frame's window instead: the document and its boot.
     // The document is the client's own bytes, so it is recorded by its length.
     const cw = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
@@ -680,11 +699,11 @@ const shot = async (name) => {
 const idb = (what) => b.evaluate(async (w) => {
   const db = await new Promise((res, rej) => { const r = indexedDB.open('ghostfleet-relay'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const all = (store) => new Promise((res) => { const q = db.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); });
-  const ms = await all('machines'), docs = await all('ui');
+  const ms = await all('machines'), docs = await all('ui'), seen = await all('seen');
   const out = { machines: ms.map((m) => ({ id: m.id, name: m.name, token: !!m.token, ui_hash: m.ui_hash,
     priv: { isKey: m.device.priv instanceof CryptoKey, extractable: m.device.priv.extractable, alg: m.device.priv.algorithm?.name, usages: m.device.priv.usages },
     json: JSON.stringify(m, (k, v) => (v instanceof CryptoKey ? '[key]' : v instanceof Uint8Array ? '[bytes]' : v)) })),
-    docs: docs.map((d) => d.hash) };
+    docs: docs.map((d) => d.hash), halves: seen.filter((x) => x.device).map((x) => `${x.device.priv instanceof CryptoKey ? 'a key' : 'bytes'} ${x.device.priv.extractable}`) };
   if (w === 'drop-tokens') {
     await new Promise((res) => { const tx = db.transaction('machines', 'readwrite'); for (const m of ms) tx.objectStore('machines').put({ ...m, token: null }); tx.oncomplete = res; });
   }
@@ -704,6 +723,13 @@ const openRow = (id) => until(() => b.evaluate((i) => {
   x.click(); return true;
 }, id), 10000, 50, `the list's row for ${nameOf(id)}, to open it`);
 const backToList = async () => { await click(L('‹ Computers')); await until(async () => (await page()).machines.length > 0, 5000, 100, 'the list, after ‹ Computers'); };
+
+// What the rows from the pairing on count and do: the ping's timers, what was raised, a connection
+// cut as the relay cuts one, and the records on their way down held until the caller lets them go.
+const beats = () => b.evaluate(() => ({ timers: window.__gf.beats.size, fired: window.__gf.fired }));
+const raised = () => b.evaluate(() => window.__gf.fails.map((x) => x.split(' ')[0]).filter((x) => !/^(checking|ran_once|not_run|checked)$/.test(x)).join(' ') || 'nothing raised');
+const cutConn = (c) => { try { c.down.close(4002, 'machine_closed'); } catch {} try { c.up.close(1000); } catch {} };
+const holdBack = () => { let go_; tap.gate = new Promise((r) => { go_ = r; }); return () => { tap.gate = null; go_(); }; };
 
 try {
   // ── nothing paired ─────────────────────────────────────────────────────────────────────
@@ -821,10 +847,91 @@ try {
   const two = await until(async () => (await page()).machines.length === 2, 15000);
   is('the link pasted into the sheet pairs the second machine', true, !!two);
   is('the list holds both paired machines, by name', '["acme-api","toolbox"]', JSON.stringify(two ? (await page()).machines : (await page()).machines));
-  // A third, the other machine for the settings rows: a link arriving as a new one does.
+
+  // ── the passkey step, left and come back to ────────────────────────────────────────────
+  // It waits for a person, with the code already spent, and the machine ends a session nobody speaks
+  // on after 45 seconds. That end is made at the tap here, and no row waits for a clock. A third
+  // machine, whose links arrive as a new one does.
+  const SETUP = 'Set up the unlock for acme-web';
+  const asksSetup = async () => ((await page()).buttons.includes(L(SETUP)) ? 'asks' : 'does not ask');
+  const arrive = (l) => b.evaluate((x) => { location.href = x; }, l);
+  const made = () => b.evaluate(() => window.__gf.creates);
+  const halfway = () => web.devices().map((d) => `${d.id}${d.pending ? ' pending' : ''}`).join(', ') || 'none';
+  // The system wants a tap: told so before the machine's answer lets the page try by itself.
+  const stepOn = async (open) => {
+    const n0 = tap.conns.length, lift = holdBack();
+    await open();
+    await until(() => tap.conns.length > n0, 10000, 20, 'the pairing to connect');
+    await b.evaluate(() => { window.__gf.denyCreate = 1; });
+    lift();
+    return until(async () => (await asksSetup()) === 'asks', 10000, 50, 'the passkey step to be one button');
+  };
+  const sessionEnds = async () => {
+    const c = tap.last();
+    try { c.down.close(4003, 'idle'); } catch {}
+    try { c.up.close(1000); } catch {}
+    await until(async () => (await beats()).timers === 0, 10000, 20, 'the page to hear its session end');
+  };
+  const W0 = await web.pair();
+  await stepOn(() => arrive(W0.link));
+  const dev0 = halfway();
+  await sessionEnds();
+  is('a session that ends at the passkey step: the step stays, with nothing raised, and the machine keeps the phone\'s place', 'asks, nothing raised, kept',
+     `${await asksSetup()}, ${await raised()}, ${/^\S+ pending$/.test(dev0) && halfway() === dev0 ? 'kept' : `${dev0} became ${halfway()}`}`);
+  is('...the phone keeps its key for it, and not as bytes', '["a key false"]', JSON.stringify((await idb()).halves));
+  // iOS closes an app it has no room for, and opens it again on the link it was added with.
+  let n0 = tap.conns.length;
+  await stepOn(() => go(W0.link));
+  is('...the app opened again on the same link is back at the step, as the same phone', 'asks, nothing raised, 1 connection, the same',
+     `${await asksSetup()}, ${await raised()}, ${tap.conns.length - n0} connection, ${halfway() === dev0 ? 'the same' : halfway()}`);
+  // Its five minutes, over while the app is away.
+  const lapsed = readJson(web.relayJson);
+  for (const d of lapsed.devices) d.exp = Math.floor(Date.now() / 1000) - 1;
+  fs.writeFileSync(`${web.relayJson}.next`, JSON.stringify(lapsed, null, 2), { mode: 0o600 }); fs.renameSync(`${web.relayJson}.next`, web.relayJson);
+  await sessionEnds();
+  await until(() => halfway() === 'none', 10000, 50, 'the machine to undo the pairing');
+  let made0 = await made();
+  await click(L(SETUP));
+  await until(async () => (await page()).fail, 15000);
+  const pto = await page();
+  is('...and come back to too late, the tap says that pairing timed out, and asks nobody for a passkey', 'pair_timeout, 0 asked', `${pto.fail || 'nothing said'}, ${await made() - made0} asked`);
+  is('...in §11\'s words', 'Pairing with acme-web timed out. On acme-web, open ghostfleet and choose Connect a phone, then scan the new code.', pto.sheet);
+  await shot('06c-pair-timeout');
+  await closeSheet();
+  await until(async () => (await page()).machines.length === 2, 5000);
+  is('...after which the phone keeps no key of it', '[]', JSON.stringify((await idb()).halves));
+  n0 = tap.conns.length;
+  await go(W0.link);
+  await until(async () => (await page()).machines.length === 2, 10000);
+  is('...and the link it opens on is one it has acted on: the list, and no connection', '2 machines, 0 connections, nothing raised', `${(await page()).machines.length} machines, ${tap.conns.length - n0} connections, ${await raised()}`);
+
   const W1 = await web.pair();
-  await b.evaluate((l) => { location.href = l; }, W1.link);
-  is('a third machine pairs the same way', true, !!(await until(async () => (await page()).machines.length === 3, 15000)));
+  await stepOn(() => arrive(W1.link));
+  const dev1 = halfway();
+  await sessionEnds();
+  n0 = tap.conns.length; made0 = await made();
+  await click(L(SETUP));
+  const three = await until(async () => (await page()).machines.length === 3, 15000);
+  is('a third machine pairs, its session ended at the passkey step: one tap finishes, with the same QR', 'paired, 1 connection, 1 passkey, nothing raised, the same phone',
+     `${three ? 'paired' : 'not paired'}, ${tap.conns.length - n0} connection, ${await made() - made0} passkey, ${await raised()}, ${`${halfway()} pending` === dev1 ? 'the same phone' : `${dev1} became ${halfway()}`}`);
+  is('...and is signed in, with no key left over', 'signed in, []', `${(await idb()).machines.find((m) => m.id === web.id)?.token ? 'signed in' : 'not signed in'}, ${JSON.stringify((await idb()).halves)}`);
+
+  // Paired again, and this time the machine takes the passkey and its answer never gets home.
+  const W2 = await web.pair();
+  await stepOn(() => arrive(W2.link));
+  const mutedConn = tap.last(), first = web.devices()[0]?.id || 'none';
+  tap.bin = (dir, idx, bytes, c) => (dir === 'down' && c === mutedConn ? null : bytes);
+  made0 = await made();
+  await click(L(SETUP));
+  await until(() => web.devices().some((d) => d.id !== first && !d.pending), 15000, 50, 'the machine to take the passkey');
+  tap.bin = null;
+  try { mutedConn.down.close(4003, 'idle'); } catch {}
+  const told2 = await until(async () => { const p = await page(); return (p.machines.length === 3 || p.fail) && p; }, 15000, 50, 'the page to say how it went');
+  is('the machine has the passkey and its answer is lost on the way: the phone asks again, and is paired', 'paired, 1 passkey, nothing raised',
+     `${told2?.machines?.length === 3 ? 'paired' : 'not paired'}, ${await made() - made0} passkey, ${await raised()}`);
+  await web.cli('relay', 'revoke', first);
+  is('...as one phone, once the one it replaces is removed', 'one, passkey made', web.devices().length === 1 && !web.devices()[0].pending ? 'one, passkey made' : halfway());
+  await debugStop('step');
   await shot('07-machines');
 
   // ── open a machine: the phone client itself, in the frame ─────────────────────────────
@@ -1309,11 +1416,8 @@ try {
   // The unlock card says nothing to the computer until it is tapped, and the machine closes a
   // session that is silent for 45 s: the tap then ran Face ID and raised "closed the connection".
   // No row waits a length of time: they count the timer's beats, and what crossed the tap.
-  const beats = () => b.evaluate(() => ({ timers: window.__gf.beats.size, fired: window.__gf.fired }));
   const moreBeats = async (n) => { const f = (await beats()).fired; return until(async () => (await beats()).fired >= f + n, 15000, 50, `${n} more beats of the ping's timer`); };
-  const raised = () => b.evaluate(() => window.__gf.fails.map((x) => x.split(' ')[0]).filter((x) => !/^(checking|ran_once|not_run|checked)$/.test(x)).join(' ') || 'nothing raised');
   const asks = () => b.evaluate(() => window.__gf.seen.length / 4);
-  const cutConn = (c) => { try { c.down.close(4002, 'machine_closed'); } catch {} try { c.up.close(1000); } catch {} };
   const unlockCard = async () => {
     await idb('drop-tokens');
     await go(`${SITE}/`);
@@ -1399,6 +1503,49 @@ try {
   await closeSheet();
   await until(async () => (await page()).machines.length === 3, 5000);
   is('...and back on the list no timer is left', 0, (await beats()).timers);
+
+  // ── a computer that does not answer is not another computer ──────────────────────────────
+  // acme-web asleep: stopped where it stands, its link still up as far as the relay knows.
+  const opened = async (m) => {
+    const n = tap.conns.length;
+    await b.evaluate(() => { window.__gf.fails.length = 0; });
+    await openRow(m.id);
+    await until(() => tap.conns.length > n && tap.count(tap.last(), 'up') > 0, 10000, 20, 'the first handshake message to go');
+    return n;
+  };
+  const sent = (n) => tap.conns.slice(n).map((c) => c.frames.filter((x) => x.dir === 'up' && x.bin).map((x) => x.len).join('+') || 'nothing').join(', then ');
+  const saidOf = async () => { await until(async () => (await page()).fail, 15000, 50, 'the page to say something'); return page(); };
+  web.asleep();
+  let from1 = await opened(web);
+  await b.evaluate(() => window.__gf.giveUp());                  // nobody has spoken for 12 seconds
+  let ps1 = await saidOf();
+  is('a computer that has just gone to sleep is said not to be answering', 'offline: acme-web isn\'t answering. It may be asleep, off or offline.', `${ps1.fail}: ${ps1.sheet}`);
+  is('...and was sent the first handshake message, once', '96', sent(from1));
+  await shot('09g-asleep');
+  await closeSheet();
+  await until(async () => (await page()).machines.length === 3, 5000);
+  // The relay finds out in the middle of the next try, and lets go of the phone as it does.
+  from1 = await opened(web);
+  relay.live.get(web.id)?.ws.terminate();
+  ps1 = await saidOf();
+  is('...and let go by the relay in the middle of a try, the same, with when it was last there', true,
+     /^acme-web isn't answering\. As far as ghostfleet can tell, it was last connected (a moment|\d+ minutes?) ago\. It may be asleep, off or offline\.$/.test(ps1.sheet) || `${ps1.fail}: ${ps1.sheet}`);
+  is('...never as another computer', 'offline, closed by relay 4002, 96, then nothing', `${await raised()}, closed by ${tap.conns[from1].closed?.by} ${tap.conns[from1].closed?.code}, ${sent(from1)}`);
+  await shot('09h-let-go');
+  await closeSheet();
+  web.wake();
+  await until(() => relay.live.has(web.id), 20000, 100, 'acme-web to be back on the relay');
+  await openRow(web.id);
+  is('...and awake again, it opens', 'frame, nothing raised', (await until(async () => (await page()).frame, 15000)) ? `frame, ${(await raised()).replace('offline', 'nothing raised')}` : `no frame, ${await raised()}`);
+  await backToList();
+  // The other direction, which nothing above may soften: an answer that is not the pinned key's.
+  tap.bin = (dir, idx, bytes) => (dir === 'down' && idx === 0 ? crypto.randomBytes(bytes.length) : bytes);
+  from1 = await opened(web);
+  ps1 = await saidOf();
+  tap.bin = null;
+  is('an answer made without the pinned key is another computer, said at the first one and not asked about', 'wrong_key, no frame, 96', `${await raised()}, ${ps1.frame ? 'frame' : 'no frame'}, ${sent(from1)}`);
+  await closeSheet();
+  await until(async () => (await page()).machines.length === 3, 5000);
   await debugStop('ping');
 
   // ── a page nobody is looking at keeps nobody signed in ───────────────────────────────────
@@ -1470,7 +1617,6 @@ try {
   // been told of the unlock), and the person does not wait for it.
   const lockCard = () => frameTrue(() => !!document.querySelector('.auth-card'));
   const upMsgs = (k) => b.evaluate((x) => window.__gf.port.filter((y) => y.startsWith('up ') && y.includes(x)).length, k);
-  const holdBack = () => { let go_; tap.gate = new Promise((r) => { go_ = r; }); return () => { tap.gate = null; go_(); }; };
   const unlocks3 = await upMsgs('"t":"unlock"');
   let lift3 = holdBack();
   await show();
@@ -1496,6 +1642,35 @@ try {
   await openRow(acme.id);
   await until(async () => (await page()).frame || (await page()).fail, 15000);
   is('a page thrown away while it was hidden, and opened after its sign-in ran out: Face ID is asked for', 'frame, asked 1', `${(await page()).frame ? 'frame' : 'no frame'}, asked ${await asks()}`);
+
+  // ── the lock is for who is locked ──────────────────────────────────────────────────────
+  // The client's page is up and has asked its first question, and the answer is not in: the machine
+  // let this phone in, and has not said so to the page. What the frame asks is held at the port.
+  await signedIn(TTL);
+  await backToList();
+  const waitingFrame = async () => {
+    await b.evaluate(() => { window.__gf.held = []; });
+    await openRow(acme.id);
+    await until(() => b.evaluate(() => window.__gf.held?.length > 0), 20000, 20, 'the client\'s first question');
+    return frameEval(() => `${document.querySelector('.auth-card') ? 'a lock card' : 'no lock card'}, ${document.querySelectorAll('button').length} buttons, "${document.body.innerText.trim()}"${document.querySelector('[aria-busy=true]') ? ', busy' : ''}`);
+  };
+  const asksL = await asks();
+  is('signed in, and the machine has not answered yet: no lock, and nothing of the machine\'s', 'no lock card, 0 buttons, "", busy', await waitingFrame());
+  await shot('09f-asking');
+  await b.evaluate(() => window.__gf.letGo());
+  const inL = await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  is('...and its answer opens it, with no Face ID', 'in, asked 0', `${inL ? 'in' : 'not in'}, asked ${await asks() - asksL}`);
+  await backToList();
+  // The same, and the machine drops the sign-in meanwhile (its own lock does): its answer is a 401.
+  await waitingFrame();
+  await b.evaluate(() => { window.__gf.denyGet = 1; });
+  const upL = tap.count(tap.last(), 'up'), dnL = tap.count(tap.last(), 'down');
+  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockL' }); return true; });
+  await until(() => tap.count(tap.last(), 'up') > upL && tap.count(tap.last(), 'down') > dnL, 10000, 20, 'the machine to lock');
+  await b.evaluate(() => window.__gf.letGo());
+  await until(() => frameTrue(() => [...document.querySelectorAll('.auth-card button')].some((x) => !x.disabled && /^Unlock with /.test(x.textContent.trim()))), 10000, 50, 'the lock and its button');
+  is('...and a sign-in the machine refuses is locked: the card with its button, and nothing else on the screen', 'the lock card, an unlock button, nothing else',
+     await frameEval(() => `${document.querySelector('.auth-card') ? 'the lock card' : 'no lock card'}, ${[...document.querySelectorAll('.auth-card button')].filter((x) => /^Unlock with /.test(x.textContent.trim())).length === 1 ? 'an unlock button' : 'no unlock button'}, ${document.body.innerText.trim() === document.querySelector('.auth')?.innerText.trim() ? 'nothing else' : `and "${document.body.innerText.trim().slice(0, 200)}"`}`));
 
   // Back before the sign-in runs out: nothing to see, and nothing lost.
   await signedIn(TTL);
@@ -1717,6 +1892,18 @@ try {
   tap.refuse = false;
   is('the relay cannot be reached: §11\'s words', 'Can\'t connect right now. Check this phone\'s internet. If it is online, the problem may be on ghostfleet\'s side. acme-api itself may be fine.', pd.sheet);
   await shot('15-relay-down');
+  await closeSheet();
+
+  // The same place at the relay and another identity behind it: it cannot read what this phone says,
+  // and closes with no answer, as a sleeping one's connection ends. Asked twice, it is not sleeping.
+  const link0 = relay.live.get(web.id);
+  const rot = await web.cli('relay', 'rotate', '--identity');
+  await until(() => relay.live.has(web.id) && relay.live.get(web.id) !== link0, 20000, 50, 'acme-web back with its new identity');
+  const fromR = await opened(web);
+  const pk2 = await saidOf();
+  is('a computer with another identity where the paired one was: refused, and named as another computer', 'rotated 0, wrong_key, no frame, 96, then 96', `rotated ${rot.code}, ${await raised()}, ${pk2.frame ? 'frame' : 'no frame'}, ${sent(fromR)}`);
+  is('...with no way on the page to take its key', '["Close","Close"]', JSON.stringify(pk2.sheetButtons));
+  await shot('15b-other-identity');
   await closeSheet();
 
   const dev = acme.devices()[0]?.id;

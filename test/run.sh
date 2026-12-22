@@ -25849,7 +25849,8 @@ fi
 # above (local-enrol-check.mjs says what is and is not synthetic). WATCHED RED on staging's
 # fleet-serve.mjs: nothing answered at localhost, so the page never loaded. The wording rows
 # were watched red on staging's app.js and passkey.js, where the Mac was offered "enrol this
-# phone", and again on the lock that replaced that client, with devKind() answering 'phone'.
+# phone", and again on the lock that replaced that client, with devKind() answering 'phone'. The
+# reload's row was watched red on the client that drew the lock before its first read was answered.
 group "fleet-serve: the Mac enrols a localhost passkey in a real browser"
 # needs: free_port answers in digits
 # needs: fleet-serve: localhost is a second listener
@@ -25868,7 +25869,7 @@ else
     else
       is "local-enrol-check ran"         "0" "$lerc"
       is "...without complaining"        ""  "$(head -2 "$LH/enrol.err" | tr '\n' ' ' | sed 's/ *$//')"
-      is "...and produced its checks"    "yes" "$([ "$(wc -l < "$LH/enrol")" -ge 11 ] && echo yes || echo "no: $(wc -l < "$LH/enrol" | tr -d ' ') rows")"
+      is "...and produced its checks"    "yes" "$([ "$(wc -l < "$LH/enrol")" -ge 13 ] && echo yes || echo "no: $(wc -l < "$LH/enrol" | tr -d ' ') rows")"
       while IFS=$'\x1f' read -r name want got; do
         is "$name" "$want" "$got"
       done < "$LH/enrol"
@@ -42651,14 +42652,16 @@ fi
 # rows), padding off, a replayed or reordered record, a session that answers before `pair`, the
 # Origin passed through to the listener, a coalesced WebSocket message lost, an oversized frame
 # buffered before it is refused; and on the relay, each of its 32 limits and refusals removed one
-# at a time, and frame bytes logged while the cipher is the identity (the marker row).
+# at a time, and frame bytes logged while the cipher is the identity (the marker row). For a pairing
+# come back to: the machine as it was before (all 8 rows), a phone with no passkey let past `pair` and
+# `register`, its refusals counted for each session, and its end moved on by coming back.
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 129 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 136 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
 else
   skip "the phone relay" "node or ee/relay not present"
@@ -42692,7 +42695,13 @@ fi
 # another tab: its session ends and it makes no other until it is in front, so the sign-in runs out
 # and Face ID is asked for; back sooner than that, nothing is asked and nothing typed is lost; and a
 # change that was out when it went is asked about on the way back, or said to be unknown once the
-# machine has forgotten it. And
+# machine has forgotten it. The
+# passkey step of a pairing, left and come back to: the session ends and the step stays, one tap
+# finishes on a new session with the same QR, the app thrown away and opened again is back at it, an
+# answer lost on its way is asked for again, and past the window's end it says the pairing timed out.
+# A computer that does not answer, asleep with its link still up and let go by the relay in the
+# middle of a try, is said not to answer; one that answers without the pinned key, or closes twice
+# without an answer, is another computer. And no lock card while the client's first read is out. And
 # the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
 # the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
 # once, and a later machine's link is pasted.
@@ -42715,6 +42724,8 @@ fi
 # listener never taken away, a page still on its way that raises an error, a late `ran: false`
 # believed, an early one doubted, a change sent again after the drop, a page opened from the start
 # instead of kept, and a reconnect that does not present the sign-in.
+# For the three above, the code as it was before each: 9 rows of the passkey step's, 5 of the sleeping
+# computer's and 1 of the lock's; and a machine that never answers always taken for a sleeping one.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -42731,7 +42742,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 129 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 165 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

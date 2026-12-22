@@ -168,6 +168,18 @@ try {
   is('...and the sensor it names is Touch ID', 'Touch ID', await b.evaluate(async () =>
     (await import('./passkey.js')).device().sensor));
   const cfg2 = JSON.parse(fs.readFileSync(process.env.GHOSTFLEET_SERVE_CONFIG, 'utf8'));
+  // A RELOAD IS NOT A LOCK. The page holds a session and has asked whether it is still good; with the
+  // answer held on its way, the lock card used to be up, asking for a finger nobody needed.
+  const held = [];
+  b.onEvent((m, p) => { if (m === 'Fetch.requestPaused') held.push(p.requestId); });
+  await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api/projects*' }] });
+  const signs3 = await signs();
+  await b.call('Page.reload', {});
+  await until(() => held.length);
+  is('a reload that is still signed in, its first answer not in yet: no lock card', 'no lock, not in, busy',
+     await b.evaluate(() => `${document.querySelector('.auth-card') ? 'a lock card' : 'no lock'}, ${document.querySelector('nav.side') ? 'in' : 'not in'}${document.querySelector('[aria-busy=true]') ? ', busy' : ''}`));
+  await b.call('Fetch.disable');                                 // which lets the held ones go on
+  is('...and it opens with no passkey', 'in, 0 asked', `${await until(async () => (await page()).in) ? 'in' : 'not in'}, ${await signs() - signs3} asked`);
   is('...without enrolling a second one', 1, ((cfg2.clients || []).find(x => x.id === clientId)?.creds || []).length);
 } finally {
   await b.close();

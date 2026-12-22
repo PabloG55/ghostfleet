@@ -14,6 +14,7 @@ import * as push from './push.js';
 import { FleetProvider, useFleet } from '../ui/adapter.jsx';
 import { FleetApp } from '../ui/app.jsx';
 import { Toasts, usePoll, ago, Btn, toast } from '../ui/ui.jsx';
+import { SkelLine } from '../ui/skeleton.jsx';
 import { go } from '../ui/history.js';
 import { useLang } from '../ui/lang.js';
 import { unbind } from '../ui/agent.js';
@@ -125,6 +126,10 @@ function Phone() {
 function Root() {
   useLang();                                  // a language change redraws everything
   const [locked, setLocked] = useState(true);
+  // A sign-in is held and the server has not said yet whether it is still good. Neither locked nor
+  // in: the card's button would ask for a face nobody needs, and nothing of the machine's is drawn
+  // on the word of this page. A launch that holds none is locked, and says so in its first frame.
+  const [asking, setAsking] = useState(api.mayResume);
   const [ver, setVer] = useState(0);          // a new session is a new app: nothing kept from the last one
   const lock = () => {
     api.clearToken();
@@ -142,11 +147,11 @@ function Root() {
       if (document.hidden) { hidByCeremony = pk.busy(); return; }   // the Face ID sheet hides the page too
       if (!hidByCeremony) pk.arm();
       hidByCeremony = false;
-      if (!api.haveAccess()) { if (!locked) lock(); else tryAuto(); }
+      if (!api.haveAccess()) { if (!locked) lock(); else if (!asking) tryAuto(); }
     };
     document.addEventListener('visibilitychange', vis);
     return () => document.removeEventListener('visibilitychange', vis);
-  }, [locked]);
+  }, [locked, asking]);
 
   const landed = () => {
     pk.release();
@@ -156,7 +161,7 @@ function Root() {
     // lock by iOS's back swipe.
     if (to) { try { history.replaceState(null, '', location.pathname + location.search + '#' + to); } catch {} }
     setVer(v => v + 1);
-    setLocked(false);
+    setLocked(false); setAsking(false);
     if (!api.localTrusted()) pk.prepareFresh().catch(() => {});
   };
   const tryAuto = () => {
@@ -169,10 +174,12 @@ function Root() {
     pk.arm();
     api.ready().then(() => api.localTrusted() ? 'ok' : pk.resume()).then((r) => {
       if (r === 'ok') { linkPlace = true; landed(); return; }
+      setAsking(false);
       if (r !== 'offline') tryAuto();
-    }).catch(() => {});
+    }).catch(() => setAsking(false));
   }, []);
 
+  if (locked && asking) return <div class="auth" aria-busy="true"><SkelLine /></div>;
   if (locked) return <><Lock onIn={landed} connection={fleet.settings.connection} /><Toasts /></>;
   return <FleetProvider adapter={fleet}><Phone key={ver} /></FleetProvider>;
 }
