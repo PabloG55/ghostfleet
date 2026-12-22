@@ -585,7 +585,7 @@ REAL_CLAUDE_EXE="$REAL_CLAUDE"
 # real_claude runs it as the CHILD OF A SHELL THAT CARRIES THE MARK (the trailing `exit` stops bash
 # from exec-ing the command in place), and that shell WRITES THE MARK DOWN first: its own pid, as
 # a file in $RC_OK, which the watcher reads instead of an environment that may be gone. A quick
-# start is often seen only as it exits, when ps lists it as `(claude.exe)` and its environment and
+# start could be seen only as it exits, when ps lists it as `(claude.exe)` and its environment and
 # its marked shell's are already unreadable: read as unmarked, a sanctioned `claude plugin --help`
 # was this run's in 2 of 20 runs of the mod group alone (0 of 30 since). A file outlives both
 # (test/helpers/real-claude-watch.mjs says how an entry is retired). rc_marked is the shell, for
@@ -13729,6 +13729,10 @@ fi
 # them, and an environment that could not be read was read as unmarked. The marked shell now
 # writes its pid down before it starts anything (rc_marked, §0) and the watcher honours that
 # while the shell is in the table (test/helpers/real-claude-watch.mjs).
+#   ALIVE, IT IS A CANDIDATE NOW. macOS's `comm` is the name a process was started as, so the
+# watcher asks the kernel's name (`ucomm`) as well, and judges a running claude while its
+# environment can still be read. The line it prints for one holds its arguments and never its
+# environment, which can hold tokens. Some rows ask the real `ps` about a copied shell.
 #   A real machine shows that moment by luck, so the verdicts are asked of tables written out by
 # hand (test/helpers/real-claude-watch-check.mjs), each with its other direction beside it: no
 # mark anywhere is still this run's, alive or leaving. WATCHED GOING RED, one break at a time:
@@ -13743,7 +13747,7 @@ if command -v node >/dev/null 2>&1; then
   is "real-claude-watch-check ran"    "0" "$rcwrc"
   is "...without complaining"         ""  "$(head -2 "$RCW/err" | tr '\n' ' ' | sed 's/ *$//')"
   is "...and produced its checks"     "yes" \
-     "$([ "$(grep -c . "$RCW/out")" -ge 13 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
+     "$([ "$(grep -c . "$RCW/out")" -ge 38 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$RCW/out"

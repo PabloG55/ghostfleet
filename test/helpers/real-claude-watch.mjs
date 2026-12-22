@@ -5,7 +5,8 @@
 //
 // `watch` samples the process table until it is killed and appends one line to <out file> for
 // each real claude it sees that is this run's. `scan` is one sample, printed. A line is
-// "<pid> <command>", then whether its environment could be read, then its parents up to the suite.
+// "<pid> <arguments>", then whether its environment could be read, then its parents up to the
+// suite. NEVER ANY OF ITS ENVIRONMENT, which decides the verdict and can hold tokens.
 //
 // WHY A SAMPLER. The suite puts a stand-in `claude` first on PATH so a machine with Claude
 // installed answers like a CI runner (run.sh, §0). That is a wall, and a wall is a promise until
@@ -18,8 +19,8 @@
 // this suite, for a start), so "a claude exists" means nothing. A process counts when the suite
 // is its ancestor, or its environment names the run directory (every HOME this run hands out is
 // inside it). It is a claude when the executable IS the real one — its path, or the kernel's name
-// for it in parentheses, `(claude.exe)` — never when it is a shell script that merely has the
-// name `claude`, which is what the stand-in and every group's stub are.
+// for it — never when it is a shell script that merely has the name `claude`, which is what the
+// stand-in and every group's stub are (the kernel names a script by its interpreter).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,16 +31,26 @@ const sh = (cmd, args) => {
   catch (e) { return String(e.stdout || ''); }
 };
 const linux = fs.existsSync('/proc/self/environ');
+const readExe = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/exe`); } catch { return ''; } };
 const MARK = /(^|\s)GF_REAL_CLAUDE_OK=1(\s|$)/;
 // Where an opted-in start writes its mark down, inside the run dir (run.sh, real_claude).
 export const OK_DIR = 'real-claude.ok';
 
-// One reading of the process table: pid -> { pid, ppid, comm }.
+// One reading of the process table: pid -> { pid, ppid, comm, kname }.
+//   TWO NAMES ON macOS. `comm` there is what the process was started as (`claude`, or a link's
+// path), which is not the binary's path, so a claude that was running was no candidate and was
+// mostly seen only as it exited: 6 of 100 quick unmarked starts were named. `ucomm` is the
+// kernel's name, taken from the file the link leads to, so it says `claude.exe` for as long as
+// the process lives. Linux's `comm` already is the kernel's name, so nothing is added there.
+//   Both names can hold spaces, so the pid is asked for a second time BETWEEN them: the line is
+// split where a process's own pid comes round again, with no guess about column widths.
 export function listPs() {
   const rows = new Map();
-  for (const l of sh('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'comm=']).split('\n')) {
-    const m = l.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
-    if (m) rows.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), comm: m[3] });
+  const cols = linux ? ['pid=', 'ppid=', 'comm='] : ['pid=', 'ppid=', 'ucomm=', 'pid=', 'comm='];
+  const re = linux ? /^\s*(\d+)\s+(\d+)\s+()(.*)$/ : /^\s*(\d+)\s+(\d+)\s+(.*?)\s+\1\s+(.*)$/;
+  for (const l of sh('ps', ['-A', '-ww', ...cols.flatMap((c) => ['-o', c])]).split('\n')) {
+    const m = l.match(re);
+    if (m) rows.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), comm: m[4], kname: m[3] });
   }
   return rows;
 }
@@ -53,24 +64,37 @@ export const readEnv = (pid) => {
   return /^\s*(<defunct>|\([^()]*\))?\s*$/.test(e) ? '' : e;
 };
 
+// WHAT A LINE SHOWS, read without the environment: `ps` with no -E on macOS, /proc/<pid>/cmdline
+// on Linux. '' when there is none to read, and the line then has the listing's `comm`.
+export const readArgs = (pid) => {
+  const a = linux
+    ? (() => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/[\0\n]+/g, ' '); } catch { return ''; } })()
+    : sh('ps', ['-ww', '-p', String(pid), '-o', 'command=']);
+  return /^\s*(<defunct>|\([^()]*\))?\s*$/.test(a) ? '' : a.trim();
+};
+
 // THE VERDICT IS PER PID AND IS GIVEN ONCE. A dev machine runs dozens of real Claudes that are
 // not this run's, and asking `ps -E` about each of them at every sample is a process spawn per
 // claude per 0.3s for the whole run, on a machine where process creation is taxed. So whether a
 // pid is this run's is decided the first time it is seen and remembered; a pid that leaves the
 // table is forgotten, so a reused one is asked afresh. The ancestor rule needs no spawn at all.
-export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
-                          okDir = path.join(run, OK_DIR), now = Date.now }) {
+export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv, argsOf = readArgs,
+                          asLinux = linux, exeOf = readExe, okDir = path.join(run, OK_DIR), now = Date.now }) {
   const suitePid = Number(suite);
   const verdicts = new Map();   // pid -> { mine, line }
-  const marks = new Map();      // pid -> whether its environment carries the mark
+  const envs = new Map();       // pid -> its environment as first read
   const written = new Map();    // pid -> { m: when its mark was written down, gone }
-  // A candidate by name; on Linux `comm` is only the 15-character name a shell script has as much
-  // as the binary, so there the executable itself (/proc/<pid>/exe) is what is compared.
-  const isRealExe = (pid, comm) => {
+  // A candidate by name. THE KERNEL'S NAME IS TAKEN FROM THE REAL BINARY, not assumed: an install
+  // may call it `claude.exe`, `claude` or a version number. The kernel keeps only the first 16
+  // characters on macOS and 15 on Linux. On Linux that name is one a shell script has as much as
+  // the binary, so there the executable itself (/proc/<pid>/exe) is what is compared.
+  const own = real ? path.basename(real).slice(0, asLinux ? 15 : 16) : '';
+  const isRealExe = (pid, { comm, kname }) => {
+    if (own && kname === own) return true;
     if (!comm) return false;
     if (real && comm === real) return true;
     if (/(^|\/|\()claude\.exe\)?$/.test(comm.trim())) return true;
-    if (linux && real && /(^|\/)claude$/.test(comm.trim())) { try { return fs.readlinkSync(`/proc/${pid}/exe`) === real; } catch { return false; } }
+    if (asLinux && real && (comm === own || /(^|\/)claude$/.test(comm.trim()))) return exeOf(pid) === real;
     return false;
   };
 
@@ -80,7 +104,8 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
   // exits in between is printed by its kernel name in parentheses — `(claude.exe)`, and its shells
   // above it `(bash)`. A real claude started by a link (`/opt/homebrew/bin/claude`, which is how
   // real_claude starts it) is listed under that path while it runs, and that path is not the
-  // binary's, so the first time this sees one is often that moment. A `claude plugin --help`
+  // binary's, so when `comm` was all that was asked, the first sight of one was often that
+  // moment (listPs asks the kernel's name too now; a sample can still land there). A `claude plugin --help`
   // lives under 0.1s, and a sample landed on its exit in 2 of 20 runs of the mod group alone:
   // its environment was gone, and so was its marked shell's, which exits the moment it does.
   // Each read as unmarked, so it was this run's — and the red line named a sanctioned start.
@@ -107,7 +132,8 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
     }
   };
   const isWritten = (pid) => { const w = written.get(pid); return !!w && !w.gone; };
-  const markOf = (pid) => { if (!marks.has(pid)) marks.set(pid, MARK.test(envOf(pid))); return marks.get(pid); };
+  const envFor = (pid) => { if (!envs.has(pid)) envs.set(pid, envOf(pid)); return envs.get(pid); };
+  const markOf = (pid) => MARK.test(envFor(pid));
 
   return function scan() {
     const t0 = now();
@@ -116,7 +142,7 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
     // processes: it would forget every verdict and retire every written mark. Skip the sample.
     if (!rows.size) return [];
     for (const pid of verdicts.keys()) if (!rows.has(pid)) verdicts.delete(pid);
-    for (const pid of marks.keys()) if (!rows.has(pid)) marks.delete(pid);
+    for (const pid of envs.keys()) if (!rows.has(pid)) envs.delete(pid);
     readWritten(t0, rows);
     // AN OPTED-IN START COVERS WHAT IT STARTS. `claude plugin test` is a launcher that runs one
     // `claude.exe` worker per test file, and `claude plugin validate` has a `claude.exe` child of
@@ -134,19 +160,20 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
       let v = verdicts.get(pid);
       if (v) return v;
       const r = rows.get(pid);
-      const e = envOf(pid);
+      const e = envFor(pid);
       const under = (() => { for (let p = pid, i = 0; p > 1 && i < 64; p = rows.get(p)?.ppid, i++) if (p === suitePid) return true; return false; })();
       const mine = (under || e.includes(run)) && !exempt(pid);
       let line = '';
       if (mine) {
-        // WHAT WAS SEEN, so a red line can be read without running it again: the command (or
+        // WHAT WAS SEEN, so a red line can be read without running it again: the arguments (or
         // the bare name, when there was nothing left to read), and the parents up to the suite.
+        // Asked only here, of a process about to be named.
         const up = [];
         for (let p = r.ppid, i = 0; p > 1 && i < 8; p = rows.get(p)?.ppid, i++) {
           if (p === suitePid) { up.push('the suite'); break; }
           up.push(`${p} ${rows.get(p)?.comm ?? '?'}`);
         }
-        line = (`${pid} ${e.slice(0, 160) || r.comm}` + (e ? '' : ' [environment unreadable]')
+        line = (`${pid} ${argsOf(pid).slice(0, 160) || r.comm}` + (e ? '' : ' [environment unreadable]')
           + (up.length ? ` < ${up.join(' < ')}` : '')).replaceAll(run, '<run>');
       }
       v = { mine, line };
@@ -155,7 +182,7 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
     };
     const hits = [];
     for (const r of rows.values()) {
-      if (r.pid === process.pid || !isRealExe(r.pid, r.comm)) continue;
+      if (r.pid === process.pid || !isRealExe(r.pid, r)) continue;
       const v = verdictOf(r.pid);
       if (v.mine) hits.push(v.line);
     }
