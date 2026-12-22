@@ -52,6 +52,8 @@ const en = {
       text: `It may have been removed from ${m}'s phones. On ${m}, open ghostfleet and choose Connect a phone to pair again.` }),
     code_spent: (m) => ({ title: 'That code has expired or was already used.',
       text: `On ${m}, open ghostfleet and choose Connect a phone, then scan the new code.` }),
+    pair_timeout: (m) => ({ title: `Pairing with ${m} timed out.`,
+      text: `On ${m}, open ghostfleet and choose Connect a phone, then scan the new code.` }),
     busy: (m) => ({ title: `Too many connections to ${m} right now.`, text: 'Trying again in 30 seconds.' }),
     allowance: (m) => ({ title: `${m} has used up this month's phone connections.`, text: 'It can connect to this phone again on the 1st.' }),
     // The connection dropped after a change was sent and before its answer came. The phone asks the
@@ -174,6 +176,8 @@ const es = {
     forgotten: (m) => ({ title: `${m} ya no reconoce este teléfono.`,
       text: `Puede que lo hayan quitado de los teléfonos de ${m}. En ${m}, abre ghostfleet y elige Conectar un teléfono para vincular de nuevo.` }),
     code_spent: (m) => ({ title: 'Ese código se venció o ya se usó.',
+      text: `En ${m}, abre ghostfleet y elige Conectar un teléfono, y escanea el código nuevo.` }),
+    pair_timeout: (m) => ({ title: `Se acabó el tiempo para vincular este teléfono con ${m}.`,
       text: `En ${m}, abre ghostfleet y elige Conectar un teléfono, y escanea el código nuevo.` }),
     busy: (m) => ({ title: `Hay demasiadas conexiones con ${m} en este momento.`, text: 'Se vuelve a intentar en 30 segundos.' }),
     allowance: (m) => ({ title: `${m} ya usó las conexiones de teléfono de este mes.`, text: 'Podrá conectarse con este teléfono otra vez el día 1.' }),

@@ -175,21 +175,150 @@ test('the code is good once: a second phone with the same link is refused', asyn
   await cli('relay', 'revoke', relayJson().devices.find((x) => x.name === 'second').id);
 });
 
-test('a phone that pairs and leaves before its passkey leaves nothing behind', async () => {
-  const L = await openPairing();
+// ── the passkey step, left and come back to (§6.2) ─────────────────────────
+// A phone that proved the code and lost its session before its passkey. Nothing here waits for a
+// clock: the session ends because the phone goes, and the window's end is moved in relay.json.
+const half = (name) => relayJson().devices.find((x) => x.name === name);
+const hasClient = (id) => readJson(env.GHOSTFLEET_SERVE_CONFIG).clients.some((x) => x.id === `relay-${id}`);
+const editRelay = (fn) => {
+  const file = path.join(RELAY, 'relay.json'), cur = relayJson();
+  fn(cur);
+  fs.writeFileSync(`${file}.swap`, JSON.stringify(cur), { mode: 0o600 }); fs.renameSync(`${file}.swap`, file);
+};
+// Gone: the relay has told the machine, ahead of anything a later connection sends on that link.
+const leave = async (t) => {
+  const { streams } = router.machines.get(machine), n = streams.size;
+  t.close();
+  await until('the relay to see the phone go', () => streams.size < n);
+};
+async function leftHalfway(name) {
+  const L = await openPairing(), end = relayJson().pair.exp;
   const a = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
   const t = await connect(a, { code: L.code });
-  await t.send({ t: 'pair', name: 'halfway' });
-  const p = await t.next((h) => h.t === 'paired');
-  assert.ok(p.header.challenge);
-  assert.ok(relayJson().devices.some((x) => x.name === 'halfway' && x.pending), 'paired, its passkey still to come');
+  const p = await t.offer(name);
+  assert.ok(p.challenge, JSON.stringify(p));
+  assert.ok(half(name)?.pending, 'paired, its passkey still to come');
+  await leave(t);
+  return { L, a, p, end };
+}
+
+test('a phone that lost its session before its passkey comes back by its own key and finishes, on a new challenge', async () => {
+  const { L, a, p, end: whole } = await leftHalfway('halfway');
+  assert.equal(relayJson().pair, null, 'the code it used stays spent');
+  assert.equal(half('halfway').exp, whole, 'its time is the window\'s own');
+  // Most of it already gone: a fresh five minutes would be the same second as the window's end here.
+  const end = whole - 240;
+  editRelay((cur) => { for (const d of cur.devices) if (d.pending) d.exp = end; });
+  const t = await connect(a);                                    // no code: IK, with the device key
+  const again = await t.offer('halfway');
+  assert.equal(again.t, 'paired', JSON.stringify(again));
+  assert.equal(again.device, p.device, 'the same device, not a second one');
+  assert.notEqual(again.challenge, p.challenge, 'a challenge of this session\'s own');
+  assert.equal(half('halfway').exp, end, 'and coming back adds none');
+  assert.ok(again.left > 0 && again.left <= end - Math.floor(Date.now() / 1000) + 1, `${again.left} seconds left`);
+  // The first session's challenge is not good in this one.
+  const stale = await t.register(p.challenge);
+  assert.equal(stale.t, 'auth_fail', JSON.stringify(stale));
+  const ok = await t.register(stale.challenge);
+  assert.equal(ok.t, 'auth_ok', JSON.stringify(ok));
+  assert.equal((await t.request('GET', '/api/pairs')).status, 200, 'and it is signed in');
+  assert.deepEqual(Object.keys(half('halfway')).filter((k) => /pending|exp|tries|first/.test(k)), [], 'nothing of the half pairing is left on the device');
+  // The code itself still opens nothing, for this phone or for another.
+  for (const x of [a, await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT })])
+    await assert.rejects(connect(x, { code: L.code }), (e) => e instanceof PhoneError && (e.code === 'no_answer' || e.code === 'pair_refused'));
   t.close();
-  await until('the half-paired device to be undone', () => !relayJson().devices.some((x) => x.name === 'halfway'));
-  assert.ok(!readJson(env.GHOSTFLEET_SERVE_CONFIG).clients.some((x) => x.id === `relay-${p.header.device}`), 'and its client with it');
-  // Its key was pinned for a moment; it opens nothing now.
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
+});
+
+test('while a phone is halfway, no other phone gets in: not by the same code, and not without one', async () => {
+  const { L, p } = await leftHalfway('halfway');
+  const b = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
+  await assert.rejects(connect(b, { code: L.code }), (e) => e instanceof PhoneError && (e.code === 'no_answer' || e.code === 'pair_refused'));
+  const t = await connect(b);
+  assert.equal((await t.next((h) => h.t === 'bye')).header.reason, 'unknown_device');
+  assert.equal(relayJson().devices.filter((x) => x.pending).length, 1);
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
+});
+
+test('a phone halfway through pairing can finish and do nothing else: a read, a token and an assertion each end its session', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  for (const rec of [{ t: 'req', id: 'r1', method: 'GET', path: '/api/pairs', headers: {}, end: true }, { t: 'auth', token: phoneToken }, { t: 'assert', id: 'x' }, { t: 'recheck', id: 'r1', idem: 'x' }]) {
+    const t = await connect(a);
+    await t.send(rec);
+    await assert.rejects(t.next((h) => h.t !== 'pong'), (e) => e.code === 'closed', `${rec.t} was answered`);
+  }
+  // The control: the same phone, the same moment, and the one thing it may do.
+  const t = await connect(a);
+  assert.equal((await t.offer('halfway')).t, 'paired');
+  t.close();
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
+});
+
+test('a half pairing ends with its window: the device and its client go, and its key opens nothing', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  assert.ok(hasClient(p.device), 'kept until then');
+  editRelay((cur) => { cur.devices.find((x) => x.id === p.device).exp = Math.floor(Date.now() / 1000) - 1; });
+  await until('the half-paired device to be undone', () => !half('halfway'));
+  assert.ok(!hasClient(p.device), 'and its client with it');
   const again = await connect(a);
-  const bye = await again.next((h) => h.t === 'bye');
-  assert.equal(bye.header.reason, 'unknown_device');
+  assert.equal((await again.next((h) => h.t === 'bye')).header.reason, 'unknown_device');
+});
+
+test('its last session may finish past the window\'s end, and no new one starts', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  const t = await connect(a);
+  const again = await t.offer('halfway');
+  editRelay((cur) => { cur.devices.find((x) => x.id === p.device).exp = Math.floor(Date.now() / 1000) - 1; });
+  const late = await connect(a);
+  assert.equal((await late.next((h) => h.t === 'bye')).header.reason, 'unknown_device', 'its key opens no session now');
+  assert.equal((await t.register(again.challenge)).t, 'auth_ok', 'the one that was open finishes');
+  t.close();
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
+});
+
+test('three refused passkeys end a pairing, whichever sessions they came in', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  for (let i = 0; i < 2; i++) {
+    const t = await connect(a);
+    assert.equal((await t.offer('halfway')).t, 'paired');
+    const r = await t.register('not-the-challenge');
+    assert.ok(r.t === 'auth_fail' && r.challenge, JSON.stringify(r));
+    await leave(t);
+  }
+  const t = await connect(a);
+  await t.offer('halfway');
+  await assert.rejects(t.register('not-the-challenge'), (e) => e.code === 'closed', 'the third ends the session it came in');
+  assert.equal((await t.next((h) => h.t === 'bye')).header.reason, 'pair_closed');
+  await until('the pairing to be undone', () => !half('halfway'));
+  assert.ok(!hasClient(p.device));
+});
+
+test('a phone that made its passkey and never heard the answer is told it is done, and signs in with it', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  const t = await connect(a);
+  await t.register((await t.offer('halfway')).challenge);        // the answer the phone will say it never saw
+  await leave(t);
+  const back = await connect(a);
+  const r = await back.offer('halfway');
+  assert.deepEqual([r.t, r.done, r.device, 'challenge' in r], ['paired', true, p.device, false], JSON.stringify(r));
+  assert.equal(r.cred, readJson(env.GHOSTFLEET_SERVE_CONFIG).clients.find((x) => x.id === `relay-${p.device}`).creds[0].id, 'and which passkey it was');
+  assert.equal((await back.request('GET', '/api/pairs')).status, 401, 'told, and not signed in by it');
+  assert.equal((await back.unlock()).t, 'auth_ok');
+  back.close();
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
+});
+
+test('a half pairing outlives a daemon restart, and one an older version left with no end does not', async () => {
+  const { a, p } = await leftHalfway('halfway');
+  await stopDaemon();
+  editRelay((cur) => { cur.devices.push({ id: 'devOldHalf', pub: 'x', client: 'relay-devOldHalf', name: 'old half', created: 0, pending: true }); });
+  await startDaemon('half');
+  await until('the one with no end to be undone', () => !half('old half'));
+  const t = await connect(a);
+  const done = await t.pair('halfway');
+  assert.equal(done.t, 'auth_ok', JSON.stringify(done));
+  t.close();
+  assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
 });
 
 test('five wrong codes close the window, and the right one is refused after', async () => {

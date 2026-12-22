@@ -130,15 +130,21 @@ export class PhoneTunnel {
     await this.send(tamper ? tamper(rec, g) : rec);
     return (await this.next((h) => h.t === 'auth_ok' || h.t === 'auth_fail')).header;
   }
-  // The first records of a pairing: name this phone, then make the passkey on the same session.
-  async pair(name = 'test phone') {
+  // The first records of a pairing: name this phone, then make the passkey on the same session. In
+  // two halves, because a person may leave between them and come back on another session.
+  async offer(name = 'test phone') {
     await this.send({ t: 'pair', name });
-    const r = await this.next((h) => h.t === 'paired' || h.t === 'bye' || h.t === 'auth_fail');
-    if (r.header.t !== 'paired') return r.header;
-    const c = this.phone.passkey.createResult(r.header.challenge);
+    return (await this.next((h) => h.t === 'paired' || h.t === 'bye' || h.t === 'auth_fail')).header;
+  }
+  async register(challenge) {
+    const c = this.phone.passkey.createResult(challenge);
     await this.send({ t: 'register', id: b64u(c.rawId), attestation: b64u(c.attestationObject), client_data: b64u(c.clientDataJSON) });
-    const done = (await this.next((h) => h.t === 'auth_ok' || h.t === 'auth_fail')).header;
-    return { ...done, device: r.header.device };
+    return (await this.next((h) => h.t === 'auth_ok' || h.t === 'auth_fail')).header;
+  }
+  async pair(name = 'test phone') {
+    const p = await this.offer(name);
+    if (p.t !== 'paired') return p;
+    return { ...await this.register(p.challenge), device: p.device };
   }
   close() { try { this.ws.close(1000); } catch {} }
 }

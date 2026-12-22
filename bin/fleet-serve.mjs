@@ -7201,7 +7201,6 @@ async function serve(argv) {
   // RELAY (above): a link while this machine has joined one, matched to relay.json every two
   // seconds, so a join, a revoke or a leave typed in a terminal reaches it without a restart.
   const relaySrv = relayServer();
-  relaySweepPending();
   const relayTick = () => relayKeep(relaySrv).catch((e) => log(`relay: ${e.message}`));
   await relayTick();
   if (relayRun) log(`  relay: ${relayState().url} as ${relayState().label || relayState().machine} · ${relayState().devices.filter((d) => !d.pending).length} device(s)`);
@@ -7336,14 +7335,22 @@ function relayHooks(server) {
   const sc = () => relayScope();
   const room = (ip) => rateRoom('auth', ip, { setHeader() {} });
   const failed = (ip) => { rateBucket('auth', ip).b.n++; };
+  // What the phone needs to make its passkey, for this session. `left` is how long it may still
+  // come back to finish, in seconds because its clock is its own.
+  const paired = (d, tun) => ({ t: 'paired', device: d.id, challenge: newChallenge(sc().rp_id, tun.hash), rp_id: sc().rp_id,
+    user: { id: d.client, name: d.name }, left: Math.max(0, d.exp - now()) });
   return {
     server,
     host() { const s = sc(); return { host: s.host, origin: s.origins[0] || '' }; },
     status(snap) { RS.writeStatus(RELAY_DIR, snap); },
     device(pub) {
-      const d = relayState()?.devices.find((x) => x.pub === pub && !x.pending);
+      const d = relayState()?.devices.find((x) => x.pub === pub);
       const cl = d && clientById(d.client);
-      return d && cl && !cl.revoked ? { id: d.id, client: d.client } : null;
+      if (!d || !cl || cl.revoked) return null;
+      // Paired and not yet holding a passkey: let back in to make it, while its window would still
+      // have been open and not a second longer.
+      if (d.pending) return (d.exp || 0) > now() ? { id: d.id, client: d.client, pending: true } : null;
+      return { id: d.id, client: d.client };
     },
     deviceLive(id) {
       const d = relayState()?.devices.find((x) => x.id === id);
@@ -7381,7 +7388,7 @@ function relayHooks(server) {
         // A window local trust opened alone, before any passkey existed, closes once one does
         // (windowGate, enrolRefusal): the same rule as a code's, on the relay's own door.
         if (w.first && passkeyEnrolled(loadConfig())) { cur.pair = null; return { write: cur, value: null }; }
-        const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true, ...(w.first ? { first: true } : {}) };
+        const d = { id, pub: tun.pub, client: relayClientOf(id), name, created: now(), pending: true, exp: w.exp, ...(w.first ? { first: true } : {}) };
         cur.devices.push(d); cur.pair = null;
         // Which window this phone spent, for the sheet that showed its QR (GET /api/relay/pair).
         cur.pair_used = { wid: w.wid, by: w.by || '', device: id };
@@ -7392,13 +7399,20 @@ function relayHooks(server) {
       c.clients = c.clients.filter((x) => x.id !== dev.client);
       c.clients.push({ id: dev.client, created: now(), revoked: false, creds: [], relay: dev.id, name });
       saveConfig(c);
-      tun.regTries = 0;
       log(`relay: paired '${name}' as device ${dev.id} — waiting for its passkey`);
-      const s = sc();
-      return { device: { id: dev.id, client: dev.client },
-               reply: { t: 'paired', device: dev.id, challenge: newChallenge(s.rp_id, tun.hash), rp_id: s.rp_id, user: { id: dev.client, name } } };
+      return { device: { id: dev.id, client: dev.client }, reply: paired(dev, tun) };
     },
-    // The passkey, made on the bootstrap's page for this device, in the session that paired it.
+    // THE PASSKEY STEP, COME BACK TO (relay.md §6.2). The step waits for a person, and a phone put
+    // down for longer than a session lasts (45 seconds) lost it with the code already spent. The
+    // code stays spent: what opens this session is the device key the code let in, which no other
+    // phone has. A challenge is good in the session it was made for, so each one gets its own.
+    resume(tun) {
+      const d = relayState()?.devices.find((x) => x.id === tun.device.id);
+      if (d?.pending) return { reply: paired(d, tun) };
+      // It has its passkey, and the answer that said so was lost with the session it was sent on.
+      return { reply: { t: 'paired', device: tun.device.id, rp_id: sc().rp_id, done: true, cred: clientById(tun.device.client)?.creds?.[0]?.id || null } };
+    },
+    // The passkey, made on the bootstrap's page for this device, in a session of the pairing's own.
     async register(tun, h) {
       const s = sc(), ip = `relay:${tun.device?.id || 'pairing'}`;
       const d = tun.device && relayState()?.devices.find((x) => x.id === tun.device.id);
@@ -7413,7 +7427,13 @@ function relayHooks(server) {
       const v = verifyRegistration(h, c, tun.ls);
       if (v.error) {
         failed(ip);
-        if (++tun.regTries >= 3) { tun.close('machine_closed', { t: 'bye', reason: 'pair_closed' }); return { reply: { t: 'auth_fail', reason: v.error } }; }
+        // Counted on the device and not on the session, or a new session would be three more tries.
+        const tries = relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: 3 }; x.tries = (x.tries || 0) + 1; return { write: cur, value: x.tries }; });
+        if (tries >= 3) {
+          tun.close('machine_closed', { t: 'bye', reason: 'pair_closed' });
+          relayUndoPair(d.id, 'was refused three times');
+          return { reply: { t: 'auth_fail', reason: v.error } };
+        }
         return { reply: { t: 'auth_fail', reason: v.error, challenge: newChallenge(s.rp_id, tun.hash) } };
       }
       const cl = c.clients.find((x) => x.id === d.client);
@@ -7421,7 +7441,7 @@ function relayHooks(server) {
       cl.creds = [v.cred]; cl.revoked = false;
       enrolNotice(c, cl, v.cred, { how: 'relay', name: d.name });
       saveConfig(c);
-      relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: false }; delete x.pending; delete x.first; return { write: cur, value: true }; });
+      relayUpdate((cur) => { const x = cur?.devices.find((y) => y.id === d.id); if (!x) return { value: false }; for (const k of ['pending', 'first', 'exp', 'tries']) delete x[k]; return { write: cur, value: true }; });
       tun.registered = true;
       const sess = mintSession(cl.id, 'relay-pair', s.rp_id, 'relay');
       tun.token = sess.token;
@@ -7467,6 +7487,7 @@ function relayServer() {
 let relayRun = null;                 // { key, link } while a link runs
 // Start, stop or restart the link to match relay.json: called at start and every two seconds.
 async function relayKeep(srv) {
+  relaySweepPending();
   const r = relayState();
   const key = r && r.identity ? `${r.url}\n${r.machine}\n${r.identity}` : '';
   if (relayRun && relayRun.key !== key) {
@@ -7483,15 +7504,12 @@ async function relayKeep(srv) {
     try { limits = JSON.parse(process.env.GHOSTFLEET_RELAY_LIMITS || '{}'); } catch {}
     const link = new RelayLink({ url: r.url, machine: r.machine, noise, backend, hooks: relayHooks(srv), log,
       linkKey: () => RS.readLinkKey(RELAY_DIR), limits });
-    // A phone that paired and went away before its passkey: undone, so the device it was halfway
-    // to becoming is not left with a pinned key and no way to use it.
-    link.on('tunnel_closed', (tun) => { if (tun.pairing && tun.device && !tun.registered) relayUndoPair(tun.device.id); });
     relayRun = { key, link };
     link.start();
   }
   relayRun?.link.sweepDevices();
 }
-function relayUndoPair(id) {
+function relayUndoPair(id, why = 'did not make its passkey in time') {
   const d = relayUpdate((cur) => {
     const x = cur?.devices.find((y) => y.id === id && y.pending);
     if (!x) return { value: null };
@@ -7503,12 +7521,15 @@ function relayUndoPair(id) {
   const n = c.clients.length;
   c.clients = c.clients.filter((x) => !(x.id === d.client && !(x.creds || []).length));
   if (c.clients.length !== n) saveConfig(c);
-  log(`relay: '${d.name}' left before making its passkey — that pairing is undone`);
+  log(`relay: '${d.name}' ${why} — that pairing is undone`);
 }
-// A daemon that starts with devices still marked pending had them cut off mid-pairing.
+// A phone that paired and never made its passkey is not left with a pinned key and no way to use it.
+// It has until its window's own end to come back (relayHooks device); past that it is undone, unless
+// it is on the line, where it may finish what it is in the middle of. One written with no end, by a
+// version that undid it the moment its session closed, was cut off by the daemon stopping.
 function relaySweepPending() {
-  const r = relayState();
-  for (const d of r?.devices || []) if (d.pending) relayUndoPair(d.id);
+  for (const d of relayState()?.devices || [])
+    if (d.pending && !((d.exp || 0) > now()) && !relayRun?.link.holds(d.id)) relayUndoPair(d.id);
 }
 
 // ── joining: the CLI's and Connect a phone's (POST /api/relay/join) ─────────

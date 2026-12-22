@@ -7,10 +7,17 @@
 // handshake with the key this phone pinned from the QR, and then reads and writes records.
 //
 // A WRONG KEY STOPS HERE AND HAS NO OTHER PATH. A message 1 that does not decrypt under the pinned
-// key, or a machine that closes without answering message 0 (it could not read it, so it does not
-// hold that key), throws `wrong_key` after message 0 and before anything else is sent. Nothing in
+// key, or a machine that twice closes without answering message 0 (it could not read it, so it does
+// not hold that key), throws `wrong_key` after message 0 and before anything else is sent. Nothing in
 // this file, or in the app above it, takes a key that the QR did not give (relay.md §6.6, §11).
 // test/helpers/relay-boot-check.mjs counts the phone's frames at a hostile relay to prove it.
+//
+// WHY TWICE. A close with no answer is two things that look the same from here: a machine that
+// cannot read message 0, and the relay letting go of a computer that fell asleep before it could.
+// Taken for the first, a sleeping computer was called somebody else's. So it is asked once more,
+// with the same key, before anybody is told anything: asleep, the relay now knows and says so
+// (`offline`); without the key, the machine closes again. An answer that does not decrypt is not
+// doubted and not asked about: whoever sent it is not the machine.
 import * as N from '../../../lib/relay/noise.mjs';
 import * as R from '../../../lib/relay/records.mjs';
 import * as P from '../../../lib/relay/protocol.mjs';
@@ -69,7 +76,12 @@ function inbox(ws) {
 
 // Open a tunnel: `device` is this phone's key pair ({priv: CryptoKey, pub}), `pin` the machine's
 // key from the QR (base64url), `code` the QR's pairing code when this is a pairing.
-export async function openTunnel({ relay, machine, pin, device, code = null, be = backend(), timeout = 12000 }) {
+export async function openTunnel(o) {
+  try { return await dial(o); }
+  catch (e) { if (!e?.info?.unanswered) throw e; }
+  return dial(o);
+}
+async function dial({ relay, machine, pin, device, code = null, be = backend(), timeout = 12000 }) {
   const bytes = code ? P.codeBytes(code) : null;
   if (code && !bytes) throw new TunnelError('bad_link');
   let ws;
@@ -98,8 +110,11 @@ export async function openTunnel({ relay, machine, pin, device, code = null, be 
   if (!m1 || !m1.bin) {
     // No message 1. A machine that cannot read message 0 closes the stream at once (lib/relay/
     // machine.mjs _failedHandshake): for a session that is a machine without the pinned key, and
-    // for a pairing a code that is no longer open. A limit says so with its own close.
+    // for a pairing a code that is no longer open. A limit says so with its own close. And a
+    // connection still open on which nobody spoke is a computer that is not answering: the relay
+    // took this phone and passed message 0 on, and has not yet noticed the machine is asleep.
     const why = box.closed?.code;
+    if (!box.closed) throw drop(new TunnelError('offline'));
     if (why === 4000 + P.WHY.limit) throw drop(new TunnelError('busy', { retry_after: 30 }));
     if (why === 4000 + P.WHY.machine_closed) throw drop(new TunnelError(code ? 'code_spent' : 'wrong_key', { unanswered: true }));
     throw drop(new TunnelError('relay_down'));

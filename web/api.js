@@ -493,6 +493,16 @@ export function restoreToken() {
   token = j.t; tokenExp = Number(j.exp);
   return true;
 }
+// Whether there is a session to ask the server about, read without spending it: what the first
+// frame draws hangs on this (phone.jsx Root), and that frame comes before the probe has said which
+// origin is the server, so any origin's copy counts. It says nothing about the session being good.
+export function mayResume() {
+  const live = (exp) => Date.now() / 1000 < Number(exp);
+  if (BRIDGE) return bootLeft && live(BOOT.exp);
+  try {
+    return Object.keys(sessionStorage).some((k) => k.startsWith(`${LS_TOKEN}:`) && live(JSON.parse(sessionStorage.getItem(k))?.exp));
+  } catch { return false; }
+}
 // THE COPY AN OLDER CLIENT LEFT ON THE DEVICE. Every phone that ran the localStorage
 // version still holds a token there, and it outlives this change: not used by anything,
 // but a live bearer on disk until the server's idle window closes. So it is taken off the

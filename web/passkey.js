@@ -387,6 +387,12 @@ export function prepared() { if (inFrame()) return true; return !!prepped && pre
 export function preparing() { return !!prepping; }
 export function prepareError() { return prepErr; }
 export function unlocking() { return !!inflight; }
+// WHOEVER DRAWS unlocking() IS TOLD WHEN IT CHANGES. An automatic attempt starts and ends with no tap,
+// so the lock card had nothing to redraw it: drawn while one was up, its button read "Unlocking…",
+// disabled, and still did after the person closed the sheet, which left no way in but a relaunch.
+const watchers = new Set();
+export function onUnlocking(f) { watchers.add(f); return () => { watchers.delete(f); }; }
+function setInflight(p) { inflight = p; for (const f of [...watchers]) f(); }
 
 export function prepare() {
   if (inFrame()) return Promise.resolve(true);
@@ -438,10 +444,10 @@ export function open({ auto = false, anyKey = false } = {}) {
     // Posted inside the tap, with nothing awaited first: the page may still hold the tap's
     // activation when the message lands, and asks the sensor at once if so (loader.js).
     ceremonies++;
-    inflight = (async () => {
+    setInflight((async () => {
       try { await api.bridgeUnlock({ auto }); return true; }
-      finally { ceremonies--; inflight = null; }
-    })();
+      finally { ceremonies--; setInflight(null); }
+    })());
     return inflight;
   }
   if (!available()) return Promise.reject(new Error(unavailableReason()));
@@ -468,7 +474,7 @@ export function open({ auto = false, anyKey = false } = {}) {
       },
     });
   } catch (e) { ceremonies--; return Promise.reject(e); }
-  inflight = (async () => {
+  setInflight((async () => {
     try {
       const cred = await got;
       if (!cred) throw Object.assign(new Error('the passkey prompt was dismissed'), { name: 'NotAllowedError' });
@@ -486,11 +492,11 @@ export function open({ auto = false, anyKey = false } = {}) {
       }
       return true;
     } finally {
-      ceremonies--; inflight = null;
+      ceremonies--; setInflight(null);
       // Still locked (a refusal, a cancel): have the next tap's challenge ready.
       if (wanted && !api.haveToken()) prepare().catch(() => {});
     }
-  })();
+  })());
   return inflight;
 }
 
