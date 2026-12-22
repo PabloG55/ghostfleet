@@ -2,7 +2,7 @@
 // request becomes an item, one judge call per answered turn closes what the final text
 // addressed, and what is left gets ONE re-prompt, never a second, never after an Esc.
 import { test, expect, mock } from 'claude-code/testing'
-import { upgradeForYou, parseLedger, askOwner, emptyLedger } from '../hooks/ledger.js'
+import { upgradeForYou, parseLedger, askOwner, emptyLedger, listing, answerFromView, turnQuestions } from '../hooks/ledger.js'
 
 const DIR = '/fleet'
 const ID = 'sess-1'
@@ -537,13 +537,12 @@ test('/ledger lists, closes by hand, and clears, without a turn', async ($, on) 
   await start($)
   await type($, 'fix the login redirect')
   await type($, 'also bump the version')
-  // inside their turn they are a count under the list, and `all` lists them, marked
+  // inside their turn they are in the count, and `all` lists them, marked
   const list = await $.command.run({ command: 'ledger', args: '' } as any)
-  expect(list.text).toContain('+2 in the turn answering them')
-  expect(list.text).not.toContain('fix the login redirect')
+  expect(list.text).toBe('Nothing waits on you. 2 the session is working on: /ledger all')
   const all = await $.command.run({ command: 'ledger', args: 'all' } as any)
-  expect(all.text).toContain('fix the login redirect  [this turn]')
-  expect((await $.command.run({ command: 'ledger', args: 'close 1' } as any)).text).toBe('ledger: closed 1')
+  expect(all.text).toMatch(/1\. fix the login redirect +\(you asked \d+s ago, item 1; this turn\)/)
+  expect((await $.command.run({ command: 'ledger', args: 'close 1' } as any)).text).toBe('ledger: closed 1 (“fix the login redirect”)')
   expect((await $.command.run({ command: 'ledger', args: 'close 1' } as any)).text).toBe('ledger: no open item 1')
   expect(book(w).items[0]).toEqual(expect.objectContaining({ state: 'done', closedBy: 'person' }))
   await $.command.run({ command: 'ledger', args: 'clear' } as any)
@@ -881,9 +880,13 @@ test('a failing judge is on the band and in /ledger; a working one clears it', a
   w.judge = () => ({ isAnswered: true, text: 'Sure! Item 1 looks done.', usage: {} })
   await $.turn.complete(done('t1', 'Refactored.'))
   await settle(clock)
-  expect(await band($)).toContain('ledger · judge failing: reply was not the JSON asked for · 2 open')
+  expect(await band($)).toContain('/ledger · judge failing: reply was not the JSON asked for · 2 open')
   expect(await band($, 30)).toContain('judge failing')
-  expect((await $.command.run({ command: 'ledger', args: '' } as any)).text)
+  // the person's plain list is theirs alone; `all` and `history` say what is wrong with the rest
+  expect((await $.command.run({ command: 'ledger', args: '' } as any)).text).not.toContain('FAILING')
+  expect((await $.command.run({ command: 'ledger', args: 'all' } as any)).text.replace(/\s+/g, ' '))
+    .toContain('The judge that closes items is FAILING: reply was not the JSON asked for')
+  expect((await $.command.run({ command: 'ledger', args: 'history' } as any)).text)
     .toContain('last judge: FAILING, failed open: reply was not the JSON asked for')
   expect(rec(w).ledger.judge_failing).toBe('reply was not the JSON asked for')
   // the next judge call works: the band drops the failure, the listing says ok
@@ -892,9 +895,9 @@ test('a failing judge is on the band and in /ledger; a working one clears it', a
   await $.turn.complete(done('t2', 'Refactored the parser.'))
   await settle(clock)
   const after = await band($)
-  expect(after).toContain('ledger · 1 open')
+  expect(after).toContain('/ledger · 1 open')
   expect(after).not.toContain('judge failing')
-  expect((await $.command.run({ command: 'ledger', args: '' } as any)).text).toContain('last judge: ok, 2 items in 1 call')
+  expect((await $.command.run({ command: 'ledger', args: 'history' } as any)).text).toContain('last judge: ok, 2 items in 1 call')
   expect(rec(w).ledger.judge_failing).toBeUndefined()
 })
 
@@ -996,7 +999,7 @@ test("what the agent asks the PERSON to do is not its promise", async ($, on) =>
   ])
   await turn($, clock, 't1', "I'll rerun the acme-api smoke test.\n\nStill waiting on you:\n- Run npm login && npm publish\n- Type /reload-plugins between turns")
   expect(w.judged[0]).toContain('waiting on you')
-  expect(w.judged[0]).toContain('"by":"agent|person"')
+  expect(w.judged[0]).toContain('"by":"agent|person|other"')
   expect(openPromises(w).map((i: any) => i.text)).toEqual(['rerun the acme-api smoke test'])
 })
 
@@ -1130,7 +1133,7 @@ test('decision 3: the gate names only the latest prompt; an item from two prompt
   expect(nags(w).map(n => n.text.split('\n')[1])).toEqual(['2. "bump the version"', '3. "write the changelog line"'])
   expect(book(w).items.map((i: any) => [i.id, i.state, Boolean(i.gated)])).toEqual([['1', 'open', false], ['2', 'open', true], ['3', 'open', true]])
   // and it is still on the band and in /ledger
-  expect((await $.command.run({ command: 'ledger', args: '' } as any)).text).toContain('rename the config key')
+  expect((await $.command.run({ command: 'ledger', args: 'all' } as any)).text).toContain('rename the config key')
 })
 
 test('decision 3: a message queued over a turn joins that prompt, and a fleet-delivered prompt is a prompt of its own', async ($, on) => {
@@ -1222,7 +1225,7 @@ test('decision 5: a ledger written before the hybrid is closable by the tools, a
   expect(nags(w).length).toBe(1)
   expect(nags(w)[0].text).toContain('4. "look at the logs"')
   expect(nags(w)[0].text).not.toContain('rotate the token')
-  const all = (await $.command.run({ command: 'ledger', args: 'all' } as any)).text
+  const all = (await $.command.run({ command: 'ledger', args: 'history' } as any)).text
   expect(all).toContain('(agent: README.md updated in commit 9f8e7d)')
   expect(all).toContain('(person)')
 })
@@ -1276,7 +1279,7 @@ test('an item the turn reported in progress is never re-prompted, and stays open
   const it = book(w).items[0]
   expect([it.state, Boolean(it.gated), it.progress?.turnId]).toEqual(['open', false, 't1'])
   expect(rec(w).ledger).toEqual(expect.objectContaining({ open: 1 }))
-  expect((await $.command.run({ command: 'ledger', args: '' } as any)).text).toContain('[in progress')
+  expect((await $.command.run({ command: 'ledger', args: 'all' } as any)).text).toContain('; in progress')
   // a later turn still judges it, and still does not re-prompt it, even when it says nothing of it
   w.judge = verdictOf(() => 'open')
   await clock.advance(COOLDOWN)
@@ -1795,7 +1798,7 @@ test('an item waiting on the person a day untouched is still theirs, on the note
   await type($, 'status?')
   expect(notes(w)[notes(w).length - 1]).toContain('4 (waiting on them 2d)')
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 2 }))
-  const all: any = await $.command.run({ command: 'ledger', args: 'all' } as any)
+  const all: any = await $.command.run({ command: 'ledger', args: 'history' } as any)
   expect(all.text).toContain('publish the acme-api client')
   const shut: any = await $.command.run({ command: 'ledger', args: 'close 1' } as any)
   expect(shut.text).toBe('ledger: closed 1')
@@ -2040,7 +2043,7 @@ test('twenty numbered questions at the end of a turn are twenty items for the pe
   expect(itemsOf(w.judged[0])).not.toContain('use the new client?')
   expect(itemsOf(w.judged[0])).toContain('plan the acme-api migration')
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 20 }))
-  expect(await band($)).toContain('· 20 for you')
+  expect(await band($)).toContain('20 for you · /ledger · 1 open')
   // the other direction: a turn that ends on an offer list asks nothing
   await clock.advance(COOLDOWN)
   await type($, 'and list what shipped')
@@ -2070,7 +2073,7 @@ test('"1" answers exactly question 1 of the turn that asked; "sí al 3" and "5: 
   expect([3, 5].map(n => byN().get(n).state)).toEqual(['done', 'done'])
   expect(byN().get(5).answer.text).toContain('use JSON')
   expect([2, 4, 6, 20].map(n => byN().get(n).state)).toEqual(['open', 'open', 'open', 'open'])
-  expect(await band($)).toContain('· 17 for you')
+  expect(await band($)).toContain('17 for you · /ledger')
 })
 
 test('the judge cannot close a question as done, nor a request whose missing piece is the person', async ($, on) => {
@@ -2187,8 +2190,8 @@ test('/ledger answer records the choice and tells this session, bound to the ite
   const listed: any = await $.command.run({ command: 'ledger', args: '' } as any)
   // the card in the pane: its plain words, then each option on its own line, the recommended starred
   expect(listed.text).toContain('Two toolbox scripts still call v1')
-  expect(listed.text).toMatch(/★ a\) turn them off this Friday {2}\(recommended\)/)
-  expect(listed.text).toContain('/ledger answer <id> <option>')
+  expect(listed.text).toMatch(/★ a\) turn them off this Friday \(recommended\)/)
+  expect(listed.text).toContain('Reply "1 a" or "1 b"')
   const said: any = await $.command.run({ command: 'ledger', args: 'answer 1 b' } as any)
   expect(said.text).toContain('1 answered: b) wait a month; this session is told')
   await settle(clock)
@@ -2250,6 +2253,187 @@ test('a turn that asked by cards: its cards are its questions, its words make no
   expect(after.map((i: any) => [i.state, i.answer?.option ?? ''])).toEqual([['done', 'b'], ['open', '']])
 })
 
+// ── /ledger IS THE PERSON'S LIST ─────────────────────────────────────────────
+// It printed eighteen rows of the session's own work above the three that waited on the person who
+// typed it. These rows: only theirs, numbered, and a number typed under it answers the row that
+// carried it, whatever turn asked it and whatever the last turn numbered.
+const led = async ($: any, args = '') => String(((await $.command.run({ command: 'ledger', args } as any)) as any).text)
+const ask = (id: string, text: string, at: number, extra: object = {}) => ({ id, text, at, turnId: `old${id}`, state: 'open', source: 'question', via: 'judge', ...extra })
+const work = (id: string, text: string, at: number, extra: object = {}) => ({ id, text, at, turnId: 'old', state: 'open', source: 'user', ...extra })
+// Three of theirs from three turns, two of them "1" where they were asked, among the session's own.
+const MIXED = JSON.stringify({ v: 1, seq: 9, forYouV: 99, items: [
+  work('1', 'fix the login redirect', 100_000),
+  ask('2', 'Rotate the staging key in the acme-web dashboard', 200_000),
+  work('3', 'bump the acme-api version', 300_000),
+  ask('5', 'Should billing-svc keep the webhook log for 30 days?', 400_000, { via: 'numbered', n: 1 }),
+  ask('7', 'Which store should billing-svc use?', 500_000, { via: 'numbered', n: 1, options: [{ key: 'a', text: 'sqlite' }, { key: 'b', text: 'postgres' }] }),
+  work('8', 'merge the export PR when it is green', 600_000, { source: 'promise' }),
+  work('9', 'write the changelog line', 700_000, { state: 'done', closedBy: 'person', closedAt: 800_000 }),
+] })
+const stateOf = (w: World) => asksOf(w).map((i: any) => `${i.id}:${i.state}`).join(' ')
+const mixed = async ($: any, on: any, text = MIXED) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  w.files.set(LEDGER, text)
+  w.judge = verdict(() => 'open')
+  await start($)
+  return { clock, w }
+}
+
+test('/ledger shows only what waits on the person, numbered, each with the reply that answers it, and the rest is one line', async ($, on) => {
+  await mixed($, on)
+  expect(await led($)).toBe([
+    '3 for you:',
+    '',
+    '1. Rotate the staging key in the acme-web dashboard',
+    '   Reply "1: your answer"',
+    '',
+    '2. Should billing-svc keep the webhook log for 30 days?',
+    '   Reply "2: your answer"',
+    '',
+    '3. Which store should billing-svc use?',
+    '     a) sqlite',
+    '     b) postgres',
+    '   Reply "3 a" or "3 b"',
+    '',
+    '3 more the session is working on: /ledger all',
+  ].join('\n'))
+  // everything open, theirs first and numbered the same, and no closed item
+  const all = await led($, 'all')
+  expect(all).toContain('3. Which store should billing-svc use?')
+  expect(all).toMatch(/^3 more the session is working on:\n4\. fix the login redirect .*\n5\. bump the acme-api version .*\n6\. merge the export PR when it is green \(promise /m)
+  expect(all).not.toContain('write the changelog line')
+  // the closed ones too: what `all` used to print
+  expect(await led($, 'history')).toContain('write the changelog line')
+})
+
+test('/ledger with nothing for the person is one line, with the count of the rest', async ($, on) => {
+  await mixed($, on, JSON.stringify({ v: 1, seq: 2, forYouV: 99, items: [work('1', 'fix the login redirect', 100_000), work('2', 'look at the logs', 100_000, { state: 'waiting' })] }))
+  expect(await led($)).toBe('Nothing waits on you. 2 the session is working on: /ledger all')
+  await led($, 'clear')
+  await led($, 'close 2')
+  expect(await led($)).toBe('Nothing waits on you, and the session has nothing open.')
+})
+
+test('"2" typed after /ledger answers the second row it showed, not the second question of some turn, and the session is told which item that was', async ($, on) => {
+  const { w } = await mixed($, on)
+  await led($)
+  await type($, '2')
+  expect(stateOf(w)).toBe('2:open 5:done 7:open')
+  const told = notes(w)[notes(w).length - 1]
+  expect(told).toContain('2 = ledger item 5, "Should billing-svc keep the webhook log for 30 days?": answered with its number alone, and closed on their list')
+  expect(told).toContain('already recorded and closed: nobody has to close it')
+  // frozen as printed: row 2 is closed, and "3 b" is still the third row, with its option
+  await type($, '3 b')
+  expect(stateOf(w)).toBe('2:open 5:done 7:done')
+  expect(asksOf(w)[2].answer.option).toBe('b')
+  expect(notes(w)[notes(w).length - 1]).toContain('3 = ledger item 7, "Which store should billing-svc use?": answered, b')
+  // a row already answered is never answered through to another list's
+  await type($, '2: no, 7 days')
+  expect(stateOf(w)).toBe('2:open 5:done 7:done')
+})
+
+test('a number for a row with options that names none of them leaves it open, and the session is told to ask which', async ($, on) => {
+  const { w } = await mixed($, on)
+  await led($)
+  await type($, '3')
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  expect(notes(w)[notes(w).length - 1]).toContain('3 = ledger item 7, "Which store should billing-svc use?": STILL OPEN')
+  // a sentence that starts with a number, a figure and a version are nobody's answer
+  for (const t of ['3 workers died overnight, look at why', '2.4 is out', '2:30 works for the call']) await type($, t)
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+})
+
+test('the numbers /ledger printed stand while turns ask nothing, and give way to a turn that asks or numbers lines of its own', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  await led($)
+  await turnOf($, clock, 't1', 'how is the build?', 'Green on every leg.')
+  await type($, '1: done, rotated it')
+  expect(stateOf(w)).toBe('2:done 5:open 7:open')
+  // a turn that numbers lines and asks nothing: "2" is its second line
+  await led($)
+  await turnOf($, clock, 't2', 'what shipped?', 'Shipped:\n1. the login fix\n2. the export endpoint')
+  await type($, '2: tell me more')
+  expect(stateOf(w)).toBe('2:done 5:open 7:open')
+  // a turn that asks: "1" is its own first question, and not the list's first row
+  await led($)
+  await turnOf($, clock, 't3', 'and the toolbox?', 'Two calls for you:\n\n1. Should toolbox drop node 18?\n2. Should toolbox publish weekly?')
+  const own = openAsks(w).find((i: any) => i.text.includes('drop node 18'))
+  await type($, '1: yes, drop it')
+  expect(asksOf(w).find((i: any) => i.id === own.id).state).toBe('done')
+  expect(stateOf(w)).toContain('2:done 5:open 7:open')
+})
+
+test('"yes", a letter and "yes to all" speak to the list only while nothing has come between', () => {
+  const l = parseLedger(MIXED)
+  const got = (text: string, view: object) => { const r = answerFromView(l, text, { at: 1_000_000, view: { yours: 3, ids: ['2', '5', '7'], chat: 'front', ...view } }); return r && r.ids.join(',') }
+  const one = { ids: ['7'], yours: 1 }
+  // front: the one row takes its letter; a list of several takes "yes to all", but no row with options
+  expect([got('b', one), got('yes', { ids: ['5'], yours: 1 }), got('yes to all', {})]).toEqual(['7', '5', '2,5'])
+  expect([got('b', {}), got('yes', {})]).toEqual([null, null])
+  // later: a number, and nothing else
+  expect([got('b', { ...one, chat: 'later' }), got('yes', { ids: ['5'], yours: 1, chat: 'later' }), got('yes to all', { chat: 'later' })]).toEqual([null, null, null])
+  expect([got('1 b', { ...one, chat: 'later' }), got('2: 30 days', { chat: 'later' })]).toEqual(['7', '5'])
+  // given way: nothing at all; and never a number the list did not print, or one of the session's rows
+  expect([got('2', { chat: '' }), got('4', {}), got('3 b', { ids: ['2', '5', '1'], yours: 2 })]).toEqual([null, null, null])
+})
+
+test('the commands take the numbers the list shows; "#7" is the item\'s own id, and so is a number after history', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  await led($)
+  expect(await led($, 'answer 3 b')).toContain('3 answered: b) postgres')
+  await settle(clock)
+  expect(stateOf(w)).toBe('2:open 5:open 7:done')
+  expect(sends(w)[0][6]).toContain('Re your ledger item 7: ')
+  expect(await led($, 'close #5')).toContain('closed 5')
+  expect(stateOf(w)).toBe('2:open 5:done 7:done')
+  await led($, 'history')
+  expect(await led($, 'close 2')).toBe('ledger: closed 2')
+  expect(stateOf(w)).toBe('2:done 5:done 7:done')
+})
+
+test('the owner\'s "2" from their phone answers the same row of the list', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  await led($)
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: '2: 30 days is right', kind: 'owner' }))
+  await clock.advance(5_000)
+  expect(w.submitted.map(e => e.text)).toEqual(['2: 30 days is right'])
+  expect(stateOf(w)).toBe('2:open 5:done 7:open')
+})
+
+test('the band leads with what waits on the person and names /ledger, at every width it fits, on one row', async ($, on) => {
+  await mixed($, on)
+  expect(await band($)).toContain('3 for you · /ledger · 2 open · oldest')
+  for (const cols of [60, 40, 26]) expect(await band($, cols)).toMatch(/^3 for you · \/ledger/)
+  expect(await band($, 8)).toMatch(/^3\?/)
+})
+
+test('a task for a third person and a bare name out of a list are not questions to the person; what asks them still is', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = promised([
+    { text: 'Sam to call Lee today about the renewal', by: 'other', same: '' },
+    { text: 'Ask the reviewer to confirm the export format', by: 'other', same: '' },
+    { text: '`suite-hang`', by: 'person', same: '' },
+    { text: 'Ask Sam for the signed form', by: 'person', same: '' },
+    { text: 'Owner to confirm the export format', by: 'person', same: '' },
+    { text: 'rerun the acme-api smoke test', by: 'agent', same: '' },
+  ])
+  await turn($, clock, 't1', 'Sam to call Lee today about the renewal. Please ask Sam for the signed form, and confirm the export format. I will rerun the acme-api smoke test.')
+  expect(asksOf(w).map((i: any) => i.text)).toEqual(['Ask Sam for the signed form', 'Owner to confirm the export format'])
+  expect(openPromises(w).map((i: any) => i.text)).toEqual(['rerun the acme-api smoke test'])
+  // and the judge is told there is a third answer, with the doubt on the person's side
+  expect(w.judged[0]).toContain('Mark those "by":"other"')
+  expect(w.judged[0]).toContain('When you cannot tell who has to act, it is "by":"person"')
+})
+
+test('numbered questions in a message the agent wrote to someone else are theirs; the person\'s own, however led in, are kept', () => {
+  const asks = (lead: string) => turnQuestions(`Done.\n\n${lead}\n1. Can you confirm the export format?\n2. Which port does the preview use?`).length
+  for (const lead of ['Message to Sam:', 'I sent the worker this brief:', 'I asked Lee:', '**Mensaje a Sam:**']) expect([lead, asks(lead)]).toEqual([lead, 0])
+  for (const lead of ['Two calls for you:', 'Message to send:', 'Ask Sam:', 'Reply to me with:', 'Questions on the email to customers:', 'Before I message Sam:', '']) expect([lead, asks(lead)]).toEqual([lead, 2])
+})
+
 // A file from before the split: an open request whose last report said it waits on the person
 // was never `waiting`, so it was counted as the session's and the person was never shown it. It
 // is the session's still; what the person must do for it is a step of its own, made on the first
@@ -2264,7 +2448,7 @@ test('an old open item whose report waits on the person stays the session\'s, an
   ] }))
   await start($)
   await type($, 'status?')
-  expect(await band($)).toContain('· 1 for you')
+  expect(await band($)).toContain('1 for you · /ledger')
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 1 }))
   const after = book(w).items
   expect(after.slice(0, 3).map((i: any) => [i.id, i.state])).toEqual([['1', 'waiting'], ['2', 'open'], ['3', 'open']])
@@ -2346,7 +2530,7 @@ test('a waiting-on-you section mid-turn is one item per line, listed again in ot
   // the section after it is not the person's
   expect(asksOf(w).some((i: any) => /preview deploy/.test(i.text))).toBe(false)
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 4 }))
-  expect(await band($)).toContain('· 4 for you')
+  expect(await band($)).toContain('4 for you · /ledger')
   // the same four, worded otherwise and numbered: four, not eight, by the same ids, newest words
   await turnOf($, clock, 't2', 'and now?', REWORDED)
   expect(asksOf(w).length).toBe(4)
@@ -2444,9 +2628,9 @@ test('a request held on the person stays the agent\'s and off the person\'s coun
   expect(steps.map((i: any) => [i.via, i.text])).toEqual([['step', 'Your pick of region for billing-svc']])
   expect(owed.awaits).toEqual([steps[0].id])
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 1 }))
-  expect(await band($)).toContain('· 1 for you')
+  expect(await band($)).toContain('1 for you · /ledger')
   // the agent's own list still has it, as waiting on the step
-  const listed: any = await $.command.run({ command: 'ledger', args: '' } as any)
+  const listed = { text: listing(book(w), 1_000_000 + COOLDOWN) }
   expect(listed.text).toMatch(new RegExp(`^\\s*${owed.id}\\s+waiting\\s+user .*\\[waits on you: ${steps[0].id}\\]`, 'm'))
   expect(listed.text).toContain(`for you (1)`)
   // a new request is no answer to it
@@ -2498,7 +2682,7 @@ test('on the first start after the upgrade, a master\'s last turn shows what it 
   ])
   expect(book(w).forYouV).toBe(2)
   expect(book(w).items[0]).toEqual(expect.objectContaining({ id: '1', state: 'done' }))
-  expect(await band($)).toContain('· 4 for you')
+  expect(await band($)).toContain('4 for you · /ledger')
   // a second read, and a second start: nothing more
   await clock.advance(COOLDOWN)
   await band($)

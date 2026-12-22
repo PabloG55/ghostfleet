@@ -50,10 +50,10 @@ import {
   judgeBatches, JUDGE_TOKENS, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
-  deliverySource, isAppTurn, ledgerChanges, settleQuestions, QUESTION, explainOf,
+  deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
   turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
-  claimCards, answerItem, replyFor, excerpt, personView,
+  claimCards, answerItem, replyFor, excerpt, personView, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
 import { inferFacts, INFER_MODEL, INFER_TOKENS, INFER_MS } from './know-shape.js'
 import {
@@ -721,7 +721,7 @@ async function deliveryTurnStart($, e) {
       // Recorded at its prompt.submit when that hook saw it (so its note could name it);
       // stamped with its turn here. A nudge is never an item.
       if (p.ledgered) await stampItems($, p.ledgered, e.turnId)
-      if (p.ledgered && p.ledgered.length) noteDue = e.turnId
+      if (p.ledgered && p.ledgered.length) { noteDue = e.turnId; viewNoteDue = p.viewNote || '' }
       else if (!p.nudge && !p.explain) await ledgerFleetItem($, p, e.turnId)
     })(), IO_MS * 4, null)
   } else if (p) await expirePending($)
@@ -1440,6 +1440,7 @@ async function refreshPrs($) {
 // mod's own PEEK row: a tree answered without `next(e)` is the whole slot, so the band
 // showing its team used to make every other row above the prompt disappear.
 async function onBandRender($, e, next) {
+  paneCols = Number(e.props.bodyColumns) || paneCols
   if (e.props.hasSurvey) return next(e)
   const { value } = await $.state.get(BAND)
   const team = value ? bandRuns(value, value.prs, e.props.bodyColumns) : null
@@ -1513,6 +1514,11 @@ function startBand($) {
 // turn.complete has resolved, never inside it, so the turn's end never waits on a model.
 
 const LEDGER = /** @type {const} */ ({ plugin: 'ghostfleet', key: 'ledger' })
+// What /ledger last printed (ledger.js personLedger): the ids in the order it numbered them, whose
+// session's, and how the list stands to the chat since (answerFromView). In $.state and not in this
+// module: a reload between the list and the "2" typed under it would read the 2 against another.
+const LEDGER_VIEW = /** @type {const} */ ({ plugin: 'ghostfleet', key: 'ledgerView' })
+let paneCols = 0         // the pane's width as the band was last told it: a command is not told
 const JUDGE_MS = 30_000
 
 let ledgerCfg = null
@@ -1535,6 +1541,7 @@ let personSaid = new Map() // turnId -> the person's message that started it (le
 let askTurn = null       // the turn whose numbered questions a "1" answers (ledger.js settleQuestions);
                          // '' once a later turn put another numbered list in front of the person,
                          // null when not known (a reload): then the newest open question's turn
+let viewTexts = []       // messages the /ledger list took (viewed), not yet started as a turn
 let pastedTexts = []     // prompts a paste marker accounted for (pastedBy), not yet started as a turn
 let turnKinds = new Map() // turnId -> { kind, reply, explain } for a turn the fleet started, not the person
 
@@ -1660,7 +1667,7 @@ async function ledgerStart($) {
   if (!cfg.on) return
   await bounded($, Promise.all([
     $.command.register({
-      name: 'ledger', description: "This session's open requests and promises, and what waits on you; close <id>, explain <id>, clear (no turn)", immediate: true,
+      name: 'ledger', description: 'What waits on you, numbered, and how to answer each; all, history, close <n>, explain <n>, clear (no turn)', immediate: true,
     }),
     // Not deferred: a tool the agent has to go looking for is a tool it forgets to call, and
     // the three schemas together are a few hundred characters.
@@ -1796,11 +1803,18 @@ async function ledgerPromptSubmit($, e, next) {
   const ids = []
   const made = []
   let window = 0
+  // The list /ledger printed, when it is what a number typed now is read by.
+  const view = source === 'user' ? await ledgerView($) : null
+  let seen = null
   let cur = source ? await changeLedger($, l => {
     window = Number(l.window) || 0
     // The person's answer by number settles the question of that number (ledger.js FOR YOU).
-    const answered = source === 'user' ? settleQuestions(l, e.text, { at, choiceTurn: askTurnOf(l) }) : null
+    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view }) : null
     const base = answered ? answered.ledger : l
+    seen = answered && answered.note ? answered : null
+    // An answer to that list is one message about other turns' questions: one item, saying what it
+    // answered (`about`, for the judge), and never a reply folded into the last turn's.
+    if (seen) return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), whole: true, about: seen.about }, ids, made) || base
     // A message that settled a question is that question's answer on record (ownerAnswers);
     // quoted as `asked` on the reply too, it would be the same decision twice.
     return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true, readOnly: via && via.readOnly } : {}) }, ids, made)
@@ -1813,8 +1827,9 @@ async function ledgerPromptSubmit($, e, next) {
   // A status question also carries what is held for the person (ledger.js statusNote):
   // waiting items are on neither the open list nor contextNote, so without it the answer
   // to "whats the status" was whatever the model remembered of the turn that asked.
-  const notes = cur ? promptNotes(cur, e.text, at) : []
+  const notes = [...(seen ? [seen.note] : []), ...(cur ? promptNotes(cur, e.text, at) : [])]
   if (source) notePerson(e.text)
+  if (seen) viewTexts = [...viewTexts, String(e.text || '').trim()].slice(-6)
   const r = await next(notes.length ? { ...e, context: [...(e.context || []), ...notes] } : e)
   if (!ids.length) return r
   if (!r || r.drop !== undefined) {
@@ -1940,7 +1955,9 @@ async function ledgerTurnStart($, e) {
   }
   if (personTexts.includes(said)) {
     personTexts = personTexts.filter(x => x !== said)
-    personStarted(e.turnId, said)
+    // Answered by the list's numbers already: its judge is not asked what else a "2 b" answers.
+    personStarted(e.turnId, viewTexts.includes(said) ? '' : said)
+    viewTexts = viewTexts.filter(x => x !== said)
   }
   await changeLedger($, l => stampTurn(l, e.text, e.turnId))
 }
@@ -1958,12 +1975,18 @@ async function ledgerDelivery($, p) {
   const ids = []
   const made = []
   const source = deliverySource(deliveryKind(p), p.text)
+  // The owner's words from their phone read the same screen: the list /ledger printed answers to
+  // its numbers there too. The note on which is which waits for a tool result, as all of it does.
+  const view = source === 'user' ? await ledgerView($) : null
   if (source) await changeLedger($, l => {
-    const answered = source === 'user' ? settleQuestions(l, p.text, { at, choiceTurn: askTurnOf(l) }) : null
+    const answered = source === 'user' ? settlePerson(l, p.text, { at, choiceTurn: askTurnOf(l), view }) : null
     const base = answered ? answered.ledger : l
+    p.viewNote = (answered && answered.note) || ''
+    if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: true, about: answered.about, readOnly: p.readOnly }, ids, made) || base
     return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
   if (source === 'user') notePerson(p.text)
+  if (p.viewNote) viewTexts = [...viewTexts, String(p.text || '').trim()].slice(-6)
   // `ledgered` is every item it names (its turn stamps them); `ledgerMade` only the ones it
   // created. A delivery that never lands undoes those alone: a brief sent twice folds into the
   // first copy (ledger.js repeatOf), and undoing the second send must not delete the first.
@@ -1980,13 +2003,16 @@ async function ledgerUndo($, ids) {
 // read as a PostToolUse reminder is: a worker handed a brief nearly always calls a tool before
 // it calls ledger_close, and without the note it could not name the brief's item at all.
 let noteDue = ''          // the turn whose first tool result carries the ledger note
+let viewNoteDue = ''      // ...and before it, which of /ledger's rows its message answered
 async function ledgerNoteOnTool($, done) {
   if (!noteDue || noteDue !== currentTurn || !done || done.deny !== undefined || done.isError) return done
   noteDue = ''
+  const seen = viewNoteDue
+  viewNoteDue = ''
   const file = await ledgerPath($)
   const cur = file ? await readLedger($, file) : null
-  const note = cur ? contextNote(cur, await $.clock.now()) : ''
-  return note ? { ...done, context: [...(done.context || []), note] } : done
+  const notes = [seen, cur ? contextNote(cur, await $.clock.now()) : ''].filter(Boolean)
+  return notes.length ? { ...done, context: [...(done.context || []), ...notes] } : done
 }
 
 // Recorded at the turn it started, for a prompt DELIVERY claimed before this process did.
@@ -2058,6 +2084,7 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   }
   if (asks) askTurn = e.turnId
   else if (e.reason === 'answer' && endsOnChoice(last)) askTurn = ''
+  if (e.reason === 'answer') await ledgerViewMoved($, asks || endsOnChoice(last) || ownNumbers(last) ? '' : 'later')
   choiceTurn = e.reason === 'answer' && (asks || endsOnChoice(last)) ? e.turnId : ''
   const choice = found.asks.find(a => a.via === 'choice')
   choiceAsked = choiceTurn ? askedIn(last) || (choice ? choice.text : '') : ''
@@ -2247,6 +2274,30 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   void Promise.resolve($.prompt.submit({ text })).catch(() => {})
 }
 
+// ── what /ledger last printed ──
+async function ledgerView($) {
+  const got = await soon($, $.state.get(LEDGER_VIEW), null)
+  const v = got && got.value
+  return v && v.sid === await $.session.id() ? v : null
+}
+// A turn ended. The list goes on answering commands by its numbers until another is printed;
+// what it answers in the chat narrows, and never widens back (ledger.js answerFromView).
+async function ledgerViewMoved($, chat) {
+  const v = await ledgerView($)
+  if (v && v.chat && v.chat !== chat) await soon($, $.state.set(LEDGER_VIEW, { ...v, chat }), null)
+}
+// "2" in `/ledger close 2` is the row the last list numbered 2, and with none printed, or past its
+// end, the item's own id, as `fleet-ledger` takes it; "#2" is always the id. `say` puts the number
+// the person typed back into the reply, with the item's words so a wrong one is seen.
+async function ledgerRow($, arg) {
+  const m = /^(#?)(\d{1,6})[.):]?$/.exec(String(arg))
+  if (!m) return { id: String(arg), say: t => t }
+  const v = m[1] ? null : await ledgerView($)
+  const id = v && v.ids[Number(m[2]) - 1]
+  if (!id) return { id: m[2], say: t => t }
+  return { id, say: (t, item) => `${id === m[2] ? t : t.replace(new RegExp(`\\b${id}\\b`), m[2])}${item ? ` (“${excerpt(item.text, 60)}”)` : ''}` }
+}
+
 async function onLedgerCommand($, e) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return { text: 'ledger: off (CLAUDE_FLEET_LEDGER=off)' }
@@ -2255,26 +2306,44 @@ async function onLedgerCommand($, e) {
   const words = String(e.args || '').trim().split(/\s+/).filter(Boolean)
   const [verb = 'list', arg] = words
   const nowMs = await $.clock.now()
+  // The person's own list, what waits on them (`all`: and the session's work under it), and the
+  // numbers it printed, kept for the answer. `history` is every item there ever was, by id, so
+  // with it on the screen a number is an id again.
   if (verb === 'list' || verb === 'all') {
     const l = await readLedger($, file)
-    return { text: l ? listing(l, nowMs, { all: verb === 'all' }) : 'ledger: the file could not be read just now' }
+    if (!l) return { text: 'ledger: the file could not be read just now' }
+    const seen = personLedger(l, nowMs, { all: verb === 'all', width: paneCols ? Math.max(24, Math.min(VIEW_WIDTH, paneCols - 6)) : VIEW_WIDTH })
+    await soon($, $.state.set(LEDGER_VIEW, { sid: await $.session.id(), ids: seen.ids, yours: seen.yours, chat: 'front' }), null)
+    return { text: seen.text }
+  }
+  if (verb === 'history') {
+    const l = await readLedger($, file)
+    await soon($, $.state.set(LEDGER_VIEW, null), null)
+    return { text: l ? listing(l, nowMs, { all: true }) : 'ledger: the file could not be read just now' }
   }
   if (verb === 'close' && arg) {
-    let found = false
-    await changeLedger($, l => { const n = closeByHand(l, arg, nowMs); found = Boolean(n); return n })
-    return { text: found ? `ledger: closed ${arg}` : `ledger: no open item ${arg}` }
+    const { id, say } = await ledgerRow($, arg)
+    let item = null
+    await changeLedger($, l => { const n = closeByHand(l, id, nowMs); item = n ? l.items.find(i => i.id === id) : null; return n })
+    return { text: item ? say(`ledger: closed ${id}`, item) : say(`ledger: no open item ${id}`) }
   }
   if (verb === 'clear') {
     await changeLedger($, l => clearOpen(l, nowMs))
     return { text: 'ledger: every open item closed (the history stays in the file)' }
   }
-  if (verb === 'explain' && arg) return { text: await explainItem($, arg, nowMs) }
-  // /ledger answer <id> <option|words>, and /ledger <id> <option> for short.
-  if (verb === 'answer' || /^\d+$/.test(verb)) {
-    const [id, ...said] = verb === 'answer' ? words.slice(1) : words
-    if (id && said.length) return { text: await answerFromPane($, id, said.join(' '), nowMs) }
+  if (verb === 'explain' && arg) {
+    const { id, say } = await ledgerRow($, arg)
+    return { text: say(await explainItem($, id, nowMs)) }
   }
-  return { text: 'usage: /ledger [list|all|close <id>|explain <id>|answer <id> <option or words>|clear]' }
+  // /ledger answer <n> <option|words>, and /ledger <n> <option> for short.
+  if (verb === 'answer' || /^#?\d+[.):]?$/.test(verb)) {
+    const [n, ...said] = verb === 'answer' ? words.slice(1) : words
+    if (n && said.length) {
+      const { id, say } = await ledgerRow($, n)
+      return { text: say(await answerFromPane($, id, said.join(' '), nowMs)) }
+    }
+  }
+  return { text: 'usage: /ledger [all|history|answer <n> <option or words>|explain <n>|close <n>|clear], <n> as the list numbers it' }
 }
 
 // /ledger answer <id> <option|words>: the person answers an item from this session's own pane, and

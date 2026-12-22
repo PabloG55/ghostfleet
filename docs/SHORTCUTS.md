@@ -498,7 +498,7 @@ work at stack width, and the governor's 5h usage scrape cannot read a pane narro
 | `fleet-list` | live sessions + status |
 | `fleet-inbox` | who needs attention / who finished |
 | `fleet-know [<project>\|waiting\|touched <path>\|find <text>] [--at <time>]` | the fleet's memory: one page on where a project stands and why, across every profile and paired machine ([docs/MEMORY.md](MEMORY.md)); `fleet-know privacy` for its include/private/sealed/exclude switch, `fleet-know mark` to correct what a row was read as |
-| `fleet-ledger [s] [list\|all\|close <id>\|clear]` | a Claude session's open requests and promises (the mod's ledger); `/ledger` inside the session |
+| `fleet-ledger [s] [list\|all\|close <id>\|clear]` | a Claude session's open requests and promises (the mod's ledger). Inside the session `/ledger` shows what waits on you, numbered; `/ledger all` everything open, `/ledger history` the closed ones too |
 | `fleet-spawn <n> --new --prompt "..."` | isolated worker (new worktree) |
 | `fleet-spawn <n> --reuse <wt>` | reuse a free worktree |
 | `fleet-send <s> "..."` | new task (only if the session is free) |

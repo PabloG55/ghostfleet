@@ -1850,7 +1850,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   the phone's bridge) is made `inTurn`. While the mark holds it is **not** on the band, in
   the record's count, in the note, or in the list held for the person, and the agent spends
   no tool call on it; it **is** judged at the turn's end like any open item, and
-  `/ledger all` lists it as `[this turn]` (`/ledger` counts it in a line of its own). The end
+  `/ledger all` lists it as `this turn` (`/ledger` has it in its count). The end
   of the turn that answers it settles it: `done` or `not-done` closes it as before; any other
   verdict, a judge that failed or never ran (`-p`, a crash), and an Esc drop the mark, and from
   then on it is owed exactly as before, the gate included. A message typed over a running
@@ -1884,7 +1884,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   measured on one fleet, 40% of all closed items were judge-closed with no proof, and in one
   weekend every "done" across 23 workers was, with nothing merged. A brief the judge reads
   as done stays **open**, carries `answered: { at, turnId, reason }`, and shows as
-  `[answered, no proof]` in `/ledger` and `fleet-ledger list`; the judge may still keep it
+  `answered, no proof` in `/ledger all` and `fleet-ledger list`; the judge may still keep it
   open, report it in progress, or hold it waiting. The person's own messages and the
   agent's promises are judged exactly as before. Not retroactive: items closed before this
   keep their state. An item a stopped worker's ledger carried to its lead is `fleet` too (see
@@ -1896,8 +1896,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   strict JSON: each item `done`, `in-progress` (the turn reported its state and the work
   goes on elsewhere: a worker, a build, CI, the person's pick), `not-done` (said so, **with
   a reason**), or `open` (the turn did not address it), and whether the turn ends waiting on
-  the person (`waitingOnPerson`). An `in-progress` item stays open, marked `[in progress]`
-  in `/ledger`, and is judged again on later turns. A part
+  the person (`waitingOnPerson`). An `in-progress` item stays open, marked `in progress`
+  in `/ledger all`, and is judged again on later turns. A part
   an item itself put off ("not in this reply") is not owed yet. A bare "go ahead" or "thanks"
   closes once the agent acted. **A turn in which the agent closed items and left nothing
   open makes no call at all** (a close from Bash, `fleet-ledger close`, counts by its time:
@@ -1929,7 +1929,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   typed at an idle prompt or delivered by `fleet-send`, plus every message typed over the
   turn it started (those queue behind it, so that turn's end is not gated and the next turn
   answers them together), plus what `ledger_add` added. **An older open item is never
-  re-prompted**: it stays on the band and in `/ledger`, closable by the agent, the judge or
+  re-prompted**: it stays on the band and in `/ledger all`, closable by the agent, the judge or
   the person. A ledger written before prompts were numbered has no item in any window, so
   none of its items is ever re-prompted. The bound is in the data: an item carries `gated`
   once asked, and is never asked again, across reloads too. Never after Esc (an `aborted`
@@ -1976,7 +1976,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   branch or path. A ledger written before the counter is reported `untallied`.
 - **Two directions: what the agent owes, and what is for you.** `N open` is what the agent
   owes: the person's asks, a lead's briefs, its own promises. One it holds `waiting` on the
-  person is still the agent's: `/ledger` lists it as waiting, with what it waits on, and it is
+  person is still the agent's: `/ledger all` lists it as waiting, with what it waits on, and it is
   never counted for you. `M for you` is what the agent asked OF the person, and only that
   (`source: question`), one item per thing:
   - each numbered question a turn ends on, its options kept as `a`, `b`, `1`, `2`;
@@ -1986,7 +1986,10 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
     starts with the words is prose);
   - a closing choice whose options sit in the line itself ("¿Sigo con 1 (…), 2 (…) o 3 (…)?"),
     one item that "2" answers;
-  - what the judge reads as asked of the person (`"by":"person"`);
+  - what the judge reads as asked of the person (`"by":"person"`). A task for someone else ("Sam
+    to call Lee today") or an instruction the agent wrote to another reader is `"by":"other"` and
+    is kept nowhere; in doubt it is the person's. A line that is only a name (`suite-hang`) is no
+    ask, whoever read it, and numbered questions under "Message to Sam:" are Sam's;
   - and, for a request held on the person, its **step**: what they must do to unblock it, from
     the judge's note, unless the turn's own questions already say it. Answering the step hands
     the request back to the agent; a step whose request moved on closes by itself.
@@ -2023,7 +2026,23 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   briefing's WAITING ON THE OWNER and `fleet-know waiting` all read `forYou()`; `fleet-know`
   reads it from each request's source, so an older event that called a held request the
   owner's is read as the session's.
-- **Explain it to me.** `fleet-ledger [session] explain <id>`, `/ledger explain <id>` and the
+- **`/ledger` is the person's list.** It shows only what waits on them, oldest first, numbered from
+  1, each with its options and the reply that answers it, then one line for the rest:
+  `18 more the session is working on: /ledger all`. `/ledger all` adds that rest under it, and
+  `/ledger history` is every item, closed ones too, by id. Agents, the hooks and `sweep` read
+  `fleet-ledger list`, which did not change. The band leads with the same count and names the
+  command: `3 for you · /ledger · 18 open · …`. It printed the agents' list before, 18 rows of the
+  session's work above the 3 that were the person's.
+  **The numbers are the ones an answer resolves to.** `2`, `2 b` or `2: next week`, typed there or
+  sent from the phone, answers row 2 of the list as it was printed: a row answered since keeps its
+  number. This holds until a later turn asks something or ends on numbered lines of its own; then a
+  number means that turn's again. While nothing has come between, "yes" or a lone letter answers a
+  list of one, and "yes to all" the whole list. A number alone on a row that has options picks none
+  of them, so the row stays open and the session is told to ask which. The session is told which item
+  each number was, because the list is on the screen and not in its conversation. `/ledger answer`,
+  `explain` and `close` take the list's numbers too; `#7` is always the item's own id, and so is a
+  bare number after `/ledger history`, or past the end of the list.
+- **Explain it to me.** `fleet-ledger [session] explain <id>`, `/ledger explain <n>` and the
   Explain button on every for-you card (phone, desk and the team app, through
   `fleet_ledger`) ask the session that raised the item to explain that one item in plain words:
   what is being decided, what each option causes, and which it recommends, in the person's
@@ -2043,7 +2062,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   address stays waiting. **An item waiting on the person never expires**: it stays until they
   answer or drop it. One waiting on anything else (a lead's brief held for a deploy, a
   registry) **expires after 24 hours untouched**: off the phone's queue and the status note at
-  once, written `expired` at the next judged turn, still in `/ledger all` and still closable.
+  once, written `expired` at the next judged turn, still in `/ledger history` and still closable.
   Measured before the expiry: of 35 waiting items within a week, 34 were over a day old and 27
   had three or more messages from the person since; it retired the person's questions with the
   rest, which is why it now spares them. A master's
@@ -2076,8 +2095,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   minutes, each a second row for one ask. A delivery the session refuses undoes only the
   items it created, never the one it folded into.
 - **By hand.** `fleet-ledger [-s socket] [session] [list|all|close <id>|clear]` from any
-  shell, by session name on that fleet or by session id; `/ledger` (same verbs) inside the
-  session, without a turn. `fleet-ledger [session] drop-carried <worker> "<reason>"` drops
+  shell, by session name on that fleet or by session id; `/ledger
+  [all|history|answer|explain|close|clear]` inside the session, without a turn, is the person's. `fleet-ledger [session] drop-carried <worker> "<reason>"` drops
   every item still owed that was carried from one stopped worker, with one reason: the
   person's or the lead's call after reading them, never run on anyone's behalf.
   `fleet-ledger [session] sweep` is for what was answered in the chat before the judge read
