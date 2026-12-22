@@ -1179,12 +1179,13 @@ RAW_MSG="$MSG"
 # into a box someone is typing in would submit their half-written words with this message,
 # and a box that cannot be found may be a permission dialog that a paste would answer.
 UNDIM="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/undim.awk"
+TITLED="${UNDIM%/*}/titled-border.awk"
 _box_state() {                         # 0 empty / 1 typed / 2 no box found
   { if [ -r "$UNDIM" ]; then
       tmux -L "$SOCK" capture-pane -e -p -t "$SESSION" 2>/dev/null | LC_ALL=C awk -f "$UNDIM"
     else
       tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null
-    fi; } | LC_ALL=C awk '
+    fi; } | LC_ALL=C awk -f "$TITLED" | LC_ALL=C awk '
     function isrule(s) { return s ~ /^[ \t]*(─|│|╭|╮|╰|╯)/ && s ~ /────────/ }
     { l[NR]=$0; if (isrule($0)) b[++n]=NR }
     END { if (n < 2) exit 2
@@ -1925,7 +1926,7 @@ done
 in_input() {
   [ -n "$probe" ] || return 2           # nothing but blanks: nothing to look for, so never pressed again
   local pane box; pane="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null)"
-  box="$(printf '%s\n' "$pane" | LC_ALL=C awk '
+  box="$(printf '%s\n' "$pane" | LC_ALL=C awk -f "$TITLED" | LC_ALL=C awk '
     { l[NR]=$0; if ($0 ~ /^[[:space:]]*(─|╭|╰|╮|╯)(─|╭|╰|╮|╯|[[:space:]])*$/) b[++n]=NR }
     END { if (n < 2) exit 2
           for (i = b[n-1] + 1; i < b[n]; i++) print l[i] }')" || return 2

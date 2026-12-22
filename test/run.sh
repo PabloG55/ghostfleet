@@ -19689,6 +19689,7 @@ if command -v awk >/dev/null 2>&1; then
   # the real function, lifted out of the script so the test exercises the shipped code
   eval "$(sed -n '/^squeeze() {/,/^}/p;/^paste_probe() {/,/^}/p;/^in_input() {/,/^}/p' "$ROOT/bin/fleet-send" | sed 's/tmux -L "\$SOCK" capture-pane -p -t "\$SESSION" 2>\/dev\/null/cat "$PANE"/')"
   probe="$(paste_probe 'continue the browser walkthrough on 8120')"
+  TITLED="$ROOT/lib/titled-border.awk"
   ii() { PANE="$1" in_input; echo $?; }
   PANE="$FIX/claude-input-pending.txt";   in_input; is "plain rules: probe still in the box" "0" "$?"
   PANE="$FIX/claude-input-submitted.txt"; in_input; is "plain rules: probe gone = submitted" "1" "$?"
@@ -19952,6 +19953,109 @@ fi
 # reason to look, which is indistinguishable from no worker having finished. Measured on
 # the live fleet: two DONE rows wrote their inbox entries and sent no nudge, and the stamp
 # (written only on a successful send) still read 14 and 22 minutes earlier.
+# ── a session with a title draws it INTO the box's top border ────────────────
+# `──── <title> ─` when it fits, ` <title>… ─` with no leading rule at all when it is cut to the
+# pane. Every reader found the box by a run of rule glyphs, so an idle session read as "no input
+# box" and was skipped. The captures are a real 2.1.354 (claude-titled-*, 56 and 86 columns, with
+# attributes), titled with text holding a ─, a ❯, a $ and an é. The dialogs matter as much: a
+# titled session draws the same line UNDER them, and counted as a border it would pair with the
+# dialog's top rule and make an input box out of a question.
+group "a titled input box is still an input box"
+if command -v awk >/dev/null 2>&1; then
+  TB="$(mktemp -d "$TEST_RUNS.$$.titled.XXXXXX")"
+  eval "$(sed -n '/^_pane_text() {/,/^}/p;/^_input_state() {/,/^}/p' "$ROOT/lib/input-state.sh" \
+          | sed 's|tmux -L "$1" capture-pane -e -p -t "$2" 2>/dev/null|cat "$1"|
+                 s|tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null|cat "$1"|')"
+  eval "$(sed -n '/^_box_state() {/,/^}/p' "$ROOT/bin/fleet-send" \
+          | sed 's|tmux -L "$SOCK" capture-pane -e -p -t "$SESSION" 2>/dev/null|cat "$PANE"|')"
+  eval "$(sed -n '/^squeeze() {/,/^}/p;/^paste_probe() {/,/^}/p;/^in_input() {/,/^}/p' "$ROOT/bin/fleet-send" \
+          | sed 's|tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null|cat "$PANE.plain"|')"
+  CF_UNDIM="$ROOT/lib/undim.awk"; UNDIM="$CF_UNDIM"; TITLED="$ROOT/lib/titled-border.awk"
+  probe="$(paste_probe 'fix')"
+  tbu="$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"
+  [ -n "$tbu" ] || skip "the titled box in a UTF-8 locale" "a UTF-8 locale is not available here"
+  for loc in C $tbu; do
+    for w in 56 86; do
+      for k in empty:0:1 suggest:0:1 draft:1:0 permission:2:2 question:2:2; do
+        IFS=: read -r kind want_state want_in <<< "$k"
+        PANE="$TB/pane"; cp "$FIX/claude-titled-$kind-${w}col-sgr.txt" "$PANE"
+        sed "s/$(printf '\033')\[[0-9;]*m//g" "$PANE" > "$PANE.plain"
+        is "the wake guard, titled $kind at $w, $loc"  "$want_state" "$(export LC_ALL="$loc"; _input_state "$PANE" x; echo $?)"
+        is "fleet-send's hold, titled $kind at $w, $loc" "$want_state" "$(export LC_ALL="$loc"; _box_state; echo $?)"
+        is "...is the pasted prompt still in it, $kind at $w, $loc" "$want_in" "$(export LC_ALL="$loc"; in_input; echo $?)"
+      done
+    done
+  done
+  # the traps are really in the captures: a title cut with no leading rule, one that fits, the
+  # dim suggestion, and the title line under a dialog
+  is "the narrow capture's border starts with no rule glyph" "1" "$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$FIX/claude-titled-empty-56col-sgr.txt" | grep -c '^ fix the flaky login.*… ─')"
+  is "...the wide one's with fewer than the old ten"         "1" "$(sed "s/$(printf '\033')\[[0-9;]*m//g" "$FIX/claude-titled-empty-86col-sgr.txt" | grep -c '^──── fix the flaky')"
+  is "...the suggestion is drawn dim"  "1" "$(LC_ALL=C grep -c "$(printf '\033')\[2mrun the tests again" "$FIX/claude-titled-suggest-56col-sgr.txt")"
+  is "...and a dialog has the title under it" "1 1" \
+     "$(grep -c 'fix the flaky login' "$FIX/claude-titled-permission-56col-sgr.txt") $(grep -c 'fix the flaky login' "$FIX/claude-titled-question-86col-sgr.txt")"
+
+  # the filter itself, both ways. BUILT, not captured: shell mode, and lines that only look like it
+  tbf() { printf '%s\n' "$1" "$2" | LC_ALL=C awk -f "$TITLED" | head -1; }
+  is "a titled border over shell mode is a rule" "──────────" "$(tbf ' deploy notes ─' '! ls')"
+  is "...a typed row that ends like one is not (the box indents it)" "  second ─" "$(tbf '  second ─' '❯ x')"
+  is "...nor a one-space line with no box under it"  " a heading ─" "$(tbf ' a heading ─' '  ⏸ manual mode on')"
+  is "...nor one over a dialog's indented choice"    " a heading ─" "$(tbf ' a heading ─' ' ❯ 1. Yes')"
+
+  # hibernate, the one that decides by it: the real command over a real pane
+  if command -v tmux >/dev/null 2>&1; then
+    tmux -L cf-titled kill-server 2>/dev/null
+    for loc in C $tbu; do
+      for w in 56 86; do
+        for k in empty:empty suggest:empty draft:draft permission:none question:none; do
+          tmux -L cf-titled kill-session -t '=t' 2>/dev/null
+          tmux -L cf-titled new-session -d -s t -x "$w" -y 60 "cat '$FIX/claude-titled-${k%:*}-${w}col-sgr.txt'; sleep 600"
+          sleep 0.4
+          is "fleet-hibernate --composer, titled ${k%:*} at $w, $loc" "${k#*:}" \
+             "$(LC_ALL="$loc" CLAUDE_FLEET_DIR="$TB" "$ROOT/bin/fleet-hibernate" --composer cf-titled t)"
+        done
+      done
+    done
+    tmux -L cf-titled kill-server 2>/dev/null
+  else
+    skip "fleet-hibernate reads a titled box" "tmux missing"
+  fi
+
+  # the node readers of the same border
+  if command -v node >/dev/null 2>&1; then
+    cat > "$TB/j.mjs" <<'JS'
+import fs from 'node:fs';
+const root = process.env.ROOT;
+const L = await import(root + '/lib/limit-resume.mjs');
+const G = await import(root + '/lib/ghosts.mjs');
+const A = await import(root + '/lib/account-login-shape.mjs');
+const fx = (f) => fs.readFileSync(root + '/test/fixtures/' + f, 'utf8');
+const said = Date.parse('2026-01-01T12:00:00Z') / 1000;
+// BUILT: a real limit screen with its composer's top rule replaced by a titled one
+const lines = fx('claude-limit-hit.txt').split('\n');
+const at = lines.findLastIndex((l, i) => /^❯/.test(l) && /^─/.test(lines[i - 1]));
+lines[at - 1] = ' fix the flaky login retry… ─';
+console.log('limit', Boolean(L.limitStop(lines.join('\n'), said)));
+const pane = fx('claude-titled-empty-56col-sgr.txt').replace(/\x1b\[[0-9;]*m/g, '');
+console.log('ghost', G.paneLines(pane).some((l) => /fix the flaky/.test(l)));
+console.log('dialog', G.paneLines(fx('claude-titled-question-56col-sgr.txt')).length > 0);
+// BUILT: the same screen with nothing under the box, so there is no footer to quote instead
+const rows = pane.split('\n');
+const bare = rows.slice(0, rows.findLastIndex((l) => /^─/.test(l)) + 1).join('\n');
+console.log('screen', /done|fix the flaky/.test(A.screenSaid(bare)));
+JS
+    out="$(ROOT="$ROOT" node "$TB/j.mjs" 2>&1)"
+    is "a limit stop is still seen over a titled box"                  "limit true"   "$(grep '^limit' <<< "$out")"
+    is "a ghost's last lines leave the title out"                      "ghost false"  "$(grep '^ghost' <<< "$out")"
+    is "...and keep what a dialog says"                                "dialog true"  "$(grep '^dialog' <<< "$out")"
+    is "a refusal's screen words stop at the box, not the conversation" "screen false" "$(grep '^screen' <<< "$out")"
+  else
+    skip "the node readers of a titled box" "node missing"
+  fi
+  rm -rf "$TB"
+else
+  skip "a titled input box is still an input box" "awk missing"
+fi
+
 group "a skipped wake comes back"
 if command -v tmux >/dev/null 2>&1; then
   ND="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$ND/bin"
@@ -22623,6 +22727,12 @@ if command -v tmux >/dev/null 2>&1; then
   out="$(fa -s cfgas --as quiet-tern "$FA/amber-otter")"; rc=$?
   is "a session that dies on its first line is a failure, said" "1:yes" \
      "$rc:$(fahas "started and closed at once" "$out")"
+
+  # A titled session's border is not a run of rules (lib/titled-border.awk).
+  printf '#!/bin/sh\nprintf "%%s\\n" " Welcome" "" " a title cut to the pane… ─" "❯ " "────────────────────────────────────────"\nexec sleep 120\n' > "$FA/stub/agent-here"
+  out="$(CLAUDE_FLEET_START_TIMEOUT=3 fa -s cfgas --as tall-ibis "$FA/amber-otter")"; rc=$?
+  is "a titled prompt is a started session" "0:yes" "$rc:$(fahas "started 'tall-ibis'" "$out")"
+  tmux -L cfgas kill-session -t '=tall-ibis' 2>/dev/null
 
   # The captured dialog, menu and all: its `❯ No, exit` must not read as a prompt.
   printf '#!/bin/sh\ncat "%s"\nexec sleep 120\n' "$ROOT/test/fixtures/claude-trust.txt" > "$FA/stub/agent-here"
@@ -33333,6 +33443,24 @@ if command -v jq >/dev/null 2>&1; then
   # one-word draft came off together — a draft read as empty, the direction that loses work.
   is "veto: a one-word draft after the no-break space counts" "yes" \
      "$(vyn grep -q 'typed and unsent' <<< "$(draft_says "$FIX/claude-composer-oneword-sgr.txt")")"
+  # ── A TITLED BOX, AND THE WHOLE DECISION ──
+  # A session's title is drawn into the box's top border (the group "a titled input box is still
+  # an input box" says how). Asked of the plan itself, not of one reader: an idle titled session
+  # would sleep, and one with words in its box would not.
+  plan_says() {
+    draft_says "$1" >/dev/null
+    # the note a live agent writes about its conversation: without it the plan stops before the box
+    "$ROOT/test/helpers/live-session.sh" cf-acme-web toolbox 11111111-2222-3333-4444-555555555555 \
+      "$VT" "$VT/tr.jsonl" >/dev/null
+    CLAUDE_FLEET_WAKE_GRACE=0 "$ROOT/bin/fleet-hibernate" -s cf-acme-web --idle-hours 0 --json 2>/dev/null \
+      | jq -r '.[] | select(.slot=="toolbox") | "\(.would_sleep):\(.why)"'
+  }
+  for w in 56 86; do
+    is "plan: a titled empty box at $w would sleep"      "true:" "$(plan_says "$FIX/claude-titled-empty-${w}col-sgr.txt")"
+    is "plan: ...and one holding only a suggestion"      "true:" "$(plan_says "$FIX/claude-titled-suggest-${w}col-sgr.txt")"
+    is "plan: ...one with typed words would not"         "yes"   \
+       "$(vyn grep -qE '^false:.*typed and unsent' <<< "$(plan_says "$FIX/claude-titled-draft-${w}col-sgr.txt")")"
+  done
   tmux -L cf-acme-web kill-server 2>/dev/null
 
   # ── 2. the idle clock read mtime, which moves without anybody typing ──

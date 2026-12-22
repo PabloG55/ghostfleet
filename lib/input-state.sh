@@ -6,12 +6,15 @@
 #
 # The caller sets CF_UNDIM to lib/undim.awk (absent, the plain capture is read: the old reading,
 # never a blinder one) and exports these with `export -f` when a detached `bash -c` needs them.
+# A top border with the session's title in it is made a plain rule (lib/titled-border.awk, which
+# sits beside undim.awk).
 _pane_text() {                        # $1=socket $2=session -> the pane, dim runs removed
+  local titled="${CF_UNDIM%undim.awk}titled-border.awk"
   if [ -r "${CF_UNDIM:-}" ]; then
     tmux -L "$1" capture-pane -e -p -t "$2" 2>/dev/null | LC_ALL=C awk -f "$CF_UNDIM"
   else
     tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null
-  fi
+  fi | if [ -r "$titled" ]; then LC_ALL=C awk -f "$titled"; else cat; fi
 }
 
 # A wake PASTES into a session's input box and presses Enter, so it must only fire when
