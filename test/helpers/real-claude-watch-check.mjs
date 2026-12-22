@@ -130,13 +130,28 @@ is('a running claude outside the suite run is not named', '',
 is('...and is when its environment names the run', '915 claude < 914 tmux',
    hits(make([outside], { 915: `claude HOME=${run}/home` }, { 915: 'claude' })));
 
-// 7. The kernel's name comes from the real binary, whatever it is called, and only its first 16
-//    characters are kept. A script named `claude` has its interpreter's name, so it is no claude.
-for (const [bin, kname] of [['/opt/acme/versions/2.1.0', '2.1.0'], ['/opt/acme/lib/acme-toolbox-long-binary', 'acme-toolbox-lon']]) {
+// 7. The kernel's name comes from the real binary, whatever it is called. macOS keeps 16
+//    characters of it and Linux 15, and BOTH cuts are asked here on every platform: a row that
+//    knew only the Mac's passed on a Mac and failed on both Linux legs. The names are written out,
+//    so a wrong length in the watch cannot agree with itself. A script named `claude` has its
+//    interpreter's name (macOS) or executable (Linux), so it is no claude.
+const LONG = '/opt/acme/lib/acme-toolbox-long-binary';
+const VERSIONED = '/opt/acme/versions/2.1.0';
+const named = '1005 claude auth status < the suite';
+const seen = (t, bin, asLinux, exes = {}) => hits(watcher({ run, suite: SUITE, real: bin, okDir, asLinux,
+  list: () => t, envOf: () => 'HOME=/x', argsOf: () => 'claude auth status', exeOf: (pid) => exes[pid] || '' }));
+for (const [bin, kname] of [[VERSIONED, '2.1.0'], [LONG, 'acme-toolbox-lon']]) {
   const t = table([SUITE, 1, 'bash'], [1005, SUITE, 'claude', kname], [1006, SUITE, '/usr/local/bin/claude', 'bash']);
-  is(`a binary the kernel calls ${kname} is a claude, and a script named claude beside it is not`,
-     '1005 claude auth status < the suite',
-     hits(make([t], { 1005: 'claude auth status', 1006: 'bash claude' }, { 1005: 'claude auth status' }, bin)));
+  is(`macOS: a binary the kernel calls ${kname} is a claude, and a script named claude beside it is not`,
+     named, seen(t, bin, false));
+}
+// Linux has no second name: `comm` is the kernel's, and /proc/<pid>/exe confirms it.
+for (const [bin, comm] of [[VERSIONED, '2.1.0'], [LONG, 'acme-toolbox-lo']]) {
+  const t = table([SUITE, 1, 'bash'], [1005, SUITE, comm], [1006, SUITE, 'claude']);
+  is(`Linux: a binary the kernel calls ${comm} is a claude, and a script named claude beside it is not`,
+     named, seen(t, bin, true, { 1005: bin, 1006: '/usr/bin/bash' }));
+  is(`Linux: ...and another executable of the name ${comm} is not`, '',
+     seen(t, bin, true, { 1005: '/usr/bin/bash', 1006: '/usr/bin/bash' }));
 }
 
 // 8. A dev machine has dozens of claudes that are not this run's, and each is a candidate now:

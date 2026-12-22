@@ -13747,7 +13747,7 @@ if command -v node >/dev/null 2>&1; then
   is "real-claude-watch-check ran"    "0" "$rcwrc"
   is "...without complaining"         ""  "$(head -2 "$RCW/err" | tr '\n' ' ' | sed 's/ *$//')"
   is "...and produced its checks"     "yes" \
-     "$([ "$(grep -c . "$RCW/out")" -ge 34 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
+     "$([ "$(grep -c . "$RCW/out")" -ge 38 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$RCW/out"

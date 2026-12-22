@@ -31,6 +31,7 @@ const sh = (cmd, args) => {
   catch (e) { return String(e.stdout || ''); }
 };
 const linux = fs.existsSync('/proc/self/environ');
+const readExe = (pid) => { try { return fs.readlinkSync(`/proc/${pid}/exe`); } catch { return ''; } };
 const MARK = /(^|\s)GF_REAL_CLAUDE_OK=1(\s|$)/;
 // Where an opted-in start writes its mark down, inside the run dir (run.sh, real_claude).
 export const OK_DIR = 'real-claude.ok';
@@ -78,7 +79,7 @@ export const readArgs = (pid) => {
 // pid is this run's is decided the first time it is seen and remembered; a pid that leaves the
 // table is forgotten, so a reused one is asked afresh. The ancestor rule needs no spawn at all.
 export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv, argsOf = readArgs,
-                          okDir = path.join(run, OK_DIR), now = Date.now }) {
+                          asLinux = linux, exeOf = readExe, okDir = path.join(run, OK_DIR), now = Date.now }) {
   const suitePid = Number(suite);
   const verdicts = new Map();   // pid -> { mine, line }
   const envs = new Map();       // pid -> its environment as first read
@@ -87,13 +88,13 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
   // may call it `claude.exe`, `claude` or a version number. The kernel keeps only the first 16
   // characters on macOS and 15 on Linux. On Linux that name is one a shell script has as much as
   // the binary, so there the executable itself (/proc/<pid>/exe) is what is compared.
-  const own = real ? path.basename(real).slice(0, linux ? 15 : 16) : '';
+  const own = real ? path.basename(real).slice(0, asLinux ? 15 : 16) : '';
   const isRealExe = (pid, { comm, kname }) => {
     if (own && kname === own) return true;
     if (!comm) return false;
     if (real && comm === real) return true;
     if (/(^|\/|\()claude\.exe\)?$/.test(comm.trim())) return true;
-    if (linux && real && (comm === own || /(^|\/)claude$/.test(comm.trim()))) { try { return fs.readlinkSync(`/proc/${pid}/exe`) === real; } catch { return false; } }
+    if (asLinux && real && (comm === own || /(^|\/)claude$/.test(comm.trim()))) return exeOf(pid) === real;
     return false;
   };
 
