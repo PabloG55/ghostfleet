@@ -41783,7 +41783,7 @@ AGENT
   CTD mint acme-app cf-personal-acme-api master personal "$CT/tok.p" > "$CT/id.p"; tokfile p
   st="$(photo p)"; PA="$(body .id)"; PAP="$(apath p "$PA")"
   is "a photo for a turn is stored: 201, in the session's attachment dir" \
-     "201:$FH/.claude/fleet/attach/cf-personal-acme-api.master" "$st:$(dirname "$PAP")"
+     "201:$FF/attach/cf-personal-acme-api.master" "$st:$(dirname "$PAP")"
   photo p >/dev/null; PB="$(body .id)"; PBP="$(apath p "$PB")"
   st="$(post p "$(jq -nc --arg a "$PA" '{client_msg_id:"m-p1",text:"slow: what is in this photo",attachments:[$a]}')")"; IDP="$(body .turn.id)"
   until_ok 40 state_is p "$IDP" running
@@ -43716,7 +43716,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
     is "connect media $CMMODE: no harness errors" "" "$(cat "$CMOUT.err")"
     # A floor: a harness that dies early prints the rows it reached, and every row that did not
     # print is a row that did not fail.
-    case "$CMMODE" in local) CMFLOOR=46 ;; pair) CMFLOOR=27 ;; voice) CMFLOOR=27 ;; *) CMFLOOR=11 ;; esac
+    case "$CMMODE" in local) CMFLOOR=58 ;; pair) CMFLOOR=27 ;; voice) CMFLOOR=27 ;; *) CMFLOOR=11 ;; esac
     is "connect media $CMMODE: assertions ran" "yes" \
        "$([ "$(wc -l < "$CMOUT")" -ge "$CMFLOOR" ] && echo yes || echo "no: $(wc -l < "$CMOUT") rows")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$CMOUT"
@@ -43734,6 +43734,25 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
         console.log([ms, T.NOTE_MAX_S * 1000, M.HEAR_MAX_S, T.NOTE_MAX_S * 32000 + 44 <= A.ATTACH_FILE_MAX_BYTES ? 'yes' : 'no', own].join(':'));" 2>&1)"
 else
   skip "connected apps: photos and voice notes" "node or tmux missing"
+fi
+
+# ONE SERVER, TWO PROFILES. Every upload went under the server's own default fleet dir, so a photo
+# for a session of a second profile was stored in the first one's folder, and nothing said so: the
+# path it handed back worked. A real daemon with a project of each profile, a name both have, and
+# the server started from either side. Watched red on the code before it: 10 of the 20 rows, the
+# other 10 being the first profile's and the refusals, which held already. What a connected app
+# uploads is the group above's.
+group "fleet-serve: an attachment is stored under its own session's profile"
+if command -v node >/dev/null 2>&1; then
+  APR="$(mktemp -d "$TEST_RUNS.$$.attach-profile.XXXXXX")"
+  node "$ROOT/test/helpers/attach-profile-check.mjs" > "$APR/rows" 2> "$APR/err"
+  is "attach-profile helper exits cleanly" "0" "$?"
+  is "attach-profile helper emits every row" "20" "$(wc -l < "$APR/rows" | tr -d ' ')"
+  is "attach-profile helper ran with no errors" "" "$(cat "$APR/err")"
+  while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$APR/rows"
+  rm -rf "$APR"
+else
+  skip "an attachment is stored under its own session's profile" "node missing"
 fi
 
 

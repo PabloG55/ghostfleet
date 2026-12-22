@@ -63,7 +63,7 @@ import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
-import { pairScope } from '../lib/projects.mjs';
+import { pairScope, fleetDirFor } from '../lib/projects.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
 import { createAutomations } from '../lib/automations.mjs';
@@ -1066,13 +1066,15 @@ export function undeliveredText(session, out) {
 // this one put a photo's path FIRST, so its message began with `/` and the mod refused to
 // submit it as a slash command — every photo from that client failed. An installed PWA keeps
 // running the client it cached until it is relaunched, so the server says it too, and says it
-// narrowly: only a leading path under this fleet's attach directory gets a word in front.
-// Anything else that begins with `/` is still the owner typing a command, and is left for
-// the mod to judge — the guard there is not loosened, it is simply not asked about a path.
-export function unslashPhotoPrompt(prompt) {
+// narrowly: only a leading path under the attach directory of the project it is sent to gets a
+// word in front, or under this server's own, where every profile's photos went before /api/attach
+// followed the session's. Anything else that begins with `/` is still the owner typing a command,
+// and is left for the mod to judge — the guard there is not loosened, it is simply not asked
+// about a path.
+export function unslashPhotoPrompt(prompt, t = null) {
   const p = String(prompt ?? '');
-  const root = path.join(process.env.CLAUDE_FLEET_DIR || path.join(os.homedir(), '.claude', 'fleet'), 'attach') + path.sep;
-  return p.startsWith(root) ? `photo: ${p}` : prompt;
+  const roots = [...(t ? [fleetDirFor(t)] : []), defaultFleetDir()].map(d => path.join(d, 'attach') + path.sep);
+  return roots.some(r => p.startsWith(r)) ? `photo: ${p}` : prompt;
 }
 
 async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
@@ -1158,7 +1160,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   if (tool === 'fleet_answer' && !(typeof args.expect === 'string' && args.expect))
     return { status: 409, json: { ok: false, changed: true,
       text: 'the prompt changed: the pane you answered was not showing a prompt (or this app is too old to say which one — reload it). Nothing was sent.' } };
-  if (tool === 'fleet_send') args.prompt = unslashPhotoPrompt(args.prompt);
+  if (tool === 'fleet_send') args.prompt = unslashPhotoPrompt(args.prompt, t);
   // A START IS ONLY FOR A PROJECT WITH NO LEAD, asked of the target fleet's own grid — the same
   // reading its card is drawn from, so this and the button cannot disagree about which lead is
   // there. A lead that is asleep, lost or parked has a conversation a start would abandon: the
@@ -4330,10 +4332,11 @@ async function connectLocal({ method, path: p, query, body, bearer, signal, scop
 }
 
 // POST /api/connect/attachments, after the bearer: lib/attach.mjs's store, into the attachment
-// dir of the session this token talks to, exactly as /api/attach stores the phone's (§4). The
-// app gets an id bound to its token, never the path.
+// dir of the session this token talks to, under that session's own profile (`t`, the registered
+// project), exactly as /api/attach stores the phone's (§4). The app gets an id bound to its
+// token, never the path.
 function connectAttach(token, t, body, { ip, who }) {
-  const r = media.postAttachment({ body, token, fleetDir: defaultFleetDir() });
+  const r = media.postAttachment({ body, token, profile: t.profile });
   if (r.stored) {
     const { path: out, bytes, from, dropped } = r.stored;
     log(`connect: ${token.agent.session} <- ${Math.round(bytes / 1024)} KB ${path.extname(out).slice(1)} from ${token.client}${dropped ? ` (${dropped} older dropped)` : ''}`);
@@ -5837,6 +5840,12 @@ async function api(req, res, url, ip) {
     // string is about to name a directory AND end up inside a prompt that gets pasted into
     // a terminal. Everything else in the path is generated here.
     const session = String(body.session || '');
+    // THE FOLDER IS THE SESSION'S PROFILE'S, never this server's default. One server answers for
+    // every profile, and storing under its own default put a second profile's photos in the first
+    // one's folder: across the line between two accounts, where the session's rename does not look
+    // and its quota counted them apart from what Telegram had stored in the right one. It comes
+    // from the registered project, never from the request.
+    const fleetDir = fleetDirFor(rp.t);
     let buf;
     try { buf = Buffer.from(String(body.data || ''), 'base64'); }
     catch { return send(res, 400, { ok: false, text: "'data' is not base64" }); }
@@ -5846,7 +5855,7 @@ async function api(req, res, url, ip) {
     // Never sniffed or converted: what was sent is what the session reads.
     if (body.kind === 'file') {
       const st = storeFile({ buf, name: typeof body.name === 'string' ? body.name : '', sock: rp.t.sock, session,
-                             fleetDir: defaultFleetDir(), max: PAIR_FILE_MAX_BYTES });
+                             fleetDir, max: PAIR_FILE_MAX_BYTES });
       if (!st.ok) return send(res, st.status, { ok: false, text: st.status === 413
         ? `${st.text}: a file crosses machines inside one signed request, read whole on this side, so it is held to a photo's size` : st.text });
       log(`attach: ${session} <- file ${Math.round(st.bytes / 1024)} KB${st.dropped ? ` (${st.dropped} older dropped)` : ''}`);
@@ -5860,7 +5869,7 @@ async function api(req, res, url, ip) {
       return send(res, 201, { ok: true, path: st.path, bytes: st.bytes, kind: 'file', dropped: st.dropped });
     }
     // lib/attach.mjs: the same store, refusals and quota the Telegram channel uses.
-    const st = storePhoto({ buf, sock: rp.t.sock, session, fleetDir: defaultFleetDir() });
+    const st = storePhoto({ buf, sock: rp.t.sock, session, fleetDir });
     if (!st.ok) return send(res, st.status, { ok: false, text: st.text });
     const { path: out, bytes: size, from: kind, dropped } = st;
     log(`attach: ${session} <- ${Math.round(size / 1024)} KB ${path.extname(out).slice(1)}${dropped ? ` (${dropped} older dropped)` : ''}`);
