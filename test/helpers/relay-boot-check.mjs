@@ -562,7 +562,7 @@ async function as({ standalone }) {
   ({ identifier: scriptId } = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
     if (window.top !== window) return;
     ${standalone ? "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" : ''}
-    const G = window.__gf = { denyCreate: 0, denyGet: 0, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
+    const G = window.__gf = { denyCreate: 0, denyGet: 0, holdGet: 0, sheet: null, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
                               port: [], seen: [], fails: [], beatMs: 0, fired: 0, beats: new Set(), held: null, waits: new Map() };
     // The tunnel's 15-second ping (tunnel.js PING_EVERY), counted, and as often as a row asks
     // (beatMs, read when a connection is made).
@@ -633,6 +633,8 @@ async function as({ standalone }) {
     const U = (x) => (x == null ? null : Uint8Array.from(atob(x), (ch) => ch.charCodeAt(0)).buffer);
     c.get = async (o) => {
       if (G.denyGet > 0) { G.denyGet--; throw new DOMException('a tap is needed', 'NotAllowedError'); }
+      // holdGet: the sensor's sheet is up and stays up until the person closes it (G.sheet()).
+      if (G.holdGet > 0) { G.holdGet--; await new Promise((_, no) => { G.sheet = () => { G.sheet = null; no(new DOMException('the person closed it', 'NotAllowedError')); }; }); }
       const kept = sessionStorage.getItem('__gf_assert');
       if (G.replay && kept) {
         const k = JSON.parse(kept);
@@ -1654,6 +1656,25 @@ try {
     await until(() => b.evaluate(() => window.__gf.held?.length > 0), 20000, 20, 'the client\'s first question');
     return frameEval(() => `${document.querySelector('.auth-card') ? 'a lock card' : 'no lock card'}, ${document.querySelectorAll('button').length} buttons, "${document.body.innerText.trim()}"${document.querySelector('[aria-busy=true]') ? ', busy' : ''}`);
   };
+  // What the lock is showing. A button that cannot be pressed is said as it is, with the card's words.
+  const lockSays = () => frameEval(() => {
+    const card = document.querySelector('.auth-card'), all = document.body.innerText.trim();
+    if (!card) return `no lock card, "${all.slice(0, 200)}"`;
+    const b = card.querySelector('.stack button');
+    const ready = b && !b.disabled && /^Unlock with (Face|Touch) ID$/.test(b.textContent.trim());
+    return `the lock card, ${ready ? 'an unlock button' : !b ? 'no button' : `"${b.textContent.trim()}" ${b.disabled ? 'disabled' : 'enabled'}`}, ${
+      all === document.querySelector('.auth')?.innerText.trim() ? 'nothing else' : `and "${all.slice(0, 200)}"`}${ready ? '' : `; the card reads "${card.innerText.replace(/\s+/g, ' ').trim()}"`}`;
+  });
+  const lockReady = () => until(async () => (await lockSays()).startsWith('the lock card, an unlock button'), 10000, 50, 'the lock and its button');
+  // The machine drops the sign-in while its answer to the client's first question is out: that answer is a 401.
+  const refusedFrame = async (set) => {
+    await waitingFrame();
+    await b.evaluate((k) => { window.__gf[k] = 1; }, set);
+    const up = tap.count(tap.last(), 'up'), dn = tap.count(tap.last(), 'down');
+    await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockL' }); return true; });
+    await until(() => tap.count(tap.last(), 'up') > up && tap.count(tap.last(), 'down') > dn, 10000, 20, 'the machine to lock');
+    await b.evaluate(() => window.__gf.letGo());
+  };
   const asksL = await asks();
   is('signed in, and the machine has not answered yet: no lock, and nothing of the machine\'s', 'no lock card, 0 buttons, "", busy', await waitingFrame());
   await shot('09f-asking');
@@ -1661,16 +1682,27 @@ try {
   const inL = await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
   is('...and its answer opens it, with no Face ID', 'in, asked 0', `${inL ? 'in' : 'not in'}, asked ${await asks() - asksL}`);
   await backToList();
-  // The same, and the machine drops the sign-in meanwhile (its own lock does): its answer is a 401.
-  await waitingFrame();
-  await b.evaluate(() => { window.__gf.denyGet = 1; });
-  const upL = tap.count(tap.last(), 'up'), dnL = tap.count(tap.last(), 'down');
-  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockL' }); return true; });
-  await until(() => tap.count(tap.last(), 'up') > upL && tap.count(tap.last(), 'down') > dnL, 10000, 20, 'the machine to lock');
-  await b.evaluate(() => window.__gf.letGo());
-  await until(() => frameTrue(() => [...document.querySelectorAll('.auth-card button')].some((x) => !x.disabled && /^Unlock with /.test(x.textContent.trim()))), 10000, 50, 'the lock and its button');
-  is('...and a sign-in the machine refuses is locked: the card with its button, and nothing else on the screen', 'the lock card, an unlock button, nothing else',
-     await frameEval(() => `${document.querySelector('.auth-card') ? 'the lock card' : 'no lock card'}, ${[...document.querySelectorAll('.auth-card button')].filter((x) => /^Unlock with /.test(x.textContent.trim())).length === 1 ? 'an unlock button' : 'no unlock button'}, ${document.body.innerText.trim() === document.querySelector('.auth')?.innerText.trim() ? 'nothing else' : `and "${document.body.innerText.trim().slice(0, 200)}"`}`));
+  await refusedFrame('denyGet');
+  await lockReady();
+  is('...and a sign-in the machine refuses is locked: the card with its button, and nothing else on the screen', 'the lock card, an unlock button, nothing else', await lockSays());
+  // The same with Face ID up over it, for as long as the person leaves it there. The card has been
+  // painted, and has done what it does once by itself after that (two frames, each with its tasks),
+  // before the sheet is closed: what the button says next is the sheet's doing and nothing else's.
+  await backToList();
+  await refusedFrame('holdGet');
+  await until(() => b.evaluate(() => !!window.__gf.sheet), 20000, 20, 'Face ID, by itself');
+  await until(() => frameTrue(() => !!document.querySelector('.auth-card')), 10000, 20, 'the lock card under Face ID');
+  await frameEval(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return true; });
+  is('Face ID comes up by itself over the lock, and the button says so', 'the lock card, "Unlocking…" disabled, nothing else', String(await lockSays()).split(';')[0]);
+  await shot('09f-face-id-up');
+  await b.evaluate(() => window.__gf.sheet());
+  await lockReady();
+  is('...closed without a face, the button is there to press', 'the lock card, an unlock button, nothing else', await lockSays());
+  await shot('09f-face-id-closed');
+  const asksB = await asks();
+  await frameEval(() => { document.querySelector('.auth-card .stack button')?.click(); return true; });
+  const inB = await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000, 100, 'the fleet, after the tap');
+  is('...and a tap on it asks for Face ID and opens the machine', 'in, asked 1', `${inB ? 'in' : 'not in'}, asked ${await asks() - asksB}`);
 
   // Back before the sign-in runs out: nothing to see, and nothing lost.
   await signedIn(TTL);

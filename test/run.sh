@@ -25850,7 +25850,8 @@ fi
 # fleet-serve.mjs: nothing answered at localhost, so the page never loaded. The wording rows
 # were watched red on staging's app.js and passkey.js, where the Mac was offered "enrol this
 # phone", and again on the lock that replaced that client, with devKind() answering 'phone'. The
-# reload's row was watched red on the client that drew the lock before its first read was answered.
+# reload's row was watched red on the client that drew the lock before its first read was answered,
+# and the closed Touch ID's on the one whose card was not told of it: "Unlocking…", with no way in.
 group "fleet-serve: the Mac enrols a localhost passkey in a real browser"
 # needs: free_port answers in digits
 # needs: fleet-serve: localhost is a second listener
@@ -25869,7 +25870,7 @@ else
     else
       is "local-enrol-check ran"         "0" "$lerc"
       is "...without complaining"        ""  "$(head -2 "$LH/enrol.err" | tr '\n' ' ' | sed 's/ *$//')"
-      is "...and produced its checks"    "yes" "$([ "$(wc -l < "$LH/enrol")" -ge 13 ] && echo yes || echo "no: $(wc -l < "$LH/enrol" | tr -d ' ') rows")"
+      is "...and produced its checks"    "yes" "$([ "$(wc -l < "$LH/enrol")" -ge 24 ] && echo yes || echo "no: $(wc -l < "$LH/enrol" | tr -d ' ') rows")"
       while IFS=$'\x1f' read -r name want got; do
         is "$name" "$want" "$got"
       done < "$LH/enrol"
@@ -42701,7 +42702,8 @@ fi
 # answer lost on its way is asked for again, and past the window's end it says the pairing timed out.
 # A computer that does not answer, asleep with its link still up and let go by the relay in the
 # middle of a try, is said not to answer; one that answers without the pinned key, or closes twice
-# without an answer, is another computer. And no lock card while the client's first read is out. And
+# without an answer, is another computer. And no lock card while the client's first read is out; when
+# that read is refused, the lock with Face ID up over it, and its button back once that is closed. And
 # the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
 # the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
 # once, and a later machine's link is pasted.
@@ -42726,6 +42728,9 @@ fi
 # instead of kept, and a reconnect that does not present the sign-in.
 # For the three above, the code as it was before each: 9 rows of the passkey step's, 5 of the sleeping
 # computer's and 1 of the lock's; and a machine that never answers always taken for a sleeping one.
+# And a lock card nobody tells that its passkey was closed (2 rows): the button stayed "Unlocking…".
+# The refused sign-in's own row saw that only on the slowest runner, where the refusal came after the
+# card's one redraw, so the row after it keeps Face ID up until that redraw is past.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -42742,7 +42747,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 165 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 170 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

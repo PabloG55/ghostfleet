@@ -355,7 +355,9 @@ It cannot tell which route a record is for.
   of these.
 - **The lock is shown to who is locked.** When the machine's page opens with a sign-in that may
   still be good, it draws neither the lock nor anything of the machine's until its first read is
-  answered. That answer opens it, or brings the lock.
+  answered. That answer opens it, or brings the lock. The lock asks for Face ID once by itself, and
+  while that is up its button says so and cannot be pressed. Closed without a face, the button is
+  back.
 
 **Holding the relay host:** it can cut connections whenever it likes. Each cut costs a round trip
 and never causes a second run of anything. It cannot hold a request back for later. Holding one

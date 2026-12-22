@@ -181,6 +181,43 @@ try {
   await b.call('Fetch.disable');                                 // which lets the held ones go on
   is('...and it opens with no passkey', 'in, 0 asked', `${await until(async () => (await page()).in) ? 'in' : 'not in'}, ${await signs() - signs3} asked`);
   is('...without enrolling a second one', 1, ((cfg2.clients || []).find(x => x.id === clientId)?.creds || []).length);
+
+  // TOUCH ID CLOSED WITHOUT A FINGER. The app asks by itself when it opens, and the person closes the
+  // sheet after a while: the card under it has long been drawn, and its button is the only way in. The
+  // sheet is held here until the card has painted twice, so nothing the card does once by itself, after
+  // it is first drawn, is what brings the button back.
+  await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const c = navigator.credentials, get = c.get.bind(c);
+    let first = true;
+    c.get = (o) => { if (!first) return get(o); first = false;
+      return new Promise((_, no) => { window.__sheet = () => no(new DOMException('the person closed it', 'NotAllowedError')); }); };
+  })();` });
+  const card = () => b.evaluate(() => {
+    const x = document.querySelector('.auth-card .stack button');
+    return x ? `"${x.textContent.trim()}" ${x.disabled ? 'disabled' : 'enabled'}` : `no button; the page reads "${document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)}"`;
+  });
+  const paints = () => b.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise(r => requestAnimationFrame(() => setTimeout(r))); });
+  for (const [how, drop] of [['a cold open', true], ['a reload whose sign-in the server refuses', false]]) {
+    await b.call('Page.navigate', { url: `${URL_}healthz` });
+    await until(() => b.evaluate(() => location.pathname === '/healthz' && document.readyState === 'complete'));
+    // Cold: no session at all. Refused: the page still holds one, and the server no longer knows it.
+    await b.evaluate((cold) => {
+      if (cold) return sessionStorage.clear();
+      for (const k of Object.keys(sessionStorage).filter(x => x.startsWith('gf.session'))) {
+        const s = JSON.parse(sessionStorage.getItem(k));
+        sessionStorage.setItem(k, JSON.stringify({ ...s, t: [...s.t].reverse().join('') }));
+      }
+    }, drop);
+    await b.call('Page.navigate', { url: URL_ });
+    await until(() => b.evaluate(() => !!window.__sheet && !!document.querySelector('.auth-card')));
+    await paints();
+    is(`${how}: Touch ID comes up by itself, and the button says so`, '"Unlocking…" disabled', await card());
+    await b.evaluate(() => window.__sheet());
+    await until(async () => (await card()) === '"Unlock with Touch ID" enabled');
+    is('...closed without a finger, the button is there to press', '"Unlock with Touch ID" enabled', await card());
+    await click('Unlock with Touch ID');
+    is('...and a tap on it opens the app', 'in', await until(async () => (await page()).in) ? 'in' : await card());
+  }
 } finally {
   await b.close();
 }

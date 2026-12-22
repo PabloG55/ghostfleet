@@ -38,7 +38,14 @@ export function Lock({ onIn, connection }) {
   const server = r.mode === 'server';
   const probing = r.mode === 'probing';
 
-  useEffect(() => { api.ready().then(redraw); }, []);
+  // The button says what the passkey is doing, however that began: the app's own attempt can be up
+  // before this card is drawn, and closed long after. One that ended before this listened is caught
+  // by the redraw below it.
+  useEffect(() => {
+    const off = pk.onUnlocking(redraw);
+    api.ready().then(redraw);
+    return off;
+  }, []);
   // The challenge the tap will sign, fetched NOW so the tap has nothing to wait for. Once per
   // failure: a failed fetch is shown and the next tap asks again.
   useEffect(() => {
@@ -89,9 +96,7 @@ export function Lock({ onIn, connection }) {
   const unlock = () => {
     if (pk.unlocking()) return;
     setErr('');
-    const p = pk.open();
-    redraw();
-    p.then(() => onIn('passkey'), (e) => { setErr(pk.describe(e)); redraw(); });
+    pk.open().then(() => onIn('passkey'), (e) => setErr(pk.describe(e)));
   };
   const enrol = async () => {
     setErr('');
