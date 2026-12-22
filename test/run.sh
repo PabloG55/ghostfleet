@@ -14521,6 +14521,268 @@ else
   skip "removal across fleets" "git, tmux or node missing"
 fi
 
+# ── 4a10c. a retired worktree's own jobs are stopped, and nobody else's ───────
+# Retiring a worktree left whatever it had started: its dev server kept its port and its
+# compose stack kept running, with the leases still taken. Once the occupancy check above
+# landed, such a tree was kept instead, for ever, by its own server. fleet-clean now stops
+# what the tree's own leases record (bin/fleet-reap.mjs), then removes it. That is code that
+# signals processes, so most rows here are about who is NOT signalled: the sibling running
+# the same server, a stranger that was handed a recorded number, another fleet's job, a
+# person's process, the caller itself. Every fixture lease lives in this group's own dir.
+group "a retired worktree's own leased job is stopped, and nobody else's"
+# needs: machine leases: one runs, one waits and says why, and a killed holder frees its lease
+# THE FIXTURE IS CHECKED BEFORE ANYTHING IS KILLED OR REMOVED THROUGH IT. The cleanup below
+# kills what a lease list names, and with no lease dir set that list is this machine's real one.
+rp_own() {                         # is $LS a directory this very run made for a lease fixture?
+  case "${LS:-}" in
+    *..*) return 1 ;;
+    "${TEST_RUNS:?}.$$.lease."?*) [ -d "$LS/leases" ] ;;
+    *) return 1 ;;
+  esac
+}
+rp_env() {                         # a repo with an origin, and the lease fixture beside it
+  lease_env; [ -n "$LS" ] && mkdir -p "$LS/leases" "$LS/bin"
+  rp_own || return 1               # and `cd ""` succeeds, so RP is read only after this
+  RP="$(cd "$LS" && pwd -P)"
+  git init -q --bare -b main "$RP/origin.git" 2>/dev/null; git init -q -b main "$RP/repo" 2>/dev/null
+  git -C "$RP/repo" config user.email t@t; git -C "$RP/repo" config user.name t
+  : > "$RP/repo/f"; git -C "$RP/repo" add f; git -C "$RP/repo" commit -qm init 2>/dev/null
+  git -C "$RP/repo" remote add origin "$RP/origin.git"; git -C "$RP/repo" push -q -u origin main 2>/dev/null
+  # No stack anywhere, and never this machine's own docker, until a group puts its shim here.
+  printf '#!/bin/sh\nexit 0\n' > "$RP/bin/docker"; chmod +x "$RP/bin/docker"
+  printf '%s\n' 'require("http").createServer((q, r) => r.end("ok")).listen(+process.env.FLEET_LEASE_PORT, "127.0.0.1");' > "$RP/server.js"
+}
+rp_wt() { git -C "$RP/repo" worktree add -q "$RP/$1" -b "$1" 2>/dev/null; git -C "$RP/$1" push -q -u origin "$1" 2>/dev/null; }
+rp_slot() { grep -lF "\"worktree\":\"$RP/$1\"" "$RP"/leases/*/slot.*.json 2>/dev/null | head -1; }     # the lease record of a worktree
+rp_job() {                         # <worktree> <kind> <VAR=value|-> <cmd...>: a leased job there, up and on record
+  local w="$1" kind="$2" var="$3"; shift 3; [ "$var" != - ] || var="RP=$RP"
+  # exec, so no shell of this suite's is left standing in the tree: that would be a live person's
+  ( cd "$RP/$w" && exec env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT HOME="$RP/home" \
+      CLAUDE_FLEET_LEASES="$RP/leases" CLAUDE_FLEET_LEASE_READING="$RP/reading" CLAUDE_FLEET_DIR="$RP/fleet" "$var" \
+      PATH="$RP/bin:$PATH" "$ROOT/bin/fleet-lease" "$kind" --max 9 --no-gate --no-watch -- "$@" ) > "$RP/$w.out" 2>&1 &
+  wait_for 10 "$w's job is on record" '[ -n "$(lease_field "$(rp_slot "$w")" pgid)" ]'
+}
+rp_group() { lease_field "$(rp_slot "$1")" pgid; }
+rp_alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && echo up || echo down; }
+rp_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && echo open || echo closed; }
+rp_held() { local l; l="$(LEASE_ARGS=(list); LEASE 2>/dev/null)"; grep -c "  $1  " <<< "$l" || true; }  # as fleet-lease itself reports it
+rp_tree() { [ -d "$RP/$1" ] && echo there || echo gone; }
+rp_run() { ( cd "$RP/repo" && env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK HOME="$RP/home" CLAUDE_FLEET_DIR="$RP/fleet" \
+             CLAUDE_FLEET_LEASES="$RP/leases" CLAUDE_FLEET_REAP_GRACE=1 PATH="$RP/bin:$PATH" "$@" 2>&1 ); }
+rp_clean() { rp_run "$ROOT/bin/fleet-clean" -s cfrpA --only "$RP/$1" "${@:2}"; }
+rp_pid() { case "${1:-}" in ''|0|1|*[!0-9]*) return 1 ;; esac; }     # a number that is safe to signal
+rp_kill() { rp_pid "${1:-}" || return 0; kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; true; }   # one process this group started
+rp_left() {                        # stop the jobs still leased in this fixture, and only in this fixture
+  local p
+  rp_own || return 1
+  for p in $(LEASE_ARGS=(list); LEASE 2>/dev/null | sed -n 's/.*pgid \([0-9]*\)$/\1/p'); do
+    rp_pid "$p" && kill -9 -- "-$p" 2>/dev/null
+  done
+  return 0
+}
+rp_end() { rp_left || return 0; sleep 0.3; rm -rf "${LS:?}"; }
+rp_would_kill() (                  # <fixture dir or ''>: what rp_left would signal. `kill` and the list are stand-ins, so nothing is
+  LS="$1"; [ -n "$1" ] || unset LS
+  kill() { printf 'kill %s;' "$*"; }
+  LEASE() { printf '  #9  1s  acme-api  sleep 300  pgid %s\n' 4242 0 1 ''; }
+  rp_left || printf 'refused'
+)
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 \
+   && rp_env; then
+  # This group's own cleanup first, since every row below ends in it
+  is "cleanup: with no lease dir set it kills nothing" "refused" "$(rp_would_kill '')"
+  is "...nor with the machine's own, nor by way of a .." "refused refused" "$(rp_would_kill "$HOME/.config/ghostfleet") $(rp_would_kill "$LS/../elsewhere")"
+  is "...and in its own dir it skips an empty number, 0 and 1" "kill -9 -- -4242;" "$(rp_would_kill "$LS")"
+
+  for w in acme-api acme-web billing-svc toolbox scratch; do rp_wt "$w"; done
+
+  # TWO WORKTREES, ONE IDENTICAL SERVER EACH. Retire one.
+  rp_job acme-api port - node "$RP/server.js"; rp_job acme-web port - node "$RP/server.js"
+  RPP1="$(lease_field "$(rp_slot acme-api)" port)"; RPP2="$(lease_field "$(rp_slot acme-web)" port)"; RPG2="$(rp_group acme-web)"
+  wait_for 10 "both servers answer" '[ "$(rp_open "$RPP1")$(rp_open "$RPP2")" = openopen ]'
+  out="$(rp_clean acme-api)"
+  is "dry run: names the job it would stop, and its port" "1" "$(grep -c "would stop: port lease [0-9]* (:$RPP1), .node .*server.js" <<< "$out" || true)"
+  is "...and stops nothing"                       "open 1 there" "$(rp_open "$RPP1") $(rp_held acme-api) $(rp_tree acme-api)"
+  out="$(rp_clean acme-api --go)"
+  is "retired: its server is stopped, its lease free, the tree gone" "closed 0 gone" "$(rp_open "$RPP1") $(rp_held acme-api) $(rp_tree acme-api)"
+  is "...and it says what it stopped, and how"    "1" "$(grep -c "stopped port lease [0-9]* (:$RPP1).*TERM, and it exited.*the lease is free" <<< "$out" || true)"
+  is "the sibling's identical server runs on, with its lease" "open 1 there $RPG2" "$(rp_open "$RPP2") $(rp_held acme-web) $(rp_tree acme-web) $(rp_group acme-web)"
+
+  # A RECORDED NUMBER THAT IS SOMEBODY ELSE'S NOW: the record names a live group that is not
+  # the job. Forged, since a pid cannot be made to come round again on demand. Both kinds of
+  # record: with the start time, and from before start times were kept.
+  ( cd / && exec perl -e 'use POSIX (); POSIX::setsid(); exec "sleep", "300"' ) >/dev/null 2>&1 & RPX=$!
+  rp_job billing-svc dev - sleep 300
+  RPS="$(rp_slot billing-svc)"; RPG="$(rp_group billing-svc)"; cp "$RPS" "$RP/real.json"
+  wait_for 5 "the stranger leads its own group" '[ "$(ps -o pgid= -p "$RPX" | tr -d " ")" = "$RPX" ]'
+  sed "s/\"pgid\":$RPG/\"pgid\":$RPX/" "$RP/real.json" > "$RPS"
+  out="$(rp_clean billing-svc --go --force)"
+  is "a recorded group that is a stranger's now: left alone, --force or not" "up" "$(rp_alive "$RPX")"
+  is "...the lease and the tree are kept"         "1 there up" "$(rp_held billing-svc) $(rp_tree billing-svc) $(rp_alive "$RPG")"
+  is "...and it says so"                          "1" "$(grep -c "keep billing-svc — dev lease .*pid $RPX cannot be confirmed as the process it recorded" <<< "$out" || true)"
+  sed -e "s/\"pgid\":$RPG/\"pgid\":$RPX/" -e 's/,"start":[0-9]*//' "$RP/real.json" > "$RPS"
+  out="$(rp_clean billing-svc --go)"
+  is "...the same with no start time on record"   "up 1 there 1" "$(rp_alive "$RPX") $(rp_held billing-svc) $(rp_tree billing-svc) $(grep -c "pid $RPX cannot be confirmed" <<< "$out" || true)"
+  # the right number with the wrong start time: the same, on that alone
+  sed 's/"start":[0-9]*/"start":7/' "$RP/real.json" > "$RPS"
+  out="$(rp_clean billing-svc --go)"
+  is "...and the job's own number, started at another time" "up 1 there 1" "$(rp_alive "$RPG") $(rp_held billing-svc) $(rp_tree billing-svc) $(grep -c "pid $RPG cannot be confirmed .*started at another time" <<< "$out" || true)"
+  sed 's/,"start":[0-9]*//' "$RP/real.json" > "$RPS"
+  rp_clean billing-svc --go >/dev/null
+  is "...while an old record that names the real job stops it" "down 0 gone up" "$(rp_alive "$RPG") $(rp_held billing-svc) $(rp_tree billing-svc) $(rp_alive "$RPX")"
+  cp "$RP/real.json" "$RPS"; rp_kill "$RPX"       # no forged number is left for the cleanup to read
+
+  # A TREE THAT IS KEPT HAS NOTHING STOPPED: unfinished work, then somebody else standing there
+  rp_job toolbox dev - bash -c 'trap "" TERM; while :; do sleep 0.2; done'; RPG="$(rp_group toolbox)"
+  : > "$RP/toolbox/unsaved"
+  rp_clean toolbox --go >/dev/null
+  is "uncommitted work: kept, and its job is not touched" "up 1 there" "$(rp_alive "$RPG") $(rp_held toolbox) $(rp_tree toolbox)"
+  rm -f "${RP:?}/toolbox/unsaved"
+  ( cd "$RP/toolbox" && exec sleep 300 ) & RPX=$!
+  wait_for 5 "somebody stands in the tree" '[ "$(ps -o comm= -p "$RPX" | sed "s#.*/##")" = sleep ]'
+  out="$(rp_clean toolbox --go)"
+  is "a process with no lease in the tree: neither it nor the job is touched" "up up 1 there" "$(rp_alive "$RPX") $(rp_alive "$RPG") $(rp_held toolbox) $(rp_tree toolbox)"
+  is "...and it is the one named"                 "1" "$(grep -c "keep toolbox — a process (pid $RPX, sleep) has its cwd here" <<< "$out" || true)"
+  rp_kill "$RPX"
+  out="$(rp_clean toolbox --go)"
+  is "once it has left: a job that ignores TERM is killed" "down 0 gone 1" "$(rp_alive "$RPG") $(rp_held toolbox) $(rp_tree toolbox) $(grep -c 'after TERM, so KILL' <<< "$out" || true)"
+
+  # ANOTHER FLEET'S JOB in this tree, and the same tree asked by that fleet
+  rp_job scratch dev CLAUDE_FLEET_SOCK=cfrpB sleep 300; RPG="$(rp_group scratch)"
+  out="$(rp_clean scratch --go --force)"
+  is "another fleet's lease is left, and keeps the tree" "up 1 there 1" "$(rp_alive "$RPG") $(rp_held scratch) $(rp_tree scratch) $(grep -c 'is left: it belongs to fleet cfrpB' <<< "$out" || true)"
+  rp_run "$ROOT/bin/fleet-clean" -s cfrpB --only "$RP/scratch" --go >/dev/null
+  is "...and goes when that fleet retires it"     "down 0 gone" "$(rp_alive "$RPG") $(rp_held scratch) $(rp_tree scratch)"
+
+  # THE CALLER'S OWN GROUP: a leased job that retires the tree it runs for
+  rp_wt acme-api-2
+  rp_job acme-api-2 dev "RP=$RP" bash -c 'cd "$RP/repo" && "$0" -s cfrpA --only "$RP/acme-api-2" --go > "$RP/self.out" 2>&1; : > "$RP/self.done"; exec sleep 300' "$ROOT/bin/fleet-clean"
+  RPG="$(rp_group acme-api-2)"
+  wait_for 30 "the job's own fleet-clean is done" '[ -e "$RP/self.done" ]'
+  is "a job never stops itself"                   "up 1 there 1" "$(rp_alive "$RPG") $(rp_held acme-api-2) $(rp_tree acme-api-2) $(grep -c 'is left: this command is running under it' "$RP/self.out" || true)"
+
+  # A SECOND JOB OF THE TREE'S IN LINE: freeing the lease would only start it
+  ( cd "$RP/acme-api-2" && LEASE_ARGS=(dev --max 1 --no-gate --no-watch -- sleep 300) && LEASE ) > "$RP/line.out" 2>&1 & RPX=$!
+  wait_for 10 "the second job is in line" 'grep -q "waiting for a dev lease" "$RP/line.out"'
+  out="$(rp_clean acme-api-2 --go)"
+  is "a job of the tree's waiting in line: nothing is stopped" "up there 1" "$(rp_alive "$RPG") $(rp_tree acme-api-2) $(grep -c 'waiting in line for a dev lease' <<< "$out" || true)"
+  RPQ="$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "${RP:?}"/leases/dev/queue/[0-9]* 2>/dev/null | head -1)"
+  rp_kill "$RPQ"; wait "$RPX" 2>/dev/null
+
+  # WHAT THE JOB DAEMONIZED is outside its group: not signalled, and the tree is kept for it
+  rp_wt acme-web-2
+  rp_job acme-web-2 dev "RP=$RP" perl -e 'use POSIX (); if (!fork) { POSIX::setsid(); exec "sleep", "300" if !($p = fork); open F, ">", "$ENV{RP}/daemon.pid"; print F $p; close F; exit 0 } wait; sleep 300'
+  RPG="$(rp_group acme-web-2)"; wait_for 5 "the job's daemon is up" '[ -s "$RP/daemon.pid" ]'; RPX="$(cat "$RP/daemon.pid" 2>/dev/null)"
+  out="$(rp_clean acme-web-2 --go)"
+  is "what the job daemonized is not signalled; the job is, and the tree stays" "up down 0 there" "$(rp_alive "$RPX") $(rp_alive "$RPG") $(rp_held acme-web-2) $(rp_tree acme-web-2)"
+  is "...naming what is still there"              "1" "$(grep -c "KEEP — a process (pid $RPX, sleep) has its cwd here" <<< "$out" || true)"
+  rp_kill "$RPX"
+
+  # THE WAY IT HAPPENS: fleet-stop --reclaim on a session whose shell left a leased server
+  # behind it. That shell is nobody's child by now, and started before the job did (by more
+  # than the whole second macOS tells start times apart by).
+  rp_wt toolbox-2
+  ( ( cd "$RP/toolbox-2" && LEASE_ARGS=(port --max 9 --no-gate --no-watch -- node "$RP/server.js") && sleep 1.2 && { LEASE CLAUDE_FLEET_SOCK=cfrpA; :; } ) > "$RP/toolbox-2.out" 2>&1 & )
+  wait_for 10 "the session's server is on record" '[ -n "$(rp_group toolbox-2)" ]'
+  RPP1="$(lease_field "$(rp_slot toolbox-2)" port)"; wait_for 10 "it answers" '[ "$(rp_open "$RPP1")" = open ]'
+  tmux -L cfrpA kill-server 2>/dev/null
+  tmux -L cfrpA new-session -d -s master -c "$RP/repo" 'sleep 300' 2>/dev/null
+  tmux -L cfrpA new-session -d -s toolbox-2 -c "$RP/toolbox-2" 'sleep 300' 2>/dev/null; sleep 0.4
+  out="$(rp_run "$ROOT/bin/fleet-stop" -s cfrpA --reclaim toolbox-2)"
+  is "fleet-stop --reclaim: the server its session left is stopped, and the tree goes" "closed 0 gone" "$(rp_open "$RPP1") $(rp_held toolbox-2) $(rp_tree toolbox-2)"
+  is "...and the sibling's server has run through all of it" "open 1 there $RPG2" "$(rp_open "$RPP2") $(rp_held acme-web) $(rp_tree acme-web) $(rp_group acme-web)"
+  tmux -L cfrpA kill-server 2>/dev/null
+  rp_end
+else
+  skip "a retired worktree's own job" "git, tmux, node or perl missing, or mktemp not available"
+fi
+
+# A compose stack is the docker daemon's child, so stopping the job that brought it up leaves
+# it running. The shim records every call and keeps a container per folder it was brought up
+# from; the group after this one asks the same of a real docker, where there is one.
+group "a retired worktree's compose stack is stopped, and its sibling's is not"
+# needs: a retired worktree's own leased job is stopped, and nobody else's
+rp_shim() {                        # docker, as far as fleet-reap and `compose up -d` go
+  mkdir -p "$RP/dk"
+  cat > "$RP/bin/docker" <<'SH'
+#!/usr/bin/env bash
+D="$(dirname "$0")/../dk"; [ -d "$D" ] || exit 1
+echo "$*" >> "$D/log"
+case "$1" in
+  compose) n="$(basename "$PWD")"; : > "$D/$n-db-1.up"
+    printf '{"Id":"%s-db-1","Name":"/%s-db-1","Config":{"Labels":{"com.docker.compose.project":"%s","com.docker.compose.project.working_dir":"%s"}},"State":{"StartedAt":"%s"},"NetworkSettings":{"Ports":{"5432/tcp":[{"HostPort":"54321"}]}}}' \
+      "$n" "$n" "$n" "$PWD" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$D/$n-db-1.json" ;;
+  ps) for f in "$D"/*.up; do [ -e "$f" ] && basename "$f" .up; done; exit 0 ;;
+  inspect) shift; s='['; for i in "$@"; do printf '%s' "$s"; cat "$D/$i.json"; s=,; done; echo ']' ;;
+  stop) shift; [ ! -e "$D/broken" ] || { echo "Error response from daemon: cannot stop container" >&2; exit 1; }
+        for i in "$@"; do rm -f "${D:?}/${i:?}.up"; done ;;
+  *) exit 1 ;;
+esac
+SH
+}
+rp_stack() { [ -e "$RP/dk/$1-db-1.up" ] && echo up || echo stopped; }
+if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 && rp_env; then
+  rp_shim
+  for w in acme-api acme-web billing-svc; do rp_wt "$w"; done
+  for w in acme-api acme-web; do rp_job "$w" dev - sh -c 'docker compose up -d && exec sleep 300'; done
+  wait_for 10 "both stacks are up" '[ "$(rp_stack acme-api)$(rp_stack acme-web)" = upup ]'
+  RPG="$(rp_group acme-api)"; RPG2="$(rp_group acme-web)"
+  out="$(rp_clean acme-api)"
+  is "dry run: names the stack it would stop, and stops nothing" "1 up up 0" \
+     "$(grep -c "would stop: compose stack 'acme-api' (acme-api-db-1 :54321), started under the dev lease" <<< "$out" || true) $(rp_stack acme-api) $(rp_alive "$RPG") $(grep -c '^stop' "$RP/dk/log" || true)"
+  # docker cannot stop it: then the lease is not freed and the tree is not removed under it
+  : > "$RP/dk/broken"
+  out="$(rp_clean acme-api --go --force)"
+  is "a stack that will not stop keeps its lease and its tree" "up up 1 there" "$(rp_stack acme-api) $(rp_alive "$RPG") $(rp_held acme-api) $(rp_tree acme-api)"
+  is "...and says why"                            "1" "$(grep -c "KEEP — compose stack 'acme-api' .* did not stop (Error response from daemon: cannot stop container)" <<< "$out" || true)"
+  rm -f "${RP:?}/dk/broken"; : > "$RP/dk/log"
+  out="$(rp_clean acme-api --go)"
+  is "retired: its stack is stopped, its lease free, the tree gone" "stopped down 0 gone" "$(rp_stack acme-api) $(rp_alive "$RPG") $(rp_held acme-api) $(rp_tree acme-api)"
+  is "...by container id, and nothing is removed" "stop acme-api-db-1" "$(grep -vE '^(ps|inspect) ' "$RP/dk/log" || true)"
+  is "the sibling's identical stack runs on, with its lease" "up up 1 there $RPG2" "$(rp_stack acme-web) $(rp_alive "$RPG2") $(rp_held acme-web) $(rp_tree acme-web) $(rp_group acme-web)"
+  # A stack nobody took a lease for is somebody's: said, and left as it was before
+  ( cd "$RP/billing-svc" && PATH="$RP/bin:$PATH" docker compose up -d )
+  out="$(rp_clean billing-svc --go)"
+  is "a stack with no lease is reported and left" "up 1" "$(rp_stack billing-svc) $(grep -c "left: compose stack 'billing-svc' (billing-svc-db-1 :54321): no lease" <<< "$out" || true)"
+  rp_end
+else
+  skip "a retired worktree's compose stack" "git, node or perl missing, or mktemp not available"
+fi
+
+# The same two rows with nothing standing in for docker. Linux only, asked of `uname` and not
+# of docker: a Mac that has docker is somebody's desk, and no test starts a container on it.
+# The image is made from this machine's own `sleep`, so no registry is asked for anything.
+group "a retired worktree's compose stack, with a real docker compose"
+# needs: a retired worktree's own leased job is stopped, and nobody else's
+if [ "$(uname -s)" != Linux ]; then
+  skip "real compose: the retired worktree's stack is stopped and its lease free" "docker is not asked on this OS, so it is not available"
+  skip "real compose: the sibling's runs on, with its lease" "docker is not asked on this OS, so it is not available"
+elif command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v perl >/dev/null 2>&1 \
+   && docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1 && rp_env; then
+  rm -f "${RP:?}/bin/docker"; RPI="acme-reap-$$:test"
+  RPB="$(command -v sleep)"; mkdir -p "$RP/img/bin"; cp -L "$RPB" "$RP/img/bin/sleep"
+  for f in $(ldd "$RPB" 2>/dev/null | grep -oE '/[^ ]+' || true); do mkdir -p "$RP/img$(dirname "$f")"; cp -L "$f" "$RP/img$f"; done
+  tar -C "$RP/img" -c . | docker import - "$RPI" >/dev/null 2>&1
+  printf 'services:\n  db:\n    image: %s\n    command: ["/bin/sleep", "300"]\n    stop_signal: SIGKILL\n    network_mode: none\n' "$RPI" > "$RP/repo/compose.yml"
+  git -C "$RP/repo" add compose.yml; git -C "$RP/repo" commit -qm stack 2>/dev/null; git -C "$RP/repo" push -q 2>/dev/null
+  rp_real() { local n; n="$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$RP/$1" 2>/dev/null)"; [ -n "$n" ] && echo up || echo stopped; }
+  for w in acme-api acme-web; do rp_wt "$w"; rp_job "$w" dev - sh -c 'docker compose up -d && exec sleep 300'; done
+  wait_for 60 "both real stacks are up" '[ "$(rp_real acme-api)$(rp_real acme-web)" = upup ]'
+  is "real compose: both stacks are up to begin with" "up up" "$(rp_real acme-api) $(rp_real acme-web)"
+  out="$(rp_clean acme-api --go)"
+  is "real compose: the retired worktree's stack is stopped and its lease free" "stopped 0 gone" "$(rp_real acme-api) $(rp_held acme-api) $(rp_tree acme-api)"
+  is "real compose: the sibling's runs on, with its lease" "up 1 there" "$(rp_real acme-web) $(rp_held acme-web) $(rp_tree acme-web)"
+  # this group's own two, by the folder only it brought them up from
+  for w in acme-api acme-web; do
+    for i in $(docker ps -aq --filter "label=com.docker.compose.project.working_dir=${RP:?}/$w" 2>/dev/null); do docker rm -f "${i:?}" >/dev/null 2>&1; done
+  done
+  docker image rm "${RPI:?}" >/dev/null 2>&1
+  rp_end
+else
+  skip "real compose: the retired worktree's stack is stopped and its lease free" "docker, its daemon or its compose plugin not available"
+  skip "real compose: the sibling's runs on, with its lease" "docker, its daemon or its compose plugin not available"
+fi
+
 # ── 4a11. a session's display label ──────────────────────────────────────────
 # The card can be titled something a human chose ("PR 1184 retry work") while the tmux
 # session keeps its name. That separation is the whole point: fleet-rename exists to keep
@@ -35510,7 +35772,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs fleet-reap.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
