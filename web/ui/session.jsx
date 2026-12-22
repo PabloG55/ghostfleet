@@ -363,7 +363,7 @@ function dropKeyboard(e) {
 // `onReply(message, k, who)` starts a reply to one message (SessionView's strip; reply.js): `k` is
 // its row, `who` the name it is drawn under.
 function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView,
-               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null }) {
+               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null, openAt = null, onOpened = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -468,13 +468,14 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   };
   // ...and there it is lit for a moment, where the chat puts it: in the middle of the box, scrolled
   // by the chat's own box, never by the page (scrollIntoView would move every scroller above it).
-  const goTo = (k) => {
+  const goTo = (k, jump = false) => {
     const box = ref.current, el = box && [...box.children].find(c => c.dataset.k === k);
-    if (!el) return;
+    if (!el) return false;
     const top = box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - Math.max(12, (box.clientHeight - el.offsetHeight) / 2);
-    box.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
+    box.scrollTo({ top: Math.max(0, top), behavior: jump || reduced() ? 'auto' : 'smooth' });
     el.removeAttribute('data-lit'); void el.offsetWidth; el.setAttribute('data-lit', '');
     clearTimeout(el.__lit); el.__lit = setTimeout(() => el.removeAttribute('data-lit'), 1600);
+    return true;
   };
   const quoteAt = (before) => (r) => {
     const o = originOf(r, before);
@@ -587,7 +588,9 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   }, [!!onReply]);
   const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
-  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0)).sort((a, b) => a.at - b.at);
+  // The one the chat was opened at is drawn whatever page it is on: above the oldest message here is
+  // where it was asked, and the pages between go in under it as they are read.
+  const extra = (cards || []).filter(c => !page.next_before || !rows.length || c.at >= (rows[0][1].ts || 0) || (openAt && c.row === openAt)).sort((a, b) => a.at - b.at);
   const items = [];
   let ci = 0;
   for (const [k, m] of rows) {
@@ -676,6 +679,23 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     const n = !stick.current && [...box.children].find(c => c.dataset.k && c.getBoundingClientRect().bottom > top);
     reader.current = n ? { node: n, top: n.getBoundingClientRect().top, scroll: box.scrollTop } : null;
   };
+  // OPENED AT ONE OF ITS ROWS (`openAt`, ghosts.jsx: a question or a held call tapped in the list of
+  // what waits), the chat starts there and not at its end. Once, when its first page is in, and
+  // before the jump to the end below can run, so the end is never drawn first. `stick` is then
+  // whatever is true of that place: a row near the end is at the end, and the chat goes on following
+  // it. A row that is not there (answered from another device meanwhile) leaves the chat at its end.
+  const openedAt = useRef(null);
+  useLayoutEffect(() => {
+    if (!openAt || loading || openedAt.current === openAt) return;
+    openedAt.current = openAt;
+    const box = ref.current;
+    if (goTo(openAt, true)) {
+      stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      ours.current = box.scrollTop;
+      if (!stick.current) rememberReader(box);
+    }
+    onOpened?.();
+  }, [openAt, loading]);
   useEffect(() => { const n = ref.current; if (n && stick.current) toEnd(n); }, [last, pend.length]);
   // A SEND TAKES THE CHAT TO ITS END, wherever the reader had scrolled to. The end used to follow
   // only a reader already at it (`stick`), so a message sent while reading older turns went in
@@ -1056,7 +1076,7 @@ function useFitted(ref, options) {
   return options[Math.min(n, options.length - 1)];
 }
 
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null }) {
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null, openAt = null, onOpened = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -1649,7 +1669,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
                     onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing}
-                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} />)
+                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} openAt={openAt} onOpened={onOpened} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}

@@ -57,6 +57,25 @@
 .ghosts .btn.primary[aria-disabled=true]:hover { border-color: var(--cyan); background: var(--cyan); }
 .ghosts .btn[aria-disabled=true]:active { transform: none; }
 
+/* ── what the ghosts wait for (ghosts.jsx WaitsLink, GhostWaits) ── */
+/* The way in, over the roster and not in it: always there and one height, so a count arriving moves
+   nothing under it. */
+.ghosts .ghost-waits-link { flex: none; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 14px; border-bottom: 1px solid var(--hair);
+  color: var(--fg); font-size: 13.5px; text-decoration: none; }
+@media (hover: hover) { .ghosts .ghost-waits-link:hover { background: var(--panel2); } }
+.ghosts .ghost-waits-link[aria-current] { background: var(--panel2); box-shadow: inset 2px 0 0 var(--cyan); }
+.ghosts .ghost-waits-link:focus-visible { outline: 2px solid var(--gf-teal); outline-offset: -2px; }
+.ghost-drawer .ghost-waits-link { min-height: 44px; }
+/* Its icon stands where the ships under it do. */
+.ghosts .ghost-waits-link > svg { flex: none; width: 44px; }
+.ghost-drawer .ghost-waits-link > svg { flex: none; width: 20px; }
+.ghosts .ghost-waits { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+/* The roster's own header beside it on a desk, so the two lines under them are one. */
+@media (min-width: 901px) { .ghosts .ghost-waits > .ghost-head { min-height: 61px; } }
+.ghosts .ghost-waits > .ghost-head > .back-link { align-self: center; }
+.ghosts .ghost-waits-list { flex: 1 1 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 6px 18px 18px; }
+.ghosts .ghost-waits-list > .empty { margin: 12px 0; }
+
 /* ── one ghost: who it is, then its conversation ── */
 .ghosts .ghost-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .ghosts .ghost-chat { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -197,6 +216,8 @@
   .ghosts .ghost-roster { border-right: 0; background: transparent; }
   .ghosts .ghost-roster-head { padding: 16px; }
   .ghosts .ghost-row { padding: 10px 16px; min-height: 60px; }
+  .ghosts .ghost-waits-link { min-height: 48px; padding: 0 16px; }
+  .ghosts .ghost-waits-list { padding: 4px 16px calc(16px + var(--safe-b, 0px)); }
   /* One row, as a session's own phone header is (ui.css): back, the ship, the name over its state,
      and Edit, each control its icon with its word kept as its name. */
   .ghosts .ghost-head { padding: 0 8px 0 4px; gap: 6px; min-height: 56px; }

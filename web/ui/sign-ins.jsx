@@ -72,10 +72,13 @@ export function SignInCard({ row, one = false, onChanged = () => {} }) {
 }
 // `empty` says so when there is none. Its own page asks for that; above Queue's items it stays
 // silent, since Queue has its own empty line and two would say the same thing twice.
-export function PendingSignIns({ empty = false }) {
+// `only` narrows it to the sign-ins the Queue is showing (one project's); null is all of them.
+// `onRead` hands it every row read, for the Queue's counts.
+export function PendingSignIns({ empty = false, only = null, onRead = null }) {
   const fleet = useFleet();
   const { data, error, reload } = usePoll(() => fleet.pendingSignIns(), 5000, []);
-  const items = data?.items || [];
+  useEffect(() => { onRead?.(data?.items || []); }, [data]);
+  const items = (data?.items || []).filter(r => !only || only(r));
   return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{items.map(r => <SignInCard key={r.id} row={r} one={data?.accounts === 1 && data?.hosts === 1} onChanged={reload} />)}</div>{empty && data && !items.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
 }
 export function SignIns() { return <PhoneScreen title={t('phone.signIns')}><PendingSignIns empty /></PhoneScreen>; }

@@ -111,7 +111,9 @@ export const SCREENS = {
   map: (r, p) => <FleetMap projects={p.projects} />,
   project: (r) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} />,
   // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
-  ghosts: (r) => <Ghosts id={r.id} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} />,
+  // #/ghosts/<ghost>/at/<row>: its chat, opened at a question or a held call (ghost-waits.js), and
+  // #/ghosts/_waiting is the list those are opened from.
+  ghosts: (r) => <Ghosts id={r.id} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} openAt={r.rest[1] === 'at' ? r.rest[2] || null : null} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3

@@ -59,6 +59,26 @@
 }
 @media(max-width:760px) { .fleet-extra .page-head { flex-wrap:wrap; gap:12px; } }
 .fleet-extra button.extra-card { width:100%; }
+/* THE QUEUE'S CHIPS (queue.jsx), one row that scrolls sideways by itself: wrapped, ten projects took
+ * half a phone before the first item. Each is a full target on a phone. */
+.fleet-extra .queue-chips { flex-wrap:nowrap; overflow-x:auto; max-width:100%; min-width:0; margin:12px 0 0; scrollbar-width:none; overscroll-behavior-x:contain; }
+.fleet-extra .queue-chips::-webkit-scrollbar { display:none; }
+.fleet-extra .queue-chips > * { flex-shrink:0; white-space:nowrap; min-height:36px; font-variant-numeric:tabular-nums; }
+.fleet-extra .queue-chips button:focus-visible { outline:2px solid var(--cyan); outline-offset:-2px; }
+@media(max-width:900px) { .fleet-extra .queue-chips > * { min-height:44px; } }
+/* The row while it waits, as tall as it will be, and seen as late as the skeleton under it (ui.css .sk). */
+.fleet-extra .sk-chips { overflow:hidden; animation:sk-show 0s linear 180ms both; }
+.fleet-extra .sk-chips > span { display:flex; align-items:center; padding:0 12px; font-size:13px; border:1px solid var(--hair); border-radius:var(--r); background:var(--panel); }
+/* A mouse with no sideways wheel needs the bar itself to reach the last chip. */
+@media(hover:hover) and (pointer:fine) { .fleet-extra .queue-chips { scrollbar-width:thin; } .fleet-extra .queue-chips::-webkit-scrollbar { display:initial; } }
+/* What a ghost waits for (ghosts.jsx GhostWaitCard), here and on the Ghosts page: the whole card
+ * opens the chat it is in, so it shows enough to know the item by and no more. */
+.fleet-extra a.extra-card { color:var(--fg); text-decoration:none; }
+.fleet-extra .ghost-wait h3 { display:flex; align-items:center; gap:10px; min-width:0; max-width:100%; }
+.fleet-extra .ghost-wait h3 .fship { flex:none; }
+.fleet-extra .ghost-wait .ghost-wait-say { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
+.fleet-extra .waits-away { display:flex; align-items:baseline; gap:8px; margin:0 0 12px; font-size:13px; line-height:1.45; max-width:72ch; }
+.fleet-extra .waits-away > :first-child { flex:none; }
 /* What waits on the person (queue.jsx): a for-you card's options, its two actions, and the
  * Explícame sheet — the item asked, the session's explanation, and the answer under it. */
 .fleet-extra .foryou-options { margin:0; padding:0 0 0 18px; color:var(--dim); }

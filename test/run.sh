@@ -30975,6 +30975,26 @@ if [ -d "$ROOT/web" ]; then
     done < "$PW/explain"
   fi
 
+  # test/helpers/queue-ghosts-check.mjs: THE QUEUE'S CHIPS and WHAT THE GHOSTS WAIT ON THE OWNER
+  # FOR, in a real browser at 390 and at 1280, on the fixtures with waiting ghosts put into the
+  # roster: All, one chip per project (one name in two profiles or on two machines is two) and
+  # Ghosts, each counting the cards it shows; the choice kept, and All again when it has nothing
+  # left; the Ghosts page's list the same items as the Queue's Ghosts chip; a tap opening that
+  # ghost's chat at the item; a held call never showing its command line; and a machine that did
+  # not answer named, never read as "nothing is waiting". Its header says what the rows were red on.
+  node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
+  qgrc=$?
+  if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
+    skip "the Queue's chips and the ghosts' list, in a browser" "no chrome to look in"
+  else
+    is "queue-ghosts-check ran"       "0" "$qgrc"
+    is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$PW/qghosts"
+  fi
+
   node "$ROOT/test/helpers/speak-check.mjs" > "$PW/speak" 2> "$PW/speak.err"
   is "speak-check ran"                "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PW/speak.err" | tr '\n' ' ' | sed 's/ *$//')"
@@ -44756,7 +44776,7 @@ group "Ghosts: sign-ins keep their secrets in the owner's sources and only the o
 # words, and the sign-ins route dropping text_es (1).
 GSI="$(mktemp -d "$TEST_RUNS.$$.gsi.XXXXXX")"
 node "$ROOT/test/helpers/ghost-signins-check.mjs" "$GSI" > "$GSI/rows" 2> "$GSI/err"
-is "sign-ins helper emits every row" "84" "$(wc -l < "$GSI/rows" | tr -d ' ')"
+is "sign-ins helper emits every row" "85" "$(wc -l < "$GSI/rows" | tr -d ' ')"
 is "sign-ins helper ran with no errors" "" "$(cat "$GSI/err")"
 while IFS=$'\x1f' read -r name want got; do
   if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi

@@ -12,11 +12,18 @@
 // button and the one it recommends marked. One tap answers it, the way the sheet's options do,
 // with no explanation to wait for. Explain stays, for more depth. A question asked in the chat
 // has no `plain`, and its card is the one it always was.
-import { useState, useEffect } from 'preact/hooks';
+//   WHAT THE GHOSTS WAIT FOR is here too, after the rest and under a chip of its own: the items of
+// the Ghosts page's own list (ghost-waits.js), in the same card, which opens that ghost's chat.
+//   THE CHIPS narrow the list to one project (queue-filter.js), one tap, remembered on this device.
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { usePoll, Btn, Modal, Markdown, splitAddr, ago, toast } from './ui.jsx';
+import { usePoll, Btn, Modal, Markdown, ProjectName, splitAddr, ago, toast } from './ui.jsx';
 import { PendingSignIns } from './sign-ins.jsx';
 import { HeldCard } from './held.jsx';
+import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
+import { ghostWaits, awayHosts } from './ghost-waits.js';
+import { ALL, GHOSTS, projectKey, projectChips, countedSignIns, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
+import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
 export const replyText = (row, text) => `Re your ledger item ${row.id}: "${row.text}"\n\n${String(text || '').trim()}`;
@@ -26,6 +33,11 @@ const PENDING_POLL_MS = 2000;
 export function Queue() {
   const fleet = useFleet();
   const { data, error, loading, reload } = usePoll(() => fleet.waiting(), 5000, [], { key: 'waiting' });
+  // The ghosts' own read, and only of an app and a server that have them. A daemon from before them
+  // answers 404: the phone's adapter then takes the page away (offers), the team app's has no `offers`,
+  // and here it is no ghosts and not a failed read. Either way the Queue is what it was without them.
+  const has = typeof fleet.ghosts === 'function' && (fleet.offers ? fleet.offers('ghosts') : true);
+  const team = usePoll(() => (has ? fleet.ghosts().catch(e => { if (e.status === 404) return null; throw e; }) : Promise.resolve(null)), 5000, [has], has ? { key: 'ghosts' } : undefined);
   // A DRAFT PER ITEM, in memory only. One shared box was emptied each time a reply opened, so
   // words typed and closed with a tap beside the dialog were gone when it was reopened — and
   // kept instead, they would have been sent as the answer to whichever item opened next.
@@ -34,7 +46,9 @@ export function Queue() {
   // One card answering at a time, and a card answered stays off the list until the poll agrees:
   // the session has been told, so its buttons must not tell it twice meanwhile.
   const [choosing, setChoosing] = useState(null), [chosen, setChosen] = useState({});
-  const keyOf = (r) => `${r.project}/${r.id}`;
+  // Its project's own key first: two profiles can each have a project of one name, and an item 3. Its
+  // session too: a wake held for each of two sessions of a project is `held` in both (fleet-serve heldWakes).
+  const keyOf = (r) => `${projectKey(r)}/${r.session || ''}/${r.id}`;
   const text = row ? drafts[keyOf(row)] || '' : '';
   const setText = (v) => { const k = keyOf(row); setDrafts(d => ({ ...d, [k]: v })); };
   const clearDraft = (r) => setDrafts(d => { const n = { ...d }; delete n[keyOf(r)]; return n; });
@@ -72,10 +86,41 @@ export function Queue() {
     finally { setChoosing(null); }
   };
   const items = (data?.items || []).filter(r => !chosen[keyOf(r)]);
-  return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}><PendingSignIns /><div class="extra-grid">{items.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
+  // Not before the leads' own read is in: their cards go above, and would push these down.
+  const waits = data || error ? ghostWaits(team.data) : [];
+  const [signIns, setSignIns] = useState([]);
+  const ghostly = ghostProjects(team.data), logins = countedSignIns(signIns, items, waits, ghostly);
+  const chips = projectChips([...items, ...logins].filter(r => !ghostly.has(r.project)));
+  const total = items.length + logins.length + waits.length;
+  // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
+  // take the list away from somebody reading all of it. Only once its own read has answered, so a
+  // choice is not lost to a list that has not arrived.
+  const [choice, setChoice] = useState(readChoice);
+  const pick = (k) => { setChoice(k); keepChoice(k); };
+  const there = choice === ALL || (choice === GHOSTS ? waits.length > 0 : chips.some(c => c.key === choice));
+  const answered = choice === GHOSTS ? !has || (team.data && !team.stale) : data && !loading && !error;
+  useEffect(() => { if (!there && answered) pick(ALL); }, [there, !!answered]);
+  const on = there ? choice : ALL;
+  const mine = on === ALL ? items : items.filter(r => projectKey(r) === on);
+  const theirs = on === ALL || on === GHOSTS ? waits : [];
+  // The machines neither read could reach, each once. A daemon from before `away` names none, and
+  // the ghosts' own read names them all the same.
+  const away = on === ALL || on === GHOSTS ? [...new Map([...(data?.away || []), ...awayHosts(team.data)].map(h => [h.key, h])).values()] : [];
+  const lost = !!team.error && (on === ALL || on === GHOSTS);
+  const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
+  const read = data && (team.data || !has || team.error || !team.loading);
+  return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
+    {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
+      // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
+      : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
+    <PendingSignIns only={on === ALL ? null : (r) => shownLogins.some(x => x.id === r.id && x.project === r.project)} onRead={setSignIns} />
+    <div class="extra-grid">{mine.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
     : <ForYouCard key={keyOf(r)} r={r} onReply={() => { setRow(r); setFailure(''); }} onExplain={() => explain(r)}
-        onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null} />)}</div>
-    {data && !items.length ? <p class="empty">{t('phone.nothingWaiting')}</p> : null}
+        onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null}
+        profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{theirs.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
+    {read && !mine.length && !theirs.length && !shownLogins.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
+    {lost ? <p class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.ghostsNotRead')}</span></p> : null}
+    <WaitsAway hosts={away} />
     {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => !busy && setRow(null)}><p>{row.text}</p><p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p><label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={text} onInput={e => setText(e.currentTarget.value)} /></label>{failure ? <p class="err" role="alert">{failure}</p> : null}<Btn kind="primary" disabled={busy || !text.trim()} onClick={send}>{t('common.send')}</Btn></Modal> : null}
     {explaining ? <ExplainSheet row={items.find(x => keyOf(x) === keyOf(explaining)) || null} was={explaining} asked={asked[keyOf(explaining)]} reload={reload}
       draft={drafts[keyOf(explaining)] || ''} setDraft={(v) => setDrafts(d => ({ ...d, [keyOf(explaining)]: v }))}
@@ -85,9 +130,27 @@ export function Queue() {
   </PhoneScreen>;
 }
 
+// All, one per project with something in the list, then the ghosts. The row scrolls sideways by
+// itself and the page never does; the one chosen is brought into it.
+function Chips({ chips, all, ghosts, on, onPick }) {
+  const row = useRef(null);
+  useLayoutEffect(() => {
+    const box = row.current, el = box?.querySelector('[aria-pressed="true"]');
+    if (!el) return;
+    const l = el.offsetLeft - box.offsetLeft, over = l + el.offsetWidth - box.clientWidth;
+    if (l < box.scrollLeft) box.scrollLeft = l; else if (over > box.scrollLeft) box.scrollLeft = over;
+  }, [on, chips.length, !!ghosts]);
+  const chip = (k, label, n) => <button key={k} type="button" class={on === k ? 'on' : ''} aria-pressed={on === k ? 'true' : 'false'} onClick={() => onPick(k)}>{label} <b>{n}</b></button>;
+  return <div class="chips queue-chips" role="group" aria-label={t('phone.queueFilter')} ref={row}>
+    {chip(ALL, t('phone.queueAll'), all)}
+    {chips.map(c => chip(c.key, <><ProjectName name={c.project} />{c.profile ? <small class="at"> · {c.profile}</small> : null}</>, c.n))}
+    {ghosts ? chip(GHOSTS, t('phone.nav.ghosts'), ghosts) : null}
+  </div>;
+}
+
 // `choosing`: null while no card is answering, the option key being sent when this card is, and
 // '' when another card is (every option waits for that one to finish).
-function ForYouCard({ r, onReply, onExplain, onChoose, choosing = null }) {
+function ForYouCard({ r, onReply, onExplain, onChoose, choosing = null, profile = '' }) {
   const label = r.state === 'question' ? t('phone.queueState.question') : ['waiting', 'replied'].includes(r.state) ? t(`phone.queueState.${r.state}`) : r.state;
   const reason = typeof r.reason === 'string' ? r.reason : r.reason?.text;
   const card = !!(r.plain?.text && r.options?.length && yours(r));
@@ -102,7 +165,7 @@ function ForYouCard({ r, onReply, onExplain, onChoose, choosing = null }) {
           <span class="foryou-choice">{optionLine(o)}</span>{rec ? ' ' : null}{rec ? <span class="foryou-rec">{t('phone.recommended')}</span> : null}</Btn>;
       })}</div>
       : r.options?.length ? <ul class="foryou-options">{r.options.map(o => <li key={o.key}>{optionLine(o)}</li>)}</ul> : null}
-    <p class="muted">{joinMeta(r.host, reason, r.since ? ago(Date.now() / 1000 - r.since) : '', r.explain?.text ? t('phone.explained') : null)}</p>
+    <p class="muted">{joinMeta(r.host, profile, reason, r.since ? ago(Date.now() / 1000 - r.since) : '', r.explain?.text ? t('phone.explained') : null)}</p>
     <div class="foryou-actions">{yours(r) ? <Btn kind={card ? '' : 'primary'} icon="question" onClick={onExplain}>{t('phone.explain')}</Btn> : null}<Btn onClick={onReply}>{t('phone.reply')}</Btn></div>
   </article>;
 }

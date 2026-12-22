@@ -3618,13 +3618,20 @@ async function mergeProjects(local, fan, v) {
   }
   return { ...local, projects: rows, hosts: hostRows(v) };
 }
+// `away` NAMES THE MACHINES THAT DID NOT ANSWER. Left out, what waits on one of them is simply not in
+// the list, and an empty list says nothing is waiting. One that answered without items (it hides them
+// from paired machines, or is a daemon from before the list) is up and is not named: the screen would
+// otherwise say it is down, or that it is keeping something back.
 function mergeWaiting(local, fan) {
   if (!fan) return local;
   const items = (local.items || []).map(i => ({ ...i, host: P.selfLabel(peers()) }));
-  for (const { peer, r } of fan)
+  const away = [];
+  for (const { peer, r } of fan) {
     if (r.status === 200 && r.json && Array.isArray(r.json.items))
       for (const i of r.json.items) items.push({ ...i, project: addrOf(i.project, peer), host: peer.label });
-  return { ...local, ok: true, items };
+    else if (!r.status) away.push({ key: peer.key, label: peer.label, last_seen: seenAt(peer.key) || peer.created || 0 });
+  }
+  return { ...local, ok: true, items, away };
 }
 export function mergeUsage(local, fan) {
   if (!fan) return local;
