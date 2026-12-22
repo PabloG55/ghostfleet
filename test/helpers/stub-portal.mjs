@@ -84,9 +84,15 @@
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //
-// start({ username, password, code, seed }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), close() }. `code`
+// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
-// instead, once that module exists.
+// instead, once that module exists: the one of this moment or the one of the 30 s before it, by
+// `now` (milliseconds; Date.now if not given).
+//   ONE STEP BACK, AS A SITE DOES (RFC 6238 §5.2): a code is made, put in the page and sent, and the
+// 30 s can end in between. This stub took only the code of the moment the POST landed, so a sign-in
+// that crossed that edge was refused a good code and sent back to /login/code, and its row read as a
+// signed-in page that never came. Seen once on a Mac runner; two other sign-ins had each been given a
+// wait for a window with room left. A code two steps old, or not due yet, is still refused.
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -131,10 +137,14 @@ const js = (s) => JSON.stringify(String(s)).replace(/</g, '\\u003c');
 // whether it heard back.
 const tryFetch = (to, label) => `fetch(${js(to)}, { mode: 'no-cors' }).then(() => '${label} answered', () => '${label} refused')`;
 
-export async function start({ username = 'steady-heron', password = 'pw-not-this', code = '123456', seed = null } = {}) {
+export async function start({ username = 'steady-heron', password = 'pw-not-this', code = '123456', seed = null, now = Date.now } = {}) {
   let otp = null;
   if (seed) { try { otp = await import('../../lib/otp.mjs'); } catch {} }
-  const wantCode = () => (otp && typeof otp.totp === 'function' ? String(otp.totp(seed)) : code);
+  const takes = (c) => {
+    if (!otp || typeof otp.totp !== 'function') return c === code;
+    const at = now();
+    return [at, at - 30000].some(t => c === String(otp.totp(seed, { now: t })));
+  };
   const sessions = new Set(), pending = new Set();
   let posted = 0, failed = 0;
   // /slow: how many times it was asked, and how many of those it has answered.
@@ -197,7 +207,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     if (u.pathname === '/login/code' && req.method === 'POST') {
       return body().then((f) => {
         const p = cookie(req, 'pending');
-        if (!pending.has(p) || f.get('otp') !== wantCode()) { failed++; return go('/login/code'); }
+        if (!pending.has(p) || !takes(f.get('otp'))) { failed++; return go('/login/code'); }
         pending.delete(p);
         const s = crypto.randomBytes(16).toString('hex');
         sessions.add(s);

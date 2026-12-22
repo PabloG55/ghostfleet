@@ -738,7 +738,8 @@ try {
       // machine) is held for the owner, who allows it once.
       await sctl.close(); sctl = null;
       await settle();
-      esite = await portal({ username: 'heron@example.com', password: PW, seed: SEED });
+      let stubAt = null;                // the stub's clock when a row pins it, for its one-time code
+      esite = await portal({ username: 'heron@example.com', password: PW, seed: SEED, now: () => stubAt ?? Date.now() });
       const EO = new URL(esite.base).origin;
       const SE = (await post('signin-save', { slug: HERON, signin: { label: 'Stub portal', origin: EO, username: 'heron@example.com', otp: { method: 'totp' } },
         values: { password: PW, seed: SEED } })).json?.signin?.id;
@@ -869,15 +870,30 @@ try {
          [403, 200, null, 'hold', ['login'], '/login', '/login', 0],
          [ghostForget.status, forgot.status, forgotten, last('Sign in').verdict, askAgain?.acts?.[0]?.reasons, askAgain?.acts?.[0]?.login, await loginOf(SE), posts('/login') - lgA]);
       // The real sign-in, its username put in by the username tool: the password's submit, the code
-      // from the seed, its submit; then in.
+      // from the seed, its submit; then in. The code's 30 s end between its fill and its submit, every
+      // time: the stub's clock is pinned one step past the fill, so neither the machine's clock nor how
+      // long the press takes decides this row.
       await gbx.call('click', { ref: refOf(t3, /button "Sign in"/) });
       await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
       const t4 = text(await gbx.call('tree'));
+      const refused0 = esite.failed(), filledAt = Date.now();
       const coded = await gbx.call('code', { signin: SE, ref: refOf(t4, /textbox "Code"/) });
+      stubAt = filledAt + 30000;
       await gbx.call('click', { ref: refOf(t4, /button "Verify"/) });
       const inside = await gbx.call('wait', { text: 'Signed in as the ghost', timeout: 15 });
-      is('the real sign-in still goes through: its password\'s submit and then its code\'s, each as a sign-in, and the page inside is reached',
-         [['allow', 'signin'], 'filled', ['allow', 'signin'], false], [[last('Sign in').verdict, last('Sign in').by], text(coded), [last('Verify').verdict, last('Verify').by], !!inside?.isError]);
+      is('the real sign-in still goes through: its password\'s submit and then its code\'s, each as a sign-in, and the page inside is reached, though the code\'s 30 s ended before it was sent',
+         [['allow', 'signin'], 'filled', ['allow', 'signin'], 'inside'], [[last('Sign in').verdict, last('Sign in').by], text(coded), [last('Verify').verdict, last('Verify').by],
+          inside?.isError ? `not inside, the stub refused ${esite.failed() - refused0}` : 'inside']);
+      // The stub's own half, both ways: the code of now and of one step back, and no other.
+      const OTP = await mod('lib/otp.mjs');
+      const codeOf = async (ago) => {
+        const send = (p, body, cookie = '') => fetch(`${esite.base}${p}`, { method: 'POST', redirect: 'manual', headers: { cookie }, body: new URLSearchParams(body) });
+        const pending = ((await send('/login', { username: 'heron@example.com', password: PW })).headers.get('set-cookie') || '').split(';')[0];
+        return (await send('/login/code', { otp: OTP.totp(SEED, { now: stubAt - ago }) }, pending)).headers.get('location');
+      };
+      is('the stub takes the code of this 30 s and of the 30 s before, and refuses one two steps old or not due yet', ['/inside', '/inside', '/login/code', '/login/code'],
+         [await codeOf(0), await codeOf(30000), await codeOf(60000), await codeOf(-30000)]);
+      stubAt = null;
       // RULING 2 (i): the same login page, the username TYPED rather than put in by the username tool:
       // that form is none of a sign-in's, so its press is held, saying why, and the stub gets nothing.
       const t5 = await page('/login', 'Sign in to the portal');
@@ -993,9 +1009,6 @@ try {
       await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
       const signIn = last('Sign in');
       const tb = await page('/login/code?trust', 'Enter the code');
-      // The stub takes only the code of the 30 s the POST lands in, and the Trust press between the
-      // fill and Verify takes its quiet second and more: the fill waits for a window with room left.
-      if (30000 - (Date.now() % 30000) < 12000) await pause(30200 - (Date.now() % 30000));
       const cb = await tool('code', { signin: SE, ref: refOf(tb, /textbox "Code"/) });
       const trust = await tool('click', { ref: refOf(tb, /button "Trust this device"/) });
       const trustHold = await waiting();
