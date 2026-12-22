@@ -279,7 +279,8 @@ Once the handshake is done, the phone and the machine exchange records, one per 
   change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`;
 - `ping {n}` and `pong {n}`, every 15 seconds while the app is in front (§5.5). A ping is not a
   request: the machine answers it before it looks at any token, so it never extends the sign-in;
-- `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8);
+- `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8). An `auth` with
+  no token is the lock;
 - `pair {name}`, `paired {device, challenge, left}` and `register {…}`: pairing (§6.2), on a session
   the code opened or one opened by a phone that has not made its passkey yet.
 
@@ -374,7 +375,7 @@ arrives after that belongs to a session that no longer exists.
 | machine link, `link.key` | beside it | Ed25519 | `relay join` | `relay rotate`; no phone notices |
 | phone device key | the phone, in IndexedDB, non-extractable | X25519 | pairing | `relay revoke`, or pairing again |
 | passkey | the phone's platform authenticator | ES256 | pairing | removed with the device |
-| session token | the phone; the machine keeps its sha256 | 256 random bits | a passkey unlock | 15 minutes unused, or a revoke |
+| session token | the phone; the machine keeps its sha256 | 256 random bits | a passkey unlock | 15 minutes unused, a lock, or a revoke |
 | session keys | both ends, in memory only | AES-256-GCM | each connection | the connection |
 
 ### 6.2 Pairing: the QR
@@ -551,7 +552,8 @@ after a request crosses, in the hope that the phone sends it again. The phone ne
 - **Device keys and passkeys** do not expire. Each is revoked on its own, with
   `fleet-serve relay revoke <device>` or from the desktop client's Settings. A revoke applies at
   the next handshake and closes that device's live sessions at once.
-- **The session token** works as today: it ends after 15 minutes without a request.
+- **The session token** works as today: it ends after 15 minutes without a request. A lock ends it
+  too (§8).
 
 ### 6.6 What pairing again means
 
@@ -774,6 +776,19 @@ tunnel:
 request, plus a second assertion for the destructive verbs. All machines share one RP ID, but
 each machine enrols its own credential and accepts only its own, so a passkey made for `vm`
 unlocks nothing on `laptop`.
+
+**A lock ends the sign-in.** When the client locks, the phone drops the token wherever it holds it
+and sends `auth` with no token. The machine ends the session that tunnel carried, that one and no
+other, and writes it down, so a restart does not bring it back. From then on the old token is
+answered `need_passkey`, whoever presents it. The machine does its half alone, because the phone's
+page is published separately and may be older. Another tab of the same phone on the same sign-in
+locks with it, at its next request; another sign-in, or another phone's, is not touched. A token that
+is dead, or another device's, is not a lock and ends nothing.
+
+A lock made while the connection is down never reaches the machine. There the phone's half is what
+holds: every new connection presents the token the phone has stored at that moment, and after a lock
+there is none, so it asks for the passkey. The machine's row for that session lapses with its 15
+minutes. A connection that ends is not a lock: the phone comes back with no Face ID, as §5.5 says.
 
 **A passkey is a second factor on a channel that is already authenticated, never a way in.** It
 cannot add a device. Only the QR adds a device.
@@ -1050,6 +1065,8 @@ Each check runs in both directions:
 - a computer that stopped answering is said not to answer, and one with another identity in its
   place is refused as another computer;
 - an assertion from one session, presented on another, is refused;
+- after a lock the old token is refused, also after a restart of the machine, and the phone asks for
+  the passkey before it shows anything of the machine; without a lock it reconnects with no Face ID;
 - a sandboxed machine UI that asks the bridge for another machine is refused;
 - the desktop client's relay QR is refused to a client holding only a session token, and to a
   paired machine, and is shown on local trust and after a fresh assertion with user
