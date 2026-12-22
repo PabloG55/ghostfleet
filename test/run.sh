@@ -42735,6 +42735,10 @@ fi
 # And a lock card nobody tells that its passkey was closed (2 rows): the button stayed "Unlocking…".
 # The refused sign-in's own row saw that only on the slowest runner, where the refusal came after the
 # card's one redraw, so the row after it keeps Face ID up until that redraw is past.
+# And Settings, which locked the app on every opening: the client asking a tunnel for what the
+# machine refuses there, answered 403 (locked 1) and answered 400 (locked 0, and the two rows that
+# read what was asked and drawn), the line drawn late, a dead sign-in that no longer locks, and the
+# machine letting a tunnel reach the three routes.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -42751,7 +42755,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 170 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 178 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

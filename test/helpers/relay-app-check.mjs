@@ -245,6 +245,8 @@ const app = async (lang, w) => {
   await sleep(900);
   return ok;
 };
+const sections = (W) => A.evaluate((names) => names.map((n) => [...document.querySelectorAll('.settings-body > section.panel')]
+  .find((p) => p.querySelector('h2')?.textContent.trim() === n)?.textContent || '(no section)'), [W['connect.title'], W['pair.section']]);
 const sheet = () => A.evaluate(() => {
   const d = [...document.querySelectorAll('[role=dialog]')].find((x) => x.querySelector('.pair-body, .pair-join'));
   if (!d) return null;
@@ -398,6 +400,13 @@ try {
   for (const [lang, w] of [['en', 390], ['es', 390], ['en', 1280], ['es', 1280]]) {
     const W = WORDS[lang], at = `${lang} ${w}`;
     is(`[${at}] Settings offers Connect a phone`, true, !!(await app(lang, w)));
+    // On the computer itself both sections are the working ones, never the line a phone on the relay
+    // reads in their place (relay-boot-check.mjs has that side).
+    await until(async () => (await sections(W))[0].includes(W['connect.noClients']), 5000);
+    is(`[${at}] ...and Connected apps and Phones are the working sections, not the line that sends a phone here`,
+       `${W['connect.title']}: its list | ${W['pair.section']}: its button`,
+       await sections(W).then(([c, p]) => `${W['connect.title']}: ${c.includes(W['connect.noClients']) && !c.includes(W['connect.onComputer']) ? 'its list' : c} | ${
+         W['pair.section']}: ${p.includes(W['pair.title']) && !p.includes(W['pair.onComputer']) ? 'its button' : p}`));
     await raise(lang);
     const m = await sheetWith((s) => s.missing);
     is(`[${at}] no tailnet and no relay: the sheet says what is missing`, W['pair.missing.name'], m?.missing ?? await said());

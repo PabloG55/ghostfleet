@@ -1284,7 +1284,7 @@ try {
 
   // ── the frame locks; the page unlocks it ──────────────────────────────────────────────
   await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
-  const locked = await until(() => frameTrue(() => [...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
+  const locked = await until(() => frameTrue(() => [...document.querySelectorAll('button')].some((x) => /^(Unlock with|Desbloquear con) /.test(x.textContent.trim()))), 15000);
   is('a session the machine no longer holds: the client shows its own lock, in the frame', true, !!locked || await frameText());
   // The card names the machine this frame belongs to, not the address the machine is served at
   // here, and has nothing to ask "which server?" of: no link, no field. (Outside a frame the same
@@ -1301,13 +1301,96 @@ try {
      JSON.stringify({ links: card && card.links, fields: card && card.fields, which: card && card.which }));
   await sleep(1200);                                             // past any automatic try
   await b.evaluate(() => { window.__gf.denyGet = 1; });
-  await frameEval(() => [...document.querySelectorAll('button')].find((x) => /^Unlock with /.test(x.textContent.trim()))?.click());
+  await frameEval(() => [...document.querySelectorAll('button')].find((x) => /^(Unlock with|Desbloquear con) /.test(x.textContent.trim()))?.click());
   const unlockSheet = await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
   is('...its unlock is the page\'s passkey: a sheet of the page\'s own when the tap does not carry', true, !!unlockSheet);
   await shot('08j-unlock');
   await click(L('Unlock with Face ID'));
-  const back = await until(() => frameTrue(() => ![...document.querySelectorAll('button')].some((x) => /^Unlock with /.test(x.textContent.trim()))), 15000);
+  const back = await until(() => frameTrue(() => ![...document.querySelectorAll('button')].some((x) => /^(Unlock with|Desbloquear con) /.test(x.textContent.trim()))), 15000);
   is('...and the frame is unlocked again', true, !!back || await frameText());
+
+  // ── Settings: what a tunnel may not ask for is not asked, and the sign-in stays ───────────
+  // The machine refuses a tunnel what makes another lasting identity (relayRefused: the QR that
+  // connects a phone, the connected apps). Settings used to ask for both on every opening. The
+  // refusal was a 403, which web/api.js reads as a sign-in the machine no longer honours, so opening
+  // Settings locked the app and cost a Face ID each time.
+  //   What the frame asked and whether it locked are read off the port, from the tap on; what the
+  // page drew is sampled at every frame from the first one Settings is on, so a line that comes in
+  // late, or a page that grows under a finger, is seen and not only the settled screen.
+  const W_ = ES ? es : en;
+  const portMark = () => b.evaluate(() => window.__gf.port.length);
+  const upSince = (n) => b.evaluate((k) => window.__gf.port.slice(k).filter((x) => x.startsWith('up {')).map((x) => JSON.parse(x.slice(3)))
+    .map((m) => (m.t === 'req' ? `${m.method} ${m.path.split('?')[0]}` : m.t)), n);
+  const faces = () => b.evaluate(() => window.__gf.seen.length / 4);
+  const lockUp = () => frameTrue(() => !!document.querySelector('.auth-card'));
+  const openSettings = () => frameEval((names) => new Promise((res) => {
+    const seen = [], t0 = performance.now();
+    const panel = (name) => [...document.querySelectorAll('.settings-body > section.panel')].find((p) => p.querySelector('h2')?.textContent.trim() === name);
+    const look = () => {
+      const now = names.map((n) => { const p = panel(n); return p ? `${p.innerText.replace(/\s+/g, ' ').trim()} (${Math.round(p.getBoundingClientRect().height)} px)` : 'none'; }).join(' | ');
+      if (document.querySelector('.settings-body') && seen[seen.length - 1] !== now) seen.push(now);
+      if (performance.now() - t0 < 6000) requestAnimationFrame(look); else res(seen);
+    };
+    const link = document.querySelector('a[href="#/settings"]');
+    if (link) link.click(); else location.hash = '#/settings';
+    requestAnimationFrame(look);
+  }), [W_['connect.title'], W_['pair.section']]);
+  // Unlocked, and past it: the client goes to its first page as the unlock lands, which would take a
+  // Settings opened a moment before it off the screen again.
+  await until(fleetIn, 15000, 50, 'the fleet, after the unlock');
+  const set0 = { port: await portMark(), faces: await faces() };
+  const drawn = await openSettings();
+  const upS = await upSince(set0.port);
+  const onSettings = await frameTrue(() => !!document.querySelector('.settings-body'));
+  is('Settings opened over the relay stays signed in: it is on the screen, nothing locked, and Face ID is given 0 times', 'Settings, locked 0, Face ID 0',
+     `${onSettings ? 'Settings' : 'not Settings'}, locked ${upS.filter((x) => x === 'lock').length}, Face ID ${(await faces()) - set0.faces}`);
+  // By the answers and not by a list of paths, so the next route a tunnel is refused counts too.
+  const refusedS = await b.evaluate((k) => {
+    const up = {}, no = [];
+    for (const x of window.__gf.port.slice(k)) {
+      const m = x.startsWith('up {') || x.startsWith('down {') ? JSON.parse(x.slice(x.indexOf('{'))) : {};
+      if (m.t === 'req') up[m.id] = `${m.method} ${m.path.split('?')[0]}`;
+      else if (m.t === 'res' && up[m.id] && [400, 401, 403].includes(m.status)) no.push(`${up[m.id]} ${m.status}`);
+    }
+    return [...new Set(no)].join(', ');
+  }, set0.port);
+  is('...it asked the machine for things, and for nothing a tunnel is refused', 'asked, none refused',
+     `${upS.some((x) => x.startsWith('GET /api/')) ? 'asked' : 'asked nothing'}, ${refusedS || 'none refused'}`);
+  const says = Array.isArray(drawn) ? drawn.map((x) => x.replace(/ \(\d+ px\)/g, '')) : [JSON.stringify(drawn)];
+  is('...Connected apps and Phones each say, in one line, that it is done on the computer: no button, no error, nothing waiting',
+     `${W_['connect.title']} ${W_['connect.onComputer']} | ${W_['pair.section']} ${W_['pair.onComputer']}, 0 controls`,
+     `${says[says.length - 1]}, ${await frameEval((names) => [...document.querySelectorAll('.settings-body > section.panel')].filter((p) => names.includes(p.querySelector('h2')?.textContent.trim()))
+       .reduce((n, p) => n + p.querySelectorAll('button, a, input, .err, [aria-busy=true], [class*=skel]').length, 0), [W_['connect.title'], W_['pair.section']])} controls`);
+  is('...from the first frame Settings is on, at the height they keep', 1, Array.isArray(drawn) && drawn.length === 1 ? 1 : drawn);
+  if (!onSettings) await tell('Settings did not stay on the screen');
+  await shot('08k-settings');
+  if (SHOTS) {                                                   // each of the two, where it is read
+    for (const [n, name] of [['connect', W_['connect.title']], ['phones', W_['pair.section']]]) {
+      await frameEval((x) => { [...document.querySelectorAll('.settings-body > section.panel')].find((p) => p.querySelector('h2')?.textContent.trim() === x)?.scrollIntoView({ block: 'center' }); return true; }, name);
+      await shot(`08k-settings-${n}`);
+    }
+    // The app has one theme, dark, whatever the phone is set to: the same section on a light phone.
+    const scheme = async (value) => {
+      for (const s of [b, ...frames.map((f) => f.s)]) await s.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+    };
+    await scheme('light');
+    process.stderr.write(`the frame on a light phone: ${await frameEval(() => `${matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'} asked, ${getComputedStyle(document.body).backgroundColor}`)}\n`);
+    await shot('08k-settings-phones-light-phone');
+    await scheme('');
+  }
+  // The other direction, from the same page: a sign-in the machine no longer holds answers a read
+  // with a 401, and that locks here as it does everywhere, tunnel or not.
+  const dead0 = { faces: await faces(), locks: (await upSince(0)).filter((x) => x === 'lock').length };
+  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lS' }); return true; });
+  const lockedS = await until(lockUp, 25000, 50, 'the lock, over Settings');
+  const locksS = (await upSince(0)).filter((x) => x === 'lock').length - dead0.locks - 1;   // less the one posted above
+  is('a sign-in the machine no longer holds still locks the app from Settings, by the app\'s own doing', 'the lock card, locked by the app 1, Face ID 0',
+     `${lockedS ? 'the lock card' : 'no lock card'}, locked by the app ${locksS}, Face ID ${(await faces()) - dead0.faces}`);
+  await sleep(1200);                                             // past any automatic try
+  await frameEval(() => [...document.querySelectorAll('.auth-card button')].find((x) => /(Face|Touch) ID/.test(x.textContent))?.click());
+  const inS = await until(fleetIn, 15000, 50, 'the fleet, after the unlock over Settings');
+  is('...and one Face ID opens it again', 'in, Face ID 1', `${inS ? 'in' : 'not in'}, Face ID ${(await faces()) - dead0.faces}`);
+  await debugStop('settings');
 
   // ── ONE FRAME, ONE MACHINE ────────────────────────────────────────────────────────────
   // Each probe is a path no client asks for, so the machine's own request log says which
@@ -1328,6 +1411,15 @@ try {
   is('...and none of them reached a machine; the same request for its own machine reached only it',
      '{"acme-api":["probe-own-machine"],"toolbox":[],"acme-web":[]}', JSON.stringify({ 'acme-api': reached(acme), toolbox: reached(tool), 'acme-web': reached(web) }));
   is('...answered by that machine', 404, own.status);
+  // What Settings no longer asks for is still not there to be had: the frame asking by itself is
+  // refused by the machine, and as a 400, which no reader takes for a dead sign-in.
+  const shut = [];
+  for (const [i, x] of ['/api/relay/pair', '/api/connect/apps', '/api/phone-pair'].entries())
+    shut.push((await probe({ t: 'req', id: `xr${i}`, method: 'GET', path: x, machine: acme.id })).status);
+  is('the QR for a phone, the connected apps and the pairing window are still refused in a tunnel, and not as a dead sign-in',
+     '400 400 400', shut.join(' '));
+  is('...and the sign-in that asked is still good', 200, (await probe({ t: 'req', id: 'xr9', method: 'GET', path: '/api/pairs', machine: acme.id })).status);
+  await debugStop('refused');
   // A stream is held to the same rule as a request: it is refused at the port, with the port's own
   // reason, rather than opened and closed by whatever answered it.
   const streamProbe = (msg) => frameEval((m) => new Promise((res) => {

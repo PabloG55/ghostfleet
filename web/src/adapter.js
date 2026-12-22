@@ -223,7 +223,11 @@ export function phoneAdapter({ lock, go, place }) {
       forget: (name, host, store) => guard(api.forgetSecret(name, host, store)),
     },
     // Connected apps (web/ui/connect.jsx): what is registered and who holds a token, and revoke.
-    connect: {
+    //   IN THE RELAY'S FRAME there is no list to read: the machine refuses these routes, and a phone's
+    // QR's below, to anything that comes through a tunnel (docs/relay.md §9). So neither is asked,
+    // and the section is one line saying where it is done (`onComputer`, web/ui/views.jsx). A getter,
+    // so it is said in the language of the moment it is drawn.
+    connect: api.bridged() ? { get onComputer() { return t('connect.onComputer'); } } : {
       list: () => guard(api.connectApps()),
       revoke: (id, host) => guard(api.connectRevoke(id, host)),
       // ON asks for the passkey first, inside the tap that confirmed it (WebKit, assertFor); the
@@ -373,6 +377,7 @@ export function phoneAdapter({ lock, go, place }) {
         };
       },
       get phonePair() {
+        if (api.bridged()) return { onComputer: t('pair.onComputer') };   // `connect`, above
         const local = api.localTrusted();
         const mine = server() && pk.available() && pk.registered();
         if (!local && !mine) return null;
