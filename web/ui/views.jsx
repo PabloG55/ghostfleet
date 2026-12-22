@@ -71,6 +71,18 @@ export function Activity() {
   );
 }
 
+// A section this app has, but not from where it is open: the adapter says where it is done
+// (`onComputer`) in place of the part, and nothing is read for it. One line under the title, as
+// Notifications says why it has no switch (SwitchSection), and whole from the first frame.
+function OnComputer({ title, say }) {
+  return (
+    <section class="panel">
+      <h2><Icon name="link" /> {title}</h2>
+      <p class="muted">{say}</p>
+    </section>
+  );
+}
+
 // A switch row: what it is, what it does now, and the one control. A native checkbox under the
 // skin's switch, so a screen reader and the keyboard get a real checkbox.
 function Toggle({ label, hint, on, busy, onChange }) {
@@ -313,6 +325,7 @@ function SettingsIndex({ body }) {
 export function Settings({ rest = [] }) {
   const fleet = useFleet();
   const s = fleet.settings || {};
+  const phones = s.phonePair;                       // a getter: a new object each time it is read
   const people = useSlot('settingsPeople');
   // GHOSTS-ONLY (app.jsx) IS PLAIN: no machine's settings, not even folded (pairing, this device and
   // the connection are how the computer is reached, not what someone who chose "only my ghosts"
@@ -341,7 +354,8 @@ export function Settings({ rest = [] }) {
           {/* Codes by text, set up once for every ghost's sign-ins (ghost-logins.jsx SmsSettings):
               a setting of this machine's, so in Simple mode too, wherever it has ghosts. */}
           {typeof fleet.ghostVerb === 'function' ? <SmsSettings rest={rest} /> : null}
-          {fleet.connect && !only ? <ConnectSettings part={fleet.connect} /> : null}
+          {!fleet.connect || only ? null : fleet.connect.onComputer ? <OnComputer title={t('connect.title')} say={fleet.connect.onComputer} />
+            : <ConnectSettings part={fleet.connect} />}
           {/* Workers are a Ghostfleet thing: someone who chose only their ghosts has none to be told about. */}
           {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push}
                                    sub={only || !s.push.setWorkers ? null : { label: t('settings.pushWorkers'), key: 'workers', set: s.push.setWorkers }} /> : null}
@@ -349,7 +363,7 @@ export function Settings({ rest = [] }) {
               panel for: there it is a panel of its own, drawn only while there is an update to offer. */}
           {only && s.update ? <UpdateNotice part={s.update} panel /> : null}
           {only ? null : <>
-            {s.phonePair ? <PhonePair part={s.phonePair} /> : null}
+            {!phones ? null : phones.onComputer ? <OnComputer title={t('pair.section')} say={phones.onComputer} /> : <PhonePair part={phones} />}
             {s.hosts ? <Hosts part={s.hosts} /> : null}
             {s.device ? <Device part={s.device} /> : null}
             {s.connection ? <Connection part={s.connection} /> : null}

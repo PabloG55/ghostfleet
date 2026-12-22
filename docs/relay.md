@@ -821,11 +821,15 @@ The relay scope:
   passkey assertion that a destructive verb carries (§8). It is a claim the machine checks on
   its own against the relay scope, not a claim about the path. The machine sets `Host` and
   `Origin` itself. The client's identity is the device key from the handshake, never a header;
-- answers 403 to the routes that a tunnel has no business with: the HTTP passkey ceremonies
+- answers 400 to the routes that a tunnel has no business with: the HTTP passkey ceremonies
   (`/api/auth/register`, `/api/auth/assert`; in a tunnel the ceremony is the `pair`, `register`,
   `auth` and `assert` records of §5.4, bound to the handshake hash), machine-to-machine pairing
   (`/api/pair/accept`, and `/api/phone-pair` before it exists), `/api/voice/ask`, the Connect
-  app and its routes, and `/api/relay/*`;
+  app and its routes, and `/api/relay/*`. A 400 and not a 403, because the client reads a 401 or
+  a 403 as a sign-in the machine no longer honours and locks; this refusal is about the way the
+  request came in, and the sign-in that sent it is good. The client does not ask for them either.
+  In the relay's frame, Settings → Connected apps and Settings → Phones are one line each, saying
+  to open ghostfleet on the computer itself. On the tailnet and on localhost both are unchanged;
 - takes a session token only if it was minted in a tunnel, for this device. A tailnet or
   localhost token does not open a tunnel, and a tunnel token does not open the other listeners;
 - writes `via: relay` and the device into the audit log;

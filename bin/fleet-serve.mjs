@@ -4809,8 +4809,11 @@ async function api(req, res, url, ip) {
   // so the passkey routes that mint a token are not reachable through it; nor is anything that
   // makes another lasting identity (a paired machine, a connected app, an enrolment code, a relay
   // pairing), nor the routes whose bearer is not a passkey session at all.
+  //   400, not 403: web/api.js reads a 401 or 403 as a dead session and locks the app, and this
+  // refusal is about the way the request came in, not about who sent it (proxyRemote). As a 403 it
+  // cost a Face ID every time Settings was opened over the relay, since Settings read two of these.
   if (scope.relay && relayRefused(p))
-    return send(res, 403, { ok: false, text: 'not through the relay — this is done on the machine itself' });
+    return send(res, 400, { ok: false, text: 'not through the relay — this is done on the machine itself' });
 
   if (p === '/api/auth/challenge') {
     if (!rateOk('challenge', ip, res)) return send(res, 429, { ok: false, text: 'rate limited' });

@@ -298,6 +298,14 @@ try {
   await b.evaluate(() => { location.hash = '#/settings'; });
   is('signed in with a passkey, Settings offers "Connect a phone"', true,
      !!(await until(async () => (await page()).buttons.includes('Connect a phone'))));
+  // A device over the tailnet is this: a passkey, and no local trust. Its Settings has both sections
+  // whole; the line in their place is for a phone on the relay (relay-boot-check.mjs).
+  const both = () => b.evaluate((names) => names.map((n) => [...document.querySelectorAll('.settings-body > section.panel')]
+    .find(p => p.querySelector('h2')?.textContent.trim() === n)?.textContent || '(no section)'), [en['connect.title'], en['pair.section']]);
+  await until(async () => (await both())[0].includes(en['connect.noClients']));
+  is('...and Connected apps and Phones are the working sections, not the line a phone on the relay reads', ['its list', 'its button'],
+     await both().then(([c, p]) => [c.includes(en['connect.noClients']) && !c.includes(en['connect.onComputer']) ? 'its list' : c,
+       p.includes(en['pair.title']) && !p.includes(en['pair.onComputer']) ? 'its button' : p]));
   const signs = async () => (await b.call('WebAuthn.getCredentials', { authenticatorId })).credentials.reduce((n, x) => n + x.signCount, 0);
   const signed0 = await signs();
   await sleep(500);

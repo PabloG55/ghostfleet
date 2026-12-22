@@ -23,6 +23,7 @@ export default {
   // ── connected apps (Settings, and the page an app signs in through) ──
   'connect.title': 'Connected apps',
   'connect.hint': 'Apps you\'ve let talk to a helper. Remove one to sign it out.',
+  'connect.onComputer': 'To see or remove connected apps, open ghostfleet on the computer itself.',
   'connect.none': 'No app is connected.',
   'connect.noClients': 'No app is registered. On the machine its session runs on: fleet-connect client add',
   'connect.connectApp': 'Connect {name}',
@@ -827,6 +828,7 @@ export default {
   'lock.scan.pairAgain': 'Pair again with the scanned code',
   'pair.section': 'Phones',
   'pair.hint': 'Show a QR code that a phone scans to connect to this computer.',
+  'pair.onComputer': 'To connect another phone, open ghostfleet on the computer itself.',
   'pair.title': 'Connect a phone',
   'pair.scan': 'Scan this with the phone’s camera.',
   'pair.qr': 'QR code that connects a phone',

@@ -512,10 +512,18 @@ test('a tunnel refuses headers that claim a network path or another identity, an
   assert.equal((await t.request('GET', '/api/pairs', { headers: { 'x-fleet-assertion': '{}' } })).status, 200, 'x-fleet-assertion is not one of them');
   // The routes a tunnel does not reach, with a good session.
   // /api/phone-pair among them: a phone adding a tailnet device over the relay is out of the pilot.
-  for (const p of ['/api/auth/assert', '/api/auth/register', '/api/relay/pair', '/api/phone-pair', '/api/pair/accept', '/api/connect/check']) {
-    const r = await t.request('POST', p, { body: {} });
-    assert.equal(r.status, 403, `${p} through the relay`);
+  //   The words are asserted with the status, because a 400 is also what a bad body gets: without
+  // them a route the tunnel had come to reach would pass here on its own complaint. And the status
+  // is a 400 because the phone reads a 401 or a 403 as its sign-in being dead, and locks.
+  const shut = [['GET', '/api/relay/pair'], ['GET', '/api/connect/apps'], ['GET', '/api/phone-pair'],
+    ...['/api/auth/assert', '/api/auth/register', '/api/relay/pair', '/api/relay/join', '/api/phone-pair', '/api/desk-enrol',
+        '/api/pair/accept', '/api/connect/check', '/api/connect/revoke', '/api/sms', '/api/voice/ask'].map((p) => ['POST', p])];
+  for (const [method, p] of shut) {
+    const r = await t.request(method, p, method === 'POST' ? { body: {} } : {});
+    assert.equal(r.status, 400, `${method} ${p} through the relay`);
+    assert.match(r.json?.text || '', /^not through the relay/, `${method} ${p} says why`);
   }
+  assert.equal((await t.request('GET', '/api/pairs')).status, 200, 'the session that asked is still good');
   t.close();
 });
 

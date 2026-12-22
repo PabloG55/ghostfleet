@@ -23,6 +23,7 @@ export default {
   // ── apps conectadas (Ajustes, y la página por la que una app inicia sesión) ──
   'connect.title': 'Apps conectadas',
   'connect.hint': 'Apps a las que dejaste hablar con un ayudante. Quita una para cerrar su sesión.',
+  'connect.onComputer': 'Para ver o quitar las apps conectadas, abre ghostfleet en la propia computadora.',
   'connect.none': 'No hay ninguna app conectada.',
   'connect.noClients': 'No hay ninguna app registrada. En la máquina donde corre su sesión: fleet-connect client add',
   'connect.connectApp': 'Conectar {name}',
@@ -822,6 +823,7 @@ export default {
   'lock.scan.pairAgain': 'Vincular de nuevo con el código escaneado',
   'pair.section': 'Teléfonos',
   'pair.hint': 'Muestra un código QR que un teléfono escanea para conectarse a esta computadora.',
+  'pair.onComputer': 'Para conectar otro teléfono, abre ghostfleet en la propia computadora.',
   'pair.title': 'Conectar un teléfono',
   'pair.scan': 'Escanéalo con la cámara del teléfono.',
   'pair.qr': 'Código QR para conectar un teléfono',
