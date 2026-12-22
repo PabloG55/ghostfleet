@@ -101,7 +101,7 @@ export async function openTunnel({ relay, machine, pin, device, code = null, be 
     // for a pairing a code that is no longer open. A limit says so with its own close.
     const why = box.closed?.code;
     if (why === 4000 + P.WHY.limit) throw drop(new TunnelError('busy', { retry_after: 30 }));
-    if (why === 4000 + P.WHY.machine_closed) throw drop(new TunnelError(code ? 'code_spent' : 'wrong_key'));
+    if (why === 4000 + P.WHY.machine_closed) throw drop(new TunnelError(code ? 'code_spent' : 'wrong_key', { unanswered: true }));
     throw drop(new TunnelError('relay_down'));
   }
   try { await hs.readMessage(new Uint8Array(m1.m)); }
@@ -111,6 +111,25 @@ export async function openTunnel({ relay, machine, pin, device, code = null, be 
   }
   return new Tunnel(ws, hs.result, box.detach(), { machine });
 }
+
+// THE PING (docs/relay.md §5.5). The machine ends a session it has heard nothing on for 45 seconds,
+// and a card waiting for a tap says nothing: the unlock card and the pairing step lost theirs while
+// the person was reading them, and the tap ran Face ID and then failed. So a tunnel pings for as
+// long as it is open, whatever screen is up, and only while the page is in front: a phone in a
+// pocket is not using its session, and the connection is made again when the app comes back.
+//
+// A PING IS NOT A REQUEST. The machine answers it before it looks at any token, so it keeps the
+// connection and never the sign-in: the 15 minutes run out under it, and Face ID is asked for.
+//
+// THREE UNANSWERED, NOT ONE, END THE SESSION HERE: the machine's own 45 seconds, counted from this
+// end. A computer that went to sleep looks connected to the relay for up to 75 seconds more, and a
+// phone that gave up at the first silence would spend every try to reconnect inside that time and
+// blame its own internet. It ends as `closed`, as the machine's silence does, so whatever mends or
+// words that end does the same for this one.
+export const PING_EVERY = 15000;
+const UNANSWERED = 3;
+const PING_N = 0;                  // the timer's own number; a frame's pings (loader.js) carry theirs
+const inFront = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
 // A `bye` from the machine, as the app's words name it.
 const BYE = { unknown_device: 'forgotten', revoked: 'forgotten', pair_closed: 'code_spent' };
@@ -122,6 +141,10 @@ export class Tunnel {
     this.q = Promise.resolve();
     this.listeners = new Set();
     this.claims = new Set();
+    // Before the backlog below, which may end the tunnel at once: _end is what stops the timer.
+    this.unanswered = 0; this.unsent = 0;
+    this.claim((h) => h.t === 'pong' && h.n === PING_N, () => {});
+    this.timer = setInterval(() => this._ping(), PING_EVERY);
     const onMessage = (data, bin) => {
       if (!bin) return this._end('protocol');
       this.q = this.q.then(async () => {
@@ -132,6 +155,7 @@ export class Tunnel {
         // reading on: a relay that can flip bits gets one closed connection out of it, nothing more.
         try { rec = R.decodeRecord(await session.open(new Uint8Array(data))); }
         catch { return this._end('tampered'); }
+        this.unanswered = 0;                                      // any record is the machine, there
         if (rec.header.t === 'bye') return this._end(BYE[rec.header.reason] || 'closed', rec.header.reason);
         // A record somebody claimed (the bridge's requests and streams, loader.js) goes to them
         // and is not kept: nothing would ever take it out of the inbox, and a terminal's output
@@ -152,9 +176,21 @@ export class Tunnel {
   _end(code, reason = '') {
     if (this.closed) return;
     this.closed = { code, reason };
+    clearInterval(this.timer);
     try { this.ws.close(1000); } catch {}
     this._wake();
     for (const f of this.listeners) try { f(null); } catch {}
+  }
+  _ping() {
+    // A photo still going out holds the ping, and so its pong, behind it: bytes leaving are the
+    // connection working, and the machine hears them as records.
+    const unsent = this.ws.bufferedAmount || 0, leaving = unsent < this.unsent;
+    this.unsent = unsent;
+    if (leaving || !inFront()) this.unanswered = 0;
+    if (!inFront()) return;
+    if (this.unanswered >= UNANSWERED) return this._end('closed', 'silent');
+    this.unanswered++;
+    this.send({ t: 'ping', n: PING_N }).catch(() => {});
   }
   onRecord(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   // Every later record `pred` accepts is handed to `f` as it arrives instead of being kept for
@@ -195,6 +231,7 @@ export class Tunnel {
     const text = () => dec.decode(bytes);
     return { status: res.header.status, headers: res.header.headers || {}, bytes, text, json() { try { return JSON.parse(text()); } catch { return null; } } };
   }
+  // One ping a caller waits on (a frame's, loader.js), and how long it took. Not the timer's.
   async ping(n) {
     const t0 = performance.now();
     await this.send({ t: 'ping', n });

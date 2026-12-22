@@ -256,6 +256,10 @@ async function pair(L) {
   }
 }
 
+// How long a challenge is used for: the machine's 120 seconds (fleet-serve CHALLENGE_TTL), less the
+// time a person takes in front of the sensor.
+const CHALLENGE_GOOD = 100000;
+
 // ── a machine ──────────────────────────────────────────────────────────────────────────────
 function leaveMachine() {
   if (!current) return;
@@ -265,10 +269,12 @@ function leaveMachine() {
   delete document.body.dataset.machine;
 }
 
-async function openMachine(m, { retry = 0 } = {}) {
+// `card`: the unlock card already up, when its tap has to connect again (tapped, below). It stays
+// as it is, its button saying the tap was taken, and Face ID follows.
+async function openMachine(m, { retry = 0, card: up = null } = {}) {
   leaveMachine();
   if (!relayAllowed(m.relay)) return fail('other_relay', m);
-  const card = stepCard(m.name, { line: W.connecting });
+  const card = up || stepCard(m.name, { line: W.connecting });
   let tun = null;
   try {
     tun = await openTunnel({ relay: m.relay, machine: m.id, pin: m.pin, device: m.device });
@@ -279,7 +285,7 @@ async function openMachine(m, { retry = 0 } = {}) {
     let r = (await tun.next((x) => ['auth_ok', 'need_passkey', 'auth_fail'].includes(x.t))).header;
     if (r.t === 'auth_ok') return enter(m, tun, r.expires_at);
     if (r.t === 'auth_fail') { log(`${m.name} refused:`, r.reason || '(no reason)'); throw new TunnelError('refused'); }
-    let ask = r;
+    let ask = r, asked = Date.now();
     const unlockBtn = () => btn('primary', W.unlock(sensor()), tapped, { 'data-unlock': '1' });
     const finish = async (a) => {
       card.button(btn('primary', W.unlocking, null, { disabled: true }));
@@ -294,7 +300,7 @@ async function openMachine(m, { retry = 0 } = {}) {
       log(`${m.name} refused the passkey:`, ok.reason || '(no reason)');
       fail('refused', m);
       await tun.send({ t: 'auth', token: '' });
-      ask = (await tun.next((x) => x.t === 'need_passkey')).header;
+      ask = (await tun.next((x) => x.t === 'need_passkey')).header; asked = Date.now();
       card.line(W.locked(m.name, sensor())); card.button(unlockBtn());
     };
     const onErr = (e) => {
@@ -306,9 +312,13 @@ async function openMachine(m, { retry = 0 } = {}) {
     const failOut = (e) => { if (out) return; out = true; leaveMachine(); fail(e.code || 'closed', m, { info: e.info || {}, onClose: () => home() }); };
     function tapped() {
       card.button(btn('primary', W.unlocking, null, { disabled: true }));
+      // A card can wait longer than what is behind it: the session ends while the app is away (or
+      // at its hour), and a challenge is good for two minutes. Either one takes the face and then
+      // refuses it, so the tap connects first and asks after (relay.md §5.5).
+      if (tun.closed || Date.now() - asked > CHALLENGE_GOOD) return openMachine(m, { card });
       pk.get({ challenge: ask.challenge, rpId: ask.rp_id, allow: ask.allow }).then(finish, onErr).catch(failOut);
     }
-    card.line(W.waitingFor(sensor()));
+    if (!up) card.line(W.waitingFor(sensor()));
     pk.get({ challenge: ask.challenge, rpId: ask.rp_id, allow: ask.allow }).then(finish, onErr).catch(failOut);
   } catch (e) {
     leaveMachine();
@@ -369,6 +379,7 @@ function watch(c, tun) {
 async function mend(c, why) {
   c.frame.dropped();
   c.locked = null;
+  let doubted = false;
   for (let i = 0; i < 3 && current === c; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** (i - 1)));
     if (current !== c) return;
@@ -389,7 +400,13 @@ async function mend(c, why) {
       return;
     } catch (e) {
       t?.close();
-      if (e?.code === 'wrong_key' || e?.code === 'forgotten') { why = e.code; break; }
+      const cut = e?.code === 'wrong_key' && e.info.unanswered && !doubted;
+      if (e?.code === 'forgotten' || (e?.code === 'wrong_key' && !cut)) { why = e.code; break; }
+      // A computer that goes to sleep is let go by the relay some way into a try, and that close is
+      // the same one a machine without the pinned key gives. This one held the key a moment ago, so
+      // it is asked once more before the person is told it is somebody else: asleep, the relay now
+      // says so. The key is the QR's both times, and nothing goes out past message 0.
+      if (cut) { doubted = true; i--; }
       why = e?.code || why;
     }
   }
@@ -469,7 +486,7 @@ function bridgeUi(c) {
     // Unlock: the sensor at once, while the frame's tap may still count, with a challenge kept
     // from when it locked; a sheet with a button of this page's own when it does not count.
     async unlock({ auto }) {
-      let ask = ttlOk(c.locked, 100000) ? c.locked : null;
+      let ask = ttlOk(c.locked, CHALLENGE_GOOD) ? c.locked : null;
       // A stored token may still be live (a frame that locked on a hiccup): then no sensor at all.
       const kept = (await store.getMachine(m.id))?.token;
       if (!ask && kept) {

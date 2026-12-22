@@ -557,7 +557,16 @@ async function as({ standalone }) {
     if (window.top !== window) return;
     ${standalone ? "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" : ''}
     const G = window.__gf = { denyCreate: 0, denyGet: 0, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
-                              port: [], seen: [], fails: [] };
+                              port: [], seen: [], fails: [], beatMs: 0, fired: 0, beats: new Set() };
+    // The tunnel's 15-second ping (tunnel.js PING_EVERY), counted, and as often as a row asks
+    // (beatMs, read when a connection is made).
+    const si = window.setInterval, ci = window.clearInterval;
+    window.setInterval = (f, ms, ...a) => {
+      if (ms !== 15000) return si(f, ms, ...a);
+      const id = si(() => { G.fired++; f(); }, G.beatMs || ms);
+      G.beats.add(id); return id;
+    };
+    window.clearInterval = (id) => { G.beats.delete(id); return ci(id); };
     // Everything that crosses a MessagePort in either direction, as text (bytes as latin1), for the
     // rows that ask what the frame was given. The page's one port is the frame's.
     const asText = (d) => { try { return JSON.stringify(d, (k, v) => v instanceof ArrayBuffer ? new TextDecoder('latin1').decode(v)
@@ -1026,11 +1035,11 @@ try {
   // started by the Enter, whatever the frame read before the hold landed was acknowledged, and a
   // flood fast enough could all have been. None of it is read now, so it need be little over 1 MB.
   //   A longer clock was never the answer: the machine ends a session after 45 s with no record from
-  // the phone (lib/relay/machine.mjs sessionSilence), and what keeps one alive is the client's own
-  // polls, which a held frame does not make. The ping every 15 s that docs/relay.md §5.4 has the app
-  // send is sent by nothing yet, so the check asks the page for it, as the frame's `ping` would.
+  // the phone (lib/relay/machine.mjs sessionSilence), and a held frame makes none of its polls. What
+  // keeps this one alive past that is the page's own ping (tunnel.js), on its real 15 seconds here.
   //   RELAY_BOOT_FLOOD_KBPS=20 trickles the flood at about that rate, as a runner slow to move it
-  // does: under a megabyte in 45 s, which the 45 s hold was red with and this is green with.
+  // does: under a megabyte in 45 s, which the 45 s hold was red with and this is green with. So is a page
+  // that does not ping.
   const MB = 1024 * 1024, FLOOD = 1.5 * MB, STALL_MS = 30000, HOLD_MAX = 300000;
   const kbps = +process.env.RELAY_BOOT_FLOOD_KBPS || 0;
   const flood = 'until [ -e .flood ]; do sleep 0.1; done; ' + (kbps > 0
@@ -1069,7 +1078,7 @@ try {
   }, fromPort);
   const heldAt = Date.now();
   if (isHeld) fs.writeFileSync(path.join(D, FLEET.project, 'work', '.flood'), '');
-  let slow = null, crossed = 0, movedAt = heldAt, pinged = heldAt, gaveUp = isHeld ? '' : 'the frame was never held, so the flood was not started';
+  let slow = null, crossed = 0, movedAt = heldAt, gaveUp = isHeld ? '' : 'the frame was never held, so the flood was not started';
   while (!slow && !gaveUp) {
     // The port first and the sheet after it: the page raises the sheet before it closes the stream
     // (loader.js deliver), so a close with no sheet is its answer, not one read too early.
@@ -1081,10 +1090,7 @@ try {
     else if (crossed >= FLOOD) gaveUp = 'which is all of it, and the page closed nothing';
     else if (Date.now() - movedAt > STALL_MS) gaveUp = `then none for ${STALL_MS / 1000} s: the flood is stuck, short of the limit`;
     else if (Date.now() - heldAt > HOLD_MAX) gaveUp = `and it was still crossing after ${HOLD_MAX / 60000} minutes`;
-    else {
-      if (Date.now() - pinged > 15000) { pinged = Date.now(); await b.evaluate((n) => { window.__gf.asFrame({ t: 'ping', n }); }, pinged); }
-      await sleep(100);
-    }
+    else await sleep(100);
   }
   const heldFor = ((Date.now() - heldAt) / 1000).toFixed(1);
   if (slow) crossed = (await sinceHeld()).n;
@@ -1292,6 +1298,102 @@ try {
   tap.bin = null;
   await closeSheet();
 
+  // ── a card left waiting keeps its connection; a connection that ends shows nothing ───────
+  // The unlock card says nothing to the computer until it is tapped, and the machine closes a
+  // session that is silent for 45 s: the tap then ran Face ID and raised "closed the connection".
+  // No row waits a length of time: they count the timer's beats, and what crossed the tap.
+  const beats = () => b.evaluate(() => ({ timers: window.__gf.beats.size, fired: window.__gf.fired }));
+  const moreBeats = async (n) => { const f = (await beats()).fired; return until(async () => (await beats()).fired >= f + n, 15000, 50, `${n} more beats of the ping's timer`); };
+  const raised = () => b.evaluate(() => window.__gf.fails.map((x) => x.split(' ')[0]).filter((x) => !/^(checking|ran_once|not_run|checked)$/.test(x)).join(' ') || 'nothing raised');
+  const asks = () => b.evaluate(() => window.__gf.seen.length / 4);
+  const cutConn = (c) => { try { c.down.close(4002, 'machine_closed'); } catch {} try { c.up.close(1000); } catch {} };
+  const unlockCard = async () => {
+    await idb('drop-tokens');
+    await go(`${SITE}/`);
+    await until(async () => (await page()).machines.length === 3);
+    await b.evaluate(() => { window.__gf.beatMs = 150; window.__gf.denyGet = 1; });
+    await openRow(acme.id);
+    await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
+    return tap.last();
+  };
+  const quiet = await unlockCard();
+  const up0 = tap.count(quiet, 'up'), down0 = tap.count(quiet, 'down');
+  await until(() => tap.count(quiet, 'up') >= up0 + 3 && tap.count(quiet, 'down') >= down0 + 3, 15000, 50, 'three pings and three answers');
+  is('the unlock card, left waiting, pings the computer and is answered, again and again', true,
+     (tap.count(quiet, 'up') >= up0 + 3 && tap.count(quiet, 'down') >= down0 + 3) || `${tap.count(quiet, 'up') - up0} sent, ${tap.count(quiet, 'down') - down0} answered`);
+  is('...on one timer', 1, (await beats()).timers);
+  const waiting = await page();
+  is('...and no ping unlocked it: the card still asks for Face ID', 'asks, no frame', `${waiting.buttons.includes(L('Unlock with Face ID')) ? 'asks' : 'does not ask'}, ${waiting.frame ? 'frame' : 'no frame'}`);
+  await b.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); });
+  await moreBeats(2);                                            // a ping being sealed as the page hid goes out first
+  const hid0 = tap.count(quiet, 'up');
+  await moreBeats(4);
+  is('...with the page behind another, four beats send nothing', 0, tap.count(quiet, 'up') - hid0);
+  await b.evaluate(() => { delete document.visibilityState; });
+  is('...and in front again it goes on', true, !!(await until(() => tap.count(quiet, 'up') > hid0, 10000, 50, 'a ping once the page is in front')));
+
+  cutConn(quiet);
+  await until(async () => (await beats()).timers === 0, 10000, 50, 'the timer to go with its session');
+  is('a session that ends takes its timer with it', 0, (await beats()).timers);
+  await shot('09b-card-cut');
+  const asked0 = await asks();
+  is('...the card stays, with nothing raised over it', 'asks, nothing raised', `${(await page()).buttons.includes(L('Unlock with Face ID')) ? 'asks' : 'does not ask'}, ${await raised()}`);
+  if (SHOTS) tap.hold = 700;                                     // long enough to see the card as it connects
+  const tapped = await b.evaluate((l) => {
+    // Its box and its words: the words have a height kept for them, so the box alone would miss a
+    // line rewritten under the person's eyes.
+    const at = () => {
+      const c = document.querySelector('.auth-card'), r = c.getBoundingClientRect();
+      return `${[r.top, r.height].map(Math.round).join(' ')} "${c.querySelector('.relay-status').textContent}"`;
+    };
+    const was = at();
+    [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === l)?.click();
+    const now = document.querySelectorAll('.auth-card .relay-slot button');
+    return `${at() === was ? 'the card is as it was' : `the card went from ${was} to ${at()}`}, ${now.length === 1 && now[0].disabled ? 'its button is busy' : 'no busy button'}`;
+  }, L('Unlock with Face ID'));
+  await shotNow('09c-card-tapped');
+  tap.hold = 0;
+  is('...its next tap changes the button and nothing else', 'the card is as it was, its button is busy', tapped);
+  await until(async () => (await page()).frame || (await page()).fail, 15000);
+  is('...and connects again, asks for Face ID once, and opens the machine', 'frame, new connection, asked 1, nothing raised',
+     `${(await page()).frame ? 'frame' : 'no frame'}, ${tap.last() !== quiet ? 'new connection' : 'same connection'}, asked ${(await asks()) - asked0}, ${await raised()}`);
+  // The other thing a card outlives: its challenge, which the machine takes for two minutes.
+  const old = await unlockCard();
+  await b.evaluate(() => { const now = Date.now; Date.now = () => now() + 110000; });
+  await click(L('Unlock with Face ID'));
+  await until(async () => (await page()).frame || (await page()).fail, 15000);
+  is('a card up for longer than its challenge is good for: the tap gets a new one first', 'frame, new connection, nothing raised',
+     `${(await page()).frame ? 'frame' : 'no frame'}, ${tap.last() !== old ? 'new connection' : 'same connection'}, ${await raised()}`);
+
+  // The computer's page is up, and the computer stops answering without closing anything.
+  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  const mute = tap.last();
+  tap.bin = (dir, idx, bytes, c) => (dir === 'down' && c === mute ? null : bytes);
+  await until(() => mute.closed && tap.last() !== mute && tap.count(tap.last(), 'down') > 1, 15000, 50, 'the phone to give up on the silent connection and make another');
+  tap.bin = null;
+  is('a computer that stops answering: the phone ends that session and makes another, the page still up', 'closed by phone, frame, new connection, nothing raised',
+     `closed by ${mute.closed?.by || 'nobody'}, ${(await page()).frame ? 'frame' : 'no frame'}, ${tap.last() !== mute ? 'new connection' : 'same connection'}, ${await raised()}`);
+  is('...on one timer still', 1, (await beats()).timers);
+  // A computer going to sleep is let go by the relay in the middle of a try, which closes as a
+  // machine without the pinned key does. Once is asked again; twice is believed.
+  const cutTries = async (n) => {
+    const from = tap.last(), n0 = tap.conns.length;
+    let cuts = 0;
+    tap.bin = (dir, idx, bytes, c) => { if (dir !== 'up' || idx !== 0 || c === from || cuts >= n) return bytes; cuts++; cutConn(c); return null; };
+    cutConn(from);
+    await until(async () => (await page()).fail === 'wrong_key' || (tap.conns.length > n0 + n && tap.count(tap.last(), 'down') > 1), 15000, 50, 'the reconnect to settle');
+    const p = await page();
+    tap.bin = null;
+    return `cut ${cuts}, ${tap.conns.length - n0} tries, ${p.frame ? 'frame' : 'no frame'}, ${await raised()}`;
+  };
+  is('a try to reconnect that is cut before any answer is made again, not called another computer', 'cut 1, 2 tries, frame, nothing raised', await cutTries(1));
+  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  is('...and cut twice, it is what it looks like: not the computer this phone paired with', 'cut 2, 2 tries, no frame, wrong_key', await cutTries(2));
+  await closeSheet();
+  await until(async () => (await page()).machines.length === 3, 5000);
+  is('...and back on the list no timer is left', 0, (await beats()).timers);
+  await debugStop('ping');
+
   // ── unlock with the passkey; an assertion made in one session is refused in another ─────
   // Session A's challenge is signed and never presented, so it is still live on the machine when
   // session B presents it: only the challenge's binding to its session stands in the way. (One
@@ -1299,7 +1401,7 @@ try {
   await idb('drop-tokens');
   await go(`${SITE}/`);
   await until(async () => (await page()).machines.length === 3);
-  await b.evaluate(() => { window.__gf.denyGet = 1; });
+  await b.evaluate(() => { window.__gf.denyGet = 1; window.__gf.beatMs = 3600000; });   // no ping among what session A sent, however slow the run
   await openRow(acme.id);
   const ub = await until(async () => (await page()).buttons.includes(L('Unlock with Face ID')), 10000);
   is('with no live token the machine asks for the passkey: "Unlock with Face ID"', true, !!ub);
