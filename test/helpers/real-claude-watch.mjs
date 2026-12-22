@@ -5,7 +5,8 @@
 //
 // `watch` samples the process table until it is killed and appends one line to <out file> for
 // each real claude it sees that is this run's. `scan` is one sample, printed. A line is
-// "<pid> <command>", then whether its environment could be read, then its parents up to the suite.
+// "<pid> <arguments>", then whether its environment could be read, then its parents up to the
+// suite. NEVER ANY OF ITS ENVIRONMENT, which decides the verdict and can hold tokens.
 //
 // WHY A SAMPLER. The suite puts a stand-in `claude` first on PATH so a machine with Claude
 // installed answers like a CI runner (run.sh, §0). That is a wall, and a wall is a promise until
@@ -62,12 +63,21 @@ export const readEnv = (pid) => {
   return /^\s*(<defunct>|\([^()]*\))?\s*$/.test(e) ? '' : e;
 };
 
+// WHAT A LINE SHOWS, read without the environment: `ps` with no -E on macOS, /proc/<pid>/cmdline
+// on Linux. '' when there is none to read, and the line then has the listing's `comm`.
+export const readArgs = (pid) => {
+  const a = linux
+    ? (() => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/[\0\n]+/g, ' '); } catch { return ''; } })()
+    : sh('ps', ['-ww', '-p', String(pid), '-o', 'command=']);
+  return /^\s*(<defunct>|\([^()]*\))?\s*$/.test(a) ? '' : a.trim();
+};
+
 // THE VERDICT IS PER PID AND IS GIVEN ONCE. A dev machine runs dozens of real Claudes that are
 // not this run's, and asking `ps -E` about each of them at every sample is a process spawn per
 // claude per 0.3s for the whole run, on a machine where process creation is taxed. So whether a
 // pid is this run's is decided the first time it is seen and remembered; a pid that leaves the
 // table is forgotten, so a reused one is asked afresh. The ancestor rule needs no spawn at all.
-export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
+export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv, argsOf = readArgs,
                           okDir = path.join(run, OK_DIR), now = Date.now }) {
   const suitePid = Number(suite);
   const verdicts = new Map();   // pid -> { mine, line }
@@ -154,14 +164,15 @@ export function watcher({ run, suite, real = '', list = listPs, envOf = readEnv,
       const mine = (under || e.includes(run)) && !exempt(pid);
       let line = '';
       if (mine) {
-        // WHAT WAS SEEN, so a red line can be read without running it again: the command (or
+        // WHAT WAS SEEN, so a red line can be read without running it again: the arguments (or
         // the bare name, when there was nothing left to read), and the parents up to the suite.
+        // Asked only here, of a process about to be named.
         const up = [];
         for (let p = r.ppid, i = 0; p > 1 && i < 8; p = rows.get(p)?.ppid, i++) {
           if (p === suitePid) { up.push('the suite'); break; }
           up.push(`${p} ${rows.get(p)?.comm ?? '?'}`);
         }
-        line = (`${pid} ${e.slice(0, 160) || r.comm}` + (e ? '' : ' [environment unreadable]')
+        line = (`${pid} ${argsOf(pid).slice(0, 160) || r.comm}` + (e ? '' : ' [environment unreadable]')
           + (up.length ? ` < ${up.join(' < ')}` : '')).replaceAll(run, '<run>');
       }
       v = { mine, line };

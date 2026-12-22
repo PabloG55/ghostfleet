@@ -13731,7 +13731,8 @@ fi
 # while the shell is in the table (test/helpers/real-claude-watch.mjs).
 #   ALIVE, IT IS A CANDIDATE NOW. macOS's `comm` is the name a process was started as, so the
 # watcher asks the kernel's name (`ucomm`) as well, and judges a running claude while its
-# environment can still be read. The last rows ask the real `ps` about a copied shell.
+# environment can still be read. The line it prints for one holds its arguments and never its
+# environment, which can hold tokens. Some rows ask the real `ps` about a copied shell.
 #   A real machine shows that moment by luck, so the verdicts are asked of tables written out by
 # hand (test/helpers/real-claude-watch-check.mjs), each with its other direction beside it: no
 # mark anywhere is still this run's, alive or leaving. WATCHED GOING RED, one break at a time:
@@ -13746,7 +13747,7 @@ if command -v node >/dev/null 2>&1; then
   is "real-claude-watch-check ran"    "0" "$rcwrc"
   is "...without complaining"         ""  "$(head -2 "$RCW/err" | tr '\n' ' ' | sed 's/ *$//')"
   is "...and produced its checks"     "yes" \
-     "$([ "$(grep -c . "$RCW/out")" -ge 24 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
+     "$([ "$(grep -c . "$RCW/out")" -ge 34 ] && echo yes || echo "no: $(grep -c . "$RCW/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$RCW/out"
