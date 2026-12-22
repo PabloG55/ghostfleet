@@ -657,6 +657,11 @@ is('...no fleet command ran on the vm for any of it', ranBefore, fs.readFileSync
 is('...and no photo was stored', filesBefore, filesUnder(attachRoot(B)).length);
 r = await pa.verb(A.base, 'fleet_send', { project: 'scratch@vm', session: 'w1', prompt: 'typed through the pairing' });
 is('shared: the same send to a shared project is typed into its pane', '200 yes', `${r.status} ${await waitFor('cf-personal-scratch', 'typed through the pairing') ? 'yes' : 'no'}`);
+// scratch is of the vm's second profile, so what the laptop sends it is kept in that profile there.
+r = await pa.api(A.base, 'POST', '/api/attach', { project: 'scratch@vm', session: 'w1', data: PNG });
+is('a photo sent through the pairing is stored under the profile of the session it is for', path.join(B.home, '.claude-personal/fleet/attach/cf-personal-scratch.w1'),
+   path.dirname(String(r.json?.path || r.text)));
+is('...as a file there, and nothing of it in the first profile', [true, filesBefore], [fs.existsSync(r.json?.path || ''), filesUnder(attachRoot(B)).length]);
 r = await pb.verb(B.base, 'fleet_send', { project: 'billing-svc', session: 'w1', prompt: 'typed on this machine' });
 is('...and this machine\'s own phone still types into the hidden one', '200 yes', `${r.status} ${await waitFor('cf-billing-svc', 'typed on this machine') ? 'yes' : 'no'}`);
 

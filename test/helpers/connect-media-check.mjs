@@ -108,7 +108,8 @@ async function host(name, projects, { whisper = null, extra = {} } = {}) {
   fs.writeFileSync(e.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c));
   return { name, dir, home, tmp, env: e, base: `http://localhost:${p}`, origin: c.origins[0], config: e.GHOSTFLEET_SERVE_CONFIG,
            store: e.GHOSTFLEET_CONNECT_DIR, log: path.join(dir, 'serve.log'), audit: e.GHOSTFLEET_SERVE_AUDIT,
-           attach: path.join(home, '.claude/fleet/attach'), telegram: path.join(cfgDir, 'telegram') };
+           // The session's own profile's store, and where every profile's photos went before.
+           attach: path.join(home, '.claude-personal/fleet/attach'), oldAttach: path.join(home, '.claude/fleet/attach'), telegram: path.join(cfgDir, 'telegram') };
 }
 async function start(h) {
   const fd = fs.openSync(h.log, 'a');
@@ -282,6 +283,7 @@ try {
     const jrec = json(recOf(TID, JID));
     is('...stored by lib/attach.mjs in the session\'s attachment dir, where the phone\'s go', [dirOf, true],
        [path.dirname(jrec?.path || ''), fs.existsSync(jrec?.path || '/nonexistent')]);
+    is('...under the session\'s own profile, and nothing in the server\'s default one', false, fs.existsSync(h.oldAttach));
     is('...and the app is given no path', false, JSON.stringify(j.json).includes(dirOf));
     is('...audited as a mutation, by size, never by content', ['connect_attach', 'api-fix', true],
        (() => { const r = read(h.audit).split('\n').filter(Boolean).map(l => JSON.parse(l)).find(r => r.verb === 'connect_attach'); return [r?.verb, r?.subject, /\d+ bytes/.test(r?.output || '')]; })());
@@ -327,11 +329,56 @@ try {
     const p3 = await photo(h.base, tok, { kind: 'photo', mime: 'image/png', data: PNG }), QID = p3.json?.id;
     fs.rmSync(json(recOf(TID, QID))?.path || path.join(T, 'none'), { force: true });
     is('an id whose file the quota dropped is 410', [410, 'attachment_expired'], err(await turn(h.base, tok, { text: 'x', attachments: [QID] })));
+    // WHERE A RECORD'S FILE MAY BE (lib/connect-media.mjs storedPath). `plant` writes a file and a
+    // record of this token's that names it, as an earlier version or a bad edit would have left it.
+    const plant = (dir, agentOf, { past = false } = {}) => {
+      const id = `att_${b64u(crypto.randomBytes(16))}`, f = path.join(dir, `${crypto.randomBytes(8).toString('hex')}.png`);
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, Buffer.from(PNG, 'base64'));
+      fs.mkdirSync(path.dirname(recOf(TID, id)), { recursive: true });
+      fs.writeFileSync(recOf(TID, id), JSON.stringify({ id, token: TID, agent: agentOf, path: f, bytes: 1, created: Date.now(), expires: Date.now() + (past ? -1000 : 3600e3) }));
+      return { id, f };
+    };
+    const ME = { sock: 'cf-personal-acme-web', session: 'api-fix' }, MINE = { ...ME, profile: 'personal' };
+    const oldDir = path.join(h.oldAttach, 'cf-personal-acme-web.api-fix');
+    const old = plant(oldDir, ME);
+    is('a photo an earlier version stored in the default profile is still taken by a turn', 202, (await turn(h.base, tok, { text: 'x', attachments: [old.id] })).status);
+    const oldPast = plant(oldDir, ME, { past: true });
+    is('...and is deleted from there at its 24 h, the live one beside it left', [410, false, true],
+       [(await turn(h.base, tok, { text: 'x', attachments: [oldPast.id] })).status, fs.existsSync(oldPast.f), fs.existsSync(old.f)]);
+    // Another session's file, by its path: in the other profile, in this one, and in a profile whose
+    // name walks. None is handed to a turn, and none is deleted when the record's time is up.
+    for (const [what, dir, who] of [
+      ['a session of the other profile', path.join(h.oldAttach, 'cf-acme-api.master'), MINE],
+      ['a session of the other profile, in a record that says it is of that profile', path.join(h.oldAttach, 'cf-acme-api.master'), { ...ME, profile: 'work' }],
+      ['this session\'s old folder, in a record of this profile', oldDir, MINE],
+      ['another session of this profile', path.join(h.attach, 'cf-personal-acme-web.master'), MINE],
+      ['a profile whose name is a path', oldDir, { ...ME, profile: 'x/../.claude' }],
+    ]) {
+      const live = plant(dir, who), past = plant(dir, who, { past: true });
+      is(`a record naming a file of ${what} is 410, and that file is never deleted`, [410, 410, true, true],
+         [(await turn(h.base, tok, { text: 'x', attachments: [live.id] })).status, (await turn(h.base, tok, { text: 'x', attachments: [past.id] })).status,
+          fs.existsSync(live.f), fs.existsSync(past.f)]);
+      for (const x of [live, past]) { fs.rmSync(x.f, { force: true }); fs.rmSync(recOf(TID, x.id), { force: true }); }
+    }
+    // RENAMED: fleet-rename moves the session's whole folder. The record outlives the move, so the
+    // photo still goes at its time, from the new folder, and nothing else in it does.
+    const mv = await photo(h.base, tok, { kind: 'photo', mime: 'image/png', data: PNG }), MID = mv.json?.id, mrec = json(recOf(TID, MID)) || {};
+    const newDir = path.join(h.attach, 'cf-personal-acme-web.api-fix-2'), moved = path.join(newDir, path.basename(mrec.path || 'none'));
+    try { fs.renameSync(dirOf, newDir); } catch {}
+    const stays = path.join(newDir, 'ffffffffffffffff.png'); fs.mkdirSync(newDir, { recursive: true }); fs.writeFileSync(stays, 'x');
+    is('a photo whose session was renamed is no turn\'s under the old name', 410, (await turn(h.base, tok, { text: 'x', attachments: [MID] })).status);
+    is('...and is still there with its record until its time', [true, true], [fs.existsSync(moved), fs.existsSync(recOf(TID, MID))]);
+    try { fs.writeFileSync(recOf(TID, MID), JSON.stringify({ ...mrec, expires: Date.now() - 1000 })); } catch {}
+    await turn(h.base, tok, { text: 'x', attachments: [MID] });
+    is('...when it is deleted from the new folder, and only it', [false, false, true], [fs.existsSync(moved), fs.existsSync(recOf(TID, MID)), fs.existsSync(stays)]);
+    fs.rmSync(stays, { force: true });
+    try { fs.renameSync(newDir, dirOf); } catch {}
     // Revoked: the files go with the token, and a NEW token of the same app cannot reach them.
     const kept = json(recOf(TID, JID))?.path || '/';
     cli('fleet-connect', ['revoke', TID], h.env);
     const tok3 = (await connected(phone, h.base, agent)).access_token;
     is('after revoke, its photos are deleted from the store and the index', [false, false], [fs.existsSync(kept), fs.existsSync(path.join(h.store, 'attachments', TID))]);
+    is('...and the one stored in the default profile before with them', false, fs.existsSync(old.f));
     is('...and a new token of the same app is 410 for the old id', [410, 'attachment_expired'], err(await turn(h.base, tok3, { text: 'x', attachments: [JID] })));
     // Signed out by the app itself.
     const so = await photo(h.base, tok3, { kind: 'photo', mime: 'image/png', data: PNG });

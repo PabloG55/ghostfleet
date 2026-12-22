@@ -462,8 +462,15 @@ where this machine stands.
 Bytes land under the fleet dir, keyed the way every other per-session file is:
 
 ```
-$CLAUDE_FLEET_DIR/attach/<sock>.<session>/<random>.jpg
+<fleet dir>/attach/<sock>.<session>/<random>.jpg
 ```
+
+The fleet dir is the **session's own profile's** (`~/.claude/fleet`, or `~/.claude-<profile>/fleet`),
+taken from the registered project, never from the request. Until December 2026 it was the server's
+default one for every profile, so `~/.claude/fleet/attach/` may still hold folders of another
+profile's sessions. They stay where they are and still open, since a message names a file by its
+full path. Nothing adds to them any more, so no quota shrinks them: what a connected app sent still
+goes at its 24 hours, and the rest is yours to delete once those chats no longer matter.
 
 Deliberately **not** in the worktree: an untracked file there reads as *dirty* to
 `fleet-clean`, `fleet-worktrees` and `fleet-spawn` alike, so one photo would permanently

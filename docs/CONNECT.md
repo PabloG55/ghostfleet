@@ -181,9 +181,9 @@ POST <base_url>/api/connect/attachments
   and they must be what `mime` says.
 - A photo is at most 6 MB decoded, in a body of at most 9 MB.
 - It is stored the way a photo from the phone's own chat is, by `lib/attach.mjs`: in the
-  session's attachment folder, under a name the server makes up, with a HEIC converted, and
-  counted against the session's quota, which deletes the oldest first. `bytes` is the size
-  as stored, after any conversion.
+  session's attachment folder, in that session's own profile, under a name the server makes up,
+  with a HEIC converted, and counted against the session's quota, which deletes the oldest
+  first. `bytes` is the size as stored, after any conversion.
 - The id belongs to this token, and it is good for 24 hours. The file is deleted at expiry,
   when the token is revoked, when the app signs out, or when the quota drops it.
 - The app is never told the path, and no route serves the bytes back.

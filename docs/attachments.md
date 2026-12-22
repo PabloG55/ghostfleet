@@ -316,7 +316,7 @@ a session dies, so it would grow without an owner.
 **Under the fleet dir**, keyed the way everything else there is keyed:
 
 ```
-$CLAUDE_FLEET_DIR/attach/<sock>.<session>/<random>.jpg
+<the session's profile's fleet dir>/attach/<sock>.<session>/<random>.jpg
 ```
 
 That directory already holds per-session state under exactly this `<sock>.<session>`
