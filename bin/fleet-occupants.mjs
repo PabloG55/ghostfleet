@@ -3,7 +3,7 @@
 //
 // Who is standing in each of these trees — a pane on ANY tmux server of this user, or any
 // process whose cwd is inside — for the shell commands that remove a worktree or hand one
-// out (fleet-clean, fleet-worktrees, fleet-spawn). The answer is lib/occupants.mjs's, which
+// out (fleet-worktrees, fleet-spawn; fleet-clean asks through fleet-reap.mjs). The answer is lib/occupants.mjs's, which
 // the grid imports directly, so every caller gets one answer. Read it for the why.
 //
 // Prints one line per path somebody is in, or that could not be checked:

@@ -1,4 +1,5 @@
-// Mounted at #/sign-ins (app.jsx's route table), in both apps. PendingSignIns also mounts above Queue's ledger items.
+// Mounted at #/sign-ins (app.jsx's route table), in both apps. PendingSignIns also mounts above the Queue's
+// list, on its own screen and in a project's Queue tab (queue.jsx).
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, Btn, STATUS } from './ui.jsx';
@@ -75,14 +76,23 @@ export function SignInCard({ row, one = false, onChanged = () => {} }) {
 // `empty` says so when there is none. Its own page asks for that; above Queue's items it stays
 // silent, since Queue has its own empty line and two would say the same thing twice.
 // `only` narrows it to the sign-ins the Queue is showing (one project's); null is all of them.
-// `under` does the same for the stopped sessions, by project: a profile's card keeps only those.
-// `onRead` hands it every row read, for the Queue's counts.
-export function PendingSignIns({ empty = false, only = null, under = null, onRead = null }) {
+// `stopped` is the cards of sessions stopped on the other-organization dialog, already narrowed the
+// same way (stoppedIn: a card keeps only that project's sessions); null is every one read.
+// `read` is the poll below, made by whoever draws this: the Queue counts the sign-ins too, and a
+// project's tab has to count them while its list is not on the screen. Kept for the next screen (`key`)
+// as the Queue's other reads are: a project's count waits for all of them, so without it every visit to a
+// project's page took the number off its tab, and the cards off its list, until this one came back.
+export const useSignIns = (live = true) => {
   const fleet = useFleet();
-  const { data, error, reload } = usePoll(() => fleet.pendingSignIns(), 5000, []);
-  useEffect(() => { onRead?.(data?.items || [], data?.stopped || []); }, [data]);
-  const items = (data?.items || []).filter(r => !only || only(r)), stopped = stoppedIn(data?.stopped, under);
+  return usePoll(() => (live ? fleet.pendingSignIns() : Promise.resolve(null)), live ? 5000 : 0, [live], live ? { key: 'sign-ins' } : undefined);
+};
+export function PendingSignIns({ read, empty = false, only = null, stopped = null }) {
+  const { data, error, reload } = read;
+  const items = (data?.items || []).filter(r => !only || only(r)), cards = stopped || stoppedIn(data?.stopped);
   const one = data?.accounts === 1 && data?.hosts === 1;
-  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{stopped.map(r => <OrgStoppedCard key={`${r.host_key || ''}/${r.id}`} row={r} one={one} />)}{items.map(r => <SignInCard key={r.id} row={r} one={one} onChanged={reload} />)}</div>{empty && data && !items.length && !stopped.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
+  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{cards.map(r => <OrgStoppedCard key={`${r.host_key || ''}/${r.id}`} row={r} one={one} />)}{items.map(r => <SignInCard key={r.id} row={r} one={one} onChanged={reload} />)}</div>{empty && data && !items.length && !cards.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
 }
-export function SignIns() { return <PhoneScreen title={t('phone.signIns')}><PendingSignIns empty /></PhoneScreen>; }
+export function SignIns() {
+  const read = useSignIns();
+  return <PhoneScreen title={t('phone.signIns')}><PendingSignIns read={read} empty /></PhoneScreen>;
+}

@@ -373,7 +373,9 @@ If someone is, the tree is kept and the line says who and where (`keep billing-s
 session 'docs-pass' on fleet cf-personal-scratch`, or `— a process (pid 4242, node) has its cwd
 here`). There is nothing to force past here. `fleet-clean`, `fleet-stop --reclaim`,
 `fleet-worktrees` and `fleet-spawn --reuse` ask the same question, and a tree somebody is in
-is never drawn as `· FREE`.
+is never drawn as `· FREE`. The first two make one exception: the tree's own
+[leased jobs](ORCHESTRATION.md#leases--a-heavy-job-waits-its-turn), which they stop before
+removing it. `x` and `f` do not, and keep it.
 
 ### Live sessions vs. free worktrees — cards look different
 

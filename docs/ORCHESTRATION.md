@@ -410,6 +410,19 @@ The job runs in its own process group, and the interrupts and terminations sent 
 `fleet-lease` are forwarded to that group. When the terminal is its stdin, the job gets
 `/dev/null` instead, because a leased job is a batch job.
 
+**A retired worktree takes its own jobs with it.** `fleet-clean`, and `fleet-stop --reclaim`
+through it, stops what the worktree's leases still run before it removes the directory: TERM to
+the job's process group, KILL after ten seconds (`CLAUDE_FLEET_REAP_GRACE`), then the lease is
+free. A compose stack is stopped as well, by container id, when it was brought up from the
+worktree after the lease was taken; its containers and volumes are kept. Each thing stopped or
+left is printed with the reason, and a dry run lists what would stop.
+
+What it will not signal keeps the worktree, and its lease: a recorded process it cannot confirm
+is still the same one (its number may have been handed to another), another fleet's job, a job
+the caller itself is running under. Nothing at all is stopped when the worktree is staying
+anyway, because of unfinished work, somebody else standing in it, or another of its jobs still
+waiting in line. Something running there with no lease is reported and left.
+
 ### Sequence numbers — the next migration, to exactly one worktree
 
 Two workers that each need "the next migration" both take N+1. Each branch is green on its

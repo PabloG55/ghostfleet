@@ -13,6 +13,12 @@ waiting for and its place in line. The lease is a kernel lock, so it is freed ho
 exits, `kill -9` included. A leased job that prints nothing and uses no CPU for ten minutes is
 reported in its lead's inbox as `HUNG`, and it is killed only under `--kill-on-hang`.
 
+**Retiring a worktree stops what still runs for it.** A dev server or a compose stack used to
+outlive the worktree that started it, with its lease and port still taken, or to keep the worktree
+from ever being removed. `fleet-clean` and `fleet-stop --reclaim` now stop what the worktree's own
+leases record, free those leases, and then remove it. A process that cannot be confirmed as the
+recorded one is left, and so are its lease and the worktree. A dry run lists what would stop.
+
 **A review PASS covers one commit, whether or not the review gate is on.** With the setting off,
 the merge guard used to check nothing, so a pass recorded at one head still read as "reviewed"
 after a push, and a PR merged on that stale verdict. Now a merge is refused whenever a pass is on

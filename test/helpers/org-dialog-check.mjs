@@ -188,3 +188,11 @@ row('its card counts once under each project', 'acme-api 1,acme-web 1', Q.projec
   row('a row this app does not know is read as none', '', Q.orgGroups([s('api-fix', 'exit', A, B)])[0].row);
 }
 row('...and there lists only that project\'s sessions', 'onboarding', Q.stoppedIn(cards, (r) => r.project === 'acme-web')[0].sessions.map(s => s.session).join(','));
+// ONE PROJECT'S PAGE: its tab has the card with that project's sessions alone, and the card counts one.
+{
+  const share = (project, more = {}, profile = 'work') => { const x = Q.projectShare({ project, profile }, { stopped: cards, ...more }); return `${x.n}: ${x.stopped.map(c => c.sessions.map(s => s.session).join(' ')).join(' | ')}`; };
+  row('a project\'s page: two of its sessions, one card, one in its count', '1: api-fix docs-pass', share('acme-api'));
+  row('...as many as its chip says, beside what else waits there', '3: api-fix docs-pass', share('acme-api', { items: [{ project: 'acme-api', profile: 'work', id: '1' }], logins: [{ project: 'acme-api', profile: 'work', id: 'l1' }] }));
+  row('...none of them in a project with none stopped, nor in one of its name in another profile, nor on another machine', '0: ,0: ,0: ', [share('toolbox'), share('acme-api', {}, 'personal'), share('acme-api@vm')].join(','));
+  row('...and none before the page knows its profile', '0', String(Q.projectShare(null, { stopped: cards }).n));
+}

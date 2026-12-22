@@ -23,7 +23,13 @@
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
 //   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
 //     pick once per direction, each session a link, and nothing on it, or on that session's own
-//     prompt, that answers the dialog.
+//     prompt, that answers the dialog. A project's Queue tab has it with that project's sessions
+//     alone, one more in its count; the sign-ins page has it whole;
+//   - A PROJECT'S OWN PAGE has a Queue tab: that project's items and sign-ins and nobody else's (one name
+//     in another profile, and on another machine, is another project), as many as its count and as its
+//     chip on the Queue. It leaves the Queue's remembered choice alone; an item answered in either is out
+//     of both, even while the read after the answer is still on its way; the address, a reload and back
+//     treat it as the other tabs; and its four tabs fit a 360 px phone, a late count moving none of them.
 // RED ON, each on a copy of the tree with that one thing broken and its client built from it:
 //   ghost-waits.js: an answered item kept; an item dropped at a day old; the order reversed; the
 //     introduction's, the text's, or the status-only sign-in's item gone; one still "introducing"
@@ -38,6 +44,13 @@
 //   ghosts.jsx, session.jsx: a held call's own line shown; the chat not opened at the row, or not
 //     when the row is older than the page it opens with; the address left at it; a count of 0 drawn;
 //     no empty line; no way in from the drawer; the chips' room not held while they wait.
+//   a project's Queue tab: its items matched by name without the profile, or without the machine; the last project
+//     of a name for the first; sign-ins or the ghosts' waits left out of the count; opening it written down
+//     as the Queue's choice; chips drawn in it; an answer remembered by the screen it was given on; the
+//     list drawn before all of it was read; a failed read (the ghosts' too, on their own page), or a machine away, told as nothing waiting; no
+//     address of its own; the tab replacing the page it was opened from; the count in the line of the word,
+//     or on top of it; a bar wider than the phone. And, on the code as first written, the sign-ins' read
+//     not kept between screens, which took count and cards away on every visit until it came back.
 //   phone-screens.css: the chips wrapped, or left to widen the page; a chip under 44px.
 // A STEP WAITS FOR EVERY READ ITS ROWS COME FROM. One waited for the machine's name and read the
 // empty line too, which needs a second read, and was red on a slow runner with nothing broken. Each
@@ -47,7 +60,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
 import { ghostWaits, waitRoute, awayHosts, WAITS } from '../../web/ui/ghost-waits.js';
-import { projectChips, projectKey, countedSignIns, ghostProjects, readChoice, keepChoice, ALL } from '../../web/ui/queue-filter.js';
+import { projectChips, projectKey, countedSignIns, ghostProjects, pageProject, projectShare, readChoice, keepChoice, ALL } from '../../web/ui/queue-filter.js';
 import { SLUG_OK } from '../../lib/ghosts-model.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -97,6 +110,18 @@ const done = (code) => { process.stdout.write(rows.join('\n') + (rows.length ? '
   is('sign-ins · the ghosts\' own project is known on each machine', ['ghosts', 'ghosts@vm'], [...ghostProjects(roster)]);
   is('sign-ins · a ghost already in the list for its account is one need, not two; another machine\'s is its own', ['ghosts@vm/work'],
      count([login({ project: 'ghosts', session: 'a' }), login({ project: 'ghosts@vm', host_key: 'vm', session: 'a' })], [], ghostWaits(roster), ghostProjects(roster)));
+  // ── one project's share of it, for its own page ──
+  const fleet = [{ name: 'acme-web', profile: 'work' }, { name: 'acme-web', profile: 'personal' }, { name: 'acme-web@vm', profile: 'personal' }];
+  is('page · a page is the first project of its name, as the server answers it', ['work', 'personal'], ['acme-web', 'acme-web@vm'].map(n => pageProject(n, fleet, { profile: 'other' }).profile));
+  is('page · ...its own sessions say which before the list is in, and until then nobody knows', ['personal', null], [pageProject('acme-web', null, { profile: 'personal' }).profile, pageProject('acme-web', null, null)]);
+  const held = [r('acme-web', 'work'), r('acme-web', 'personal'), r('acme-web@vm', 'personal'), r('acme-web', undefined), r('acme-api', 'work')];
+  const share = (name, more = {}) => { const s = projectShare(pageProject(name, fleet, null), { items: held, ...more }); return [s.n, ...[...s.rows, ...s.logins].map(x => `${x.project}/${x.profile || ''}`)]; };
+  is('page · it holds its own items, not those of its name in another profile or on another machine', [2, 'acme-web/work', 'acme-web/'], share('acme-web'));
+  is('page · ...and another machine\'s holds that machine\'s', [1, 'acme-web@vm/personal'], share('acme-web@vm'));
+  is('page · ...and counts its sign-ins with them', [3, 'acme-web/work', 'acme-web/', 'acme-web/work'], share('acme-web', { logins: [login(), login({ profile: 'personal' })] }));
+  is('page · a page whose profile is not known yet counts nothing', 0, projectShare(null, { items: held }).n);
+  is('page · what the ghosts wait for is on the page of the project they live in, each machine\'s its own, and on no other', [1, 0, 0],
+     ['ghosts', 'ghosts@vm', 'acme-web'].map(n => projectShare({ project: n, profile: 'work' }, { waits: ghostWaits(roster), ghosts: roster }).n));
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('no store here'); } });
   is('chips · a store that throws is All, and choosing still works', `${ALL} ok`, (() => { try { keepChoice('p/x/y'); return `${readChoice()} ok`; } catch (e) { return String(e); } })());
 }
@@ -127,7 +152,7 @@ const PAGE = `
   window.fetch = (url, opts) => {
     const u = String(url), sent = (j) => new Response(JSON.stringify(j), { status: 200 });
     // Held until the check lets go, not for a time: a page still unlocking used a timed one up.
-    if (q.get('hold') && !window.__go && ['waiting', 'ghosts', 'logins'].some(f => u.includes('/fixtures/' + f + '.json')))
+    if ((q.get('hold') || window.__hold) && !window.__go && ['waiting', 'ghosts', 'logins'].some(f => u.includes('/fixtures/' + f + '.json')))
       return new Promise(r => { const n = setInterval(() => { if (window.__go) { clearInterval(n); r(); } }, 30); }).then(() => window.fetch(url, opts));
     if (u.includes('/fixtures/pane-ghosts-amber-otter.json')) return Promise.resolve(new Response('', { status: 404 }));
     if (u.includes('/fixtures/ghosts.json')) {
@@ -155,10 +180,12 @@ const PAGE = `
       for (let i = 1; i <= 40; i++) j.messages.push({ ts: last + i, role: i % 2 ? 'user' : 'assistant', text: 'Line ' + i + ' of a long talk' });
       return sent(j);
     });
+    if (u.includes('/fixtures/waiting.json') && q.get('items') === 'broken') return Promise.resolve(new Response('', { status: 500 }));
     if (u.includes('/fixtures/waiting.json') && (q.get('items') || window.__items)) return real(url, opts).then(r => r.json()).then(j => {
       const mode = window.__items || q.get('items');
       if (mode === 'none') j.items = [];
       if (mode === 'nowebs') j.items = j.items.filter(i => i.project !== 'acme-web');
+      if (mode === 'held') j.items.push({ project: 'acme-api', session: 'cache-keys', id: 'held', state: 'held', text: "cache-keys's input box has unsent text", since_ago: 60 });
       // One name in two profiles, with the same number in each; and enough projects to outrun a phone.
       if (mode === 'many') {
         const it = j.items.find(i => i.project === 'toolbox');
@@ -339,6 +366,142 @@ async function look(at, size, srv, rows) {
       await ev(() => { history.back(); return null; });
       is(`${at} · back is the list`, true, await until(() => ev(() => location.hash === '#/ghosts/_waiting' && document.querySelectorAll('.ghost-waits .ghost-wait').length === 6)));
     });
+  await step(`${at} · a project's own Queue tab`, async () => {
+    // What the bar and the list say. `tabs` as they read, `n` the count alone.
+    const page = () => ev(() => {
+      const main = document.querySelector('.main'), tab = document.querySelector('.page-tabs .queue-tab');
+      return { hash: location.hash, tabs: [...document.querySelectorAll('.page-tabs [role="tab"]')].map(x => x.textContent.replace(/\s+/g, ' ').trim()),
+        on: (document.querySelector('.page-tabs [aria-selected="true"]')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        n: tab?.querySelector('b')?.textContent || '', cards: document.querySelectorAll('.project-queue .extra-grid > .extra-card').length,
+        heads: [...document.querySelectorAll('.project-queue .extra-card h3')].map(x => x.textContent.split(' · ')[0]), text: document.querySelector('.project-queue')?.textContent || '',
+        chips: document.querySelectorAll('.page .queue-chips').length, empty: (document.querySelector('.project-queue .empty')?.textContent || '').trim(),
+        away: [...document.querySelectorAll('.project-queue .waits-away')].map(x => x.textContent.trim()), err: (document.querySelector('.project-queue .err')?.textContent || '').trim(),
+        sideways: document.documentElement.scrollWidth > innerWidth || !!main && main.scrollWidth > main.clientWidth };
+    });
+    const shows = async (n) => { await until(async () => { const p = await page(); return p.cards === n && p.n === (n ? String(n) : ''); }); await sleep(150); return page(); };
+    const to = (h) => ev((x) => { location.hash = x; return null; }, h);
+    const kept = () => ev(() => localStorage.getItem('gf.queue.filter'));
+    const chip = async (name) => (await queue()).chips.find(c => c.startsWith(`${name} `)) || '(no chip)';
+    // Four projects of other names, one of this name in another profile, a sign-in: all in one Queue.
+    await open(size, 'lang=en&items=many&logins=1&paired=online', '#/queue');
+    await until(async () => (await queue()).chips.length > 8);
+    await press('.queue-chips button', 'toolbox · work');
+    const chose = await kept(), webChip = await until(async () => (await chip('acme-web')).startsWith('acme-web 4') && chip('acme-web')) || await chip('acme-web');
+    await to('#/p/acme-web');
+    is(`${at} · tab · beside Sessions, with what waits in this project counted on it`, ['Sessions', 'Queue 4'], await until(async () => { const p = await page(); return p.n && p.tabs; }) || (await page()).tabs);
+    await press('.page-tabs .queue-tab');
+    const web = await shows(4);
+    // Every count in this step was right while the number was drawn on top of the word: where it stands is
+    // a question of its own.
+    is(`${at} · tab · ...the number after its word, on its line, inside the tab`, 'after, level, inside', await ev(() => {
+      const tab = document.querySelector('.queue-tab'), g = document.createRange(); g.selectNode(tab.firstChild);
+      const word = g.getBoundingClientRect(), n = tab.querySelector('b'); g.selectNodeContents(n);
+      const num = g.getBoundingClientRect(), gap = num.left - word.right, mid = (r) => (r.top + r.bottom) / 2;
+      return [gap >= 2 && gap <= 8 ? 'after' : `${Math.round(gap)} px from it`, Math.abs(mid(num) - mid(word)) <= 2 ? 'level' : 'off its line', num.right <= tab.getBoundingClientRect().right ? 'inside' : 'past it'].join(', ');
+    }));
+    is(`${at} · tab · it opens the project's own cards, and no other project's`, '#/p/acme-web/queue / Queue 4 / 4 / acme-web', `${web.hash} / ${web.on} / ${web.cards} / ${[...new Set(web.heads.filter(h => h !== 'Claude account sign-in'))].join()}`);
+    is(`${at} · tab · ...its count is its chip's on the Queue, and its cards'`, webChip, `acme-web ${web.n}`);
+    is(`${at} · tab · ...with no chips to choose a project by`, 0, web.chips);
+    is(`${at} · tab · ...and nothing scrolls the page sideways`, false, web.sideways);
+    await to('#/p/toolbox/queue');
+    const tool = await shows(1);
+    is(`${at} · tab · one name in another profile is another project: its item is not here`, 'Queue 1 / 1 / true false', `${tool.on} / ${tool.cards} / ${/kpi-report/.test(tool.text)} ${/colour of the status line/.test(tool.text)}`);
+    await to('#/p/billing-svc%40vm/queue');
+    const vm = await shows(1);
+    is(`${at} · tab · a paired machine's project has its own queue, and not this machine's of that name`, 'Queue 1 / 1 / true', `${vm.on} / ${vm.cards} / ${vm.text.includes('vm')}`);
+    await shot(`${at}-project-queue-paired-en`);
+    await to('#/queue');
+    is(`${at} · tab · the Queue is still on the project it was left on`, `${chose} / toolbox · work 1`, await until(async () => (await queue()).on !== '' && `${await kept()} / ${(await queue()).on}`));
+
+    // ANSWERED IN ONE, GONE FROM BOTH, with every read after the answer held back: what the other
+    // screen draws first is the read kept from before it.
+    const option = () => press('.foryou-choices .btn');
+    const heldBack = () => ev(() => { window.__go = 0; window.__hold = 1; return null; });
+    await open(size, 'lang=en', '#/p/acme-api/queue');
+    is(`${at} · tab · a decision's card is whole here, its options buttons`, '1 2', await shows(1).then(async p => `${p.cards} ${await ev(() => document.querySelectorAll('.project-queue .foryou-choices .btn').length)}`));
+    await to('#/queue'); await settled(11);
+    await to('#/p/acme-api/queue'); await shows(1);
+    await shot(`${at}-project-queue-decision-en`);
+    await heldBack(); await option();
+    const after = await shows(0);
+    is(`${at} · tab · one tap answers it, and it leaves the tab and the count`, 'Queue / 0 / Nothing in this project is waiting on you', `${after.on} / ${after.cards} / ${after.empty}`);
+    await to('#/queue');
+    const left = await settled(10);
+    is(`${at} · tab · ...and the Queue, before any new read is in`, 'All 10 / 10 / (no chip)', `${left.on} / ${left.cards} / ${await chip('acme-api')}`);
+    await open(size, 'lang=en', '#/p/acme-api'); await until(async () => (await page()).n === '1');
+    await to('#/queue'); await settled(11); await heldBack(); await option(); await settled(10);
+    await to('#/p/acme-api/queue');
+    // Its list is drawn (a card or the line that says there is none): a skeleton has no cards either.
+    await until(async () => { const p = await page(); return p.hash === '#/p/acme-api/queue' && (p.cards || p.empty); }); await sleep(300);
+    is(`${at} · tab · ...and one answered on the Queue is out of its project's tab`, 'Queue / 0 / Nothing in this project is waiting on you', await page().then(p => `${p.on} / ${p.cards} / ${p.empty}`));
+
+    // THE ADDRESS: a reload stays, back leaves for the sessions, and a session opened from a card comes back.
+    await open(size, 'lang=en&items=held', '#/p/acme-api'); await until(async () => (await page()).n === '2');
+    await press('.page-tabs .queue-tab'); await shows(2);
+    await press('.project-queue .extra-card .btn', 'Open the input box');
+    is(`${at} · tab · a card opens its session`, '#/p/acme-api/s/cache-keys', await until(() => ev(() => location.hash.includes('/s/') && !!document.querySelector('.session .back-link') && location.hash)));
+    await press('.session .back-link');
+    is(`${at} · tab · ...and back is the tab, with its cards`, '#/p/acme-api/queue 2', await shows(2).then(p => `${p.hash} ${p.cards}`));
+    await ev(() => { history.back(); return null; });
+    is(`${at} · tab · ...and back again its sessions`, '#/p/acme-api Sessions', await until(async () => { const p = await page(); return p.on === 'Sessions' && `${p.hash} ${p.on}`; }));
+    await press('.page-tabs .queue-tab'); await shows(2);
+    await b.call('Page.reload'); await sleep(300); await enter();
+    is(`${at} · tab · a reload stays on it`, '#/p/acme-api/queue Queue 2', await shows(2).then(p => `${p.hash} ${p.on}`));
+
+    // WHILE IT WAITS nothing it will move: the tab as wide with its count as without, the first card where
+    // its skeleton stood.
+    await open(size, 'lang=en&hold=1', '#/p/acme-web/queue');
+    const box = (sel) => ev((s) => { const x = document.querySelector(s); if (!x) return null; const r = x.getBoundingClientRect(); return [r.left, r.width, r.top].map(Math.round); }, sel);
+    await until(() => box('.project-queue .extra-grid.sk')); await sleep(300);
+    const tab0 = await box('.queue-tab'), card0 = await box('.project-queue .extra-grid.sk'), none = await page();
+    is(`${at} · tab · while it waits it neither counts nor says that nothing waits`, 'Queue / ', `${none.on} / ${none.empty}`);
+    await shot(`${at}-project-queue-waiting-en`);
+    await ev(() => { window.__go = 1; return null; }); await shows(3);
+    is(`${at} · tab · a count that arrives late moves nothing beside it`, tab0, await box('.queue-tab'));
+    is(`${at} · tab · ...and the first card lands where its skeleton stood`, card0 && card0[2], ((await box('.project-queue .extra-grid > .extra-card')) || [])[2]);
+
+    // NOTHING, NOBODY ANSWERING, AND A READ THAT FAILED are three different things to be told.
+    await open(size, 'lang=en&items=none', '#/p/acme-web/queue');
+    await until(async () => (await page()).empty);
+    is(`${at} · tab · with nothing waiting it says so, and carries no number`, ['Sessions', 'Queue', 'Nothing in this project is waiting on you'], await page().then(p => [...p.tabs, p.empty]));
+    await open(size, 'lang=en&paired=offline', '#/p/billing-svc%40vm/queue');
+    await until(async () => (await page()).away.length);
+    is(`${at} · tab · on a machine that did not answer it names the machine, and not that nothing waits`, 'vm is not answering, so what waits on you there is not on this list. Last seen 3 h ago. / ', await page().then(p => `${p.away.join()} / ${p.empty}`));
+    await open(size, 'lang=en&items=broken', '#/p/acme-web/queue');
+    await until(async () => (await page()).err);
+    is(`${at} · tab · a read that failed is said, and not that nothing waits`, 'true / ', await page().then(p => `${p.err.length > 0} / ${p.empty}`));
+    await open(size, 'lang=en', '#/p/ghosts/queue');
+    is(`${at} · tab · the ghosts' own project has what the ghosts wait for`, 'Queue 6 / 6', await shows(6).then(p => `${p.on} / ${p.cards}`));
+
+    // With that read failed nobody knows what they wait for, and only their own page has to say so.
+    const unread = async (h) => { await open(size, 'lang=en&ghosts=broken', h); await until(async () => { const p = await page(); return p.away.length || p.empty; }); await sleep(300); const p = await page(); return `${p.away.join()} / ${p.empty}`; };
+    is(`${at} · tab · ...and when the ghosts could not be read it says that, not that nothing waits`, 'The ghosts could not be read, so what they need from you is not on this list. / ', await unread('#/p/ghosts/queue'));
+    is(`${at} · tab · ...which is nothing to another project's page`, ' / Nothing in this project is waiting on you', await unread('#/p/scratch/queue'));
+
+    // FOUR TABS ON THE NARROWEST PHONES. The demo has no shell, so Terminal and Editor are put beside the
+    // other two as terminal.jsx draws them, under the page's own CSS, with the widest count there is.
+    if (at === 'phone') for (const lang of ['en', 'es']) for (const w of [390, 360]) {
+      await open({ ...size, w }, `lang=${lang}`, '#/p/acme-web/queue'); await shows(3);
+      const fit = await ev(async (l) => {
+        const words = (await import(`${location.origin}/ui/words/${l}.js`)).default, bar = document.querySelector('.page-tabs');
+        for (const k of ['term', 'edit']) { const a = document.createElement('a'); a.setAttribute('role', 'tab'); a.className = 'tool-tab'; a.textContent = words[`term.tab.${k}`]; bar.append(a); }
+        bar.querySelector('.queue-tab b').textContent = '99+';
+        await new Promise(r => requestAnimationFrame(r));
+        const tabs = [...bar.children], wide = (x) => { const g = document.createRange(); g.selectNodeContents(x); return g.getBoundingClientRect(); };
+        const gap = Math.round(wide(tabs[2]).left - bar.querySelector('.queue-tab b').getBoundingClientRect().right);
+        return `${tabs.length} tabs, ${new Set(tabs.map(x => Math.round(x.getBoundingClientRect().top))).size} row, ${bar.scrollWidth > bar.clientWidth ? 'scrolls' : 'fits'}, page ${document.documentElement.scrollWidth > innerWidth ? 'moves' : 'still'}, count ${gap >= 4 ? 'clear of' : 'on'} the next word`;
+      }, lang);
+      is(`${w} · tab · ${lang} · four tabs in one row that fits, 99+ and all`, '4 tabs, 1 row, fits, page still, count clear of the next word', fit);
+      await shot(`phone-${w}-project-tabs-four-${lang}`);
+    }
+    // The states for a look, at the widths the owner has: a phone's and a wide desk's.
+    if (SHOTS) for (const lang of ['en', 'es']) {
+      const s = at === 'phone' ? size : { ...size, w: 1440, h: 900 };
+      await open(s, `lang=${lang}&logins=1`, '#/p/acme-web/queue'); await shows(4); await shot(`${s.w}-project-queue-items-${lang}`);
+      await open(s, `lang=${lang}`, '#/p/acme-api'); await until(async () => (await page()).n); await sleep(400); await shot(`${s.w}-project-sessions-${lang}`);
+      await open(s, `lang=${lang}&items=none`, '#/p/acme-web/queue'); await until(async () => (await page()).empty); await shot(`${s.w}-project-queue-empty-${lang}`);
+    }
+  });
   await step(`${at} · nothing waiting`, async () => {
       await open(size, 'lang=en&waits=0', '#/ghosts/_waiting');
       const e = await until(() => ev(() => document.querySelector('.ghost-waits .empty')?.textContent.trim() || ''));
@@ -413,7 +576,30 @@ async function look(at, size, srv, rows) {
     await open(wide, 'lang=en&logins=org', '#/p/acme-api/s/api-fix');
     is(`${at} · the session's own prompt says the same, with nothing to tap`, `0 / Move to “Continue, and don't ask again for ${SPARE} → ${ACME}” and press Enter.`, await ask());
     await shot(`${at}-org-session-en`);
+    // ON A PROJECT'S OWN PAGE, in its Queue tab, and on the page of the sign-ins.
+    const tab = (n) => until(() => ev((c) => {
+      const box = document.querySelector('.project-queue'), b = document.querySelector('.page-tabs .queue-tab b')?.textContent || '';
+      const cards = box ? box.querySelectorAll('.extra-grid > .extra-card').length : -1;
+      return cards === c && b === String(c) && { n: b, cards, org: [...box.querySelectorAll('.org-stopped')].map(o => [...o.querySelectorAll('a')].map(a => a.textContent.trim().split(' ')[0]).join(' ')),
+        empty: box.querySelectorAll('.empty').length, wide: document.documentElement.scrollWidth > innerWidth };
+    }, n)).then(async t => t || { n: await ev(() => document.querySelector('.page-tabs')?.textContent || 'no tabs'), org: [] });
+    const said = (t) => `${t.n} / ${t.org.join(' | ')} / ${t.empty} / ${t.wide}`;
+    await open(wide, 'lang=en&logins=org', '#/p/acme-web/queue');
+    is(`${at} · a project's Queue tab: one card with its sessions alone, one more in its count, which is its chip's`, '4 / api-2 docs-pass / 0 / false', said(await tab(4)));
+    await shot(`${at}-org-project-en`);
+    await open(wide, 'lang=en&logins=org', '#/p/acme-api/queue');
+    is(`${at} · ...the other project's tab has the other direction's`, '2 / api-fix / 0 / false', said(await tab(2)));
+    await open(wide, 'lang=en&logins=org', '#/p/toolbox/queue');
+    is(`${at} · ...and a project with none stopped has no such card`, '1 /  / 0 / false', said(await tab(1)));
+    await open(wide, 'lang=en&logins=org&items=none', '#/p/acme-web/queue');
+    is(`${at} · ...with nothing else waiting it is still counted, and nothing says that nothing waits`, '1 / api-2 docs-pass / 0 / false', said(await tab(1)));
+    const signs = async () => { await until(async () => (await card()).length); await sleep(150); const [x, ...rest] = await card(); return `${rest.length} / ${x?.title} / ${x?.groups.length} / ${x?.keys} / ${x?.wide} / ${await ev(() => document.querySelectorAll('.page .empty').length)}`; };
+    await open(wide, 'lang=en&logins=org', '#/sign-ins');
+    is(`${at} · the sign-ins page has the card whole, and does not say there is none`, '0 / 3 sessions are stopped / 2 / 0 / false / 0', await signs());
+    await shot(`${at}-org-signins-en`);
     if (!SHOTS) return;
+    await open(wide, 'lang=es&logins=org', '#/p/acme-web/queue'); await tab(4); await shot(`${at}-org-project-es`);
+    await open(wide, 'lang=es&logins=org', '#/sign-ins'); await signs(); await shot(`${at}-org-signins-es`);
     await open(wide, 'lang=es&logins=org', '#/queue'); await settled(12); await shot(`${at}-org-es`);
     await open(wide, 'lang=es&logins=org2', '#/queue'); await settled(12); await shot(`${at}-org-rows-es`);
     await open(wide, 'lang=es&logins=org', '#/p/acme-api/s/api-fix'); await ask(); await shot(`${at}-org-session-es`);

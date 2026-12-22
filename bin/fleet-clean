@@ -12,6 +12,12 @@
 #     (remote branch deleted after a squash-merge), or scratch/*.
 #   • stale fleet state — dead *.governor.pid, orphan *.parked / *.sched markers.
 #
+# Before a worktree goes, WHAT ITS OWN LEASES STILL RUN IS STOPPED (bin/fleet-reap.mjs): the
+# job of each lease fleet-lease took there, and the compose stack that job brought up. TERM,
+# then KILL after a grace; each thing stopped or left is printed with why, and a dry run lists
+# what would stop. Anything that cannot be confirmed as the lease's own, or that will not stop,
+# is left with its lease, and the worktree stays. A worktree that is kept has nothing stopped.
+#
 # NEVER touches: the main checkout (master's home), a worktree with a live session,
 # one with uncommitted or unpushed work, or anything under Claude's own
 # .claude/worktrees/ (--agents opts in) — those are listed as "keep — <why>".
@@ -139,14 +145,41 @@ EOF
 # --settle under --only: that is fleet-stop --reclaim, which asks right after killing the
 # session, and a killed session's processes leave on their own schedule. Only processes
 # settle; a pane is a live session and a failed check is a failed check.
-OCC=""; OCC_RC=0
+#   The answer is lib/occupants.mjs's, asked through fleet-reap, which knows which of the
+# processes standing there are the worktree's own leased jobs: those are not a reason to keep
+# it, they are what `retire` below stops. Everybody else still is.
+PLAN=""; PLAN_RC=0
 if [ "${#cands[@]}" -gt 0 ]; then
-  OCC="$(node "$HERE/fleet-occupants.mjs" ${ONLY:+--settle 5} -- "${cands[@]}" 2>/dev/null)"; OCC_RC=$?
+  PLAN="$(node "$HERE/fleet-reap.mjs" plan -s "$SOCK" ${ONLY:+--settle 5} -- "${cands[@]}" 2>/dev/null)"; PLAN_RC=$?
 fi
-case "$OCC_RC" in 0|1) ;; *) OCC="" ;; esac
-occupant() {                       # the reason someone is standing in $1, or nothing
-  case "$OCC_RC" in 0|1) ;; *) echo "could not run the occupancy check (exit $OCC_RC), so nobody is assumed absent"; return ;; esac
-  awk -F'\t' -v w="$1" '$1==w{print $4; exit}' <<< "$OCC"
+[ "$PLAN_RC" = 0 ] || PLAN=""
+planned() { awk -F'\t' -v w="$1" -v k="$2" '$1==w && $2==k{print $3}' <<< "$PLAN"; }   # <worktree> <keep|stop|left>
+occupant() {                       # the reason $1 must stay whatever its work looks like, or nothing
+  [ "$PLAN_RC" = 0 ] || { echo "could not run the occupancy check (exit $PLAN_RC), so nobody is assumed absent"; return; }
+  planned "$1" keep
+}
+# STOP WHAT THE WORKTREE'S OWN LEASES RUN, once every gate has passed and before anything is
+# removed: a directory pulled out from under a running server is the break this exists to end.
+# Ahead of pre-remove too, whose teardown (a database dropped, a stack taken down) wants no
+# server still connected to it. Non-zero means DO NOT remove it.
+retire() {                         # $1 = worktree path
+  local out rc line
+  if [ "$GO" != 1 ]; then
+    while IFS= read -r line; do [ -z "$line" ] || echo "      would stop: $line"; done <<< "$(planned "$1" stop)"
+    while IFS= read -r line; do [ -z "$line" ] || echo "      would leave: $line"; done <<< "$(planned "$1" left)"
+    return 0
+  fi
+  out="$(node "$HERE/fleet-reap.mjs" stop -s "$SOCK" -- "$1" 2>&1)"; rc=$?
+  while IFS= read -r line; do
+    case "$line" in
+      "") ;;
+      keep$'\t'*) echo "      KEEP — ${line#*$'\t'}" ;;
+      *) echo "      $line" ;;
+    esac
+  done <<< "$out"
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; esac
+  echo "      KEEP — could not run the check for what still runs here (exit $rc)"
+  return 1
 }
 # ANOTHER FLEET'S WORKTREE, even with nobody in it right now (an asleep session has no pane
 # and no process). The only record of which fleet a worktree is for is fleet-spawn's
@@ -214,6 +247,7 @@ while IFS=$'\t' read -r wt br; do
     echo "  remove $base ($br) — FORCED past the gates, on request (uncommitted or unpushed work is being deleted)"
     # --force skips the WORK gates, not the teardown: a leaked stack is not work in
     # progress and nobody asked for it to survive.
+    retire "$wt" || { kept=$((kept+1)); continue; }
     pre_remove "$wt" || { kept=$((kept+1)); continue; }
     run "git -C '$GITROOT' worktree remove --force$rmflags '$wt'"
     removed=$((removed+1))
@@ -255,6 +289,7 @@ while IFS=$'\t' read -r wt br; do
   [ "$safe" = 1 ] || { echo "  keep $base — unpushed local commits on '$br'"; kept=$((kept+1)); continue; }
 
   echo "  remove $base ($br) — $why"
+  retire "$wt" || { kept=$((kept+1)); continue; }
   pre_remove "$wt" || { kept=$((kept+1)); continue; }
   run "git -C '$GITROOT' worktree remove$rmflags '$wt'"
   del=0; dwhy=""

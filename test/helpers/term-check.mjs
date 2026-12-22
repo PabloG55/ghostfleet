@@ -243,8 +243,9 @@ const openCount = () => opens() - opens0;
 // ══ PHONE, 390x844, touch ══════════════════════════════════════════════════════════
 is('term-ui: the app unlocked with the passkey', true, !!(await nav()));
 await goTo(`/p/${P}`);
-const tabs = await until(() => evaluate(() => { const r = [...document.querySelectorAll('.page-tabs a')].map(a => a.textContent.trim()); return r.length > 1 && r.join(' '); }), 8000);
-is('term-ui: the project page has its Sessions, Terminal and Editor tabs', 'Sessions Terminal Editor', tabs || '');
+// By their words: the Queue's also carries what waits there, when something does.
+const tabs = await until(() => evaluate(() => { const r = [...document.querySelectorAll('.page-tabs a')].map(a => a.textContent.replace(/\s*\d+\+?\s*$/, '').trim()); return r.length > 1 && r.join(' '); }), 8000);
+is('term-ui: the project page has its Sessions, Queue, Terminal and Editor tabs', 'Sessions Queue Terminal Editor', tabs || '');
 
 // Chat is already unlocked. Opening a terminal must not touch the authenticator.
 const signs0 = await signs();
