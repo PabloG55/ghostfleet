@@ -38378,6 +38378,9 @@ STUB
   is "deploy: the runtime's mod code moved"            "yes" "$([ -n "$NEWC" ] && [ "$NEWC" != "$OLDC" ] && echo yes || echo no)"
   is "deploy: cf-sync says it is reloading, and returns" "yes" \
      "$(grep -q '^  mod: changed' <<< "$out" && [ $((t1 - t0)) -lt 30 ] && echo yes || echo "no ($((t1 - t0))s): $out")"
+  # cf-sync returns once the sweep is spawned; the state file is the sweep's own first write.
+  md_sweeping() { [ "$(mdstate .code)" = "$NEWC" ]; }
+  wait_for 15 "the sweep's first record" md_sweeping
   is "deploy: a sweep is running for the new code"     "$NEWC" "$(mdstate .code)"
   md_first() { [ "$(mdlines)" -ge 1 ]; }
   wait_for 30 "the first inbox line" md_first
