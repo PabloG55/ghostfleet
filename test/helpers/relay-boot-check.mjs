@@ -1683,6 +1683,9 @@ try {
   is('...and its answer opens it, with no Face ID', 'in, asked 0', `${inL ? 'in' : 'not in'}, asked ${await asks() - asksL}`);
   await backToList();
   await refusedFrame('denyGet');
+  // Its own attempt is over first: the card can have its button up before that, and a refusal still
+  // to come would be the next opening's.
+  await until(() => b.evaluate(() => window.__gf.denyGet === 0), 20000, 20, 'Face ID by itself, refused for want of a tap');
   await lockReady();
   is('...and a sign-in the machine refuses is locked: the card with its button, and nothing else on the screen', 'the lock card, an unlock button, nothing else', await lockSays());
   // The same with Face ID up over it, for as long as the person leaves it there. The card has been
