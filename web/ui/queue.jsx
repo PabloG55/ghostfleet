@@ -22,7 +22,7 @@ import { PendingSignIns } from './sign-ins.jsx';
 import { HeldCard } from './held.jsx';
 import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
 import { ghostWaits, awayHosts } from './ghost-waits.js';
-import { ALL, GHOSTS, projectKey, projectChips, countedSignIns, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
+import { ALL, GHOSTS, projectKey, projectChips, countedSignIns, stoppedIn, stoppedChips, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
@@ -88,10 +88,10 @@ export function Queue() {
   const items = (data?.items || []).filter(r => !chosen[keyOf(r)]);
   // Not before the leads' own read is in: their cards go above, and would push these down.
   const waits = data || error ? ghostWaits(team.data) : [];
-  const [signIns, setSignIns] = useState([]);
+  const [signIns, setSignIns] = useState([]), [stopped, setStopped] = useState([]);
   const ghostly = ghostProjects(team.data), logins = countedSignIns(signIns, items, waits, ghostly);
-  const chips = projectChips([...items, ...logins].filter(r => !ghostly.has(r.project)));
-  const total = items.length + logins.length + waits.length;
+  const chips = projectChips([...items, ...logins, ...stoppedChips(stopped)].filter(r => !ghostly.has(r.project)));
+  const total = items.length + logins.length + stoppedIn(stopped).length + waits.length;
   // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
   // take the list away from somebody reading all of it. Only once its own read has answered, so a
   // choice is not lost to a list that has not arrived.
@@ -108,17 +108,19 @@ export function Queue() {
   const away = on === ALL || on === GHOSTS ? [...new Map([...(data?.away || []), ...awayHosts(team.data)].map(h => [h.key, h])).values()] : [];
   const lost = !!team.error && (on === ALL || on === GHOSTS);
   const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
+  const under = on === ALL ? null : (r) => projectKey(r) === on;
   const read = data && (team.data || !has || team.error || !team.loading);
   return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
     {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
       // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
       : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
-    <PendingSignIns only={on === ALL ? null : (r) => shownLogins.some(x => x.id === r.id && x.project === r.project)} onRead={setSignIns} />
+    <PendingSignIns only={on === ALL ? null : (r) => shownLogins.some(x => x.id === r.id && x.project === r.project)} under={under}
+      onRead={(rows, off) => { setSignIns(rows); setStopped(off); }} />
     <div class="extra-grid">{mine.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
     : <ForYouCard key={keyOf(r)} r={r} onReply={() => { setRow(r); setFailure(''); }} onExplain={() => explain(r)}
         onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null}
         profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{theirs.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
-    {read && !mine.length && !theirs.length && !shownLogins.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
+    {read && !mine.length && !theirs.length && !shownLogins.length && !stoppedIn(stopped, under).length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
     {lost ? <p class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.ghostsNotRead')}</span></p> : null}
     <WaitsAway hosts={away} />
     {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => !busy && setRow(null)}><p>{row.text}</p><p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p><label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={text} onInput={e => setText(e.currentTarget.value)} /></label>{failure ? <p class="err" role="alert">{failure}</p> : null}<Btn kind="primary" disabled={busy || !text.trim()} onClick={send}>{t('common.send')}</Btn></Modal> : null}

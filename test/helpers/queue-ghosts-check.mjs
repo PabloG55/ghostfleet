@@ -20,7 +20,10 @@
 //   - a held call shows what it would do and never its command line;
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
-//   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip.
+//   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
+//   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
+//     pick once per direction, each session a link, and nothing on it, or on that session's own
+//     prompt, that answers the dialog.
 // RED ON, each on a copy of the tree with that one thing broken and its client built from it:
 //   ghost-waits.js: an answered item kept; an item dropped at a day old; the order reversed; the
 //     introduction's, the text's, or the status-only sign-in's item gone; one still "introducing"
@@ -106,6 +109,14 @@ const SAY = {
   ask: 'Should the head count for the venue stay at 40?', later: 'Which address should the invoice go to?',
   raw: 'curl -s https://portal.example.com/pay --data amount=120',
 };
+// Both directions stopped at once, over two projects; then what is left when a row or a name is not
+// on the pane.
+const [ACME, SPARE] = ['dev@example.com (Acme)', 'dev@example.com (Acme Backup)'];
+const off = (project, session, row, from = ACME, to = SPARE) => ({ project, session, sock: `cf-${project}`, row, from, to });
+const STOPPED = {
+  org: [off('acme-web', 'api-2', 'keep'), off('acme-web', 'docs-pass', 'keep'), off('acme-api', 'api-fix', 'keep', SPARE, ACME)],
+  org2: [off('acme-web', 'api-2', 'copy'), off('acme-web', 'docs-pass', 'confirm'), off('acme-api', 'api-fix', '', '', '')],
+};
 const PAGE = `
   localStorage.setItem('gf.base', 'fixtures');
   const q = new URLSearchParams(location.search);
@@ -156,6 +167,13 @@ const PAGE = `
       }
       return sent(j);
     });
+    if (u.includes('/fixtures/logins.json') && /^org/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 2, hosts: 1,
+      stopped: [{ id: 'org-work', profile: 'work', host: 'laptop', host_key: '', sessions: ${JSON.stringify(STOPPED)}[q.get('logins')] }] }));
+    // A server's rows all say their profile, and the demo's items do not.
+    if (u.includes('/fixtures/waiting.json') && /^org/.test(q.get('logins') || '')) return real(url, opts).then(r => r.json()).then(j => sent({ ...j, items: j.items.map(i => ({ ...i, profile: 'work' })) }));
+    if (u.includes('/fixtures/pane-acme-api-api-fix.json') && q.get('logins') === 'org') return real(url, opts).then(r => r.json()).then(j =>
+      sent({ ...j, prompt: { kind: 'org', agent: 'claude', tool: '', command: '', question: 'This session belongs to another organization.', options: [], fingerprint: 'f1',
+        org: { row: 'keep', from: '${SPARE}', to: '${ACME}' } } }));
     // A sign-in open in a project that has items and in one that has none, and one that ran out.
     if (u.includes('/fixtures/logins.json') && q.get('logins')) return Promise.resolve(sent({ items: [
       { id: 'l1', kind: 'account', status: 'needs-login', provider: 'Claude account sign-in', server: 'Claude account', project: 'acme-web', session: 'api-2' },
@@ -368,6 +386,37 @@ async function look(at, size, srv, rows) {
     is('phone · ...and is one of the cards its chip shows', '4', await settled(4).then(x => String(x.cards)));
     await press('.queue-chips button', 'Ghosts');
     is('phone · ...and no sign-in is under Ghosts, which is the ghosts\' own list', '6', await settled(6).then(x => String(x.cards)));
+  });
+  await step(`${at} · stopped on the other-organization dialog`, async () => {
+    const wide = size.touch ? size : { w: 1440, h: 900, touch: false };
+    const card = () => ev(() => [...document.querySelectorAll('.org-stopped')].map(c => ({ title: c.querySelector('h3').textContent,
+      remembers: /remembers/.test(c.textContent), groups: [...c.querySelectorAll('.org-group')].map(g => ({ steps: [...g.querySelectorAll('.org-steps li')].map(x => x.textContent), to: [...g.querySelectorAll('a')].map(a => a.getAttribute('href')) })),
+      keys: c.querySelectorAll('button, input').length, low: Math.min(...[...c.querySelectorAll('a')].map(a => a.offsetHeight)), wide: c.scrollWidth > c.clientWidth })));
+    await open(wide, 'lang=en&logins=org', '#/queue');
+    const q = await settled(12), [c, ...more] = await card();
+    is(`${at} · three stopped sessions of one profile are one card, counted under each project`, ['All 12', 'acme-api 2', 'acme-web 4', 'toolbox 1', 'Ghosts 6'], q.chips);
+    is(`${at} · ...one card, and how many`, '0 / 3 sessions are stopped', `${more.length} / ${c.title}`);
+    is(`${at} · ...what to pick, once per direction, in the dialog's own words`, [[ACME, SPARE], [SPARE, ACME]].map(([a, b]) =>
+      [`Move to “Continue, and don't ask again for ${a} → ${b}” and press Enter.`, 'On the next screen, move to “Continue” and press Enter.']), c.groups.map(g => g.steps));
+    is(`${at} · ...each session a way to it, under its own direction`, [['#/p/acme-web/s/api-2', '#/p/acme-web/s/docs-pass'], ['#/p/acme-api/s/api-fix']], c.groups.map(g => g.to));
+    is(`${at} · ...with nothing on it that answers the dialog, a thumb's row each, and nothing past its edge`, '0 / true / false / false', `${c.keys} / ${c.low >= 44} / ${c.wide} / ${q.sideways}`);
+    await shot(`${at}-org-en`);
+    await press('.queue-chips button', 'acme-web'); await settled(4);
+    is(`${at} · ...under one project, that project's sessions only`, [['#/p/acme-web/s/api-2', '#/p/acme-web/s/docs-pass']], await card().then(x => x[0].groups.map(g => g.to)));
+    await open(wide, 'lang=en&logins=org2', '#/queue'); await settled(12);
+    is(`${at} · no such row on the pane: the Copy row; the second screen: Continue; not read: said`, [`Move to “Copy to ${SPARE} and continue” and press Enter.`,
+      'It is already on the second screen: move to “Continue” and press Enter.', 'Its rows could not be read from here. Read them there before you press anything.'],
+      await card().then(x => x[0].groups.flatMap(g => g.steps)));
+    is(`${at} · ...and "don't ask again" is explained only where a session has that row`, 'true / false', `${c.remembers} / ${await card().then(x => x[0].remembers)}`);
+    await shot(`${at}-org-rows-en`);
+    const ask = () => until(() => ev(() => { const a = document.querySelector('.ask .org-steps')?.closest('.ask'); return a && `${a.querySelectorAll('button, input').length} / ${a.querySelector('.org-steps li').textContent}`; }));
+    await open(wide, 'lang=en&logins=org', '#/p/acme-api/s/api-fix');
+    is(`${at} · the session's own prompt says the same, with nothing to tap`, `0 / Move to “Continue, and don't ask again for ${SPARE} → ${ACME}” and press Enter.`, await ask());
+    await shot(`${at}-org-session-en`);
+    if (!SHOTS) return;
+    await open(wide, 'lang=es&logins=org', '#/queue'); await settled(12); await shot(`${at}-org-es`);
+    await open(wide, 'lang=es&logins=org2', '#/queue'); await settled(12); await shot(`${at}-org-rows-es`);
+    await open(wide, 'lang=es&logins=org', '#/p/acme-api/s/api-fix'); await ask(); await shot(`${at}-org-session-es`);
   });
   await step(`${at} · in Spanish, and Ghosts-only`, async () => {
       await open(size, 'lang=es', '#/queue');

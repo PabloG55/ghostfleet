@@ -27,6 +27,7 @@ import { stepLabel, liveLine } from './steps.js';
 import { replyTo, withReply, parseReply, plainOf, quotes } from './reply.js';
 import { useChatDrop } from './filedrop.js';
 import { prepare, whyKey } from './attach-prep.js';
+import { OrgSteps } from './org-stopped.jsx';
 
 // Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
 // A recognised option shows only the plain sentence: Claude's own line carries key hints and
@@ -54,7 +55,10 @@ export function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = nu
   // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
   // no answer under the finger about to press it again.
   const saidLine = <p class="ask-said err" role="status" aria-live="polite">{said}</p>;
-  // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE. Its "No" and "Yes" carry no number, and a
+  // THE OTHER-ORGANIZATION DIALOG HAS NO KEY HERE, and no row to tap (org-stopped.jsx says why):
+  // the card says which row its owner picks at the computer.
+  if (prompt.kind === 'org') return <div class="ask question fleet-extra"><p>{t('org.sayOne')}</p><OrgSteps org={prompt.org} /><p class="muted">{t('org.shares')}</p></div>;
+  // AN MCP SERVER'S SIGN-IN PROMPT HAS NO KEY HERE EITHER. Its "No" and "Yes" carry no number, and a
   // number key was what this card drew: two buttons that sent "1" and "2" into a prompt that
   // ignores digits. No key is offered instead of the right one, because none may be sent from
   // here at all (bin/fleet-answer refuses every key to it): the owner answers it at the desk, or

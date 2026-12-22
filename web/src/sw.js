@@ -871,6 +871,13 @@ function accountText(a) {
     const who = a.account ? `${p}/${a.account}` : 'a Claude account';
     return { title: `${who} is blocked`, body: 'its organization has turned off Claude Code for it — only that organization\'s admin can turn it back on; skipped until then' };
   }
+  // Sessions of the profile are stopped on Claude Code's other-organization dialog (fleet-serve
+  // orgEventsFrom): one notification for all of them, and the Queue lists which.
+  if (a.event === 'org-stopped') {
+    const n = Number.isInteger(a.stopped) && a.stopped > 0 ? a.stopped : 0;
+    return { title: `${p}: ${n === 1 ? '1 session' : n ? `${n} sessions` : 'sessions'} stopped`,
+             body: 'Claude Code asks whether they go on under another organization — open to see which, and what to pick' };
+  }
   if (a.event === 'resumed') return { title: `${p}: resumed`, body: a.to ? `on ${a.to}` : 'an account has room again' };
   const why = a.cause === 'limit' && a.limit ? ` (${a.limit} at ${a.pct}%)` : a.cause === 'needs-login' ? ' (it needs /login)' : a.cause === 'blocked' ? ' (it is blocked by its organization)' : a.cause === 'by-hand' ? ' (by hand)' : '';
   return { title: `${p}: switched${a.to ? ' to ' + a.to : ' account'}`, body: `${a.from ? 'from ' + a.from : 'to another login'}${why}` };

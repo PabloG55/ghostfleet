@@ -35,6 +35,7 @@ import { matchIndices, stepMatch, matchSpan } from '../lib/grid-search.mjs';
 import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-limit.mjs';
 import { accountLoginReason } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
+import { onOrgDialog } from '../lib/org-dialog.mjs';
 import { occupants } from '../lib/occupants.mjs';
 import { rulesCount } from '../lib/roles.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
@@ -1178,10 +1179,20 @@ function gather({ lead = false, sub = '' } = {}) {
       // comes back, where "interrupted" only says it stopped.
       else if (!ms && paneInterrupted(SOCK, s.name)) status = 'interrupted';
     }
-    let loginReason = null;
-    if (!gone && !busy && agent === 'claude') {
-      try { loginReason = accountLoginReason(accountPane(SOCK, s.name, FLEET_DIR)); } catch {}
-      if (loginReason) status = 'need-you';
+    let loginReason = null, orgStopped = false;
+    // STOPPED ON THE OTHER-ORGANIZATION DIALOG (lib/org-dialog.mjs) is waiting on the owner, whatever
+    // else the pane or the record says: it has no spinner, so it read as `ready`, and a limit line
+    // still in view above it would have made it `limit`, which waits for a clock instead. Off the
+    // same capture as the sign-in. A session whose mod says `working` has no capture to share, so it
+    // is read only once its transcript has been still for a minute: the dialog comes up at the start
+    // of a turn, and a turn that is running writes.
+    if (!gone && agent === 'claude' && (!busy || (ms && nowS - tmt > 60))) {
+      let pane = '';
+      try { pane = accountPane(SOCK, s.name, FLEET_DIR); } catch {}
+      if (!busy) loginReason = accountLoginReason(pane);
+      orgStopped = onOrgDialog(pane);
+      if (loginReason || orgStopped) status = 'need-you';
+      if (orgStopped) limitAt = null;
     }
     // A lost card's age is how long ago it DIED, the question its line answers. That is the
     // last time anything saw it alive (lib/fleet-scan.mjs: the governor's stamp, else its
@@ -1196,10 +1207,10 @@ function gather({ lead = false, sub = '' } = {}) {
     // still claude?" is the question the card is asked meanwhile. One field, so the phone's
     // --json gets it from the same producer.
     const switchingTo = pendingSwitch(s.name);
-    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason,
+    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason, orgStopped,
              // A rotation (bin/fleet-rotate) is the same wish file with `rotate` in it: the same agent
              // on a fresh conversation, which "switching to rotate" would only misname.
-             msg: switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
+             msg: orgStopped ? 'another organization: open it and choose (Enter or Esc can quit it)' : switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
              // Where `status` came from: `mod` when the session's own plugin wrote it,
              // `pane` when it was read off the screen. --json only; the card looks the same.
              statusFrom: ms ? 'mod' : 'pane',
@@ -3560,6 +3571,7 @@ if (JSON_OUT) {
       sched:    c.sched ? { at: c.sched.at, msg: c.sched.msg ?? null } : null,
       limit_at: c.limitAt || null,   // "10:20pm" — when the usage window rolls over
       ...(c.loginReason ? { login_reason: c.loginReason } : {}),
+      ...(c.orgStopped ? { org_stopped: true } : {}),   // on the other-organization dialog (lib/org-dialog.mjs)
       // THE ONE FIELD THE TUI'S CARD DOES NOT DRAW, and it is here because the TUI has no
       // lead card to draw it on. Without it a client can only tell the lead apart by
       // comparing the string "master" itself — in the card list, on the session screen,

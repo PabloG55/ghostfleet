@@ -29371,6 +29371,167 @@ else
   skip "since you left" "node or curl missing"
 fi
 
+# ── A SESSION STOPPED ON THE OTHER-ORGANIZATION DIALOG GETS NO KEY, AND IS CALLED need-you ───
+# After a profile's login moved to another organization, every running session stopped at its next
+# message on Claude Code's own menu, whose highlight starts on "Exit Claude Code" and where Escape
+# exits too. No spinner, no numbered row: each one was listed `ready`, and whatever was sent to it
+# ended in the Enter that quit it.
+# THE RULES AS A TABLE (test/helpers/org-dialog-check.mjs): the detector over both real captures and
+# the second screen, at every width and with or without blank lines, and silent on every other capture and on a pane that
+# only quotes the dialog; the shell half giving the same answer; the row and the two accounts the
+# owner is told to pick, or none when a name is cut; one push per profile; one card.
+# THE LIVE HALF is each command that types into a pane, against a stand-in that draws the capture,
+# records every key and quits on Enter or Escape as Claude Code does (org-dialog-tui.mjs). Every row
+# is "no key at all, and it is still running", and beside them the same commands on an idle pane and
+# on one that quotes the dialog, which must go on as before.
+group "a session stopped on the other-organization dialog gets no key, and reads as needing the owner"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  OD="$(cd "$(mktemp -d "$TEST_RUNS.$$.orgdlg.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/org-dialog-check.mjs" > "$OD/out" 2> "$OD/err"
+  is "org-dialog-check ran"          "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 67 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$OD/out"
+
+  ODF="$OD/fleet"; mkdir -p "$ODF" "$OD/cfg" "$OD/wt" "$OD/log"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  # <session> <mode> [fixture] [cols]: a fresh pane, drawn before anything is asked of it.
+  od_pane() {
+    local c="${4:-100}"
+    tmux -L cf-acme-api kill-session -t "=$1" 2>/dev/null; : > "$OD/log/$1"
+    tmux -L cf-acme-api new-session -d -s "$1" -c "$OD/wt" -x "$c" -y 40 \
+      "env CLAUDE_CONFIG_DIR='$OD/cfg' CLAUDE_FLEET_DIR='$ODF' node '$ROOT/test/helpers/org-dialog-tui.mjs' '$OD/log/$1' '$2' '$ROOT/test/fixtures/${3:-claude-org-dialog-80col-no-blanks.txt}'" 2>/dev/null
+    wait_for 10 "$1 drew" "pane_has cf-acme-api '❯' '$1'" || echo "od_pane: no $WAIT_UNMET" >&2
+  }
+  OD_ENV=(env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SLOT= CLAUDE_FLEET_DIR="$ODF" CLAUDE_CONFIG_DIR="$OD/cfg" CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_SUBMIT_DELAY=0.1 PATH="$ROOT/bin:$PATH")
+  od() { "${OD_ENV[@]}" "$ROOT/bin/$1" "${@:2}" 2>&1; }
+  od_keys() { sleep 0.4; local k; k="$(tr '\n' ' ' < "$OD/log/$1" | sed 's/ $//')"; printf '%s · %s' "${k:-no key}" "$(tmux -L cf-acme-api has-session -t "=$1" 2>/dev/null && echo running || echo gone)"; }
+  # One row per path: it refuses with this exit code, says why, and the pane took no key.
+  od_row() {                         # <what> <rc> <command...>
+    local what="$1" want="$2" out rc; shift 2
+    [ "$(tmux -L cf-acme-api has-session -t =api-fix 2>/dev/null && echo up)" = up ] && [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog
+    out="$(od "$@")"; rc=$?
+    is "$what: no key"                 "no key · running" "$(od_keys api-fix)"
+    is "$what: refused, and says why"  "$want yes" "$rc $(grep -qF "Enter or Escape there can quit the session" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
+  }
+
+  # A tab, which no reader here counts as a session: it keeps the server, and the environment set on
+  # it, up while the panes come and go.
+  tmux -L cf-acme-api new-session -d -s _term -c "$OD/wt" "sleep 600" 2>/dev/null
+  # Where the reload reads a session's profile from. Unset, it finds no mod in it and types nothing
+  # into anybody, and "leaves it alone" would hold on its own.
+  tmux -L cf-acme-api set-environment -g CLAUDE_CONFIG_DIR "$OD/cfg"
+  tmux -L cf-acme-api set-environment -g CLAUDE_FLEET_DIR "$ODF"
+  od_row "fleet-send"                             1 fleet-send -s cf-acme-api api-fix "run the suite"
+  od_row "fleet-send --now"                       1 fleet-send -s cf-acme-api --now api-fix "run the suite"
+  od_row "fleet-send --anyway (what limit-resume sends)" 1 fleet-send -s cf-acme-api --nudge --anyway api-fix continue
+  od_row "fleet-answer with a number"             3 fleet-answer -s cf-acme-api api-fix 3
+  od_row "fleet-answer, a human approving it"     3 fleet-answer -s cf-acme-api --human-approved api-fix 3
+  od_row "fleet-answer --key Enter"               3 fleet-answer -s cf-acme-api --key Enter api-fix
+  od_row "fleet-answer --key Escape"              3 fleet-answer -s cf-acme-api --key Escape api-fix
+  od_row "fleet-pause"                            1 fleet-pause -s cf-acme-api api-fix
+  is "...and it is not marked parked"             "no" "$([ -e "$ODF/cf-acme-api.api-fix.parked" ] && echo yes || echo no)"
+  od_row "fleet-pause --interrupt"                1 fleet-pause -s cf-acme-api --interrupt api-fix
+  od_row "fleet-model"                            1 fleet-model -s cf-acme-api api-fix sonnet
+  is "...and no model is pinned for it"           "no" "$([ -e "$ODF/cf-acme-api.api-fix.model" ] && echo yes || echo no)"
+  # The wide capture, the other way round, through one of them.
+  od_pane api-fix dialog claude-org-dialog-188col.txt 188
+  od_row "fleet-send, on the 188-column capture"  1 fleet-send -s cf-acme-api api-fix "run the suite"
+  # THE SECOND SCREEN, which opens on "Go Back". Its fixture is put together from its words and is not
+  # a capture (org-dialog-check.mjs says what in it is a guess).
+  odc2=claude-org-dialog-confirm-reconstructed.txt
+  od_pane api-fix dialog "$odc2"; od_row "the second screen, fleet-send"                1 fleet-send -s cf-acme-api api-fix "run the suite"
+  od_pane api-fix dialog "$odc2"; od_row "the second screen, fleet-answer with a number" 3 fleet-answer -s cf-acme-api --human-approved api-fix 1
+  od_pane api-fix dialog "$odc2"; od_row "the second screen, fleet-answer --key Enter"  3 fleet-answer -s cf-acme-api --key Enter api-fix
+  od_pane api-fix dialog "$odc2"; od_row "the second screen, fleet-pause --interrupt"   1 fleet-pause -s cf-acme-api --interrupt api-fix
+  od_pane api-fix dialog "$odc2"; od_row "the second screen, fleet-model"               1 fleet-model -s cf-acme-api api-fix sonnet
+  od_pane onboarding dialog "$odc2"
+  od_pane api-fix dialog
+
+  # A prompt already in its queue stays at the head of it: "not now", as for a busy session.
+  printf '%s\x1f\x1f\x1f\x1f%s\n' "$(date +%s)" "$(printf 'run the suite' | base64 | tr -d '\n')" > "$ODF/cf-acme-api.api-fix.queue"
+  od fleet-send -s cf-acme-api --dequeue api-fix >/dev/null; odrc=$?
+  is "the queue's own delivery: not now, no key"  "3 no key · running" "$odrc $(od_keys api-fix)"
+  is "...and the prompt is still queued"          "1" "$(grep -c . "$ODF/cf-acme-api.api-fix.queue" 2>/dev/null || true)"
+  rm -f "$ODF/cf-acme-api.api-fix.queue"
+  is "fleet-send --would-queue says need-you"     "need-you" "$(od fleet-send -s cf-acme-api --would-queue api-fix)"
+
+  # fleet-schedule types on its own, long after anybody is there to read it.
+  od fleet-schedule cf-acme-api api-fix 0 "run the suite" >/dev/null
+  is "a scheduled prompt: no key"                 "no key · running" "$(od_keys api-fix)"
+  is "...and the lead's inbox says it was not delivered" "1" "$(grep -c $'\tapi-fix\tfailed\ta scheduled prompt not delivered' "$ODF/cf-acme-api.inbox" 2>/dev/null || true)"
+  rm -f "$ODF/cf-acme-api.inbox"
+
+  # THE DIALOG COMES UP IN THE MIDDLE. It is the message that brings it, so the pane was idle when
+  # the send began: whatever is already in, no Enter follows.
+  od_pane docs-pass paste
+  od fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
+  is "up between the paste and the Enter: no Enter" "1 PASTE run the suite · running" "$odrc $(od_keys docs-pass)"
+  is "...and it says the prompt was not submitted" "1" "$(grep -c "pasted into 'docs-pass' but not submitted" "$OD/mid" || true)"
+  od_pane docs-pass paste
+  od fleet-schedule cf-acme-api docs-pass 0 "run the suite" >/dev/null
+  is "...the same for a scheduled prompt"         "PASTE run the suite · running" "$(od_keys docs-pass)"
+  od_pane docs-pass enter
+  od fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
+  is "up at the Enter: that one, and no second"   "1 PASTE run the suite ENTER · running" "$odrc $(od_keys docs-pass)"
+  is "...and it does not report a delivery"       "1" "$(grep -c "'docs-pass' stopped before running the prompt" "$OD/mid" || true)"
+
+  # AN ORDINARY PANE IS SENT TO AS BEFORE, one that quotes the dialog included.
+  for s in web-nav:idle rate-limit:quote; do
+    od_pane "${s%%:*}" "${s#*:}"
+    od fleet-send -s cf-acme-api "${s%%:*}" "run the suite" >/dev/null; odrc=$?
+    is "an idle pane (${s#*:}) still gets its prompt" "0 PASTE run the suite ENTER RAN run the suite · running" "$odrc $(od_keys "${s%%:*}")"
+  done
+
+  # THE LIMIT RESUMER, on a pane that shows a passed reset AND the dialog. The send is the real one.
+  od_pane cache-keys limit
+  jq -n --argjson ts "$(( $(date +%s) - 172800 ))" '{session_id:"sid-cache-keys",sock:"cf-acme-api",slot:"cache-keys",status:"ready",ts:$ts}' > "$ODF/sid-cache-keys.json"
+  "${OD_ENV[@]}" node "$ROOT/lib/limit-resume.mjs" tick --dir "$ODF" >/dev/null 2>&1
+  is "limit-resume leaves it alone"               "no key · running" "$(od_keys cache-keys)"
+  is "...claiming nothing for that limit"         "0" "$(ls "$ODF" | grep -c 'limit.resumed' || true)"
+
+  # THE AUTO-RELOAD, which types /reload-plugins into a session it takes for idle.
+  mkdir -p "$OD/cfg/plugins"; printf '{"version":2,"plugins":{"ghostfleet@ghostfleet":[{"scope":"user"}]}}\n' > "$OD/cfg/plugins/installed_plugins.json"
+  for s in api-fix web-nav; do
+    CLAUDE_CONFIG_DIR="$OD/cfg" "$ROOT/test/helpers/live-session.sh" cf-acme-api "$s" "sid-$s" "$OD/wt" >/dev/null
+    odp="$(tmux -L cf-acme-api list-panes -t "$s" -F '#{pane_pid}' | head -1)"
+    jq '. + {version:"2.1.353", status:"idle"}' "$OD/cfg/sessions/$odp.json" > "$OD/n" && mv "$OD/n" "$OD/cfg/sessions/$odp.json"
+  done
+  : > "$OD/log/web-nav"
+  "${OD_ENV[@]}" FLEET_MOD_RELOAD_WAIT=2 HOME="$OD/home" "$ROOT/bin/fleet-mod" reload --only cf-acme-api --apply > "$OD/rl" 2>&1
+  is "the auto-reload leaves it alone"            "no key · running" "$(od_keys api-fix)"
+  is "...and still types into the idle one"       "RAN /reload-plugins" "$(grep '^RAN' "$OD/log/web-nav" || grep web-nav "$OD/rl" || cat "$OD/rl")"
+
+  # WHAT EACH SCREEN CALLS IT. web-nav is idle and rate-limit quotes the dialog: both stay ready.
+  # onboarding is on the second screen.
+  odts="$(date +%s)"
+  for s in api-fix web-nav rate-limit onboarding; do
+    jq -n --arg s "$s" --argjson ts "$odts" '{session_id:("sid-"+$s),sock:"cf-acme-api",slot:$s,status:"ready",ts:$ts}' > "$ODF/sid-$s.json"
+  done
+  odl="$(od fleet-list -s cf-acme-api)"
+  od_is() { awk -v s="$1" '$1 == s { print $2 }' <<< "$2"; }
+  is "fleet-list: on the dialog, on its second screen, quoting it, idle" "need-you need-you ready ready" "$(od_is api-fix "$odl") $(od_is onboarding "$odl") $(od_is rate-limit "$odl") $(od_is web-nav "$odl")"
+  is "...and says what it is on"                  "1" "$(grep -c '^api-fix .*other-organization dialog' <<< "$odl" || true)"
+  odj="$("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null)"
+  odc() { jq -r --arg s "$1" '.cards[] | select(.name == $s) | "\(.status) \(.org_stopped // false)"' <<< "$odj"; }
+  is "the grid and the phone: the same four"      "need-you true,need-you true,idle false,idle false" "$(odc api-fix),$(odc onboarding),$(odc rate-limit),$(odc web-nav)"
+  is "the grid's own list says it"                "need-you" "$("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --plain 2>/dev/null | grep -E '(^|[^a-z-])api-fix ' | grep -o 'need-you' | head -1)"
+  is "fleet-agent blocked: on either, quoting, idle" "0 0 2 2" "$(for s in api-fix onboarding rate-limit web-nav; do od fleet-agent blocked "$s" -s cf-acme-api >/dev/null; printf '%s ' "$?"; done | sed 's/ $//')"
+  odi="$(od fleet-inbox -s cf-acme-api)"
+  is "the inbox names it first, with nothing filed" "STOPPED, NEEDS THE OWNER (4)" "$(head -1 <<< "$odi" | grep -o '^STOPPED, NEEDS THE OWNER ([0-9]*)')"
+  is "...the stopped ones and no other"           "api-fix cache-keys docs-pass onboarding" "$(sed -n '/^STOPPED/,/^  Tell/p' <<< "$odi" | grep -E '^  [a-z-]+$' | sort | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
+  odh="$(od fleet-hibernate --idle-hours 0 --json)"
+  is "hibernate: it needs the owner, so it stays up, on either screen" "2" "$(jq -r '.[] | select(.slot == "api-fix" or .slot == "onboarding") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
+  is "...which is not said of the idle one"       "0" "$(jq -r '.[] | select(.slot == "web-nav") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
+  # Everything above has been asked of it, and it is still there with no key in it.
+  is "after all of it: no key, still running"     "no key · running,no key · running" "$(od_keys api-fix),$(od_keys onboarding)"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  rm -rf "${OD:?}"
+else
+  skip "the other-organization dialog" "tmux, node or jq missing"
+fi
+
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
 # directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
@@ -30999,7 +31160,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 117 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"

@@ -83,6 +83,26 @@ if [ "$INTERRUPT" = no ]; then
   esac
 fi
 
+# ON CLAUDE CODE'S OTHER-ORGANIZATION DIALOG, ESCAPE QUITS THE SESSION (lib/org-dialog.mjs). A pane
+# on it is still, so it would read as "already idle" and be parked over a question only the owner
+# can answer; and one that reached it between two looks would take the next Escape below. Neither
+# happens: refused here, and asked again before every key.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _l="$(readlink "$_src")"; case "$_l" in /*) _src="$_l" ;; *) _src="$(dirname "$_src")/$_l" ;; esac; done
+ORG_DIALOG_LIB="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
+else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
+fi
+_agent=""; [ -f "$FLEET_DIR/$SOCK.$SESSION.agent" ] && { IFS= read -r _agent < "$FLEET_DIR/$SOCK.$SESSION.agent" || true; }
+org_stop() {
+  case "$_agent" in ""|claude) ;; *) return 0 ;; esac
+  org_dialog_on "$SOCK" "$SESSION" || return 0
+  echo "fleet-pause: '$SESSION' was not $1 — $ORG_DIALOG_WHY" >&2
+  exit 1
+}
+if [ "$INTERRUPT" = yes ]; then _verb=interrupted; else _verb=parked; fi
+org_stop "$_verb"
+
 snap()    { tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null; }
 is_idle() { local a b; a="$(snap)"; sleep 0.6; b="$(snap)"; [ "$a" = "$b" ]; }
 
@@ -94,6 +114,7 @@ if is_idle; then
 else
   stopped=no
   for _ in 1 2 3 4 5 6 7 8 9 10; do
+    org_stop "$_verb"
     tmux -L "$SOCK" send-keys -t "$SESSION" Escape
     sleep 0.3
     if is_idle; then stopped=yes; break; fi
