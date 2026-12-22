@@ -58,6 +58,7 @@ for (const lang of ['en', 'es']) {
         // The bridge's rows (2c): the page asks on the frame's behalf, and these are its sheets.
         'the connection dropped after a change was sent and before its answer came':
           `${md(FAIL.checking('vm'))} ${x.then} ${md(FAIL.ran_once('vm'))} ${x.or} ${md(FAIL.not_run('vm'))} ${x.never}`,
+        'the same, but the person came back when the machine had already forgotten': md(FAIL.unsure('vm')),
         'a machine\'s page opened a ninth stream': md(FAIL.streams('vm')),
         'a stream sent 1 MB more than the page read': md(FAIL.slow('vm')),
         'a destructive verb, when the tap on vm\'s page does not carry over to the bootstrap': `${W.confirmWhy('vm', 'Face ID')} **${W.confirm('Face ID')}**`,

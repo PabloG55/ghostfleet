@@ -81,8 +81,11 @@ function Sheet({ part, first, onRetry, onClose }) {
   const pastSince = useRef(0);
   useEffect(() => {
     let live = true, timer = 0;
-    const read = () => part.read().then(
+    // Nobody looking: nothing is asked (a read is use, and would hold the sign-in open for as long
+    // as this sheet is up), and the time away is not the computer's silence.
+    const read = () => (document.hidden ? Promise.resolve().then(() => { lastOk.current = Date.now(); }) : part.read()).then(
       (v) => {
+        if (!v) return;
         if (!live) return;
         // Back after a silence: the rest of the screen's reads failed through it too, and are asked again now.
         if (Date.now() - lastOk.current > POLL * 1.5) pollsRetry();

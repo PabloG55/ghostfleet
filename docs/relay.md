@@ -300,19 +300,32 @@ It cannot tell which route a record is for.
   relay closes a link that sent nothing for 75. 25 seconds is under the idle timeouts that
   proxies and home routers commonly use.
 - **The phone** reconnects when the app comes forward, because iOS suspends an app's sockets in
-  the background. That is a new socket and a new handshake (one round trip through the relay),
-  then `auth {token}` inside. If the token is still live (15 minutes since the last request, as
-  today), there is no Face ID. There is no session-resumption ticket: a fresh handshake costs two
-  key agreements, and a ticket would be one more thing someone could replay.
+  the background, and never before. That is a new socket and a new handshake (one round trip
+  through the relay), then `auth {token}` inside. If the token is still live (15 minutes since the
+  last request, as today), there is no Face ID. There is no session-resumption ticket: a fresh
+  handshake costs two key agreements, and a ticket would be one more thing someone could replay.
+- **A page nobody is looking at does not reconnect.** The machine takes an `auth {token}` as use,
+  like any request, so each one starts the 15 minutes again. A hidden page that made its session
+  again every time the machine ended it (45 seconds, below) kept the sign-in alive for as long as
+  it stayed open, and hours later let in whoever picked the phone up. The machine's page stops its
+  own repeated reads while it is hidden, for the same reason; the ones that go on end by
+  themselves (a pairing code being watched for its five minutes, an update that is running).
+  "Hidden" is the browser's word for it: the app behind another, a tab behind another tab, a
+  minimised window. A window that is in view and only not the one being typed in is not hidden.
+  So on a computer too, a tab left in the background for 15 minutes asks for the passkey again.
 - **A request in flight when the connection drops:** a read is sent again, and so is a change
   none of which had left the phone. A change that had left is never sent again: on the new
   session the phone sends `recheck {idem}` and shows "Checking whether vm got it…" (§11). The
   machine answers from what it kept for that `idem`: the stored answer when the change ran, or
   `ran: false` when nothing arrived whole, and the phone says which. A change cut off partway
-  through its body is forgotten on the machine, never run, so `ran: false` is the truth. (Sending
-  it again with the same `idem` would be safe too, because the machine answers a repeated `idem`
-  from what it stored (§6.4); asking instead means the phone never has to decide whether that
-  holds for a body that arrived in pieces.)
+  through its body is forgotten on the machine, never run, so `ran: false` is the truth. It stops
+  being the truth once the machine has forgotten a change that did run, 10 minutes after it
+  finished (§6.4). So for a change that left more than 9 minutes ago the phone does not repeat it:
+  it says that vm can't say (§11). `recheck` needs no sign-in, only the paired phone's own key, so
+  a change is settled even when the sign-in ran out meanwhile. (Sending it again with the same
+  `idem` would be safe too, because the machine answers a repeated `idem` from what it stored
+  (§6.4); asking instead means the phone never has to decide whether that holds for a body that
+  arrived in pieces.)
 - **A session ends** after 45 seconds with no record from the other side, and after 60 minutes in
   any case. The phone keeps an open one alive with a `ping` every 15 seconds, on every screen that
   holds a session (the unlock card and the pairing step too, where nothing else is sent), and only
@@ -320,8 +333,10 @@ It cannot tell which route a record is for.
   unanswered and nothing else heard, it closes the session. Three rather than one because the relay
   takes up to 75 seconds to let go of a computer that went to sleep, and until then a new handshake
   is answered by nobody.
-- **After a session ends** no error is raised. With the computer's page open, the phone makes a new
-  handshake by itself and the page stays where it was; a terminal that was open on it says the
+- **After a session ends** no error is raised. With the computer's page open and in front, the
+  phone makes a new handshake by itself, at once, and tries three times before it says anything.
+  With the page hidden it waits, and those tries start when the page is in front again. Either way
+  the page stays where it was, with what was typed in it; a terminal that was open on it says the
   connection dropped, and **Open again** picks the same one up. On the unlock card, the tap on
   **Unlock with Face ID** makes the handshake and then asks for the face; so does a tap once the
   card's challenge is too old to be taken (it is good for 2 minutes). The pairing step can do
@@ -470,7 +485,7 @@ It cannot complete a handshake as either side.
 | a passkey assertion | its challenge is used once and bound to the session it was issued on (§8) |
 | the QR | the code is good once and for five minutes, so a screenshot taken after pairing is dead |
 | the machine's sign-in at the relay | a fresh challenge every time, with the relay's URL inside the signature |
-| a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
+| a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. Asked later than that, the phone says it is not known whether the change ran (§5.5). A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
 
 The last row is not the relay resending ciphertext. It is the relay cutting the connection just
 after a request crosses, in the hope that the phone sends it again. The phone never does, and
@@ -870,6 +885,7 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 | the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. | **Hay demasiadas conexiones con vm en este momento.** Se vuelve a intentar en 30 segundos. |
 | the machine used up its monthly transfer | **vm has used up this month's phone connections.** It can connect to this phone again on the 1st. | **vm ya usó las conexiones de teléfono de este mes.** Podrá conectarse con este teléfono otra vez el día 1. |
 | the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. | **Comprobando si vm lo recibió…** Este teléfono pregunta; no vuelve a enviar el cambio. Luego la respuesta guardada: **vm lo recibió.** Se hizo una sola vez. O bien: **vm no lo recibió.** No se hizo. Nunca dos veces. |
+| the same, but the person came back when the machine had already forgotten | **vm can't say whether it got it.** Too much time has passed. Check before you send it again. | **vm no puede decir si lo recibió.** Pasó demasiado tiempo. Revisa antes de volver a enviarlo. |
 | a machine's page opened a ninth stream | **Too many screens to vm are open.** This phone keeps at most eight open to one computer. Close one, then try again. | **Hay demasiadas pantallas abiertas con vm.** Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar. |
 | a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That screen was closed so it would not fill this phone. Open it again. | **vm envió más de lo que esta pantalla alcanzaba a mostrar.** Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo. |
 | the app's storage on this phone was cleared | **No computers are paired with this phone.** Scan the QR code on a computer to add it. | **Este teléfono no tiene ninguna computadora vinculada.** Escanea el código QR de una computadora para agregarla. |

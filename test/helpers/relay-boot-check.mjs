@@ -281,7 +281,7 @@ printf '%s\\n' ' Welcome' '' '${RULE}' '❯ ' '${RULE}'
 exec sleep 3600
 `, { mode: 0o755 });
 const FLEET = { project: 'acme-api', session: 'api-fix', sid: '11111111-2222-3333-4444-555555555555' };
-async function startMachine(name, { old = false, fleet = false } = {}) {
+async function startMachine(name, { old = false, fleet = false, limits = null } = {}) {
   const M = path.join(D, name);
   fs.mkdirSync(path.join(M, 'home'), { recursive: true });
   // The machine's shell. A terminal tab is `$SHELL -l` (bin/fleet-tab), and a login shell reads
@@ -294,6 +294,7 @@ async function startMachine(name, { old = false, fleet = false } = {}) {
     GHOSTFLEET_SERVE_AUDIT: path.join(M, 'audit.jsonl'), CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_RELAY_POLL_MS: '150',
     SHELL: SH, ENV: '', PS1: '$ ', GHOSTFLEET_SERVE_RETRY_MS: '100', TMUX_TMPDIR: TMUXD, PATH: `${STUB}:${process.env.PATH}` };
   for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'TMUX', 'TMUX_PANE', 'CLAUDE_CONFIG_DIR']) delete env[k];
+  if (limits) env.GHOSTFLEET_RELAY_LIMITS = JSON.stringify(limits);
   let transcript = null;
   if (fleet) {
     // A fleet of one project and one session, as fleet-serve finds any: the projects file, the
@@ -355,7 +356,8 @@ let acme, tool, web;
 try {
   acme = await startMachine('acme-api', { fleet: true });
   tool = await startMachine('toolbox', { old: true });
-  web = await startMachine('acme-web');
+  // This one keeps no change's answer: the machine a person comes back to after the ten minutes.
+  web = await startMachine('acme-web', { limits: { idemFor: 0 } });
 } catch (e) {
   is('both machines joined the relay', 'joined', String(e.message).slice(0, 300));
   await done(1);
@@ -567,6 +569,11 @@ async function as({ standalone }) {
       G.beats.add(id); return id;
     };
     window.clearInterval = (id) => { G.beats.delete(id); return ci(id); };
+    // What waits for the page to be in front again (app.js front), counted the same way.
+    G.vis = new Set();
+    const al = document.addEventListener.bind(document), rl = document.removeEventListener.bind(document);
+    document.addEventListener = (t, f, ...a) => { if (t === 'visibilitychange') G.vis.add(f); return al(t, f, ...a); };
+    document.removeEventListener = (t, f, ...a) => { if (t === 'visibilitychange') G.vis.delete(f); return rl(t, f, ...a); };
     // Everything that crosses a MessagePort in either direction, as text (bytes as latin1), for the
     // rows that ask what the frame was given. The page's one port is the frame's.
     const asText = (d) => { try { return JSON.stringify(d, (k, v) => v instanceof ArrayBuffer ? new TextDecoder('latin1').decode(v)
@@ -1393,6 +1400,223 @@ try {
   await until(async () => (await page()).machines.length === 3, 5000);
   is('...and back on the list no timer is left', 0, (await beats()).timers);
   await debugStop('ping');
+
+  // ── a page nobody is looking at keeps nobody signed in ───────────────────────────────────
+  // The machine ends a hidden page's session at 45 s, and the page used to make another there and
+  // then: each one presented the stored sign-in, which the machine takes as use, so an app left
+  // open behind another stayed signed in for as long as it sat there. REALLY hidden, by a tab
+  // opened in front, page and frame both. The 45 seconds are the tap's: whatever session is up is
+  // ended at both ends, again and again. The sign-in's end is counted from the first of those cuts:
+  // the machine hears nothing after it, so no answer the phone missed can have moved it further.
+  const CFG = path.join(D, 'acme-api', 'serve.json'), TTL = readJson(CFG).session_ttl;
+  const ttl = (s) => { fs.writeFileSync(`${CFG}.next`, JSON.stringify({ ...readJson(CFG), session_ttl: s }, null, 2), { mode: 0o600 }); fs.renameSync(`${CFG}.next`, CFG); };
+  const hide = async () => {
+    const tab = await b.newTab();
+    await until(async () => (await b.evaluate(() => document.visibilityState)) === 'hidden' && (!(await page()).frame || (await frameEval(() => document.hidden)) === true), 10000, 50, 'the page and its frame to be hidden');
+    return async () => {
+      await b.call('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
+      await until(() => b.evaluate(() => document.visibilityState === 'visible'), 10000, 20, 'the page to be in front again');
+    };
+  };
+  const signedIn = async (s) => {
+    ttl(s);
+    await idb('drop-tokens');
+    await go(`${SITE}/`);
+    await until(async () => (await page()).machines.length === 3);
+    await openRow(acme.id);
+    await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 20000);
+    await openChat();
+  };
+  const awayPastEnd = async () => {
+    if (!tap.last().closed) cutConn(tap.last());
+    let at = Date.now();                                         // cuts a second apart: any faster and it is the relay's own limit that answers
+    const end = at + readJson(CFG).session_ttl * 1000 + 1500;
+    return until(() => {
+      const c = tap.last();
+      if (!c.closed && tap.count(c, 'down') > 1 && Date.now() - at > 1000) { at = Date.now(); cutConn(c); }
+      return Date.now() > end;
+    }, 40000, 50, 'the sign-in to run out');
+  };
+  const left = async () => `${(await beats()).timers} timer, ${await b.evaluate(() => window.__gf.vis.size)} listener`;
+  // A message whose answer never gets home: kept at the tap until its connection is cut.
+  const sentUnanswered = async (text) => {
+    const v0 = verbs();
+    let lift_;
+    tap.gate = new Promise((r) => { lift_ = r; });
+    const sent = await say(text);
+    const ran = await until(() => verbs() > v0, 20000, 100, 'the machine to take the message');
+    return { how: `${sent}, ${ran ? 'ran' : 'did not run'}`, cut: () => { cutConn(tap.last()); tap.gate = null; lift_(); } };
+  };
+  const settledAs = () => until(async () => { const f = (await page()).fail; return f && f !== 'checking' ? f : null; }, 25000, 50, 'the page to say what became of the change');
+
+  // What the page answered the frame, by the id the frame asked with; and a read the frame makes.
+  const told = (id) => until(() => b.evaluate((k) => { const x = window.__gf.port.find((y) => y.startsWith('down ') && y.includes(k)); return x ? JSON.parse(x.slice(5)) : null; }, `"id":"${id}"`), 10000, 50, `the answer to ${id}`);
+  const readAs = async (id) => {
+    await frameEval((i) => { window.gfBridge.post({ t: 'req', id: i, method: 'GET', path: '/api/projects' }); return true; }, id);
+    return (await told(id))?.status;
+  };
+
+  // Past the sign-in's end, with a change out when the connection went.
+  await signedIn(6);
+  const ASK3 = 'tidy the acme-api fixtures once';
+  const out3 = await sentUnanswered(ASK3);
+  const away3 = { conns: tap.conns.length, asks: await asks() };
+  let show = await hide();
+  out3.cut();
+  await awayPastEnd();
+  is('a page hidden past the end of its sign-in makes no connection while it is hidden', 'sent, ran, 0 connections, nothing raised',
+     `${out3.how}, ${tap.conns.length - away3.conns} connections, ${await raised()}`);
+  // The lock is up before the new connection is (its records are held at the tap until the page has
+  // been told of the unlock), and the person does not wait for it.
+  const lockCard = () => frameTrue(() => !!document.querySelector('.auth-card'));
+  const upMsgs = (k) => b.evaluate((x) => window.__gf.port.filter((y) => y.startsWith('up ') && y.includes(x)).length, k);
+  const holdBack = () => { let go_; tap.gate = new Promise((r) => { go_ = r; }); return () => { tap.gate = null; go_(); }; };
+  const unlocks3 = await upMsgs('"t":"unlock"');
+  let lift3 = holdBack();
+  await show();
+  const locked3 = await until(lockCard, 5000, 20, 'the lock');
+  const before3 = `asked ${(await asks()) - away3.asks}, ${tap.conns.length > away3.conns && tap.count(tap.last(), 'down') > 1 ? 'connected' : 'not connected yet'}`;
+  await frameEval((r) => { [...document.querySelectorAll('.auth-card button')].find((x) => new RegExp(r).test(x.textContent))?.click(); return true; }, 'Face ID|Touch ID');
+  await until(async () => (await upMsgs('"t":"unlock"')) > unlocks3, 10000, 20, 'the unlock to reach the page');
+  lift3();
+  const how3 = await settledAs();
+  is('...in front again, the change that was out is asked about, not sent again: it ran once', 'ran_once, 1 turn', `${how3}, ${turns(ASK3)} turn`);
+  await closeSheet();
+  await until(async () => (await asks()) > away3.asks && !(await lockCard()) && await frameTrue(() => !!document.querySelector('.composer textarea')), 20000, 50, 'Face ID, and the chat behind it');
+  is('...and the page is locked: a tap as it connects asks for Face ID, once, on the one connection it makes', 'locked, asked 0, not connected yet; then asked 1, 1 connection, nothing raised',
+     `${locked3 ? 'locked' : 'not locked'}, ${before3}; then asked ${(await asks()) - away3.asks}, ${tap.conns.length - away3.conns} connection, ${await raised()}`);
+
+  // The same, and the phone lets go of the hidden page meanwhile: opened again, it starts from the list.
+  await signedIn(6);
+  show = await hide();
+  await awayPastEnd();
+  await go(`${SITE}/`);
+  await show();
+  await until(async () => (await page()).machines.length === 3);
+  await openRow(acme.id);
+  await until(async () => (await page()).frame || (await page()).fail, 15000);
+  is('a page thrown away while it was hidden, and opened after its sign-in ran out: Face ID is asked for', 'frame, asked 1', `${(await page()).frame ? 'frame' : 'no frame'}, asked ${await asks()}`);
+
+  // Back before the sign-in runs out: nothing to see, and nothing lost.
+  await signedIn(TTL);
+  const ASK4 = 'count the acme-api routes once', DRAFT = 'and while you are there';
+  const out4 = await sentUnanswered(ASK4);
+  await frameType('.composer textarea', DRAFT);
+  await until(() => frameTrue((t) => document.querySelector('.composer textarea')?.value === t, DRAFT), 3000);
+  await frameEval(() => { window.__same = location.hash; return true; });
+  const away4 = { conns: tap.conns.length, asks: await asks() };
+  show = await hide();
+  out4.cut();
+  await until(async () => (await beats()).timers === 0, 10000, 50, 'the page to hear its session end');
+  is('a session that ends while the page is hidden: nothing raised, nothing sent, one listener waiting', '0 connections, 0 timer, 1 listener, nothing raised',
+     `${tap.conns.length - away4.conns} connections, ${await left()}, ${await raised()}`);
+  await show();
+  const how4 = await settledAs();
+  const read4 = await readAs('back4');
+  is('...in front again it connects once and is still signed in, with no Face ID', '1 connection, a read answers 200, asked 0, nothing raised',
+     `${tap.conns.length - away4.conns} connection, a read answers ${read4}, asked ${(await asks()) - away4.asks}, ${await raised()}`);
+  is('...the change that was out ran once', 'sent, ran, ran_once, 1 turn', `${out4.how}, ${how4}, ${turns(ASK4)} turn`);
+  is('...the page is where it was, with what was typed in it', `same page, "${DRAFT}"`,
+     await frameEval(() => `${window.__same && window.__same === location.hash ? 'same page' : 'another page'}, "${document.querySelector('.composer textarea')?.value}"`));
+  is('...and one timer is left, with nothing waiting', '1 timer, 0 listener', await left());
+  await closeSheet();
+  const front0 = tap.conns.length;
+  cutConn(tap.last());
+  await until(async () => tap.conns.length > front0 && tap.count(tap.last(), 'down') > 1 && (await beats()).timers === 1, 10000, 20, 'the page in front to connect again');
+  is('a session that ends with the page in front is made again there and then', '1 connection, 1 timer, 0 listener, asked 0, nothing raised',
+     `${tap.conns.length - front0} connection, ${await left()}, asked ${(await asks()) - away4.asks}, ${await raised()}`);
+
+  // The third try is out when the page is hidden, and fails there: not the last of three any more.
+  const tries0 = tap.conns.length, drop = (c) => { try { c.down.close(1001, 'gone'); } catch {} try { c.up.close(1000); } catch {} };
+  let third = null;
+  tap.bin = (dir, idx, bytes, c) => {
+    if (dir !== 'up' || idx !== 0) return bytes;
+    if (tap.conns.length - tries0 < 3) drop(c); else third = c;
+    return null;
+  };
+  drop(tap.last());
+  await until(() => third, 15000, 20, 'the third try');
+  show = await hide();
+  drop(third);
+  await until(async () => (await page()).fail || await b.evaluate(() => window.__gf.vis.size === 1), 10000, 50, 'the page to wait');
+  tap.bin = null;
+  const hid3 = `${tap.conns.length - tries0} tries, ${await left()}, ${await raised()}`;
+  await show();
+  await until(async () => (tap.conns.length > tries0 + 3 && tap.count(tap.last(), 'down') > 1) || (await page()).fail, 15000, 50, 'the page to connect');
+  is('the last try to reconnect fails with the page hidden: nothing is raised, and in front it tries again', '3 tries, 0 timer, 1 listener, nothing raised; then 4, frame, nothing raised',
+     `${hid3}; then ${tap.conns.length - tries0}, ${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}`);
+
+  // What the frame asks for while the connection is being made again waits for the new one.
+  const midway = async (msg) => {
+    const n0 = tap.conns.length, k = `"id":"${msg.id}"`;
+    lift3 = holdBack();
+    cutConn(tap.last());
+    await until(() => tap.conns.length > n0 && tap.count(tap.last(), 'up') > 0, 10000, 20, 'the page to connect again');
+    await frameEval((m) => { window.gfBridge.post(m); return true; }, msg);
+    await until(async () => (await upMsgs(k)) > 0, 10000, 20, 'the page to be told');
+    lift3();
+  };
+  const asks9 = await asks();
+  await midway({ t: 'unlock', id: 'unlock9', auto: true });
+  const un9 = await told('unlock9');
+  is('an unlock asked for as it reconnects, with the sign-in still good, opens on the new connection with no Face ID', 'opened, asked 0',
+     `${un9?.exp > 0 ? 'opened' : JSON.stringify(un9)}, asked ${(await asks()) - asks9}`);
+  // Locked: the new connection has already presented the sign-in that the lock drops.
+  await midway({ t: 'lock', id: 'lock9' });
+  await until(() => tap.count(tap.last(), 'down') > 2, 10000, 20, 'the new connection to be asked to lock');
+  is('a page locked as it reconnects is locked on the new connection: a read is refused', 401, await readAs('after9'));
+  await signedIn(TTL);
+
+  // Left for the list while its page waits: the wait goes with it.
+  show = await hide();
+  const gone0 = tap.conns.length;
+  cutConn(tap.last());
+  await until(() => b.evaluate(() => window.__gf.vis.size === 1), 10000, 50, 'the page to wait');
+  await backToList();
+  const gone = await left();
+  await show();
+  // Opened again with the client's page held back: a session that ends before there is a page.
+  tap.bin = (dir, idx, bytes) => (dir === 'down' && idx > 1 ? null : bytes);
+  await openRow(acme.id);
+  await until(() => b.evaluate(() => !!document.body.dataset.machine), 10000, 50, 'the machine to let the phone in');
+  is('a machine left while its page waited: nothing is left of it, and only the next tap connects', '0 timer, 0 listener, 1 connection', `${gone}, ${tap.conns.length - gone0} connection`);
+  show = await hide();
+  cutConn(tap.last());
+  tap.bin = null;
+  await until(async () => (await beats()).timers === 0, 10000, 50, 'the page to hear its session end');
+  is('a session that ends while hidden, the client\'s page still on its way: nothing raised', 'no frame, nothing raised, 1 connection',
+     `${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}, ${tap.conns.length - gone0} connection`);
+  await show();
+  await until(async () => (await page()).frame || (await page()).fail, 15000);
+  is('...and in front again it opens', 'frame, nothing raised, 0 listener', `${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}, ${(await left()).split(', ')[1]}`);
+
+  // Back so late that the machine has forgotten the change (it keeps one ten minutes; acme-web,
+  // none): it answers that nothing ran, of a change its own log says ran.
+  const forgot = async (late) => {
+    await go(`${SITE}/`);
+    await until(async () => (await page()).machines.length === 3);
+    await openRow(web.id);
+    await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 20000);
+    const did = () => (web.log().match(/ POST \/api\/push\/unsubscribe -> /g) || []).length;
+    const n0 = did();
+    let lift_;
+    tap.gate = new Promise((r) => { lift_ = r; });
+    await frameEval(() => { window.gfBridge.post({ t: 'req', id: 'late1', method: 'POST', path: '/api/push/unsubscribe', headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"endpoint":"https://push.example/none"}').buffer }); return true; });
+    await until(() => did() > n0, 15000, 50, 'the machine to run the change');
+    if (late) await b.evaluate(() => { const now = Date.now; Date.now = () => now() + 11 * 60000; });
+    cutConn(tap.last()); tap.gate = null; lift_();
+    await settledAs();
+    const p = await page();
+    return `ran ${did() - n0}: ${p.fail} ${p.sheet}`;
+  };
+  is('a change asked about while the machine still keeps its answers: its word is taken', 'ran 1: not_run acme-web did not get it. It did not run.', await forgot(false));
+  await shot('09d-not-run');
+  is('...and asked about once it no longer does: the phone says it is not known, not that it did not run',
+     'ran 1: unsure acme-web can\'t say whether it got it. Too much time has passed. Check before you send it again.', await forgot(true));
+  await shot('09e-unsure');
+  await closeSheet();
+  ttl(TTL);
+  await debugStop('hidden');
 
   // ── unlock with the passkey; an assertion made in one session is refused in another ─────
   // Session A's challenge is signed and never presented, so it is still live on the machine when

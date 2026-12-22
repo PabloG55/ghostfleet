@@ -1127,12 +1127,19 @@ try {
       const f1 = window.fetch; window.__seen = [];
       window.fetch = (u, o) => { window.__seen.push([performance.now(), String((u && u.url) || u)]); return f1(u, o); };
       document.addEventListener('visibilitychange', () => { if (!document.hidden) window.__shownAt = performance.now(); }, true);
+      // One thing asked of the assistant and not answered yet, in a session no screen here shows:
+      // its list is read on a timer of its own, and that one went on behind another tab. A read is
+      // use, so with one task open the phone's sign-in never ran out.
+      localStorage.setItem('gf.tasks', JSON.stringify([{ id: 'away1', at: Date.now() / 1000 | 0, from: Date.now() / 1000 | 0, title: 'tidy the docs', text: 'tidy the docs',
+        project: 'acme-api', session: 'docs-pass', options: [], status: 'sent', replies: [], live: '' }]));
       location.hash = '#/p/acme-api/s/api-fix';
     });
     await until(() => !!document.querySelector('.main .chat .msg:not(.skel)'));
     await sleep(6000);
     const awake = await countReads('fixtures/');
     is('a session in front reads as it goes', true, awake >= 2 ? true : `${awake} reads in 6 s`);
+    const followed = await countReads('session-acme-api-docs-pass');
+    is('...and so does the assistant, for a task that is still open', true, followed >= 1 ? true : `${followed} reads of its session in 6 s`);
     for (const [name, hash] of [['a session', '#/p/acme-api/s/api-fix'], ['settings', '#/settings']]) {
       await b.evaluate((x) => { location.hash = x; }, hash);
       await sleep(2500);
@@ -1152,6 +1159,7 @@ try {
       const burst = await countReads('fixtures/projects');
       is(`${name}: ...once each, not a burst`, true, burst >= 1 && burst <= 2 ? true : `${burst} reads of the fleet in 1.5 s`);
     }
+    await b.evaluate(() => localStorage.removeItem('gf.tasks'));
 
     // ── a chat that talks: the ▶ on every message, and speak mode in the composer ──
     // The voice and the ear are the stubs above. The session is one the fixture has no transcript

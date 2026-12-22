@@ -110,6 +110,7 @@ export const LIMITS = Object.freeze({
   body: 16 * 1024 * 1024,        // a request's body, as the machine allows
   settings: 1024 * 1024,         // characters of names and values kept per machine (frame.js CAP)
   wait: 120000,                  // a request with no answer at all
+  kept: 9 * 60000,               // how long the machine's word on a change is good: it keeps one 10 minutes (machine.mjs idemFor)
   handle: 100000,                // an assertion made for a request, before its challenge lapses
   alive: 10000,                  // a load of the frame unanswered for this long was a navigation (mount)
 });
@@ -245,7 +246,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     if (body && body.length > LIMITS.body) return post({ t: 'res', id: d.id, status: 413, headers: {}, body: new ArrayBuffer(0) });
     const change = !(method === 'GET' || method === 'HEAD' || method === 'OPTIONS');
     const r = { id: d.id, method, path: d.path, headers, body, change, idem: change ? token16() : null,
-                sent: false, done: false, aborted: false, tid: null, off: null, timer: null };
+                sent: false, left: 0, done: false, aborted: false, tid: null, off: null, timer: null };
     reqs.set(d.id, r);
     carry(r);
   }
@@ -271,7 +272,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
         await t.send(hd, part);
         // Once a record of it is on the wire the machine may have it: from here a change is asked
         // about after a drop (recheck), never sent again.
-        if (first) { r.sent = true; first = false; }
+        if (first) { r.sent = true; r.left = Date.now(); first = false; }
       }
     })().catch(() => {});                          // the tunnel ended: dropped()/attach() decide
   }
@@ -322,15 +323,21 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     r.off = t.claim((h) => h.id === id && (h.t === 'rechecked' || h.t === 'res' || h.t === 'data'), (rec) => {
       const h = rec.header;
       if (h.t === 'rechecked') {
-        if (!h.ran) { sheet?.done(false); finish(r, null, 'it did not run'); }
+        if (h.ran) return;
+        // The machine forgets what it kept after 10 minutes, and then says `ran: false` of a change
+        // that ran. Whoever comes back later than that is told it is not known, not that it did not
+        // run: sent again on that word, it would run twice.
+        const known = Date.now() - r.left < LIMITS.kept;
+        sheet?.done(known ? 'not_run' : 'unsure');
+        finish(r, null, known ? 'it did not run' : 'not known whether it ran');
         return;
       }
       if (h.t === 'res') res = { status: h.status, headers: h.headers || {} };
       if (rec.body?.length) parts.push(rec.body);
-      if (h.end) { sheet?.done(true); finish(r, { ...(res || { status: 502, headers: {} }), body: concat(parts) }); }
+      if (h.end) { sheet?.done('ran_once'); finish(r, { ...(res || { status: 502, headers: {} }), body: concat(parts) }); }
     });
     clearTimeout(r.timer);
-    r.timer = setTimeout(() => { sheet?.done(null); finish(r, null, 'no answer in time'); }, LIMITS.wait);
+    r.timer = setTimeout(() => { sheet?.done('timeout'); finish(r, null, 'no answer in time'); }, LIMITS.wait);
     t.send({ t: 'recheck', id, idem: r.idem }).catch(() => {});
   }
 
