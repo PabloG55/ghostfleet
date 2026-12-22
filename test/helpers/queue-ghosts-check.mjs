@@ -22,9 +22,9 @@
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
 //   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
-//     pick once per direction, each session a link, and nothing on it, or on that session's own
-//     prompt, that answers the dialog. A project's Queue tab has it with that project's sessions
-//     alone, one more in its count; the sign-ins page has it whole;
+//     pick once per direction, under the names of the sessions it is for, each a link, and nothing on
+//     it, or on that session's own prompt, that answers the dialog. A project's Queue tab has it with
+//     that project's sessions alone, one more in its count; the sign-ins page has it whole;
 //   - A PROJECT'S OWN PAGE has a Queue tab: that project's items and sign-ins and nobody else's (one name
 //     in another profile, and on another machine, is another project), as many as its count and as its
 //     chip on the Queue. It leaves the Queue's remembered choice alone; an item answered in either is out
@@ -554,6 +554,10 @@ async function look(at, size, srv, rows) {
     const wide = size.touch ? size : { w: 1440, h: 900, touch: false };
     const card = () => ev(() => [...document.querySelectorAll('.org-stopped')].map(c => ({ title: c.querySelector('h3').textContent,
       remembers: /remembers/.test(c.textContent), groups: [...c.querySelectorAll('.org-group')].map(g => ({ steps: [...g.querySelectorAll('.org-steps li')].map(x => x.textContent), to: [...g.querySelectorAll('a')].map(a => a.getAttribute('href')) })),
+      // Where they are drawn, not where they are in the markup: every name of a group above its first step.
+      order: [...c.querySelectorAll('.org-group')].map(g => { const at = (s) => [...g.querySelectorAll(s)].map(x => x.getBoundingClientRect()), names = at('a'), steps = at('.org-steps li');
+        return names.length && steps.length && Math.max(...names.map(r => r.bottom)) <= Math.min(...steps.map(r => r.top)) ? 'names, steps' : 'mixed'; }),
+      lines: [...c.querySelectorAll('.org-group')].map(g => [g, ...g.querySelectorAll('li')].map(x => parseFloat(getComputedStyle(x).borderTopWidth) > 0 ? '1' : '0').join('')),
       keys: c.querySelectorAll('button, input').length, low: Math.min(...[...c.querySelectorAll('a')].map(a => a.offsetHeight)), wide: c.scrollWidth > c.clientWidth })));
     await open(wide, 'lang=en&logins=org', '#/queue');
     const q = await settled(12), [c, ...more] = await card();
@@ -562,6 +566,8 @@ async function look(at, size, srv, rows) {
     is(`${at} · ...what to pick, once per direction, in the dialog's own words`, [[ACME, SPARE], [SPARE, ACME]].map(([a, b]) =>
       [`Move to “Continue, and don't ask again for ${a} → ${b}” and press Enter.`, 'On the next screen, move to “Continue” and press Enter.']), c.groups.map(g => g.steps));
     is(`${at} · ...each session a way to it, under its own direction`, [['#/p/acme-web/s/api-2', '#/p/acme-web/s/docs-pass'], ['#/p/acme-api/s/api-fix']], c.groups.map(g => g.to));
+    is(`${at} · ...in each group its names first and its steps under them, so no name is over another group's steps`, ['names, steps', 'names, steps'], c.order);
+    is(`${at} · ...a line between the groups, and none between the names of one`, ['00000', '1000'], c.lines);
     is(`${at} · ...with nothing on it that answers the dialog, a thumb's row each, and nothing past its edge`, '0 / true / false / false', `${c.keys} / ${c.low >= 44} / ${c.wide} / ${q.sideways}`);
     await shot(`${at}-org-en`);
     await press('.queue-chips button', 'acme-web'); await settled(4);
@@ -570,6 +576,7 @@ async function look(at, size, srv, rows) {
     is(`${at} · no such row on the pane: the Copy row; the second screen: Continue; not read: said`, [`Move to “Copy to ${SPARE} and continue” and press Enter.`,
       'It is already on the second screen: move to “Continue” and press Enter.', 'Its rows could not be read from here. Read them there before you press anything.'],
       await card().then(x => x[0].groups.flatMap(g => g.steps)));
+    is(`${at} · ...each under its own session's name, a line between`, 'names, steps | names, steps | names, steps / 000 100 100', await card().then(x => `${x[0].order.join(' | ')} / ${x[0].lines.join(' ')}`));
     is(`${at} · ...and "don't ask again" is explained only where a session has that row`, 'true / false', `${c.remembers} / ${await card().then(x => x[0].remembers)}`);
     await shot(`${at}-org-rows-en`);
     const ask = () => until(() => ev(() => { const a = document.querySelector('.ask .org-steps')?.closest('.ask'); return a && `${a.querySelectorAll('button, input').length} / ${a.querySelector('.org-steps li').textContent}`; }));
