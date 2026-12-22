@@ -36,6 +36,9 @@
 //     when the row is older than the page it opens with; the address left at it; a count of 0 drawn;
 //     no empty line; no way in from the drawer; the chips' room not held while they wait.
 //   phone-screens.css: the chips wrapped, or left to widen the page; a chip under 44px.
+// A STEP WAITS FOR EVERY READ ITS ROWS COME FROM. One waited for the machine's name and read the
+// empty line too, which needs a second read, and was red on a slow runner with nothing broken. Each
+// read (waiting, ghosts, logins, the chat's) was then made 1.5s late in turn, with every row green.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -338,7 +341,8 @@ async function look(at, size, srv, rows) {
       return;
     }
     await open(size, 'lang=en&waits=0&items=none&paired=offline&hosts=away', '#/queue');
-    await until(async () => (await queue()).away.length);
+    // The first read to land names the machine; the empty line waits for both.
+    await until(async () => { const x = await queue(); return x.away.length && x.empty; });
     const q = await queue();
     is('phone · the Queue names a machine that did not answer, once', ['vm is not answering, so what waits on you there is not on this list. Last seen 3 h ago.'], q.away);
     is('phone · ...and does not say nothing is waiting', 'Nothing is waiting on you from the machines that answered', q.empty);
@@ -350,7 +354,8 @@ async function look(at, size, srv, rows) {
     const q = await queue();
     is('phone · a Queue whose server has no ghosts is the whole Queue', 'All 5 / 5 / false / 0', `${q.on} / ${q.cards} / ${q.chips.some(c => c.startsWith('Ghosts'))} / ${q.away.length}`);
     await open(size, 'lang=en&ghosts=broken', '#/queue');
-    await until(async () => (await queue()).away.length);
+    // The ghosts' failure can be in before the Queue's own items are.
+    await until(async () => { const x = await queue(); return x.away.length && x.on; });
     is('phone · ...and one that has them and could not say is said, under a Queue that still has its own', 'All 5 / The ghosts could not be read, so what they need from you is not on this list.',
        await queue().then(x => `${x.on} / ${x.away.join()}`));
   });
