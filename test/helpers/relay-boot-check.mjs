@@ -551,6 +551,11 @@ async function tell(why) {
 }
 // A wait on the frame: only a real true counts (frameEval answers an object when there is no frame).
 const frameTrue = async (fn, ...args) => (await frameEval(fn, ...args)) === true;
+// THE MACHINE IS OPEN: its fleet is on the frame's screen, and the lock is not. The name by itself does
+// not say so. The lock card names its machine, and this one is called what its project is called, so a
+// search for the name was true on a locked machine: a row that then counted Face IDs counted before
+// the one it had asked for was answered, and read 0 or 1 by who came first.
+const fleetIn = () => frameTrue((p) => !document.querySelector('.auth') && document.body.innerText.includes(p), FLEET.project);
 // What the frame shows, for a row that failed to say what it found instead.
 // With no frame, frameEval says so as an object: show that, not "[object Object]".
 const frameText = async () => { const t = await frameEval(() => document.body.innerText); return `found: ${(typeof t === 'string' ? t : JSON.stringify(t)).replace(/\s+/g, ' ').slice(0, 200)}`; };
@@ -1382,7 +1387,7 @@ try {
   await until(async () => (await page()).frame, 15000);
   await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 15000);
   is('...while acme-api\'s frame finds its own again', 'kept for acme-api', await frameEval(() => localStorage.getItem('gfw.relayProbe')));
-  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  await until(fleetIn, 15000);
 
   // ── the frame asks for another machine: refused, and nothing crosses ───────────────────
   const conn = tap.last();
@@ -1479,7 +1484,7 @@ try {
      `${(await page()).frame ? 'frame' : 'no frame'}, ${tap.last() !== old ? 'new connection' : 'same connection'}, ${await raised()}`);
 
   // The computer's page is up, and the computer stops answering without closing anything.
-  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  await until(fleetIn, 15000);
   const mute = tap.last();
   tap.bin = (dir, idx, bytes, c) => (dir === 'down' && c === mute ? null : bytes);
   await until(() => mute.closed && tap.last() !== mute && tap.count(tap.last(), 'down') > 1, 15000, 50, 'the phone to give up on the silent connection and make another');
@@ -1500,7 +1505,7 @@ try {
     return `cut ${cuts}, ${tap.conns.length - n0} tries, ${p.frame ? 'frame' : 'no frame'}, ${await raised()}`;
   };
   is('a try to reconnect that is cut before any answer is made again, not called another computer', 'cut 1, 2 tries, frame, nothing raised', await cutTries(1));
-  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  await until(fleetIn, 15000);
   is('...and cut twice, it is what it looks like: not the computer this phone paired with', 'cut 2, 2 tries, no frame, wrong_key', await cutTries(2));
   await closeSheet();
   await until(async () => (await page()).machines.length === 3, 5000);
@@ -1573,7 +1578,7 @@ try {
     await go(`${SITE}/`);
     await until(async () => (await page()).machines.length === 3);
     await openRow(acme.id);
-    await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 20000);
+    await until(fleetIn, 20000);
     await openChat();
   };
   const awayPastEnd = async () => {
@@ -1679,7 +1684,7 @@ try {
   is('signed in, and the machine has not answered yet: no lock, and nothing of the machine\'s', 'no lock card, 0 buttons, "", busy', await waitingFrame());
   await shot('09f-asking');
   await b.evaluate(() => window.__gf.letGo());
-  const inL = await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  const inL = await until(fleetIn, 15000);
   is('...and its answer opens it, with no Face ID', 'in, asked 0', `${inL ? 'in' : 'not in'}, asked ${await asks() - asksL}`);
   await backToList();
   await refusedFrame('denyGet');
@@ -1692,7 +1697,10 @@ try {
   // painted, and has done what it does once by itself after that (two frames, each with its tasks),
   // before the sheet is closed: what the button says next is the sheet's doing and nothing else's.
   await backToList();
+  const openings = (auto) => b.evaluate((a) => window.__gf.port.filter((y) => y.startsWith('up ') && y.includes('"t":"unlock"') && y.includes(`"auto":${a}`)).length, auto);
+  const alone0 = await openings(true), taps0 = await openings(false);
   await refusedFrame('holdGet');
+  const asksB = await asks();                                    // the list asked for one to get here; the lock's own is held
   await until(() => b.evaluate(() => !!window.__gf.sheet), 20000, 20, 'Face ID, by itself');
   await until(() => frameTrue(() => !!document.querySelector('.auth-card')), 10000, 20, 'the lock card under Face ID');
   await frameEval(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return true; });
@@ -1702,10 +1710,14 @@ try {
   await lockReady();
   is('...closed without a face, the button is there to press', 'the lock card, an unlock button, nothing else', await lockSays());
   await shot('09f-face-id-closed');
-  const asksB = await asks();
+  // Everything the opening is made of, before the tap and after it. Before: the machine itself refuses
+  // a read, nobody has given a face, and Face ID came up by itself the once. So a machine that was
+  // open already, or that opens for any reason but the tap, is a red row here.
+  const opening = async (id) => `a read answers ${await readAs(id)}, Face ID given ${await asks() - asksB}, asked for by itself ${await openings(true) - alone0}, by a tap ${await openings(false) - taps0}`;
+  is('...with the machine still locked behind it', 'a read answers 401, Face ID given 0, asked for by itself 1, by a tap 0', await opening('before-tap'));
   await frameEval(() => { document.querySelector('.auth-card .stack button')?.click(); return true; });
-  const inB = await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000, 100, 'the fleet, after the tap');
-  is('...and a tap on it asks for Face ID and opens the machine', 'in, asked 1', `${inB ? 'in' : 'not in'}, asked ${await asks() - asksB}`);
+  const inB = await until(fleetIn, 15000, 100, 'the fleet, after the tap');
+  is('...and a tap on it asks for Face ID and opens the machine', 'in, a read answers 200, Face ID given 1, asked for by itself 1, by a tap 1', `${inB ? 'in' : 'not in'}, ${await opening('after-tap')}`);
 
   // Back before the sign-in runs out: nothing to see, and nothing lost.
   await signedIn(TTL);
@@ -1869,7 +1881,7 @@ try {
   // ── the frame navigates itself: its new load is asked about, nobody can answer, it goes ─────
   // To frame.html: an address on the page's own origin, the only kind the page's frame-src 'self'
   // lets it reach. The document there has no port: it is asked like any load, and never answers.
-  await until(() => frameTrue((p) => document.body.innerText.includes(p), FLEET.project), 15000);
+  await until(fleetIn, 15000);
   const nav0 = await alive();
   await frameEval(() => { location.href = '/frame.html'; return true; });
   await until(async () => (await alive()).asked > nav0.asked, 10000);
