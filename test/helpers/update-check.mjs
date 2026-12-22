@@ -210,7 +210,9 @@ try {
   is('refused: ...and nothing ran', [0, pid0, false], [npxCalls().length, daemon.pid, fs.existsSync(path.join(cfg, 'update-job'))]);
 
   // ── 4. THE RUN, from the button: progress, the daemon restarting under it, the new version ──
-  const run = async (width, lang, tag) => {
+  // With `behind`, another tab is opened in front of the sheet while the new version installs, and
+  // closed once the computer is back: what the sheet asked for in between is counted.
+  const run = async (width, lang, tag, { behind = false } = {}) => {
     const startsBefore = starts, pidBefore = daemon.pid;
     await until(notice, 10000);
     if (SHOTS) {
@@ -229,7 +231,7 @@ try {
     await browser.evaluate(() => document.querySelector('.update-notice button')?.click());
     // Every state the sheet passes through, in order: which step is current, and what it says then.
     const seen = [], said = {};
-    let opened = false, done = null;
+    let opened = false, done = null, asked = null;
     const end = Date.now() + 60000;
     while (Date.now() < end) {
       const s = await sheet();
@@ -238,6 +240,17 @@ try {
       if (at >= 0 && seen[seen.length - 1] !== at) {
         seen.push(at); said[at] = s.said;
         if (at === 1 || at === 2) { await sleep(120); await shot(`${tag}-${at === 1 ? 'installing' : 'restarting'}`); }
+      }
+      if (behind && asked === null && at === 1) {
+        const reads = () => browser.evaluate(() => window.__reads);
+        await browser.evaluate(() => { const f = window.fetch; window.__reads = 0; window.fetch = (u, o) => { if (String((u && u.url) || u).includes('/api/update')) window.__reads++; return f(u, o); }; });
+        const before = await until(reads, 5000);                    // it does ask, while it is looked at
+        const tab = await browser.newTab();
+        await until(() => browser.evaluate(() => document.hidden));
+        const n0 = await reads();
+        const back = await until(async () => starts > startsBefore && await healthy(), 30000);
+        asked = `${before ? 'asks' : 'asks nothing'} in front, ${await reads() - n0} behind, ${back ? 'the computer back' : 'the computer not back'}`;
+        await browser.call('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
       }
       if (s && /0\.7\.1/.test(s.said || '')) { done = s; break; }
       await sleep(100);
@@ -248,7 +261,7 @@ try {
       away = await browser.evaluate(() => document.querySelector('.demo-bar.off')?.textContent.trim() || '');
       await shot(`${tag}-done`);
     }
-    return { opened, seen, said, done, away, restarted: starts - startsBefore, newPid: daemon.pid !== pidBefore };
+    return { opened, seen, said, done, away, asked, restarted: starts - startsBefore, newPid: daemon.pid !== pidBefore };
   };
   const r4 = await run(390, 'en', 'en-390');
   is('the run: the sheet opens on the tap', true, r4.opened);
@@ -279,7 +292,10 @@ try {
     { source: "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" });
   await browser.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await view(390, 'es');
-  const r4b = await run(390, 'es', 'es-390-app');
+  const r4b = await run(390, 'es', 'es-390-app', { behind: true });
+  // A read is use: a sheet left open behind another app would keep the phone signed in.
+  is('installed on a phone: put behind another app while it updates, the sheet asks the computer nothing until it is back in front',
+     'asks in front, 0 behind, the computer back', r4b.asked);
   is('installed on a phone: Done says to close the app and open it again, in plain words',
      'Listo. Ya tienes la versión 0.7.1. Último paso: cierra esta app y vuelve a abrirla (deslízala hacia arriba y luego toca su ícono).', r4b.done?.said);
   is('installed on a phone: ...with one button to finish, and no Reload', ['Listo'], r4b.done?.buttons);

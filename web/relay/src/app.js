@@ -20,7 +20,7 @@
 //     destructive verb's assertion), opening a link, and a sheet when a stream hits a limit.
 import * as store from './store.js';
 import * as pk from './passkey.js';
-import { openTunnel, backend, socketOrigin, TunnelError } from './tunnel.js';
+import { openTunnel, backend, socketOrigin, inFront, TunnelError } from './tunnel.js';
 import { takeLink, onLink, linkHash, fromText } from './link.js';
 import { uiDocument, mount } from './loader.js';
 import { FAIL, W, sensor, noName, language } from './words.js';
@@ -264,6 +264,7 @@ const CHALLENGE_GOOD = 100000;
 function leaveMachine() {
   if (!current) return;
   const c = current; current = null;
+  c.unwait?.();
   c.frame?.close();
   c.tun?.close();
   delete document.body.dataset.machine;
@@ -347,15 +348,16 @@ async function enter(m, tun, exp = null) {
   watch(c, tun);
   try {
     const doc = await uiDocument(tun, m);
-    if (current !== c) return;
+    if (current !== c || c.later) return;
     log(`${m.name}: document ${doc.hash.slice(0, 12)} (${doc.cached ? 'kept' : 'fetched'})`);
     const settings = await store.getSettings(m.id).catch(() => ({}));
-    if (current !== c) return;
+    if (current !== c || c.later) return;
     c.frame = mount(body, { text: doc.text, m, tun, log, ui: bridgeUi(c),
       boot: { unlocked: true, exp: Number(exp) || Number(m.token_exp) || 0, settings },
       onGone: (why) => { leaveMachine(); fail('closed', m, { info: { reason: `its page ${why}` }, onClose: () => home() }); } });
   } catch (e) {
-    if (current !== c) return;
+    if (current !== c || c.later) return;
+    if (!inFront() && MENDABLE.has(e?.code)) return openLater(c);
     leaveMachine();
     fail(e instanceof TunnelError ? e.code : 'closed', m, { info: e.info || {}, onClose: () => home() });
   }
@@ -366,12 +368,34 @@ async function enter(m, tun, exp = null) {
 // cut is one a new connection can mend: then the page stays where it is, the tunnel is opened
 // again with the session it had (relay.md §5.5), reads go again, and a change that was already
 // out is asked about rather than sent again (loader.js attach).
+//
+// NOBODY LOOKING, NOTHING RECONNECTS. A page behind another sends no ping, so the machine ends its
+// session at 45 seconds. Made again there and then, the new one presents the stored sign-in, which
+// the machine takes as use: every 45 seconds another 15 minutes, for as long as the page stayed
+// open behind the others, and whoever came back to it hours later was let in with no Face ID. So a
+// session that ends while the page is hidden is made again when the page is in front, not before.
 const MENDABLE = new Set(['closed', 'relay_down', 'timeout', 'offline']);
+// Resolves when the page is in front, at once if it is. The one listener is `c`'s, and leaving the
+// machine takes it away (leaveMachine).
+function front(c) {
+  if (inFront()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const on = () => { if (inFront()) c.unwait(); };
+    c.unwait = () => { document.removeEventListener('visibilitychange', on); c.unwait = null; resolve(); };
+    document.addEventListener('visibilitychange', on);
+  });
+}
+// Its page was still on its way, so there is nothing on screen to keep: opened from the start.
+function openLater(c) {
+  c.later = true;
+  front(c).then(() => { if (current === c) openMachine(c.m); });
+}
 function watch(c, tun) {
   tun.onRecord((rec) => {
     if (rec !== null || current !== c || c.tun !== tun) return;
     const why = tun.closed?.code || 'closed';
-    if (c.frame && MENDABLE.has(why)) return mend(c, why);
+    if (c.frame && MENDABLE.has(why)) { c.up = mend(c, why); return; }
+    if (!c.frame && !inFront() && MENDABLE.has(why)) return openLater(c);
     leaveMachine();
     fail(why, c.m, { again: why === 'forgotten' ? null : () => openMachine(c.m), onClose: () => { if (!current) home(); } });
   });
@@ -382,6 +406,8 @@ async function mend(c, why) {
   let doubted = false;
   for (let i = 0; i < 3 && current === c; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000 * 2 ** (i - 1)));
+    // Back in front it starts over: a try spent on the way out is not one of the three.
+    if (!inFront()) { await front(c); i = 0; doubted = false; }
     if (current !== c) return;
     let t = null;
     try {
@@ -400,7 +426,7 @@ async function mend(c, why) {
       return;
     } catch (e) {
       t?.close();
-      const cut = e?.code === 'wrong_key' && e.info.unanswered && !doubted;
+      const cut = e?.code === 'wrong_key' && e.info.unanswered && (!doubted || !inFront());
       if (e?.code === 'forgotten' || (e?.code === 'wrong_key' && !cut)) { why = e.code; break; }
       // A computer that goes to sleep is let go by the relay some way into a try, and that close is
       // the same one a machine without the pinned key gives. This one held the key a moment ago, so
@@ -408,6 +434,7 @@ async function mend(c, why) {
       // says so. The key is the QR's both times, and nothing goes out past message 0.
       if (cut) { doubted = true; i--; }
       why = e?.code || why;
+      if (!inFront()) { i = -1; doubted = false; }   // hidden again: nothing is counted, and nothing raised
     }
   }
   if (current !== c) return;
@@ -453,7 +480,10 @@ function bridgeUi(c) {
   const serial = (f) => { const p = q.then(f, f); q = p.catch(() => {}); return p; };
   const ttlOk = (x, ms) => x && Date.now() - x.at < ms;
   // A challenge to unlock with, from the machine, on the tunnel open now (bound to it, §8).
+  // While the connection is being made again (mend), whatever the frame asks waits for it: coming
+  // back in front wakes the frame and this page at once, and the frame's lock is often first.
   const askUnlock = () => serial(async () => {
+    await c.up;
     const t = c.tun;
     await t.send({ t: 'auth', token: '' });
     const r = (await t.next((x) => x.t === 'need_passkey' || x.t === 'auth_fail')).header;
@@ -476,6 +506,7 @@ function bridgeUi(c) {
     return ok.expires_at;
   });
   const challenge = async () => {
+    await c.up;
     const tun = c.tun;
     const r = await tun.request('GET', '/api/auth/challenge');
     const j = r.status === 200 ? r.json() : null;
@@ -486,6 +517,7 @@ function bridgeUi(c) {
     // Unlock: the sensor at once, while the frame's tap may still count, with a challenge kept
     // from when it locked; a sheet with a button of this page's own when it does not count.
     async unlock({ auto }) {
+      await c.up;
       let ask = ttlOk(c.locked, CHALLENGE_GOOD) ? c.locked : null;
       // A stored token may still be live (a frame that locked on a hiccup): then no sensor at all.
       const kept = (await store.getMachine(m.id))?.token;
@@ -510,6 +542,7 @@ function bridgeUi(c) {
     // A destructive verb's second passkey (§7): a challenge for this session from the machine,
     // signed here; the header is the page's to attach, and the frame gets only a handle.
     async assertion(purpose) {
+      await c.up;
       let ch = fresh && fresh.tun === c.tun && ttlOk(fresh, fresh.ttl * 1000 - 20000) ? fresh : null;
       fresh = null;
       if (!ch) ch = await challenge();
@@ -525,10 +558,12 @@ function bridgeUi(c) {
     },
     prepare() { if (!fresh) challenge().then((x) => { fresh = x; }, (e) => log('challenge:', e?.message || e)); },
     // The frame locked (its 401, or the person): the session is dropped here and on the machine,
-    // and a challenge is kept for the unlock that follows.
-    lock() {
+    // and a challenge is kept for the unlock that follows. A connection made again meanwhile may
+    // have presented the sign-in this drops, so it is asked to lock too, unless it already did.
+    async lock() {
       store.patchMachine(m.id, { token: null, token_exp: null }).catch(() => {});
-      if (!c.tun.closed) askUnlock().catch((e) => log('lock:', e?.message || e));
+      await c.up;
+      if (current === c && !c.tun.closed && !ttlOk(c.locked, CHALLENGE_GOOD)) askUnlock().catch((e) => log('lock:', e?.message || e));
     },
     slid(exp) { store.patchMachine(m.id, { token_exp: exp }).catch(() => {}); },
     limit(kind) { const f = FAIL[kind](m.name); fail(kind, m); return f; },
@@ -543,12 +578,13 @@ function bridgeUi(c) {
       let left = n;
       const got = [];
       return {
-        done(ran) {
-          got.push(ran === true ? FAIL.ran_once(m.name) : ran === false ? FAIL.not_run(m.name) : FAIL.timeout(m.name));
+        // how: 'ran_once', 'not_run', 'unsure' or 'timeout', each §11's line of that name.
+        done(how) {
+          got.push(how);
           if (--left > 0 || !s.el.isConnected) return;
-          lines.replaceChildren(...got.flatMap((x) => say(x)));
-          s.box.setAttribute('aria-label', got[got.length - 1].title);
-          s.box.dataset.fail = got.every((x) => x.title === FAIL.ran_once(m.name).title) ? 'ran_once' : got.every((x) => x.title === FAIL.not_run(m.name).title) ? 'not_run' : 'checked';
+          lines.replaceChildren(...got.flatMap((x) => say(FAIL[x](m.name))));
+          s.box.setAttribute('aria-label', FAIL[how](m.name).title);
+          s.box.dataset.fail = got.every((x) => x === how) && how !== 'timeout' ? how : 'checked';
         },
       };
     },

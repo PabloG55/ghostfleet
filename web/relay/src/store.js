@@ -61,11 +61,14 @@ export async function deleteMachine(id) {
   await tx('machines', 'readwrite', (s) => s.delete(id));
   await tx('settings', 'readwrite', (s) => s.delete(id));
 }
+// Read and written in one transaction. As a read and then a write, two patches at once lost the
+// first: a sign-in dropped by a lock came back with the next answer's new end time.
 export async function patchMachine(id, patch) {
-  const m = await getMachine(id);
-  if (!m) return null;
-  const next = { ...m, ...patch };
-  await putMachine(next);
+  let next = null;
+  await tx('machines', 'readwrite', (s) => {
+    const q = s.get(id);
+    q.onsuccess = () => { if (q.result) { next = { ...q.result, ...patch }; s.put(next); } };
+  });
   return next;
 }
 

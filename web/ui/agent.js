@@ -357,7 +357,9 @@ export function bind(next) {
   ctx = next;
   if (!loop) {
     loop = setInterval(tick, 2500);
-    taskLoop = setInterval(pollTasks, 3000);
+    // Not while nobody is looking, as tick above: a read is use, and with one task open these kept
+    // the phone signed in for as long as the app sat behind another.
+    taskLoop = setInterval(() => { if (!document.hidden) pollTasks(); }, 3000);
     pollTasks();
     resetWatch();
     voiceStatus(true).then(vs => { set({ vs }); if (vs.hear?.ready) warmVad(); });

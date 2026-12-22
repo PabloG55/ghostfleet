@@ -42688,7 +42688,11 @@ fi
 # document), the document fetched in parts the relay never holds a megabyte of and kept under its
 # sha256. The
 # ping that holds a waiting card's connection, one timer a session and none behind another app, and
-# what the person sees when a connection ends all the same (nothing). And
+# what the person sees when a connection ends all the same (nothing). A page really hidden, behind
+# another tab: its session ends and it makes no other until it is in front, so the sign-in runs out
+# and Face ID is asked for; back sooner than that, nothing is asked and nothing typed is lost; and a
+# change that was out when it went is asked about on the way back, or said to be unknown once the
+# machine has forgotten it. And
 # the iPhone hand-off as measured on the simulator (docs/relay.md §6.2): the Safari landing gives
 # the link back to the address for Add to Home Screen, the link a cold launch reopens is acted on
 # once, and a later machine's link is pasted.
@@ -42705,6 +42709,12 @@ fi
 # the ping: no timer at all (the flood's row too, with RELAY_BOOT_FLOOD_KBPS=20), one left running
 # past its session, one that goes on behind another app, a card that unlocks with no tap, a tap that
 # does not connect again, a reconnect that believes the first cut, and one that never believes it.
+# For the hidden page: the whole of it as it was before, a reconnect that does not wait to be in
+# front, a third try that fails while hidden and is counted, an unlock that does not wait for the
+# new connection, a lock that does not either, a wait left behind by a machine that was left, its
+# listener never taken away, a page still on its way that raises an error, a late `ran: false`
+# believed, an early one doubted, a change sent again after the drop, a page opened from the start
+# instead of kept, and a reconnect that does not present the sign-in.
 group "the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser"
 if ! command -v node >/dev/null 2>&1 || [ ! -d "$ROOT/ee/relay" ]; then
   skip "the phone's bootstrap in a browser" "node or ee/relay not present"
@@ -42721,7 +42731,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 112 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 129 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"

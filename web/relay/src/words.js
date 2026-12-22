@@ -59,6 +59,7 @@ const en = {
     checking: (m) => ({ title: `Checking whether ${m} got it…`, text: 'This phone asks; it does not send the change again.' }),
     ran_once: (m) => ({ title: `${m} got it.`, text: 'It ran once.' }),
     not_run: (m) => ({ title: `${m} did not get it.`, text: 'It did not run.' }),
+    unsure: (m) => ({ title: `${m} can't say whether it got it.`, text: 'Too much time has passed. Check before you send it again.' }),
     // A screen past the limits (§10): eight open to one computer, and 1 MB waiting for a screen
     // that stopped reading. Said where the screen was (the terminal's own line) and as a sheet.
     streams: (m) => ({ title: `Too many screens to ${m} are open.`, text: 'This phone keeps at most eight open to one computer. Close one, then try again.' }),
@@ -179,6 +180,7 @@ const es = {
     checking: (m) => ({ title: `Comprobando si ${m} lo recibió…`, text: 'Este teléfono pregunta; no vuelve a enviar el cambio.' }),
     ran_once: (m) => ({ title: `${m} lo recibió.`, text: 'Se hizo una sola vez.' }),
     not_run: (m) => ({ title: `${m} no lo recibió.`, text: 'No se hizo.' }),
+    unsure: (m) => ({ title: `${m} no puede decir si lo recibió.`, text: 'Pasó demasiado tiempo. Revisa antes de volver a enviarlo.' }),
     streams: (m) => ({ title: `Hay demasiadas pantallas abiertas con ${m}.`, text: 'Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar.' }),
     slow: (m) => ({ title: `${m} envió más de lo que esta pantalla alcanzaba a mostrar.`, text: 'Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo.' }),
     none: () => ({ title: 'Este teléfono no tiene ninguna computadora vinculada.', text: 'Escanea el código QR de una computadora para agregarla.' }),

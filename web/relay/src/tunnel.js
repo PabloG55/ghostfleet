@@ -129,7 +129,7 @@ export async function openTunnel({ relay, machine, pin, device, code = null, be 
 export const PING_EVERY = 15000;
 const UNANSWERED = 3;
 const PING_N = 0;                  // the timer's own number; a frame's pings (loader.js) carry theirs
-const inFront = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+export const inFront = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
 // A `bye` from the machine, as the app's words name it.
 const BYE = { unknown_device: 'forgotten', revoked: 'forgotten', pair_closed: 'code_spent' };
