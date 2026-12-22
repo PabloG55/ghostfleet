@@ -1229,6 +1229,7 @@ export default {
   "phone.queueAll": "Todos",
   "phone.nothingWaitingHere": "No tienes nada pendiente en las computadoras que respondieron",
   "phone.nothingWaitingProjects": "No tienes nada pendiente de tus proyectos",
+  "phone.nothingWaitingProject": "No tienes nada pendiente en este proyecto",
   "phone.hostAway": "{host} no responde, así que lo que te espera ahí no está en esta lista.",
   "phone.hostAwaySeen": "Visto por última vez {ago}.",
   "phone.ghostsNotRead": "No se pudo leer a los ghosts, así que lo que necesitan de ti no está en esta lista.",

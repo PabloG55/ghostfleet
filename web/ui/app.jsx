@@ -109,7 +109,7 @@ export function stackMembers(id) {
 // assistant's card in it). test/one-base.test.mjs fails when a view has no screen here.
 export const SCREENS = {
   map: (r, p) => <FleetMap projects={p.projects} />,
-  project: (r) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} />,
+  project: (r, p) => <ProjectView key={r.project} project={r.project} session={r.session} tool={r.tool} projects={p.projects} />,
   // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
   // #/ghosts/<ghost>/at/<row>: its chat, opened at a question or a held call (ghost-waits.js), and
   // #/ghosts/_waiting is the list those are opened from.

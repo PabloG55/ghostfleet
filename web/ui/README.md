@@ -29,7 +29,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `project.jsx` | a project's sessions, its tree of worktrees, the new-session dialog |
 | `session.jsx` | one session: chat, the agent's screen (read only), composer, its actions |
 | `switch.jsx` | a session's Switch agent sheet: another agent and model, with the thread handed over (`fleet-model`) |
-| `terminal.jsx`, `terminal.css` | a project's Terminal and Editor tabs, over the phone client's `../term.js` |
+| `terminal.jsx`, `terminal.css` | a project's tab bar (Sessions, Queue, Terminal, Editor) and its Terminal and Editor tabs, over the phone client's `../term.js` |
 | `map.jsx` | the live map |
 | `fleet.jsx`, `sprite.js`, `lights.js`, `icon.jsx` | the ships, the status lights, the icon set |
 | `ui.jsx` | buttons, pills, `Modal`, `Confirm`, toasts, `usePoll`, `Markdown` |
@@ -45,8 +45,8 @@ vite, and the root vite that builds `web/screens.js`).
 | `agent.js`, `assistant.jsx`, `tasks.jsx`, `resolve.js` | the one assistant: the home card, the panel, what it was asked and where it stands, and Jarvis's calls waiting on a yes |
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |
 | `accounts.jsx` | which Claude login each profile is spending, read only, at the top of the first page (an adapter with `usage`) |
-| `queue.jsx`, `held.jsx`, `sign-ins.jsx` | what the leads hold for the person, a held wake, and the sign-ins waiting on someone |
-| `queue-filter.js` | the Queue's chips, framework-free: one per project (its address and its profile), what each counts, and the choice kept on this device |
+| `queue.jsx`, `held.jsx`, `sign-ins.jsx` | what the leads hold for the person (the Queue screen, and the Queue tab on a project's page: one list, one answer path), a held wake, and the sign-ins waiting on someone |
+| `queue-filter.js` | the Queue's chips, framework-free: one per project (its address and its profile), what each counts, the choice kept on this device, and one project's share of it all for its own page |
 | `ghost-waits.js` | what waits on the owner across every ghost, framework-free: one list, read by the Ghosts page's own page for it, the count on the way in, and the Queue |
 | `reviews.jsx`, `stacks.jsx`, `search.jsx`, `automations.jsx` | recorded runs and their verdicts, several sessions at once, finding a project or a session, and automations |
 | `phone-screen.jsx`, `phone-places.js` | the frame those screens share, and their names for the back link |
@@ -153,7 +153,11 @@ floats over the page, and `settings`, the route `,` opens. The frame also mounts
 
 The routes are `#/` (home), `#/map`, `#/p/<project>` and `#/p/<project>/s/<session>`, and
 `sharedRoute(hash)` parses them. Either of the last two followed by `/term` or `/edit` is the
-project's Terminal or Editor tab. Beside them every app mounts the same pages from `app.jsx`'s
+project's Terminal or Editor tab, and `#/p/<project>/queue` is its Queue tab: what waits on the
+person in that project alone, on every project page of an adapter with `waiting()`. The page is
+the first project of its name, as the server resolves it, so an item of the same name in another
+profile is not in it. The tab's count is its cards, and that project's chip on `#/queue`; opening
+it leaves the chip chosen there alone. Beside them every app mounts the same pages from `app.jsx`'s
 table: `#/ghosts` and `#/ghosts/<slug>`, `#/automations`, `#/reviews`, `#/stack-picker` and
 `#/stack/…`, `#/queue`, `#/held`, `#/sign-ins`, `#/search?q=…`, `#/activity` and `#/settings`. A
 page the server behind an app does not have (`offers(view)` false, or an adapter without the
