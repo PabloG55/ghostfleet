@@ -7267,12 +7267,12 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   cfkey()  { tmux -L "$CFD" send-keys "$@" 2>/dev/null; }
   # A server per arm, so none connects to the one before it while it exits. NOT redirecting stderr:
   # the screen reads its size from there.
-  cfstart() {          # $1 cols  $2 rows  $3 what to draw (many | few | since | projects)
+  cfstart() {          # $1 cols  $2 rows  $3 what to draw (many | few | projects)
     [ -n "$CFD" ] && tmux -L "$CFD" kill-server 2>/dev/null
     CFN=$((CFN+1)); CFD="cffitd$CFN"; : > "$CF/choice"
     local run dir="$CF/fleet"
     case "$3" in
-      many|since) run="cffitmany" ;;
+      many)       run="cffitmany" ;;
       few)        run="cffitfew"; dir="$CF/three" ;;
       projects)   run="- --screen projects" ;;
     esac
@@ -7281,9 +7281,10 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
       "node '$ROOT/bin/fleet-grid.mjs' $run > '$CF/choice'; sleep 300" 2>/dev/null
     wait_for 30 "the cards to be drawn" 'grep -qE "╰─|▸" <<< "$(cfcap)"' || bad "a card screen comes up at $1x$2" "cards" "nothing drawn"
   }
-  cfclick() {          # $1 title -> the choice a click on that card makes
+  cfclick() {          # $1 title  $2 lines under its status line -> the choice a click there makes
     local xy; xy="$(cfask at "$1")"
-    cfkey -l "$(printf '\033[<0;%s;%sM' "${xy% *}" "${xy#* }")"
+    case "$xy" in *[!0-9\ ]*) echo "$1 is $xy"; return ;; esac
+    cfkey -l "$(printf '\033[<0;%s;%sM' "${xy% *}" "$(( ${xy#* } + ${2:-0} ))")"
     wait_for 15 "the choice" '[ -s "$CF/choice" ]' || true
     cat "$CF/choice"
   }
@@ -7346,14 +7347,16 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
 
   # ── `Since you left` above the cards ──
   printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$CF/holds.json"
-  for s in "140 40" "140 24"; do
-    read -r cw ch <<< "$s"
+  # With three cards it all fitted before too, so what is left to get wrong is the click: on a card's
+  # last line, where being off by the lines above it lands on the next row of cards.
+  for s in "140 40 few 3 task-02" "140 24 many 40 task-06"; do
+    read -r cw ch what n card <<< "$s"
     printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - 7200 ))" > "$CF/home/.config/ghostfleet/presence.json"
-    cfstart "$cw" "$ch" since
+    cfstart "$cw" "$ch" "$what"
     wait_for 30 "the card" 'grep -q "is held until" <<< "$(cfcap)"' || true
-    is "${cw}x$ch, since you left: it is up"             "1"     "$(grep -c 'Since you left (2h ago)' <<< "$(cfcap)" || true)"
-    is "...and the whole screen is still there"          "ok 40" "$(cfask fits 'ok 40')"
-    is "...and a click under it opens the card it is on" "attach${US}task-06" "$(cfclick task-06)"
+    is "${cw}x$ch, since you left, $n cards: it is up"   "1"     "$(grep -c 'Since you left (2h ago)' <<< "$(cfcap)" || true)"
+    is "...and the whole screen is still there"          "ok $n" "$(cfask fits "ok $n")"
+    is "...and a click under it opens the card it is on" "attach${US}$card" "$(cfclick "$card" 2)"
   done
   rm -f "$CF/home/.config/ghostfleet/presence.json"
 
