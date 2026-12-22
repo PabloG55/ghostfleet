@@ -9,10 +9,11 @@
 // demand. Here the table says so directly (test/helpers/real-claude-watch.mjs says why each
 // verdict is what it is). Every row has its other direction beside it: an exemption proven only
 // by a run that started nothing would pass for a watch that exempts everything.
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { watcher, OK_DIR } from './real-claude-watch.mjs';
+import { watcher, listPs, OK_DIR } from './real-claude-watch.mjs';
 
 const US = '\x1f';
 const rows = [];
@@ -23,11 +24,12 @@ const okDir = path.join(run, OK_DIR);
 const REAL = '/opt/acme/lib/claude-code/bin/claude.exe';
 const SUITE = 100;
 
-// A table: [pid, ppid, comm] rows. Environments: pid -> text; anything not named is unreadable.
-const table = (...rs) => new Map(rs.map(([pid, ppid, comm]) => [pid, { pid, ppid, comm }]));
-const make = (lists, envs = {}) => {
+// A table: [pid, ppid, comm, kname] rows, kname only where the kernel's name is asked (macOS).
+// Environments: pid -> text; anything not named is unreadable.
+const table = (...rs) => new Map(rs.map(([pid, ppid, comm, kname = '']) => [pid, { pid, ppid, comm, kname }]));
+const make = (lists, envs = {}, real = REAL) => {
   const queue = [...lists];
-  return watcher({ run, suite: SUITE, real: REAL, okDir,
+  return watcher({ run, suite: SUITE, real, okDir,
     list: () => (queue.length > 1 ? queue.shift() : queue[0]),
     envOf: (pid) => envs[pid] || '' });
 };
@@ -105,6 +107,72 @@ is('...unless its environment names the run', `705 ${REAL} HOME=<run>/home < 704
    hits(make([away], { 705: `${REAL} HOME=${run}/home` })));
 is('a stub named claude is not a claude', '',
    hits(make([table([SUITE, 1, 'bash'], [804, SUITE, '/usr/local/bin/stub/claude'])], { 804: 'bash claude' })));
+
+// 6. A claude that is RUNNING, started through a link: its `comm` is the link's path, so only
+//    the kernel's name says what it is. Named when unmarked, under the suite or with an
+//    environment that names the run; not when either mark is there, and not elsewhere.
+const LINK = '/opt/acme/bin/claude';
+const running = table([SUITE, 1, 'bash'], [904, SUITE, 'bash'], [905, 904, LINK, 'claude.exe']);
+const outside = table([SUITE, 1, 'bash'], [914, 1, 'tmux'], [915, 914, 'claude', 'claude.exe']);
+is('an unmarked claude that is running under a link is named',
+   `905 ${LINK} plugin --help < 904 bash < the suite`, hits(make([running], { 905: `${LINK} plugin --help` })));
+is('...and one that carries the mark is not', '',
+   hits(make([running], { 905: `${LINK} plugin --help GF_REAL_CLAUDE_OK=1` })));
+write(904, 500);
+is('...nor one under a marked shell that wrote itself down', '',
+   hits(make([running], { 905: `${LINK} plugin --help` })));
+clear();
+is('a running claude outside the suite run is not named', '',
+   hits(make([outside], { 915: 'claude HOME=/home/someone' })));
+is('...and is when its environment names the run', '915 claude HOME=<run>/home < 914 tmux',
+   hits(make([outside], { 915: `claude HOME=${run}/home` })));
+
+// 7. The kernel's name comes from the real binary, whatever it is called, and only its first 16
+//    characters are kept. A script named `claude` has its interpreter's name, so it is no claude.
+for (const [bin, kname] of [['/opt/acme/versions/2.1.0', '2.1.0'], ['/opt/acme/lib/acme-toolbox-long-binary', 'acme-toolbox-lon']]) {
+  const t = table([SUITE, 1, 'bash'], [1005, SUITE, 'claude', kname], [1006, SUITE, '/usr/local/bin/claude', 'bash']);
+  is(`a binary the kernel calls ${kname} is a claude, and a script named claude beside it is not`,
+     '1005 claude auth status < the suite',
+     hits(make([t], { 1005: 'claude auth status', 1006: 'bash claude' }, bin)));
+}
+
+// 8. A dev machine has dozens of claudes that are not this run's, and each is a candidate now:
+//    its environment is asked for once, however many samples see it.
+const reads = [];
+const many = watcher({ run, suite: SUITE, real: REAL, okDir,
+  list: () => running, envOf: (pid) => { reads.push(pid); return ''; } });
+many(); many(); many();
+is('one environment read per pid, over three samples', '904 905', reads.sort((a, b) => a - b).join(' '));
+
+// 9. The real `ps`, on a real process, with no claude installed: a copy of a small shell stands
+//    in for the binary, under a name with a space in it and longer than the kernel keeps. It is
+//    started through a link named `claude` and by its own path. Only this process's children are
+//    listed, so nobody else's environment is read.
+const bin = path.join(run, 'acme toolbox long binary.exe');
+fs.copyFileSync('/bin/dash', bin);
+fs.chmodSync(bin, 0o755);
+// A copied system binary is killed at start on macOS until it is signed again.
+if (process.platform === 'darwin') execFileSync('codesign', ['-f', '-s', '-', bin], { stdio: 'ignore' });
+fs.symlinkSync(bin, path.join(run, 'claude'));
+const real1 = (cmd, env) => {
+  const child = spawn(cmd, ['-c', 'echo up; read x'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  return new Promise((resolve) => {
+    const done = () => {
+      const mine = () => new Map([...listPs()].filter(([pid]) => pid === child.pid || pid === process.pid));
+      const got = watcher({ run, suite: process.pid, real: bin, okDir, list: mine })();
+      child.kill('SIGKILL');
+      resolve(got.length === 1 && got[0].startsWith(`${child.pid} `) ? 'named' : got.join(' | ') || 'not named');
+    };
+    child.stdout.once('data', done);
+    child.once('error', (e) => resolve(e.message));
+    child.once('exit', (code, sig) => resolve(`exited ${sig || code}`));
+  });
+};
+is('ps: a running, unmarked stand-in started through a link is named', 'named',
+   await real1(path.join(run, 'claude'), { PATH: '/usr/bin:/bin' }));
+is('ps: ...and started by its own path', 'named', await real1(bin, { PATH: '/usr/bin:/bin' }));
+is('ps: ...and not when it carries the mark', 'not named',
+   await real1(path.join(run, 'claude'), { PATH: '/usr/bin:/bin', GF_REAL_CLAUDE_OK: '1' }));
 
 fs.rmSync(run, { recursive: true, force: true });
 console.log(rows.join('\n'));
