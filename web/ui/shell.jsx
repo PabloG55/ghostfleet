@@ -33,13 +33,14 @@ import { DeskKeys } from './keyboard.jsx';
 import { startHistory, arrive, go, intentOf } from './history.js';
 import { move, navKind } from './motion.js';
 
-// The routes the shared screens link to. An app adds its own views beside them. `tool` is a
-// project's Terminal or Editor tab (terminal.jsx), after the project's or a session's address.
+// The routes the shared screens link to. An app adds its own views beside them. `tool` is the tab open:
+// a project's Terminal or Editor (terminal.jsx), after the project's or a session's address, or its
+// Queue, after the project's alone.
 export function sharedRoute(hash) {
   const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   if (parts[0] === 'p' && parts[1]) {
     const session = parts[2] === 's' ? parts[3] : null, tool = parts[session ? 4 : 2];
-    return { view: 'project', project: parts[1], session, tool: tool === 'term' || tool === 'edit' ? tool : null };
+    return { view: 'project', project: parts[1], session, tool: tool === 'term' || tool === 'edit' || (tool === 'queue' && !session) ? tool : null };
   }
   if (parts[0] === 'map') return { view: 'map' };
   if (!parts[0]) return { view: 'home' };

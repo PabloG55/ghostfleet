@@ -191,6 +191,8 @@ test('a desk: who sees the tabs, typing, keys, back, and every way a tab closes'
   let clock = 0;
   const advance = (ms) => { clock += ms; r.advance(clock); };
 
+  // The project's tabs by their words: the Queue's carries a count, which is the fixture's business.
+  const pageTabs = () => [...document.querySelectorAll('.page-tabs [role="tab"]')].map(e => e.textContent.replace(/\s*\d+\+?\s*$/, '').trim());
   await t.test('a viewer is offered neither tab, and a typed address goes back to its page', async () => {
     await signIn(p, cookie.viewer);
     await p.open(SESSION);
@@ -200,7 +202,8 @@ test('a desk: who sees the tabs, typing, keys, back, and every way a tab closes'
     assert.equal(await p.evaluate(() => document.querySelectorAll('.tool-tab').length), 0, 'a viewer was offered a tool tab');
     await toHash(p, PROJECT);
     await until(p, () => !!document.querySelector('.page-head h1'), 'the project page');
-    assert.equal(await p.evaluate(() => !!document.querySelector('.page-tabs')), false, 'a viewer got the project tab bar');
+    await until(p, () => !!document.querySelector('.page-tabs'), 'the project tabs');
+    assert.deepEqual(await p.evaluate(pageTabs), ['Sessions', 'Queue'], 'a viewer has the queue and neither tool');
     await toHash(p, `${PROJECT}/term`);
     await until(p, (h) => location.hash === h, 'the project page again', 10000, PROJECT);
     assert.equal(await p.evaluate(() => !!document.querySelector('.tool')), false);
@@ -218,10 +221,9 @@ test('a desk: who sees the tabs, typing, keys, back, and every way a tab closes'
       assert.deepEqual(tabs, ['Chat', 'Screen', 'Terminal', 'Editor'], who);
       await toHash(p, PROJECT);
       const bar = await until(p, () => {
-        const xs = [...document.querySelectorAll('.page-tabs [role="tab"]')].map(e => e.textContent.trim());
-        return xs.length === 3 && xs;
-      }, `${who}'s project tabs`);
-      assert.deepEqual(bar, ['Sessions', 'Terminal', 'Editor'], who);
+        return document.querySelectorAll('.page-tabs [role="tab"]').length === 4;
+      }, `${who}'s project tabs`) && await p.evaluate(pageTabs);
+      assert.deepEqual(bar, ['Sessions', 'Queue', 'Terminal', 'Editor'], who);
     }
   });
 

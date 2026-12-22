@@ -8,7 +8,9 @@ import { Select } from './select.jsx';
 import { useFleet, useSlot } from './adapter.jsx';
 import { useKeys, moveFocus, dirOf, typeIntoComposer, focusComposer, projectTo } from './keyboard.jsx';
 import { cycleName } from './keys.js';
-import { ProjectTabs, ToolPanel, offers as offersTools, toolTo } from './terminal.jsx';
+import { ProjectTabs, ToolPanel, Away, offers as offersTools, toolTo } from './terminal.jsx';
+import { useQueue, queueShare, ProjectQueue } from './queue.jsx';
+import { pageProject } from './queue-filter.js';
 import { useKept } from './back.jsx';
 import { back } from './history.js';
 import { leadFirst, sections } from './order.js';
@@ -58,11 +60,17 @@ export function Card({ c, active, compact, waking, onOpen }) {
 // "of a teammate", "nobody's". The filter is a value this view keeps per history entry ('all'
 // to start), so a page gone back to has the chip that was picked; an app with no filters shows
 // every card.
+//   `projects` is the app's list, null until it is read: this page's address names no profile, and its
+// Queue tab has to know which profile's items are its own (queue-filter.js pageProject).
 const allCards = (cards) => cards;
-export function ProjectView({ project, session, tool = null }) {
+export function ProjectView({ project, session, tool = null, projects = null }) {
   const fleet = useFleet();
   const filterCards = useSlot('filterCards', allCards), filterChips = useSlot('filterChips');
   const { data: g, error, reload, at, stale } = usePoll(() => fleet.grid(project), 3000, [project], { key: `grid:${project}` });
+  // Its Queue tab (queue.jsx), wherever the app has a Queue. Read on every tab, for the tab's count.
+  const queues = typeof fleet.waiting === 'function' && (fleet.offers ? fleet.offers('queue') : true);
+  const q = useQueue(queues && !session), share = queueShare(q, pageProject(project, projects, g));
+  const tabs = <ProjectTabs project={project} tool={tool} queue={queues ? { n: share.ready ? share.n : null } : null} />;
   const [filter, setFilter] = useKept('project.filter', 'all');
   const [spawn, setSpawn] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -228,7 +236,13 @@ export function ProjectView({ project, session, tool = null }) {
     </>
   );
 
-  if (error && !g) return <div class="page">{header}<p class="err">{t('project.readFailed', { project, why: error.message })}</p></div>;
+  const unread = error && !g ? <p class="err">{t('project.readFailed', { project, why: error.message })}</p> : null;
+  // Its Queue tab, in place of its sessions. Ahead of a grid that could not be read, which is another
+  // read: what waits on the person is still there to answer.
+  if (tool === 'queue' && !session) return queues
+    ? <div class="page">{header}{tabs}{unread}<ProjectQueue q={q} project={project} share={share} />{modals}</div>
+    : <Away to={projectTo(project)} />;
+  if (unread) return <div class="page">{header}{unread}</div>;
 
   if (session) {
     return (
@@ -253,12 +267,12 @@ export function ProjectView({ project, session, tool = null }) {
   const secs = sections(cards, GROUPS, statusOf);
 
   // A project's Terminal or Editor tab (terminal.jsx), in place of its sessions.
-  if (tool) return <div class="page page-tool">{header}<ProjectTabs project={project} tool={tool} /><ToolPanel key={tool} project={project} kind={tool} />{modals}</div>;
+  if (tool) return <div class="page page-tool">{header}{tabs}<ToolPanel key={tool} project={project} kind={tool} />{modals}</div>;
 
   return (
     <div class="page">
       {header}
-      <ProjectTabs project={project} tool={null} />
+      {tabs}
       {filters}
       <AsOf at={at} stale={stale} />
       {/* the lead's card stands above the first heading once the data lands, so its shape does too */}

@@ -25,6 +25,12 @@
 @media (max-width: 360px) { .tabs > button[role="tab"], .tabs > a[role="tab"] { padding-left: .6em; padding-right: .6em; } }
 /* The project page's bar sits inside the page's own padding. */
 .page .tabs.page-tabs { padding: 0; margin: 0 0 16px; }
+/* THE QUEUE'S COUNT stands in the tab's own side, which is as wide with no count in it: two digits and
+ * "99+" end before the next word. In the line of the word instead, a count that arrived late moved
+ * Terminal and Editor along the bar. Placed from the tab's edge, not from where the line would have put
+ * it: a flex box taken out of the line starts where the line does, and the number was over the word. */
+.tabs > a.queue-tab { position: relative; padding-right: 22px; }
+.queue-tab > b { position: absolute; left: calc(100% - 18px); top: 0; bottom: 0; display: flex; align-items: center; color: var(--fg); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* ── the panel ────────────────────────────────────────────────────────────
  * Fills what is left of the column: under the session's tabs, or under the project page's

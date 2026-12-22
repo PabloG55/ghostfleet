@@ -1,4 +1,5 @@
-// Mounted at #/queue (app.jsx's route table), in both apps.
+// Mounted at #/queue (app.jsx's route table), in both apps, and in the Queue tab of a project's page
+// (project.jsx), which shows that project's share of it: one list, one way to answer.
 //   WHAT WAITS ON THE PERSON, and only that: each master's ledger items that are theirs to answer
 // (mods/ghostfleet/hooks/ledger.js forYou) — the questions it asked them, one item per numbered
 // question, and the requests it holds until they decide. What a session owes is its own work and
@@ -16,42 +17,46 @@
 // the Ghosts page's own list (ghost-waits.js), in the same card, which opens that ghost's chat.
 //   THE CHIPS narrow the list to one project (queue-filter.js), one tap, remembered on this device.
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
-import { useFleet } from './adapter.jsx';
+import { useFleet, useKeptReads } from './adapter.jsx';
 import { usePoll, Btn, Modal, Markdown, ProjectName, splitAddr, ago, toast } from './ui.jsx';
-import { PendingSignIns } from './sign-ins.jsx';
+import { PendingSignIns, useSignIns } from './sign-ins.jsx';
 import { HeldCard } from './held.jsx';
 import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
 import { ghostWaits, awayHosts } from './ghost-waits.js';
-import { ALL, GHOSTS, projectKey, projectChips, countedSignIns, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
+import { ALL, GHOSTS, projectKey, projectChips, projectShare, countedSignIns, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
-import { PhoneScreen, joinMeta } from './phone-screen.jsx';
+import { PhoneScreen, ScreenRead, joinMeta } from './phone-screen.jsx';
 export const replyText = (row, text) => `Re your ledger item ${row.id}: "${row.text}"\n\n${String(text || '').trim()}`;
 const yours = (r) => r.state === 'question' || r.state === 'waiting';
 const optionLine = (o) => `${o.key}) ${o.text}`;
 const PENDING_POLL_MS = 2000;
-export function Queue() {
+// Its project's own key first: two profiles can each have a project of one name, and an item 3. Its
+// session too: a wake held for each of two sessions of a project is `held` in both (fleet-serve heldWakes).
+const keyOf = (r) => `${projectKey(r)}/${r.session || ''}/${r.id}`;
+// AN ITEM ANSWERED IS OFF EVERY LIST AT ONCE, not only the one it was answered in. The session has been
+// told, so no button may tell it twice before the poll agrees; and the read kept for the next screen
+// (usePoll's key) was made before the answer, so the Queue opened after answering in a project's tab drew
+// the item again. Kept beside those reads, per adapter.
+//   For a minute, and only while the item still says what was answered. Past that the ledger is right: an
+// item it goes on listing is open, and numbers start again with a new master, whose 3 is another question.
+const ANSWERED_MS = 60_000;
+const answeredIn = (store) => { if (!store.has('queue.answered')) store.set('queue.answered', { data: new Map(), at: 0 }); return store.get('queue.answered').data; };
+
+// THE QUEUE'S READS, and the one way an item is answered: for the Queue screen, and for the Queue tab of a
+// project's page, whose count needs them while its list is not on the screen (project.jsx).
+// `live` false reads nothing: a project's page with a session open has no tabs to count for.
+export function useQueue(live = true) {
   const fleet = useFleet();
-  const { data, error, loading, reload } = usePoll(() => fleet.waiting(), 5000, [], { key: 'waiting' });
+  const { data, error, loading, reload } = usePoll(() => (live ? fleet.waiting() : Promise.resolve(null)), live ? 5000 : 0, [live], live ? { key: 'waiting' } : undefined);
   // The ghosts' own read, and only of an app and a server that have them. A daemon from before them
   // answers 404: the phone's adapter then takes the page away (offers), the team app's has no `offers`,
   // and here it is no ghosts and not a failed read. Either way the Queue is what it was without them.
-  const has = typeof fleet.ghosts === 'function' && (fleet.offers ? fleet.offers('ghosts') : true);
-  const team = usePoll(() => (has ? fleet.ghosts().catch(e => { if (e.status === 404) return null; throw e; }) : Promise.resolve(null)), 5000, [has], has ? { key: 'ghosts' } : undefined);
-  // A DRAFT PER ITEM, in memory only. One shared box was emptied each time a reply opened, so
-  // words typed and closed with a tap beside the dialog were gone when it was reopened — and
-  // kept instead, they would have been sent as the answer to whichever item opened next.
-  const [row, setRow] = useState(null), [drafts, setDrafts] = useState({}), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
-  const [explaining, setExplaining] = useState(null), [asked, setAsked] = useState({});
-  // One card answering at a time, and a card answered stays off the list until the poll agrees:
-  // the session has been told, so its buttons must not tell it twice meanwhile.
-  const [choosing, setChoosing] = useState(null), [chosen, setChosen] = useState({});
-  // Its project's own key first: two profiles can each have a project of one name, and an item 3. Its
-  // session too: a wake held for each of two sessions of a project is `held` in both (fleet-serve heldWakes).
-  const keyOf = (r) => `${projectKey(r)}/${r.session || ''}/${r.id}`;
-  const text = row ? drafts[keyOf(row)] || '' : '';
-  const setText = (v) => { const k = keyOf(row); setDrafts(d => ({ ...d, [k]: v })); };
-  const clearDraft = (r) => setDrafts(d => { const n = { ...d }; delete n[keyOf(r)]; return n; });
+  const has = live && typeof fleet.ghosts === 'function' && (fleet.offers ? fleet.offers('ghosts') : true);
+  const team = usePoll(() => (has ? fleet.ghosts().catch(e => { if (e.status === 404) return null; throw e; }) : Promise.resolve(null)), has ? 5000 : 0, [has], has ? { key: 'ghosts' } : undefined);
+  const signIns = useSignIns(live);
+  const store = useKeptReads(), [, drawn] = useState(0);
+  const gone = (r) => { const a = answeredIn(store).get(keyOf(r)); return !!a && a.text === r.text && Date.now() - a.at < ANSWERED_MS; };
   // ANSWERING IS A MESSAGE FIRST: the session is told, then the ledger marks the item answered
   // (fleet_ledger answer). The other way round, a send that failed would leave an item off the
   // list that its session never heard about.
@@ -60,8 +65,93 @@ export function Queue() {
     await fleet.act('fleet_send', { project: r.project, session, prompt: replyText(r, said) });
     if (!yours(r)) return;
     try { await fleet.act('fleet_ledger', { project: r.project, session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said }); }
-    catch (e) { toast(t('phone.answerNotMarked', { why: e.message }), 'bad'); }
+    // Sent and not marked: words stay, to be read again. An option's button would only say it twice.
+    catch (e) { toast(t('phone.answerNotMarked', { why: e.message }), 'bad'); if (!option) return; }
+    answeredIn(store).set(keyOf(r), { text: r.text, at: Date.now() }); drawn(n => n + 1);
   };
+  const items = (data?.items || []).filter(r => !gone(r));
+  // Not before the leads' own read is in: their cards go above, and would push these down.
+  const waits = data || error ? ghostWaits(team.data) : [];
+  const ghostly = ghostProjects(team.data), logins = countedSignIns(signIns.data?.items, items, waits, ghostly);
+  const chips = projectChips([...items, ...logins].filter(r => !ghostly.has(r.project)));
+  // Every read this list is made of has answered, or failed: what a person is told of nothing waiting.
+  const read = data && (team.data || !has || team.error || !team.loading);
+  return { data, error, loading, reload, has, team, signIns, items, logins, waits, chips, read, answer };
+}
+
+const GhostsLost = () => <p class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.ghostsNotRead')}</span></p>;
+
+export function Queue() {
+  const q = useQueue();
+  const { data, error, loading, has, team, items, logins, waits, chips, read } = q;
+  const total = items.length + logins.length + waits.length;
+  // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
+  // take the list away from somebody reading all of it. Only once its own read has answered, so a
+  // choice is not lost to a list that has not arrived.
+  const [choice, setChoice] = useState(readChoice);
+  const pick = (k) => { setChoice(k); keepChoice(k); };
+  const there = choice === ALL || (choice === GHOSTS ? waits.length > 0 : chips.some(c => c.key === choice));
+  const answered = choice === GHOSTS ? !has || (team.data && !team.stale) : data && !loading && !error;
+  useEffect(() => { if (!there && answered) pick(ALL); }, [there, !!answered]);
+  const on = there ? choice : ALL;
+  const mine = on === ALL ? items : items.filter(r => projectKey(r) === on);
+  const theirs = on === ALL || on === GHOSTS ? waits : [];
+  // The machines neither read could reach, each once. A daemon from before `away` names none, and
+  // the ghosts' own read names them all the same.
+  const away = on === ALL || on === GHOSTS ? [...new Map([...(data?.away || []), ...awayHosts(team.data)].map(h => [h.key, h])).values()] : [];
+  const lost = !!team.error && (on === ALL || on === GHOSTS);
+  const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
+  return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
+    {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
+      // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
+      : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
+    <QueueList q={q} rows={mine} waits={theirs} logins={on === ALL ? null : shownLogins}>
+      {read && !mine.length && !theirs.length && !shownLogins.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
+      {lost ? <GhostsLost /> : null}
+      <WaitsAway hosts={away} />
+    </QueueList>
+  </PhoneScreen>;
+}
+
+// ONE PROJECT'S QUEUE, in the Queue tab of its own page (project.jsx): the same list, for the project the
+// page is, with no chips. It neither reads nor keeps the Queue screen's choice.
+//   DRAWN WHEN ALL OF IT IS READ, the skeleton standing until then: a sign-in stands above the items, and
+// one read a moment later would push them down. The tab's count waits for the same moment (`ready`), so
+// it is never a number the cards under it do not add up to.
+//   A project on a machine that did not answer has a list nobody could read, and so has the ghosts' own
+// project when they could not be read. It says that, and not that nothing waits.
+export function queueShare(q, place) {
+  const ready = !!(place && q.read && (q.signIns.data || q.signIns.error));
+  return { ready, ...projectShare(place, { ...q, ghosts: q.team.data }) };
+}
+export function ProjectQueue({ q, project, share }) {
+  const [name, host] = splitAddr(project), away = (q.data?.away || []).filter(h => h.key === host);
+  // The ghosts' own project, by the read when there is one, else by the name it has unless it was given
+  // another (lib/ghosts.mjs projectName).
+  const lost = !!q.team.error && (name === 'ghosts' || ghostProjects(q.team.data).has(project));
+  return <section class="fleet-extra project-queue" aria-label={t('phone.queue')}><ScreenRead error={q.error} loading={!share.ready}>
+    {share.ready ? <QueueList q={q} rows={share.rows} waits={share.waits} logins={share.logins}>
+      {!share.n && !away.length && !lost ? <p class="empty">{t('phone.nothingWaitingProject')}</p> : null}
+      {lost ? <GhostsLost /> : null}
+      <WaitsAway hosts={away} />
+    </QueueList> : null}
+  </ScreenRead></section>;
+}
+
+// THE LIST, one for every place it is shown: its cards, the reply box and the Explain sheet. `logins` is
+// the sign-ins to draw, null for every one read; the lines under the cards are the caller's (children).
+function QueueList({ q, rows, waits, logins, children }) {
+  const fleet = useFleet(), { answer, reload, chips } = q;
+  // A DRAFT PER ITEM, in memory only. One shared box was emptied each time a reply opened, so
+  // words typed and closed with a tap beside the dialog were gone when it was reopened — and
+  // kept instead, they would have been sent as the answer to whichever item opened next.
+  const [row, setRow] = useState(null), [drafts, setDrafts] = useState({}), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
+  const [explaining, setExplaining] = useState(null), [asked, setAsked] = useState({});
+  // One card answering at a time.
+  const [choosing, setChoosing] = useState(null);
+  const text = row ? drafts[keyOf(row)] || '' : '';
+  const setText = (v) => { const k = keyOf(row); setDrafts(d => ({ ...d, [k]: v })); };
+  const clearDraft = (r) => setDrafts(d => { const n = { ...d }; delete n[keyOf(r)]; return n; });
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true); setFailure('');
@@ -81,53 +171,27 @@ export function Queue() {
   const choose = async (r, o) => {
     if (choosing) return;
     setChoosing({ key: keyOf(r), option: o.key });
-    try { await answer(r, optionLine(o), o); setChosen(c => ({ ...c, [keyOf(r)]: true })); toast(t('phone.answered')); reload(); }
+    try { await answer(r, optionLine(o), o); toast(t('phone.answered')); reload(); }
     catch (e) { toast(t('phone.answerFailed', { why: e.message }), 'bad'); }
     finally { setChoosing(null); }
   };
-  const items = (data?.items || []).filter(r => !chosen[keyOf(r)]);
-  // Not before the leads' own read is in: their cards go above, and would push these down.
-  const waits = data || error ? ghostWaits(team.data) : [];
-  const [signIns, setSignIns] = useState([]);
-  const ghostly = ghostProjects(team.data), logins = countedSignIns(signIns, items, waits, ghostly);
-  const chips = projectChips([...items, ...logins].filter(r => !ghostly.has(r.project)));
-  const total = items.length + logins.length + waits.length;
-  // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
-  // take the list away from somebody reading all of it. Only once its own read has answered, so a
-  // choice is not lost to a list that has not arrived.
-  const [choice, setChoice] = useState(readChoice);
-  const pick = (k) => { setChoice(k); keepChoice(k); };
-  const there = choice === ALL || (choice === GHOSTS ? waits.length > 0 : chips.some(c => c.key === choice));
-  const answered = choice === GHOSTS ? !has || (team.data && !team.stale) : data && !loading && !error;
-  useEffect(() => { if (!there && answered) pick(ALL); }, [there, !!answered]);
-  const on = there ? choice : ALL;
-  const mine = on === ALL ? items : items.filter(r => projectKey(r) === on);
-  const theirs = on === ALL || on === GHOSTS ? waits : [];
-  // The machines neither read could reach, each once. A daemon from before `away` names none, and
-  // the ghosts' own read names them all the same.
-  const away = on === ALL || on === GHOSTS ? [...new Map([...(data?.away || []), ...awayHosts(team.data)].map(h => [h.key, h])).values()] : [];
-  const lost = !!team.error && (on === ALL || on === GHOSTS);
-  const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
-  const read = data && (team.data || !has || team.error || !team.loading);
-  return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
-    {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
-      // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
-      : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
-    <PendingSignIns only={on === ALL ? null : (r) => shownLogins.some(x => x.id === r.id && x.project === r.project)} onRead={setSignIns} />
-    <div class="extra-grid">{mine.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
+  // The sheet's row is the ledger's own, answered here or not: gone from it the moment an answer went in,
+  // the sheet would say the item had left the list on its way to closing.
+  const live = explaining ? (q.data?.items || []).find(x => keyOf(x) === keyOf(explaining)) || null : null;
+  return <>
+    <PendingSignIns read={q.signIns} only={logins && ((r) => logins.some(x => x.id === r.id && x.project === r.project))} />
+    <div class="extra-grid">{rows.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
     : <ForYouCard key={keyOf(r)} r={r} onReply={() => { setRow(r); setFailure(''); }} onExplain={() => explain(r)}
         onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null}
-        profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{theirs.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
-    {read && !mine.length && !theirs.length && !shownLogins.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
-    {lost ? <p class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.ghostsNotRead')}</span></p> : null}
-    <WaitsAway hosts={away} />
+        profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{waits.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
+    {children}
     {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => !busy && setRow(null)}><p>{row.text}</p><p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p><label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={text} onInput={e => setText(e.currentTarget.value)} /></label>{failure ? <p class="err" role="alert">{failure}</p> : null}<Btn kind="primary" disabled={busy || !text.trim()} onClick={send}>{t('common.send')}</Btn></Modal> : null}
-    {explaining ? <ExplainSheet row={items.find(x => keyOf(x) === keyOf(explaining)) || null} was={explaining} asked={asked[keyOf(explaining)]} reload={reload}
+    {explaining ? <ExplainSheet row={live} was={explaining} asked={asked[keyOf(explaining)]} reload={reload}
       draft={drafts[keyOf(explaining)] || ''} setDraft={(v) => setDrafts(d => ({ ...d, [keyOf(explaining)]: v }))}
       onAnswer={async (said, option) => { await answer(explaining, said, option); clearDraft(explaining); setExplaining(null); reload(); toast(t('phone.answered')); }}
       onAgain={() => { setAsked(a => ({ ...a, [keyOf(explaining)]: null })); explain({ ...explaining, explain: null }); }}
       onClose={() => setExplaining(null)} /> : null}
-  </PhoneScreen>;
+  </>;
 }
 
 // All, one per project with something in the list, then the ghosts. The row scrolls sideways by

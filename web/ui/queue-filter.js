@@ -1,4 +1,5 @@
-// web/ui/queue-filter.js — the Queue's chips: which project each item is under, and what is chosen.
+// web/ui/queue-filter.js — which project each of the Queue's items is under: its chips, what is chosen,
+// and one project's own share of it, for the Queue tab of that project's page.
 // Framework-free, so the suite asks it directly.
 //
 // A PROJECT IS ITS ADDRESS AND ITS PROFILE. Two profiles can each have an `acme-web`, and so can two
@@ -36,7 +37,28 @@ export function countedSignIns(signIns, items, waits, ghosts = new Set(), nowMs 
 }
 // The project the ghosts live in, on each machine: its sessions are the ghosts, so what waits there is
 // theirs and stands in All, not under a chip named `ghosts` beside the one named Ghosts.
-export const ghostProjects = (data) => new Set([data?.project, ...(data?.ghosts || []).map(g => (g.host_key ? `${g.project || data.project}@${g.host_key}` : g.project))].filter(Boolean));
+const ghostHome = (g, data) => (g.host_key ? `${g.project || data?.project}@${g.host_key}` : g.project || data?.project);
+export const ghostProjects = (data) => new Set([data?.project, ...(data?.ghosts || []).map(g => ghostHome(g, data))].filter(Boolean));
+
+// ONE PROJECT'S PAGE, as the Queue tells projects apart. Its address (`#/p/acme-web`) has no profile, and
+// the page is the FIRST project of that name (fleet-serve resolveProject), so the profile is that row's in
+// the project list, or the one its own sessions were read with before the list is in. null until either
+// is: a count made without it would take in the other profile's items and then drop them.
+export function pageProject(name, projects, grid) {
+  const row = (projects || []).find(p => p.name === name) || grid;
+  return row ? { project: name, profile: row.profile || 'work' } : null;
+}
+// WHAT THAT PAGE'S TAB HOLDS: the rows, sign-ins and ghosts' waits that are this project's, by the key the
+// chips use, so its count and its chip's cannot differ. A row that names no profile (an older machine's,
+// the demo's) is the page's, as an address without one is.
+//   The Queue puts what the ghosts wait for under a chip of their own and never under a project's. Here it
+// is on the page of the project they live in, or that page would say nothing waits while a ghost does.
+export function projectShare(place, { items = [], logins = [], waits = [], ghosts = null }) {
+  if (!place) return { rows: [], logins: [], waits: [], n: 0 };
+  const here = (r) => projectKey({ ...r, profile: r.profile || place.profile }) === projectKey(place);
+  const share = { rows: items.filter(here), logins: logins.filter(here), waits: waits.filter(w => ghostHome(w.g, ghosts) === place.project) };
+  return { ...share, n: share.rows.length + share.logins.length + share.waits.length };
+}
 
 // THE CHOICE, REMEMBERED IN THIS BROWSER: which project a person is on is theirs and this device's.
 // A store that throws (a private window, a full one) leaves the chips working and forgetting.

@@ -31363,7 +31363,9 @@ if [ -d "$ROOT/web" ]; then
   # Ghosts, each counting the cards it shows; the choice kept, and All again when it has nothing
   # left; the Ghosts page's list the same items as the Queue's Ghosts chip; a tap opening that
   # ghost's chat at the item; a held call never showing its command line; and a machine that did
-  # not answer named, never read as "nothing is waiting". Its header says what the rows were red on.
+  # not answer named, never read as "nothing is waiting". And a project's own Queue tab: that
+  # project's cards alone, as many as its count and its chip, the Queue's choice untouched, and an
+  # item answered in either gone from both. Its header says what the rows were red on.
   node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
   qgrc=$?
   if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
@@ -31371,7 +31373,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 162 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"

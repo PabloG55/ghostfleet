@@ -38,6 +38,7 @@ import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 
 export const TOOL_KINDS = ['term', 'edit'];
+export const queueTo = (project) => `${projectTo(project)}/queue`;
 const baseTo = (project, session) => (session ? sessionTo(project, session) : projectTo(project));
 export const toolTo = (project, session, kind) => `${baseTo(project, session)}/${kind}`;
 
@@ -48,13 +49,10 @@ const refused = new Set();
 export const offers = (fleet, project) => typeof fleet.canTerm === 'function' && typeof fleet.termOpen === 'function'
   && typeof fleet.termSocket === 'function' && !refused.has(project) && !!fleet.canTerm(project);
 
-// The two tabs, for a tab bar that already exists (the session's). Nothing for a person who
-// may not type into the project: a viewer never sees them.
-export function ToolTabs({ project, session, tool, onPick = null }) {
-  const fleet = useFleet();
+// A phone's bar is narrower than four tabs and scrolls inside itself (terminal.css): the open
+// one is brought into it, or the Editor tab reads as cut in half while it is the one showing.
+function useOpenTab(tool) {
   const on = useRef(null);
-  // A phone's bar is narrower than four tabs and scrolls inside itself (terminal.css): the open
-  // one is brought into it, or the Editor tab reads as cut in half while it is the one showing.
   useEffect(() => {
     const a = on.current, bar = a && a.parentElement;
     if (!bar) return;
@@ -62,6 +60,13 @@ export function ToolTabs({ project, session, tool, onPick = null }) {
     if (x.right > y.right) bar.scrollLeft += x.right - y.right + 16;
     else if (x.left < y.left) bar.scrollLeft -= y.left - x.left + 16;
   }, [tool]);
+  return on;
+}
+// The two tabs, for a tab bar that already exists (the session's). Nothing for a person who
+// may not type into the project: a viewer never sees them.
+export function ToolTabs({ project, session, tool, onPick = null }) {
+  const fleet = useFleet();
+  const on = useOpenTab(tool);
   if (!offers(fleet, project)) return null;
   return TOOL_KINDS.map(k => (
     onPick ? <button key={k} ref={tool === k ? on : null} role="tab" class={`tool-tab${tool === k ? ' on' : ''}`} aria-selected={tool === k}
@@ -71,14 +76,21 @@ export function ToolTabs({ project, session, tool, onPick = null }) {
   ));
 }
 
-// The project page's own bar: its sessions, then the two tabs. None at all for a viewer, whose
-// page stays exactly what it was.
-export function ProjectTabs({ project, tool }) {
+// The project page's own bar: its sessions, its queue, then the two tabs. A viewer has the first two;
+// an app with neither a queue nor a terminal has no bar at all.
+//   `queue` is null where the app has no Queue, else `{ n }`: how many things in this project wait on the
+// person, null until that is known. ITS COUNT TAKES NO ROOM OF ITS OWN: it stands in the side of the tab,
+// which is there with a count or without (terminal.css .queue-tab), so one that arrives a second after
+// the page does not move Terminal and Editor from under a thumb.
+export function ProjectTabs({ project, tool, queue = null }) {
   const fleet = useFleet();
-  if (!offers(fleet, project)) return null;
+  const on = useOpenTab(tool);
+  if (!queue && !offers(fleet, project)) return null;
   return (
     <div class="tabs page-tabs" role="tablist">
-      <a role="tab" class={tool ? '' : 'on'} aria-selected={!tool} href={`#${projectTo(project)}`}>{t('term.tab.sessions')}</a>
+      <a role="tab" ref={tool ? null : on} class={tool ? '' : 'on'} aria-selected={!tool} href={`#${projectTo(project)}`}>{t('term.tab.sessions')}</a>
+      {queue ? <a role="tab" ref={tool === 'queue' ? on : null} class={`queue-tab${tool === 'queue' ? ' on' : ''}`} aria-selected={tool === 'queue'}
+                  href={`#${queueTo(project)}`}>{t('phone.queue')}{queue.n ? <> <b>{queue.n > 99 ? '99+' : queue.n}</b></> : null}</a> : null}
       <ToolTabs project={project} session={null} tool={tool} />
     </div>
   );
@@ -124,7 +136,7 @@ function Notice({ n, kind, onAgain, fleet }) {
 // not adding one: a pushed redirect would put the refused address back under the back button,
 // and back would land on it and be sent forward again, every time.
 const away = (to) => location.replace(`#${to}`);
-function Away({ to }) {
+export function Away({ to }) {
   useEffect(() => { away(to); }, [to]);
   return null;
 }
