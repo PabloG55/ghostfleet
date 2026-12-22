@@ -29761,7 +29761,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   OD="$(cd "$(mktemp -d "$TEST_RUNS.$$.orgdlg.XXXXXX")" && pwd -P)"
   node "$ROOT/test/helpers/org-dialog-check.mjs" > "$OD/out" 2> "$OD/err"
   is "org-dialog-check ran"          "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 71 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 78 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$OD/out"

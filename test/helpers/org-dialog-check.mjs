@@ -83,6 +83,16 @@ row('a question of an agent\'s own whose choices are its rows, numbered', 'not',
   on(`${RULE}\n ☐ Dialog\n\nWhich row should it pick?\n\n❯ 1. Exit Claude Code\n  2. Change login\n  3. Continue, and don't ask again for this pair\n\nEnter to select · ↑/↓ to navigate · Esc to cancel`));
 row('an empty pane', 'not', on(''));
 
+// ── A SESSION WITH A TITLE has it drawn into the composer's top rule, and the same line under a dialog
+// with no composer after it. Captured under a permission dialog and a question (claude-titled-*); under
+// this dialog it is put there here, in the shapes those captures have.
+const TITLES = [['a long run ahead of it', `${'─'.repeat(40)} fix the login page ─`], ['two glyphs', '── fix the login page ─'], ['cut to the pane', ' fix the login pa… ─'],
+  ['a run, and a status line under it', `${'─'.repeat(40)} fix the login page ─\n  ⏵⏵ bypass permissions on`]];
+for (const [name, line] of TITLES) {
+  row(`titled, ${name}: still on it, all three`, 'on it,on it,on it', [wide, narrow, second].map(x => on(`${x.trimEnd()}\n${line}`)).join(','));
+  if (!/\n/.test(line)) row(`...and an idle one that quotes it is not`, 'not,not', [quoted, second.split('\n').map(l => `  ${l}`).join('\n')].map(x => on(`⏺ It says:\n\n${x}\n\n${line}\n❯ \n${RULE}\n  ~/code/acme-api · 41% left`)).join(','));
+}
+
 // ── A WORDING THAT MOVED IS STILL NOT A PANE TO TYPE INTO ────────────────────
 // This reader leans to yes. Nothing may choose a row on its word (lib/org-dialog.mjs).
 row('the title reworded', 'on it', on(wide.replace('This session belongs to another organization', 'This conversation is from a different organization')));
