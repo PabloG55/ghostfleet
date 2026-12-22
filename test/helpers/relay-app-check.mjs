@@ -371,8 +371,12 @@ async function phone(browserLang, pageLang) {
       x.click(); return true;
     }, id), 10000, 50, 'the list\'s row for the machine, to open it');
     await until(async () => (await page()).frame, 15000);
-    // The client's language, once it has drawn: lang.js set it before anything was drawn.
-    return until(() => frameEval(() => (document.querySelector('button') ? document.documentElement.lang : null)), 40000, 200);
+    // The client's language, once it is IN. Its first paint is its own lock card, up until the first
+    // read it makes is answered (web/src/phone.jsx Root, passkey.js resume), and that card has
+    // buttons too: waiting for a button alone returned on it whenever the machine was slow to answer,
+    // and the lock row below then read a card that no lock had raised and that was about to go.
+    return until(() => frameEval(() => (document.querySelector('button') && !document.querySelector('.auth-card') ? document.documentElement.lang : null)),
+      40000, 200, 'the client past the lock card it boots on');
   };
   const back = async () => { await click(`‹ ${W.back}`); await until(async () => { const p = await page(); return !p.frame && p.machines.length > 0; }, 8000, 100, 'the list, after back'); };
   return { b, page, scan, open, back, frameEval, W };
@@ -489,9 +493,17 @@ try {
   // ── the client in the phone's frame speaks the phone's language ────────────────────────
   is('a Spanish page in an English browser: the client in its frame is Spanish', 'es', await p1.open(machine));
   await p1.frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
-  const lock = await until(() => p1.frameEval(() => [...document.querySelectorAll('.auth-card button')].map((x) => x.textContent.trim()).find((t) => /^(Unlock with|Desbloquear con) /.test(t)) || null), 15000);
+  // The button and the name are read off ONE card, in one evaluate. They were two, and a card that
+  // went between them read as a card naming no machine: "Desbloquear con | " on a slow runner, with
+  // the name on every card that was drawn. So a red here says which it was: no card at all, or a
+  // card with no name on it, and then what the frame was told at boot (loader.js mount).
+  const lock = await until(() => p1.frameEval(() => {
+    const c = document.querySelector('.auth-card');
+    const u = [...(c?.querySelectorAll('button') || [])].map((x) => (x.textContent.trim().match(/^(Unlock with|Desbloquear con) /) || [])[1]).find(Boolean);
+    return u ? { unlock: u, name: c.querySelector('.gate-origin')?.textContent || '', boot: window.gfBridge?.boot?.machine?.name || '' } : null;
+  }), 15000, 100, 'the lock card, once the machine refuses the session the page dropped');
   is('...its lock card too, naming the machine', 'Desbloquear con | acme-api',
-     `${(lock || '').replace(/ .*$/, '') === 'Desbloquear' ? 'Desbloquear con' : lock} | ${await p1.frameEval(() => document.querySelector('.auth-card .gate-origin')?.textContent || '')}`);
+     lock ? `${lock.unlock} | ${lock.name || `(a card with no name on it; the frame was booted for ${JSON.stringify(lock.boot)})`}` : 'no lock card');
   await shot(p1.b, 'phone-02-lock-card-es');
   // A language set in this machine's settings, through the frame's storage: the page keeps it for
   // this machine (loader.js save) and hands it back at the next boot.
