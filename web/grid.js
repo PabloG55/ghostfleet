@@ -53,9 +53,8 @@ export const STATUS = {
 export const STATUSES = ['need-you', 'working', 'ready', 'parked', 'idle', 'starting', 'unknown', 'limit', 'interrupted'];
 
 // ── text helpers ──────────────────────────────────────────────────────────
-// vis() counts CODE POINTS, exactly as the TUI does. Keeping the same (slightly wrong,
-// deliberately documented) ruler is the point: a different one would produce different
-// truncation and the two grids would disagree on where a branch name ends.
+// vis() counts CODE POINTS. The TUI counts cells (cellWidth, below), because its cards are padded
+// to a border; nothing here is.
 export function vis(s) { return [...s].length; }
 export function clip(s, w) { s = String(s ?? ''); return vis(s) <= w ? s : [...s].slice(0, Math.max(0, w - 1)).join('') + '…'; }
 export function humanAge(a) {

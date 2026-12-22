@@ -48,6 +48,11 @@ try { ({ lostSessions, serverStart, profileDirs } = await import(new URL('../lib
 // ../lib draws no card and everything else as before.
 let SYL = null;
 try { SYL = await import(new URL('../lib/since-you-left.mjs', import.meta.url)); } catch {}
+// HOW MANY CELLS A STRING TAKES, from the table the phone's pane view draws by, so there is one
+// answer to it. Loaded for the same reason too: a copy with no ../web counts characters, which is
+// what this file did for everything.
+let cellWidth = (s) => [...s].length;
+try { ({ cellWidth } = await import(new URL('../web/grid.js', import.meta.url))); } catch {}
 
 const HOME = os.homedir();
 // Everything is scoped to one Claude config dir (= one account/profile).
@@ -1427,20 +1432,28 @@ function schedule(session, whenStr, msg, sock = SOCK, dir = FLEET_DIR, env = nul
 }
 
 // ── text helpers ────────────────────────────────────────────────────────
-function vis(s) { return [...s].length; }
-function clip(s, w) { s = String(s ?? ''); return vis(s) <= w ? s : [...s].slice(0, Math.max(0, w - 1)).join('') + '…'; }
+// In CELLS, not characters: `✅` and `日` take two, and a card padded by characters pushed its own
+// right border out by one for each of them, and every card after it on the row.
+function vis(s) { return cellWidth(s); }
+function cutTo(s, w) {
+  let out = '', n = 0;
+  for (const ch of s) { n += vis(ch); if (n > w) break; out += ch; }
+  return out;
+}
+function clip(s, w) { s = String(s ?? ''); return vis(s) <= w ? s : w < 1 ? '' : cutTo(s, w - 1) + '…'; }
 function padEndV(s, w) { s = clip(s, w); return s + ' '.repeat(Math.max(0, w - vis(s))); }
-// The same two questions for a line that carries colour, whose codes take no cell. clip() would
-// count them, and would cut one in half.
-const SGR = /(\x1b\[[0-9;]*m)/;
-const isSgr = (t) => t.startsWith('\x1b[');
+// The same two questions for a line that carries colour, or a link (osc8), whose codes take no
+// cell. clip() would count them, and would cut one in half.
+const SGR = /(\x1b\[[0-9;]*m|\x1b\]8;[^\x1b\x07]*(?:\x1b\\|\x07))/;
+const isSgr = (t) => t.startsWith('\x1b');
+function visSgr(s) { return s.split(SGR).reduce((n, t) => n + (isSgr(t) ? 0 : vis(t)), 0); }
 function clipSgr(s, w) {
-  let left = Math.max(0, w - 1), out = '';
-  const parts = s.split(SGR);
-  if (parts.reduce((n, t) => n + (isSgr(t) ? 0 : vis(t)), 0) <= w) return s;
-  for (const t of parts) {
-    if (isSgr(t)) { out += t; continue; }
-    if (vis(t) > left) return out + [...t].slice(0, left).join('') + '…' + C.reset;
+  if (visSgr(s) <= w) return s;
+  let left = Math.max(0, w - 1), out = '', link = false;
+  for (const t of s.split(SGR)) {
+    if (isSgr(t)) { out += t; if (t[1] === ']') link = /^\x1b\]8;[^;]*;[^\x1b\x07]/.test(t); continue; }
+    // A link left open by the cut would run on over everything drawn after it.
+    if (vis(t) > left) return out + cutTo(t, left) + '…' + (link ? '\x1b]8;;\x1b\\' : '') + C.reset;
     out += t; left -= vis(t);
   }
   return out;
@@ -2298,6 +2311,7 @@ let labelInput = '';         // editable, pre-filled with the current label
 //   The card verbs (p, x, s, t …) stay inert for as long as a search is up, in both
 // steps — a query typed into what turns out to be the locked step must not pause or kill
 // whatever the cursor happens to sit on.
+let gTop = null, pTop = null;   // the first card row on screen, for the grid and for Projects (drawCards)
 let srchQ = null;            // null = no search; otherwise the query ('' just after `/`)
 let srchTyping = false;      // true = keys type into the query; false = locked, n/N/⏎ act
 function srchMatches() { return srchQ ? matchIndices(items, srchQ, it => it.card) : []; }
@@ -2354,6 +2368,115 @@ function buildItems() {
 
 function cols() { return Math.max(1, Math.floor(W() / (CW + 3))); }
 
+// ── THE CARD SCREENS' FRAME: never taller or wider than the terminal ────────────────────────
+// The grid and the Projects screen drew every row of cards they had, six lines each, and a key help
+// that wrapped. One line past the bottom scrolls the terminal, so from twenty-odd sessions up the
+// header was gone and the first row of cards was cut. And every redraw scrolled again: it paints from
+// the top over a picture that has already moved up, so in between, the selected card's lit top border
+// sat a line off the rest of its card.
+//   So a frame is LINES, each of which costs exactly one row (cut to the width, autowrap off while
+// they are written), and drawCards() below is handed the height before it draws a card.
+const EL = '\x1b[K';
+// One cell short of the edge, as the settings pages draw: a line that fills the last column leaves the
+// cursor waiting to wrap, and what the erase after it does from there depends on the terminal.
+function fitLine(l) { return clipSgr(l, W() - 1) + EL; }
+// The last line ends without a newline: on the bottom row, one scrolls the whole frame up.
+function drawFrame(lines) { out(`\x1b[?7l\x1b[H${lines.slice(0, H()).join('\n')}\x1b[J\x1b[?7h`); }
+
+// One screen line of a row of cards. EACH CARD AND ITS RIGHT BORDER GO AT THEIR OWN COLUMN, whatever
+// the text between them came to, because no table is right about every terminal: `⚠️` is one cell in
+// some and two in others, a family emoji two or six. A line holding any such character is filled in
+// first, or a text drawn narrower than it was counted would leave the last frame's cells showing.
+const UNSURE = /[\u0300-\u1fff\u200b-\u200f\u2e80-\u{10ffff}]|\p{Extended_Pictographic}/u;
+const toCol = (x) => `\x1b[${x}G`;
+function cardRowLine(cardsLines, li) {
+  return cardsLines.map((c, j) => {
+    const x = 1 + j * (CW + 3);
+    const [, look, body, border] = /^((?:\x1b\[[0-9;]*m)*)([^]*)([╮│╯](?:\x1b\[[0-9;]*m)*)$/.exec(c[li]);
+    const fill = UNSURE.test(body) ? (li ? ' ' : '─').repeat(CW + 1) + toCol(x + 1) : '';   // a rule stays a rule
+    return `${toCol(x)} ${look}${fill}${body}${toCol(x + CW + 2)}${border}`;
+  }).join('') + (cardsLines.length * (CW + 3) < W() ? EL : '');
+}
+// The key help, on the one line it has: as many entries as fit, the lowest rank first, in the order
+// they are listed. It used to wrap, and a second line of it is what pushed the header off.
+function keyHelp(keys, w) {
+  const kept = new Set();
+  let used = 1 - 3;                                    // the lead-in space; the first entry has no ' · '
+  for (const k of [...keys].sort((a, b) => a[0] - b[0])) {
+    const n = visSgr(k[1]) + 3;
+    if (kept.size && used + n > w) continue;
+    kept.add(k); used += n;
+  }
+  return `${C.dim} ${keys.filter(k => kept.has(k)).map(k => k[1]).join(' · ')}${C.reset}`;
+}
+// A question that must be answered keeps all of its words: where one line cannot hold it, it takes
+// two, because what a cut would lose is the end, and the end is which key says yes.
+function askLines(s) { return visSgr(s) < W() ? [s] : wrapSgr(s, W() - 2).map(l => ' ' + l); }
+// A card as one line, for a terminal that cannot hold a card: its title, and line `at` of its body.
+function cardAsRow(lines, selected, at) {
+  const plain = (l) => l.split(SGR).filter(t => !isSgr(t)).join('');
+  const color = /^(?:\x1b\[[0-9;]*m)*/.exec(lines[at])[0];
+  const title = plain(lines[0]).slice(1, -1).replace(/^─ /, '').replace(/ ?─*$/, '');
+  const text = plain(lines[at]).slice(1, -1).trim().replace(/ {2,}/g, '  ');
+  return `${selected ? `${C.bold}${C.white}▸ ` : '  '}${color}${padEndV(title, Math.max(12, Math.min(CW, W() - 18)))} ${text}${C.reset}`;
+}
+// WHAT THE LAST FRAME PUT WHERE, for the click and for the arrow keys: `at(x, y)` is the item under a
+// 1-based cell, or -1, and `nc` how many it drew side by side. Recorded by the drawing rather than
+// worked out again beside it. The hit-test had its own idea of where the cards start, and that was
+// wrong twice: when the ship went up, and again whenever `Since you left` was on the screen.
+let drawn = { nc: 1, at: () => -1 };
+// head: `line`, or the ship with `beside` where that still leaves room for every card. `note(room)`:
+// lines above the cards, at most `room` of them. `msg`: the prompt row, a blank line when there is
+// nothing to say. `card(i)`: item i's five lines; `at`: which of them says the most on its own.
+// `top` is the first card row on screen last time (null for the first frame); the new one is returned.
+function drawCards({ line, beside, note = () => [], msg, count, sel, top, card, at, keys }) {
+  const w = W(), h = H(), nc = cols(), rows = Math.ceil(count / nc);
+  const foot = keyHelp(keys, w - 1);
+  const above = note(Math.max(1, h - msg.length - 8));       // 8: the header, one row of cards, the keys
+  // The ship is the first thing to go. The cards are the point of both screens, not the logo.
+  const ship = bannerFits(above.length + msg.length + rows * 6);
+  const head = [...(ship ? banner(beside) : [line]), ...above, ...msg];
+  const all = head.length + rows * 6 <= h;                   // a row's sixth line is the gap under it
+  const n = all ? rows : Math.floor((h - head.length - 1) / 6);
+  if (n < 1 || w < CW + 3) {
+    // NOT ONE ROW OF CARDS FITS: a line each, windowed by the settings page's helper. What gives way as
+    // the rows run out is the keys, then the header; never a question, nor the row under the cursor.
+    const say = (msg.some(l => l) ? msg : above.slice(0, 1)).slice(0, h);
+    const keep = [...(h >= say.length + 2 ? [line] : []), ...say], tail = h >= say.length + 3 ? [foot] : [];
+    const room = h - keep.length - tail.length;
+    const shown = room > 0 ? windowLines([...Array(count).keys()], sel, room) : [];
+    drawFrame([...keep, ...shown.map(i => (typeof i === 'number' ? cardAsRow(card(i), i === sel, at) : i)), ...tail].map(fitLine));
+    drawn = { nc: 1, at: (x, y) => { const i = shown[y - 1 - keep.length]; return typeof i === 'number' ? i : -1; } };
+    return top;
+  }
+  // WHOLE ROWS, and as few of them as it takes to keep the selected card on the screen: the cards hold
+  // still while the cursor walks among them. The first frame has nothing to hold still, so it puts the
+  // card it opens on (the session just left) mid-window.
+  const row = Math.floor(sel / nc);
+  let t = Math.max(row - n + 1, Math.min(row, top ?? row - (n >> 1)));
+  t = Math.max(0, Math.min(t, rows - n));
+  const up = t * nc, down = Math.max(0, count - (t + n) * nc);
+  const lines = head.map(fitLine);
+  for (let r = t; r < t + n; r++) {
+    const cs = [];
+    for (let i = r * nc; i < Math.min(count, (r + 1) * nc); i++) cs.push(card(i));
+    for (let li = 0; li < 5; li++) lines.push(cardRowLine(cs, li));
+    if (r < t + n - 1) lines.push(EL);
+  }
+  // The gap under the last row says what is off the screen, both ways, so scrolling costs no row and
+  // moves no card. With nothing off the screen it is the blank line it always was, or gives way.
+  if (!all) lines.push(fitLine(`   ${C.dim}${[up && `↑ ${up} more above`, down && `↓ ${down} more below`].filter(Boolean).join(' · ')}${C.reset}`));
+  else if (lines.length + 2 <= h) lines.push(EL);
+  drawFrame([...lines, fitLine(foot)]);
+  drawn = { nc, at: (x, y) => {
+    const gy = y - 1 - head.length, gx = x - 2;
+    if (gy < 0 || gy >= n * 6 || gy % 6 >= 5 || gx < 0 || gx % (CW + 3) >= CW + 2 || gx >= nc * (CW + 3)) return -1;
+    const i = (t + Math.floor(gy / 6)) * nc + Math.floor(gx / (CW + 3));
+    return i < count ? i : -1;
+  } };
+  return t;
+}
+
 // ── SINCE YOU LEFT: the card at the top of the grid after an absence ───────────────────────
 // The grid is one of the owner's two surfaces (lib/since-you-left.mjs): its own keystrokes, and a
 // keystroke into any fleet pane (tmux's client_activity), say the owner is here. A return is the
@@ -2393,19 +2516,28 @@ const SINCE_MARK = { waiting: ['!', 'yellow'], blocked: ['×', 'red'], merged: [
 // A line that is a link (a PR) is an OSC 8 hyperlink: a terminal that knows them opens it on a
 // click, and one that does not prints the text alone.
 const osc8 = (href, text) => (/^https:\/\//.test(href || '') ? `\x1b]8;;${href}\x1b\\${text}\x1b]8;;\x1b\\` : text);
-function sinceLines() {
-  if (!sinceCard) return '';
+// As lines, and never more than `room` of them: it sits above the cards, and the cards keep a row
+// on the screen whatever happened while the owner was away. What does not fit joins the `more` count.
+function sinceLines(room) {
+  if (!sinceCard) return [];
   const w = Math.max(30, W() - 4);
   const hint = `${C.dim}  esc dismisses${C.reset}`;
-  if (sinceCard.loading) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — reading what happened…${C.reset}${hint}\x1b[K\n\x1b[K\n`;
-  if (sinceCard.failed) return ` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — could not be read: ${clip(sinceCard.failed, w - 40)}${C.reset}${hint}\x1b[K\n\x1b[K\n`;
-  let b = ` ${C.yellow}${C.bold}${clip(sinceCard.head || 'Since you left', w - 16)}${C.reset}${hint}\x1b[K\n`;
-  for (const l of sinceCard.lines || []) {
-    const [m, col] = SINCE_MARK[l.kind] || ['·', 'dim'];
-    b += `   ${C[col] || ''}${m}${C.reset} ${osc8(l.href, clip(l.text, w - 4))}\x1b[K\n`;
-  }
-  if (sinceCard.more > 0) b += `   ${C.dim}… and ${sinceCard.more} more${C.reset}\x1b[K\n`;
-  return b + '\x1b[K\n';
+  if (sinceCard.loading) return [` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — reading what happened…${C.reset}${hint}`, ''].slice(0, room);
+  if (sinceCard.failed) return [` ${C.yellow}${C.bold}Since you left${C.reset}${C.dim} — could not be read: ${clip(sinceCard.failed, w - 40)}${C.reset}${hint}`, ''].slice(0, room);
+  const head = ` ${C.yellow}${C.bold}${clip(sinceCard.head || 'Since you left', w - 16)}${C.reset}${hint}`;
+  if (room < 3) return [head, ''].slice(0, room);
+  const all = sinceCard.lines || [], extra = Math.max(0, sinceCard.more || 0);
+  const n = all.length + (extra ? 3 : 2) <= room ? all.length : room - 3;
+  const more = extra + all.length - n;
+  return [
+    head,
+    ...all.slice(0, n).map((l) => {
+      const [m, col] = SINCE_MARK[l.kind] || ['·', 'dim'];
+      return `   ${C[col] || ''}${m}${C.reset} ${osc8(l.href, clip(l.text, w - 4))}`;
+    }),
+    ...(more ? [`   ${C.dim}… and ${more} more${C.reset}`] : []),
+    '',
+  ];
 }
 
 function renderGrid() {
@@ -2413,7 +2545,6 @@ function renderGrid() {
   // and interrupted are separate buckets there and never folded into ready.
   const { need_you: need, working: work, ready, parked, limit: limited, interrupted: cut }
     = statusCounts(cards);
-  let buf = '\x1b[H';
   const crumb = SUB ? ` ${C.bold}› ${SUB}${C.reset}${C.dim} (sub-lead)${C.reset}` : '';
   const header = ` ${C.bold}ghostfleet${C.reset} ${C.dim}[${PROFILE}:${Z}]${C.reset}${crumb}   ` +
     `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
@@ -2422,89 +2553,79 @@ function renderGrid() {
     (parked ? ` · ${C.grey}${parked} parked${C.reset}` : '');
   // Same banner as the Projects screen, with the live counts beside the ship. Falls
   // back to the one-line header on a window too small to spend the rows on.
-  buf += banner([
+  const beside = [
     `${C.bold}ghostfleet${C.reset} ${C.dim}[${PROFILE}:${Z}]${C.reset}${crumb}`,
     `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
       (parked ? ` · ${C.grey}${parked} parked${C.reset}` : ''),
-  ]) ?? (header + '\x1b[K\n');
-  buf += sinceLines();
+  ];
+  let msg = [''];
   const killW = confirmKill ? cards.find(c => c.name === confirmKill)?.workers : null;
   if (confirmReopen)
-    buf += `${C.yellow}${C.bold} reopen all ${confirmReopen.length} lost session${confirmReopen.length === 1 ? '' : 's'} in this fleet?${C.reset}` +
-           `${C.yellow} each on its own conversation, one at a time · y = yes · any other key = cancel${C.reset}\x1b[K\n`;
+    msg = askLines(`${C.yellow}${C.bold} reopen all ${confirmReopen.length} lost session${confirmReopen.length === 1 ? '' : 's'} in this fleet?${C.reset}` +
+           `${C.yellow} each on its own conversation, one at a time · y = yes · any other key = cancel${C.reset}`);
   else if (confirmKill && killW?.total)
     // THE ASK. A sub-lead does not go alone: its workers are stopped with it and their
     // worktrees reclaimed where fleet-clean's gates say that is safe (fleet-stop --children).
-    buf += `${C.red}${C.bold} stop sub-lead '${confirmKill}' AND its ${killW.total} worker${killW.total === 1 ? '' : 's'} (worktrees reclaimed where safe)?${C.reset}` +
-           `${C.red} y = yes · any other key = cancel${C.reset}\x1b[K\n`;
+    msg = askLines(`${C.red}${C.bold} stop sub-lead '${confirmKill}' AND its ${killW.total} worker${killW.total === 1 ? '' : 's'} (worktrees reclaimed where safe)?${C.reset}` +
+           `${C.red} y = yes · any other key = cancel${C.reset}`);
   else if (confirmKill && cards.find(c => c.name === confirmKill)?.lost)
-    buf += `${C.red}${C.bold} dismiss lost session '${confirmKill}'?${C.reset}${C.red} forgets the card; the conversation stays on disk · y = yes · any other key = cancel${C.reset}\x1b[K\n`;
+    msg = askLines(`${C.red}${C.bold} dismiss lost session '${confirmKill}'?${C.reset}${C.red} forgets the card; the conversation stays on disk · y = yes · any other key = cancel${C.reset}`);
   else if (confirmKill)
-    buf += `${C.red}${C.bold} kill session '${confirmKill}'?${C.reset}${C.red} y = yes · any other key = cancel${C.reset}\x1b[K\n`;
+    msg = askLines(`${C.red}${C.bold} kill session '${confirmKill}'?${C.reset}${C.red} y = yes · any other key = cancel${C.reset}`);
   else if (confirmWt)
-    // Clip to what actually fits beside the key hint: a line that wraps pushes the
-    // whole card grid down a row and reflows it under you as you read it.
-    buf += confirmWt.busy
+    msg = askLines(confirmWt.busy
       ? `${C.yellow}${C.bold} removing worktree '${path.basename(confirmWt.path)}'…${C.reset}` +
-        `${C.yellow} deleting the checkout — this can take a minute on a big one${C.reset}\x1b[K\n`
+        `${C.yellow} deleting the checkout — this can take a minute on a big one${C.reset}`
       : confirmWt.force
       ? `${C.red}${C.bold} ${clip(confirmWt.msg, Math.max(20, W() - 40))}${C.reset}` +
-        `${C.red} — f = remove anyway · any key = cancel${C.reset}\x1b[K\n`
+        `${C.red} — f = remove anyway · any key = cancel${C.reset}`
       : `${C.red}${C.bold} remove worktree '${path.basename(confirmWt.path)}' (${confirmWt.branch})?${C.reset}` +
-        `${C.red} y = yes · any other key = cancel${C.reset}\x1b[K\n`;
+        `${C.red} y = yes · any other key = cancel${C.reset}`);
   else if (srchQ != null)
-    buf += searchLine() + '\x1b[K\n';
+    msg = [searchLine()];
   else if (wtRmMsg)
-    buf += `${C.yellow}${C.bold} ${clip(wtRmMsg, Math.max(20, W() - 2))}${C.reset}\x1b[K\n`;
-  else if (!cards.length && !jumpStage)
+    msg = [`${C.yellow}${C.bold} ${wtRmMsg}${C.reset}`];
+  else if (jumpStage)
+    msg = [jumpHint()];
+  else if (!cards.length)
     // STEP 3 OF THE FIRST-RUN PATH, and it lands here rather than on the Projects screen
     // because this is where the key works. A project with no sessions draws exactly one
     // card, `+ new session`, which says what it is and not that `n` is how you get one —
     // and `n` is the whole point of the screen. The line costs a row that was already
     // blank (it is the slot the confirm prompts use), and only on a fleet with nothing
     // running, so it cannot crowd a screen anyone is actually working on.
-    buf += ` ${C.green}nothing running yet${C.reset} ${C.dim}— press ${C.reset}n${C.dim} to start your first session, or ${C.reset}w${C.dim} to cut a worktree for one${C.reset}\x1b[K\n`;
-  else
-    buf += (jumpStage ? jumpHint() : '') + '\x1b[K\n';
-  const nc = cols();
+    msg = askLines(` ${C.green}nothing running yet${C.reset} ${C.dim}— press ${C.reset}n${C.dim} to start your first session, or ${C.reset}w${C.dim} to cut a worktree for one${C.reset}`);
   const hits = new Set(srchMatches());
   const hlOf = (idx) => srchQ ? { q: srchQ, hit: hits.has(idx) } : null;
-  for (let i = 0; i < items.length; i += nc) {
-    const rowItems = items.slice(i, i + nc);
-    const linesPerCard = rowItems.map((it, j) => {
-      const idx = i + j;
-      return it.newCard ? newCardLines(idx === sel)
-           : it.freeWt  ? freeCardLines(it.freeWt, idx === sel, idx, hlOf(idx))
-           : cardLines(it.card, idx === sel, idx, hlOf(idx));
-    });
-    for (let li = 0; li < 5; li++) {
-      buf += ' ' + linesPerCard.map(lc => lc[li]).join(' ') + '\x1b[K\n';
-    }
-    buf += '\x1b[K\n';
-  }
   // `x` means two different things depending on what's selected, so the footer says
   // which one it means RIGHT NOW rather than making you find out by pressing it.
   const xVerb = items[sel]?.freeWt ? 'x remove wt' : 'x kill';
-  // Only when there is something to reopen: a key nobody can use is a word the eye skips.
-  const rVerb = cards.some(c => c.lost) ? 'R reopen all lost · ' : '';
   // N EARNS ITS OWN ENTRY, next to `n`, for the same reason `p pause · P resume` has two:
   // the shift variant is not guessable from the base one. It was bound and documented on
   // the picker's own header and nowhere a person looks BEFORE pressing something —
   // reported as not being able to find it at all, after landing on what looked like a
   // duplicate of master.
-  //   Measured rather than eyeballed, because CLAUDE.md is full of rows that fit at one
-  // width and clip at another: this footer WRAPS, it never truncates, and nothing sizes
-  // the card area against its height. At 8 cards in 24 rows it costs one more wrapped
-  // line between 93 and 106 columns and none above; at 80 the banner was already being
-  // pushed off by the footer as it stood, which is its own problem and not this one.
-  buf += SUB
-    ? `${C.dim} ↑↓←→/hjkl move · / find · ⏎/1-9 enter · t stack · s sched · p pause · P resume · ${xVerb} · ${rVerb}, settings · ` +
-      `Ctrl-t term · Ctrl-n edit · Ctrl-f jump · Ctrl-p/Q projects · q/\` up to the top grid${C.reset}\x1b[K\n`
-    : `${C.dim} ↑↓←→/hjkl move · / find · ⇧hjkl reorder · ⏎/1-9 enter · n new · N parallel · w worktree · t stack · ` +
-         `s sched · p pause · P resume · ${xVerb} · ${rVerb}, settings · Ctrl-t term · Ctrl-n edit · Ctrl-f jump · ` +
-         `Ctrl-p/Q projects · q/\` back${C.reset}\x1b[K\n`;
-  buf += '\x1b[J'; // clear from cursor to end of screen
-  out(buf);
+  //   THE RANK IS WHAT A NARROW WINDOW KEEPS (keyHelp): the way in, out and to a session first, then
+  // what starts and ends one. Last come the keys a reader would try anyway (the arrows) or that
+  // another screen also names (the tabs, the jump).
+  const keys = [
+    [12, '↑↓←→/hjkl move'], [2, '/ find'], ...(SUB ? [] : [[16, '⇧hjkl reorder']]), [1, '⏎/1-9 enter'],
+    ...(SUB ? [] : [[3, 'n new'], [5, 'N parallel'], [7, 'w worktree']]),
+    [11, 't stack'], [13, 's sched'], [14, 'p pause · P resume'], [4, xVerb],
+    // Only when there is something to reopen: a key nobody can use is a word the eye skips.
+    ...(cards.some(c => c.lost) ? [[6, 'R reopen all lost']] : []),
+    [8, ', settings'], [15, 'Ctrl-t term'], [15, 'Ctrl-n edit'], [10, 'Ctrl-f jump'], [9, 'Ctrl-p/Q projects'],
+    [0, SUB ? 'q/` up to the top grid' : 'q/` back'],
+  ];
+  gTop = drawCards({
+    line: header, beside, note: sinceLines, msg, count: items.length, sel, top: gTop, keys, at: 1,
+    card: (idx) => {
+      const it = items[idx];
+      return it.newCard ? newCardLines(idx === sel)
+           : it.freeWt  ? freeCardLines(it.freeWt, idx === sel, idx, hlOf(idx))
+           : cardLines(it.card, idx === sel, idx, hlOf(idx));
+    },
+  });
 }
 
 function renderPicker() {
@@ -3047,7 +3168,7 @@ function jumpKey(key) {
 }
 
 function moveGrid(d) {
-  const nc = cols();
+  const nc = drawn.nc;
   let n = sel;
   if (d === 'left') n--; else if (d === 'right') n++;
   else if (d === 'up') n -= nc; else if (d === 'down') n += nc;
@@ -3060,31 +3181,11 @@ function parseMouse(key) {
   const m = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/.exec(key);
   return m ? { button: +m[1], x: +m[2], y: +m[3], press: m[4] === 'M' } : null;
 }
-// 1-based row of the first card line, on BOTH screens: the header (the ship when it
-// fits, otherwise one line) plus the confirm/jump row under it.
-//
-// This was hardcoded to 3, which stopped being true the day the ship went up — the
-// banner landed after clickable cards did and nothing told the hit-test. On any window
-// wide enough to fly it, every click resolved a whole card-row too low: usually onto
-// nothing at all (so the click looked simply dead), and on a fuller grid onto the wrong
-// session. Derive it from the same predicate the renderer uses, so the two cannot
-// disagree again.
-function firstCardRow() { return (bannerFits() ? SHIP.length : 1) + 2; }
-// index of the card under terminal cell (x,y) on a header+card-grid screen, or -1.
-// Each card block is 5 lines + 1 blank (6 rows); cards CW+2 wide with a 1-col gap and
-// 1 leading column.
-function cardAt(x, y, nc) {
-  const gy = y - firstCardRow(); if (gy < 0 || gy % 6 >= 5) return -1;
-  const gx = x - 2; if (gx < 0 || gx % (CW + 3) >= CW + 2) return -1;
-  const col = Math.floor(gx / (CW + 3)); if (col >= nc) return -1;
-  return Math.floor(gy / 6) * nc + col;
-}
-
 function onKey(key) {
   const mev = parseMouse(key);
   if (mev) {
-    if (mode === 'grid' && mev.press && mev.button === 0 && !confirmKill && !confirmWt && !confirmReopen) {
-      const idx = cardAt(mev.x, mev.y, cols());
+    if (mode === 'grid' && !gSettings && mev.press && mev.button === 0 && !confirmKill && !confirmWt && !confirmReopen) {
+      const idx = drawn.at(mev.x, mev.y);
       if (idx >= 0 && idx < items.length) {
         sel = idx;
         const it = items[sel];
@@ -3198,7 +3299,7 @@ function onKey(key) {
       // Not in a sub-grid: the order file is the TOP grid's numbering, and writing it from
       // a list of four children would drop every other session out of it.
       if (it?.card && !SUB) {
-        const nc = cols();
+        const nc = drawn.nc;
         const delta = key === 'H' ? -1 : key === 'L' ? 1 : key === 'K' ? -nc : nc;
         const ni = reorderSession(it.card.name, delta);
         buildItems(); if (ni >= 0) sel = ni;      // cards lead `items`, so index == index
@@ -3717,30 +3818,20 @@ const SHIP = [
   '▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀      ',
   '  ▀▀▀█████████████████▀▀        ',
 ];
-// Costs eight rows, a real bite out of a short window — and the cards are the
-// point of this screen, not the logo. Below either threshold, fall back to the plain
-// one-line header rather than pushing projects off the bottom.
 // Costs eight rows, a real bite out of a short window — and the cards are the point
-// of both screens. Below either threshold, fall back to the caller's one-liner.
-// Separate from banner() because the CLICK hit-test needs the same answer: this is
-// what decides whether the cards start at row 3 or row 10.
-function bannerFits() {
+// of both screens. Below either threshold, and whenever the `rest` of the frame needs the
+// rows, the caller draws its one-line header instead.
+function bannerFits(rest = 0) {
   const shipW = Math.max(...SHIP.map(l => l.length));
-  return W() >= shipW + 44 && H() >= 26;
+  return W() >= shipW + 44 && H() >= Math.max(26, SHIP.length + rest);
 }
 function banner(beside) {
-  if (!bannerFits()) return null;
   // Ship first, text immediately to its right. Pinning the ship to the far edge was
   // tried and reads as marooned on a wide terminal: the cards start at the left
   // margin, so a header that starts there too is the only one that looks attached
   // to them.
   const pad = Math.max(0, Math.floor((SHIP.length - beside.length) / 2));
-  const text = [...Array(pad).fill(''), ...beside];
-  let out = '';
-  for (let i = 0; i < SHIP.length; i++) {
-    out += ` ${C.white}${SHIP[i]}${C.reset}   ${text[i] || ''}\x1b[K\n`;
-  }
-  return out;
+  return SHIP.map((l, i) => ` ${C.white}${l}${C.reset}   ${beside[i - pad] || ''}`);
 }
 
 function readProjects() {
@@ -4262,53 +4353,56 @@ function phoneReady() {
   return _phoneReady;
 }
 function pRenderFirstRun() {
-  let buf = '\x1b[H';
   const profTag = (PROFILE && PROFILE !== 'work') ? ` ${C.yellow}${PROFILE}${C.reset}` : '';
-  buf += banner([`${C.bold}ghostfleet${C.reset}${profTag}`, `${C.dim}— first run${C.reset}`])
-      ?? ` ${C.bold}ghostfleet${C.reset}${profTag} ${C.dim}— first run${C.reset}\x1b[K\n`;
-  buf += `\x1b[K\n`;
-  buf += ` ${C.bold}No projects yet.${C.reset} ${C.dim}A project is a folder this watches — a git repo, or one folder holding several checkouts of it.${C.reset}\x1b[K\n\x1b[K\n`;
+  const title = ` ${C.bold}ghostfleet${C.reset}${profTag} ${C.dim}— first run${C.reset}`;
+  const intro = askLines(` ${C.bold}No projects yet.${C.reset} ${C.dim}A project is a folder this watches — a git repo, or one folder holding several checkouts of it.${C.reset}`);
   const steps = [
     boxCard('1 · pick a folder', ['your repo, or the', 'folder its checkouts', 'live in'], C.green, true),
     boxCard('2 · name it', ['what the fleet calls', 'it — defaults to the', "folder's own name"], C.cyan, false),
     boxCard('3 · press n', ['starts your first', 'session in that', 'checkout'], C.grey, false),
   ];
-  for (let li = 0; li < 5; li++) buf += ' ' + steps.map(l => l[li]).join(' ') + '\x1b[K\n';
-  buf += '\x1b[K\n';
+  const boxes = [];
+  if (W() >= CW + 3) for (let i = 0; i < steps.length; i += cols())
+    for (let li = 0; li < 5; li++) boxes.push(cardRowLine(steps.slice(i, i + cols()), li));
   const armed = pQuitArmed && Date.now() - pQuitArmed < QUIT_WINDOW;
   const quit = armed ? `${C.yellow}${C.bold}press ⌃C again to quit${C.reset}${C.dim}` : '⌃C ⌃C quit';
-  buf += `${C.dim} ⏎ start · c clone a repo instead · ${quit}${C.reset}\x1b[K\n\x1b[K\n`;
-  // ^N opens the editor on a session's folder, and without one it fails from inside tmux
-  // with nothing but `returned 1` — on a first install, where nobody knows ^N is ours.
-  // Said here once, before it is pressed, rather than after.
-  if (!editorFound()) buf += ` ${C.yellow}No editor for ^N:${C.reset}${C.dim} '${editorName()}' is not installed — re-run the installer to add Neovim, or set CLAUDE_FLEET_EDITOR.${C.reset}\x1b[K\n`;
-  buf += ` ${C.dim}Just looking? ${C.reset}ghostfleet demo${C.dim} builds three throwaway projects to explore — it touches nothing of yours.${C.reset}\x1b[K\n`;
-  // ONLY WHEN IT IS USEFUL. Somebody who enrolled a phone months ago does not need to be
-  // told this every time they empty their projects list, and a first-run screen that
-  // lectures is one people learn to read past. Same rule as the demo line above it: it is
-  // an offer, not an instruction, so it sits under the steps rather than becoming one.
-  buf += phoneReady() ? '\x1b[K\n\x1b[J'
-    : ` ${C.dim}On your phone too? ${C.reset}fleet-phone${C.dim} — serve it over your tailnet, install it, answer a prompt from your pocket.${C.reset}\x1b[K\n\x1b[J`;
-  out(buf);
+  const keys = keyHelp([[0, '⏎ start'], [2, 'c clone a repo instead'], [1, quit]], W() - 1);
+  const tips = [
+    // ^N opens the editor on a session's folder, and without one it fails from inside tmux
+    // with nothing but `returned 1` — on a first install, where nobody knows ^N is ours.
+    // Said here once, before it is pressed, rather than after.
+    ...(editorFound() ? [] : askLines(` ${C.yellow}No editor for ^N:${C.reset}${C.dim} '${editorName()}' is not installed — re-run the installer to add Neovim, or set CLAUDE_FLEET_EDITOR.${C.reset}`)),
+    ...askLines(` ${C.dim}Just looking? ${C.reset}ghostfleet demo${C.dim} builds three throwaway projects to explore — it touches nothing of yours.${C.reset}`),
+    // ONLY WHEN IT IS USEFUL. Somebody who enrolled a phone months ago does not need to be
+    // told this every time they empty their projects list, and a first-run screen that
+    // lectures is one people learn to read past. Same rule as the demo line above it: it is
+    // an offer, not an instruction, so it sits under the steps rather than becoming one.
+    ...(phoneReady() ? [] : askLines(` ${C.dim}On your phone too? ${C.reset}fleet-phone${C.dim} — serve it over your tailnet, install it, answer a prompt from your pocket.${C.reset}`)),
+  ];
+  // The fullest of these the height holds: the ship goes first, then the tips and the gaps, then the
+  // boxes, and the title and the keys stay.
+  const f = (ls) => ls.map(fitLine), gap = EL, full = [gap, ...f(intro), gap, ...boxes, gap, ...f([keys]), gap, ...f(tips)];
+  const frames = [
+    ...(bannerFits() ? [[...f(banner([`${C.bold}ghostfleet${C.reset}${profTag}`, `${C.dim}— first run${C.reset}`])), ...full]] : []),
+    [...f([title]), ...full],
+    [...f([title, ...intro]), ...boxes, ...f([keys])],
+    f([title, ...intro, keys]),
+    f([title, keys]),
+  ];
+  drawFrame(frames.find(x => x.length <= H()) || frames[frames.length - 1]);
 }
 function pRender() {
   if (pSettings) return pRenderSettings();
   if (pSchedFor) return pRenderSchedule();
   if (pFirstRun && !pConfirmRemove) return pRenderFirstRun();
-  let buf = '\x1b[H';
   const profTag = (PROFILE && PROFILE !== 'work') ? ` ${C.yellow}${PROFILE}${C.reset}` : '';
-  buf += banner([`${C.bold}ghostfleet${C.reset}${profTag}`, `${C.dim}— projects${C.reset}`])
-      ?? ` ${C.bold}ghostfleet${C.reset}${profTag} ${C.dim}— projects${C.reset}\x1b[K\n`;
-  buf += pConfirmRemove
-    ? `${C.red}${C.bold} remove '${pConfirmRemove}' from projects?${C.reset}${C.red} y = yes · any other key = cancel${C.reset}\x1b[K\n`
-    : pSrchQ != null ? searchLineOf(pSrchQ, pSrchTyping, pSrchMatches(), pSel, 'project') + '\x1b[K\n'
-    : (jumpStage ? jumpHint() : '') + '\x1b[K\n';
-  const nc = cols();
+  const msg = pConfirmRemove
+    ? askLines(`${C.red}${C.bold} remove '${pConfirmRemove}' from projects?${C.reset}${C.red} y = yes · any other key = cancel${C.reset}`)
+    : [pSrchQ != null ? searchLineOf(pSrchQ, pSrchTyping, pSrchMatches(), pSel, 'project') : jumpStage ? jumpHint() : ''];
   const hits = new Set(pSrchMatches());
-  for (let i = 0; i < pItems.length; i += nc) {
-    const row = pItems.slice(i, i + nc);
-    const lines = row.map((it, j) => {
-      const sel = i + j === pSel;
+  // Asked only of the cards on the screen: each one reads every session its project has.
+  const card = (i) => {
+      const it = pItems[i], sel = i === pSel;
       if (it.add) return boxCard('+ add project', ['choose a root', 'folder…', 'c clone a repo'], C.yellow, sel);
       const st = projectStatus(it.project);
       let line, color;
@@ -4348,25 +4442,27 @@ function pRender() {
         : (live && live !== want)
         ? `${it.project.profile} · ${live}→${want}`
         : (it.project.agent ? `${it.project.profile} · ${it.project.agent}` : it.project.profile);
-      const num = i + j < 9 ? `${i + j + 1} ` : '';
+      const num = i < 9 ? `${i + 1} ` : '';
       const shown = it.project.path.replace(HOME, '~'), folder = path.basename(it.project.path);
       // The folder is marked only where it says something the title does not.
       const hl = pSrchQ == null ? null : {
-        q: pSrchQ, hit: hits.has(i + j),
+        q: pSrchQ, hit: hits.has(i),
         title: [num.length, num.length + it.project.name.length],
         row1: folder !== it.project.name && shown.endsWith(folder) ? [shown.length - folder.length, shown.length] : null,
       };
       return boxCard(`${num}${it.project.name}`, [who, shown, line], color, sel, hl);
-    });
-    for (let li = 0; li < 5; li++) buf += ' ' + lines.map(l => l[li]).join(' ') + '\x1b[K\n';
-    buf += '\x1b[K\n';
-  }
+  };
   const armed = pQuitArmed && Date.now() - pQuitArmed < QUIT_WINDOW;
   const quit = armed
     ? `${C.yellow}${C.bold}press ⌃C again to quit${C.reset}${C.dim}`
     : '⌃C ⌃C quit';
-  buf += `${C.dim} ↑↓←→/hjkl move · / find · ⇧hjkl reorder · ⏎/1-9 open · Ctrl-f jump · Ctrl-s sessions · s schedule · , settings · x remove · ${quit}${C.reset}\x1b[K\n\x1b[J`;
-  out(buf);
+  pTop = drawCards({
+    line: ` ${C.bold}ghostfleet${C.reset}${profTag} ${C.dim}— projects${C.reset}`,
+    beside: [`${C.bold}ghostfleet${C.reset}${profTag}`, `${C.dim}— projects${C.reset}`],
+    msg, count: pItems.length, sel: pSel, top: pTop, card, at: 3,
+    keys: [[8, '↑↓←→/hjkl move'], [2, '/ find'], [9, '⇧hjkl reorder'], [1, '⏎/1-9 open'], [6, 'Ctrl-f jump'],
+           [4, 'Ctrl-s sessions'], [7, 's schedule'], [3, ', settings'], [5, 'x remove'], [0, quit]],
+  });
 }
 // settings page: per-project toggle for the worker→master auto-nudge (notify-lead)
 //
@@ -4484,16 +4580,16 @@ function pRenderSchedule() {
   buf += `${C.dim} ⏎ schedule · empty + ⏎ clears a pending one · esc/\` back${C.reset}\x1b[K\n\x1b[J`;
   out(buf);
 }
-function pMove(d) { const nc = cols(); let n = pSel; if (d === 'left') n--; else if (d === 'right') n++; else if (d === 'up') n -= nc; else if (d === 'down') n += nc; if (n >= 0 && n < pItems.length) pSel = n; }
+function pMove(d) { const nc = drawn.nc; let n = pSel; if (d === 'left') n--; else if (d === 'right') n++; else if (d === 'up') n -= nc; else if (d === 'down') n += nc; if (n >= 0 && n < pItems.length) pSel = n; }
 function onKeyProjects(key) {
   const mev = parseMouse(key);
   if (mev) {
-    // On the first-run screen the three boxes are STEPS, not projects, so cardAt would
-    // resolve a click to a project index that does not exist. Any click there means the
+    // On the first-run screen the three boxes are STEPS, not projects, so a click there
+    // has no project index to resolve to. Any click there means the
     // one thing the screen offers.
     if (mev.press && mev.button === 0 && pFirstRun && !pSettings && !pSchedFor && !pConfirmRemove) return finish('firstproject');
     if (mev.press && mev.button === 0 && !pConfirmRemove && !pSchedFor && !pSettings) {
-      const idx = cardAt(mev.x, mev.y, cols());
+      const idx = drawn.at(mev.x, mev.y);
       if (idx >= 0 && idx < pItems.length) {
         pSel = idx;
         const it = pItems[pSel];
@@ -4571,7 +4667,7 @@ function onKeyProjects(key) {
   else if (key === 'H' || key === 'L' || key === 'K' || key === 'J') {
     const it = pItems[pSel];
     if (it?.project) {
-      const nc = cols();
+      const nc = drawn.nc;
       const delta = key === 'H' ? -1 : key === 'L' ? 1 : key === 'K' ? -nc : nc;
       const ni = reorderProject(it.project.name, delta);
       pBuild(); if (ni >= 0) pSel = ni;
@@ -5295,5 +5391,8 @@ if (SCREEN === 'projects') {
   // An OPEN is a return too (sinceCheck): the launcher typed into a shell is not a fleet pane.
   sinceSampleTmux(true); sinceCheck('open');
   if (!checkJump()) render();
+  // At once, as on the other screens: until the next tick a shrink leaves the old frame's top cut off,
+  // and the forms have no tick at all.
+  process.stderr.on('resize', () => render());
   timer = setInterval(() => { sinceSampleTmux(); if (mode === 'grid') { buildItems(); if (checkJump()) return; render(); } }, 1200);
 }

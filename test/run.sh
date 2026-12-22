@@ -7241,6 +7241,143 @@ else
   skip "grid clicks" "tmux missing"
 fi
 
+# ── the card screens fit their terminal ──────────────────────────────────────
+# Reported at five columns by eight rows: header gone, the first cards cut, the selected card's
+# top border a line off. Every row of cards was drawn, six lines each, and one line past the bottom
+# scrolls a terminal, on this frame and again on the next. test/helpers/card-screen.mjs reads the
+# drawn pane; `ok 40` is the header on the first row, the key help on one line, no card cut, and
+# forty cards either drawn or counted as above and below.
+group "the card screens fit their terminal (real TUI, keys sent)"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  CF="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$CF/fleet" "$CF/three" "$CF/wd" "$CF/home/.config/ghostfleet" "$CF/home/.claude/fleet"
+  US=$'\x1f'; CFN=0; CFD=""
+  # 39 sessions and `+ new session`. One tmux command, or forty starts cost more than the rows do.
+  tmux -L cffitmany kill-server 2>/dev/null; tmux -L cffitfew kill-server 2>/dev/null
+  cfnew=(new-session -d -s master -c "$CF/wd" "sleep 900")
+  for n in $(seq -w 1 39); do cfnew+=(';' new-session -d -s "task-$n" -c "$CF/wd" "sleep 900"); done
+  tmux -L cffitmany -f /dev/null "${cfnew[@]}" 2>/dev/null
+  tmux -L cffitfew -f /dev/null new-session -d -s master -c "$CF/wd" "sleep 900" ';' new-session -d -s task-01 -c "$CF/wd" "sleep 900" ';' new-session -d -s task-02 -c "$CF/wd" "sleep 900" 2>/dev/null
+  # Titles one cell off each way a title can be: too long, and with glyphs two cells wide.
+  printf '✅ a session title that is too long for its card\n' > "$CF/fleet/cffitmany.task-02.label"
+  printf '日本 notes\n'                                       > "$CF/fleet/cffitmany.task-03.label"
+  i=1; while [ "$i" -le 30 ]; do printf 'proj-%02d\t%s/wd\twork\n' "$i" "$CF"; i=$((i+1)); done > "$CF/projects"
+
+  cfcap()  { tmux -L "$CFD" capture-pane -p 2>/dev/null; }
+  cfask()  { node "$ROOT/test/helpers/card-screen.mjs" "$CFD" "$@"; }
+  cfkey()  { tmux -L "$CFD" send-keys "$@" 2>/dev/null; }
+  # A server per arm, so none connects to the one before it while it exits. NOT redirecting stderr:
+  # the screen reads its size from there.
+  cfstart() {          # $1 cols  $2 rows  $3 what to draw (many | few | since | projects)
+    [ -n "$CFD" ] && tmux -L "$CFD" kill-server 2>/dev/null
+    CFN=$((CFN+1)); CFD="cffitd$CFN"; : > "$CF/choice"
+    local run dir="$CF/fleet"
+    case "$3" in
+      many|since) run="cffitmany" ;;
+      few)        run="cffitfew"; dir="$CF/three" ;;
+      projects)   run="- --screen projects" ;;
+    esac
+    tmux -L "$CFD" -f /dev/null new-session -d -x "$1" -y "$2" -e HOME="$CF/home" -e CLAUDE_FLEET_DIR="$dir" -e CLAUDE_FLEET_SCOPE=acme-api \
+      -e CLAUDE_FLEET_ROOT= -e CLAUDE_FLEET_PROJECTS="$CF/projects" -e FLEET_HOLDS_FILE="$CF/holds.json" \
+      "node '$ROOT/bin/fleet-grid.mjs' $run > '$CF/choice'; sleep 300" 2>/dev/null
+    wait_for 30 "the cards to be drawn" 'grep -qE "╰─|▸" <<< "$(cfcap)"' || bad "a card screen comes up at $1x$2" "cards" "nothing drawn"
+  }
+  cfclick() {          # $1 title -> the choice a click on that card makes
+    local xy; xy="$(cfask at "$1")"
+    cfkey -l "$(printf '\033[<0;%s;%sM' "${xy% *}" "${xy#* }")"
+    wait_for 15 "the choice" '[ -s "$CF/choice" ]' || true
+    cat "$CF/choice"
+  }
+
+  for s in "200 50" "140 40" "140 24" "80 24"; do
+    read -r cw ch <<< "$s"; at="${cw}x$ch"
+    cfstart "$cw" "$ch" few
+    is "$at, 3 cards: the whole screen is there"         "ok 3"  "$(cfask fits 'ok 3')"
+    is "...with nothing said to be off it"               "0"     "$(grep -cE '[↑↓] [0-9]+ more' <<< "$(cfcap)" || true)"
+    cfstart "$cw" "$ch" many
+    is "$at, 40 cards: the whole screen is there"        "ok 40" "$(cfask fits 'ok 40')"
+    is "...and all the way down to the last row of cards" "kept" "$(cfask walk j "$([ "$cw" = 80 ] && echo task-39 || echo task-37)" 40)"
+    is "...and to the last card"                         "kept"  "$(cfask walk l '+ new session' 40)"
+    is "a click there opens the card it is on"           "attach${US}task-36" "$(cfclick task-36)"
+  done
+  cfstart 140 24 many
+  is "140x24: down to the last card"                     "kept"  "$(cfask walk l '+ new session' 40)"
+  is "...and back up to the first"                       "kept"  "$(cfask walk h '1 task-01' 40)"
+  is "...where nothing is above any more"                "0"     "$(grep -c '↑ [0-9]* more' <<< "$(cfcap)" || true)"
+  cfkey /; cfkey -l 33
+  is "/ brings the card it finds onto the screen"        "task-33" "$(cfask sel task-33)"
+  # A card at the other end too: the old screen always showed the last rows, so it passed the row above.
+  cfkey Escape; sleep 0.8; cfkey /; cfkey -l 10
+  is "...above the window as well as below it"           "task-10" "$(cfask sel task-10)"
+  cfkey Escape; sleep 0.8; cfkey J; sleep 0.3; cfkey J; sleep 0.3; cfkey J; sleep 0.5
+  is "a card moved three rows down is still on the screen" "task-10" "$(cfask sel task-10)"
+  is "...and so is the rest of it"                       "ok 40" "$(cfask fits 'ok 40')"
+  cfkey 2; wait_for 15 "the choice" '[ -s "$CF/choice" ]' || true
+  is "a digit opens the card that wears it, scrolled off or not" "attach${US}task-02" "$(cat "$CF/choice")"
+  rm -f "$CF/fleet/cffitmany".*order*
+
+  # ── the terminal changes under it ──
+  cfstart 200 50 many; cfask fits 'ok 40' >/dev/null
+  tmux -L "$CFD" resize-window -x 100 -y 20 2>/dev/null
+  is "shrunk to 100x20 it is drawn to fit"               "ok 40" "$(cfask fits 'ok 40')"
+  tmux -L "$CFD" resize-window -x 210 -y 60 2>/dev/null
+  is "...and grown to 210x60"                            "ok 40" "$(cfask fits 'ok 40')"
+  # The grid would get there on its next tick; a form has none, so only the resize itself redraws it.
+  tmux -L "$CFD" resize-window -x 140 -y 40 2>/dev/null; cfask fits 'ok 40' >/dev/null
+  cfkey s; wait_for 15 "the schedule form" 'grep -q "examples: 3:50am" <<< "$(cfcap)"' || true
+  cftop="$(head -1 <<< "$(cfcap)")"
+  tmux -L "$CFD" resize-window -x 140 -y 5 2>/dev/null; sleep 0.5
+  tmux -L "$CFD" resize-window -x 140 -y 30 2>/dev/null
+  wait_for 10 "the form to be drawn again" '[ "$(head -1 <<< "$(cfcap)")" = "$cftop" ]' || true
+  is "a form redraws on a resize too"                    "$cftop" "$(head -1 <<< "$(cfcap)")"
+
+  # ── no room for one card ──
+  for s in "60 7" "60 3" "24 10" "30 1"; do
+    read -r cw ch <<< "$s"; at="${cw}x$ch"
+    cfstart "$cw" "$ch" many
+    [ "$ch" -ge 2 ] && is "$at: the header is on the first row" "1" "$(grep -c '^ ghostfleet' <<< "$(head -1 <<< "$(cfcap)")" || true)"
+    [ "$ch" -ge 3 ] && is "...the keys are on the last"         "1" "$(grep -c '⏎/1-9.*q/. back' <<< "$(tail -1 <<< "$(cfcap)")" || true)"
+    is "$at: the selected card is on it"                 "1"     "$(grep -c '^▸ 1 task-01' <<< "$(cfcap)" || true)"
+    cfkey j; cfkey j; cfkey j
+    wait_for 10 "the cursor" 'grep -q "^▸ 4 task-04" <<< "$(cfcap)"' || true
+    is "...and follows the cursor"                       "1"     "$(grep -c '^▸ 4 task-04' <<< "$(cfcap)" || true)"
+  done
+  cfstart 60 7 many; cfkey -l "$(printf '\033[<0;5;4M')"; wait_for 15 "the choice" '[ -s "$CF/choice" ]' || true
+  is "60x7: a click on a line opens that card"           "attach${US}task-03" "$(cat "$CF/choice")"
+
+  # ── `Since you left` above the cards ──
+  printf '{"holds":[{"repo":"acme/billing-svc","pr":31,"words":"check the invoices"}]}\n' > "$CF/holds.json"
+  for s in "140 40" "140 24"; do
+    read -r cw ch <<< "$s"
+    printf '{"grid":{"typed":%s}}\n' "$(( $(date +%s) - 7200 ))" > "$CF/home/.config/ghostfleet/presence.json"
+    cfstart "$cw" "$ch" since
+    wait_for 30 "the card" 'grep -q "is held until" <<< "$(cfcap)"' || true
+    is "${cw}x$ch, since you left: it is up"             "1"     "$(grep -c 'Since you left (2h ago)' <<< "$(cfcap)" || true)"
+    is "...and the whole screen is still there"          "ok 40" "$(cfask fits 'ok 40')"
+    is "...and a click under it opens the card it is on" "attach${US}task-06" "$(cfclick task-06)"
+  done
+  rm -f "$CF/home/.config/ghostfleet/presence.json"
+
+  # ── and the Projects screen, which draws the same cards ──
+  for s in "200 40" "140 24" "80 24"; do
+    read -r cw ch <<< "$s"; at="${cw}x$ch"
+    cfstart "$cw" "$ch" projects
+    is "Projects at $at, 31 cards: the whole screen is there" "ok 31" "$(cfask fits 'ok 31')"
+    is "...and down to the last"                         "kept"  "$(cfask walk l '+ add project' 31)"
+    is "...a click there opens the project it is on"     "project${US}proj-30" "$(cfclick proj-30)"
+  done
+  cfstart 140 40 projects; cfask fits 'ok 31' >/dev/null
+  tmux -L "$CFD" resize-window -x 70 -y 16 2>/dev/null
+  is "Projects shrunk to 70x16 is drawn to fit"          "ok 31" "$(cfask fits 'ok 31')"
+  tmux -L "$CFD" resize-window -x 60 -y 5 2>/dev/null
+  wait_for 10 "the short screen" 'grep -q "^▸ 1 proj-01" <<< "$(cfcap)"' || true
+  is "...and with no room for a card, a line each"       "1"     "$(grep -c '^▸ 1 proj-01 .*no sessions yet' <<< "$(cfcap)" || true)"
+
+  tmux -L "$CFD" kill-server 2>/dev/null; tmux -L cffitmany kill-server 2>/dev/null; tmux -L cffitfew kill-server 2>/dev/null
+  rm -rf "${CF:?}"
+else
+  skip "the card screens fit" "tmux or node missing"
+fi
+
 # ── 4a5a. one read is not one key ────────────────────────────────────────────
 # lib/keys.mjs splits each stdin chunk into events before any screen sees it. The cases
 # are the ways a chunk stops being one key: two events at once, one event over two reads,
@@ -19874,11 +20011,11 @@ else
 fi
 
 # ── 4d3. a status glyph wider than one column shifts every card ──────────────
-# vis() counts CODE POINTS, not display columns, so the whole card grid is built on
-# "one character = one cell". A 2-column glyph renders wider than the arithmetic
-# believes and shoves every card to its right out of alignment — silent, cosmetic, and
-# instantly visible to the person using it. Shipped once: the limit status was ⏳
-# (U+23F3), which measures 2.
+# The status is the word the eye goes to, and its label is measured against a line of 28
+# columns that already holds an age. A 2-column glyph takes one from it, and when the grid
+# counted characters it also shoved every card to its right out of alignment — silent,
+# cosmetic, and instantly visible to the person using it. Shipped once: the limit status was
+# ⏳ (U+23F3), which measures 2.
 #
 # MEASURED, not tabulated: each glyph is printed into a real tmux pane and the cursor
 # column is read back, so a new status with an emoji in it fails here rather than in
@@ -22814,18 +22951,10 @@ fi
 
 # ── N is advertised where a person looks BEFORE pressing something ──────────
 group "the grid says both new-session keys"
-hint="$(grep -a 'n new · N parallel' "$ROOT/bin/fleet-grid.mjs" || true)"
-is "the footer offers n AND N"       "1" "$(printf '%s' "$hint" | grep -c 'n new · N parallel' || true)"
-# The convention it follows, still there — this was added BECAUSE p/P set the precedent.
-is "...beside the p/P it copies"     "1" \
-   "$([ "$(grep -ac 'p pause · P resume' "$ROOT/bin/fleet-grid.mjs" || true)" -ge 1 ] && echo 1 || echo 0)"
-# WIDTH IS THE OTHER HALF, AND IT IS MEASURED ON THE DRAWN PANE. This footer WRAPS rather
-# than truncating and nothing sizes the card area against it, so the cost of an entry is a
-# wrapped line — and counting characters in the source cannot see that: the string is
-# three template chunks joined with `+`, and the first regex written for it captured only
-# the first and reported a footer a third of its real length, green.
-#   Pinned at two widths so the next entry has to be measured rather than appended on
-# faith: CLAUDE.md is full of rows that fit at one width and clip at another.
+# MEASURED ON THE DRAWN PANE, at two widths. The key help is one line and drops the entries it has
+# no room for, by rank, so whether N is offered is a question about the width and not about the
+# source. It used to wrap instead: 2 lines at 120 and 3 at 104, which pushed the header off a full
+# grid. CLAUDE.md is full of rows that fit at one width and clip at another.
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   FW="$(mktemp -d)"; mkdir -p "$FW/.claude/fleet" "$FW/repo"
   tmux -L cffoot kill-server 2>/dev/null
@@ -22849,8 +22978,8 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   #   WHAT TO WAIT FOR IS NOT "the pane changed". tmux truncates the pane ITSELF the
   # instant the window narrows, so the capture differs 50ms after resize-window and still
   # holds the previous render: measured going 120→104, the capture was already different
-  # at 0.05s and still counted the OLD two-line footer until the repaint landed at 1.23s.
-  # A change-detector returns there and measures 2 at 104 — green, and wrong. What is
+  # at 0.05s and still held the OLD footer until the repaint landed at 1.23s.
+  # A change-detector returns there and measures the wrong width — green. What is
   # actually being waited for is the GRID having written, and tmux keeps that:
   # #{window_activity} advances only on output (a pane running `sleep` holds its stamp
   # still). Read the stamp AFTER the resize and every write it lets past is a later one,
@@ -22862,7 +22991,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     [ -n "$act" ] && [ "$act" -gt "$1" ]
   }
   footer_drawn() {                 # is a footer on the pane at all?
-    grep -q '↑↓←→/hjkl move' <<< "$(tmux -L cffootd capture-pane -p -t d 2>/dev/null)"
+    grep -q '⏎/1-9 enter' <<< "$(tmux -L cffootd capture-pane -p -t d 2>/dev/null)"
   }
   draw_at() {                      # $1 = width; leaves the pane up for the caller
     local i=0 at stamp=''
@@ -22884,10 +23013,18 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   footer_lines() {                 # $1 = width -> rows the footer occupies once drawn
     draw_at "$1" || { echo "the grid never drew at $1"; return; }
     tmux -L cffootd capture-pane -p -t d 2>/dev/null \
-      | awk '/↑↓←→\/hjkl move/{f=1} f && NF {n++} END{print n+0}'
+      | awk '/⏎\/1-9 enter/{f=1} f && NF {n++} END{print n+0}'
   }
-  is "the drawn footer is 2 lines at 120" "2" "$(footer_lines 120)"
-  is "...and 3 at 104, the cost of the entry" "3" "$(footer_lines 104)"
+  footer_says() {                  # $1 = width  $2 = an entry -> is it on that line?
+    draw_at "$1" || { echo "the grid never drew at $1"; return; }
+    grep -qF -- "$2" <<< "$(tmux -L cffootd capture-pane -p -t d 2>/dev/null)" && echo yes || echo no
+  }
+  is "the drawn footer is one line at 120"  "1"   "$(footer_lines 120)"
+  is "...and offers n AND N"                "yes" "$(footer_says 120 'n new · N parallel')"
+  is "...and one line at 104"               "1"   "$(footer_lines 104)"
+  is "...offering both there too"           "yes" "$(footer_says 104 'n new · N parallel')"
+  # The convention N follows — it was added BECAUSE p/P set the precedent — where there is room.
+  is "...and beside the p/P it copies at 200" "yes" "$(footer_says 200 'p pause · P resume')"
   # The banner is what a longer footer pushes off, and at 120 it must survive — that is
   # the property the width budget is protecting, rather than the line count itself.
   # It names the width it never drew at too, like the two rows above: a harness that gave
