@@ -211,6 +211,8 @@ const LS = {
   // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
   // 'refused' (any other refusal). Absent: answers go through.
   answerRefusal: 'gf.fixture.answerRefusal',
+  // Set, the fixture refuses a new session with these words, as fleet-spawn does with no room for it.
+  spawnRefusal: 'gf.fixture.spawnRefusal',
   attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
@@ -2171,6 +2173,7 @@ function fixtureVerb(tool, a) {
       return ok(`renamed '${a.session}' → '${a.new_name}'`);
     }
     case 'fleet_spawn':
+      try { const no = localStorage.getItem(LS.spawnRefusal); if (no) return { ok: false, text: no }; } catch {}
       if (a.reuse) overlay.freeGone.add(a.reuse);
       // `lead: false` spelled out, not left off: §4 carries the flag on EVERY card, and a
       // spawned one is the last place you want "is this the lead" to depend on a key that

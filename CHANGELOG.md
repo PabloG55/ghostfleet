@@ -17,6 +17,14 @@ browser, then goes on from the page you left, whether you press Hide or close th
 captcha or an "access denied" it stops and asks you. What it asks you before doing is unchanged. A
 ghost that exists already gets this at its next start.
 
+**The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
+inbox, the owner gets one push, and the Queue shows a card, once for the machine however many
+projects and profiles are on it. It names up to five finished worktrees or their containers, with
+sizes, and removes nothing. The limit is a number in `~/.config/ghostfleet/disk.warn-gb`, and `0`
+turns it off. `fleet-spawn` now refuses a new worktree that would not fit, before it creates
+anything; `--ignore-disk` starts it anyway. In the app, a session that could not be started says why
+and keeps the form open, where it used to look started.
+
 **What waits on you says what it is about.** An item in the Queue was the agent's one line and nothing
 else ("Can I put the hold on acme-web and toolbox?"), and out of its conversation nobody could tell
 what the hold was or what a yes would do. Now each one carries what work it comes from, what is being

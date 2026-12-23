@@ -550,6 +550,10 @@ fi
 # and fail on a runner. The rows about logging in turn it on, with a stub that answers. Set
 # AFTER the sweep above, which takes every CLAUDE_FLEET_ name this file exported before it too.
 CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
+# ...nor how full its disk is. fleet-spawn refuses a checkout that would not fit and every governor
+# looks at the space there is (lib/disk.mjs), so on a machine that is short of it every group that
+# spawns would be red for a reason of the machine's. The disk's own group sets its own number.
+CLAUDE_FLEET_DISK_FREE=500000000000; export CLAUDE_FLEET_DISK_FREE
 
 # THE SUITE NEVER REACHES THE REAL `claude` ON THE MACHINE RUNNING IT. CI has none, so the app's
 # own question — `claude auth status --json`, run by lib/ghosts.mjs claudeAccount() — dies with
@@ -30463,6 +30467,30 @@ else
   skip "the other-organization dialog" "tmux, node or jq missing"
 fi
 
+# ── A DISK THAT IS FILLING UP IS SAID ONCE, BEFORE IT IS FULL ────────────────────────────────
+# A machine went down to 737 MB free under 60 worktrees, most of them of finished work, and the
+# first anybody heard was a spawn dying in the middle of its checkout. test/helpers/disk-check.mjs
+# is a machine of its own, two profiles and three projects with a tmux server each, and the real
+# commands on it: every governor's --once (one row in one inbox, none on the next pass, one again
+# after the space came back with a margin and went, or halved); what is named, with a row each for
+# the tree with uncommitted work, unpushed work, a live session, an asleep one, a lock; a size that
+# was not measured in time said so; fleet-spawn refusing and leaving no branch, worktree, lease or
+# session, and going on when there is room or it is told to; the MCP's and the app's spawn saying
+# the same words; and the owner's one push. The space free is a number in a file throughout.
+group "a disk that is filling up is said once for the machine, and a spawn that would not fit makes nothing"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  DKW="$(cd "$(mktemp -d "$TEST_RUNS.$$.disk.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/disk-check.mjs" > "$DKW/out" 2> "$DKW/err"
+  is "disk-check ran"                "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$DKW/out")" -ge 89 ] && echo yes || echo "no: $(wc -l < "$DKW/out") rows: $(tail -c 400 "$DKW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$DKW/out"
+  rm -rf "${DKW:?}"
+else
+  skip "a disk that is filling up" "no tmux, node or jq"
+fi
+
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
 # directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
@@ -32090,7 +32118,9 @@ if [ -d "$ROOT/web" ]; then
   # ghost's chat at the item; a held call never showing its command line; and a machine that did
   # not answer named, never read as "nothing is waiting". And a project's own Queue tab: that
   # project's cards alone, as many as its count and its chip, the Queue's choice untouched, and an
-  # item answered in either gone from both. Its header says what the rows were red on.
+  # item answered in either gone from both. And a machine's disk filling up: one card, under All
+  # alone, and a new session refused for want of room said in its sheet. Its header says what the
+  # rows were red on.
   node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
   qgrc=$?
   if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
@@ -32098,7 +32128,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 238 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 258 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"

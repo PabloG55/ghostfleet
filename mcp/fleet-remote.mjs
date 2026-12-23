@@ -71,7 +71,7 @@ const CROSS = {
   fleet_send_file: { carry: ['session', 'path', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
   fleet_inbox:     { carry: ['all'] },
   fleet_interrupt: { carry: ['session'], write: true },
-  fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'force_new'], write: true, slow: true,
+  fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'force_new', 'ignore_disk'], write: true, slow: true,
                      no: { reuse: 'a worker started from another machine gets a new worktree of its project\'s own checkout there; naming a folder on that machine stays with that machine' } },
 };
 export const CROSSING = Object.keys(CROSS);
@@ -108,7 +108,7 @@ export function remotePlan(name, a, addr) {
   // The peer's own validation is strict about types (fleet-serve buildArgs): `n` is an integer, a
   // flag is a boolean. Said here in the caller's terms rather than as the peer's 400.
   if (args.n !== undefined) { const n = Number(args.n); if (!Number.isInteger(n) || n < 1 || n > 500) return { kind: 'fail', ...fail(`${name}: 'n' must be an integer 1-500`) }; args.n = n; }
-  for (const k of ['anyway', 'after_turn', 'all', 'force_new', 'reply_to']) {
+  for (const k of ['anyway', 'after_turn', 'all', 'force_new', 'ignore_disk', 'reply_to']) {
     if (args[k] === undefined) continue;
     if (typeof args[k] !== 'boolean') return { kind: 'fail', ...fail(`${name}: '${k}' must be true or false`) };
     if (args[k] === false) delete args[k];

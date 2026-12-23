@@ -127,8 +127,14 @@ hhmm() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev/null || 
 # Is <session>'s need-you still on its pane? 0 yes, 1 no, 2 the session is gone. A row from
 # another fleet (Jarvis's inbox names "<project>/<session>") is asked on that fleet's socket.
 # No node or no detector: "yes" — a block shown twice costs a look, one hidden is the bug.
+#   THE MACHINE'S ROW, "(disk)" (lib/disk.mjs), has no pane: it is open until there is room on the
+# disk again, which is read now rather than remembered.
 still_asking() {                      # $1=session $2=detail
   local sock="$SOCK" slot="$1" lim="" pane
+  if [ "$1" = "(disk)" ]; then
+    [ -f "$ORG_DIALOG_LIB/disk.mjs" ] && command -v node >/dev/null 2>&1 || return 0
+    node "$ORG_DIALOG_LIB/disk.mjs" open >/dev/null 2>&1; return "$?"
+  fi
   case "$1" in */*) sock="cf-${1%/*}"; slot="${1##*/}" ;; esac
   case "$sock$slot" in *[!A-Za-z0-9._~-]*) return 1 ;; esac
   tmux -L "$sock" has-session -t "=$slot" 2>/dev/null || return 2
@@ -236,9 +242,19 @@ fold_resumed() {
 
 # The pending ones, first thing on every call — and the command that answers each.
 pinned() {
-  local rows n who
+  local rows n who now l
   org_stopped
   rows="$(grep -E $'^[^\x1f]*\x1f[^\x1f]*\x1f[^\x1f]*\x1fneed-you\x1fpending\x1f' <<< "$ANN" || true)"
+  # The disk is not a worker's screen: nothing to answer, and its own command to look with.
+  while IFS=$'\x1f' read -r _ ts sess _ _ detail; do
+    [ "$sess" = "(disk)" ] || continue
+    # As it is now, not as it was filed: what it named may have been removed or taken up since.
+    now="$(node "$ORG_DIALOG_LIB/disk.mjs" open 2>/dev/null)"
+    echo "THIS MACHINE NEEDS YOU — this stays here until there is room again:"
+    while IFS= read -r l; do printf '  %s  %s\n' "$(hhmm "$ts")" "$l"; done <<< "${now:-$detail}"
+    printf '         → fleet-clean lists what this project can remove (nothing goes without --go). Tell the owner.\n\n'
+  done <<< "$rows"
+  rows="$(grep -vE $'^[^\x1f]*\x1f[^\x1f]*\x1f\\(disk\\)\x1f' <<< "$rows" || true)"
   [ -n "$rows" ] || return 0
   n="$(grep -c . <<< "$rows")"
   echo "NEEDS YOU NOW ($n) — still on the worker's screen; this stays here until it clears:"
