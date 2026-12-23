@@ -8226,6 +8226,32 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "ledger: prose closes nothing; unknown ids dropped; the verdict applied; gated never again; who asks; every width; not *.json" \
      "true | 2 | 1:done:user,2:not-done:user,3:open:user,4:open:user,5:open:promise | 3 | - | 5 | user,user,-,-,- | 0 | 1/1 | false | /ledger · 1 open · oldest 1m “add a changelog line” · promise: merge when green" "$lj"
 
+  # The person's language is read from the person's words only. An item a session added itself
+  # is a `user` item too (`addedBy`) and is English, so a dozen of them outvoted a Spanish
+  # writer and `ask` refused their language. So is the header of a reply to a ledger item,
+  # which quotes that item.
+  ll="$(node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    const now = 10 * 86400000
+    const lead = (l, t) => { for (let k = 0; k < 14; k++) l = L.addByAgent(l, t + ' ' + k, { nowMs: now }).ledger; return l }
+    const said = (l, text) => L.addPrompt(l, { text, at: now, source: 'user' })
+    const EN = 'check that the export of the report is done and make the tests pass'
+    const ES = 'revisa que la exportacion del reporte este lista y arregla las pruebas porque fallan'
+    const card = why => [{ question: 'Ship acme-api now?', why, options: ['yes', 'no'], recommend: 'a' }]
+    const asked = (l, why) => (L.askOwner(l, card(why), { nowMs: now }).ledger ? 'asked' : 'refused')
+    const es = lead(said(L.emptyLedger(), ES), EN)
+    const en = lead(said(L.emptyLedger(), EN), ES)
+    const none = lead(L.emptyLedger(), EN)
+    // answered from a card: a bare key says no language, words after the quote are theirs
+    const item = lead(L.emptyLedger(), EN).items[0]
+    const bare = said(said(L.emptyLedger(), ES), L.replyFor(item, 'a'))
+    const only = said(L.emptyLedger(), L.replyFor(item, 'a'))
+    const words = said(L.emptyLedger(), L.replyFor(item, 'dale, hazlo porque ya esta listo'))
+    console.log([L.personLang(es), asked(es, ES), asked(es, EN), L.personLang(en), asked(en, EN), asked(en, ES),
+      L.personLang(none), L.personLang(none, ES), asked(none, ES), L.personLang(bare), asked(only, ES), L.personLang(words)].join(' | '))" 2>&1)"
+  is "ledger: the person's language is their own words; not a lead's added items, not a reply's quoted header" \
+     "es | asked | refused | en | asked | refused | en | es | asked | es | asked | es" "$ll"
+
   # A brief from the lead counts as done only with proof. Measured on one fleet: 40% of closed
   # items were closed by the judge with no proof, and in one weekend all 33 "done" items across
   # 23 workers were, while nothing merged: the judge reads the turn's prose, never its work. So
