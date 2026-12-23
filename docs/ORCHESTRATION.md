@@ -534,8 +534,9 @@ branch on your **local** ref — falling back to the remote tip only when local 
 
 **Asking, not just dispatching.** A plain send is one-way: the target works, its turn ends, and
 that `done` goes to **its own** fleet's master — so a question sent to another project looked
-ignored no matter how long you waited. `--reply-to me` (MCP: `reply_to: true`) makes it a
-conversation, and the answer comes back two ways:
+ignored no matter how long you waited. A session that sends to another project's master without it
+is told on stderr (and in `fleet_send`'s answer) that no answer will come back. `--reply-to me`
+(MCP: `reply_to: true`) makes it a conversation, and the answer comes back two ways:
 
 ```bash
 fleet-send -s cf-acme-api --reply-to me master "Does your /invoices endpoint dedupe by externalId?"
