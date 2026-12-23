@@ -17,9 +17,10 @@
 // answer is that, for fifteen seconds. `walk` presses one key at a time until the card named is
 // selected, and every frame on the way has to fit and show the card the cursor is on. It is one
 // process for the whole walk: one per key is most of a minute of starting node.
-//   HOW LONG A KEY TAKES SAYS NOTHING ABOUT WHETHER IT WAS HANDLED. A refresh reads no key, and with
-// forty sessions one starts some two hundred programs: a second on a fast machine, and long enough on
-// a CI runner that a walk giving each key three seconds called a late one ignored. So before `walk`
+//   HOW LONG A KEY TAKES SAYS NOTHING ABOUT WHETHER IT WAS HANDLED. A refresh reads no key, and when
+// one started a few programs for each of forty sessions it was a second on a fast machine, and long
+// enough on a CI runner that a walk giving each key three seconds called a late one ignored. The grid
+// asks once for all of them now; Projects still asks for each, and a runner is still slow. So before `walk`
 // says a key did nothing it asks `settled`, which sends one more, `/`: keys are handled in order, and
 // once that one's prompt is up the others have been.
 import { spawnSync } from 'node:child_process';

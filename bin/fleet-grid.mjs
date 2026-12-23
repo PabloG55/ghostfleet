@@ -35,6 +35,7 @@ import { matchIndices, stepMatch, matchSpan } from '../lib/grid-search.mjs';
 import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-limit.mjs';
 import { accountLoginReason } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
+import { capturePanes } from '../lib/pane-capture.mjs';
 import { occupants } from '../lib/occupants.mjs';
 import { rulesCount } from '../lib/roles.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
@@ -581,6 +582,24 @@ function busyReFor(agent) {
   return re;
 }
 
+// ── what one refresh asks tmux and ps, it asks once ─────────────────────────
+// Everything a refresh runs, it runs with no key being read, and a process for each session is what
+// that time was made of: with 40 sessions, 0.9 s of every 1.2 s, and 2 s of every tenth. So for the
+// length of one gather() the answers are kept here, and nothing outlives it: the next refresh asks
+// again. Null between refreshes, when a reader asks for itself.
+let once = null;   // { names, shots, panes, kids }
+
+// A session's screen, for every reader that draws a status off one: `join` for the text with
+// tmux's own line wraps undone. A NEW READER TAKES IT FROM HERE, not from accountPane, or it
+// costs a process a session again. Throws for a pane that cannot be read, as accountPane does.
+function paneText(sock, name, join = false) {
+  if (!once || sock !== SOCK) return accountPane(sock, name, FLEET_DIR, join);
+  once.shots ??= capturePanes(SOCK, once.names, FLEET_DIR);
+  const shot = once.shots.get(name);
+  if (!shot) throw new Error('pane not readable');
+  return join ? shot.joined : shot.plain;
+}
+
 // true = working, false = not working, null = CAN'T TELL (no detector for this agent)
 //
 // CLAUDE_FLEET_PANE_BUSY=off answers null for every pane, as if no agent had a detector.
@@ -592,7 +611,7 @@ function paneBusy(sock, name) {
   const re = busyReFor(agentOf(name));
   if (!re) return null;
   try {
-    const txt = accountPane(sock, name, FLEET_DIR, false);
+    const txt = paneText(sock, name);
     // Claude's live spinner: "✽ Working… (9m 31s · ↓ 34.4k tokens)" / "Baking… (27s · …)".
     // Match the elapsed timer "(<n>m|s ·", the "↓ N tokens" counter, or an interrupt
     // hint. The "(" is anchored to a digit (not the idle "(shift+tab to cycle)" or the
@@ -617,7 +636,7 @@ function paneBlocked(sock, name) {
   if (!src) return false;
   let re; try { re = new RegExp(src); } catch { return false; }
   try {
-    const txt = accountPane(sock, name, FLEET_DIR, false);
+    const txt = paneText(sock, name);
     return txt.split('\n').some(line => re.test(line));
   } catch { return false; }
 }
@@ -650,7 +669,7 @@ function paneInterrupted(sock, name) {
   if (!src) return false;
   let re; try { re = new RegExp(src); } catch { return false; }
   try {
-    const txt = accountPane(sock, name, FLEET_DIR, false);
+    const txt = paneText(sock, name);
     return txt.split('\n').some(line => re.test(line));
   } catch { return false; }
 }
@@ -660,7 +679,7 @@ function paneLimit(sock, name) {
   const f = limitFields(agent, (k) => agentField(agent, k));
   if (!f.re || !f.fig) return null;          // this agent has no such signal
   try {
-    return readLimit(accountPane(sock, name, FLEET_DIR, false), f);
+    return readLimit(paneText(sock, name), f);
   } catch { return null; }
 }
 
@@ -767,11 +786,46 @@ function isAsleep(name) {
   try { return fs.existsSync(asleepFile(name)); } catch { return false; }
 }
 
+// GIT IS ASKED ONCE PER CHECKOUT, NOT ONCE PER REFRESH: 40 sessions were 200 ms of `git rev-parse` a
+// tick. Its answer is kept for as long as the checkout's HEAD file says the same thing, so a checkout
+// shows on the next refresh. The file is only the sign to ask again and is never read for the name:
+// what git prints for a detached HEAD, a branch with no commit yet or one a tag shares its name with
+// is git's to say.
+//   What HEAD cannot show is given a time limit. No answer (a branch with no commit yet, whose first
+// one leaves HEAD as it was) is asked again in seconds. A name is asked again in a minute or two (a
+// tag of the same name changes it), spread out so that 40 of them do not fall in one refresh.
+const branchCache = new Map();   // cwd -> { head, until, branch }
 function gitBranch(cwd) {
+  const head = headOf(cwd), hit = branchCache.get(cwd);
+  if (hit && hit.head === head && Date.now() < hit.until) return hit.branch;
+  let branch = '';
   try {
-    return execFileSync('git', ['-C', cwd, '--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD'],
+    branch = execFileSync('git', ['-C', cwd, '--no-optional-locks', 'rev-parse', '--abbrev-ref', 'HEAD'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch { return ''; }
+  } catch {}
+  const keep = branch || !head ? 60000 * (1 + Math.random()) : 3000;
+  branchCache.set(cwd, { head, branch, until: Date.now() + keep });
+  return branch;
+}
+// Which HEAD a folder is under and what it holds, or '' outside any repository: found the way git
+// finds it, upwards from the folder's real path, through the `.git` FILE of a linked worktree or a
+// submodule. A repository that keeps its refs in a reftable has a HEAD that never changes, and there
+// the table list is what moves.
+function headOf(cwd) {
+  const text = (...p) => { try { return fs.readFileSync(path.join(...p), 'utf8'); } catch { return ''; } };
+  let dir = cwd;
+  try { dir = fs.realpathSync(cwd); } catch { return ''; }
+  for (;;) {
+    const link = /^gitdir: (.+)/.exec(text(dir, '.git'));
+    for (const git of [link ? path.resolve(dir, link[1]) : path.join(dir, '.git'), dir]) {
+      const head = text(git, 'HEAD');
+      if (!head || (git === dir && !fs.existsSync(path.join(dir, 'objects')))) continue;
+      return `${git}\n${head}${head.includes('refs/heads/.invalid') ? text(git, 'reftable', 'tables.list') : ''}`;
+    }
+    const up = path.dirname(dir);
+    if (up === dir) return '';
+    dir = up;
+  }
 }
 
 function encCwd(cwd) { return cwd.replace(/[/.]/g, '-'); }
@@ -789,18 +843,16 @@ function encCwd(cwd) { return cwd.replace(/[/.]/g, '-'); }
 //   2. the agent's own note about itself, <config>/sessions/<pid>.json, for the pane's
 //      process or its child (agent-here holds the pane, the agent runs under it).
 // Only for a live session with no record, and cached briefly: most cards never get here,
-// and the ones that do must not cost a tmux call and a pgrep on every 1.2s poll.
+// and the ones that do must not cost a look at the processes on every 1.2s poll. Nor one EACH when
+// the cache runs out: a tmux call and a pgrep per session was over a second in one refresh of a
+// fleet of 40, every ten seconds, so they share one list of panes and one of processes.
 const paneRecCache = new Map();   // name -> { at, rec }
 function recordOfPane(name) {
   const hit = paneRecCache.get(name);
   if (hit && Date.now() - hit.at < 10000) return hit.rec;
   let rec = null;
-  try {
-    const out = execFileSync('tmux', ['-u', '-L', SOCK, 'list-panes', '-t', name, '-F', `#{pane_id}@#{pid}${TF}#{pane_pid}`],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    const f = tmuxRecord(out.split('\n')[0] || '', 2);
-    if (f) rec = recordFor(f[0], f[1]);
-  } catch {}
+  const p = panesNow().find(p => p.active && p.session === name);
+  try { if (p) rec = recordFor(p.id, p.pid); } catch {}
   paneRecCache.set(name, { at: Date.now(), rec });
   return rec;
 }
@@ -815,12 +867,7 @@ function recordFor(pane, pid) {
     }
   } catch {}
   if (best) return followContinued(best);
-  let pids = [pid];
-  try {
-    pids = pids.concat(execFileSync('pgrep', ['-P', pid], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      .split('\n').filter(Boolean));
-  } catch {}
-  for (const p of pids) {
+  for (const p of [pid, ...childPids(pid)]) {
     const note = read(path.join(CFG, 'sessions', `${p}.json`));
     const sid = note && /^[0-9a-f-]{36}$/i.test(note.sessionId || '') ? note.sessionId : '';
     if (!sid) continue;
@@ -831,6 +878,22 @@ function recordFor(pane, pid) {
              transcript: note.cwd ? path.join(PROJECTS, encCwd(note.cwd), `${sid}.jsonl`) : '' });
   }
   return null;
+}
+
+// The children of a process, lowest pid first.
+function childPids(pid) {
+  let kids = once?.kids;
+  if (!kids) {
+    kids = new Map();
+    try {
+      for (const l of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).split('\n')) {
+        const [kid, of] = l.trim().split(/\s+/);
+        if (of) kids.set(of, [...(kids.get(of) || []), kid]);
+      }
+    } catch {}
+    if (once) once.kids = kids;
+  }
+  return (kids.get(pid) || []).sort((a, b) => a - b);
 }
 
 function newestTranscript(cwd) {
@@ -1076,12 +1139,21 @@ function nestRows(rows, sub) {
 // counts as lost (one reader, shared with the digest and fleet-list). This only says who
 // is alive: every name on the socket including tabs, plus every pane, because a session
 // renamed by hand still owns the pane its old record names.
-function livePanes() {
+function livePanes() { return new Set(panesNow().map(p => p.id)); }
+// Every pane on the socket. `active` marks those in their session's current window, so the first
+// active one of a session is the pane `list-panes -t <session>` prints first.
+function panesNow() {
+  if (once?.panes) return once.panes;
+  let panes = [];
   try {
-    const out = execFileSync('tmux', ['-u', '-L', SOCK, ...(CONF ? ['-f', CONF] : []), 'list-panes', '-a', '-F', '#{pane_id}@#{pid}'],
+    const out = execFileSync('tmux', ['-u', '-L', SOCK, ...(CONF ? ['-f', CONF] : []), 'list-panes', '-a', '-F',
+      `#{pane_id}@#{pid}${TF}#{pane_pid}${TF}#{window_active}${TF}#{session_name}`],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return new Set(out.split('\n').filter(Boolean));
-  } catch { return new Set(); }
+    panes = out.split('\n').filter(Boolean).map(l => tmuxRecord(l, 4)).filter(Boolean)
+      .map(([id, pid, active, session]) => ({ id, pid, active: active === '1', session }));
+  } catch {}
+  if (once) once.panes = panes;
+  return panes;
 }
 function allLiveNames() {
   try {
@@ -1101,7 +1173,11 @@ function lostCards(liveNames, { lead = false, sub = '' } = {}) {
     .map(l => ({ name: l.name, cwd: l.cwd, attached: false, lostAt: l.at, lostId: l.id, lostTranscript: l.transcript, lostAgent: l.agent }));
 }
 
-function gather({ lead = false, sub = '' } = {}) {
+function gather(opts) {
+  once = { names: [] };
+  try { return gatherRows(opts); } finally { once = null; }
+}
+function gatherRows({ lead = false, sub = '' } = {}) {
   const live = tmuxList();
   const liveNames = new Set(live.map(s => s.name));
   const slept = asleepSessions(liveNames);
@@ -1112,6 +1188,7 @@ function gather({ lead = false, sub = '' } = {}) {
     ...slept,
     ...lost,
   ];
+  once.names = sessions.filter(s => !s.asleepAt && !s.lostAt).map(s => s.name);
   const fleet = fleetBySlot();
   const nowS = Math.floor(Date.now() / 1000);
   // Once, here, and not inside the map: see prNumbers() for why nine calls is the wrong
@@ -1185,7 +1262,7 @@ function gather({ lead = false, sub = '' } = {}) {
     }
     let loginReason = null;
     if (!gone && !busy && agent === 'claude') {
-      try { loginReason = accountLoginReason(accountPane(SOCK, s.name, FLEET_DIR)); } catch {}
+      try { loginReason = accountLoginReason(paneText(SOCK, s.name, true)); } catch {}
       if (loginReason) status = 'need-you';
     }
     // A lost card's age is how long ago it DIED, the question its line answers. That is the
