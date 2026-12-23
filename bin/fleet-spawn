@@ -58,6 +58,9 @@
 #             it keeps the worktree's current branch; add --branch/--from to CLEAN
 #             it (reset --hard) and rebranch in one step — how leads recycle.
 #   --new     force-create a new worktree even if free ones exist
+#   --ignore-disk  make the new worktree even when it would not fit. Without it a spawn is
+#             refused before it creates anything when the disk has less free than the repo's
+#             tracked files take plus 1 GB (lib/disk.mjs fits). A reused worktree is not asked.
 #   --read-only  the session checks, reviews or answers and changes nothing: every brief sent to
 #             it is marked read-only, so its ledger closes the brief on its answer and never
 #             asks for proof of a commit (bin/fleet-send --read-only). --kind verify implies it.
@@ -86,7 +89,7 @@
 #   the fleet has said the last word, and a silent re-route is the same class of bug.
 set -uo pipefail
 
-NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; ROLE=""; AT=""; READ_ONLY=0
+NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; ROLE=""; AT=""; READ_ONLY=0; IGNORE_DISK=0
 SOCK_FORCE="${CLAUDE_FLEET_SOCK_FORCE:-}"
 AGENT="${CLAUDE_FLEET_AGENT:-claude}"
 while [ $# -gt 0 ]; do
@@ -104,6 +107,7 @@ while [ $# -gt 0 ]; do
     --reuse)  REUSE="${2:?}";  shift 2 ;;
     --new)    NEW=1;           shift ;;
     --read-only) READ_ONLY=1;  shift ;;
+    --ignore-disk) IGNORE_DISK=1; shift ;;
     -s|--socket) SOCK_FORCE="${2:?}"; shift 2 ;;
     -*) echo "fleet-spawn: unknown option $1" >&2; exit 1 ;;
     *)  [ -z "$NAME" ] && { NAME="$1"; shift; } || { echo "fleet-spawn: unexpected arg $1" >&2; exit 1; } ;;
@@ -937,6 +941,14 @@ else
   # convention this is the call that has to bring that directory into being, and the
   # FIRST worktree in a fresh clone is exactly when it doesn't exist yet.
   [ -n "$AT" ] && assert_branch_at "$BRANCH"
+  # WOULD IT FIT? Asked here because everything below creates something. A full disk stopped a
+  # `git worktree add` in the middle, and what it left behind (a branch, half a checkout, a
+  # registered worktree) then stood in the way of the next try. Only exit 3 refuses: a check that
+  # could not run, or could not tell, has not said that it does not fit.
+  if [ "$IGNORE_DISK" != 1 ] && command -v node >/dev/null 2>&1; then
+    _full="$(node "$(dirname "$_src_mk")/../lib/disk.mjs" fits --repo "$GITROOT" --at "$WT_PARENT" --name "$NAME" --sock "$SOCK" 2>/dev/null)"
+    if [ $? = 3 ]; then printf '%s\n' "$_full" >&2; exit 1; fi
+  fi
   mkdir -p "$WT_PARENT" 2>/dev/null || true
   if git -C "$GITROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
     git -C "$GITROOT" worktree add "$WT" "$BRANCH" >&2 || exit 1

@@ -1103,6 +1103,54 @@ worktree still on disk. A kept reclaim now leaves the path in
 `<fleet dir>/<socket>.<session>.reclaim-kept`, and the manifest row is read before it is
 deleted.
 
+## When the disk is filling up
+
+Worktrees and their containers are what fills a machine that runs a fleet, and a full disk is
+found out in the worst way: a `fleet-spawn` dies in the middle of its checkout, with nothing
+having said the space was going. So the machine says it once, before that.
+
+**The limit is `~/.config/ghostfleet/disk.warn-gb`:** one number, in GB, for the whole machine.
+No file means 10, and `0` turns the warning off (a spawn that would not fit is still refused).
+
+```bash
+echo 25 > ~/.config/ghostfleet/disk.warn-gb    # warn under 25 GB free
+echo 0  > ~/.config/ghostfleet/disk.warn-gb    # never warn
+```
+
+Every fleet's governor looks, and between them they look once a minute, at the volume each
+registered project is on (one `statfs`; on macOS that is the data volume, not `/`). Under the
+limit:
+
+- **one lead gets one need-you row**, in its inbox: the free space and up to five things that
+  could go, largest first, with sizes. It goes to the running lead with the most to free, and it
+  stays pinned there until there is room again;
+- **the owner gets one push for the machine**, not one per project, profile or governor, and one
+  card in the phone's Queue, under *All*. It goes out even while you are at the keyboard, since
+  nothing on the desk says it.
+
+It is said again only after the space has come back to 1.2 times the limit and gone under it
+again, or after it has fallen to half of what the last warning said. The state is in
+`~/.config/ghostfleet/disk/`; deleting that directory only makes it warn afresh.
+
+**What it names is `fleet-clean`'s answer** (`fleet-clean -s <socket> --list` prints it bare,
+and like every run without `--go` it removes nothing), less anything that could lose work: a tree
+with uncommitted or unpushed changes, one with a live or asleep session, a locked one, one whose
+branch got commits after its PR merged. One that is taken up while the warning is open goes off
+the list. Containers and volumes are named only when a compose label or a mount ties them to one
+of those worktrees. Sizes are measured only when a warning is about to be sent, one at a time at
+low priority, 20 seconds each at most; one that took longer says *not measured*. **The warning
+removes nothing**, and neither does the card.
+
+**A spawn that would not fit is refused before it makes anything**: no branch, worktree, lease or
+session. What it needs is the size of the repo's tracked files plus 1 GB to work in.
+`node_modules` is not counted, because it is linked rather than copied. The refusal says what is
+free, what is needed and what to run to see what can go. `fleet-spawn --ignore-disk` starts it
+anyway (`ignore_disk` on the MCP tool). The phone's New session sheet shows the same words. A
+spawn into a folder that is already there (`--reuse`) checks nothing out and is never refused.
+
+For a test or a slow disk: `CLAUDE_FLEET_DISK_EVERY` (seconds between looks, 0 = off) on the
+governor, `CLAUDE_FLEET_DISK_DU_S` (seconds for one size).
+
 ## The context ceiling
 
 **Every session ghostfleet starts gets a 300k-token context ceiling.** Masters and workers alike

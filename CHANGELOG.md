@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
+inbox, the owner gets one push, and the Queue shows a card, once for the machine however many
+projects and profiles are on it. It names up to five finished worktrees or their containers, with
+sizes, and removes nothing. The limit is a number in `~/.config/ghostfleet/disk.warn-gb`, and `0`
+turns it off. `fleet-spawn` now refuses a new worktree that would not fit, before it creates
+anything; `--ignore-disk` starts it anyway. In the app, a session that could not be started says why
+and keeps the form open, where it used to look started.
+
 **`/ledger` shows what waits on you, and nothing else.** It used to print the session's own work
 first, eighteen rows of it above the three that needed an answer. Now it lists only yours, numbered,
 each with the reply that answers it, and ends with one line: `18 more the session is working on:

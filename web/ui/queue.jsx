@@ -75,18 +75,20 @@ export function useQueue(live = true) {
   const ghostly = ghostProjects(team.data), logins = countedSignIns(signIns.data?.items, items, waits, ghostly);
   // Sessions stopped on the other-organization dialog, a card per profile, off the sign-ins' own read.
   const stopped = stoppedIn(signIns.data?.stopped);
+  // A machine's disk filling up is no project's: its card is under All, and on no project's page.
+  const disk = signIns.data?.disk || [];
   const chips = projectChips([...items, ...logins, ...stoppedChips(stopped)].filter(r => !ghostly.has(r.project)));
   // Every read this list is made of has answered, or failed: what a person is told of nothing waiting.
   const read = data && (team.data || !has || team.error || !team.loading);
-  return { data, error, loading, reload, has, team, signIns, items, logins, stopped, waits, chips, read, answer };
+  return { data, error, loading, reload, has, team, signIns, items, logins, stopped, disk, waits, chips, read, answer };
 }
 
 const GhostsLost = () => <p class="waits-away muted" role="status"><Icon name="warning" /> <span>{t('phone.ghostsNotRead')}</span></p>;
 
 export function Queue() {
   const q = useQueue();
-  const { data, error, loading, has, team, items, logins, stopped, waits, chips, read } = q;
-  const total = items.length + logins.length + stopped.length + waits.length;
+  const { data, error, loading, has, team, items, logins, stopped, disk, waits, chips, read } = q;
+  const total = items.length + logins.length + stopped.length + disk.length + waits.length;
   // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
   // take the list away from somebody reading all of it. Only once its own read has answered, so a
   // choice is not lost to a list that has not arrived.
@@ -104,12 +106,13 @@ export function Queue() {
   const lost = !!team.error && (on === ALL || on === GHOSTS);
   const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
   const shownStopped = on === ALL ? stopped : stoppedIn(stopped, r => projectKey(r) === on);
+  const shownDisk = on === ALL ? disk : [];
   return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
     {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
       // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
       : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
-    <QueueList q={q} rows={mine} waits={theirs} logins={on === ALL ? null : shownLogins} stopped={shownStopped}>
-      {read && !mine.length && !theirs.length && !shownLogins.length && !shownStopped.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
+    <QueueList q={q} rows={mine} waits={theirs} logins={on === ALL ? null : shownLogins} stopped={shownStopped} disk={shownDisk}>
+      {read && !mine.length && !theirs.length && !shownLogins.length && !shownStopped.length && !shownDisk.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : lost ? 'phone.nothingWaitingProjects' : 'phone.nothingWaiting')}</p> : null}
       {lost ? <GhostsLost /> : null}
       <WaitsAway hosts={away} />
     </QueueList>
@@ -143,8 +146,9 @@ export function ProjectQueue({ q, project, share }) {
 
 // THE LIST, one for every place it is shown: its cards, the reply box and the Explain sheet. `logins` is
 // the sign-ins to draw, null for every one read, and `stopped` the cards of sessions stopped on the
-// other-organization dialog; the lines under the cards are the caller's (children).
-function QueueList({ q, rows, waits, logins, stopped, children }) {
+// other-organization dialog, and `disk` those of machines running out of disk; the lines under the cards
+// are the caller's (children).
+function QueueList({ q, rows, waits, logins, stopped, disk = [], children }) {
   const fleet = useFleet(), { answer, reload, chips } = q;
   // A DRAFT PER ITEM, in memory only. One shared box was emptied each time a reply opened, so
   // words typed and closed with a tap beside the dialog were gone when it was reopened — and
@@ -183,7 +187,7 @@ function QueueList({ q, rows, waits, logins, stopped, children }) {
   // the sheet would say the item had left the list on its way to closing.
   const live = explaining ? (q.data?.items || []).find(x => keyOf(x) === keyOf(explaining)) || null : null;
   return <>
-    <PendingSignIns read={q.signIns} only={logins && ((r) => logins.some(x => x.id === r.id && x.project === r.project))} stopped={stopped} />
+    <PendingSignIns read={q.signIns} only={logins && ((r) => logins.some(x => x.id === r.id && x.project === r.project))} stopped={stopped} disk={disk} />
     <div class="extra-grid">{rows.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
     : <ForYouCard key={keyOf(r)} r={r} onReply={() => { setRow(r); setFailure(''); }} onExplain={() => explain(r)}
         onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null}

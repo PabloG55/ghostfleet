@@ -15,6 +15,9 @@
 # A worker that stopped on a usage limit on its own (no park: Claude refused its turn) is sent
 # `continue` once that limit's reset has passed (limit_tick, lib/limit-resume.mjs), once per limit.
 #
+# It also watches the disk the checkouts are on, and says so ONCE for the whole machine before it is
+# full (disk_tick, lib/disk.mjs). It parks and removes nothing for that.
+#
 # TWO CEILINGS, AND THE MACHINE ONE GOES FIRST. Tokens are not the only shared pool a
 # wide fan-out drains: every worker runs tests on ONE laptop. On 2026-08-27 a fleet on
 # this box put 358 node processes and 269 GB of requested RSS against 64 GB of RAM; the
@@ -813,6 +816,38 @@ limit_tick() {
   return 0
 }
 
+# ── THE DISK IS FILLING UP, SAID ONCE FOR THE MACHINE ────────────────────────
+# lib/disk.mjs has the account: the limit, what re-arms it, which lead hears it, and what is named
+# as removable. PER MACHINE, not per fleet and not per profile, so the stamp is in ~/.config: the
+# first governor to find it a minute old reads the free space for every one of them, and for the rest
+# a pass is one builtin `read` and no process at all.
+#   IN THE BACKGROUND in the loop, because a warning measures what could go first and that takes
+# minutes on a full disk: the ceilings above must not wait for it. A second tick meanwhile finds the
+# lock held and leaves. Under --once it is waited for, so a test sees what it did.
+DISK_EVERY="${CLAUDE_FLEET_DISK_EVERY:-60}"
+disk_run() {
+  local out="" line
+  out="$(node "$LIB_DIR/disk.mjs" tick --sock "$SOCK" --dir "$FLEET_DIR" --bin "$BIN_DIR" $([ "$DRY" = 1 ] && echo --dry-run) 2>&1)"
+  [ -z "$out" ] || while IFS= read -r line; do log "disk: $line"; done <<< "$out"
+}
+disk_tick() {
+  case "$DISK_EVERY" in ''|*[!0-9]*|0) return 0 ;; esac
+  [ -f "$LIB_DIR/disk.mjs" ] || return 0
+  local at="" now=$(( GOV_STARTED + SECONDS )) dir="$HOME/.config/ghostfleet/disk"
+  if [ -n "${CLAUDE_FLEET_GOV_CLOCK:-}" ]; then read -r now 2>/dev/null < "$CLAUDE_FLEET_GOV_CLOCK" || now=$(( GOV_STARTED + SECONDS )); fi
+  read -r at 2>/dev/null < "$dir/at" || at=0
+  case "$at" in ''|*[!0-9]*) at=0 ;; esac
+  case "$now" in ''|*[!0-9]*) return 0 ;; esac
+  [ $(( now - at )) -ge "$DISK_EVERY" ] || [ "$at" -gt "$now" ] || return 0
+  command -v node >/dev/null 2>&1 || return 0
+  if [ "$DRY" != 1 ]; then
+    [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null
+    printf '%s\n' "$now" > "$dir/at" 2>/dev/null
+  fi
+  if [ "$ONCE" = 1 ]; then disk_run; else disk_run & fi
+  return 0
+}
+
 modelabel="ACTIVE (parks all at ceiling)"; [ "$DRY" = 1 ] && modelabel="dry-run (no pausing)"
 reslabel="mem-level>=${MEM_LEVEL}, swap>=${SWAP_PCT}% with live memory pressure, procs>=${PROC_PCT}%"; [ "$RESOURCE" = 1 ] || reslabel="off"
 log "started on $SOCK — $modelabel — budget pause-all>=${PAUSE_AT}%, resume<${RESUME}%; resources ${reslabel}; interval ${INTERVAL}s"
@@ -825,6 +860,7 @@ if [ "$ONCE" = 1 ]; then
   resource_tick || accounts_tick || tick
   threshold_tick
   limit_tick
+  disk_tick
 else
   while true; do
     GOV_SESSIONS="$(tmux -u -L "$SOCK" list-sessions -F '#{session_name}:#{session_created}' 2>/dev/null)" || { log "fleet $SOCK is gone — governor exiting"; exit 0; }
@@ -836,6 +872,7 @@ else
     # After the chain, never inside it: a ceiling that short-circuits the chain is about parking,
     # and a worker this would wake is one nobody parked.
     limit_tick
+    disk_tick
     # JARVIS'S FRESH START rides on ITS OWN fleet's governor — the one long-lived process
     # that is already alive exactly as long as Jarvis is, so the restart needs no daemon, cron
     # entry or launchd job of its own. Every other fleet's governor sees a socket that is not
