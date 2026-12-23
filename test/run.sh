@@ -29777,13 +29777,14 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
     wait_for 10 "$1 drew" "pane_has cf-acme-api '❯' '$1'" || echo "od_pane: no $WAIT_UNMET" >&2
   }
   OD_ENV=(env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SLOT= CLAUDE_FLEET_DIR="$ODF" CLAUDE_CONFIG_DIR="$OD/cfg" CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_SUBMIT_DELAY=0.1 PATH="$ROOT/bin:$PATH")
-  od() { "${OD_ENV[@]}" "$ROOT/bin/$1" "${@:2}" 2>&1; }
+  # Not `od`: a function outlives its group, and a later one makes its ids with the real od.
+  od_run() { "${OD_ENV[@]}" "$ROOT/bin/$1" "${@:2}" 2>&1; }
   od_keys() { sleep 0.4; local k; k="$(tr '\n' ' ' < "$OD/log/$1" | sed 's/ $//')"; printf '%s · %s' "${k:-no key}" "$(tmux -L cf-acme-api has-session -t "=$1" 2>/dev/null && echo running || echo gone)"; }
   # One row per path: it refuses with this exit code, says why, and the pane took no key.
   od_row() {                         # <what> <rc> <command...>
     local what="$1" want="$2" out rc; shift 2
     [ "$(tmux -L cf-acme-api has-session -t =api-fix 2>/dev/null && echo up)" = up ] && [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog
-    out="$(od "$@")"; rc=$?
+    out="$(od_run "$@")"; rc=$?
     is "$what: no key"                 "no key · running" "$(od_keys api-fix)"
     is "$what: refused, and says why"  "$want yes" "$rc $(grep -qF "Enter or Escape there can quit the session" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
   }
@@ -29823,14 +29824,14 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
 
   # A prompt already in its queue stays at the head of it: "not now", as for a busy session.
   printf '%s\x1f\x1f\x1f\x1f%s\n' "$(date +%s)" "$(printf 'run the suite' | base64 | tr -d '\n')" > "$ODF/cf-acme-api.api-fix.queue"
-  od fleet-send -s cf-acme-api --dequeue api-fix >/dev/null; odrc=$?
+  od_run fleet-send -s cf-acme-api --dequeue api-fix >/dev/null; odrc=$?
   is "the queue's own delivery: not now, no key"  "3 no key · running" "$odrc $(od_keys api-fix)"
   is "...and the prompt is still queued"          "1" "$(grep -c . "$ODF/cf-acme-api.api-fix.queue" 2>/dev/null || true)"
   rm -f "$ODF/cf-acme-api.api-fix.queue"
-  is "fleet-send --would-queue says need-you"     "need-you" "$(od fleet-send -s cf-acme-api --would-queue api-fix)"
+  is "fleet-send --would-queue says need-you"     "need-you" "$(od_run fleet-send -s cf-acme-api --would-queue api-fix)"
 
   # fleet-schedule types on its own, long after anybody is there to read it.
-  od fleet-schedule cf-acme-api api-fix 0 "run the suite" >/dev/null
+  od_run fleet-schedule cf-acme-api api-fix 0 "run the suite" >/dev/null
   is "a scheduled prompt: no key"                 "no key · running" "$(od_keys api-fix)"
   is "...and the lead's inbox says it was not delivered" "1" "$(grep -c $'\tapi-fix\tfailed\ta scheduled prompt not delivered' "$ODF/cf-acme-api.inbox" 2>/dev/null || true)"
   rm -f "$ODF/cf-acme-api.inbox"
@@ -29838,21 +29839,21 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   # THE DIALOG COMES UP IN THE MIDDLE. It is the message that brings it, so the pane was idle when
   # the send began: whatever is already in, no Enter follows.
   od_pane docs-pass paste
-  od fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
+  od_run fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
   is "up between the paste and the Enter: no Enter" "1 PASTE run the suite · running" "$odrc $(od_keys docs-pass)"
   is "...and it says the prompt was not submitted" "1" "$(grep -c "pasted into 'docs-pass' but not submitted" "$OD/mid" || true)"
   od_pane docs-pass paste
-  od fleet-schedule cf-acme-api docs-pass 0 "run the suite" >/dev/null
+  od_run fleet-schedule cf-acme-api docs-pass 0 "run the suite" >/dev/null
   is "...the same for a scheduled prompt"         "PASTE run the suite · running" "$(od_keys docs-pass)"
   od_pane docs-pass enter
-  od fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
+  od_run fleet-send -s cf-acme-api docs-pass "run the suite" > "$OD/mid"; odrc=$?
   is "up at the Enter: that one, and no second"   "1 PASTE run the suite ENTER · running" "$odrc $(od_keys docs-pass)"
   is "...and it does not report a delivery"       "1" "$(grep -c "'docs-pass' stopped before running the prompt" "$OD/mid" || true)"
 
   # AN ORDINARY PANE IS SENT TO AS BEFORE, one that quotes the dialog included.
   for s in web-nav:idle rate-limit:quote; do
     od_pane "${s%%:*}" "${s#*:}"
-    od fleet-send -s cf-acme-api "${s%%:*}" "run the suite" >/dev/null; odrc=$?
+    od_run fleet-send -s cf-acme-api "${s%%:*}" "run the suite" >/dev/null; odrc=$?
     is "an idle pane (${s#*:}) still gets its prompt" "0 PASTE run the suite ENTER RAN run the suite · running" "$odrc $(od_keys "${s%%:*}")"
   done
 
@@ -29881,7 +29882,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   for s in api-fix web-nav rate-limit onboarding; do
     jq -n --arg s "$s" --argjson ts "$odts" '{session_id:("sid-"+$s),sock:"cf-acme-api",slot:$s,status:"ready",ts:$ts}' > "$ODF/sid-$s.json"
   done
-  odl="$(od fleet-list -s cf-acme-api)"
+  odl="$(od_run fleet-list -s cf-acme-api)"
   od_is() { awk -v s="$1" '$1 == s { print $2 }' <<< "$2"; }
   is "fleet-list: on the dialog, on its second screen, quoting it, idle" "need-you need-you ready ready" "$(od_is api-fix "$odl") $(od_is onboarding "$odl") $(od_is rate-limit "$odl") $(od_is web-nav "$odl")"
   is "...and says what it is on"                  "1" "$(grep -c '^api-fix .*other-organization dialog' <<< "$odl" || true)"
@@ -29889,11 +29890,11 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   odc() { jq -r --arg s "$1" '.cards[] | select(.name == $s) | "\(.status) \(.org_stopped // false)"' <<< "$odj"; }
   is "the grid and the phone: the same four"      "need-you true,need-you true,idle false,idle false" "$(odc api-fix),$(odc onboarding),$(odc rate-limit),$(odc web-nav)"
   is "the grid's own list says it"                "need-you" "$("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --plain 2>/dev/null | grep -E '(^|[^a-z-])api-fix ' | grep -o 'need-you' | head -1)"
-  is "fleet-agent blocked: on either, quoting, idle" "0 0 2 2" "$(for s in api-fix onboarding rate-limit web-nav; do od fleet-agent blocked "$s" -s cf-acme-api >/dev/null; printf '%s ' "$?"; done | sed 's/ $//')"
-  odi="$(od fleet-inbox -s cf-acme-api)"
+  is "fleet-agent blocked: on either, quoting, idle" "0 0 2 2" "$(for s in api-fix onboarding rate-limit web-nav; do od_run fleet-agent blocked "$s" -s cf-acme-api >/dev/null; printf '%s ' "$?"; done | sed 's/ $//')"
+  odi="$(od_run fleet-inbox -s cf-acme-api)"
   is "the inbox names it first, with nothing filed" "STOPPED, NEEDS THE OWNER (4)" "$(head -1 <<< "$odi" | grep -o '^STOPPED, NEEDS THE OWNER ([0-9]*)')"
   is "...the stopped ones and no other"           "api-fix cache-keys docs-pass onboarding" "$(sed -n '/^STOPPED/,/^  Tell/p' <<< "$odi" | grep -E '^  [a-z-]+$' | sort | tr -d ' ' | tr '\n' ' ' | sed 's/ $//')"
-  odh="$(od fleet-hibernate --idle-hours 0 --json)"
+  odh="$(od_run fleet-hibernate --idle-hours 0 --json)"
   is "hibernate: it needs the owner, so it stays up, on either screen" "2" "$(jq -r '.[] | select(.slot == "api-fix" or .slot == "onboarding") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
   is "...which is not said of the idle one"       "0" "$(jq -r '.[] | select(.slot == "web-nav") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
   # Everything above has been asked of it, and it is still there with no key in it.

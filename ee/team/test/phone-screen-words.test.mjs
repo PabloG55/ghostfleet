@@ -38,6 +38,7 @@ test('every added count string handles zero, one and two in both languages', con
     'phone.requests': [['Requests · 0', 'Request · 1', 'Requests · 2'], ['Solicitudes · 0', 'Solicitud · 1', 'Solicitudes · 2']],
     'phone.openStack': [['Open stack · 0', 'Open stack · 1', 'Open stack · 2'], ['Abrir grupo · 0', 'Abrir grupo · 1', 'Abrir grupo · 2']],
     'phone.stackCount': [['0 sessions · 0 selected', '1 session · 1 selected', '2 sessions · 2 selected'], ['0 sesiones · selección: 0', '1 sesión · selección: 1', '2 sesiones · selección: 2']],
+    'phone.orgStopped': [['0 sessions are stopped', '1 session is stopped', '2 sessions are stopped'], ['0 sesiones están detenidas', '1 sesión está detenida', '2 sesiones están detenidas']],
     'phone.auto.every.days': [['0 days', '1 day', '2 days'], ['0 días', '1 día', '2 días']],
     'phone.auto.err.maxSteps': [['0 steps at most', '1 step at most', '2 steps at most'], ['como mucho 0 pasos', 'como mucho 1 paso', 'como mucho 2 pasos']],
   };
