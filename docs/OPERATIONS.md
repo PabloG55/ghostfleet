@@ -1103,6 +1103,52 @@ worktree still on disk. A kept reclaim now leaves the path in
 `<fleet dir>/<socket>.<session>.reclaim-kept`, and the manifest row is read before it is
 deleted.
 
+### All of them at once
+
+```bash
+fleet-clean --finished         # who is finished and what each one frees, then who stays and why
+fleet-clean --finished --go    # retire the finished ones
+```
+
+This is `fleet-stop --reclaim` for every finished worker of the fleet you are in, plus the
+containers and volumes that are provably its own. Without `--go` it changes nothing. With it, they
+go one at a time, each judged again right before. One that fails does not stop the rest: the
+output names what remains of it and the command exits 1.
+
+**Finished** means all of this:
+
+- its PR merged; or its PR was closed and every commit is still on the remote; or all of its work
+  is in the integration branch already;
+- nothing uncommitted or untracked, and no commit made after the PR ended;
+- it is not working, not waiting on a question or a permission, has nothing typed, queued or
+  scheduled, and runs no job of its own that is not a [lease](ORCHESTRATION.md);
+- nobody else is in the folder, awake or asleep, in any fleet of any profile.
+
+Whatever cannot be told keeps the worker, with the reason. If GitHub does not answer, only work
+that git itself can see in the integration branch counts, and the output says so.
+
+**It never takes a worker for being idle.** One with no commits and no PR may be waiting for your
+answer, and nothing on disk says so. Those are listed apart as *nothing to show*, each with its
+size and the command that takes it by hand.
+
+**To keep a worker, lock its worktree.** That is the only pin, and the reason you give is printed:
+
+```bash
+git worktree lock --reason "kept for the demo" ../acme-api-demo
+git worktree unlock ../acme-api-demo
+```
+
+If every worktree of a fleet is locked, nothing is retired, and each line says why.
+
+**Containers and volumes.** A container goes when its compose folder, a bind mount or its working
+dir is inside the worktree and none of them points anywhere else. A running one is stopped first. A
+container that only has the worktree's *name* is listed and left. A volume goes with its containers
+when no other container, running or stopped, mounts it. Nothing is ever pruned. A database inside a
+shared server is never dropped: no lease records which worktree it belongs to.
+
+**Who may run it.** The lead, or you, from the main checkout, on that fleet only. A session in a
+linked worktree can run the dry run and is refused `--go`, even where workers can merge.
+
 ## When the disk is filling up
 
 Worktrees and their containers are what fills a machine that runs a fleet, and a full disk is

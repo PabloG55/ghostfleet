@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fleet-clean [-s SOCKET] [--go] [--agents] [--only <worktree-path> [--force]]
 # fleet-clean [-s SOCKET] --list
+# fleet-clean --finished [--go]
 #
 # Tear down FINISHED work in the current fleet. DRY RUN by default — prints exactly
 # what it would do; re-run with --go to actually apply it.
@@ -46,16 +47,34 @@
 # (lib/disk.mjs names the largest of them when the disk is filling), and it is a mode of this
 # file so that nothing else needs an opinion about which work is finished. It fetches nothing,
 # stops nothing and changes nothing, and it refuses --go.
+#
+# --finished RETIRES EVERY FINISHED WORKER OF THIS FLEET, sessions included (lib/retire.mjs). The
+# plain sweep takes worktrees nobody is in, so it never touches a worker that is still up or asleep,
+# and a lead retired those one at a time. This is `fleet-stop --reclaim` for each worker whose work
+# is over, plus the containers and volumes that are provably its own. Dry run by default: each
+# finished one with why and what it frees, then the kept ones with the reason. With --go, one at a
+# time, each judged again right before.
+#   Finished: its PR merged, or closed with every commit still on the remote, or all of its work is
+# in the integration branch; nothing uncommitted or untracked and no commit made since; not
+# working, not waiting on anybody, nothing typed, queued or scheduled, and no job of its own that is
+# not a lease. NEVER because it is idle, however long: one with no commits and no PR is listed apart,
+# with the command that takes it by hand.
+#   A LOCK KEEPS A WORKER: `git worktree lock --reason "<why>" <path>` is how to pin one, and the
+# reason is printed. A fleet whose worktrees are all locked retires nobody, and says so on each line.
+#   The lead or the owner runs it, on their own fleet, from the main checkout. A session in a linked
+# worktree may look and may not --go, whatever "workers can merge" says.
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
-GO=0; AGENTS=0; ONLY=""; FORCE=0; LIST=0
+OWN="$SOCK"                        # the fleet this is typed in, before -s names another
+GO=0; AGENTS=0; ONLY=""; FORCE=0; LIST=0; FINISHED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -s)       SOCK="${2:?}"; shift 2 ;;
     --go)     GO=1; shift ;;
     --list)   LIST=1; shift ;;        # see the header: the answer only, for a program
+    --finished) FINISHED=1; shift ;;  # see the header: every finished worker, session and all
     --force)  FORCE=1; shift ;;       # see the header: remove anyway, one named worktree
     --agents) AGENTS=1; shift ;;      # also sweep Claude's own .claude/worktrees/ trees
     # Restrict the sweep to ONE worktree. Exists so `fleet-stop --reclaim` can finish a
@@ -79,6 +98,50 @@ MAIN="$(git -C "$GITROOT" symbolic-ref --quiet --short refs/remotes/origin/HEAD 
 [ -n "$MAIN" ] || MAIN=main
 
 run() { if [ "$GO" = 1 ]; then eval "$1"; else echo "      would: $1"; fi; }
+
+# Where this file really lives: it is run through a ~/.local/bin symlink, and what it asks are
+# siblings that install.sh does not link.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
+HERE="$(cd "$(dirname "$_src")" && pwd)"
+
+# ── --finished: whose command it is, and which fleet ─────────────────────────
+no() { echo "fleet-clean: $1" >&2; exit 1; }
+if [ "$FINISHED" = 1 ]; then
+  [ -z "$ONLY" ] && [ "$FORCE$AGENTS$LIST" = 000 ] \
+    || no "--finished takes nothing but --go. One worker: fleet-stop --reclaim <session>"
+  [ -z "$OWN" ] || [ "$OWN" = "$SOCK" ] \
+    || no "--finished covers the fleet it is run in ($OWN), not $SOCK"
+  command -v node >/dev/null 2>&1 || no "--finished needs node"
+  . "$HERE/../lib/boundary.sh" 2>/dev/null
+  command -v is_linked >/dev/null 2>&1 || no "--finished could not check who is asking (lib/boundary.sh did not load)"
+  if [ "$GO" = 1 ]; then
+    # Where it stands, its project folder, and where its session was started: a worker that has
+    # changed folder is still a worker.
+    _at=""; [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] \
+      && _at="$(tmux -u -S "${TMUX%%,*}" display-message -p -t "$TMUX_PANE" '#{session_path}' 2>/dev/null)"
+    for _d in "$PWD" "${CLAUDE_PROJECT_DIR:-}" "$_at"; do
+      is_linked "$_d" && no "a worker does not retire workers: $_d is a linked worktree. The lead runs --finished --go, or the owner, from the main checkout. Without --go it only looks."
+    done
+  fi
+  _own="$(node "$HERE/../lib/projects.mjs" sock "$SOCK" 2>/dev/null)" \
+    || no "no project has the fleet $SOCK, so which worktrees are its own cannot be told"
+  IFS=$'\x1f' read -r _pn _pp _pc _pd _ps <<< "$_own"
+  [ "$_pc/fleet" = "$FLEET_DIR" ] || [ "$_pc/fleet" -ef "$FLEET_DIR" ] \
+    || no "$SOCK is a fleet of another profile ($_pp). --finished covers this one's only"
+  _mc="$(git -C "$GITROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  _mc="$(cd "${_mc:-/}" 2>/dev/null && pwd -P)"; _pd="$(cd "${_pd:-/nowhere}" 2>/dev/null && pwd -P)"
+  case "$_mc/" in "${_pd:-/nowhere}"/*) ;; *)
+    [ -n "$_pd" ] && [ "$(git -C "$_pd" rev-parse --show-toplevel 2>/dev/null)" = "$_mc" ] \
+      || no "$GITROOT is not a checkout of $_pn, the project $SOCK belongs to" ;;
+  esac
+  # origin/HEAD is a copy git takes when it clones and never refreshes. In a repo whose default
+  # branch has changed since, it named the release branch, and everything the workers were cut from
+  # read as work that had landed nowhere. So the remote is asked, and the copy is what is left when
+  # it does not answer. Nothing is written: the ref is every other reader's too.
+  _h="$(GIT_TERMINAL_PROMPT=0 git -C "$GITROOT" ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" { sub("^refs/heads/", "", $2); print $2 }')"
+  [ -z "$_h" ] || MAIN="$_h"
+fi
 
 # ── the other half of post-create ────────────────────────────────────────────
 # fleet-spawn runs .ghostfleet/post-create so a repo can provision what a worktree needs
@@ -134,11 +197,13 @@ if [ "$LIST" = 1 ]; then exec 3>&1 1>/dev/null; fi
 echo "fleet-clean · $SOCK · repo $GITROOT · main=$MAIN · $([ "$GO" = 1 ] && echo 'EXECUTING' || echo 'DRY RUN (add --go to apply)')"
 [ "$LIST" = 1 ] || git -C "$GITROOT" fetch --prune --quiet origin 2>/dev/null || true   # refresh 'gone' upstream tracking
 
-# Where this file really lives: it is run through a ~/.local/bin symlink, and the check is
-# a sibling .mjs that install.sh does not link.
-_src="${BASH_SOURCE[0]}"
-while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
-HERE="$(cd "$(dirname "$_src")" && pwd)"
+if [ "$FINISHED" = 1 ]; then
+  if [ "$GO" = 1 ]; then node --no-warnings "$HERE/../lib/retire.mjs" --sock "$SOCK" --dir "$FLEET_DIR" --repo "$GITROOT" --main "$MAIN" --go; exit $?; fi
+  node --no-warnings "$HERE/../lib/retire.mjs" --sock "$SOCK" --dir "$FLEET_DIR" --repo "$GITROOT" --main "$MAIN" || exit $?
+  echo
+  echo "fleet-clean: dry run — nothing changed. Re-run with --go to retire the finished ones."
+  exit 0
+fi
 
 # Every worktree, once: the loop below walks it, and the occupancy check is asked about all
 # of them in ONE call (one process listing, not one per tree).

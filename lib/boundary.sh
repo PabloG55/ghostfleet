@@ -26,6 +26,17 @@
 
 BOUNDARY_SETTINGS="workers-merge agents-approve review-gate"
 
+# WHO IS A WORKER: whoever works in a LINKED worktree. The lead and the owner work in the main
+# checkout. One answer for everything that is the lead's to do: merging a PR (hooks/fleet-guard.sh)
+# and retiring the finished workers (bin/fleet-clean --finished --go).
+is_linked() {                          # $1 = a directory -> 0 when it is a LINKED worktree
+  [ -n "$1" ] && [ -d "$1" ] || return 1
+  local gd gcd
+  gd="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  gcd="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ -n "$gd" ] && [ "$gd" != "$gcd" ]
+}
+
 # boundary_on <setting> <fleet-dir> <sock> [<session>] -> 0 when on
 boundary_on() {
   local s="$1" dir="$2" sock="$3" sess="${4:-}"

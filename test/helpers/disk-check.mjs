@@ -156,7 +156,7 @@ try {
   r = found();
   const box = r.all.filter(i => i.kind === 'docker');
   row('containers tied to a finished worktree by a label or a mount, with the volume only they use', '2 containers and 1 volume of acme-api/fix-csv 1.8 GB (PR #70 merged)', box.map(D.itemText).join(' | '));
-  row('...and docker is only ever asked, never told', 'info inspect ps system df', [...new Set(fs.readFileSync(LOG, 'utf8').split('\n').filter(l => l.startsWith('docker ')).map(l => (l.startsWith('docker system') ? 'system df' : l.split(' ')[1])))].sort().join(' '));
+  row('...and docker is only ever asked, never told', 'context info inspect ps system df', [...new Set(fs.readFileSync(LOG, 'utf8').split('\n').filter(l => l.startsWith('docker ')).map(l => (l.startsWith('docker system') ? 'system df' : l.split(' ')[1])))].sort().join(' '));
   write(`${stub}/docker`, '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', 0o755);
   r = found();
   row('no docker running: the same list without them, and no error', '0 10', `${r.all.filter(i => i.kind === 'docker').length} ${r.total}`);

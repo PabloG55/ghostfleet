@@ -367,6 +367,7 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | see live sessions + status | `fleet-list` |
 | check who needs you / what finished | `fleet-inbox` — its footer also names worktrees whose PR merged and are safe to reclaim |
 | a worker is done for good | `fleet-stop --reclaim <session>` — stops it AND removes its worktree when safe, or keeps it and says why. One call, not stop-then-remove: the worktree path is read from the live session, and a two-step teardown leaves a window for the session to come back |
+| retire every finished worker at once | `fleet-clean --finished` — who is finished, what each frees, and why each other one stays; add `--go` to retire them one at a time. From the main checkout. A locked worktree stays, with its reason |
 | a NEW task | `fleet-spawn <name> [--reuse <free worktree>] --kind <verify\|ci\|docs\|video\|build> [--role verifier\|gate] [--at <sha\|ref\|pr:N>] --prompt "<self-contained brief>"` — always a new session |
 | the project's standing rules (added to every brief) | `fleet-project rules <project>` to read them; the owner changes them (`add`, `rm <n>`, `edit`). Never re-type them into a brief |
 | a follow-up on the SAME PR (red CI, a review note) | `fleet-send <session> "<follow-up>"` — refused for a worker whose task already shipped; `--anyway` only for same-work follow-ups |

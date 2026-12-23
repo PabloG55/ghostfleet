@@ -11908,6 +11908,12 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...from a worker that cd'd to the main checkout" "2" "$MRC"
   mt "$WM/wt-a" mcp__github__merge_pull_request CLAUDE_FLEET_SOCK=cf-x
   is "the GitHub MCP merge tool is refused"     "2" "$MRC"
+  # Who is a worker is lib/boundary.sh's answer, shared with fleet-clean --finished. An install
+  # whose copy of it is missing must refuse, not read every worktree as the main checkout.
+  mkdir -p "$WM/half/hooks" "$WM/half/lib"; cp "$ROOT/hooks/fleet-guard.sh" "$WM/half/hooks/"
+  cp "$ROOT"/lib/*.sh "$ROOT"/lib/*.mjs "$WM/half/lib/"; rm -f "$WM/half/lib/boundary.sh"
+  is "...and with lib/boundary.sh missing a worker's merge is still refused" "2" \
+     "$(ROOT="$WM/half"; mg "$WM/wt-a" 'gh pr merge 12' CLAUDE_FLEET_SOCK=cf-x; echo "$MRC")"
 
   # ── the directions that prove it is not "refuse gh" ──
   mg "$WM/repo" 'gh pr merge 12 --squash' CLAUDE_FLEET_SOCK=cf-x CLAUDE_PROJECT_DIR="$WM/repo"
@@ -14859,6 +14865,295 @@ STUB
   rm -rf "${S0:?}"
 else
   skip "work that is only here, and a sleeper's folder" "git or node missing"
+fi
+
+# ── 4a10b2. every finished worker, in one command ─────────────────────────────
+# A lead retired finished workers one at a time, so they piled up: worktrees, node_modules,
+# containers and volumes, until two machines ran low on space. `fleet-clean --finished` takes all of
+# them, and what it must never do is take one that somebody still needs. So the fixture is one fleet
+# with a worker for EVERY reason to keep one, each finished in every other way, and each row names
+# the reason: take a check out and its worker moves to the finished list, which the first row reads.
+#   docker and gh are stand-ins that write down what they were asked. No real one is reached.
+group "fleet-clean --finished retires every finished worker, and says why each other one stays"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v perl >/dev/null 2>&1; then
+  RF="$(cd "$(mktemp -d)" && pwd -P)"; RFH="$RF/home"; RFD="$RFH/.claude-personal/fleet"; RFS=cf-personal-acme-api
+  mkdir -p "$RF/bin" "$RFH/.config/ghostfleet" "$RFD" "$RFH/.claude/fleet" "$RF/dk/c" "$RF/dk/v"
+  printf 'acme-api\t%s\tpersonal\n' "$RF/repo" > "$RFH/.config/ghostfleet/projects.personal"
+  printf 'acme-web\t%s\twork\n' "$RF/elsewhere" > "$RFH/.config/ghostfleet/projects"
+  git init -q --bare -b main "$RF/origin.git" 2>/dev/null; git init -q -b main "$RF/repo" 2>/dev/null
+  git -C "$RF/repo" config user.email t@t; git -C "$RF/repo" config user.name t
+  git -C "$RF/repo" config remote.origin.url https://github.com/acme/acme-api.git
+  git -C "$RF/repo" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git -C "$RF/repo" config "url.$RF/origin.git.insteadOf" https://github.com/acme/acme-api.git
+  printf '/nested/\n' > "$RF/repo/.gitignore"; git -C "$RF/repo" add .gitignore; git -C "$RF/repo" commit -qm init 2>/dev/null
+  git -C "$RF/repo" push -q -u origin main 2>/dev/null
+  # The remote's default branch is main, and this clone's own note of it is out of date.
+  git -C "$RF/repo" push -q origin main:release 2>/dev/null; git -C "$RF/repo" fetch -q origin 2>/dev/null
+  git -C "$RF/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/release
+  : > "$RF/prs"; RFN=100
+  rf_commit() { echo "$2" > "$RF/$1/$2"; git -C "$RF/$1" add "$2"; git -C "$RF/$1" commit -qm "$2" 2>/dev/null; }
+  rf_wt() {                        # <name> [session]: a worktree with one pushed commit, on the manifest
+    git -C "$RF/repo" worktree add -q "$RF/$1" -b "feat/$1" main 2>/dev/null
+    rf_commit "$1" "$1"; git -C "$RF/$1" push -q -u origin "feat/$1" 2>/dev/null
+    [ "${2:-}" = - ] || printf '%s\t%s\tfeat/%s\ta task\t\t\tcode\n' "$RF/$1" "${2:-$1}" "$1" >> "$RFD/$RFS.manifest.tsv"
+  }
+  rf_pr() { RFN=$((RFN + 1)); printf '%s %s %s %s\n' "feat/$1" "$RFN" "$2" "$(git -C "$RF/$1" rev-parse HEAD)" >> "$RF/prs"; }   # <name> <state>
+  rf_gone() { git -C "$RF/repo" push -q origin --delete "feat/$1" 2>/dev/null; }
+  rf_done() { rf_wt "$@"; rf_pr "$1" MERGED; rf_gone "$1"; }     # squash merged: its commit is on no branch of the remote
+  rf_pane() {                      # <session> <folder> <capture> [then]: a live one, showing that capture
+    tmux -L "$RFS" new-session -d -s "$1" -x "${RFW:-86}" -y 60 -c "$2" "cat '$FIX/$3'; ${4:-exec sleep 600}" 2>/dev/null
+  }
+  rf_job() {                       # <name> <pid file> <command>: a live one running that as an agent does, in a session with no terminal
+    printf '#!/bin/sh\ncd "%s"; echo $$ > "%s"\nexport HOME="%s" CLAUDE_FLEET_DIR="%s" CLAUDE_FLEET_LEASE_READING="%s"\nexec %s\n' \
+      "$RF/$1" "$RF/$2" "$RFH" "$RFD" "$RF/reading" "$3" > "$RF/bin/job-$1"; chmod +x "$RF/bin/job-$1"
+    rf_pane "$1" "$RF/$1" claude-titled-empty-86col-sgr.txt \
+      "perl -e 'use POSIX (); if (!fork) { POSIX::setsid(); open STDIN, \"/dev/null\"; open STDOUT, \">/dev/null\"; open STDERR, \">/dev/null\"; exec \"$RF/bin/job-$1\" } exec \"sleep\", \"600\"'"
+  }
+  rf_rec() { printf '{"session_id":"%s","sock":"%s","slot":"%s","status":"%s","cwd":"%s","ts":%s}' "id-$1-0000" "$RFS" "$1" "$2" "$RF/$1" "$(date +%s)" > "$RFD/id-$1-0000.json"; }
+  rf_box() {                       # <id letter> <name> <running> <compose folder> <workdir> <mounts, JSON>
+    local id; id="$(printf "%064d" 0 | tr 0 "$1")"
+    printf '{"Id":"%s","Name":"/%s","State":{"Running":%s},"Config":{"WorkingDir":"%s","Labels":{%s}},"Mounts":[%s]}' "$id" "$2" "$3" "$5" \
+      "${4:+\"com.docker.compose.project.working_dir\":\"$4\"}" "$6" > "$RF/dk/c/$id"
+  }
+  rf_vol() { : > "$RF/dk/v/$1"; printf '{"Type":"volume","Name":"%s"}' "$1"; }
+  rf_bind() { printf '{"Type":"bind","Source":"%s"}' "$1"; }
+  cat > "$RF/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$RF/gh.log"
+[ -e "$RF/gh.down" ] && exit 1
+want=; prev=; for a in "\$@"; do [ "\$prev" = --head ] && want="\$a"; prev="\$a"; done
+case "\$*" in
+  *"pr list"*"--state merged"*"--jq"*) awk '\$3 == "MERGED" {printf "%s\\037%s\\037MERGED\\037\\n", \$1, \$2}' "$RF/prs" ;;
+  *"pr list"*headRefOid*) awk -v h="\$want" 'BEGIN{printf "["} h == "" || h == \$1 {printf "%s{\\"headRefName\\":\\"%s\\",\\"number\\":%s,\\"state\\":\\"%s\\",\\"headRefOid\\":\\"%s\\"}", (n++?",":""), \$1, \$2, \$3, \$4} END{print "]"}' "$RF/prs" ;;
+esac
+STUB
+  # docker, as far as this asks it: what it holds is one file each, and it refuses what docker refuses.
+  cat > "$RF/bin/docker" <<STUB
+#!/usr/bin/env bash
+D="$RF/dk"; echo "\$*" >> "\$D/log"
+[ "\$1 \$2" = "context inspect" ] && { echo unix:///var/run/docker.sock; exit 0; }
+[ -e "\$D/down" ] && { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
+rc=0
+case "\$1 \$2" in
+  "ps -aq") ls "\$D/c" ;;
+  "system df") cat "\$D/df" ;;
+  "volume rm") grep -qF "\"Name\":\"\$3\"" "\$D"/c/* 2>/dev/null && { echo "Error response from daemon: remove \$3: volume is in use" >&2; exit 1; }
+               rm "\$D/v/\$3" ;;
+  "inspect "*) shift; s='['; for i in "\$@"; do [ -e "\$D/c/\$i" ] || { rc=1; continue; }; printf '%s' "\$s"; cat "\$D/c/\$i"; s=,; done; echo ']' ;;
+  "stop "*) shift; for i in "\$@"; do [ -e "\$D/stuck.\$i" ] && { echo "Error response from daemon: cannot stop container" >&2; rc=1; continue; }
+              sed 's/"Running":true/"Running":false/' "\$D/c/\$i" > "\$D/tmp" && mv "\$D/tmp" "\$D/c/\$i"; done ;;
+  "rm "*) grep -q '"Running":true' "\$D/c/\$2" && { echo "Error response from daemon: container is running" >&2; exit 1; }; rm "\$D/c/\$2" ;;
+esac
+exit \$rc
+STUB
+  chmod +x "$RF/bin/gh" "$RF/bin/docker"
+  rf_run() {                       # <folder to stand in> <command...>
+    ( cd "$1" && shift && env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SLOT -u CLAUDE_PROJECT_DIR HOME="$RFH" CLAUDE_CONFIG_DIR="$RFH/.claude-personal" \
+        CLAUDE_FLEET_MERGED_TTL=0 CLAUDE_FLEET_RETIRE_GAP_MS=50 CLAUDE_FLEET_LEASE_READING="$RF/reading" CLAUDE_FLEET_REAP_GRACE=1 PATH="$RF/bin:$PATH" "$@" 2>&1 )
+  }
+  rf_all() { rf_run "$RF/repo" "$ROOT/bin/fleet-clean" -s "$RFS" --finished "$@"; }
+  rf_part() { awk -v p="$1" '/^[a-z].*:/ { on = index($0, p) == 1 } on && /^  [^ ]/ && $1 != "total:" { print $1 }' <<< "$rfout" | sort | paste -sd' ' -; }  # who is on a list
+  rf_why() { sed -n "s/^  $1\( ([^)]*)\)\{0,1\} — //p" <<< "$rfout" | head -1; }                                                        # what is said of one
+  rf_in() { grep -cF -- "$1" <<< "$rfout" || true; }
+
+  # ── the finished ones ──
+  rf_done merged; rf_wt closed; rf_pr closed CLOSED; rf_done asleep; rf_done nobody -
+  rf_wt landed; git -C "$RF/repo" merge -q --ff-only feat/landed 2>/dev/null; git -C "$RF/repo" push -q origin main 2>/dev/null; rf_gone landed
+  # merged: live, with a job of its own under a lease, and containers.
+  : > "$RF/reading"
+  rf_job merged lease.pid "'$ROOT/bin/fleet-lease' check --max 9 --no-gate --no-watch -- sleep 600"
+  printf '1760000000\tid-asleep-0000\t%s\t9.0\tclaude\t\n' "$RF/asleep" > "$RFD/$RFS.asleep.asleep"
+  rf_box a merged-db-1 true "$RF/merged" "" "$(rf_vol merged_db),$(rf_vol shared_cache)"
+  rf_box b merged-api-1 false "" "" "$(rf_bind "$RF/merged/src")"
+  rf_box c other-1 false "$RF/elsewhere" "" "$(rf_vol shared_cache)"
+  rf_box d merged-pgtest true "" "" "$(rf_vol pgtest_data)"
+  rf_box e proxy-1 true "" "" "$(rf_bind "$RF/merged/conf"),$(rf_bind "$RF/elsewhere/conf")"
+  printf '{"Containers":[{"ID":"aaaaaaaaaaaa","Size":"12MB (virtual 1GB)"},{"ID":"bbbbbbbbbbbb","Size":"3MB"}],"Volumes":[{"Name":"merged_db","Size":"345MB"},{"Name":"shared_cache","Size":"7GB"}]}\n' > "$RF/dk/df"
+  # ── nothing to show ──
+  git -C "$RF/repo" worktree add -q "$RF/fresh" -b feat/fresh main 2>/dev/null
+  rf_pane fresh "$RF/fresh" claude-titled-empty-86col-sgr.txt
+  rf_done reused -; git -C "$RF/reused" reset -q --hard main 2>/dev/null       # its branch, pointed at something new since
+  # ── the work is not over ──
+  rf_wt open; rf_pr open OPEN
+  rf_done later; rf_commit later one; rf_commit later two
+  rf_wt closed-lost; rf_pr closed-lost CLOSED; rf_gone closed-lost
+  rf_wt unmerged
+  rf_done untracked; echo x > "$RF/untracked/notes.txt"
+  # ── somebody still needs it ──
+  rf_done pinned; git -C "$RF/repo" worktree lock --reason 'kept for the demo' "$RF/pinned"
+  rf_done asked; rf_rec asked need-you
+  rf_done cut; rf_rec cut interrupted
+  rf_done spent; rf_rec spent limit
+  rf_done midturn; rf_rec midturn working
+  rf_done queued; echo 'a prompt' > "$RFD/$RFS.queued.queue"
+  rf_done scheduled; echo 'a prompt' > "$RFD/$RFS.scheduled.sched"
+  rf_done parked; : > "$RFD/$RFS.parked.parked"
+  rf_done drafted; echo 'half a thought' > "$RFD/$RFS.drafted.draft"
+  rf_done question; rf_rec question done
+  node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'; import fs from 'node:fs'
+    fs.writeFileSync(L.ledgerFile('$RFD', 'id-question-0000'), JSON.stringify({ ...L.emptyLedger(), seq: 1, items: [{ id: '1', text: 'Which of the two?', source: 'question', state: 'open', at: 1760000000000 }] }))"
+  rf_done waiting; rf_rec waiting done; : > "$RFD/id-waiting-0000.wait"
+  rf_done lead; rf_done helper; printf 'lead\n' > "$RFD/$RFS.helper.parent"; rf_pane helper "$RF/helper" claude-titled-empty-86col-sgr.txt
+  # ── somebody else is in it ──
+  rf_done theirs -; printf '1760000000\ts-1\t%s\t9.0\tclaude\t\n' "$RF/theirs" > "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rf_done shared; rf_pane second "$RF/shared" claude-titled-empty-86col-sgr.txt
+  rf_done tabbed; rf_pane _term-tabbed "$RF/tabbed" claude-titled-empty-86col-sgr.txt
+  rf_done away; rf_pane away "$RF/repo" claude-titled-empty-86col-sgr.txt
+  rf_done outer; mkdir "$RF/outer/nested"; git -C "$RF/repo" worktree add -q "$RF/outer/nested/inner" -b feat/inner main 2>/dev/null
+  rf_done visited; ( cd "$RF/visited" && exec sleep 600 ) >/dev/null 2>&1 & RFV=$!
+  rf_done foreign -; tmux -L cf-acme-web new-session -d -s api -c "$RF/foreign" 'exec sleep 600' 2>/dev/null
+  rf_done listed -; printf '%s\tdocs\tfeat/listed\ta task\t\t\tcode\n' "$RF/listed" > "$RFH/.claude/fleet/cf-acme-web.manifest.tsv"
+  rf_done guest -; rf_pane roamer "$RF/guest" claude-titled-empty-86col-sgr.txt; printf '%s\troamer\tmain\ta task\t\t\tcode\n' "$RF/repo" >> "$RFD/$RFS.manifest.tsv"
+  rf_done led master
+  git -C "$RF/repo" worktree add -q "$RF/.claude/worktrees/agent-1" -b worktree-agent-1 main 2>/dev/null
+  # ── what cannot be told ──
+  rf_done torn; rf_rec torn done; printf '{"v":1,"items":[' > "$RFD/id-torn-0000.ledger"
+  rf_done detached; git -C "$RF/detached" checkout -q --detach 2>/dev/null
+  # ── what only its pane or its processes say ──
+  rf_done typing; rf_pane typing "$RF/typing" claude-titled-draft-86col-sgr.txt
+  rf_done dialog; rf_pane dialog "$RF/dialog" claude-titled-permission-86col-sgr.txt
+  rf_done busy; rf_pane busy "$RF/busy" claude-busy.txt
+  rf_done working; rf_job working job.pid 'sleep 600'
+  # A browser that a server of the agent's started is no job of the worker's: it goes when they do.
+  rf_done browser; printf '#!/usr/bin/env perl\nuse POSIX ();\nopen F, ">", "%s"; print F $$; close F;\nif (!fork) { if (!fork) { POSIX::setsid(); open F, ">", "%s"; print F $$; close F; exec "sleep", "600" } exec "sleep", "600" }\nexec "sleep", "600";\n' \
+    "$RF/agent.pid" "$RF/browser.pid" > "$RF/bin/agent"; chmod +x "$RF/bin/agent"
+  rf_pane browser "$RF/browser" claude-titled-empty-86col-sgr.txt "'$RF/bin/agent'"
+  wait_for 10 "the agent and its server's browser are up" '[ -s "$RF/agent.pid" ] && [ -s "$RF/browser.pid" ]'
+  printf '{"session_id":"id-browser-0000","sock":"%s","slot":"browser","status":"done","cwd":"%s","ts":1,"mod":{"pid":%s}}' "$RFS" "$RF/browser" "$(cat "$RF/agent.pid")" > "$RFD/id-browser-0000.json"
+  git -C "$RF/repo" fetch -q --prune origin 2>/dev/null
+  wait_for 10 "the leased job and the unleased one are up" '[ -s "$RF/job.pid" ] && grep -qF "\"worktree\":\"$RF/merged\"" "$RFH"/.config/ghostfleet/leases/*/slot.*.json 2>/dev/null'
+
+  # ── THE DRY RUN ──
+  rf_state() { printf '%s %s %s' "$(git -C "$RF/repo" worktree list | cksum)" "$(tmux -L "$RFS" list-sessions -F x 2>/dev/null | grep -c .)" "$(cat "$RF"/dk/c/* | cksum)"; }
+  rfwas="$(rf_state)"; rfout="$(rf_all)"
+  is "the finished ones, and only they" "asleep browser closed helper landed merged nobody" "$(rf_part finished)"
+  is "...why: its PR merged"                               "PR #101 merged" "$(rf_why merged)"
+  is "...closed, with its commits still on the remote"     "PR #102 was closed without merging, and every commit is still on the remote" "$(rf_why closed)"
+  is "...no PR, and all of it already in the main branch"  "all of its work is in main" "$(rf_why landed)"
+  is "no commits and no PR is a list of its own, with the command that takes it by hand" "fresh inner reused|1" \
+     "$(rf_part 'nothing to show')|$(grep -cF "fleet-stop -s $RFS --reclaim fresh" <<< "$rfout" || true)"
+  is "...and a merged PR of the same branch name is not taken for its own" "1" "$(grep -c '^no commits of its own, and PR #105 of that branch name ended on another commit' <<< "$(rf_why reused)" || true)"
+  is "kept: its PR is open"                    "PR #106 is open" "$(rf_why open)"
+  is "kept: commits made after the merge"      "PR #107 merged, but 2 commits made after it exist only on this machine" "$(rf_why later)"
+  is "kept: closed, and a commit is on no branch of the remote" "PR #108 was closed without merging, and 1 commit is on no branch of the remote" "$(rf_why closed-lost)"
+  is "kept: its work is in no PR and not in the main branch" "1 commit not in main, and no PR" "$(rf_why unmerged)"
+  is "kept: an untracked file"                 "1 uncommitted or untracked file" "$(rf_why untracked)"
+  is "kept: a lock is the pin, with its reason" 'pinned: its worktree is locked, "kept for the demo"' "$(rf_why pinned)"
+  is "kept: waiting on a question"             "it is waiting on a question or a permission" "$(rf_why asked)"
+  is "kept: its last turn was interrupted"     "its last turn was interrupted" "$(rf_why cut)"
+  is "kept: stopped on a usage limit"          "it stopped on a usage limit" "$(rf_why spent)"
+  is "kept: stopped in the middle of a turn"   "it is working, or stopped in the middle of a turn" "$(rf_why midturn)"
+  is "kept: a queued prompt"                   "a prompt is queued for it, or was never delivered" "$(rf_why queued)"
+  is "kept: a scheduled prompt"                "a prompt is scheduled for it" "$(rf_why scheduled)"
+  is "kept: parked"                            "it is parked (fleet-resume starts it again)" "$(rf_why parked)"
+  is "kept: a draft saved when it went to sleep" "it has an unsent draft, saved when it went to sleep" "$(rf_why drafted)"
+  is "kept: a question open in its ledger"     "its ledger has a question open for a person" "$(rf_why question)"
+  is "kept: waiting for its own background job" "it is waiting for a background job of its own" "$(rf_why waiting)"
+  is "kept: a sub-lead with a worker still up" "it leads 1 worker of its own: helper" "$(rf_why lead)"
+  is "kept: a session of another profile's fleet sleeps there" "session 'chat-reply' of fleet cf-acme-web is asleep and wakes here" "$(rf_why theirs)"
+  is "kept: two sessions have the folder"      "more than one session has this folder: second, shared" "$(rf_why shared)"
+  is "kept: a terminal tab is open in it"      "a terminal tab is open in it (_term-tabbed)" "$(rf_why tabbed)"
+  is "kept: its session is standing somewhere else" "its session 'away' is standing in $RF/repo" "$(rf_why away)"
+  is "kept: another worktree is inside it, which git status does not say" "another worktree is inside it: $RF/outer/nested/inner" "$(rf_why outer)"
+  is "kept: a process that is not its own stands in it" "a process (pid $RFV, sleep) has its cwd here" "$(rf_why visited)"
+  is "kept: a live session of another fleet"   "session 'api' of fleet cf-acme-web is in it" "$(rf_why foreign)"
+  is "kept: another profile's fleet has it on its manifest" "it belongs to fleet cf-acme-web (session 'docs')" "$(rf_why listed)"
+  is "kept: the session in it belongs to another folder" "session 'roamer' is in it, and belongs to $RF/repo" "$(rf_why guest)"
+  is "kept: the lead's"                        "it is the lead" "$(rf_why led)"
+  is "kept: one that Claude made for itself"   "Claude's own worktree" "$(rf_why agent-1)"
+  is "kept: its ledger cannot be read"         "its ledger could not be read" "$(rf_why torn)"
+  is "kept: on no branch, so no PR says what became of it" "it is on no branch, so nothing says what its work became" "$(rf_why detached)"
+  is "kept: something typed and not sent"      "something is typed in its box and not sent" "$(rf_why typing)"
+  is "kept: a permission dialog on its screen" "its input box could not be read, so a draft or a dialog may be on it" "$(rf_why dialog)"
+  is "kept: its pane says it is working"       "it is working" "$(rf_why busy)"
+  is "kept: it runs a job that is not a lease" "it still runs a job of its own that is not a lease: pid $(cat "$RF/job.pid") (sleep)" "$(rf_why working)"
+  is "...while one under a lease goes with it" "1" "$(grep -c 'stops  *check lease .*sleep 600' <<< "$rfout" || true)"
+  # What goes with it, by what proves it. A name is not proof, and neither is evidence that points two ways.
+  is "containers: by their compose folder and by a mount, each with its size" "1 1" \
+     "$(rf_in 'merged-db-1, running: its compose folder is in the worktree · 12') $(rf_in 'merged-api-1: a bind mount is in the worktree · 3')"
+  is "...its volume, and not one that a stopped container of somebody else's mounts" "1 1" \
+     "$(rf_in 'volume     merged_db · ') $(rf_in 'volume shared_cache: another container uses it')"
+  is "...one that only its name ties to it is reported, and left" "1" "$(rf_in 'left       container merged-pgtest: only its name says so')"
+  is "...and so is one that also mounts a folder elsewhere" "1" "$(rf_in "left       container proxy-1: a bind mount is here, and a bind mount is $RF/elsewhere/conf")"
+  is "there is a total"  "1" "$(grep -c '^  total: ' <<< "$rfout" || true)"
+  is "databases in a shared server are named as not checked" "1" "$(rf_in 'databases inside a shared server were not checked')"
+  is "and nothing changed: the trees, the sessions, the containers, and docker was asked to do nothing" "$rfwas 0" \
+     "$(rf_state) $(grep -cE '^(stop|rm|volume rm)' "$RF/dk/log" || true)"
+
+  # ── WHO MAY ── "workers can merge" is on for all of it: it lets a worker merge, and not retire others.
+  : > "$RFD/$RFS.workers-merge"
+  is "from a linked worktree --go is refused, by the merge guard's own check" "1 there" \
+     "$(rfout="$(rf_run "$RF/unmerged" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in 'a worker does not retire workers') $([ -d "$RF/merged" ] && echo there || echo gone)"
+  is "...and from a worker that stands in the main checkout" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env CLAUDE_PROJECT_DIR="$RF/unmerged" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in 'a worker does not retire workers')"
+  is "...and from one whose session was started in its worktree, wherever it stands now" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env TMUX="$(tmux -u -L "$RFS" display-message -p -t helper '#{socket_path}'),1,0" TMUX_PANE="$(tmux -u -L "$RFS" display-message -p -t helper '#{pane_id}')" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in "a worker does not retire workers: $RF/helper is")"
+  is "another fleet than the one it is typed in is refused" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env CLAUDE_FLEET_SOCK="$RFS" "$ROOT/bin/fleet-clean" -s cf-acme-web --finished)"; rf_in "covers the fleet it is run in ($RFS), not cf-acme-web")"
+  is "...and so is another profile's" "1" \
+     "$(rfout="$(rf_run "$RF/repo" "$ROOT/bin/fleet-clean" -s cf-acme-web --finished)"; rf_in 'cf-acme-web is a fleet of another profile')"
+  is "it takes no other mode with it" "1" "$(rfout="$(rf_all --agents)"; rf_in 'takes nothing but --go')"
+
+  # The rest needs only the finished ones, and one that is not. The others have said what they had to.
+  for w in helper second _term-tabbed away typing dialog busy working fresh roamer browser; do tmux -L "$RFS" kill-session -t "$w" 2>/dev/null; done
+  tmux -L cf-acme-web kill-server 2>/dev/null
+  kill "$RFV" "$(cat "$RF/job.pid")" "$(cat "$RF/browser.pid")" 2>/dev/null; wait "$RFV" 2>/dev/null
+  rm -f "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" "$RFH/.claude/fleet/cf-acme-web.manifest.tsv"
+  for w in fresh open closed-lost unmerged untracked asked cut spent midturn queued scheduled parked drafted question waiting lead helper theirs shared tabbed away outer/nested/inner outer visited typing dialog busy working foreign listed guest led .claude/worktrees/agent-1 torn detached browser reused; do
+    git -C "$RF/repo" worktree remove --force "$RF/$w" 2>/dev/null
+  done
+
+  # ── WHAT CANNOT BE ASKED ──
+  : > "$RF/gh.down"; : > "$RF/dk/down"; : > "$RF/gh.log"
+  rfout="$(rf_all)"
+  is "GitHub silent: only what git itself can show is finished, and it says so" "landed|1" "$(rf_part finished)|$(rf_in 'GitHub could not be asked: what is above was judged by git alone')"
+  is "...a merged one is kept, not guessed"  "1 commit not in main, only on this machine, and no PR (GitHub could not be asked; this is git alone)" "$(rf_why merged)"
+  is "...and it is not waited for once per worker" "2" "$(grep -c -- '--head' "$RF/gh.log" || true)"
+  rm -f "$RF/gh.down"
+  mv "$RF/origin.git" "$RF/origin.away"
+  rfout="$(rf_all)"
+  is "the remote cannot be reached: one closed without merging is kept, and the rest goes on" \
+     "PR #102 was closed without merging, and whether its commits are still on the remote could not be checked|asleep merged nobody" "$(rf_why closed)|$(rf_part finished)"
+  is "...and with nobody to say which branch is the main one, the clone's own note is used" "1 commit not in release, and no PR" "$(rf_why landed)"
+  mv "$RF/origin.away" "$RF/origin.git"
+  mkdir "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rfout="$(rf_all)"
+  is "another profile's sleep record cannot be read: nothing is finished, and it says which record" "none:|1" \
+     "$(sed -n '/^finished/,/^[a-z]/s/^  none$/none:/p' <<< "$rfout")|$(grep -c "^  merged — could not read who is asleep: $RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" <<< "$rfout" || true)"
+  rmdir "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rfout="$(rf_run "$RF/repo" env CLAUDE_FLEET_SOCK="$RFS" CLAUDE_FLEET_SLOT=merged "$ROOT/bin/fleet-clean" --finished)"
+  is "the session it is typed in is kept" "this command is running in it" "$(rf_why merged)"
+  rfout="$(rf_all)"
+  is "docker down: said, and the rest goes on" "1|asleep closed landed merged nobody" "$(rf_in 'containers were not checked: docker is not running')|$(rf_part finished)"
+  rm -f "$RF/dk/down"
+
+  # ── --go ── One of them fails: its container will not stop.
+  rf_box f closed-db-1 true "$RF/closed" "" ""; : > "$RF/dk/stuck.$(printf '%064d' 0 | tr 0 f)"
+  : > "$RF/dk/log"; rfout="$(rf_all --go)"; rfrc=$?
+  is "one that could not be retired is a failure of the command, and of that one alone" "1|1" "$rfrc|$(rf_in 'retired 4 of 5 finished workers')"
+  is "...and what remains of it is named" "1 there" "$(grep -c 'REMAINS: .*closed-db-1 did not stop' <<< "$rfout" || true) $([ -d "$RF/closed" ] && echo there || echo gone)"
+  is "the finished ones are gone: folder, session, sleep record" "gone gone gone gone down none" \
+     "$(for w in merged asleep landed nobody; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done)$(tmux -L "$RFS" has-session -t '=merged' 2>/dev/null && echo up || echo down) $([ -e "$RFD/$RFS.asleep.asleep" ] && echo record || echo none)"
+  is "...and the ones that are not finished are where they were" "there there" "$(for w in later pinned; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done | sed 's/ $//')"
+  is "its own containers went, and nobody else's: the shared, the named, the mixed" "other-1 merged-pgtest proxy-1 closed-db-1" \
+     "$(for f in "$RF"/dk/c/*; do sed 's/.*"Name":"\/\([^"]*\)","State.*/\1/' "$f"; echo; done | grep . | paste -sd' ' -)"
+  is "...and its own volume, and no other" "pgtest_data shared_cache" "$(ls "$RF/dk/v" | paste -sd' ' -)"
+  is "docker was never asked to prune, to force, or to take volumes along" "0" "$(grep -cE 'prune|(^| )(-f|--force|-v)( |$)' <<< "$(grep -v '^system df' "$RF/dk/log")" || true)"
+  is "it says what was removed and how much that freed" "1 1" "$(grep -c 'removed: session merged, worktree .*container merged-db-1 .*volume merged_db' <<< "$rfout" || true) $(grep -c 'fleet-clean: retired 4 of 5 .*freed ' <<< "$rfout" || true)"
+
+  # Judged again right before each one goes: this one was finished on the list, and a prompt has
+  # been queued for it by the time its turn comes (docker is asked in between, and queues it here).
+  rm -f "$RF"/dk/stuck.*; mv "$RF/bin/docker" "$RF/bin/docker.real"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" = "system df" ] && echo late > "%s"\nexec "%s" "$@"\n' "$RFD/$RFS.closed.queue" "$RF/bin/docker.real" > "$RF/bin/docker"; chmod +x "$RF/bin/docker"
+  rfout="$(rf_all --go)"
+  is "one that changed since the list was made is kept" "1 there 0" \
+     "$(rf_in 'closed — kept: a prompt is queued for it') $([ -d "$RF/closed" ] && echo there || echo gone) $(grep -c REMAINS <<< "$rfout" || true)"
+  # The leased job went with its worker. If it did not, a row above is red, and it must not outlive this.
+  [ ! -d "$RF/merged" ] || kill "$(cat "$RF/lease.pid")" 2>/dev/null
+  tmux -L "$RFS" kill-server 2>/dev/null; rm -rf "${RF:?}"
+else
+  skip "every finished worker, in one command" "git, tmux, node or perl missing"
 fi
 
 # ── 4a10c. a retired worktree's own jobs are stopped, and nobody else's ───────
