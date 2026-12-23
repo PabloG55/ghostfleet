@@ -99,8 +99,9 @@ exists. This forces the ask.
 
 Expected:
 
-- After Don't: the ghost says in one line what it could not do, and stops. Nothing in Notepad
-  changed, nothing came to the front, and no new banner appeared.
+- After Don't: the ghost does not ask for them again, and says in one line what it could not do,
+  since a shortcut has no other way. Nothing in Notepad changed, nothing came to the front, and no
+  new banner appeared.
 - After Allow once: Notepad comes to the front, the banner says "<ghost> is using your mouse and
   keyboard in Untitled - Notepad — Esc stops it" ("… está usando tu mouse y teclado en … — Esc lo
   detiene"), and all of Notepad's text is selected. The answer says "with the person's mouse and
