@@ -47262,6 +47262,25 @@ if command -v jq >/dev/null 2>&1; then
   is "WSL, fleet worker, done -> the Windows toast"       "powershell.exe" "$(gpfire w1 Stop '' wsl)"
   is "WSL, ghost, done -> no toast"                       ""          "$(gpfire gw Stop '' wsl)"
   is "WSL, ghost, needs you -> no toast"                  ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash' wsl)"
+  # WORKERS SILENCED, LEADS NOT (popup-workers-off). The rows above are the other half: without
+  # the file the same w1 pops. A session with no socket is outside every fleet and still pops.
+  mkdir -p "$GP/home/.config/ghostfleet"; : > "$GP/home/.config/ghostfleet/popup-workers-off"
+  printf 'sublead\n' > "$GP/fleet/cf-gp.kid.parent"
+  printf 'w1\n' > "$GP/fleet/cf-other.kid.parent"       # a sub-lead on ANOTHER socket is not one here
+  is "workers off: a worker, done -> no popup"            ""          "$(gpfire w1 Stop '')"
+  is "workers off: a worker, needs you -> no popup"       ""          "$(gpfire w1 Notification 'Claude needs your permission to use Bash')"
+  is "workers off: ...and its status is still recorded"   "need-you"  "$(jq -r .status "$GP/fleet/s-w1.json" 2>/dev/null)"
+  is "workers off: a sub-lead's child -> no popup"        ""          "$(gpfire kid Stop '')"
+  is "workers off: WSL, a worker, done -> no toast"       ""          "$(gpfire w1 Stop '' wsl)"
+  is "workers off: the master, done -> the popup"         "osascript" "$(gpfire master Stop '')"
+  is "workers off: the master, needs you -> the popup"    "osascript" "$(gpfire master Notification 'Claude needs your permission to use Bash')"
+  is "workers off: a sub-lead, done -> the popup"         "osascript" "$(gpfire sublead Stop '')"
+  : > "$GP/calls"
+  printf '{"hook_event_name":"Stop","session_id":"s-solo","cwd":"%s","message":""}' "$GP/home" \
+    | env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT HOME="$GP/home" PATH="$GP/stub:$PATH" \
+          CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_KNOW=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  sleep 1
+  is "workers off: a claude outside any fleet -> the popup" "osascript" "$(sed 's/ .*//' "$GP/calls" | tr '\n' ' ' | sed 's/ $//')"
   is "the ghost still records its status (the last turn needed it)" "need-you"     "$(jq -r .status "$GP/fleet/s-gw.json" 2>/dev/null)"
   rm -rf "${GP:?}"
 else
