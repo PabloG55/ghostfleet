@@ -17,6 +17,16 @@ browser, then goes on from the page you left; at a captcha or an "access denied"
 you. What it asks you before doing is unchanged. A ghost that exists already gets this at its next
 start.
 
+**What waits on you says what it is about.** An item in the Queue was the agent's one line and nothing
+else ("Can I put the hold on acme-web and toolbox?"), and out of its conversation nobody could tell
+what the hold was or what a yes would do. Now each one carries what work it comes from, what is being
+decided and what each answer causes, under the question: on the card, whole in the Reply window, and in
+`/ledger`. It comes from the judge call the turn already makes, or, without one, from the heading or
+paragraph over the question and your own request, quoted. Items already open get the second as they are
+read. `fleet-ledger add` takes it as `--context "<text>"`. An item nobody said anything about shows
+nothing extra. A decision card's long explanation is now cut to six lines on the card and whole in the
+Reply window.
+
 **A ghost on a Mac keeps Use the screen after ghostfleet updates.** macOS judges the screen helper by
 the program that began its chain, and an update restarts that program. From then on every ghost was
 refused Accessibility and Screen Recording with both switches on, and sent its owner to turn on a

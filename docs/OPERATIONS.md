@@ -1882,7 +1882,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   newest first, then promises, **eight at most** (each cut to 100 characters, so the note
   stays under 1,250 characters), `+N more open (/ledger lists them)` past that, and the rule
   in one line, in the form every session can run: `fleet-ledger close <id> "<proof>"` (proof
-  required), `fleet-ledger drop <id> "<reason>"`, `fleet-ledger add "<ask>"`. Measured over
+  required), `fleet-ledger drop <id> "<reason>"`, `fleet-ledger add "<ask>" --context
+  "<about>"`. Measured over
   14 days: 3,305 closes through `fleet-ledger` and none through the tools below, while every
   note (~15,800, ~740 characters each) spelled out both. No note when nothing is open. A
   plugin's own submit cannot carry context, so a prompt `fleet-send` delivered
@@ -1892,10 +1893,11 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   `mcp__ghostfleet__ledger_close(id, proof)`: the proof is required
   and non-empty (a path, link, commit, PR number, command result) and kept on the item.
   `ledger_drop(id, reason)`: not a real ask, or the person cancelled it; state `dropped`.
-  `ledger_add(text)`: an ask the split missed, added to the latest prompt so the gate covers
-  it. Every close records who made it: `closedBy` is `agent`, `judge`, or `person` (`hand`
-  in a file written before this). Old ledgers need no migration: their items are closable
-  by the tools as they are.
+  `ledger_add(text, context)`: an ask the split missed, added to the latest prompt so the gate
+  covers it; `context`, optional, is what it is about (see "What it is about" below). Every
+  close records who made it: `closedBy` is `agent`, `judge`, or `person` (`hand` in a file
+  written before this). Old ledgers need no migration: their items are closable by the tools
+  as they are.
 - **A brief from the lead is done only with proof.** An item whose source is `fleet` (a
   prompt `fleet-send` delivered, not marked as the owner's) is closed as `done` by
   `fleet-ledger close <id> "<proof>"` (or `ledger_close`) with its proof, or by
@@ -2065,6 +2067,25 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   each number was, because the list is on the screen and not in its conversation. `/ledger answer`,
   `explain` and `close` take the list's numbers too; `#7` is always the item's own id, and so is a
   bare number after `/ledger history`, or past the end of the list.
+- **What it is about.** Each for-you item says what work it comes from, what is being decided and
+  what each answer causes, in the person's language. The queue used to show the agent's one line
+  alone, and nobody could tell from it what a yes would do. It is stored on the item as it is
+  made, in `plain: { text, at, by }`, from the first of these that has something to say:
+  - **the session that asked** (no `by`): the `why` a `fleet-ledger ask` card requires, or
+    `fleet-ledger add "<ask>" --context "<text>"` (`ledger_add`'s `context`), which goes on to the
+    step that asks the person for it. Nothing replaces it;
+  - **the judge** (`by: judge`): on a turn that asked the person something, the call it makes for
+    that turn anyway also returns a short text for each ask, taken only from that turn. One with a
+    number of two digits or more that the turn never wrote is dropped. There is never a call for
+    this alone, and a turn that asked nothing carries none of it;
+  - **the turn itself** (`by: turn`), with no model: the heading or paragraph right over the list,
+    then `You asked: "…"`, the request that turn was answering. Both are quoted, never composed. An
+    item from before this gets the same as it is read, from what its ledger still holds; the file
+    is not rewritten.
+
+  With none of these there is no field, and no empty box anywhere. It is on the card, cut to six
+  lines, whole in the Reply window under the question, and under the question in `/ledger`. The
+  session is never sent it back with a reply, and a push never carries it.
 - **Explain it to me.** `fleet-ledger [session] explain <id>`, `/ledger explain <n>` and the
   Explain button on every for-you card (phone, desk and the team app, through
   `fleet_ledger`) ask the session that raised the item to explain that one item in plain words:
