@@ -681,6 +681,46 @@ while [ -L "$_src" ]; do
 done
 MOD_TARGET="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/mod-target.mjs"
 
+# --- stopped on the other-organization dialog ---------------------------------------
+# After a profile moves to an account in another organization, Claude Code stops each running
+# session at its next message on a menu whose highlight starts on "Exit Claude Code"
+# (lib/org-dialog.mjs). The pane has no spinner, so it read as idle, and a prompt pasted there
+# ended with the Enter that quit the session. Asked at the gate below, and AGAIN before each
+# paste and each Enter: the message itself is what brings the dialog up, and handing a prompt to
+# the mod can take half a minute before it falls back to the paste.
+ORG_DIALOG_LIB="${MOD_TARGET%/*}"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
+else ORG_DIALOG_WHY=""; org_dialog_in() { return 1; }; org_dialog_on() { return 1; }
+fi
+_org_stop() { { [ -z "$_a" ] || [ "$_a" = claude ]; } && org_dialog_on "$SOCK" "$SESSION"; }
+_org_in() { { [ -z "$_a" ] || [ "$_a" = claude ]; } && org_dialog_in "$1"; }     # a pane already read
+# Not sent, and said to whoever can act on it. The queue's own delivery answers 3 instead ("not
+# now"), which leaves the prompt at the head of the queue for when the session goes on.
+#   $1 = what became of the prompt, when it had already left this script's hands.
+_org_refuse() {
+  # The reply address goes back too: armed by nothing, it would attach this question's answer to
+  # whatever the session does next.
+  [ -n "${RSESS:-}" ] && [ ! -f "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" ] \
+    && rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" 2>/dev/null
+  if [ "$MODE" = queued ] && [ -z "${1:-}" ]; then SENT_OUT=queued; exit 3; fi
+  SENT_OUT=failed
+  echo "fleet-send: ${1:-not sent to '$SESSION'} — $ORG_DIALOG_WHY" >&2
+  [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — $ORG_DIALOG_WHY"
+  exit 1
+}
+# A FAILED DELIVERY NOBODY WOULD SEE. Filed as a `failed` row in the inbox of the worker's
+# lead, chosen as hooks/fleet-event.sh chooses it: a live parent named in <sock>.<slot>.parent,
+# else master. Only for a sender that set CLAUDE_FLEET_SEND_REPORT, because one whose output
+# is read (a lead's own Bash call) has already been told, and a second copy in the inbox
+# would read as a second failure.
+_report_failed() {
+  local _p _ib="$FLEET_DIR/$SOCK.inbox"
+  _p="$(head -1 "$FLEET_DIR/$SOCK.$SESSION.parent" 2>/dev/null)"
+  case "$_p" in ''|master|*[!A-Za-z0-9._~-]*) _p="" ;; esac
+  [ -n "$_p" ] && tmux -L "$SOCK" has-session -t "=$_p" 2>/dev/null && _ib="$FLEET_DIR/$SOCK.$_p.inbox"
+  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "$(printf '%s' "$1" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$_ib" 2>/dev/null || true
+}
+
 # --- a message, not a dispatch ----------------------------------------------------
 # A WORKER'S QUESTION ARRIVED IN ITS LEAD'S PANE AS A `❯` PROMPT. Every send was a paste into
 # the target's box plus Enter (or the mod's submit, which runs as a prompt too), so what a
@@ -922,6 +962,10 @@ if [ "$MODE" = send ] && [ "$ANYWAY" != 1 ] && [ -z "$REPLY_TO" ] && [ "${_a:-cl
   fi
 fi
 
+# NOTHING IS TYPED INTO THE OTHER-ORGANIZATION DIALOG, --now and --anyway included. (An agent
+# message, above, types nothing and waits in the session, so it is not refused.)
+case "$MODE" in send|now|queued) _org_stop && _org_refuse ;; esac
+
 MOD_SID=""; MOD_STATE=""; MOD_NOW=""; MOD_DIR=""
 # THE SERVER THIS SEND ADDRESSES, so a record of the same name on another one is not taken
 # for it (lib/mod-target.mjs). Empty when tmux cannot say, which refuses every record that
@@ -995,7 +1039,8 @@ _cx_queued() {
 # and to tell the owner which. The answer is the same three tests the queue gate below
 # applies, so the two cannot disagree; a session that is not Claude has no queue and says idle.
 if [ "$MODE" = probe ]; then
-  if { [ "$QUEUEABLE" = 1 ] || [ "$_a" = codex ]; } && busy; then
+  if _org_stop; then echo need-you
+  elif { [ "$QUEUEABLE" = 1 ] || [ "$_a" = codex ]; } && busy; then
     if [ "$MOD_STATE" = need-you ]; then echo need-you; else echo working; fi
   elif [ "$QUEUEABLE" = 1 ] && _reloading; then echo working
   elif [ "$QUEUEABLE" = 1 ] && { [ -s "$QUEUE" ] || _mod_backlog; }; then echo backlog
@@ -1013,6 +1058,7 @@ if [ "$MODE" = dequeue ]; then
   [ -s "$QUEUE" ] || { rm -f "$QUEUE"; exit 0; }
   busy && exit 3
   _reloading && exit 3
+  _org_stop && exit 3
   IFS= read -r _line < "$QUEUE"
   IFS=$'\x1f' read -r _q_at _q_rs _q_rss _q_rd _q_msg _q_kind _q_extra <<< "$_line"
   _body="$(_unb64 "${_q_msg:-}")"
@@ -1669,18 +1715,6 @@ _from_mark() {
   mkdir -p "$_fd" 2>/dev/null \
     && : > "$_fd/$(($(date +%s) * 1000 + RANDOM % 1000)).$(_sent_digest "$_n").${KIND:-brief}" 2>/dev/null || true
 }
-# A FAILED DELIVERY NOBODY WOULD SEE. Filed as a `failed` row in the inbox of the worker's
-# lead, chosen as hooks/fleet-event.sh chooses it: a live parent named in <sock>.<slot>.parent,
-# else master. Only for a sender that set CLAUDE_FLEET_SEND_REPORT, because one whose output
-# is read (a lead's own Bash call) has already been told, and a second copy in the inbox
-# would read as a second failure.
-_report_failed() {
-  local _p _ib="$FLEET_DIR/$SOCK.inbox"
-  _p="$(head -1 "$FLEET_DIR/$SOCK.$SESSION.parent" 2>/dev/null)"
-  case "$_p" in ''|master|*[!A-Za-z0-9._~-]*) _p="" ;; esac
-  [ -n "$_p" ] && tmux -L "$SOCK" has-session -t "=$_p" 2>/dev/null && _ib="$FLEET_DIR/$SOCK.$_p.inbox"
-  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "$(printf '%s' "$1" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$_ib" 2>/dev/null || true
-}
 # THROUGH THE MOD. Handed over, then three outcomes, each told apart by a rename (the mod's
 # DELIVERY section has the protocol):
 #   claimed and its turn started: the receipt names the turn, and that is "→ <session>";
@@ -1839,6 +1873,7 @@ if [ "$USE_MOD" = 1 ]; then
         # Claimed and not started yet. The mod still holds it and will submit it once the
         # session is idle; its reply address is armed by that turn, so nothing to take back.
         SENT_OUT=claimed
+        _org_stop && echo "fleet-send: note — '$SESSION' has not started it: $ORG_DIALOG_WHY" >&2
         echo "fleet-send: → $SESSION (warning: could not confirm submit — verify it landed)" >&2
       fi
     fi
@@ -1853,6 +1888,7 @@ if [ "$USE_MOD" = 1 ]; then
 fi
 
 if [ "$USE_MOD" = 0 ]; then
+_org_stop && _org_refuse
 # The (c) message is typed after all: the record says so here, where it is, not where it was
 # decided, so a send held behind typed text reads `held` and never `paste` as well.
 [ "$SAY_PASTE" = 1 ] && _said_log paste "$SAY_WHY"
@@ -1890,7 +1926,9 @@ paste_probe() {
 # wait for the paste to appear in the pane before pressing Enter (fall back ~2s)
 probe="$(paste_probe "$MSG")"
 for _ in $(seq 1 20); do
-  grep -qF -- "$probe" <<< "$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | squeeze)" && break
+  _seen="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null)"
+  grep -qF -- "$probe" <<< "$(squeeze <<< "$_seen")" && break
+  _org_in "$_seen" && break                    # its box is gone: the paste will never show
   sleep 0.1
 done
 
@@ -1934,6 +1972,7 @@ in_input() {
   return 1
 }
 submitted() { busy && return 0; in_input; [ "$?" = 1 ]; }
+_org_stop && _org_refuse "the prompt was pasted into '$SESSION' but not submitted"
 
 if [ "$pre_busy" = yes ]; then
   # already mid-turn: the submit hands it to the running turn; one Enter is enough
@@ -1949,6 +1988,7 @@ else
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
   ok=no; renudged=no
   for i in $(seq 1 40); do                      # up to ~8s, but breaks as soon as confirmed
+    _org_stop && break                         # no turn will start, and no second Enter
     submitted && { ok=yes; break; }
     # a swallowed Enter (the paste/Enter race) leaves the probe in the box — nudge
     # exactly ONCE more after ~1.6s; never spam Enter into a live turn
@@ -1957,6 +1997,9 @@ else
     fi
     sleep 0.2
   done
+  # The prompt itself can be what brought the dialog up: the box is gone, which reads as
+  # submitted, and nothing ran.
+  _org_stop && _org_refuse "'$SESSION' stopped before running the prompt"
   if [ "$ok" = yes ]; then
     SENT_OUT=delivered
     echo "fleet-send: → $SESSION"

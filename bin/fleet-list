@@ -259,6 +259,22 @@ else
   done <<< "$names"
 fi
 
+# ── STOPPED ON THE OTHER-ORGANIZATION DIALOG ──────────────────────────────────
+# The pane has no spinner and the last word on record is the turn before, so a session stopped
+# there was listed `ready` — the one word everything takes as "free to type into", on a dialog
+# where Enter and Escape both quit the session (lib/org-dialog.mjs). Claude's panes, all in ONE
+# tmux call: this list's cost must not grow with the fleet.
+ORGSTOP=$'\n'; ORG_DIALOG_LIB="$LIB_DIR"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ] && . "$ORG_DIALOG_LIB/org-dialog.sh"; then
+  _on=()
+  while IFS= read -r name; do
+    case "$name" in ''|_*|"$SELF") continue ;; esac
+    _ag=""; [ -f "$FLEET_DIR/$SOCK.$name.agent" ] && { IFS= read -r _ag < "$FLEET_DIR/$SOCK.$name.agent" || true; }
+    case "$_ag" in ""|claude) _on+=("$name") ;; esac
+  done <<< "$names"
+  [ "${#_on[@]}" -gt 0 ] && ORGSTOP=$'\n'"$(org_dialog_names "$SOCK" "${_on[@]}")"$'\n'
+fi
+
 ROWS=""; BATCH=""; _i=0
 while IFS= read -r name; do
   [ -n "$name" ] || continue
@@ -284,6 +300,11 @@ while IFS= read -r name; do
   # own row showing a stale 'need-you' is just confusing. Label it plainly.
   if   [ "$name" = "$SELF" ]; then mark="(you)"; [ "$st" = "need-you" ] && st="working"
   elif [ "$st" = dead ];      then mark="worktree gone → fleet-stop $name"; fi
+  [ "$st" = dead ] || {
+    case "$ORGSTOP" in *$'\n'"$name"$'\n'*)
+      st="need-you"; mark="stopped on the other-organization dialog: open it and choose there (Enter or Escape can quit it)" ;;
+    esac
+  }
   # Which CLI: a tab (`_…`) is a shell, and the agent marker names anything but claude.
   # (Tested before read: `tr < missing 2>/dev/null` silences tr, not the shell's redirect.)
   _ag=""; [ -f "$FLEET_DIR/$SOCK.$name.agent" ] && { IFS= read -r -d '' _ag < "$FLEET_DIR/$SOCK.$name.agent"; _ag="${_ag//[[:space:]]/}"; }

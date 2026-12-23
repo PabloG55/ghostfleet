@@ -832,6 +832,25 @@ thinking ("Claude can't use thinking from another organization"). So a failover 
 accounts of the organization in use first, by the rules above, and crosses only when those are
 spent; its notice names the sessions that lose their thinking. A planned move never crosses.
 
+**After a crossing, each running session stops at its next message** on Claude Code's own menu,
+"This session belongs to another organization": exit, change login, copy the conversation to the
+other account and continue, or continue. The choice is yours and nothing here makes it, because
+going on shares the conversation, files it read included, with the other organization. In the
+session's own terminal, move to `Continue, and don't ask again for A → B` and press Enter, then to
+`Continue` on the next screen (it opens on "Go Back") and press Enter. Claude Code remembers that
+for sessions started as A while you are logged in as B; the other direction is its own choice. A
+version without that row has `Copy to B and continue`. A session already stopped keeps its dialog,
+and the names on it, even after the profile has switched again, so pick by what that dialog says.
+
+The highlight starts on "Exit Claude Code" and Escape exits too, so **every command that types into
+a session refuses while it is up** and says why: `fleet-send` (`--now` and `--anyway` included),
+`fleet-schedule`, `fleet-pause`, `fleet-answer`, `fleet-model`, the limit resumer and the mod's
+auto-reload. A prompt already in the session's queue stays there and goes in once you have chosen.
+Hibernation leaves the session up. `fleet-list`, the grid, the app and `fleet-inbox` show it as
+needing you, and the app sends **one push per profile** and shows one card in Queue with every
+session stopped on it, however many there are; the card goes when none is left. The card names the
+row to pick and the two accounts, read off each dialog, and has no button for it.
+
 **Models.** `fleet-accounts models <profile> <name> --without fable` records that an account
 cannot run a model family (fable, opus, sonnet, haiku; `--with` takes it back). It is also learned
 from the refusal itself: a turn that ends in `model_not_found` keeps Claude's sentence, which names

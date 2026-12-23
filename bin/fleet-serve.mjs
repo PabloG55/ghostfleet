@@ -71,7 +71,7 @@ import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
-import { startAccountLogin, finishAccountLogin, accountPaneLease, accountLoginNeeds } from '../lib/account-logins.mjs';
+import { startAccountLogin, finishAccountLogin, accountPaneLease, accountScan } from '../lib/account-logins.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
 import * as SMS from '../lib/otp-sms.mjs';
@@ -2009,7 +2009,7 @@ export function pushPayload(events, detail) {
   // Jarvis opens the Jarvis screen, anything else opens the app where it was. Present in
   // anonymous mode too — it says which screen, not which project.
   let jm = null; try { jm = jarvis.readMarker(); } catch {}
-  if (events.some(e => e.login)) out.open = 'waiting';
+  if (events.some(e => e.login || e.orgStopped)) out.open = 'waiting';
   else if (jm && events.some(e => e.sock === jm.sock)) out.open = 'jarvis';
   // A push that is only about items a master holds for the owner opens the list of them (the
   // Projects screen), wherever the app was left: the answer is a reply to the item, not
@@ -2023,10 +2023,12 @@ export function pushPayload(events, detail) {
   // literal, every name through NAME_OK, numbers as numbers — so web/sw.js composes the
   // sentence and the payload still has nowhere to put one. Names are dropped in anonymous
   // mode; the event word and the time are not, since neither says whose they are.
-  const acct = events.find(e => e.kind === 'account' && e.account);
+  //   Sessions stopped by the switch come before the switch itself: both are in one burst, and only
+  // the first of the two is something to do.
+  const acct = events.find(e => e.orgStopped && e.account) || events.find(e => e.kind === 'account' && e.account);
   if (acct) {
     const a = acct.account, named = detail !== 'anonymous';
-    const EV = new Set(['switched', 'exhausted', 'needs-login', 'blocked', 'resumed']);
+    const EV = new Set(['switched', 'exhausted', 'needs-login', 'blocked', 'resumed', 'org-stopped']);
     const CAUSE = new Set(['limit', 'needs-login', 'blocked', 'by-hand', 'none-active']);
     out.account = { event: EV.has(a.event) ? a.event : 'switched' };
     if (CAUSE.has(a.cause)) out.account.cause = a.cause;
@@ -2034,6 +2036,7 @@ export function pushPayload(events, detail) {
     if (Number.isFinite(a.pct)) out.account.pct = Math.max(0, Math.min(100, Math.floor(a.pct)));
     if (Number.isFinite(a.until) && a.until > 0) out.account.until = Math.floor(a.until);
     if (['paused', 'running', 'mixed'].includes(a.workers)) out.account.workers = a.workers;
+    if (Number.isInteger(a.stopped) && a.stopped > 0) out.account.stopped = Math.min(a.stopped, 999);
     if (named) {
       for (const k of ['profile', 'from', 'to', 'account']) { const v = safeName(a[k]); if (v) out.account[k] = v; }
       const nl = (Array.isArray(a.needs_login) ? a.needs_login : []).map(safeName).filter(Boolean).slice(0, 4);
@@ -2673,6 +2676,8 @@ export function pushResolved(ev, status) {
     return !expires || expires <= Date.now();
   }
   if (ev.login) return false;
+  // Stopped on the other-organization dialog, until none of that profile's sessions is.
+  if (ev.orgStopped) return !orgSeen.has(ev.orgStopped);
   // An account notice belongs to no session, so no status can answer it: only the phone
   // polling (readAt) or the hold expiring does.
   if (ev.kind === 'account') return false;
@@ -2693,7 +2698,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : `${e.sock}/${e.session}`;
   const newer = new Set(events.map(key));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -2814,7 +2819,31 @@ async function loginPushEvents() {
   const fan = await loginFan({ client: { id: 'push' } }, 5000);
   for (const { peer, r } of fan || []) if (r.status === 200 && Array.isArray(r.json?.items))
     for (const item of r.json.items) items.push({ ...item, project: addrOf(item.project, peer), sock: `${peer.key}/${item.sock}` });
-  return loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() });
+  // The other-organization dialog, off the same two reads. A machine that did not answer has said
+  // nothing about its sessions, so what was already pushed for it is kept.
+  const stopped = orgStoppedKept(shownToPhone()), silent = new Set();
+  for (const { peer, r } of fan || []) if (r.status === 200) stopped.push(...peerStopped(r.json, peer)); else silent.add(peer.key);
+  return [...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
+          ...orgEventsFrom(stopped, orgSeen, silent)];
+}
+// ONE PUSH PER PROFILE for sessions stopped on the other-organization dialog (lib/org-dialog.mjs).
+// About ten stop together when a login changes organization, and more join as each gets its next
+// message: that is one thing to tell the owner, once. The card on the Queue is read live, so it
+// gains and loses sessions without a push. The key is forgotten when no session of that profile is
+// on the dialog, so the next change is news again; never on a read that failed, or a machine that
+// slept through one scan would ring again for sessions already told.
+const orgSeen = new Set();
+const orgKey = (r) => `${r.host_key || ''}/${r.profile}`;
+export function orgEventsFrom(rows, seen, silent = new Set()) {
+  const live = new Set(rows.filter(r => r.sessions.length || r.unread).map(orgKey));
+  for (const key of seen) if (!live.has(key) && !silent.has(key.slice(0, key.indexOf('/')))) seen.delete(key);
+  return rows.flatMap((r) => {
+    const key = orgKey(r);
+    if (!r.sessions.length || seen.has(key)) return [];
+    seen.add(key);
+    return [{ kind: 'account', orgStopped: key, project: '', session: '',
+              account: { event: 'org-stopped', profile: r.profile, stopped: r.sessions.length } }];
+  });
 }
 // ONE PUSH PER PROFILE for a Claude account that needs signing in. A login belongs to the profile
 // (its config dir), not to a session, so when it runs out every worker on it stops together:
@@ -2849,7 +2878,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -3509,13 +3538,28 @@ function accountNeedsKept(shown, fresh) {
   const key = shown.map(t => `${t.cfg}\0${t.sock}\0${t.name}`).sort().join('\n');
   const hit = needsKept.get(key);
   if (!fresh && hit && Date.now() - hit.at < LOGINS_TTL_MS) return hit.needs;
-  const needs = accountLoginNeeds(shown);
+  const needs = accountScan(shown);
   needsKept.set(key, { at: Date.now(), needs });
   for (const [k, v] of needsKept) if (Date.now() - v.at >= LOGINS_TTL_MS) needsKept.delete(k);
   return needs;
 }
 function loginListKept(shown, { fresh = false } = {}) {
-  return loginList(shown, Date.now(), (p) => accountNeedsKept(p, fresh)).map(x => ({ ...x }));
+  return loginList(shown, Date.now(), (p) => accountNeedsKept(p, fresh).needs).map(x => ({ ...x }));
+}
+// The same read's other half: the sessions stopped on the other-organization dialog, one row per
+// profile (lib/account-logins.mjs accountScan).
+function orgStoppedKept(shown) {
+  return accountNeedsKept(shown, false).stopped.map(x => ({ ...x, sessions: x.sessions.map(s => ({ ...s })) }));
+}
+// A paired machine's rows, its projects by their address here. Each field is copied by name: what
+// another machine answers with is not passed on whole.
+function peerStopped(json, peer) {
+  const str = (v) => (typeof v === 'string' ? v : '');
+  return (Array.isArray(json?.stopped) ? json.stopped : []).map(r => ({
+    id: str(r?.id), profile: str(r?.profile), unread: !!r?.unread, host: peer.label, host_key: peer.key,
+    sessions: (Array.isArray(r?.sessions) ? r.sessions : []).filter(s => s && safeName(s.project) && safeName(s.session))
+      .map(s => ({ project: addrOf(s.project, peer), session: s.session, sock: str(s.sock), row: str(s.row), from: str(s.from).slice(0, 300), to: str(s.to).slice(0, 300) })),
+  }));
 }
 // The other machines' half of the same question, per client it is asked on behalf of (the peer
 // scopes its answer to that client). Askers at the same moment share the call that is out, and
@@ -5618,11 +5662,17 @@ async function api(req, res, url, ip) {
       if (r.status === 200 && Array.isArray(r.json?.items))
         for (const item of r.json.items) if (!project || project === `${item.project}@${peer.key}`)
           items.push({ ...item, project: addrOf(item.project, peer), host: peer.label, host_key: peer.key });
+    // ONE ROW PER PROFILE, listing its sessions stopped on the other-organization dialog. A paired
+    // machine is also told which profiles it could not read (orgEventsFrom); a screen is not.
+    const stopped = orgStoppedKept(shown).map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
+    for (const { peer, r } of await fan || []) if (r.status === 200)
+      for (const row of peerStopped(r.json, peer)) stopped.push({ ...row, sessions: row.sessions.filter(s => !project || s.project === project) });
     // HOW MANY CLAUDE ACCOUNTS, and how many machines, there are to tell apart: with one of each a
     // card naming its profile (".claude") and its host says nothing a person can use, so the
     // Sign-ins card leaves both out (web/ui/sign-ins.jsx).
     const accounts = new Set(projects().map(t => t.cfg)).size, hosts = 1 + peers().peers.length;
-    return send(res, 200, { ok: true, items, accounts, hosts });
+    return send(res, 200, { ok: true, items, accounts, hosts,
+      stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 
   // The accounts line at the top of Projects, and the sheet behind it (usageReport). Read only:

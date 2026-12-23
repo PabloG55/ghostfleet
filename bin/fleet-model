@@ -62,6 +62,8 @@ LIB_DIR="$(cd "$BIN_DIR/../lib" && pwd)"
 . "$LIB_DIR/session-model.sh"
 # shellcheck source=lib/session-idle.sh
 . "$LIB_DIR/session-idle.sh"
+# shellcheck source=lib/org-dialog.sh
+ORG_DIALOG_LIB="$LIB_DIR"; . "$LIB_DIR/org-dialog.sh"
 SM_JS="$LIB_DIR/session-model.mjs"
 
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
@@ -396,6 +398,9 @@ do_switch() {
   if [ "$queued" = 1 ]; then deadline=$(( SECONDS + MAXWAIT )); else deadline=$(( SECONDS + VERIFY )); fi
   o=none
   while [ "$SECONDS" -lt "$deadline" ]; do
+    # Never the "1" of the switch dialog into the other-organization one, whose Enter and Escape
+    # quit the session: waiting out the clock on it says nothing either, so it ends here.
+    if org_dialog_on "$SOCK" "$SESSION"; then o="failed $ORG_DIALOG_WHY"; break; fi
     if dialog_up && [ "$pressed" -lt 3 ]; then
       tmux -L "$SOCK" send-keys -t "$SESSION" 1 2>/dev/null; pressed=$((pressed+1)); log "confirmed the switch dialog"
       sleep 1
@@ -440,12 +445,14 @@ req_id()    { [ -s "$REQF" ] && cut -f1 "$REQF" | head -1; }
 clear_req() { [ "$(req_id)" = "$1" ] && rm -f "${REQF:?}"; return 0; }
 queue_empty() { [ -z "$("$BIN_DIR/fleet-send" -s "$SOCK" --list-queue "$SESSION" 2>/dev/null)" ]; }
 
-# 0 free · 1 gave up · 2 not running any more · 3 the request changed under it
+# 0 free · 1 gave up · 2 not running any more · 3 the request changed under it · 4 stopped on the
+# other-organization dialog, which only the owner can end (hours of "still busy" would hide it)
 wait_free() {
   local id="$1" idle=0 t0=$SECONDS
   while :; do
     [ "$(req_id)" = "$id" ] || return 3
     live || return 2
+    org_dialog_on "$SOCK" "$SESSION" && return 4
     if session_idle_sample "$SOCK" "$SESSION" && queue_empty; then idle=$((idle+1)); else idle=0; fi
     [ "$idle" -ge "$IDLE_N" ] && return 0
     [ $(( SECONDS - t0 )) -ge "$MAXWAIT" ] && return 1
@@ -463,6 +470,7 @@ do_watch() {
       wait_free "$id"; rc=$?
       case "$rc" in
         0) do_switch "$id" "$model"; clear_req "$id" ;;
+        4) result "$id" failed "$SESSION was not moved to $model, and nothing was pinned: $ORG_DIALOG_WHY"; clear_req "$id" ;;
         1) result "$id" failed "$SESSION was still busy after $(( MAXWAIT / 3600 ))h — nothing was sent or pinned"; clear_req "$id" ;;
         2) if asleep; then
              printf '%s\n' "$model" > "$PIN"
@@ -508,6 +516,9 @@ do_set() {
     if asleep; then echo "fleet-model: $SESSION is asleep, so nothing is running to move — pinned: it wakes on $MODEL"
     else echo "fleet-model: $SESSION is not running — pinned: it starts on $MODEL when it is reopened"; fi
     exit 0
+  fi
+  if org_dialog_on "$SOCK" "$SESSION"; then
+    echo "fleet-model: $SESSION was not moved to $MODEL, and nothing was pinned: $ORG_DIALOG_WHY" >&2; exit 1
   fi
   id="$(now).$$"
   printf '%s\t%s\n' "$id" "$MODEL" > "$REQF"

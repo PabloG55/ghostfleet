@@ -1,0 +1,10 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another organization
+  Started as    dev@example.com (Acme)
+  Logged in as  dev@example.com (Acme Backup)
+  ❯ Exit Claude Code
+    Change login
+    Copy to dev@example.com (Acme Backup) and continue
+    Continue, and don't ask again for dev@example.com (Acme) →
+    dev@example.com (Acme Backup)
+  enter to confirm · esc to exit

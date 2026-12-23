@@ -88,6 +88,40 @@ while [ -L "$_src" ]; do
 done
 DETECT="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/permission-dialog.mjs"
 
+# Sessions stopped on Claude Code's other-organization dialog (lib/org-dialog.mjs). No event of
+# theirs reaches the inbox (the turn never starts, so no hook fires), and that is how a fleet of
+# them sat stopped under rows that all said DONE. Read off the panes on every call, and listed
+# first until each has been answered. fleet-answer is not offered: it refuses this dialog.
+ORG_DIALOG_LIB="${DETECT%/*}"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
+else org_dialog_in() { return 1; }; org_dialog_names() { :; }
+fi
+ORG_ON=""
+org_stopped() {
+  local s p a on n names=()
+  while IFS= read -r s; do
+    case "$s" in ''|_*) continue ;; esac
+    a=""; [ -f "$FLEET_DIR/$SOCK.$s.agent" ] && { IFS= read -r a < "$FLEET_DIR/$SOCK.$s.agent" || true; }
+    case "$a" in ""|claude) ;; *) continue ;; esac
+    # A sub-lead is told about its own workers; the fleet's lead about everybody.
+    if [ -n "$READER" ] && [ "$READER" != master ]; then
+      p=""; [ -f "$FLEET_DIR/$SOCK.$s.parent" ] && { IFS= read -r p < "$FLEET_DIR/$SOCK.$s.parent" || true; }
+      [ "$p" = "$READER" ] || continue
+    fi
+    names+=("$s")
+  done < <(tmux -u -L "$SOCK" list-sessions -F '#{session_name}' 2>/dev/null)
+  [ "${#names[@]}" -gt 0 ] || return 0
+  on="$(org_dialog_names "$SOCK" "${names[@]}")"
+  ORG_ON="$on"
+  [ -n "$on" ] || return 0
+  n="$(grep -c . <<< "$on")"
+  echo "STOPPED, NEEDS THE OWNER ($n) — on Claude Code's \"This session belongs to another organization\" dialog:"
+  sed 's/^/  /' <<< "$on"
+  echo "  Tell the owner. In the session's own terminal they move to \"Continue, and don't ask again for ...\" and press Enter,"
+  echo "  then to \"Continue\" on the next screen. Nothing is typed into it from here: Enter or Escape can quit the session."
+  echo
+}
+
 hhmm() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev/null || echo '--:--'; }
 
 # Is <session>'s need-you still on its pane? 0 yes, 1 no, 2 the session is gone. A row from
@@ -101,6 +135,7 @@ still_asking() {                      # $1=session $2=detail
   [ -f "$DETECT" ] && command -v node >/dev/null 2>&1 || return 0
   case "$2" in limit:*|*[Ll]imit*) lim=--limit ;; esac
   pane="$(tmux -L "$sock" capture-pane -p -t "$slot" 2>/dev/null)"
+  org_dialog_in "$pane" && return 0
   node "$DETECT" --ask $lim <<< "$pane" >/dev/null 2>&1
   case "$?" in 0|2) return 0 ;; *) return 1 ;; esac
 }
@@ -202,6 +237,7 @@ fold_resumed() {
 # The pending ones, first thing on every call — and the command that answers each.
 pinned() {
   local rows n who
+  org_stopped
   rows="$(grep -E $'^[^\x1f]*\x1f[^\x1f]*\x1f[^\x1f]*\x1fneed-you\x1fpending\x1f' <<< "$ANN" || true)"
   [ -n "$rows" ] || return 0
   n="$(grep -c . <<< "$rows")"
@@ -209,7 +245,11 @@ pinned() {
   while IFS=$'\x1f' read -r _ ts sess _ _ detail; do
     printf '  %s  %-22s %s\n' "$(hhmm "$ts")" "${sess:0:22}" "${detail:-(no detail — fleet-read $sess)}"
     case "$sess" in */*) who="-s cf-${sess%/*} ${sess##*/}" ;; *) who="$sess" ;; esac
-    printf '         → fleet-answer %s, or tell the owner (approving a tool call is theirs)\n' "$who"
+    # fleet-answer refuses the other-organization dialog, so it is not offered for a session on it.
+    case $'\n'"$ORG_ON"$'\n' in
+      *$'\n'"$sess"$'\n'*) printf '         → the owner opens it and chooses there\n' ;;
+      *) printf '         → fleet-answer %s, or tell the owner (approving a tool call is theirs)\n' "$who" ;;
+    esac
   done <<< "$rows"
   echo
 }
@@ -347,7 +387,7 @@ reclaim_hints() { stranded; ledger_orphans; ledger_landed; finished_live; reclai
 SWEEP="$(cd "$(dirname "$_src")" 2>/dev/null && pwd)/../lib/handoff-sweep.mjs"
 [ -f "$SWEEP" ] && command -v node >/dev/null 2>&1 && node "$SWEEP" "$FLEET_DIR" "$SOCK" >/dev/null 2>&1
 
-[ -f "$INBOX" ] && [ -s "$INBOX" ] || { echo "inbox: (empty)"; reclaim_hints; exit 0; }
+[ -f "$INBOX" ] && [ -s "$INBOX" ] || { org_stopped; echo "inbox: (empty)"; reclaim_hints; exit 0; }
 ANN="$(annotate)"
 
 if [ "$MODE" = all ]; then

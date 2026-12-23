@@ -62,8 +62,33 @@ if ! tmux -L "$SOCK" has-session -t "=$SESSION" 2>/dev/null && [ -f "$_pdir/$SOC
   exit 0
 fi
 
+# Stopped on Claude Code's other-organization dialog (lib/org-dialog.mjs), Enter quits the session.
+# The paste and the Enter below are this script's own, so fleet-send's refusal does not cover them.
+# Not sent, and filed for the session's lead the way fleet-send files a delivery nobody would see:
+# nobody reads this process's output, and a scheduled prompt that simply never ran says nothing.
+ORG_DIALOG_LIB="$BIN_DIR/../lib"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
+else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
+fi
+_org_stop() {
+  local a=""
+  [ -f "$_pdir/$SOCK.$SESSION.agent" ] && { IFS= read -r a < "$_pdir/$SOCK.$SESSION.agent" || true; }
+  case "$a" in ""|claude) org_dialog_on "$SOCK" "$SESSION" ;; *) return 1 ;; esac
+}
+_org_refuse() {
+  local p="" ib="$_pdir/$SOCK.inbox"
+  [ -f "$_pdir/$SOCK.$SESSION.parent" ] && { IFS= read -r p < "$_pdir/$SOCK.$SESSION.parent" || true; }
+  case "$p" in ''|master|*[!A-Za-z0-9._~-]*) ;; *)
+    tmux -L "$SOCK" has-session -t "=$p" 2>/dev/null && ib="$_pdir/$SOCK.$p.inbox" ;;
+  esac
+  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "a scheduled prompt not delivered — $ORG_DIALOG_WHY" >> "$ib" 2>/dev/null || true
+  rm -f "$MARK" 2>/dev/null
+  exit 1
+}
+
 # only send if the session is still around
 if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
+  _org_stop && _org_refuse
   # bracketed paste (multi-line safe) + a beat before Enter, else the Enter lands
   # inside the paste instead of submitting the turn
   # Marked as the fleet's before it is pasted, as fleet-send marks a paste (its _paste_marker
@@ -89,6 +114,7 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   tmux -L "$SOCK" set-buffer -b _fleet -- "$MSG"
   tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"
   sleep "${CLAUDE_FLEET_SUBMIT_DELAY:-0.5}"
+  _org_stop && _org_refuse
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
 fi
 rm -f "$MARK" 2>/dev/null
