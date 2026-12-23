@@ -1042,6 +1042,13 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const list = await m.rpc('tools/list');
   is('it offers windows, focus, look, tree, click, type and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'done'],
      (list.result?.tools || []).map(t => t.name));
+  // WHICH BROWSER: a ghost with one of its own does the web there (its section says so), and both tools
+  // have an `open`. What the screen says of its own must not send that ghost to the owner's browser.
+  const screenSays = (browser) => { const t = M.claudeMd({ name: 'Steady Heron', computer: true, screen: true, browser }); return t.slice(t.indexOf('## The screen'), t.indexOf(browser ? '## The browser' : '## Heartbeat')).replace(/\s+/g, ' '); };
+  is('a ghost with a browser of its own is told by the screen too that the web goes there, and that open is for when the owner asks for theirs; one without is told to use open',
+     [[true, true, false], [false, false, true]], [true, false].map(b => [/The web is done in your own browser/, /Only when the owner asks for theirs, use the `open` of ghost-screen/, /To go to a web address, use `open`/].map(re => re.test(screenSays(b)))));
+  if (process.platform === 'darwin') is('… and so does the tool itself', true, /If you have a browser of your own \(the ghost-browser tools\), do the web there, and use this only when the person asks for theirs/.test((list.result?.tools || []).find(t => t.name === 'open')?.description || ''));
+  else na('… and so does the tool itself', 'open is offered on a Mac only');
   const tools = Object.fromEntries((list.result?.tools || []).map(t => [t.name, Object.keys(t.inputSchema?.properties || {})]));
   is('type takes a field by its name and a window, and click and type take nothingHappened', [true, true, true, true],
      [tools.type?.includes('name'), tools.type?.includes('window'), tools.type?.includes('nothingHappened'), tools.click?.includes('nothingHappened')]);

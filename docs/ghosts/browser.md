@@ -169,8 +169,8 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 | `open`     | `url`, `tab?: "new"`                           | go to a page on the internet: never this computer or its network (§1) |
 | `tree`     | `depth?`                                       | the page as an accessibility snapshot, each element with a ref (`e12`) |
 | `look`     |                                                | a screenshot, with secret fields masked              |
-| `click`    | `ref`                                          | click an element                                     |
-| `type`     | `ref`, `text`, `replace?`                      | type into a field                                    |
+| `click`    | `ref`                                          | click an element; says whether a radio or a checkbox is checked now |
+| `type`     | `ref`, `text`, `replace?`                      | type into a field, and say whether it holds what was typed |
 | `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …); never one that copies, cuts or pastes while a filled value is held |
 | `wait`     | `text?`, `url?`, `timeout?`                    | wait for text on the page or a URL, at most 60 s     |
 | `tabs`     |                                                | list the tabs                                        |
@@ -185,6 +185,46 @@ went elsewhere takes its refs with it.
 
 A click lands on the centre of the element, in whatever frame it is in, and only if that element is
 what is at that point: one with something laid over it is refused, not clicked.
+
+**A radio or a checkbox under its own label** is the one exception. Many pages hide the real input
+and draw their own on its label, so nothing can be clicked at the input itself. When the input is
+not what is at its centre, the click goes to a point of its own label (the label whose control the
+browser says is this input), and the answer says "by its label". A point where the label holds a
+link, a button or another field is never used, and one with something laid over it is refused as
+before. What is asked first is the input, with the same words as for a click on it. After the press
+the answer says "It is now checked", "not checked" or "partly checked", read from the page then, so
+a page that takes the tick back is seen.
+
+**What `type` answers is read back from the field**, after it, never what was sent:
+
+- **It holds what was typed**, alone or with what was there, or written in the field's own format (a
+  phone number as `(555) 010-4477`), and the answer says what it holds.
+- **It does not**: an error, with what the field holds now. A field that empties itself, or that keeps
+  five characters of ten, is said so.
+- **A secret field** (a password, a code, a field that holds a filled value) is answered only "it
+  holds what you typed" or "it does not": never what it holds, and no count of anything. With
+  something in it already and no `replace`, neither is said, since whether more still fits says how
+  long what is there is.
+- **A field with a mask bound to its keys** ignores text that is put in, or puts back what it had.
+  When that happens to a date, a phone number or an amount (digits, spaces and `/ - . , : ( ) + $ % #`,
+  no letters), it is typed again as real keys, one at a time, each only while the field still has the
+  focus. Never into a secret field (§4), never a letter, and never over something the field held,
+  unless `replace` says so.
+- **A date or time field the browser draws** (`type=date`, `time`, `month`, `week`,
+  `datetime-local`) is set to the value, given as `YYYY-MM-DD`, `HH:MM` and so on, with the input and
+  change events a pick fires. Keys would go to its parts in the order of the browser's locale.
+
+**A page with many frames.** Every frame is attached and guarded, and none is left out to be faster.
+A press waits for what it started loading, not for a frame that was loading already or one that
+begins later, so an ad that never answers costs `open` its 30 s once and a press nothing. Two
+things stay slow or refused on a page that swaps its frames without a pause: a press takes the 10 s
+its writes are watched for (§3), and `look` takes no picture when a frame could not be covered.
+
+**A site that turns the browser away.** `open` and `tree` add a line when the page is a 403 or a 429,
+when its title or a heading says access is denied, or when it shows a captcha: stop, and ask the
+owner to take over (§5). The browser says what it is: its user agent is its own, headless included,
+and nothing here hides it or answers a captcha. So some sites will refuse it, and that is the end of
+that road.
 
 ## 3. Every call is asked first
 
@@ -562,9 +602,18 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
   shown, and says so.
 - **What carries over** a relaunch is the cookies (a sign-in is mostly a cookie the browser keeps
   only in memory, and session restore is off) and the tabs' addresses, held in the tool's memory
-  for the relaunch only.
+  for the relaunch only (or, when the owner closed the window, until the next launch). What a page keeps for the tab alone (`sessionStorage`) and what was typed
+  into it and not sent do not carry over. The live view relaunches nothing, so all of it stays.
+- **A sign-in the ghost has none for** goes this way: it opens the sign-in page, asks with
+  `fleet-ghost ask --browser "Sign in to …"` and ends its turn. The owner signs in, in the window or
+  the live view, and hides the browser; the ghost is then signed in, on the page the owner left.
 - **The owner closing the window** gives it back: the tool is headless again, and its next call
-  starts the browser.
+  starts the browser, still signed in and on the tabs the owner left. The browser is gone by the
+  time the tool knows, and the cookies it kept only in memory with it, so while it is shown the tool
+  reads them and the tabs' addresses as the owner goes: at each page that loads or changes its
+  address, and once a second. They are kept in the tool's memory, never on disk, and dropped at the
+  ghost's `done` and when its session ends. On Linux the browser ends with its last tab. On a Mac it
+  stays running with no tab, and the owner still has it until they press Hide or quit it.
 - **With no display**, Show offers the live view instead: a screencast of the page
   (`Page.startScreencast`) in a sheet, into which the owner can click and type. This crosses the
   pairing, so it works from the phone.

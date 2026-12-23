@@ -11,9 +11,21 @@ in a site, it used to open a tab in the window you were using, ask for your keyb
 the address bar, and say it could not read the page. Now it opens the address in a window of its own,
 in the browser profile you name once, and reads, fills and sends the page behind your windows. It sees
 the names of your profiles and their account's domain, nothing else of them. A window being covered is
-never a reason to ask for your mouse; a drop-down still is. **This one changes the screen helper**, so
+never a reason to ask for your mouse; a drop-down still is. A ghost with a browser of its own goes on
+using that one, and yours only when you ask for it. **This one changes the screen helper**, so
 after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
 switches off and on, once.
+
+**A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
+masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
+reads the field back and says what it holds, types digits as real keys where a field takes only
+keys, and sets the browser's own date fields. For a password or a code it says only whether the
+field holds what was typed. A radio or a checkbox drawn on its label is pressed by that label, and
+its state is said after. On a page with many frames, one that never answers no longer costs 30
+seconds at every press. For a site you keep no sign-in for, the ghost asks you to sign in in its
+browser, then goes on from the page you left, whether you press Hide or close the window; at a
+captcha or an "access denied" it stops and asks you. What it asks you before doing is unchanged. A
+ghost that exists already gets this at its next start.
 
 **A ghost can go on without asking, asks for as much as it needs, and answers in your language.** Under
 Use this computer, in a ghost's Edit sheet, there is a second switch: **Skip permissions**. Off, as it

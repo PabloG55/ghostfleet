@@ -551,7 +551,9 @@ browser draws. Chrome and Brave show no page at all until then, only their toolb
 answer the switch with an error and take it all the same, so the helper reads it back; and the page
 comes about two seconds later. A window that already shows its page is left alone.
 
-**A web page in Chrome or Brave** is worked like any other window: its buttons, links and fields are
+**A web page in Chrome or Brave** is for a ghost with no browser of its own, or for when the owner asks
+for theirs: with **Use a browser** on, the ghost does the web in its own ([browser.md](ghosts/browser.md))
+and is told so. The page is worked like any other window: its buttons, links and fields are
 listed by name, pressed with `AXPress` and filled as their value, and a form is sent by its own
 button. What differs:
 
