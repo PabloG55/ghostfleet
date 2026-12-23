@@ -232,7 +232,8 @@ always a dispatch: it has to start a task.
 
 A plain `fleet-send` is **one-way**. The target works and its turn ends, but that `done`
 event goes to *its own* fleet's master — never to you — so a question sent to another
-project's session looks ignored no matter how long you wait. When you want an answer:
+project's session looks ignored no matter how long you wait. Sending to another project's
+master without `--reply-to` prints one line that says so. When you want an answer:
 
 - **`fleet-send --reply-to me <session> "<question>"`** (MCP: `fleet_send` with
   `reply_to: true`) — the target is told to answer **you, by name** (every fleet session is
