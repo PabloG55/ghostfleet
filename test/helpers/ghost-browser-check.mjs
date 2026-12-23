@@ -643,7 +643,7 @@ if (!found.ok) {
     r = await m.call('type', { ref: mpw, text: TYPED, replace: true });
     const typeAsk = asked.filter(a => a.action === 'type').at(-1);
     is('type into a password field: the check is told how many characters, never which', [TYPED.length, false], [typeAsk?.length, 'text' in (typeAsk || {})]);
-    is('… and the answer says only how many', true, /Typed 17 characters/.test(r.text));
+    is('… and the answer says only that the field holds it, and no count', [true, false], [/It holds what you typed\./.test(r.text), /[0-9] character/.test(r.text)]);
     r = await m.call('type', { ref: plain, text: ' and more' });
     is('type into an ordinary field: the check is told the text', ' and more', asked.filter(a => a.action === 'type').at(-1)?.text);
     r = await m.call('look');

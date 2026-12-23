@@ -6,6 +6,17 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
+masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
+reads the field back and says what it holds, types digits as real keys where a field takes only
+keys, and sets the browser's own date fields. For a password or a code it says only whether the
+field holds what was typed. A radio or a checkbox drawn on its label is pressed by that label, and
+its state is said after. On a page with many frames, one that never answers no longer costs 30
+seconds at every press. For a site you keep no sign-in for, the ghost asks you to sign in in its
+browser, then goes on from the page you left; at a captcha or an "access denied" it stops and asks
+you. What it asks you before doing is unchanged. A ghost that exists already gets this at its next
+start.
+
 **A ghost on a Mac keeps Use the screen after ghostfleet updates.** macOS judges the screen helper by
 the program that began its chain, and an update restarts that program. From then on every ghost was
 refused Accessibility and Screen Recording with both switches on, and sent its owner to turn on a
