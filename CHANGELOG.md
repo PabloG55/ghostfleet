@@ -6,6 +6,17 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
+masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
+reads the field back and says what it holds, types digits as real keys where a field takes only
+keys, and sets the browser's own date fields. For a password or a code it says only whether the
+field holds what was typed. A radio or a checkbox drawn on its label is pressed by that label, and
+its state is said after. On a page with many frames, one that never answers no longer costs 30
+seconds at every press. For a site you keep no sign-in for, the ghost asks you to sign in in its
+browser, then goes on from the page you left, whether you press Hide or close the window; at a
+captcha or an "access denied" it stops and asks you. What it asks you before doing is unchanged. A
+ghost that exists already gets this at its next start.
+
 **A ghost can go on without asking, asks for as much as it needs, and answers in your language.** Under
 Use this computer, in a ghost's Edit sheet, there is a second switch: **Skip permissions**. Off, as it
 starts, nothing changes. On, the ghost also sends, deletes and presses on the screen without asking,

@@ -45273,6 +45273,56 @@ else
   skip "Ghosts: a browser of its own" "node missing"
 fi
 
+# ── Ghosts: a ghost's browser on real forms ──
+# test/helpers/ghost-browser-forms-check.mjs: lib/ghost-browser.mjs in the helper's own process, with a
+# real headless browser and the real guard's verdict on every call, on made-up pages shaped like the
+# forms people fill (test/helpers/stub-forms.mjs). It was measured before anything was changed: `type`
+# said "Typed 10 characters" of a masked date, an amount, a date the browser draws and a field its
+# page empties, and all of them held nothing; five of the ways a page draws a radio or a checkbox
+# on its label were refused as covered; every control in a frame of the page's own site was refused the
+# same way; and beside one frame that never answers, each press took 30 s. What already worked is
+# held by the rows that say so: thirty frames all guarded and read in a second, a form's send still
+# asked first, the owner's sign-in carried over a show and hide, and the browser's own user agent.
+# Watched red, one break at a time: the answer from what was sent instead of the field (11 rows), no
+# keys for a field that takes nothing else (4), the focus not asked between two keys (1: the other
+# field got the rest of the date), keys into a secret field (1), a drawn date field given text (2), a
+# filled value the page copies in said back cut (1), a match said beside what a secret field already
+# held (1), a count said of a secret (3), an amount matched by its digits alone (1), no label pressed
+# (6), any label pressed (5), a button or a link in the label pressed (9), the state not said (10), a
+# page's own checkbox not read as a change (1), a frame's place in its page ignored (1), what is over
+# a frame of the page's own site not asked (1), a load from before the press waited for (2), one from after its
+# window waited for (1), frames past the ninth session let run unguarded (1: 25 of 36 refused), a
+# send not held (2), nothing said of a refusal (2), a refusal read from a page's text (1), another
+# user agent (1), cookies not carried over (3), and the ghost told nothing (3).
+#   THE WINDOW THE OWNER CLOSES. The row that closes the last tab was green on a Mac and red on both
+# Linux legs: a sign-in is mostly a cookie the browser keeps in memory, and a browser that ends with
+# its last tab took it along. A Mac's stays up without a tab, so the rows after that one end the
+# browser with it, and are red here too without what holds the cookies: nothing kept of a shown
+# browser that went (2), not read once a second (1), not read as pages load (2), not dropped at the
+# ghost's done (1), not given to the next launch (2).
+#   AND THE MOMENT IT GOES. With all of that the row was still red on Linux and green here: there the
+# browser went while Hide was asking it for its cookies, which a wait in a row only meets by luck. So
+# the rows after choose the moment, from inside the call that asks. Watched red: what moved while it
+# was asked not looked for (1), a browser with no tab left asked (2), its empty answer taken (1), a
+# launch that goes as it starts taking what was held along (1), a copy given and kept as well (5).
+group "Ghosts: a browser of its own fills real forms, and says what the page did with it"
+if command -v node >/dev/null 2>&1; then
+  GF="$(mktemp -d "$TEST_RUNS.$$.gf.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-browser-forms-check.mjs" "$GF" > "$GF/rows" 2> "$GF/err"
+  is "browser forms helper exits cleanly" "0" "$?"
+  is "browser forms helper: no errors" "" "$(cat "$GF/err")"
+  gfmin=65; grep -q '^#SKIP' "$GF/rows" && gfmin=5
+  is "browser forms helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GF/rows")" -ge "$gfmin" ] && echo yes || echo "no: $(wc -l < "$GF/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GF/rows"
+  rm -rf "$GF"
+else
+  skip "Ghosts: a browser of its own fills real forms" "node missing"
+fi
+
 # ── Ghosts: a ghost's browser reaches only the internet ──
 # test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
 # connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
