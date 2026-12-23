@@ -305,6 +305,10 @@
    the screen cannot be turned on, its switch is dimmed and the row still takes a tap, which opens a
    sheet saying why; its words stay at full strength, since they are what the tap is about. */
 .ghost-form .ghost-screen { border-bottom-color: var(--line); }
+/* Skip permissions, between the two, needs Use this computer: without it, dimmed the same way. */
+.ghost-form .ghost-skip.is-shut .switch { opacity: .45; }
+/* The three asked before a press on a window: a list of its own under the four, with its own lead. */
+.ghost-form .ghost-press-lead { margin-top: 16px; }
 .ghost-form .ghost-screen.is-shut .switch { opacity: .45; }
 /* On, on a Mac where it cannot work now: why, in the hint's own cell, with the hint keeping its room. */
 .ghost-form .ghost-screen-line { display: grid; }

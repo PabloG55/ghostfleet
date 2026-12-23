@@ -32118,9 +32118,10 @@ if [ -d "$ROOT/web" ]; then
   # ghost's chat at the item; a held call never showing its command line; and a machine that did
   # not answer named, never read as "nothing is waiting". And a project's own Queue tab: that
   # project's cards alone, as many as its count and its chip, the Queue's choice untouched, and an
-  # item answered in either gone from both. And a machine's disk filling up: one card, under All
-  # alone, and a new session refused for want of room said in its sheet. Its header says what the
-  # rows were red on.
+  # item answered in either gone from both. And twelve of one ghost's requests, all unanswered, at
+  # 390 and at 1440 in both languages: every one in the Queue, in the list and in its chat, still
+  # asking. And a machine's disk filling up: one card, under All alone, and a new session refused
+  # for want of room said in its sheet. Its header says what the rows were red on.
   node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
   qgrc=$?
   if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
@@ -32128,7 +32129,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 258 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 270 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"
@@ -45718,6 +45719,10 @@ fi
 # same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
 # loaded) is a new process whose socket was bound after the switch went off. Red with the off's
 # restart removed from setComputer (4).
+# And the language: a ghost's CLAUDE.md says to answer in what the owner last typed, which a card's
+# answer, a note, a tool result or a page never changes, and names the app's language only for before
+# that; a ghost still on either older rule is given this one and restarted for it once, its own notes
+# kept. 16 red on the code before it, which said "always in" a language that was only guessed.
 # The sign-in pane, on a stub Claude that draws real captures: a cold one (blank for 6 s, its link
 # 7 s behind its chooser) is waited for and gives the sheet 2.1.332's boxed link; one still drawing
 # at the deadline is said as slow and left up, and nothing is typed into it; one settled on a
@@ -46060,17 +46065,52 @@ rm -rf "$GSI"
 group "Ghosts: the owner's switches take a passkey touched now, never local trust"
 # lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
 # throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
-# Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+# Messages, Use this computer, Skip permissions and Use the screen, each asked as a plain local
+# process would ask, and turning off one of the three that ask before a press.
 # Each on's audit row names the passkey that let it, never local; red with the stamp dropped in
 # lib/ghosts.mjs (1) or in fleet-serve (1).
 GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
 node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
-is "switch-trust helper emits every row" "17" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper emits every row" "19" "$(wc -l < "$GST/rows" | tr -d ' ')"
 is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GST/rows"
 rm -rf "$GST"
+
+group "Ghosts: Skip permissions stops the asking Use this computer leaves, and never the owner's rules, their mouse or a password"
+# test/helpers/ghost-skip-check.mjs: decide() on scripts a script host is handed and nobody can read
+# whole (run, refused for a readable click, password or guard file, or asked for a debugging port, the
+# browsers' sign-ins or an own rule), screenDecide() on a press, and lib/ghosts.mjs route() for who
+# turns the switch, where it is kept and what each press is audited as. 22 of the 29 rows were red on
+# the tree before it. Red too with one break at a time: an own rule on a press dropped (1), the
+# person's mouse let through (2), the closer read gone (5), its clicks (1), passwords (2), own files
+# (1), debugging port (1), cookies (1) or own rules (1) gone, an encoded command left undecoded (1), a
+# loop's second file not read (1), the switch counted without Use this computer (2), its 409 (1), its
+# passkey (2), its owner check (1) or the press switches' passkey (1) gone, not kept when Use this
+# computer is turned on again (1), its row under another verb (1), and `fleet-ghost skip` let run (1).
+GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
+node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
+is "skip helper emits every row" "29" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GSK/rows"
+rm -rf "$GSK"
+
+group "Ghosts: any number of requests wait on the owner, and one goes only when it is answered"
+# test/helpers/ghost-waiting-check.mjs: lib/ghosts.mjs holdOrOnce and lib/ghost-guard.mjs holdsKept
+# through route(), on a throwaway ghosts home. 41 nobody answered are 41 kept and listed, a year later
+# too; the same call is the same card; forty answered then run; and past forty it is the first
+# ANSWERED that goes. 11 of the 13 rows were red on the tree before it. Red too with the list cut to
+# its newest forty (10), cut by place instead of by answer (1), a second card for the same call (4),
+# the unspent Allow once cut to forty (1), a cap of three (9), and a day-old one dropped (4).
+GWT="$(mktemp -d "$TEST_RUNS.$$.waiting.XXXXXX")"
+node "$ROOT/test/helpers/ghost-waiting-check.mjs" > "$GWT/rows" 2> "$GWT/err"
+is "waiting helper emits every row" "13" "$(wc -l < "$GWT/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GWT/rows"
+rm -rf "$GWT"
 
 group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
 # bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a

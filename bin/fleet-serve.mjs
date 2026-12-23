@@ -6291,7 +6291,7 @@ const GHOST_SETTING = {
   ask: 'a ghost\'s own questions', 'guard-check': 'what a ghost is allowed to run', guard: 'Ask me first',
   'rule-add': 'a ghost\'s rules', 'rule-propose': 'a ghost\'s rules', 'rule-confirm': 'a ghost\'s rules', 'rule-remove': 'a ghost\'s rules',
   'allow-remove': 'what a ghost may do without asking', 'skill-remove': 'a ghost\'s skills', hand: 'what one ghost hands another',
-  computer: 'Use this computer',
+  computer: 'Use this computer', skip: 'Skip permissions',
   // The screen of the machine a ghost runs on is that machine's to give, and its checks are asked
   // there by the ghost's own tool, never across.
   screen: 'Use the screen', 'screen-check': 'what a ghost may press on the screen',

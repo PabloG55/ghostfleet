@@ -17,6 +17,16 @@ browser, then goes on from the page you left, whether you press Hide or close th
 captcha or an "access denied" it stops and asks you. What it asks you before doing is unchanged. A
 ghost that exists already gets this at its next start.
 
+**A ghost can go on without asking, asks for as much as it needs, and answers in your language.** Under
+Use this computer, in a ghost's Edit sheet, there is a second switch: **Skip permissions**. Off, as it
+starts, nothing changes. On, the ghost also sends, deletes and presses on the screen without asking,
+and runs a script that cannot be read first. It still asks for your mouse and keyboard, the browsers'
+sign-ins and your own rules, and passwords stay closed to it. Turning it on takes your passkey. Any
+number of requests can now wait on you: a fourth used to be refused, and an old one nobody had
+answered could disappear. And a ghost answers in the language of the last message you typed, where an
+app whose language was only guessed could hold it to English. Each ghost restarts once after the
+update to learn that, on the same chat, when its turn is over.
+
 **The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
 inbox, the owner gets one push, and the Queue shows a card, once for the machine however many
 projects and profiles are on it. It names up to five finished worktrees or their containers, with
