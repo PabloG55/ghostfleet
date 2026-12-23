@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Desktop popups for the leads only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a
+worker raises when it finishes or needs something; its lead is still told, and the lead's own popups
+still reach you. Off unless you create the file. See
+[Notifications](docs/OPERATIONS.md#notifications).
+
 **A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
 masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
 reads the field back and says what it holds, types digits as real keys where a field takes only
