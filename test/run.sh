@@ -41,6 +41,12 @@ FILTER="${1:-}"
 # the same extract a filter does, so it gets the same refusals: an unmet need, an extract that
 # does not parse. Mixing in a substring would make "the union of the shards is the suite" a
 # statement about the filter instead of the file.
+# CF_IDX IS THIS SCRIPT'S, NOT A WAY IN. It carries --shard's and --affected's picks to the
+# extract, and `CF_IDX=12 ./test/run.sh` reads as choosing group 12: the line below emptied it
+# and the whole suite ran, 90 minutes on a Mac. Only the extract (CF_ONLY) inherits it.
+if [ -n "${CF_IDX:-}" ] && [ -z "${CF_ONLY:-}" ]; then
+  printf 'CF_IDX does not select groups: name them (./test/run.sh <name>...), or use --affected or --shard <i>/<N>\n' >&2; exit 2
+fi
 CF_IDX=""
 if [ "$FILTER" = "--shard" ]; then
   FILTER=""
@@ -1162,6 +1168,19 @@ if command -v node >/dev/null 2>&1; then
   is "--shard refuses a slice past the end"  "2" "$(shr --shard 5/4)"
   is "--shard refuses a filter beside it"     "2" "$(shr --shard 1/4 agent)"
   is "--shard refuses what is not i/N"        "2" "$(shr --shard four)"
+  # CF_IDX from the caller is refused. A group is named beside it, so that a suite which
+  # takes the variable again runs that one group and goes red, not the whole suite in here.
+  shv() { env -u CF_ONLY -u CF_F -u CF_RAN -u CF_PLAN -u CF_IDX SUITE_NESTED=1 "$@" 2>&1; }
+  shone="a mod record on another tmux server is not this session's mod"
+  shref="$(shv env CF_IDX=12 "$ROOT/test/run.sh" "$shone")"; shrc=$?
+  is "CF_IDX from the caller is refused"      "2" "$shrc"
+  is "...in one line"                         "1" "$(grep -c . <<< "$shref")"
+  is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
+  # ...and the two selections that go through the extract, which inherits it, still run.
+  shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
+  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)"
+  shnone="$(shv "$ROOT/test/run.sh" --shard 5000/5000)"; shrc=$?
+  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)"
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
