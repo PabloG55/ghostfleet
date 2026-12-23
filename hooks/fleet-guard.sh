@@ -305,13 +305,8 @@ if [ -z "${CLAUDE_FLEET_SOCK:-}" ]; then
 fi
 
 # ── a worker does not merge its own PR ──────────────────────────────────────
-is_linked() {                          # $1 = a directory -> 0 when it is a LINKED worktree
-  [ -n "$1" ] && [ -d "$1" ] || return 1
-  local gd gcd
-  gd="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
-  gcd="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  [ -n "$gd" ] && [ "$gd" != "$gcd" ]
-}
+# Whether a session is a worker is is_linked's answer (lib/boundary.sh), which is also what
+# refuses a worker `fleet-clean --finished --go`.
 # WHAT THE COMMAND RUNS, not what it says. A worker's acknowledgement of a brief about
 # merging restates the brief — "I push, the lead runs gh pr merge" — and the patterns below
 # read that quoted sentence as a merge: the fleet-ack the contract requires was refused twice
@@ -588,6 +583,8 @@ if [ "$MERGE" = 1 ]; then
   . "$_blib/boundary.sh" 2>/dev/null; . "$_blib/review-gate.sh" 2>/dev/null
   # No `command -v` fallback that lets it through: a lib that did not load must not turn
   # the gate into nothing, so its absence is treated as "on, unchecked" and refused.
+  # is_linked the same way: without it every folder reads as a worker's.
+  command -v is_linked >/dev/null 2>&1 || is_linked() { [ -n "$1" ] && [ -d "$1" ]; }
   command -v review_gate_anywhere >/dev/null 2>&1 || review_gate_anywhere() { [ -n "$(ls "$1/$2".review-gate "$1/$2".*.review-gate 2>/dev/null)" ]; }
   if [ "$_kind" = lift ]; then
     { echo "ghostfleet: no session turns the review gate off, or writes a review record by hand."

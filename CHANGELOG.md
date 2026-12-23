@@ -27,6 +27,17 @@ answered could disappear. And a ghost answers in the language of the last messag
 app whose language was only guessed could hold it to English. Each ghost restarts once after the
 update to learn that, on the same chat, when its turn is over.
 
+**One command retires every finished worker.** `fleet-clean --finished` lists the workers of your
+fleet whose work is over, with what each one frees, and then the others with the reason each one
+stays; `--go` retires the finished ones, one at a time. A worker is finished when its PR merged, or
+was closed with every commit still on the remote, or all of its work is in the main branch, and
+nothing in it is unsaved, running or waiting. It is never finished for being idle, and locking its
+worktree keeps it. Its containers go with it. A volume goes only when it has no name or compose made
+it for that folder alone: any other may be the data of a stack that is stopped, so it is left and
+listed, with the command that removes it. The plain `fleet-clean` also keeps three it used to offer:
+a worktree with a commit made after its PR merged that is only on this machine, one that a sleeping
+session of any profile wakes in, and a locked one (#465).
+
 **The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
 inbox, the owner gets one push, and the Queue shows a card, once for the machine however many
 projects and profiles are on it. It names up to five finished worktrees or their containers, with

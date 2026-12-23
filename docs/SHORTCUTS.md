@@ -204,7 +204,8 @@ without detailing the sub-steps or that `Escape` cancels at any level.
 `fleet-worktrees` marks a worktree **DONE** when its PR is merged, it has no session and
 its tree is clean — and `fleet-inbox` repeats that as a footer, including on the
 `inbox: nothing new` path, because that is the answer a lead sees most often. Nothing is
-deleted automatically; the lead runs `fleet-clean --go`.
+deleted automatically; the lead runs `fleet-clean --go`, or `fleet-clean --finished --go` to
+retire every finished worker with its session ([OPERATIONS.md](OPERATIONS.md#all-of-them-at-once)).
 
 `fleet-stop <session> --reclaim` is the one-command version for a single worker: it
 stops the session and removes its worktree, delegating the "is that safe" decision to
