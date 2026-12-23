@@ -1798,6 +1798,7 @@ if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   # what the one call returns is what a capture per reader returned
   rfpc="$(node "$ROOT/test/helpers/pane-capture-check.mjs" "$FIX" "$RF/pc" 2>&1)"
   rfq() { sed -n "s/^$1 //p" <<< "$rfpc"; }
+  is "the check of the captures ran to its end"   "yes" "$(rfq ended)"
   is "every fixture reads as it does on its own"  "same" "$(rfq fixtures)"
   is "...some of them with rows tmux wrapped"     "yes" "$(rfq wrapped)"
   is "a wrapped sign-in needs the joined form"    "joined" "$(rfq sign-in)"
