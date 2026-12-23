@@ -20,7 +20,7 @@ conversation goes on as a copy inside its session ("Copy to <account> and contin
 a crash now resumes the copy and not the conversation it left, and its age is the original's. Its
 unfinished items come along as they were, and the session is asked once to check each and close the
 ones already done. And a lead is offered a fresh start after two automatic compactions in a row
-that each left it over 60% full, however new it is (#469).
+that each left it over 60% full, however new it is (#470).
 
 **A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
 masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
