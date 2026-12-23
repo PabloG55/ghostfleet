@@ -602,15 +602,18 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
   shown, and says so.
 - **What carries over** a relaunch is the cookies (a sign-in is mostly a cookie the browser keeps
   only in memory, and session restore is off) and the tabs' addresses, held in the tool's memory
-  for the relaunch only. What a page keeps for the tab alone (`sessionStorage`) and what was typed
+  for the relaunch only (or, when the owner closed the window, until the next launch). What a page keeps for the tab alone (`sessionStorage`) and what was typed
   into it and not sent do not carry over. The live view relaunches nothing, so all of it stays.
 - **A sign-in the ghost has none for** goes this way: it opens the sign-in page, asks with
   `fleet-ghost ask --browser "Sign in to …"` and ends its turn. The owner signs in, in the window or
   the live view, and hides the browser; the ghost is then signed in, on the page the owner left.
 - **The owner closing the window** gives it back: the tool is headless again, and its next call
-  starts the browser. The browser is gone by then, and with it the cookies it kept only in memory:
-  after signing in, Hide it rather than close it. On a Mac, closing its last window leaves the
-  browser running with no tab, and the owner still has it until they press Hide.
+  starts the browser, still signed in and on the tabs the owner left. The browser is gone by the
+  time the tool knows, and the cookies it kept only in memory with it, so while it is shown the tool
+  reads them and the tabs' addresses as the owner goes: at each page that loads or changes its
+  address, and once a second. They are kept in the tool's memory, never on disk, and dropped at the
+  ghost's `done` and when its session ends. On Linux the browser ends with its last tab. On a Mac it
+  stays running with no tab, and the owner still has it until they press Hide or quit it.
 - **With no display**, Show offers the live view instead: a screencast of the page
   (`Page.startScreencast`) in a sheet, into which the owner can click and type. This crosses the
   pairing, so it works from the phone.

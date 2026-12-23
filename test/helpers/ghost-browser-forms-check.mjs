@@ -259,7 +259,38 @@ if (!found.ok) {
     await gb.b.cdp.send('Target.closeTarget', { targetId: gb.current });
     await sleep(500);
     await gb.hide(); await go('/inside');
-    is('the owner closes the last tab, the browser still up, then gives it back: signed in all the same', true, /Signed in as the ghost/.test(page));
+    is('the owner closes the last tab, then gives it back: signed in all the same', true, /Signed in as the ghost/.test(page));
+    // On Linux the browser ends with its last tab, and nothing can be asked of it after. On a Mac it
+    // stays up, so here it is ended with it, to have that road walked on both.
+    const closes = async (gone) => {
+      const b = gb.b;
+      await b.cdp.send('Target.closeTarget', { targetId: gb.current }).catch(() => {});
+      b.cdp.send('Browser.close').catch(() => {});
+      for (let i = 0; gone && i < 100 && gb.b; i++) await sleep(50);
+      return !gb.b;
+    };
+    const signedOut = async () => { await gb.b.cdp.send('Storage.clearCookies', {}); await go('/login'); };
+    for (const [gone, words] of [[true, 'and it is gone before they press Hide'], [false, 'and they press Hide while it is ending']]) {
+      await signedOut();
+      await gb.show('window'); await signIn();
+      const opens = asked.filter(a => a.action === 'open').length, ended = await closes(gone), back = await gb.hide();
+      await readPage();
+      is(`the browser ends with its last tab, ${words}: signed in, on the page they left, with nothing opened again`,
+         [gone, true, true, true, 0], [ended, back.ok, page.includes(`at ${site.base}/inside`), /Signed in as the ghost/.test(page), asked.filter(a => a.action === 'open').length - opens]);
+    }
+    await signedOut();
+    await gb.show('window');
+    await gb.callOn(gb.page().sessionId, 'Runtime.evaluate', { expression: 'document.cookie = "quietly=yes; path=/"' });
+    await sleep(2500);
+    const quiet = await closes(true);
+    await call('tree');
+    is('… and so is one that signed them in without loading a page', [true, true],
+       [quiet, (await gb.b.cdp.send('Storage.getCookies', {})).cookies.some(c => c.name === 'quietly' && c.value === 'yes')]);
+    await signedOut();
+    await gb.show('window'); await signIn();
+    const over = await closes(true);
+    await gb.call('done'); await go('/inside');
+    is('… but not past the ghost\'s own done: what was held of it is dropped', [true, false], [over, /Signed in as the ghost/.test(page)]);
   } catch (e) {
     is('the rows ran to their end', '', String(e && e.stack || e).slice(0, 400));
   } finally {
