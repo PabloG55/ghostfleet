@@ -77,6 +77,7 @@ import * as connect from '../lib/connect-auth.mjs';
 import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
 import { connectingUid, peerUidLookup, peerUidKnown, peerUidAccepted } from '../lib/local-trust.mjs';
+import * as disk from '../lib/disk.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
 import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
@@ -901,7 +902,7 @@ const TOOLS_ALLOWED = {
   // The class of a wake or a reopen, minus the conversation: and so it refuses a lead that one
   // of those would bring back (see the check in runVerb), rather than starting a new one over it.
   fleet_lead_start:      { fields: ['project'],                                write: true, subject: 'project' },
-  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'reuse', 'force_new'],
+  fleet_spawn:           { fields: ['project', 'name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'reuse', 'force_new', 'ignore_disk'],
                            write: true, passkey: true, subject: 'name' },
   fleet_stop:            { fields: ['project', 'session', 'reclaim', 'force'], write: true, passkey: true, subject: 'session' },
   fleet_rename:          { fields: ['project', 'session', 'new_name'],         write: true, passkey: true, subject: 'session' },
@@ -974,7 +975,7 @@ const NOT_YET = {
   fleet_ghost: 'ghosts have their own routes, /api/ghosts (lib/ghosts.mjs) — the ones this tool\'s command calls',
 };
 
-const BOOLS = new Set(['all', 'no_enter', 'force_new', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn', 'anyway']);
+const BOOLS = new Set(['all', 'no_enter', 'force_new', 'ignore_disk', 'reclaim', 'force', 'start', 'json', 'peek', 'waiting', 'after_turn', 'anyway']);
 
 // Turn a request body into the arguments the shared planner takes, refusing anything the
 // tool does not declare. Returns {args, t, v} or {error}.
@@ -1192,7 +1193,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the
   // other machine wrote the words, and nobody is holding a phone. Its send arrives as a brief.
   const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent, peerReply,
-                                               status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start'].includes(tool) });
+                                               status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start', 'fleet_spawn'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits
   // non-zero when the prompt never reached the session — the mod refused to submit it, the
@@ -1220,8 +1221,11 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // record with no conversation and a checkout that is gone, and fleet-project an unregistered
   // name or a sleeping lead, each on stderr with exit 1 — which was dropped here, so the phone
   // drew "The lead is ready." over a refusal and then polled for a lead that never came.
-  const unstarted = (tool === 'fleet_reopen' || tool === 'fleet_lead_start') && typeof out === 'object' && !out.isError && out.code !== 0;
-  if (unstarted) text = text.replace(/^fleet-(?:restart|project): /gm, '');
+  //   A spawn too: refused for a disk with no room for the checkout, or for a name that is taken, it
+  // was a green toast and a closed sheet over a session that was never made. With no room, what
+  // fleet-spawn said about the brief before that is left out: it is not why it stopped.
+  const unstarted = ['fleet_reopen', 'fleet_lead_start', 'fleet_spawn'].includes(tool) && typeof out === 'object' && !out.isError && out.code !== 0;
+  if (unstarted) text = text.slice(Math.max(0, text.indexOf('fleet-spawn: not enough disk space'))).replace(/^fleet-(?:restart|project|spawn): /gm, '');
   const refused = undelivered || unwoken || unledgered || unstarted || (typeof out !== 'string' && out.isError === true);
   // An ask that never arrived owes no answer: its record goes, and the asker's machine takes its
   // ticket back when it reads the refusal (mcp/fleet-remote.mjs).
@@ -1833,7 +1837,7 @@ function hostRefused(req, c) {
 // travel are matched against NAME_OK first. The sender never opens a transcript — its
 // whole input is the status files the hook writes, and those hold a status word, not
 // prose.
-const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission', 'watch']);
+const PUSH_KINDS = new Set(['needs-you', 'answer', 'account', 'waiting', 'permission', 'watch', 'disk']);
 // A permission dialog's tool, as lib/permission-asks.mjs toolKind() words it: an enum, never the label.
 const TOOL_KINDS = new Set(['command', 'edit', 'fetch', 'mcp', 'tool']);
 // Deliberately narrow, and deliberately NOT a sanitiser: a name that does not look like
@@ -2012,7 +2016,7 @@ export function pushPayload(events, detail) {
   // Jarvis opens the Jarvis screen, anything else opens the app where it was. Present in
   // anonymous mode too — it says which screen, not which project.
   let jm = null; try { jm = jarvis.readMarker(); } catch {}
-  if (events.some(e => e.login || e.orgStopped)) out.open = 'waiting';
+  if (events.some(e => e.login || e.orgStopped || e.disk)) out.open = 'waiting';
   else if (jm && events.some(e => e.sock === jm.sock)) out.open = 'jarvis';
   // A push that is only about items a master holds for the owner opens the list of them (the
   // Projects screen), wherever the app was left: the answer is a reply to the item, not
@@ -2053,6 +2057,18 @@ export function pushPayload(events, detail) {
   if (pw && Number.isInteger(pw.pr) && pw.pr > 0) {
     out.watch = { pr: pw.pr, when: PW.WHEN.includes(pw.when) ? pw.when : 'merged', outcome: PW.OUTCOMES.includes(pw.outcome) ? pw.outcome : 'merged' };
     if (detail !== 'anonymous' && safeName(pw.project)) out.watch.project = safeName(pw.project);
+  }
+  // A MACHINE'S DISK FILLING UP (lib/disk.mjs): what is free, and the few largest things that could
+  // go, each a project and a worktree by name with a size in bytes (absent: not measured). The names
+  // go in anonymous mode, and the machine's comes only when there is more than one to tell apart.
+  const dk = events.find(e => e.kind === 'disk');
+  if (dk) {
+    out.disk = { free: Math.max(0, Math.floor(Number(dk.free) || 0)), total: Math.min(Math.max(0, Math.floor(Number(dk.total) || 0)), 9999) };
+    if (detail !== 'anonymous') {
+      if (safeName(dk.host)) out.disk.host = safeName(dk.host);
+      const items = (dk.items || []).slice(0, disk.MOST).map(i => ({ project: safeName(i.project), name: safeName(i.name), ...(i.kind === 'docker' ? { docker: true } : {}), ...(Number.isFinite(i.bytes) ? { bytes: Math.floor(i.bytes) } : {}) })).filter(i => i.project && i.name);
+      if (items.length) out.disk.items = items;
+    }
   }
   if (detail !== 'anonymous') {
     const sessions = [];
@@ -2227,7 +2243,8 @@ export function pushEvents(rows) {
 //     _recall_lead for both. A wake that could not reach a lead still buzzes, as that lead's
 //     `undelivered` event: it names the lead, not the worker that sent it;
 //   - a ghost (any session of the ghosts project, its holds, crashes and sign-ins);
-//   - a secret, a login, an account notice and a master's waiting item.
+//   - a secret, a login, an account notice, a master's waiting item, and a machine whose disk is
+//     filling up.
 // `worker(sock, slot)` is the one question asked of the fleet, so the rule above is testable as a
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
@@ -2681,6 +2698,8 @@ export function pushResolved(ev, status) {
   if (ev.login) return false;
   // Stopped on the other-organization dialog, until none of that profile's sessions is.
   if (ev.orgStopped) return !orgSeen.has(ev.orgStopped);
+  // A full disk, until there is room on it again.
+  if (ev.disk) return !diskLive.has(ev.disk);
   // An account notice belongs to no session, so no status can answer it: only the phone
   // polling (readAt) or the hold expiring does.
   if (ev.kind === 'account') return false;
@@ -2701,7 +2720,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
   const newer = new Set(events.map(key));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -2715,16 +2734,20 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
   if (here) {
     // A credential request expires while its agent waits. Keyboard activity is not
     // evidence that its modal was seen; authenticated screen reads still silence it.
-    const urgent = keep.filter(h => h.ev.secret);
-    const ordinary = keep.filter(h => !h.ev.secret);
-    for (const ev of events) (ev.secret ? urgent : ordinary).push({ ev, at: t });
-    const n = events.filter(e => !e.secret).length;
+    //   Nor that a full disk was: nothing on the screen he is at says it, it is sent once, and
+    // held it would expire unsent after ten minutes of him working.
+    const urgent = keep.filter(h => urgentEvent(h.ev));
+    const ordinary = keep.filter(h => !urgentEvent(h.ev));
+    for (const ev of events) (urgentEvent(ev) ? urgent : ordinary).push({ ev, at: t });
+    const n = events.filter(e => !urgentEvent(e)).length;
     if (n) log.push(`push: held ${n} — at ${place}`);
     return { held: ordinary, send: urgent.map(h => h.ev), released: urgent.length, kept: [...ordinary, ...urgent], log };
   }
   if (keep.length) log.push(`push: released ${keep.length} held — left ${place}`);
   return { held: [], send: [...keep.map(h => h.ev), ...events], released: keep.length, kept: keep, log };
 }
+// The two that go out while he is at the keyboard, and that a burst's window delays and never drops.
+const urgentEvent = (e) => !!(e.secret || e.disk);
 let pushHeld = [];
 const secretSeen = new Set();
 const secretLive = new Map();
@@ -2825,8 +2848,10 @@ async function loginPushEvents() {
   // The other-organization dialog, off the same two reads. A machine that did not answer has said
   // nothing about its sessions, so what was already pushed for it is kept.
   const stopped = orgStoppedKept(shownToPhone()), silent = new Set();
-  for (const { peer, r } of fan || []) if (r.status === 200) stopped.push(...peerStopped(r.json, peer)); else silent.add(peer.key);
-  return [...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
+  const low = lowDisks(shownToPhone());
+  for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
+  return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
+          ...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
           ...orgEventsFrom(stopped, orgSeen, silent)];
 }
 // ONE PUSH PER PROFILE for sessions stopped on the other-organization dialog (lib/org-dialog.mjs).
@@ -2847,6 +2872,36 @@ export function orgEventsFrom(rows, seen, silent = new Set()) {
     return [{ kind: 'account', orgStopped: key, project: '', session: '',
               account: { event: 'org-stopped', profile: r.profile, stopped: r.sessions.length } }];
   });
+}
+// ONE PUSH FOR A MACHINE WHOSE DISK IS FILLING UP. lib/disk.mjs decides when that is news, once for
+// every governor on the machine, and names each warning with a key of its own; this sends each key
+// once. WRITTEN DOWN, unlike the sets above: a warning can stay open for days, and a daemon that
+// restarts under it (every deploy does) would ring again for the same one.
+const diskLive = new Set();
+const diskPushedFile = () => path.join(disk.stateDir(), 'pushed.json');
+function diskPushed() {
+  try { const v = JSON.parse(fs.readFileSync(diskPushedFile(), 'utf8')); return new Set(Array.isArray(v) ? v.filter(k => typeof k === 'string') : []); } catch { return new Set(); }
+}
+function keepDiskPushed(seen) {
+  try {
+    fs.mkdirSync(disk.stateDir(), { recursive: true });
+    fs.writeFileSync(`${diskPushedFile()}.${process.pid}`, JSON.stringify([...seen]));
+    fs.renameSync(`${diskPushedFile()}.${process.pid}`, diskPushedFile());
+  } catch (e) { log('push: could not write down a disk warning as sent:', e.message); }
+}
+export function diskEventsFrom(rows, seen, silent = new Set(), { hosts = 1, keep = () => {} } = {}) {
+  const key = (r) => `${r.host_key || ''}/${r.id}`, live = new Set(rows.map(key)), was = [...seen].join('\n');
+  for (const k of seen) if (!live.has(k) && !silent.has(k.slice(0, k.indexOf('/')))) seen.delete(k);
+  for (const k of diskLive) if (!live.has(k) && !silent.has(k.slice(0, k.indexOf('/')))) diskLive.delete(k);
+  const events = rows.flatMap((r) => {
+    const k = key(r);
+    diskLive.add(k);
+    if (seen.has(k)) return [];
+    seen.add(k);
+    return [{ kind: 'disk', disk: k, project: '', session: '', free: r.free, total: r.total, items: r.items, ...(hosts > 1 ? { host: r.host } : {}) }];
+  });
+  if ([...seen].join('\n') !== was) keep(seen);
+  return events;
 }
 // ONE PUSH PER PROFILE for a Claude account that needs signing in. A login belongs to the profile
 // (its config dir), not to a session, so when it runs out every worker on it stops together:
@@ -2936,7 +2991,7 @@ async function pushTick() {
   const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
-    else pushHeld = events.filter(e => e.secret).map(ev => ({ ev, at: now() }));
+    else pushHeld = events.filter(urgentEvent).map(ev => ({ ev, at: now() }));
     return;
   }
   const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
@@ -2966,7 +3021,7 @@ async function pushTick() {
     }
     log(`push: ${s.client} refused with HTTP ${st}`);
   }
-  if (!sent) pushHeld.push(...events.filter(e => e.secret).map(ev => ({ ev, at: now() })));
+  if (!sent) pushHeld.push(...events.filter(urgentEvent).map(ev => ({ ev, at: now() })));
 }
 
 // ── automations (lib/automations.mjs) ──────────────────────────────────────────
@@ -3562,6 +3617,32 @@ function peerStopped(json, peer) {
     id: str(r?.id), profile: str(r?.profile), unread: !!r?.unread, host: peer.label, host_key: peer.key,
     sessions: (Array.isArray(r?.sessions) ? r.sessions : []).filter(s => s && safeName(s.project) && safeName(s.session))
       .map(s => ({ project: addrOf(s.project, peer), session: s.session, sock: str(s.sock), row: str(s.row), from: str(s.from).slice(0, 300), to: str(s.to).slice(0, 300) })),
+  }));
+}
+// THIS MACHINE'S LOW-DISK WARNINGS (lib/disk.mjs), for the Queue's card and the push: what is free
+// now, and what could go. Only the projects `shown` are named: a project hidden from the one asking
+// is left off the list and out of its count, and the lead is named only when it is one of them.
+function lowDisks(shown) {
+  if (!shown.length) return [];
+  const name = new Map(shown.map(t => [t.sock, t.name]));
+  let open = []; try { open = disk.openNow(); } catch {}
+  return open.map(e => {
+    const items = e.items.filter(i => name.has(i.sock));
+    return { id: e.key, free: e.free, limit: e.limit, at: e.at, total: Math.max(items.length, shown.reduce((n, t) => n + (e.counts?.[t.sock] || 0), 0)),
+      lead: name.get(e.lead) || '', host: P.selfLabel(peers()), host_key: '',
+      items: items.map(i => ({ kind: i.kind, project: name.get(i.sock), name: i.name, bytes: i.bytes, state: i.state, ...(i.pr ? { pr: i.pr } : {}), ...(i.kind === 'docker' ? { containers: i.containers, volumes: i.volumes } : {}) })) };
+  });
+}
+// A paired machine's, field by field for peerStopped's reason.
+const DISK_STATES = new Set(['merged', 'closed', 'nothing', 'since', 'pushed']);
+function peerDisk(json, peer) {
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+  return (Array.isArray(json?.disk) ? json.disk : []).filter(r => r && typeof r.id === 'string' && r.id).slice(0, 8).map(r => ({
+    id: r.id.slice(0, 300), free: num(r.free), limit: num(r.limit), at: num(r.at), total: num(r.total),
+    lead: safeName(r.lead) ? addrOf(r.lead, peer) : '', host: peer.label, host_key: peer.key,
+    items: (Array.isArray(r.items) ? r.items : []).filter(i => i && safeName(i.project) && safeName(i.name)).slice(0, disk.MOST).map(i => ({
+      kind: i.kind === 'docker' ? 'docker' : 'worktree', project: addrOf(i.project, peer), name: i.name, bytes: Number.isFinite(i.bytes) ? num(i.bytes) : null,
+      state: DISK_STATES.has(i.state) ? i.state : 'pushed', ...(num(i.pr) ? { pr: num(i.pr) } : {}), ...(i.kind === 'docker' ? { containers: num(i.containers), volumes: num(i.volumes) } : {}) })),
   }));
 }
 // The other machines' half of the same question, per client it is asked on behalf of (the peer
@@ -5671,11 +5752,14 @@ async function api(req, res, url, ip) {
     const stopped = orgStoppedKept(shown).map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
     for (const { peer, r } of await fan || []) if (r.status === 200)
       for (const row of peerStopped(r.json, peer)) stopped.push({ ...row, sessions: row.sessions.filter(s => !project || s.project === project) });
+    // A disk is a machine's and no project's, so a question about one project has none.
+    const low = project ? [] : lowDisks(shown);
+    if (!project) for (const { peer, r } of await fan || []) if (r.status === 200) low.push(...peerDisk(r.json, peer));
     // HOW MANY CLAUDE ACCOUNTS, and how many machines, there are to tell apart: with one of each a
     // card naming its profile (".claude") and its host says nothing a person can use, so the
     // Sign-ins card leaves both out (web/ui/sign-ins.jsx).
     const accounts = new Set(projects().map(t => t.cfg)).size, hosts = 1 + peers().peers.length;
-    return send(res, 200, { ok: true, items, accounts, hosts,
+    return send(res, 200, { ok: true, items, accounts, hosts, disk: low,
       stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # fleet-clean [-s SOCKET] [--go] [--agents] [--only <worktree-path> [--force]]
+# fleet-clean [-s SOCKET] --list
 #
 # Tear down FINISHED work in the current fleet. DRY RUN by default — prints exactly
 # what it would do; re-run with --go to actually apply it.
@@ -37,15 +38,22 @@
 # inside. It used to be this socket's panes only, so a sweep from one fleet saw another
 # fleet's eight live worktrees as session-less and removed all eight in the same second,
 # mid-turn. A check that cannot run keeps the tree and says so.
+#
+# --list IS THE SAME SWEEP WITH ONLY ITS ANSWER PRINTED: one line per worktree a plain --go
+# would remove, `<path>\t<branch>\t<why>`, and nothing else on stdout. It is for a program
+# (lib/disk.mjs names the largest of them when the disk is filling), and it is a mode of this
+# file so that nothing else needs an opinion about which work is finished. It fetches nothing,
+# stops nothing and changes nothing, and it refuses --go.
 set -uo pipefail
 
 SOCK="${CLAUDE_FLEET_SOCK:-}"
 _t="${TMUX:-}"; case "${_t##*/}" in cf-*) SOCK="${_t%%,*}"; SOCK="${SOCK##*/}" ;; esac
-GO=0; AGENTS=0; ONLY=""; FORCE=0
+GO=0; AGENTS=0; ONLY=""; FORCE=0; LIST=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -s)       SOCK="${2:?}"; shift 2 ;;
     --go)     GO=1; shift ;;
+    --list)   LIST=1; shift ;;        # see the header: the answer only, for a program
     --force)  FORCE=1; shift ;;       # see the header: remove anyway, one named worktree
     --agents) AGENTS=1; shift ;;      # also sweep Claude's own .claude/worktrees/ trees
     # Restrict the sweep to ONE worktree. Exists so `fleet-stop --reclaim` can finish a
@@ -58,6 +66,8 @@ done
 [ -n "$SOCK" ] || { echo "fleet-clean: no socket (run inside a fleet session, or pass -s <socket>)" >&2; exit 1; }
 [ "$FORCE" = 1 ] && [ -z "$ONLY" ] \
   && { echo "fleet-clean: --force needs --only <worktree-path> — it removes ONE named worktree past the gates, never a fleet-wide sweep" >&2; exit 1; }
+[ "$LIST" = 1 ] && [ "$GO" = 1 ] \
+  && { echo "fleet-clean: --list only looks, --go removes — pass one of them" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "fleet-clean: git required" >&2; exit 1; }
 GITROOT="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)" \
   || { echo "fleet-clean: not inside a git repo" >&2; exit 1; }
@@ -116,8 +126,11 @@ pre_remove() {                     # $1 = worktree path; non-zero means DO NOT r
   return 1
 }
 
+# --list: everything the sweep says goes nowhere, and the records go to the real stdout (fd 3).
+if [ "$LIST" = 1 ]; then exec 3>&1 1>/dev/null; fi
+
 echo "fleet-clean · $SOCK · repo $GITROOT · main=$MAIN · $([ "$GO" = 1 ] && echo 'EXECUTING' || echo 'DRY RUN (add --go to apply)')"
-git -C "$GITROOT" fetch --prune --quiet origin 2>/dev/null || true   # refresh 'gone' upstream tracking
+[ "$LIST" = 1 ] || git -C "$GITROOT" fetch --prune --quiet origin 2>/dev/null || true   # refresh 'gone' upstream tracking
 
 # Where this file really lives: it is run through a ~/.local/bin symlink, and the check is
 # a sibling .mjs that install.sh does not link.
@@ -288,6 +301,7 @@ while IFS=$'\t' read -r wt br; do
   fi
   [ "$safe" = 1 ] || { echo "  keep $base — unpushed local commits on '$br'"; kept=$((kept+1)); continue; }
 
+  if [ "$LIST" = 1 ]; then printf '%s\t%s\t%s\n' "$wt" "$br" "$why" >&3; continue; fi
   echo "  remove $base ($br) — $why"
   retire "$wt" || { kept=$((kept+1)); continue; }
   pre_remove "$wt" || { kept=$((kept+1)); continue; }
@@ -303,6 +317,7 @@ while IFS=$'\t' read -r wt br; do
 done <<EOF
 $WTLIST
 EOF
+[ "$LIST" = 1 ] && exit 0
 run "git -C '$GITROOT' worktree prune"
 
 echo "stale fleet state:"

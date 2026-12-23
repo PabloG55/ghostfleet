@@ -28,6 +28,10 @@
 //     pick once per direction, under the names of the sessions it is for, each a link, and nothing on
 //     it, or on that session's own prompt, that answers the dialog. A project's Queue tab has it with
 //     that project's sessions alone, one more in its count; the sign-ins page has it whole;
+//   - a machine whose disk is filling up is one card, under All and counted there: what is free, what
+//     could go with its size (or that it was not measured), and the way to the lead that has the list.
+//     It is on no project's chip, page or count, and not on the sign-ins page. And a new session
+//     refused for want of room keeps its sheet open and says so, on the lines it was written on;
 //   - A PROJECT'S OWN PAGE has a Queue tab: that project's items and sign-ins and nobody else's (one name
 //     in another profile, and on another machine, is another project), as many as its count and as its
 //     chip on the Queue. It leaves the Queue's remembered choice alone; an item answered in either is out
@@ -55,6 +59,10 @@
 //     or on top of it; a bar wider than the phone. And, on the code as first written, the sign-ins' read
 //     not kept between screens, which took count and cards away on every visit until it came back.
 //   phone-screens.css: the chips wrapped, or left to widen the page; a chip under 44px.
+//   disk-low.jsx, queue.jsx, ui.css: the disk's card under every chip and on a project's page, or not
+//     counted; a size not measured written as one; no line for the rest, for whose disk or for nothing
+//     found; a button that removes; a size past the card's edge; a link under 44px; a refusal run into
+//     one paragraph.
 // A STEP WAITS FOR EVERY READ ITS ROWS COME FROM. One waited for the machine's name and read the
 // empty line too, which needs a second read, and was red on a slow runner with nothing broken. Each
 // read (waiting, ghosts, logins, the chat's) was then made 1.5s late in turn, with every row green.
@@ -145,12 +153,26 @@ const STOPPED = {
   org: [off('acme-web', 'api-2', 'keep'), off('acme-web', 'docs-pass', 'keep'), off('acme-api', 'api-fix', 'keep', SPARE, ACME)],
   org2: [off('acme-web', 'api-2', 'copy'), off('acme-web', 'docs-pass', 'confirm'), off('acme-api', 'api-fix', '', '', '')],
 };
+// One machine's disk with every kind of row, and a second machine's with nothing that could go.
+const DISK = [
+  { id: '/@1', free: 7.4e9, limit: 10e9, at: 1, total: 12, lead: 'acme-api', host: 'laptop', host_key: '', items: [
+    { kind: 'worktree', project: 'acme-api', name: 'fix-csv', bytes: 3.1e9, state: 'merged', pr: 77 },
+    { kind: 'docker', project: 'acme-api', name: 'fix-csv', bytes: 1.84e9, state: 'merged', pr: 77, containers: 2, volumes: 1 },
+    { kind: 'worktree', project: 'acme-web', name: 'nav-menu-with-a-long-name-of-its-own', bytes: 812e6, state: 'closed', pr: 41 },
+    { kind: 'worktree', project: 'toolbox', name: 'spike', bytes: 4e5, state: 'nothing' },
+    { kind: 'worktree', project: 'acme-web', name: 'old-nav', bytes: null, state: 'pushed' }] },
+  { id: '/@2', free: 2e9, limit: 10e9, at: 1, total: 0, lead: '', host: 'vm', host_key: 'vm', items: [] }];
+const NO_ROOM = `not enough disk space for a new worktree: 737 MB free, 1.4 GB needed (412 MB of files, plus 1 GB to work in).
+  See what can go:  cd /home/dev/acme-web && fleet-clean -s cf-acme-web   (a dry run: it removes nothing without --go)
+  Start it anyway:  fleet-spawn side-panel --ignore-disk
+  Nothing was created.`;
 const PAGE = `
   localStorage.setItem('gf.base', 'fixtures');
   const q = new URLSearchParams(location.search);
   if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
   if (q.get('mode')) localStorage.setItem('gf.fixture.uimode', q.get('mode'));
   if (q.get('paired')) localStorage.setItem('gf.fixture.paired', q.get('paired'));
+  if (q.get('room') === '0') localStorage.setItem('gf.fixture.spawnRefusal', ${JSON.stringify(NO_ROOM)});
   const real = window.fetch.bind(window);
   window.fetch = (url, opts) => {
     const u = String(url), sent = (j) => new Response(JSON.stringify(j), { status: 200 });
@@ -203,6 +225,8 @@ const PAGE = `
     });
     if (u.includes('/fixtures/logins.json') && /^org/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 2, hosts: 1,
       stopped: [{ id: 'org-work', profile: 'work', host: 'laptop', host_key: '', sessions: ${JSON.stringify(STOPPED)}[q.get('logins')] }] }));
+    if (u.includes('/fixtures/logins.json') && /^disk/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 1, hosts: q.get('logins') === 'disk2' ? 2 : 1,
+      disk: ${JSON.stringify(DISK)}.slice(0, q.get('logins') === 'disk2' ? 2 : 1) }));
     // A server's rows all say their profile, and the demo's items do not.
     if (u.includes('/fixtures/waiting.json') && /^org/.test(q.get('logins') || '')) return real(url, opts).then(r => r.json()).then(j => sent({ ...j, items: j.items.map(i => ({ ...i, profile: 'work' })) }));
     if (u.includes('/fixtures/pane-acme-api-api-fix.json') && q.get('logins') === 'org') return real(url, opts).then(r => r.json()).then(j =>
@@ -747,6 +771,45 @@ async function look(at, size, srv, rows) {
     await open(wide, 'lang=es&logins=org', '#/queue'); await settled(12); await shot(`${at}-org-es`);
     await open(wide, 'lang=es&logins=org2', '#/queue'); await settled(12); await shot(`${at}-org-rows-es`);
     await open(wide, 'lang=es&logins=org', '#/p/acme-api/s/api-fix'); await ask(); await shot(`${at}-org-session-es`);
+  });
+  await step(`${at} · a disk filling up`, async () => {
+    const card = () => ev(() => [...document.querySelectorAll('.disk-low')].map(c => ({
+      title: c.querySelector('h3').textContent.replace(/\u00a0/g, ' '),
+      rows: [...c.querySelectorAll('.disk-list li')].map(l => [l.querySelector('b').textContent, l.querySelector('small').textContent, l.querySelector('.disk-size').textContent.replace(/\u00a0/g, ' ')].join(' | ')),
+      said: [...c.querySelectorAll(':scope > p')].map(p => p.textContent), to: [...c.querySelectorAll('a')].map(a => a.getAttribute('href')), buttons: c.querySelectorAll('button, input').length,
+      right: new Set([...c.querySelectorAll('.disk-size')].map(x => Math.round(x.getBoundingClientRect().right))).size, tall: Math.min(...[...c.querySelectorAll('a')].map(a => a.offsetHeight)),
+      wide: c.scrollWidth > c.clientWidth || [...c.querySelectorAll('*')].some(x => x.getBoundingClientRect().right > c.getBoundingClientRect().right + 1), first: !!c.parentElement && c.parentElement.firstElementChild === c })));
+    await open(size, 'lang=en&logins=disk', '#/queue');
+    const q = await settled(12), [c, ...more] = await card();
+    is(`${at} · a disk filling up is one card, first in All and in its count, and on no project's chip`, ['0 true', 'All 12', 'acme-api 1', 'acme-web 3', 'toolbox 1', 'Ghosts 6'], [`${more.length} ${c.first}`, ...q.chips]);
+    is(`${at} · ...what is free, and that nothing was removed`, ['The disk is filling up: 7.4 GB free', true], [c.title, c.said.some(s => s.endsWith('Nothing has been removed.'))]);
+    is(`${at} · ...what could go, each with its size, why, or that it was not measured`, ['fix-csv | acme-api · PR #77 merged | 3.1 GB', 'fix-csv | acme-api · containers: 2, volumes: 1 · PR #77 merged | 1.8 GB',
+      'nav-menu-with-a-long-name-of-its-own | acme-web · PR #41 closed | 812 MB', 'spike | toolbox · nothing of its own in it | under 1 MB', 'old-nav | acme-web · pushed, not merged | not measured'], c.rows);
+    is(`${at} · ...how many more, and the lead that has the list, with the way to it and nothing that removes`, [true, true, ['#/p/acme-api/s/master'], 0],
+      [c.said.includes('and 7 more'), c.said.includes('The lead of acme-api has this list. Tell it which ones to remove.'), c.to, c.buttons]);
+    is(`${at} · ...the sizes on one edge, nothing past the card's, a full target`, '1 / false / false / true', `${c.right} / ${c.wide} / ${q.sideways} / ${at !== 'phone' || c.tall >= 44}`);
+    await shot(`${at}-disk-en`);
+    await press('.queue-chips button', 'acme-api'); await settled(1);
+    is(`${at} · ...and not under a project's chip`, 0, (await card()).length);
+    await open(size, 'lang=en&logins=disk', '#/p/acme-api/queue');
+    is(`${at} · ...nor on a project's page, nor the sign-ins page`, '1 / 0 / No sign-in is waiting for you', await until(() => ev(() => document.querySelectorAll('.project-queue .extra-card').length || null))
+      .then(async n => { const d = (await card()).length; await open(size, 'lang=en&logins=disk', '#/sign-ins'); return `${n} / ${d + (await card()).length} / ${await until(() => ev(() => document.querySelector('.page .empty, .fleet-extra .empty')?.textContent))}`; }));
+    await open(size, 'lang=en&logins=disk2', '#/queue'); await settled(13);
+    is(`${at} · with a second machine each card says whose disk, and one with nothing to remove says that`, ['laptop', 'vm', 'No finished work was found that could go.', 0], await card().then(([a, b]) => [a.said[0], b.said[0], b.said.at(-1), b.to.length]));
+    await shot(`${at}-disk-two-en`);
+    await open(size, 'lang=es&logins=disk', '#/queue'); await settled(12);
+    is(`${at} · es · the card`, 'El disco se está llenando: 7,4 GB libres', (await card())[0].title.replace('7.4', '7,4'));
+    await shot(`${at}-disk-es`);
+    await open(size, 'lang=en&room=0', '#/p/acme-web');
+    await until(() => press('button', 'New session')); await until(() => ev(() => !!document.querySelector('.modal-body input')));
+    await ev(() => { const i = document.querySelector('.modal-body input'); i.value = 'side-panel'; i.dispatchEvent(new Event('input', { bubbles: true })); return null; });
+    await until(() => ev(() => !document.querySelector('.modal-body button[type=submit]').disabled));
+    await ev(() => { document.querySelector('.modal-body button[type=submit]').click(); return null; });
+    const no = await until(() => ev(() => { const e = document.querySelector('.modal-body .err'); if (!e) return null; e.scrollIntoView({ block: 'center' });
+      const m = e.closest('.modal-body'); return { said: e.innerText, wide: e.scrollWidth > e.clientWidth || m.scrollWidth > m.clientWidth }; }));
+    is(`${at} · a new session refused for want of room keeps its sheet, and says so on the lines it came on`, ['not enough disk space for a new worktree: 737 MB free, 1.4 GB needed (412 MB of files, plus 1 GB to work in).', 4, false],
+      [no?.said.split('\n')[0], no?.said.split('\n').length, no?.wide]);
+    await shot(`${at}-spawn-refused-en`);
   });
   await step(`${at} · in Spanish, and Ghosts-only`, async () => {
       await open(size, 'lang=es', '#/queue');

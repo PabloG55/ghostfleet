@@ -18,6 +18,14 @@
 .fleet-extra .extra-card .org-group + p { margin-top:10px; }
 .fleet-extra .org-list { list-style:none; margin:0; padding:0; width:100%; }
 .fleet-extra .org-list a { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; min-height:44px; padding:6px 0; color:var(--fg); }
+/* What could go from a disk that is filling up: a row each, its size in a column of its own so five of
+   them compare at a glance. The size never breaks; the name does. */
+.fleet-extra .disk-list { list-style:none; margin:0; padding:0; width:100%; }
+.fleet-extra .disk-list li { display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:8px 0; }
+.fleet-extra .disk-list li + li { border-top:1px solid var(--line); }
+.fleet-extra .disk-what { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.fleet-extra .disk-low > .btn { display:inline-flex; align-items:center; min-height:44px; }
+.fleet-extra .disk-size { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .fleet-extra h2 { margin:20px 0 10px; font-size:14px; color:var(--dim); }
 /* A grid with nothing in it yet takes no room: it is a flex item of the page, so it would put a
  * gap of nothing above the skeleton, and the first card would land that much higher. */
