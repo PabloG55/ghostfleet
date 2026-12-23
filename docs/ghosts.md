@@ -512,10 +512,21 @@ browser draws.
 **Ghostfleet Screen**: **Accessibility** (to read and press) and **Screen & System Audio Recording**
 (to see a window). The sheet that opens when **Use the screen** is shut on a Mac makes the helper if
 it is not made, and opens System Settings at the switch that is still off. Nothing here turns a
-switch on, and nothing can. The helper disclaims the program that started it, so macOS asks about
+switch on, and nothing can. The helper is started as its own program, so macOS asks about
 Ghostfleet Screen itself and not the terminal or node that started it: a switch turned on for a
-terminal would let everything that terminal starts read the screen. Since macOS 15, Screen
-Recording asks again from time to time; the owner says yes in macOS's own box.
+terminal would let everything that terminal starts read the screen. Every start goes through
+`lib/screen/mac-start.js`, which `osascript` runs and which becomes the helper: the same process and
+the same pipes, with nothing left in between. The helper also disclaims its parent by itself, but
+cannot when the program that began its chain has ended, which is every ghost's case once
+`fleet-serve` has restarted under them. Since macOS 15, Screen Recording asks again from time to
+time; the owner says yes in macOS's own box.
+
+**When macOS refuses the helper**, the ghost's tool stops it, tells the server, and starts a new one
+on the next call. The server reads the Mac's switches at that moment. With that switch off, the
+ghost sends the owner to the Edit sheet, where **Use the screen**, on, names the switch that is off
+and where it is. With it on, no switch would help: the ghost says so, and the sheet says that this
+Mac refused the ghost's helper though both switches are on, until a call of the ghost's goes through
+or the owner turns **Use the screen** off or on, which restarts the ghost.
 
 **What survives an update.** The app is signed ad hoc, and an ad-hoc signature is the hash of the
 program, so the switches hold for as long as the program is the same. An update of ghostfleet that
