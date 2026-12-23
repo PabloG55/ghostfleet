@@ -8,6 +8,7 @@
 // GW_SOURCE runs another tree's code against these rows (how each was watched go red).
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
+import { rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +17,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SRC = process.env.GW_SOURCE || root;
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gw-')));
-process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
+// Its tmux servers are killed before the folder their sockets are in goes (reap.mjs rmDir).
+process.on('exit', () => rmDir(tmp));
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 
