@@ -681,7 +681,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     // own list is bookkeeping, like TodoWrite. Answering for the owner, another session's list,
     // or a prompt sent through it, is not.
     await switchesTo(SW4);
-    // One call at a time, each box answered before the next: three open boxes stop the ghost asking.
+    // One call at a time, each box answered before the next, so each is read on its own.
     const one = async ([t, i]) => { const r = call(AM, t, i); await sayNo(AM); return r; };
     const own = [];
     for (const c of [

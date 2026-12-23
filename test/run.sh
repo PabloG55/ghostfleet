@@ -31831,7 +31831,9 @@ if [ -d "$ROOT/web" ]; then
   # ghost's chat at the item; a held call never showing its command line; and a machine that did
   # not answer named, never read as "nothing is waiting". And a project's own Queue tab: that
   # project's cards alone, as many as its count and its chip, the Queue's choice untouched, and an
-  # item answered in either gone from both. Its header says what the rows were red on.
+  # item answered in either gone from both. And twelve of one ghost's requests, all unanswered, at
+  # 390 and at 1440 in both languages: every one in the Queue, in the list and in its chat, still
+  # asking. Its header says what the rows were red on.
   node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
   qgrc=$?
   if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
@@ -31839,7 +31841,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 196 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 208 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"
@@ -45752,6 +45754,21 @@ while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"
 rm -rf "$GSK"
+
+group "Ghosts: any number of requests wait on the owner, and one goes only when it is answered"
+# test/helpers/ghost-waiting-check.mjs: lib/ghosts.mjs holdOrOnce and lib/ghost-guard.mjs holdsKept
+# through route(), on a throwaway ghosts home. 41 nobody answered are 41 kept and listed, a year later
+# too; the same call is the same card; forty answered then run; and past forty it is the first
+# ANSWERED that goes. 11 of the 13 rows were red on the tree before it. Red too with the list cut to
+# its newest forty (10), cut by place instead of by answer (1), a second card for the same call (4),
+# the unspent Allow once cut to forty (1), a cap of three (9), and a day-old one dropped (4).
+GWT="$(mktemp -d "$TEST_RUNS.$$.waiting.XXXXXX")"
+node "$ROOT/test/helpers/ghost-waiting-check.mjs" > "$GWT/rows" 2> "$GWT/err"
+is "waiting helper emits every row" "13" "$(wc -l < "$GWT/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GWT/rows"
+rm -rf "$GWT"
 
 group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
 # bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a

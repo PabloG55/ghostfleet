@@ -260,7 +260,15 @@ Spends money · A new web address"), and three answers of the same size:
 - **Don't**: the ghost is told the owner said no, and not to try another way.
 
 The answer takes the buttons' place. The hold is kept by the server, so a reload, another device
-or the next day finds it still asking. Meanwhile the ghost reads **Waiting on you** in its header
+or the next day finds it still asking.
+
+**Any number may wait.** Each stays in the chat, in the Queue and in Waiting on you until the owner
+answers it. Time, how many there are, or a message from the owner never drops one, and a message is
+never read as a yes to one. What a ghost forgets is answered ones, past the last 40. A held call
+stops that call and nothing else: the ghost is told which one waits, and goes on with other work or
+asks for something else. The same call again is the same box, not a second one.
+
+Meanwhile the ghost reads **Waiting on you** in its header
 and in the list, and a phone with notifications on is told, as for any session that needs its
 owner. Never the command line: the box shows what the call does and where, so a key typed into a
 command by mistake is not shown again.

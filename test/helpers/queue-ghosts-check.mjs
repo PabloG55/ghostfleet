@@ -4,6 +4,7 @@
 //
 //     node test/helpers/queue-ghosts-check.mjs               rows for test/run.sh
 //     SHOTS=<dir> node test/helpers/queue-ghosts-check.mjs   ...and a PNG of each state, for a look
+//     STEPS=<regexp> …                                       only the steps so named, for a look by hand
 //
 // One "name <US> want <US> got" row per check; test/run.sh does the comparing.
 //
@@ -18,6 +19,8 @@
 //   - the Ghosts page's list has the same items in the same order as the Queue's Ghosts chip, with
 //     the count on the way in; a tap opens that ghost's chat AT the item, not at its end;
 //   - a held call shows what it would do and never its command line;
+//   - twelve requests of one ghost, unanswered: all twelve in the Queue, in the list and in its chat, each
+//     still asking, and the box to write to it open under them;
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
@@ -34,14 +37,15 @@
 //   ghost-waits.js: an answered item kept; an item dropped at a day old; the order reversed; the
 //     introduction's, the text's, or the status-only sign-in's item gone; one still "introducing"
 //     once introduced; memory read as a wait; the id without its machine; the page named as a ghost
-//     could be; no machine ever silent.
+//     could be; no machine ever silent; only a ghost's first four requests taken (8 of the twelve's).
 //   queue-filter.js: a key without its profile, or without its machine; every sign-in counted as
 //     open; a ghost's own account counted beside its item; the choice not kept; a read that throws.
 //   queue.jsx: the ghosts only under their chip, or under every chip; a choice with nothing left
 //     kept, or come back to; the other chips gone while one is chosen; chips over an empty list; the
 //     sign-ins not narrowed; a server without ghosts read as one that failed (it takes both guards
 //     gone: `offers`, and the 404 caught); a failed read or a silent machine not said.
-//   ghosts.jsx, session.jsx: a held call's own line shown; the chat not opened at the row, or not
+//   ghosts.jsx, session.jsx: only a ghost's first four requests drawn in its chat (4 of the twelve's); a
+//     held call's own line shown; the chat not opened at the row, or not
 //     when the row is older than the page it opens with; the address left at it; a count of 0 drawn;
 //     no empty line; no way in from the drawer; the chips' room not held while they wait.
 //   a project's Queue tab: its items matched by name without the profile, or without the machine; the last project
@@ -142,6 +146,14 @@ const STOPPED = {
   org: [off('acme-web', 'api-2', 'keep'), off('acme-web', 'docs-pass', 'keep'), off('acme-api', 'api-fix', 'keep', SPARE, ACME)],
   org2: [off('acme-web', 'api-2', 'copy'), off('acme-web', 'docs-pass', 'confirm'), off('acme-api', 'api-fix', '', '', '')],
 };
+// Twelve requests of one ghost, of the kinds its guard holds.
+const press12 = (name, reasons) => ({ kind: 'browser', origin: 'https://portal.example.com', role: 'button', via: 'click', action: 'click', reasons, name });
+const TWELVE = [press12('Pay now', ['submit', 'pay']), { kind: 'http', method: 'DELETE', host: 'orders.example.com', path: '/orders/7', reasons: ['data'] },
+  { kind: 'program', program: 'email', reasons: ['message'] }, { kind: 'file', op: 'delete', path: '/home/dev/acme-web/old-prices.csv', reasons: ['data'] },
+  press12('Send to supplier', ['submit', 'send']), { kind: 'http', method: 'POST', host: 'orders.example.com', path: '/invoices', reasons: ['money'] },
+  press12('Delete draft', ['delete']), { kind: 'http', method: 'DELETE', host: 'orders.example.com', path: '/orders/12', reasons: ['data'] },
+  { kind: 'program', program: 'email', reasons: ['message'] }, press12('Place order', ['submit', 'pay']),
+  { kind: 'file', op: 'delete', path: '/home/dev/acme-web/march-list-with-a-name-longer-than-the-others.csv', reasons: ['data'] }, press12('Confirm booking', ['submit'])];
 const PAGE = `
   localStorage.setItem('gf.base', 'fixtures');
   const q = new URLSearchParams(location.search);
@@ -160,7 +172,12 @@ const PAGE = `
       if (q.get('ghosts') === 'none') return Promise.reject(Object.assign(new Error('not found'), { status: 404 }));
       return real(url, opts).then(r => r.json()).then(j => {
         const by = (s) => j.ghosts.find(g => g.slug === s), at = 1787354500;
-        if (q.get('waits') !== '0') {
+        // A request every two minutes, none answered, and one in the middle that was.
+        if (q.get('waits') === '12') {
+          by('steady-heron').holds = ${JSON.stringify(TWELVE)}.map((a, i) => ({ id: 'w' + (i + 1), at: at + i * 120, tool: 'Bash', state: null, line: 'x', input: 'x', acts: [a] }));
+          by('steady-heron').holds.splice(5, 0, { id: 'done', at: at + 610, tool: 'Bash', state: 'once', answeredAt: at + 640, line: 'x', input: 'x', acts: [${JSON.stringify(TWELVE)}[0]] });
+          j.ghosts = j.ghosts.filter(g => g.slug === 'steady-heron' || !(g.asks || []).length);
+        } else if (q.get('waits') !== '0') {
           by('steady-heron').asks = [{ id: 'q1', at, q: ${JSON.stringify(SAY.ask)}, choices: ['Yes, 40', 'No'] },
             { id: 'q0', at: at - 10, q: 'Answered already', answered: { kind: 'text', text: 'Yes' } },
             { id: 'q2', at: at + 5000, q: ${JSON.stringify(SAY.later)} }];
@@ -278,6 +295,7 @@ async function look(at, size, srv, rows) {
     if (!x) return false; x.click(); return true;
   }, sel, text);
   async function step(name, fn) {
+    if (process.env.STEPS && !new RegExp(process.env.STEPS).test(name)) return;
     try { await fn(); } catch (e) { is(`${name}: ran to the end`, 'yes', String((e && e.message) || e).slice(0, 160)); }
   }
   const settled = async (count) => { await until(async () => (await queue()).cards === count); await sleep(150); return queue(); };
@@ -610,6 +628,33 @@ async function look(at, size, srv, rows) {
     await open(wide, 'lang=es&logins=org', '#/queue'); await settled(12); await shot(`${at}-org-es`);
     await open(wide, 'lang=es&logins=org2', '#/queue'); await settled(12); await shot(`${at}-org-rows-es`);
     await open(wide, 'lang=es&logins=org', '#/p/acme-api/s/api-fix'); await ask(); await shot(`${at}-org-session-es`);
+  });
+  // ANY NUMBER MAY WAIT (lib/ghosts.mjs holdOrOnce): what the owner has open is on every screen that says
+  // what waits, whole, and the ghost can still be written to with all of it open.
+  await step(`${at} · twelve waiting`, async () => {
+    const wide = size.touch ? size : { w: 1440, h: 900, touch: false };
+    const TW = TWELVE.map((_, i) => `steady-heron/hold-w${i + 1}`);
+    for (const lang of ['en', 'es']) {
+      await open(wide, `lang=${lang}&waits=12&items=none`, '#/queue');
+      const q = await settled(12);
+      is(`${at} · ${lang} · twelve · the Queue has all twelve, the longest wait first, and counts them`, ['Ghosts 12', TW, false], [q.chips.at(-1), q.waits, q.sideways]);
+      await shot(`${at}-twelve-queue-${lang}`);
+      await open(wide, `lang=${lang}&waits=12&items=none`, '#/ghosts/_waiting');
+      const list = () => ev(() => ({ waits: [...document.querySelectorAll('.ghost-waits .ghost-wait')].map(c => c.dataset.wait), last: (() => { const x = [...document.querySelectorAll('.ghost-waits .ghost-wait')].at(-1); if (!x) return null; x.scrollIntoView({ block: 'end' }); const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1; })(),
+        cut: [...document.querySelectorAll('.ghost-waits .ghost-wait')].filter(x => x.scrollWidth > x.clientWidth + 1).length, sideways: document.documentElement.scrollWidth > innerWidth }));
+      await until(async () => (await list()).waits.length === 12);
+      await ev(() => { document.querySelector('.ghost-waits .ghost-wait')?.scrollIntoView({ block: 'center' }); return null; });
+      await shot(`${at}-twelve-waiting-${lang}`);
+      is(`${at} · ${lang} · twelve · Waiting on you has the same twelve, its last one reached by scrolling, none cut or wider than its card`, [TW, true, 0, false], await list().then(l => [l.waits, l.last, l.cut, l.sideways]));
+      await open(wide, `lang=${lang}&waits=12&items=none`, '#/ghosts/steady-heron');
+      const chat = () => ev(() => {
+        const box = document.querySelector('.ghost-pane .chat'), cards = box ? [...box.querySelectorAll(':scope > [data-k^="hold-w"]')] : [], w = document.querySelector('.ghost-pane textarea'), r = w?.getBoundingClientRect();
+        return { cards: cards.map(c => c.dataset.k), open: cards.filter(c => c.querySelectorAll('.ghost-hold-answers button:not(:disabled)').length === 3).length, write: !!w && !w.disabled && r.top > 0 && r.bottom <= innerHeight, sideways: !!box && box.scrollWidth > box.clientWidth };
+      });
+      await until(async () => (await chat()).cards.length === 12);
+      await sleep(200); await shot(`${at}-twelve-chat-${lang}`);
+      is(`${at} · ${lang} · twelve · its chat has all twelve, each still asking, and the box to write to it is there and open`, [TW.map(k => k.split('/')[1]), 12, true, false], await chat().then(c => [c.cards, c.open, c.write, c.sideways]));
+    }
   });
   await step(`${at} · in Spanish, and Ghosts-only`, async () => {
       await open(size, 'lang=es', '#/queue');
