@@ -45,7 +45,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `agent.js`, `assistant.jsx`, `tasks.jsx`, `resolve.js` | the one assistant: the home card, the panel, what it was asked and where it stands, and Jarvis's calls waiting on a yes |
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |
 | `accounts.jsx` | which Claude login each profile is spending, read only, at the top of the first page (an adapter with `usage`) |
-| `queue.jsx`, `held.jsx`, `sign-ins.jsx`, `org-stopped.jsx` | what the leads hold for the person (the Queue screen, and the Queue tab on a project's page: one list, one answer path), a held wake, the sign-ins waiting on someone, and the sessions stopped on Claude Code's other-organization dialog |
+| `queue.jsx`, `held.jsx`, `sign-ins.jsx`, `org-stopped.jsx` | what the leads hold for the person (the Queue screen, and the Queue tab on a project's page: one list, one answer path; what an item is about sits under its question, cut on the card and whole in the Reply window), a held wake, the sign-ins waiting on someone, and the sessions stopped on Claude Code's other-organization dialog |
 | `queue-filter.js` | the Queue's chips, framework-free: one per project (its address and its profile), what each counts, the choice kept on this device, and one project's share of it all for its own page |
 | `ghost-waits.js` | what waits on the owner across every ghost, framework-free: one list, read by the Ghosts page's own page for it, the count on the way in, and the Queue |
 | `reviews.jsx`, `stacks.jsx`, `search.jsx`, `automations.jsx` | recorded runs and their verdicts, several sessions at once, finding a project or a session, and automations |

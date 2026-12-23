@@ -5644,8 +5644,9 @@ async function api(req, res, url, ip) {
       project: r.project, profile: r.profile, session: r.session, key: r.key, id: r.id,
       text: r.text, state: r.state, reason: r.reason, at: Math.floor(r.at / 1000), since: Math.floor(r.since / 1000),
       ...(r.n ? { n: r.n } : {}), ...(r.options ? { options: r.options } : {}), ...(r.explain ? { explain: r.explain } : {}),
-      // a decision card's own explanation and the option its asker recommends (ledger.js askOwner):
-      // named here or never sent, since this list copies each field it serves by name
+      // what the item is about (ledger.js WHAT AN ITEM IS ABOUT) and the option a decision card's
+      // asker recommends (askOwner): named here or never sent, since this list copies each field it
+      // serves by name. A push is made of names alone (waitingEvents) and carries neither
       ...(r.plain ? { plain: r.plain } : {}), ...(r.recommended ? { recommended: r.recommended } : {}),
       // where an item CARRIED from a stopped worker came from (ledger.js carryItems)
       ...(r.from ? { from: r.from, was: r.was, ...(r.note ? { note: r.note } : {}) } : {}) }))] }, await fan));

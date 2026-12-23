@@ -8,11 +8,14 @@
 // prompt that waits for a running turn to end, never an interrupt). The answer opens in a sheet
 // on a phone and a dialog at a desk, never inline, with the item's options beside it: choosing
 // one answers the item.
-//   A DECISION CARD (fleet-ledger ask, mods/ghostfleet/hooks/ledger.js askOwner) arrives explained:
-// the session that asked wrote `plain` as it asked, so it is ON the card, with each option a
-// button and the one it recommends marked. One tap answers it, the way the sheet's options do,
-// with no explanation to wait for. Explain stays, for more depth. A question asked in the chat
-// has no `plain`, and its card is the one it always was.
+//   WHAT IT IS ABOUT comes with the item (`plain`, ledger.js WHAT AN ITEM IS ABOUT): on the card under
+// the question, cut to a few lines, and whole at the top of the Reply window, which is where it is
+// answered. It is in the row the list is drawn from, so it is there on the first paint and moves
+// nothing. An item nobody said anything about has none, and nothing is drawn in its place.
+//   A DECISION CARD (fleet-ledger ask, askOwner) also names the option its asker recommends: each
+// option is a button, that one marked, and one tap answers it, the way the sheet's options do, with
+// no explanation to wait for. Explain stays, for more depth. A question asked in the chat recommends
+// nothing in a field, so its options stay a list.
 //   WHAT THE GHOSTS WAIT FOR is here too, after the rest and under a chip of its own: the items of
 // the Ghosts page's own list (ghost-waits.js), in the same card, which opens that ghost's chat.
 //   THE CHIPS narrow the list to one project (queue-filter.js), one tap, remembered on this device.
@@ -30,6 +33,8 @@ import { PhoneScreen, ScreenRead, joinMeta } from './phone-screen.jsx';
 export const replyText = (row, text) => `Re your ledger item ${row.id}: "${row.text}"\n\n${String(text || '').trim()}`;
 const yours = (r) => r.state === 'question' || r.state === 'waiting';
 const optionLine = (o) => `${o.key}) ${o.text}`;
+// Under the question, on its card and in its Reply window. Never an empty box.
+const About = ({ r }) => (r.plain?.text?.trim() ? <p class="foryou-plain">{r.plain.text.trim()}</p> : null);
 const PENDING_POLL_MS = 2000;
 // Its project's own key first: two profiles can each have a project of one name, and an item 3. Its
 // session too: a wake held for each of two sessions of a project is `held` in both (fleet-serve heldWakes).
@@ -216,6 +221,7 @@ function QueueList({ q, rows, waits, logins, stopped, children }) {
     {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => setRow(null)}>
       <div class="modal-body">
         <p>{row.text}</p>
+        <About r={row} />
         <p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p>
         <label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={draft(row).typed} onInput={e => keep(row, { typed: e.currentTarget.value })} /></label>
         {draft(row).error ? <p class="err" role="alert">{draft(row).error}</p> : null}
@@ -250,12 +256,14 @@ function Chips({ chips, all, ghosts, on, onPick }) {
 
 function ForYouCard({ r, onReply, onExplain, onChoose, profile = '' }) {
   const label = r.state === 'question' ? t('phone.queueState.question') : ['waiting', 'replied'].includes(r.state) ? t(`phone.queueState.${r.state}`) : r.state;
-  const reason = typeof r.reason === 'string' ? r.reason : r.reason?.text;
-  const card = !!(r.plain?.text && r.options?.length && yours(r));
+  // A step's reason names the request it unblocks. With nothing better said, that request is what the
+  // step is about, quoted right above (ledger.js stepPlain), and is not said twice.
+  const reason = r.plain?.by === 'turn' ? '' : typeof r.reason === 'string' ? r.reason : r.reason?.text;
+  const card = !!(r.recommended && r.options?.length && yours(r));
   return <article class={`card extra-card s-yellow foryou-card${card ? ' decision-card' : ''}`}><span class="pill c-yellow">{label}</span>
     <h3>{joinMeta(splitAddr(r.project)[0], r.id == null ? null : `#${r.id}`, r.n ? t('phone.questionN', { num: r.n }) : null)}</h3>
     <p>{r.text}</p>
-    {card ? <p class="foryou-plain">{r.plain.text}</p> : null}
+    <About r={r} />
     {card ? <div class="foryou-choices" role="group" aria-label={t('phone.answerIt')}>{r.options.map(o => {
         const rec = o.key === r.recommended;
         return <Btn key={o.key} kind={rec ? 'primary' : ''} onClick={() => onChoose(o)}>

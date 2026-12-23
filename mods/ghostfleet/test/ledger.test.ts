@@ -1032,6 +1032,9 @@ test('decision 1: the three tools are registered, and ledger_close needs proof a
   await start($)
   expect(w.tools.map(t => t.name)).toEqual(['ledger_close', 'ledger_drop', 'ledger_add'])
   expect(w.tools[0].inputSchema.required).toEqual(['id', 'proof'])
+  // the tool asks for what an ask is about, and never requires it
+  expect([w.tools[2].inputSchema.required, Object.keys(w.tools[2].inputSchema.properties)]).toEqual([['text'], ['text', 'context']])
+  expect(w.tools[2].description).toContain('Give its context too')
   await type($, 'fix the login redirect')
   await $.turn.start({ text: 'fix the login redirect', turnId: 't1' })
   expect(await tool($, CLOSE, { id: '1', proof: '  ' })).toContain('proof is required')
@@ -1058,6 +1061,11 @@ test('decision 1: ledger_drop needs a reason; ledger_add tracks a missed ask in 
   const [a, b] = book(w).items
   expect(a).toEqual(expect.objectContaining({ state: 'dropped', closedBy: 'agent', reason: 'the person withdrew it' }))
   expect(b).toEqual(expect.objectContaining({ state: 'open', source: 'user', addedBy: 'agent', prompt: a.prompt, turnId: 't1' }))
+  expect('plain' in b).toBe(false)
+  // ...with what it is about, when the agent gives it
+  expect(await tool($, ADD, { text: 'and tell support', context: 'The redirect sent people to the old login page. Support has 2 open tickets on it.' })).toBe('ledger: tracking 3')
+  expect(book(w).items[2].plain.text).toBe('The redirect sent people to the old login page. Support has 2 open tickets on it.')
+  expect(await tool($, DROP, { id: '3', reason: 'only here for its context' })).toBe('ledger: 3 dropped')
   // the added ask is the latest prompt's: the gate covers it
   w.judge = verdict(() => 'open')
   await $.turn.complete(done('t1', 'Fixed the redirect.'))
@@ -2967,4 +2975,41 @@ test("a lead's brief turn is never read for the person's answers, though its wor
   w.judge = reads([[/sqlite or postgres/, 'go with postgres']])
   await turnOf($, clock, 't3', 'go with postgres', 'On it.')
   expect(asksOf(w).map((i: any) => [i.state, i.answer?.text ?? ''])).toEqual([['done', 'go with postgres'], ['open', '']])
+})
+
+// WHAT AN ITEM IS ABOUT, through the engine (the paths and the words are test/run.sh's). The first
+// is stored as the turn ends, with no model; the judge's own comes in the call that turn makes
+// anyway, which is given the room for it, and a judge that fails takes nothing away.
+const HOLD = 'The hold stops a charge once a card has failed twice.\n\n1. Can I put it on acme-web and toolbox?\n2. Should it email the customer?'
+const aboutOf = (w: World) => asksOf(w).map((i: any) => [i.plain?.by, i.plain?.text])
+const FALLBACK = 'The hold stops a charge once a card has failed twice.\nYou asked: "stop charging a card that failed twice"'
+
+test('each question says what it is about as the turn ends; the judge says it better in the one call it makes, and no other turn is asked', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  const calls: any[] = []
+  await start($)
+  w.judge = (prompt, call) => {
+    calls.push({ context: prompt.includes('"contexts"'), max: call.maxTokens, before: aboutOf(w) })
+    return { isAnswered: true, usage: {}, text: JSON.stringify({ items: [{ id: '1', status: 'done' }], promises: [], waitingOnPerson: true,
+      contexts: [{ id: 'C2', text: 'A yes puts the hold on both services.' }, { id: 'C3', text: 'It would tell 4500 customers.' }] }) }
+  }
+  await turnOf($, clock, 't1', 'stop charging a card that failed twice', HOLD)
+  // stored before the judge answered, so nobody reading the queue in between sees a bare line
+  expect(calls[0].before).toEqual([['turn', FALLBACK], ['turn', FALLBACK]])
+  // the judge's on the one it could ground; the figure the turn never wrote is not believed
+  expect(aboutOf(w)).toEqual([['judge', 'A yes puts the hold on both services.'], ['turn', FALLBACK]])
+  await turnOf($, clock, 't2', 'rename the toolbox flag', 'Renamed.')
+  expect(calls.map(c => c.context)).toEqual([true, false])
+  expect(calls[0].max).toBeGreaterThan(calls[1].max)
+})
+
+test('a judge that fails leaves each question with what the turn itself says', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = () => ({ isAnswered: false, reason: 'error' })
+  await turnOf($, clock, 't1', 'stop charging a card that failed twice', HOLD)
+  expect(book(w).judge.ok).toBe(false)
+  expect(aboutOf(w)).toEqual([['turn', FALLBACK], ['turn', FALLBACK]])
 })
