@@ -439,7 +439,7 @@ try {
 
     // ── the check, asked of the server ───────────────────────────────────────────────────────
     const check = (req) => post('browser-check', { dir: heronDir, by: by(HERON), ...req });
-    // A ghost has at most three holds waiting (G.LIMITS.open): each part answers its own No when done.
+    // Each part answers its own No when done: an open hold for the same press is the answer to the next.
     const settle = async () => { for (const h of (await ghostOf(HERON))?.holds || []) if (!h.state) await post('hold-answer', { slug: HERON, id: h.id, answer: 'no' }); };
     const pid = server.pid;
     const open = listeningPorts(pid);

@@ -30,12 +30,16 @@ import { t } from './i18n.js';
 import { useFleet } from './adapter.jsx';
 
 // Each switch's own name, as its row says it.
-const WHAT = { computer: 'ghosts.computer', screen: 'ghosts.screen', browser: 'ghosts.browser', 'sms-mac': 'ghosts.sms.macSwitch' };
+const WHAT = { computer: 'ghosts.computer', skip: 'ghosts.skip', screen: 'ghosts.screen', browser: 'ghosts.browser', 'sms-mac': 'ghosts.sms.macSwitch' };
 // A key for texts is made, not turned on (fleet-serve gateWindow, 'sms-token'): its own sentences
 // where a switch's say "turn on {what}", and its own last button.
 const KEY = { body: 'passkeySetup.key.body', elsewhere: 'passkeySetup.key.elsewhere', unsupported: 'passkeySetup.key.unsupported',
   done: 'passkeySetup.key.done', turnOn: 'passkeySetup.key.again' };
-const word = (verb, k, dflt) => (verb === 'sms-token' && KEY[k] ? KEY[k] : dflt);
+// And one of the three asked before a press on the screen is turned OFF, not on (lib/ghosts.mjs
+// screenLoosened), so its sentences say that.
+const OFF = { body: 'passkeySetup.off.body', elsewhere: 'passkeySetup.off.elsewhere', unsupported: 'passkeySetup.off.unsupported',
+  done: 'passkeySetup.off.done', turnOn: 'passkeySetup.off.again' };
+const word = (verb, k, dflt) => (verb === 'sms-token' ? KEY : verb === 'guard' ? OFF : {})[k] || dflt;
 // What the line under the words says in each state, and its mark. `ready` says nothing.
 const SAID = { getting: 'passkeySetup.getting', waiting: 'passkeySetup.waiting', cancelled: 'passkeySetup.cancelled',
   failed: 'passkeySetup.failed', unsupported: 'passkeySetup.unsupported', done: 'passkeySetup.done', phoneOpen: 'passkeySetup.phoneOpen' };

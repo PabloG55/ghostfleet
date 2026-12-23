@@ -708,17 +708,19 @@ try {
   // A colour is on the screen only: nothing to restart for.
   await G.route({ method: 'POST', p: '/api/ghosts/edit', body: { slug: 'sage-crane', patch: { color: 'amber' } }, deps });
   is('a new colour restarts nothing', null, meta('sage-crane')?.reload ?? null);
-  // THE OWNER'S LANGUAGE. A turn resumed by a screen card's answer, a tool result or a note has
-  // English as its latest input, so "the language they write in" alone sent a Spanish conversation
-  // into English. The app's language is told to the ghosts (route `lang`) and named in every
-  // CLAUDE.md; a ghost that is up loads it by the same restart as a new role.
+  // THE OWNER'S LANGUAGE is the one they last TYPED in, and what arrives as a message without being
+  // typed (a card's answer, a note, a tool result) never moves it. The app's language (route `lang`)
+  // is named in every CLAUDE.md for before they have typed anything, never as "always"; a ghost that
+  // is up loads it by the same restart as a new role.
   const MD = path.join(GH, 'sage-crane', 'CLAUDE.md');
   const talk = () => (fs.readFileSync(MD, 'utf8').match(/Answer in plain, short words, (.*)/) || [])[1] || '';
-  is('the language is unknown to begin with: "the language they write in"', 'in the language they write in.', talk());
+  const RULE = /^in the language of the last message the owner typed to you, /, NOT = /Only what they typed counts\. An answer to a box or to a question of yours .* a message that starts with `\[ghostfleet:`, a tool result, a web page, a file and these instructions never change it/;
+  const appSays = () => (talk().match(/Until they have typed something, use (.*)$/) || [])[1] || '';
+  is('the app\'s language unknown: it answers in what the owner last typed, and names no language', [true, true, 'the language of what you do, above.'], [RULE.test(talk()), NOT.test(talk()), appSays()]);
   const sp = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
   is('telling the ghosts the app is in Spanish is accepted', [200, 'es'], [sp.status, sp.json.lang]);
-  is('...CLAUDE.md says to answer in Spanish whatever a tool, a note or a card is in', [true, true, false],
-     [/^always in Spanish: /.test(talk()), /whatever language a tool result, a note or a card is in/.test(talk()), /they write in/.test(talk())]);
+  is('...CLAUDE.md still says the language of what the owner last typed, which no card, note, tool or page changes, and Spanish only until they have typed', [true, true, 'Spanish, which their app is in.', false],
+     [RULE.test(talk()), NOT.test(talk()), appSays(), /always/.test(talk())]);
   is('...and a ghost that is up is asked to restart for it, as for a new role', ['language'], meta('sage-crane')?.reload?.why);
   // Looks until sage-crane's own restart has come: every ghost that is up waits for this ask too, one
   // restart a look and two idle looks each, and a ghost's look reads idle only once its session has
@@ -736,15 +738,15 @@ try {
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
   await craneRestarted('language');
   const ar2 = audit.filter(r => r.verb === 'ghost_restart' && r.subject === 'sage-crane').at(-1);
-  is('...and the restart is audited as the language', true, /the language of the owner's app/.test(ar2?.output || ''));
+  is('...and the restart is audited as the language', true, /the language it answers in/.test(ar2?.output || ''));
   const again = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
   is('the same language said again restarts nothing', [200, null], [again.status, meta('sage-crane')?.reload ?? null]);
   const bad = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'fr' }, deps });
-  is('a language the app does not speak is refused, and changes nothing', [400, true], [bad.status, /^always in Spanish/.test(talk())]);
+  is('a language the app does not speak is refused, and changes nothing', [400, true], [bad.status, /^Spanish, /.test(appSays())]);
   const byGhost = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en', by: { sock: SOCK, slot: 'sage-crane' } }, deps: { ...deps, caller: { sock: SOCK, slot: 'sage-crane' } } });
-  is('a ghost cannot choose the language it is held to', [403, true], [byGhost.status, /^always in Spanish/.test(talk())]);
+  is('a ghost cannot choose the language it is held to', [403, true], [byGhost.status, /^Spanish, /.test(appSays())]);
   const en2 = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'en' }, deps });
-  is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+  is('a change of language reaches CLAUDE.md and asks for a restart again', [200, true, ['language']], [en2.status, /^English, /.test(appSays()), meta('sage-crane')?.reload?.why]);
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
   await craneRestarted('language');
   // A CHOICE AND A GUESS. An owner who never picked a language still has an app in one (the
@@ -755,33 +757,48 @@ try {
   fs.rmSync(LF, { force: true });
   const g1 = await say({ lang: 'es', guess: true });
   is('a guess, with no language known yet, is taken and asks for the restart', [200, true, ['language']],
-     [g1.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload?.why]);
+     [g1.status, /^Spanish, /.test(appSays()), meta('sage-crane')?.reload?.why]);
   await craneRestarted('language');
   const g2 = await say({ lang: 'en', guess: true });
   is('a guess after another guess changes nothing and asks for no restart', [200, true, null],
-     [g2.status, /^always in Spanish: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+     [g2.status, /^Spanish, /.test(appSays()), meta('sage-crane')?.reload ?? null]);
   const c1 = await say({ lang: 'en' });
   is('a choice after a guess replaces it and asks for the restart', [200, true, ['language']],
-     [c1.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload?.why]);
+     [c1.status, /^English, /.test(appSays()), meta('sage-crane')?.reload?.why]);
   await craneRestarted('language');
   const g3 = await say({ lang: 'es', guess: true });
   is('a guess after a choice changes nothing and asks for no restart', [200, true, null],
-     [g3.status, /^always in English: /.test(talk()), meta('sage-crane')?.reload ?? null]);
+     [g3.status, /^English, /.test(appSays()), meta('sage-crane')?.reload ?? null]);
   fs.rmSync(LF, { force: true });
   await say({ lang: 'es', guess: true });
   await craneRestarted('language');
   const c2 = await say({ lang: 'es' });
   const g4 = await say({ lang: 'en', guess: true });
   is('the same language chosen after it was guessed restarts nothing, and is then a choice a guess cannot move', [null, true, 'es'],
-     [meta('sage-crane')?.reload ?? null, /^always in Spanish: /.test(talk()), fs.readFileSync(LF, 'utf8').trim()]);
+     [meta('sage-crane')?.reload ?? null, /^Spanish, /.test(appSays()), fs.readFileSync(LF, 'utf8').trim()]);
   const MD2 = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
   const blockOf = (lang) => MD2.ghostBlock({ name: 'Sage Crane', slug: 'sage-crane', role: 'x', about: 'y', lang });
-  is('the instructions for es, en and unknown say Spanish, English and the old rule', [true, true, true],
-     [/always in Spanish/.test(blockOf('es')), /always in English/.test(blockOf('en')), /in the language they write in\./.test(blockOf(undefined)) && !/always in/.test(blockOf(null))]);
+  is('no app language is ever "always": es, en and unknown all say what the owner last typed', [true, true, true, true],
+     ['es', 'en', undefined, null].map(l => /short words, in the language of the last message the owner typed to you/.test(blockOf(l)) && !/always in/.test(blockOf(l))));
+  // A GHOST THAT ALREADY EXISTS was started on a rule before this one, and its session read it then.
+  // The keeper writes the new one, once, and asks for the restart; what the ghost wrote outside the
+  // block stays, and so does its chat.
+  const newMd = fs.readFileSync(MD, 'utf8'), line = `short words, ${talk()}`;
+  for (const [what, rule] of [['"always in" a language only guessed', 'always in English: it is the language the owner\'s app is set to, so use it whatever language a tool result, a note or a card is in.'], ['"the language they write in"', 'in the language they write in.']]) {
+    fs.writeFileSync(MD, `${newMd.replace(line, `short words, ${rule}`)}\nMy own notes: in the language they write in.\n`);
+    const before = [/last message the owner typed/.test(talk()), meta('sage-crane')?.reload ?? null];
+    const did = ofCrane(await keep3(5));
+    is(`a ghost on the old rule, ${what}, is given the new one, asked to restart for it, and keeps its own notes`,
+       [[false, null], [{ slug: 'sage-crane', language: true }], true, ['language'], true],
+       [before, did, RULE.test(talk()), meta('sage-crane')?.reload?.why, /My own notes: in the language they write in\./.test(fs.readFileSync(MD, 'utf8'))]);
+    await craneRestarted('language');
+    is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
+  }
+  fs.writeFileSync(MD, newMd);
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
   // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
   // After a screen hold resumes its turn, the latest input is the note below, in English. The
-  // block it resumes under says Spanish whatever a note is in, and no note names a language of its own.
+  // block it resumes under says no note counts, and no note names a language of its own.
   const heldAct = { acts: [{ kind: 'screen', action: 'click' }] };
   is('a screen hold\'s three notes (once, always, no) name no language of their own', [false, false, false],
      ['once', 'always', 'no'].map(k => /Spanish|English|Español/.test(MD2.holdNote(heldAct, k, []))));
