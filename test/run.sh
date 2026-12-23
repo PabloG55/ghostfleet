@@ -14635,6 +14635,10 @@ if command -v git >/dev/null 2>&1; then
   is "--agents plans to remove it"       "1" "$(printf '%s' "$a" | grep -c "remove aw" || true)"
   is "...with the -f -f a lock requires" "1" "$(printf '%s' "$a" | grep -c "remove --force --force" || true)"
   is "...and is still a DRY RUN"         "1" "$([ -d "$FC/repo/.claude/worktrees/aw" ] && echo 1 || echo 0)"
+  # One a person locked is not Claude's to break, and git refuses to remove it: listing it was a lie.
+  git -C "$FC/repo" worktree add -q "$FC/held" -b held 2>/dev/null; git -C "$FC/repo" worktree lock --reason 'kept for the demo' "$FC/held" 2>/dev/null
+  is "one that somebody locked is kept, with the reason they gave" "1 0" "$(d="$(clean_out)"; printf '%s %s' "$(grep -c 'keep held — its worktree is locked: kept for the demo$' <<< "$d" || true)" "$(grep -c 'remove held' <<< "$d" || true)")"
+  is "...and goes once it is unlocked"   "1" "$(git -C "$FC/repo" worktree unlock "$FC/held" 2>/dev/null; grep -c 'remove held (held)' <<< "$(clean_out)" || true)"
   rm -rf "$FC"
 else
   skip "fleet-clean locked worktrees" "git missing"
@@ -14885,7 +14889,9 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
   git -C "$RF/repo" config remote.origin.url https://github.com/acme/acme-api.git
   git -C "$RF/repo" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
   git -C "$RF/repo" config "url.$RF/origin.git.insteadOf" https://github.com/acme/acme-api.git
-  printf '/nested/\n' > "$RF/repo/.gitignore"; git -C "$RF/repo" add .gitignore; git -C "$RF/repo" commit -qm init 2>/dev/null
+  printf '/nested/\n/.env\n' > "$RF/repo/.gitignore"; mkdir -p "$RF/repo/services/helper"
+  printf 'services:\n  db:\n    image: postgres\nvolumes:\n  db:\n' | tee "$RF/repo/compose.yaml" > "$RF/repo/services/helper/stack.yml"
+  git -C "$RF/repo" add .gitignore compose.yaml services; git -C "$RF/repo" commit -qm init 2>/dev/null
   git -C "$RF/repo" push -q -u origin main 2>/dev/null
   # The remote's default branch is main, and this clone's own note of it is out of date.
   git -C "$RF/repo" push -q origin main:release 2>/dev/null; git -C "$RF/repo" fetch -q origin 2>/dev/null
@@ -14910,12 +14916,17 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
       "perl -e 'use POSIX (); if (!fork) { POSIX::setsid(); open STDIN, \"/dev/null\"; open STDOUT, \">/dev/null\"; open STDERR, \">/dev/null\"; exec \"$RF/bin/job-$1\" } exec \"sleep\", \"600\"'"
   }
   rf_rec() { printf '{"session_id":"%s","sock":"%s","slot":"%s","status":"%s","cwd":"%s","ts":%s}' "id-$1-0000" "$RFS" "$1" "$2" "$RF/$1" "$(date +%s)" > "$RFD/id-$1-0000.json"; }
-  rf_box() {                       # <id letter> <name> <running> <compose folder> <workdir> <mounts, JSON>
-    local id; id="$(printf "%064d" 0 | tr 0 "$1")"
+  rf_box() {                       # <id letter> <name> <running> <compose folder> <workdir> <mounts, JSON> [compose project]
+    local id p="${7:-${4##*/}}"; id="$(printf "%064d" 0 | tr 0 "$1")"
     printf '{"Id":"%s","Name":"/%s","State":{"Running":%s},"Config":{"WorkingDir":"%s","Labels":{%s}},"Mounts":[%s]}' "$id" "$2" "$3" "$5" \
-      "${4:+\"com.docker.compose.project.working_dir\":\"$4\"}" "$6" > "$RF/dk/c/$id"
+      "${4:+\"com.docker.compose.project\":\"$p\",\"com.docker.compose.project.working_dir\":\"$4\",\"com.docker.compose.project.config_files\":\"$4/compose.yaml\"}" "$6" > "$RF/dk/c/$id"
   }
-  rf_vol() { : > "$RF/dk/v/$1"; printf '{"Type":"volume","Name":"%s"}' "$1"; }
+  # <name> [labels] [created] [options]: makes a volume, by default just now and with no label, and prints a mount of it
+  rf_vol() {
+    printf '{"Name":"%s","Driver":"local","CreatedAt":"%s","Labels":%s,"Options":%s}' "$1" "${3:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "${2:-null}" "${4:-null}" > "$RF/dk/v/$1"
+    printf '{"Type":"volume","Name":"%s"}' "$1"
+  }
+  rf_by() { printf '{"com.docker.compose.project":"%s","com.docker.compose.volume":"%s"}' "$1" "$2"; }      # what compose writes on one it makes: <project> <key>
   rf_bind() { printf '{"Type":"bind","Source":"%s"}' "$1"; }
   cat > "$RF/bin/gh" <<STUB
 #!/usr/bin/env bash
@@ -14939,6 +14950,8 @@ case "\$1 \$2" in
   "system df") cat "\$D/df" ;;
   "volume rm") grep -qF "\"Name\":\"\$3\"" "\$D"/c/* 2>/dev/null && { echo "Error response from daemon: remove \$3: volume is in use" >&2; exit 1; }
                rm "\$D/v/\$3" ;;
+  "volume inspect") shift 2; s='['; for i in "\$@"; do [ -e "\$D/v/\$i" ] && [ ! -e "\$D/blind.\$i" ] || { echo "Error response from daemon: get \$i: no such volume" >&2; rc=1; continue; }; printf '%s' "\$s"; cat "\$D/v/\$i"; s=,; done
+                    [ "\$s" = , ] || printf '['; echo ']' ;;
   "inspect "*) shift; s='['; for i in "\$@"; do [ -e "\$D/c/\$i" ] || { rc=1; continue; }; printf '%s' "\$s"; cat "\$D/c/\$i"; s=,; done; echo ']' ;;
   "stop "*) shift; for i in "\$@"; do [ -e "\$D/stuck.\$i" ] && { echo "Error response from daemon: cannot stop container" >&2; rc=1; continue; }
               sed 's/"Running":true/"Running":false/' "\$D/c/\$i" > "\$D/tmp" && mv "\$D/tmp" "\$D/c/\$i"; done ;;
@@ -14955,6 +14968,7 @@ STUB
   rf_part() { awk -v p="$1" '/^[a-z].*:/ { on = index($0, p) == 1 } on && /^  [^ ]/ && $1 != "total:" { print $1 }' <<< "$rfout" | sort | paste -sd' ' -; }  # who is on a list
   rf_why() { sed -n "s/^  $1\( ([^)]*)\)\{0,1\} — //p" <<< "$rfout" | head -1; }                                                        # what is said of one
   rf_in() { grep -cF -- "$1" <<< "$rfout" || true; }
+  rf_left() { sed -n "s/^ *left  *volume $1 · [^:]*: \(.*\); by hand: docker volume rm $1\$/\1/p" <<< "$rfout" | paste -sd'|' -; }           # why a volume is left
 
   # ── the finished ones ──
   rf_done merged; rf_wt closed; rf_pr closed CLOSED; rf_done asleep; rf_done nobody -
@@ -14963,7 +14977,19 @@ STUB
   : > "$RF/reading"
   rf_job merged lease.pid "'$ROOT/bin/fleet-lease' check --max 9 --no-gate --no-watch -- sleep 600"
   printf '1760000000\tid-asleep-0000\t%s\t9.0\tclaude\t\n' "$RF/asleep" > "$RFD/$RFS.asleep.asleep"
-  rf_box a merged-db-1 true "$RF/merged" "" "$(rf_vol merged_db),$(rf_vol shared_cache)"
+  # Its volumes. Two are its own: the one compose made for this folder's own project, and one with
+  # no name. NOTHING ELSE MOUNTS ANY OF THE OTHERS EITHER, bar the first: the stack in the main
+  # checkout is down, which takes its containers and leaves its data.
+  RFA="$(printf '%064d' 0 | tr 0 9)"; : > "$RF/dk/blind.merged_blind"; echo 'DB_VOLUME=merged_named' > "$RF/merged/.env"
+  rf_box a merged-db-1 true "$RF/merged" "" "$(rf_vol merged_db "$(rf_by merged db)"),$(rf_vol "$RFA" '{"com.docker.volume.anonymous":""}'),$(rf_vol shared_cache "$(rf_by merged cache)"),$(
+    rf_vol acme_external),$(rf_vol acme-fixed "$(rf_by merged pgdata)"),$(rf_vol merged_blind "$(rf_by merged blind)"),$(rf_vol merged_named "$(rf_by merged named)"),$(
+    rf_vol merged_old "$(rf_by merged old)" 2020-01-01T00:00:00Z),$(rf_vol merged_nfs "$(rf_by merged nfs)" '' '{"type":"nfs","device":":/srv/acme"}')"
+  rf_box g asleep-db-1 false "$RF/asleep" "" "$(rf_vol acme_pgdata "$(rf_by acme pgdata)")" acme                 # COMPOSE_PROJECT_NAME=acme, in every checkout
+  rf_box h nobody-db-1 false "$RF/nobody/infra" "" "$(rf_vol infra_pgdata "$(rf_by infra pgdata)")"              # every checkout has an infra/
+  rf_box i landed-db-1 false "$RF/landed" "" "$(rf_vol landed_pgdata "$(rf_by landed pgdata)")"
+  git -C "$RF/repo" worktree add -q "$RF/land.ed" -b feat/twin main 2>/dev/null; git -C "$RF/repo" worktree lock "$RF/land.ed"      # to compose, the same name
+  rf_box f closed-db-1 true "$RF/closed" "" "$(rf_vol closed_pgdata "$(rf_by closed pgdata)")"
+  rf_box l closed-old-1 false "$RF/elsewhere/closed" "" ""
   rf_box b merged-api-1 false "" "" "$(rf_bind "$RF/merged/src")"
   rf_box c other-1 false "$RF/elsewhere" "" "$(rf_vol shared_cache)"
   rf_box d merged-pgtest true "" "" "$(rf_vol pgtest_data)"
@@ -14994,7 +15020,7 @@ STUB
     import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'; import fs from 'node:fs'
     fs.writeFileSync(L.ledgerFile('$RFD', 'id-question-0000'), JSON.stringify({ ...L.emptyLedger(), seq: 1, items: [{ id: '1', text: 'Which of the two?', source: 'question', state: 'open', at: 1760000000000 }] }))"
   rf_done waiting; rf_rec waiting done; : > "$RFD/id-waiting-0000.wait"
-  rf_done lead; rf_done helper; printf 'lead\n' > "$RFD/$RFS.helper.parent"; rf_pane helper "$RF/helper" claude-titled-empty-86col-sgr.txt
+  rf_done lead; rf_done helper; rf_box j helper-db-1 false "$RF/helper" "" "$(rf_vol helper_pgdata "$(rf_by helper pgdata)")"; printf 'lead\n' > "$RFD/$RFS.helper.parent"; rf_pane helper "$RF/helper" claude-titled-empty-86col-sgr.txt
   # ── somebody else is in it ──
   rf_done theirs -; printf '1760000000\ts-1\t%s\t9.0\tclaude\t\n' "$RF/theirs" > "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
   rf_done shared; rf_pane second "$RF/shared" claude-titled-empty-86col-sgr.txt
@@ -15016,7 +15042,9 @@ STUB
   rf_done busy; rf_pane busy "$RF/busy" claude-busy.txt
   rf_done working; rf_job working job.pid 'sleep 600'
   # A browser that a server of the agent's started is no job of the worker's: it goes when they do.
-  rf_done browser; printf '#!/usr/bin/env perl\nuse POSIX ();\nopen F, ">", "%s"; print F $$; close F;\nif (!fork) { if (!fork) { POSIX::setsid(); open F, ">", "%s"; print F $$; close F; exec "sleep", "600" } exec "sleep", "600" }\nexec "sleep", "600";\n' \
+  rf_done browser; echo 'COMPOSE_PROJECT_NAME=browser' > "$RF/browser/.env"
+  rf_box k browser-db-1 false "$RF/browser" "" "$(rf_vol browser_pgdata "$(rf_by browser pgdata)")"
+  printf '#!/usr/bin/env perl\nuse POSIX ();\nopen F, ">", "%s"; print F $$; close F;\nif (!fork) { if (!fork) { POSIX::setsid(); open F, ">", "%s"; print F $$; close F; exec "sleep", "600" } exec "sleep", "600" }\nexec "sleep", "600";\n' \
     "$RF/agent.pid" "$RF/browser.pid" > "$RF/bin/agent"; chmod +x "$RF/bin/agent"
   rf_pane browser "$RF/browser" claude-titled-empty-86col-sgr.txt "'$RF/bin/agent'"
   wait_for 10 "the agent and its server's browser are up" '[ -s "$RF/agent.pid" ] && [ -s "$RF/browser.pid" ]'
@@ -15072,8 +15100,20 @@ STUB
   # What goes with it, by what proves it. A name is not proof, and neither is evidence that points two ways.
   is "containers: by their compose folder and by a mount, each with its size" "1 1" \
      "$(rf_in 'merged-db-1, running: its compose folder is in the worktree · 12') $(rf_in 'merged-api-1: a bind mount is in the worktree · 3')"
-  is "...its volume, and not one that a stopped container of somebody else's mounts" "1 1" \
-     "$(rf_in 'volume     merged_db · ') $(rf_in 'volume shared_cache: another container uses it')"
+  is "its volumes: the one compose made for this folder's own project, and one with no name" "1 1" "$(rf_in 'volume     merged_db · ') $(rf_in "volume     $RFA · ")"
+  is "a volume is left: a stopped container of somebody else's mounts it" "another container uses it" "$(rf_left shared_cache)"
+  is "...compose did not make it (external)"   "nothing says it was made for this worktree" "$(rf_left acme_external)"
+  is "...its name is fixed in the compose file" "its name is a fixed one (compose would have called it merged_pgdata), so any checkout's stack can be using it" "$(rf_left acme-fixed)"
+  is "...the project's name is fixed, and the main checkout has it too" "its compose project is called acme and not after this folder, so any checkout's stack can be using it" "$(rf_left acme_pgdata)"
+  is "...every checkout has that folder, and the project is called after it" "its compose project (infra) is called after a folder every checkout has" "$(rf_left infra_pgdata)"
+  is "...another checkout's folder gives the same project name" "$RF/land.ed gives the same compose project name (landed)" "$(rf_left landed_pgdata)"
+  is "...a folder inside another checkout does" "1" "$(grep -c "/services/helper gives the same compose project name (helper)\$" <<< "$(rf_left helper_pgdata)" || true)"
+  is "...a stack in another folder has the same project name" "a container of another folder has the same compose project name (closed)" "$(rf_left closed_pgdata)"
+  is "...the project's name is set by hand, to what this folder is called" "$RF/browser/.env sets the names compose uses, so another folder's stack can be using it" "$(rf_left browser_pgdata)"
+  is "...its own name is"                      "$RF/merged/.env sets the names compose uses, so another folder's stack can be using it" "$(rf_left merged_named)"
+  is "...it was there before the worktree"     "it is older than this worktree" "$(rf_left merged_old)"
+  is "...its data is not in it"                "its data is somewhere else (driver local, device :/srv/acme)" "$(rf_left merged_nfs)"
+  is "...docker does not describe it"          "docker did not describe it" "$(rf_left merged_blind)"
   is "...one that only its name ties to it is reported, and left" "1" "$(rf_in 'left       container merged-pgtest: only its name says so')"
   is "...and so is one that also mounts a folder elsewhere" "1" "$(rf_in "left       container proxy-1: a bind mount is here, and a bind mount is $RF/elsewhere/conf")"
   is "there is a total"  "1" "$(grep -c '^  total: ' <<< "$rfout" || true)"
@@ -15099,7 +15139,7 @@ STUB
   for w in helper second _term-tabbed away typing dialog busy working fresh roamer browser; do tmux -L "$RFS" kill-session -t "$w" 2>/dev/null; done
   tmux -L cf-acme-web kill-server 2>/dev/null
   kill "$RFV" "$(cat "$RF/job.pid")" "$(cat "$RF/browser.pid")" 2>/dev/null; wait "$RFV" 2>/dev/null
-  rm -f "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" "$RFH/.claude/fleet/cf-acme-web.manifest.tsv"
+  rm -f "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" "$RFH/.claude/fleet/cf-acme-web.manifest.tsv" "$RF"/dk/c/jjjj* "$RF"/dk/c/kkkk*
   for w in fresh open closed-lost unmerged untracked asked cut spent midturn queued scheduled parked drafted question waiting lead helper theirs shared tabbed away outer/nested/inner outer visited typing dialog busy working foreign listed guest led .claude/worktrees/agent-1 torn detached browser reused; do
     git -C "$RF/repo" worktree remove --force "$RF/$w" 2>/dev/null
   done
@@ -15129,16 +15169,19 @@ STUB
   rm -f "$RF/dk/down"
 
   # ── --go ── One of them fails: its container will not stop.
-  rf_box f closed-db-1 true "$RF/closed" "" ""; : > "$RF/dk/stuck.$(printf '%064d' 0 | tr 0 f)"
+  : > "$RF/dk/stuck.$(printf '%064d' 0 | tr 0 f)"
   : > "$RF/dk/log"; rfout="$(rf_all --go)"; rfrc=$?
   is "one that could not be retired is a failure of the command, and of that one alone" "1|1" "$rfrc|$(rf_in 'retired 4 of 5 finished workers')"
   is "...and what remains of it is named" "1 there" "$(grep -c 'REMAINS: .*closed-db-1 did not stop' <<< "$rfout" || true) $([ -d "$RF/closed" ] && echo there || echo gone)"
   is "the finished ones are gone: folder, session, sleep record" "gone gone gone gone down none" \
      "$(for w in merged asleep landed nobody; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done)$(tmux -L "$RFS" has-session -t '=merged' 2>/dev/null && echo up || echo down) $([ -e "$RFD/$RFS.asleep.asleep" ] && echo record || echo none)"
   is "...and the ones that are not finished are where they were" "there there" "$(for w in later pinned; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done | sed 's/ $//')"
-  is "its own containers went, and nobody else's: the shared, the named, the mixed" "other-1 merged-pgtest proxy-1 closed-db-1" \
+  is "its own containers went, and nobody else's: the shared, the named, the mixed" "other-1 merged-pgtest proxy-1 closed-db-1 closed-old-1" \
      "$(for f in "$RF"/dk/c/*; do sed 's/.*"Name":"\/\([^"]*\)","State.*/\1/' "$f"; echo; done | grep . | paste -sd' ' -)"
-  is "...and its own volume, and no other" "pgtest_data shared_cache" "$(ls "$RF/dk/v" | paste -sd' ' -)"
+  is "...and its own two volumes: every one that may be somebody else's data is still there" \
+     "acme-fixed acme_external acme_pgdata browser_pgdata closed_pgdata helper_pgdata infra_pgdata landed_pgdata merged_blind merged_named merged_nfs merged_old pgtest_data shared_cache" \
+     "$(ls "$RF/dk/v" | LC_ALL=C sort | paste -sd' ' -)"
+  is "...said again once its containers are gone, with the command" "1" "$(rf_in '      left: volume acme_pgdata (its compose project is called acme and not after this folder, so any checkout'"'"'s stack can be using it; docker volume rm acme_pgdata)')"
   is "docker was never asked to prune, to force, or to take volumes along" "0" "$(grep -cE 'prune|(^| )(-f|--force|-v)( |$)' <<< "$(grep -v '^system df' "$RF/dk/log")" || true)"
   is "it says what was removed and how much that freed" "1 1" "$(grep -c 'removed: session merged, worktree .*container merged-db-1 .*volume merged_db' <<< "$rfout" || true) $(grep -c 'fleet-clean: retired 4 of 5 .*freed ' <<< "$rfout" || true)"
 

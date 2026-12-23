@@ -147,16 +147,19 @@ try {
   delete process.env.CLAUDE_FLEET_DISK_DU_S; fs.unlinkSync(`${dir}/slow`);
 
   // ── containers ──────────────────────────────────────────────────────────────
-  const C = (id, label, binds, vols) => ({ Id: id.repeat(64), Name: `/${id}`, Config: { Labels: label ? { 'com.docker.compose.project.working_dir': label } : {} },
+  const C = (id, label, binds, vols, project) => ({ Id: id.repeat(64), Name: `/${id}`, Config: { Labels: label ? { 'com.docker.compose.project.working_dir': label, 'com.docker.compose.project': project, 'com.docker.compose.project.config_files': `${dir}/compose.yaml` } : {} },
     Mounts: [...binds.map(s => ({ Type: 'bind', Source: s })), ...vols.map(v => ({ Type: 'volume', Name: v }))] });
-  const inspect = [C('a', `${wt('fix-csv')}/infra`, [], ['csv-db', 'shared']), C('b', '', [`/host_mnt${wt('fix-csv')}/data`], []), C('c', '', ['/srv/other'], ['shared']), C('d', `${wt('gone')}`, [], ['x'])];
+  const inspect = [C('a', wt('fix-csv'), [], ['fix-csv_db', 'acme_db', 'shared'], 'fix-csv'), C('b', '', [`/host_mnt${wt('fix-csv')}/data`], []), C('c', '', ['/srv/other'], ['shared']), C('d', `${wt('gone')}`, [], ['x'], 'gone')];
+  const V = (project, key) => ({ Name: `${project}_${key}`, Driver: 'local', CreatedAt: new Date().toISOString(), Labels: { 'com.docker.compose.project': project, 'com.docker.compose.volume': key }, Options: null });
+  write(`${dir}/compose.yaml`, 'services:\n  db:\n    image: postgres\n');
+  write(`${dir}/volumes.json`, JSON.stringify([V('fix-csv', 'db'), V('acme', 'db')]));
   write(`${dir}/inspect.json`, JSON.stringify(inspect));
-  write(`${dir}/df.json`, JSON.stringify({ Containers: inspect.map((c, i) => ({ ID: c.Id.slice(0, 12), Size: `${i + 1}00MB (virtual 1.2GB)` })), Volumes: [{ Name: 'csv-db', Size: '1.5GB' }, { Name: 'shared', Size: '9GB' }] }));
-  write(`${stub}/docker`, `#!/bin/sh\nprintf 'docker %s\\n' "$*" >> ${LOG}\ncase "$1" in info) echo ${dir}/not-here ;; ps) printf '%s\\n' ${inspect.map(c => c.Id).join(' ')} ;; inspect) cat ${dir}/inspect.json ;; system) cat ${dir}/df.json ;; *) exit 1 ;; esac\n`, 0o755);
+  write(`${dir}/df.json`, JSON.stringify({ Containers: inspect.map((c, i) => ({ ID: c.Id.slice(0, 12), Size: `${i + 1}00MB (virtual 1.2GB)` })), Volumes: [{ Name: 'fix-csv_db', Size: '1.5GB' }, { Name: 'acme_db', Size: '40GB' }, { Name: 'shared', Size: '9GB' }] }));
+  write(`${stub}/docker`, `#!/bin/sh\nprintf 'docker %s\\n' "$*" >> ${LOG}\ncase "$1" in info) echo ${dir}/not-here ;; ps) printf '%s\\n' ${inspect.map(c => c.Id).join(' ')} ;; inspect) cat ${dir}/inspect.json ;; volume) [ "$2" = inspect ] && cat ${dir}/volumes.json ;; system) cat ${dir}/df.json ;; *) exit 1 ;; esac\n`, 0o755);
   r = found();
   const box = r.all.filter(i => i.kind === 'docker');
-  row('containers tied to a finished worktree by a label or a mount, with the volume only they use', '2 containers and 1 volume of acme-api/fix-csv 1.8 GB (PR #70 merged)', box.map(D.itemText).join(' | '));
-  row('...and docker is only ever asked, never told', 'context info inspect ps system df', [...new Set(fs.readFileSync(LOG, 'utf8').split('\n').filter(l => l.startsWith('docker ')).map(l => (l.startsWith('docker system') ? 'system df' : l.split(' ')[1])))].sort().join(' '));
+  row('containers tied to a finished worktree by a label or a mount, with the volume that is provably its own, and no other', '2 containers and 1 volume of acme-api/fix-csv 1.8 GB (PR #70 merged)', box.map(D.itemText).join(' | '));
+  row('...and docker is only ever asked, never told', 'context info inspect ps system df volume inspect', [...new Set(fs.readFileSync(LOG, 'utf8').split('\n').filter(l => l.startsWith('docker ')).map(l => (/^docker (system|volume)/.test(l) ? l.split(' ').slice(1, 3).join(' ') : l.split(' ')[1])))].sort().join(' '));
   write(`${stub}/docker`, '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n', 0o755);
   r = found();
   row('no docker running: the same list without them, and no error', '0 10', `${r.all.filter(i => i.kind === 'docker').length} ${r.total}`);

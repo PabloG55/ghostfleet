@@ -1111,7 +1111,7 @@ fleet-clean --finished --go    # retire the finished ones
 ```
 
 This is `fleet-stop --reclaim` for every finished worker of the fleet you are in, plus the
-containers and volumes that are provably its own. Without `--go` it changes nothing. With it, they
+containers and volumes that are provably its own (what proves it is below). Without `--go` it changes nothing. With it, they
 go one at a time, each judged again right before. One that fails does not stop the rest: the
 output names what remains of it and the command exits 1.
 
@@ -1138,13 +1138,29 @@ git worktree lock --reason "kept for the demo" ../acme-api-demo
 git worktree unlock ../acme-api-demo
 ```
 
-If every worktree of a fleet is locked, nothing is retired, and each line says why.
+If every worktree of a fleet is locked, nothing is retired, and each line says why. The plain
+`fleet-clean` keeps a locked one too.
 
-**Containers and volumes.** A container goes when its compose folder, a bind mount or its working
+**Containers.** A container goes when its compose folder, a bind mount or its working
 dir is inside the worktree and none of them points anywhere else. A running one is stopped first. A
-container that only has the worktree's *name* is listed and left. A volume goes with its containers
-when no other container, running or stopped, mounts it. Nothing is ever pruned. A database inside a
-shared server is never dropped: no lease records which worktree it belongs to.
+container that only has the worktree's *name* is listed and left. Nothing is ever pruned.
+
+**Volumes.** That no other container mounts a volume does not make it the worktree's:
+`docker compose down` in the main checkout removes that stack's containers and leaves its data. So
+one goes only when no other container, running or stopped, mounts it **and** it is one of these:
+
+- it has no name (docker labels those itself);
+- compose made it for this worktree alone: its project is the one compose names after the
+  worktree's own folder, its name is the `<project>_<volume>` compose gives by default, and no other
+  checkout, stack or compose file it can see gives or sets the same names.
+
+Every other volume is left and listed, with the reason and the `docker volume rm` that takes it by
+hand. That covers one that is `external`, has a fixed `name:`, belongs to a project named with
+`COMPOSE_PROJECT_NAME` or a top-level `name:`, comes from a compose file in a subfolder, is older
+than the worktree, keeps its data on another driver or device, or that docker will not describe.
+Look before you run the command: it may be the main checkout's database.
+
+A database inside a shared server is never dropped: no lease records which worktree it belongs to.
 
 **Who may run it.** The lead, or you, from the main checkout, on that fleet only. A session in a
 linked worktree can run the dry run and is refused `--go`, even where workers can merge.
@@ -1182,8 +1198,9 @@ again, or after it has fallen to half of what the last warning said. The state i
 and like every run without `--go` it removes nothing), less anything that could lose work: a tree
 with uncommitted or unpushed changes, one with a live or asleep session, a locked one, one whose
 branch got commits after its PR merged. One that is taken up while the warning is open goes off
-the list. Containers and volumes are named only when a compose label or a mount ties them to one
-of those worktrees. Sizes are measured only when a warning is about to be sent, one at a time at
+the list. Containers and volumes are named only when they are provably one of those worktrees' own,
+by the same rules as [`fleet-clean --finished`](#all-of-them-at-once), so one that would be left is
+not counted. Sizes are measured only when a warning is about to be sent, one at a time at
 low priority, 20 seconds each at most; one that took longer says *not measured*. **The warning
 removes nothing**, and neither does the card.
 

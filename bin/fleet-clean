@@ -61,6 +61,7 @@
 # with the command that takes it by hand.
 #   A LOCK KEEPS A WORKER: `git worktree lock --reason "<why>" <path>` is how to pin one, and the
 # reason is printed. A fleet whose worktrees are all locked retires nobody, and says so on each line.
+# The plain sweep keeps a locked one too.
 #   The lead or the owner runs it, on their own fleet, from the main checkout. A session in a linked
 # worktree may look and may not --go, whatever "workers can merge" says.
 set -uo pipefail
@@ -279,7 +280,7 @@ owner_fleet() {
 # "yes" when git holds a lock on this worktree. Read from porcelain rather than by
 # guessing the .git/worktrees/<id>/locked path: <id> is not always the basename.
 locked_wt() { git -C "$GITROOT" worktree list --porcelain 2>/dev/null | awk -v w="$1" '
-  /^worktree /{ cur=substr($0,10) } /^locked/{ if(cur==w){print "yes"; exit} }'; }
+  /^worktree /{ cur=substr($0,10) } /^locked/{ if(cur==w){print "yes" substr($0,7); exit} }'; }     # "yes", then " <reason>" if it has one
 
 # Branches whose PR is merged — asked once, cached by fleet-merged. Empty means "could
 # not tell", never "nothing is merged": every caller must fall back, not assume.
@@ -348,6 +349,9 @@ while IFS=$'\t' read -r wt br; do
   if [ "$GATE_RC" = 0 ]; then s="$(gated "$wt" keep)"
   else s="could not check who is asleep and which commits are only here (exit $GATE_RC), so nothing is assumed finished"; fi
   [ -z "$s" ] || { echo "  keep $base — $s"; kept=$((kept+1)); continue; }
+  # Locked by somebody: git refuses to remove it, --force included, so offering it was never true.
+  [ -n "$rmflags" ] || s="$(locked_wt "$wt")"
+  [ -z "$s" ] || { s="${s#yes}"; echo "  keep $base — its worktree is locked${s:+:$s}"; kept=$((kept+1)); continue; }
   if [ -z "$ONLY" ]; then
     o="$(owner_fleet "$wt")"
     [ -z "$o" ] || { echo "  keep $base — belongs to fleet $o (its manifest lists this worktree)"; kept=$((kept+1)); continue; }
