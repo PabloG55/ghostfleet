@@ -3079,9 +3079,6 @@ export function markCarried(worker, moved, { to, nowMs }) {
 // never in neither, and the next start finds it here and only marks it there.
 //   Not `carried`: the item is still this session's own, so it keeps its source, its age and
 // its proof rule, and is not handed to anybody.
-//   A FULL LEDGER TAKES WHAT IT HAS ROOM FOR. Room is made from what is closed here, the oldest
-// first, and never from what is owed, which a trim by age alone would take. With nothing closed
-// left to go, the rest stay open in the old file (`left`), not lost.
 //   `copied`: the conversation was copied under a new id in the same process (lib/rotate.mjs
 // follow), and may have been going on for days before anybody looked. Its ledger is by then one
 // somebody has worked through, by hand too, so an item whose words it already holds, in any
@@ -3111,11 +3108,6 @@ export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
       moved.set(i.id, h.id)
       continue
     }
-    if (next.items.length >= KEEP_ITEMS) {
-      const goes = next.items.find(x => !CARRIED.has(x.state))
-      if (!goes) continue
-      next = { ...next, items: next.items.filter(x => x !== goes) }
-    }
     // Its old prompt number counts another file's prompts, and an inTurn mark belongs to a
     // turn of a process that is gone: both dropped, so it is owed and never re-gated.
     const { id, prompt, inTurn, ...rest } = i
@@ -3134,7 +3126,7 @@ export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
       ? { ...i, state: 'moved', closedAt: nowMs, closedBy: 'fleet', movedTo: { dir: to, id: moved.get(i.id) }, reason: `moved with its session to ${to}` }
       : i)),
   }
-  return { here: added || back ? next : null, old: left, added, back, moved: moved.size, left: owed.length - moved.size }
+  return { here: added || back ? next : null, old: left, added, back, moved: moved.size }
 }
 
 // WHAT CAME WITH A COPY IS OFFERED FOR REVIEW, ONCE. Nobody closed anything in the ledger left

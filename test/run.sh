@@ -9080,17 +9080,19 @@ if [ -d "$CP" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2
     is "hook: a $CPE from the copy moves the target"      "$CN" "$(cpid)"
   done
 
-  # ── a full ledger takes what it has room for, and drops nothing still open ──
-  #   kept, how many of them open, how many it had no room for | how many the old one still has open
+  # ── a carry into a full ledger loses nothing still open, on either side ──
+  #   the trim's work (ledger.js kept), asked of the carry: it marks what it brought `moved` in the
+  #   old file, so an open item trimmed here would be in neither.
+  #   kept, how many of them open | how many the old one still has open
   cpcap() { node --no-warnings --input-type=module -e "
     const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
     const many = (n, state, from, text = 'ask') => Array.from({ length: n }, (_, k) => ({ id: String(from + k), text: text + ' ' + (from + k), at: from + k, state, source: 'user' }));
     const r = L.adoptLedger({ v: 1, seq: 200, items: $1 }, { v: 1, seq: 2, items: many(2, 'open', 1, 'carry') }, { from: 'a', to: 'b', nowMs: 1, copied: true });
     const h = r.here ? r.here.items : $1;
-    console.log([h.length, h.filter(i => i.state === 'open').length, r.left, '|', r.old.items.filter(i => i.state === 'open').length].join(' '));" 2>&1; }
-  is "cap: full, its one open item the oldest: it and both carried ones are kept" "200 3 0 | 0" "$(cpcap "[...many(1, 'open', 1), ...many(199, 'done', 2)]")"
-  is "cap: ...and the same when it is the newest"                          "200 3 0 | 0" "$(cpcap "[...many(199, 'done', 1), ...many(1, 'open', 200)]")"
-  is "cap: ...one short of full of open ones: one comes, one stays open where it was" "200 200 1 | 1" "$(cpcap "many(199, 'open', 1)")"
+    console.log([h.length, h.filter(i => i.state === 'open').length, '|', r.old.items.filter(i => i.state === 'open').length].join(' '));" 2>&1; }
+  is "cap: full, its one open item the oldest: it and both carried ones are kept" "200 3 | 0" "$(cpcap "[...many(1, 'open', 1), ...many(199, 'done', 2)]")"
+  is "cap: ...and the same when it is the newest"                          "200 3 | 0" "$(cpcap "[...many(199, 'done', 1), ...many(1, 'open', 200)]")"
+  is "cap: ...one short of full of open ones: both come, and the file is over its size" "201 201 | 0" "$(cpcap "many(199, 'open', 1)")"
 
   tmux_gone "$CPS"
   rm -rf "${CP:?}"
