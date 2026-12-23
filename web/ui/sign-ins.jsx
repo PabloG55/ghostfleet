@@ -7,6 +7,7 @@ import { t } from './i18n.js';
 import { PhoneScreen, CardStatePill, joinMeta } from './phone-screen.jsx';
 import { stoppedIn } from './queue-filter.js';
 import { OrgStoppedCard } from './org-stopped.jsx';
+import { DiskLowCard } from './disk-low.jsx';
 import { SigninSteps } from './claude-signin.jsx';
 // `one`: this machine has one Claude account and no other machine paired (fleet-serve /api/logins),
 // so the card leaves out the profile (".claude") and "This host": there is nothing to tell apart.
@@ -86,11 +87,13 @@ export const useSignIns = (live = true) => {
   const fleet = useFleet();
   return usePoll(() => (live ? fleet.pendingSignIns() : Promise.resolve(null)), live ? 5000 : 0, [live], live ? { key: 'sign-ins' } : undefined);
 };
-export function PendingSignIns({ read, empty = false, only = null, stopped = null }) {
+// `disk` is the cards of machines whose disk is filling up, which are the Queue's alone: they come with
+// the same read, and stand in the same grid as the rest of it.
+export function PendingSignIns({ read, empty = false, only = null, stopped = null, disk = [] }) {
   const { data, error, reload } = read;
   const items = (data?.items || []).filter(r => !only || only(r)), cards = stopped || stoppedIn(data?.stopped);
   const one = data?.accounts === 1 && data?.hosts === 1;
-  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{cards.map(r => <OrgStoppedCard key={`${r.host_key || ''}/${r.id}`} row={r} one={one} />)}{items.map(r => <SignInCard key={r.id} row={r} one={one} onChanged={reload} />)}</div>{empty && data && !items.length && !cards.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
+  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{disk.map(r => <DiskLowCard key={`${r.host_key || ''}/${r.id}`} row={r} one={data?.hosts === 1} />)}{cards.map(r => <OrgStoppedCard key={`${r.host_key || ''}/${r.id}`} row={r} one={one} />)}{items.map(r => <SignInCard key={r.id} row={r} one={one} onChanged={reload} />)}</div>{empty && data && !items.length && !cards.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
 }
 export function SignIns() {
   const read = useSignIns();

@@ -18,13 +18,19 @@
 //   - the item's options sit in the sheet, and choosing one answers the item: the reply goes to
 //     the session quoting the item, the ledger marks it answered with that option, and it leaves
 //     the list.
+//   - WHAT AN ITEM IS ABOUT (`plain`) is on its card, options or none, in the card's first frame:
+//     nothing arrives later and moves the list. A long one is cut to six lines there and whole at
+//     the top of the Reply window, between the question and the hint; an item with none has no box
+//     in either. The reply the session gets never carries it.
 //   - a DECISION CARD (an item asked with fleet-ledger ask) carries its plain-words explanation on
 //     the card itself, with no Explain to wait for; its options are buttons, the recommended one
 //     the card's one primary and labelled; and ONE tap on an option answers it the same way:
 //     the session told first, quoting the item, then the ledger, and the card leaves the list.
 // Each was watched red, rebuilt from the mutated source: the sheet class taken off Modal (the
 // phone row fails on its anchor and nothing else), the options dropped from the sheet (14 rows),
-// the ledger's answer call removed from queue.jsx (4), and Explain sending nothing (10).
+// the ledger's answer call removed from queue.jsx (4), and Explain sending nothing (10). The
+// context's: About taken off the card (11 rows), off the window (8), drawn a frame late, drawn empty
+// with nothing to say, and the clamp gone.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,10 +78,13 @@ try {
     await sleep(250);
   }
   // The centre of the first `sel` inside a card whose text has `card`, whose own text starts with `text`.
+  // A wheel before the scroll, as a hand would: until one, the page holds the place its entry was left
+  // at (web/ui/history.js) and moves the button back out from under the tap.
   const centreOf = (sel, text = '', card = '') => b.evaluate((s, tx, cd) => {
     const scope = cd ? [...document.querySelectorAll('.foryou-card')].filter(c => c.textContent.includes(cd)) : [document];
     const n = scope.flatMap(c => [...c.querySelectorAll(s)]).find(x => !tx || x.textContent.trim().startsWith(tx));
     if (!n) return null;
+    dispatchEvent(new Event('wheel'));
     n.scrollIntoView({ block: 'nearest' });
     const r = n.getBoundingClientRect();
     return r.width && r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
@@ -86,9 +95,17 @@ try {
     await press(p.x, p.y);
     return true;
   }
-  async function shot(name) {
+  // With `card`, that card in the middle of the picture (the wheel: centreOf, above).
+  async function shot(name, card = '') {
     if (!SHOTS) return;
     fs.mkdirSync(SHOTS, { recursive: true });
+    if (card) {
+      await b.evaluate((q) => {
+        dispatchEvent(new Event('wheel'));
+        [...document.querySelectorAll('.foryou-card')].find(c => c.textContent.includes(q))?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }, card);
+      await sleep(100);
+    }
     const r = await b.call('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
   }
@@ -99,10 +116,21 @@ try {
     explain: [...c.querySelectorAll('.foryou-actions button')].some(x => x.textContent.trim() === 'Explain'),
     options: [...c.querySelectorAll('.foryou-options li')].map(x => x.textContent.trim()),
     plain: ((c.querySelector('.foryou-plain') || {}).textContent || '').trim(),
+    abouts: c.querySelectorAll('.foryou-plain').length,
     // each option button: its line, and whether it is a primary carrying the Recommended label
     choices: [...c.querySelectorAll('.foryou-choices button')].map(x => `${(x.querySelector('.foryou-choice') || {}).textContent || ''}${x.classList.contains('primary') ? ' [primary]' : ''}${x.querySelector('.foryou-rec') ? ` [${x.querySelector('.foryou-rec').textContent}]` : ''}`),
     primaries: c.querySelectorAll('.btn.primary').length,
   })));
+  // The context where it is drawn: its box, its whole height against what shows of it, its lines.
+  const about = (sel, card = '') => b.evaluate((s, cd) => {
+    const scope = cd ? [...document.querySelectorAll('.foryou-card')].find(c => c.textContent.includes(cd)) : document;
+    const n = scope && scope.querySelector(s);
+    if (!n) return null;
+    const line = parseFloat(getComputedStyle(n).lineHeight);
+    return { text: n.textContent, cut: n.scrollHeight > n.clientHeight + 1, lines: Math.round(n.clientHeight / line), over: n.scrollWidth > n.clientWidth + 1 };
+  }, sel, card);
+  const windowParts = () => b.evaluate(() => [...(document.querySelector('.scrim > .modal .modal-body') || { children: [] }).children].map(n =>
+    n.classList.contains('foryou-plain') ? 'about' : n.classList.contains('muted') ? 'hint' : n.classList.contains('field') ? 'field' : n.tagName === 'P' ? 'question' : n.tagName));
   const sheet = () => b.evaluate(() => {
     const m = document.querySelector('.scrim > .modal');
     if (!m) return null;
@@ -131,7 +159,19 @@ try {
       return !!document.querySelector('.app .main');
     }), 10000);
     await sleep(300);
-    await b.evaluate(() => { location.hash = '#/queue'; return null; });
+    // Each card as its first frame has it, and any change of its height or its context after.
+    await b.evaluate(() => {
+      const seen = window.__firsts = {};
+      const look = () => {
+        for (const c of document.querySelectorAll('.foryou-card')) {
+          const k = (c.querySelector('h3') || {}).textContent, now = `${c.querySelectorAll('.foryou-plain').length}/${c.offsetHeight}`;
+          if (!seen[k]) seen[k] = [now]; else if (seen[k][seen[k].length - 1] !== now) seen[k].push(now);
+        }
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+      location.hash = '#/queue'; return null;
+    });
     await until(() => b.evaluate(() => document.querySelectorAll('.foryou-card').length >= 4), 8000);
     await sleep(300);
   }
@@ -141,7 +181,9 @@ try {
 
   const CARD = 'Turn off the old v1 API routes';
   const Q1 = 'Should the cache fix ship before the release';
+  const Q2 = 'Keep the old --legacy flag';
   const Q3 = 'Which store should billing-svc use';
+  const ABOUT1 = 'The cache fix stops acme-web from showing stale prices. Shipping it now runs the release check again; waiting leaves the stale prices until the next release.';
   const sizes = [['phone', { w: 390, h: 844, touch: true }], ['desk', { w: 1280, h: 800, touch: false }]];
   for (const [at, size] of sizes) {
     await step(`${at} · the list`, async () => {
@@ -152,15 +194,38 @@ try {
       const q1 = c.find(x => x.text.includes(Q1)) || {};
       is(`${at} · a numbered question says which it is`, true, /question 1/.test(q1.head || ''));
       is(`${at} · ...and carries its options`, ['a) ship it now, in this release', 'b) hold it for the next release'], q1.options || []);
-      is(`${at} · a question asked in the chat is drawn as it always was: no plain words, no option buttons`, '|', `${q1.plain || ''}|${(q1.choices || []).join(',')}`);
+      is(`${at} · a question asked in the chat says what it is about under it, and its options stay a list, not buttons`, `${ABOUT1}|`, `${q1.plain || ''}|${(q1.choices || []).join(',')}`);
+      is(`${at} · an item nobody said anything about has no box for it, empty or not`, '0,0', [Q2, 'merge the kpi-report PR'].map(q => (c.find(x => x.text.includes(q)) || {}).abouts).join(','));
+      const firsts = await b.evaluate(() => Object.values(window.__firsts));
+      is(`${at} · the context is in each card's first frame, and no card changes height after it`, '5 cards, 3 with it, 0 changed',
+         `${firsts.length} cards, ${firsts.filter(f => f[0].startsWith('1/')).length} with it, ${firsts.filter(f => f.length > 1).length} changed`);
+      const short = await about('.foryou-plain', Q1), long = await about('.foryou-plain', Q3);
+      is(`${at} · a short context is whole on the card`, 'whole', short ? (short.cut ? 'cut' : 'whole') : 'none');
+      if (at === 'phone') is('phone · a long one is cut there, to six lines', 'cut 6', long ? `${long.cut ? 'cut' : 'whole'} ${long.lines}` : 'none');
       await shot(`${at}-for-you`);
+      await shot(`${at}-card-short`, Q1);
+      await shot(`${at}-card-long`, Q3);
+    });
+    await step(`${at} · the Reply window`, async () => {
+      const LONG = (await about('.foryou-plain', Q3) || {}).text || '';
+      for (const [q, name, parts, text] of [[Q1, 'short', 'question,about,hint,field', ABOUT1], [Q3, 'long', 'question,about,hint,field', LONG], [Q2, 'none', 'question,hint,field', '']]) {
+        is(`${at} · Reply on an item with ${name === 'none' ? 'no' : `a ${name}`} context`, true, await tap('.foryou-actions button', 'Reply', q));
+        await until(sheet, 3000);
+        is(`${at} · ...the window has the question, ${text ? 'what it is about, then' : 'then'} the hint and the box`, parts, (await windowParts()).join(','));
+        const w = await about('.scrim .foryou-plain');
+        is(`${at} · ...${text ? 'and all of it, cut nowhere' : 'and no empty box'}`, text ? `whole ${text.length}` : 'none', w ? `${w.cut || w.over ? 'cut' : 'whole'} ${w.text === text ? text.length : w.text}` : 'none');
+        await b.evaluate(() => Promise.all((document.querySelector('.scrim > .modal')?.getAnimations({ subtree: true }) || []).map(a => a.finished.catch(() => {}))).then(() => true));
+        await shot(`${at}-reply-${name}`);
+        await tap('.scrim .modal .x');
+        await until(async () => !(await sheet()), 3000);
+      }
     });
     await step(`${at} · a decision card`, async () => {
       const k = (await cards()).find(x => x.text.includes(CARD)) || {};
       is(`${at} · a decision card carries its plain-words explanation on the card`, true, /^acme-api still answers on its old v1 routes\. .*made twice\.$/.test(k.plain || ''));
       is(`${at} · ...its options are buttons, the recommended one primary and labelled`, ['a) turn them off this Friday [primary] [Recommended]', 'b) wait a month'], k.choices || []);
       is(`${at} · ...which is the card's one primary: Explain is there, and plain`, '1 true', `${k.primaries} ${!!k.explain}`);
-      await shot(`${at}-decision-card`);
+      await shot(`${at}-decision-card`, CARD);
       const before = (await audit()).length;
       is(`${at} · one tap on an option`, true, await tap('.foryou-choices button', 'b)', CARD));
       const left = await until(async () => { const c = await cards(); return c.length === 4 ? c : null; }, 7000);

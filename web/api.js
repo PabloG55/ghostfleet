@@ -202,6 +202,7 @@ const LS = {
   // the fixture shows a send the daemon would refuse — the path a failed send takes in the
   // client, which no fixture could reach while every fixture send succeeded.
   shipped: 'gf.fixture.shipped',
+  lost: 'gf.fixture.lost',
   // Milliseconds the fixture takes to answer a send — a slow tunnel. The client's promise
   // that a draft outlives a send that has not been answered yet is only testable with a
   // send that has not been answered yet.
@@ -210,6 +211,8 @@ const LS = {
   // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
   // 'refused' (any other refusal). Absent: answers go through.
   answerRefusal: 'gf.fixture.answerRefusal',
+  // Set, the fixture refuses a new session with these words, as fleet-spawn does with no room for it.
+  spawnRefusal: 'gf.fixture.spawnRefusal',
   attach: 'gf.fixture.attach',
   // A second machine paired with this one, as fixtures: '' (one machine, the default), 'online'
   // (the vm answering, its projects listed after this one's) or 'offline' (the vm asleep).
@@ -1985,18 +1988,23 @@ export async function verb(tool, args, assertion = null) {
         },
         body: JSON.stringify({ tool, args }),
       });
-    } catch (e) { throw new OfflineError(String(e && e.message || e)); }
+    }
+    // No answer is not a refusal: the call may have run. Marked, so a screen can say which it was.
+    catch (e) { throw Object.assign(new OfflineError(String(e && e.message || e)), { unconfirmed: true }); }
     if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the verb'); }
     slid(r);
     const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
     record(tool, args, j.ok ? 'ok' : `refused: ${j.text || r.status}`);
     // The body rides on the error: a refusal can carry a fact the caller acts on beyond
     // its sentence (fleet_unqueue's `delivered` — too late to edit, not a failure).
-    if (!j.ok) throw Object.assign(new Error(j.text || `${tool} failed`), { body: j });
+    if (!j.ok) throw Object.assign(new Error(j.text || `${tool} failed`), { body: j, unconfirmed: !!j.unconfirmed || r.status >= 500 });
     return j;
   }
   const wait = tool === 'fleet_send' ? (() => { try { return Number(localStorage.getItem(LS.delay)) || 0; } catch { return 0; } })() : 0;
   if (wait > 0) await new Promise((r) => setTimeout(r, Math.min(wait, 30000)));
+  // ...and a line that dropped: `gf.fixture.lost` names the sessions whose sends are never answered.
+  if (tool === 'fleet_send' && (() => { try { return String(localStorage.getItem(LS.lost) || '').split(',').includes(args.session); } catch { return false; } })())
+    throw Object.assign(new OfflineError('no answer (fixture)'), { unconfirmed: true });
   const res = fixtureVerb(tool, args);
   record(tool, args, res.ok ? 'ok (fixture — recorded, not executed)' : `refused: ${res.text}`);
   if (!res.ok) throw Object.assign(new Error(res.text), { body: res });
@@ -2165,6 +2173,7 @@ function fixtureVerb(tool, a) {
       return ok(`renamed '${a.session}' → '${a.new_name}'`);
     }
     case 'fleet_spawn':
+      try { const no = localStorage.getItem(LS.spawnRefusal); if (no) return { ok: false, text: no }; } catch {}
       if (a.reuse) overlay.freeGone.add(a.reuse);
       // `lead: false` spelled out, not left off: §4 carries the flag on EVERY card, and a
       // spawned one is the last place you want "is this the lead" to depend on a key that

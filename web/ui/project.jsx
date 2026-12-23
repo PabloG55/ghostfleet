@@ -408,7 +408,7 @@ function NewSession({ project, free, preset, onClose, onDone }) {
                       { value: 'sonnet', label: 'Sonnet' }, { value: 'haiku', label: 'Haiku' }]} />
           </div>
         </details>
-        {err ? <p class="err">{err}</p> : null}
+        {err ? <p class="err said" role="alert">{err}</p> : null}
         <footer>
           <Btn onClick={onClose}>{t('common.cancel')}</Btn>
           <Btn kind="primary" type="submit" disabled={!n || busy}>{busy ? t('common.creating') : t('project.create')}</Btn>

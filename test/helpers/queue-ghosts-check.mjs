@@ -24,10 +24,17 @@
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
+//   - the Reply window is padded as its siblings are, and an answer is optimistic: the window closes and
+//     the card leaves before the server has answered, a refusal or a lost line brings both back with what
+//     was typed, and one item is never sent twice;
 //   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
 //     pick once per direction, under the names of the sessions it is for, each a link, and nothing on
 //     it, or on that session's own prompt, that answers the dialog. A project's Queue tab has it with
 //     that project's sessions alone, one more in its count; the sign-ins page has it whole;
+//   - a machine whose disk is filling up is one card, under All and counted there: what is free, what
+//     could go with its size (or that it was not measured), and the way to the lead that has the list.
+//     It is on no project's chip, page or count, and not on the sign-ins page. And a new session
+//     refused for want of room keeps its sheet open and says so, on the lines it was written on;
 //   - A PROJECT'S OWN PAGE has a Queue tab: that project's items and sign-ins and nobody else's (one name
 //     in another profile, and on another machine, is another project), as many as its count and as its
 //     chip on the Queue. It leaves the Queue's remembered choice alone; an item answered in either is out
@@ -56,6 +63,10 @@
 //     or on top of it; a bar wider than the phone. And, on the code as first written, the sign-ins' read
 //     not kept between screens, which took count and cards away on every visit until it came back.
 //   phone-screens.css: the chips wrapped, or left to widen the page; a chip under 44px.
+//   disk-low.jsx, queue.jsx, ui.css: the disk's card under every chip and on a project's page, or not
+//     counted; a size not measured written as one; no line for the rest, for whose disk or for nothing
+//     found; a button that removes; a size past the card's edge; a link under 44px; a refusal run into
+//     one paragraph.
 // A STEP WAITS FOR EVERY READ ITS ROWS COME FROM. One waited for the machine's name and read the
 // empty line too, which needs a second read, and was red on a slow runner with nothing broken. Each
 // read (waiting, ghosts, logins, the chat's) was then made 1.5s late in turn, with every row green.
@@ -154,12 +165,26 @@ const TWELVE = [press12('Pay now', ['submit', 'pay']), { kind: 'http', method: '
   press12('Delete draft', ['delete']), { kind: 'http', method: 'DELETE', host: 'orders.example.com', path: '/orders/12', reasons: ['data'] },
   { kind: 'program', program: 'email', reasons: ['message'] }, press12('Place order', ['submit', 'pay']),
   { kind: 'file', op: 'delete', path: '/home/dev/acme-web/march-list-with-a-name-longer-than-the-others.csv', reasons: ['data'] }, press12('Confirm booking', ['submit'])];
+// One machine's disk with every kind of row, and a second machine's with nothing that could go.
+const DISK = [
+  { id: '/@1', free: 7.4e9, limit: 10e9, at: 1, total: 12, lead: 'acme-api', host: 'laptop', host_key: '', items: [
+    { kind: 'worktree', project: 'acme-api', name: 'fix-csv', bytes: 3.1e9, state: 'merged', pr: 77 },
+    { kind: 'docker', project: 'acme-api', name: 'fix-csv', bytes: 1.84e9, state: 'merged', pr: 77, containers: 2, volumes: 1 },
+    { kind: 'worktree', project: 'acme-web', name: 'nav-menu-with-a-long-name-of-its-own', bytes: 812e6, state: 'closed', pr: 41 },
+    { kind: 'worktree', project: 'toolbox', name: 'spike', bytes: 4e5, state: 'nothing' },
+    { kind: 'worktree', project: 'acme-web', name: 'old-nav', bytes: null, state: 'pushed' }] },
+  { id: '/@2', free: 2e9, limit: 10e9, at: 1, total: 0, lead: '', host: 'vm', host_key: 'vm', items: [] }];
+const NO_ROOM = `not enough disk space for a new worktree: 737 MB free, 1.4 GB needed (412 MB of files, plus 1 GB to work in).
+  See what can go:  cd /home/dev/acme-web && fleet-clean -s cf-acme-web   (a dry run: it removes nothing without --go)
+  Start it anyway:  fleet-spawn side-panel --ignore-disk
+  Nothing was created.`;
 const PAGE = `
   localStorage.setItem('gf.base', 'fixtures');
   const q = new URLSearchParams(location.search);
   if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
   if (q.get('mode')) localStorage.setItem('gf.fixture.uimode', q.get('mode'));
   if (q.get('paired')) localStorage.setItem('gf.fixture.paired', q.get('paired'));
+  if (q.get('room') === '0') localStorage.setItem('gf.fixture.spawnRefusal', ${JSON.stringify(NO_ROOM)});
   const real = window.fetch.bind(window);
   window.fetch = (url, opts) => {
     const u = String(url), sent = (j) => new Response(JSON.stringify(j), { status: 200 });
@@ -202,6 +227,10 @@ const PAGE = `
       const mode = window.__items || q.get('items');
       if (mode === 'none') j.items = [];
       if (mode === 'nowebs') j.items = j.items.filter(i => i.project !== 'acme-web');
+      // A second card with option buttons, under the first: where the second tap of a double tap lands.
+      if (mode === 'two') { const d = j.items.find(i => i.options && i.plain); j.items.splice(j.items.indexOf(d) + 1, 0, { ...d, project: 'acme-mobile', id: '31' }); }
+      // A question long enough to wrap several times in the Reply window.
+      if (mode === 'long') for (const i of j.items) if (i.project === 'toolbox') i.text = 'Should the weekly report keep the old column order, or the one the finance sheet uses, given that two exports already downstream read the columns by position and would need changing on the same day as this one?';
       if (mode === 'held') j.items.push({ project: 'acme-api', session: 'cache-keys', id: 'held', state: 'held', text: "cache-keys's input box has unsent text", since_ago: 60 });
       // One name in two profiles, with the same number in each; and enough projects to outrun a phone.
       if (mode === 'many') {
@@ -213,6 +242,8 @@ const PAGE = `
     });
     if (u.includes('/fixtures/logins.json') && /^org/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 2, hosts: 1,
       stopped: [{ id: 'org-work', profile: 'work', host: 'laptop', host_key: '', sessions: ${JSON.stringify(STOPPED)}[q.get('logins')] }] }));
+    if (u.includes('/fixtures/logins.json') && /^disk/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 1, hosts: q.get('logins') === 'disk2' ? 2 : 1,
+      disk: ${JSON.stringify(DISK)}.slice(0, q.get('logins') === 'disk2' ? 2 : 1) }));
     // A server's rows all say their profile, and the demo's items do not.
     if (u.includes('/fixtures/waiting.json') && /^org/.test(q.get('logins') || '')) return real(url, opts).then(r => r.json()).then(j => sent({ ...j, items: j.items.map(i => ({ ...i, profile: 'work' })) }));
     if (u.includes('/fixtures/pane-acme-api-api-fix.json') && q.get('logins') === 'org') return real(url, opts).then(r => r.json()).then(j =>
@@ -298,6 +329,7 @@ async function look(at, size, srv, rows) {
     if (process.env.STEPS && !new RegExp(process.env.STEPS).test(name)) return;
     try { await fn(); } catch (e) { is(`${name}: ran to the end`, 'yes', String((e && e.message) || e).slice(0, 160)); }
   }
+  const to = (h) => ev((x) => { location.hash = x; return null; }, h);
   const settled = async (count) => { await until(async () => (await queue()).cards === count); await sleep(150); return queue(); };
 
   const ORDER = ['steady-heron/ask-q1', 'steady-heron/hold-h1', 'steady-heron/ask-q2', 'amber-otter/signin', 'quiet-tern/sms', 'brisk-finch/intro'];
@@ -397,7 +429,6 @@ async function look(at, size, srv, rows) {
         sideways: document.documentElement.scrollWidth > innerWidth || !!main && main.scrollWidth > main.clientWidth };
     });
     const shows = async (n) => { await until(async () => { const p = await page(); return p.cards === n && p.n === (n ? String(n) : ''); }); await sleep(150); return page(); };
-    const to = (h) => ev((x) => { location.hash = x; return null; }, h);
     const kept = () => ev(() => localStorage.getItem('gf.queue.filter'));
     const chip = async (name) => (await queue()).chips.find(c => c.startsWith(`${name} `)) || '(no chip)';
     // Four projects of other names, one of this name in another profile, a sign-in: all in one Queue.
@@ -519,6 +550,136 @@ async function look(at, size, srv, rows) {
       await open(s, `lang=${lang}`, '#/p/acme-api'); await until(async () => (await page()).n); await sleep(400); await shot(`${s.w}-project-sessions-${lang}`);
       await open(s, `lang=${lang}&items=none`, '#/p/acme-web/queue'); await until(async () => (await page()).empty); await shot(`${s.w}-project-queue-empty-${lang}`);
     }
+  });
+  // THE REPLY WINDOW has no padding of its own: its body and its footer give it. Everything in it stands at
+  // least as far from the window's edges as the header keeps its X from the right one.
+  const TYPED = '  Keep the old order for now.\n';
+  const dialog = () => ev(() => { const m = document.querySelector('[role="dialog"]'); return m ? { typed: m.querySelector('textarea')?.value, err: m.querySelector('.err')?.textContent || '' } : null; });
+  const store = (k, v) => ev((key, val) => { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); return null; }, k, v);
+  const openReply = async (project) => {
+    await ev((p) => { [...document.querySelectorAll('.foryou-card')].find(c => c.querySelector('h3').textContent.startsWith(p)).querySelector('.foryou-actions .btn:last-child').click(); return null; }, project);
+    await until(() => ev(() => !!document.querySelector('[role="dialog"] textarea')));
+  };
+  const write = async (text) => {
+    await ev((v) => { const x = document.querySelector('[role="dialog"] textarea'); x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); return null; }, text);
+    await until(() => ev(() => !document.querySelector('[role="dialog"] .btn').disabled));
+  };
+  const pressSend = (times = 1) => ev((n) => { const x = document.querySelector('[role="dialog"] .btn'); for (let i = 0; i < n; i++) x.click(); return null; }, times);
+  const toasts = () => ev(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | '));
+  // Oldest first: the log is written when a call has been answered.
+  const calls = () => ev(async () => (await import(`${location.origin}/api.js`)).auditLog().map(r => r.tool === 'fleet_send' ? `send ${r.args.project}` : `${r.args.verb} ${r.args.project}`).reverse().join(', '));
+  const has = (project) => ev((p) => [...document.querySelectorAll('.foryou-card')].some(c => c.querySelector('h3').textContent.startsWith(p)), project);
+  await step(`${at} · the Reply window`, async () => {
+    const box = () => ev(() => {
+      const m = document.querySelector('[role="dialog"]'), head = getComputedStyle(m.querySelector('header'));
+      const inset = parseFloat(head.paddingRight), edge = m.clientLeft, r = m.getBoundingClientRect();
+      m.scrollTop = m.scrollHeight;
+      const parts = [...m.querySelectorAll('p, .field > span, textarea, .btn')], seen = parts.map(x => [x, x.getBoundingClientRect()]);
+      const name = (x) => x.classList.contains('btn') ? 'Send' : x.classList.contains('err') ? 'error' : x.classList.contains('muted') ? 'hint' : x.tagName === 'P' ? 'question' : x.tagName.toLowerCase();
+      const near = seen.flatMap(([x, q]) => [['left', q.left - r.left - edge], ['right', r.right - edge - q.right], ['bottom', r.bottom - edge - q.bottom]]
+        .filter(([, d]) => d < inset - .5).map(([side, d]) => `${name(x)} ${side} ${Math.round(d)}`));
+      // One column, nothing inset twice, and no block touching the one above it.
+      const lefts = new Set(seen.filter(([x]) => !x.classList.contains('btn')).map(([, q]) => Math.round(q.left)));
+      const rights = new Set(seen.filter(([x]) => x.matches('textarea, .btn')).map(([, q]) => Math.round(q.right)));
+      const stack = seen.filter(([x]) => x.matches('p, textarea, .btn'));
+      const gaps = stack.slice(1).map(([x, q], i) => [name(x), Math.round(q.top - stack[i][1].bottom)]);
+      return { parts: parts.map(name).join(), near: near.join(', '), columns: `${lefts.size} ${rights.size}`, tight: gaps.filter(([, g]) => g < 6).map(([n, g]) => `${n} ${g}`).join(', '),
+        sideways: m.scrollWidth > m.clientWidth };
+    });
+    await open(size, 'lang=en&items=long', '#/queue');
+    await settled(11);
+    await store('gf.fixture.shipped', 'master');
+    await openReply('toolbox');
+    await sleep(300);
+    const empty = await box();
+    is(`${at} · reply · the window holds the question, the hint, the field and Send`, 'question,hint,span,textarea,Send', empty.parts);
+    is(`${at} · reply · none of them closer to its edges than the header's own inset`, '', empty.near);
+    is(`${at} · reply · ...in one column, inset once, Send ending where the field does`, '1 1', empty.columns);
+    is(`${at} · reply · ...none touching the one above it, and nothing sideways`, ' false', `${empty.tight} ${empty.sideways}`);
+    await shot(`${at}-reply-long-dark`);
+    await write('Keep the old order for now.');
+    await pressSend();
+    await until(() => has('toolbox'));
+    await openReply('toolbox');
+    await sleep(300);
+    const failed = await box();
+    is(`${at} · reply · reopened after a refusal, it says why`, 'question,hint,span,textarea,error,Send', failed.parts);
+    is(`${at} · reply · ...the error inset and apart like the rest`, ' | 1 1 |  false', `${failed.near} | ${failed.columns} | ${failed.tight} ${failed.sideways}`);
+    await shot(`${at}-reply-error-dark`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' }] });
+    await shot(`${at}-reply-error-system-light`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  });
+  // AN ANSWER WAITS FOR NOTHING. The fixture answers late (`delay`), refuses (`shipped`) or says nothing (`lost`).
+  await step(`${at} · an answer sent late`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '7000');
+    await openReply('toolbox'); await write(TYPED);
+    await pressSend(2);
+    await sleep(300);
+    is(`${at} · send · the window closes before the server answers`, 'null / ""', `${JSON.stringify(await dialog())} / ${JSON.stringify(await calls())}`);
+    is(`${at} · send · ...the card and its count gone meanwhile`, 'false All 10', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    is(`${at} · send · ...and a toast says it is on its way`, true, (await toasts()).includes('Sending your answer'));
+    await shot(`${at}-reply-sending`);
+    // Past the minute an answered item is remembered, and past a poll: still on its way, still gone.
+    await ev(() => { const real = Date.now; window.__real = real; Date.now = () => real() + 120000; return null; });
+    await sleep(5500);
+    is(`${at} · send · ...through a poll, however long it takes`, 'false All 10', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    await until(async () => (await calls()).includes('answer'), 10000);
+    await ev(() => { Date.now = window.__real; return null; });
+    is(`${at} · send · a double tap sends once, the message before the ledger`, 'send toolbox, answer toolbox', await calls());
+  });
+  await step(`${at} · two in flight`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '4000');
+    const option = () => ev(() => { document.querySelector('.foryou-choices .btn').click(); return null; });
+    await openReply('toolbox'); await write('yes'); await pressSend();
+    await sleep(500); await option();
+    await sleep(200);
+    is(`${at} · send · a second item is answered while the first is on its way`, 'All 9', (await queue()).chips[0]);
+    await to('#/p/toolbox/queue');
+    await until(() => ev(() => !!document.querySelector('.project-queue .empty, .project-queue .foryou-card')));
+    is(`${at} · send · ...and the project's own tab does not offer it again`, false, await has('toolbox'));
+    await until(async () => (await calls()).split(', ').length === 4, 15000);
+    is(`${at} · send · ...both arriving`, ['send acme-api', 'send toolbox', 'answer acme-api', 'answer toolbox'].sort(), (await calls()).split(', ').sort());
+  });
+  await step(`${at} · a refusal after leaving`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '2000'); await store('gf.fixture.shipped', 'master');
+    await openReply('toolbox'); await write(TYPED); await pressSend();
+    await to('#/');
+    await until(async () => (await toasts()).includes('Could not send'), 10000);
+    is(`${at} · send · a refusal is said, on whatever screen the person is by then`, true, (await toasts()).includes('Could not send the answer: fleet-send:'));
+    await to('#/queue');
+    await settled(11);
+    is(`${at} · send · ...the card is back`, 'true All 11', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    await openReply('toolbox');
+    is(`${at} · send · ...with exactly what was typed, and the reason`, `${JSON.stringify(TYPED)} true`, await dialog().then(d => `${JSON.stringify(d.typed)} ${d.err.includes('Could not send')}`));
+    is(`${at} · send · ...and it was not sent again by itself`, 'send toolbox', await calls());
+  });
+  await step(`${at} · an answer never confirmed`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.lost', 'master');
+    await openReply('toolbox'); await write('yes'); await pressSend();
+    await until(async () => (await toasts()).includes('Could not confirm'));
+    await settled(11);
+    await openReply('toolbox');
+    is(`${at} · send · with no answer it says it could not be confirmed, not that it failed`, 'true false', await dialog().then(d => `${d.err.startsWith('Could not confirm')} ${d.err.includes('Could not send')}`));
+  });
+  await step(`${at} · a double tap on an option`, async () => {
+    await open(size, 'lang=en&items=two', '#/queue');
+    await settled(12);
+    await store('gf.fixture.delay', '1000');
+    // The second lands on whatever option is there by then.
+    await ev(async () => { const tap = () => document.querySelector('.foryou-choices .btn')?.click(); tap(); await new Promise(r => setTimeout(r, 60)); tap(); return null; });
+    await until(async () => (await calls()).includes('answer'));
+    is(`${at} · send · ...the card under it keeping its buttons`, true, await has('acme-mobile'));
+    await sleep(1300);
+    is(`${at} · send · a double tap on an option answers once`, 'send acme-api, answer acme-api', await calls());
   });
   await step(`${at} · nothing waiting`, async () => {
       await open(size, 'lang=en&waits=0', '#/ghosts/_waiting');
@@ -655,6 +816,45 @@ async function look(at, size, srv, rows) {
       await sleep(200); await shot(`${at}-twelve-chat-${lang}`);
       is(`${at} · ${lang} · twelve · its chat has all twelve, each still asking, and the box to write to it is there and open`, [TW.map(k => k.split('/')[1]), 12, true, false], await chat().then(c => [c.cards, c.open, c.write, c.sideways]));
     }
+  });
+  await step(`${at} · a disk filling up`, async () => {
+    const card = () => ev(() => [...document.querySelectorAll('.disk-low')].map(c => ({
+      title: c.querySelector('h3').textContent.replace(/\u00a0/g, ' '),
+      rows: [...c.querySelectorAll('.disk-list li')].map(l => [l.querySelector('b').textContent, l.querySelector('small').textContent, l.querySelector('.disk-size').textContent.replace(/\u00a0/g, ' ')].join(' | ')),
+      said: [...c.querySelectorAll(':scope > p')].map(p => p.textContent), to: [...c.querySelectorAll('a')].map(a => a.getAttribute('href')), buttons: c.querySelectorAll('button, input').length,
+      right: new Set([...c.querySelectorAll('.disk-size')].map(x => Math.round(x.getBoundingClientRect().right))).size, tall: Math.min(...[...c.querySelectorAll('a')].map(a => a.offsetHeight)),
+      wide: c.scrollWidth > c.clientWidth || [...c.querySelectorAll('*')].some(x => x.getBoundingClientRect().right > c.getBoundingClientRect().right + 1), first: !!c.parentElement && c.parentElement.firstElementChild === c })));
+    await open(size, 'lang=en&logins=disk', '#/queue');
+    const q = await settled(12), [c, ...more] = await card();
+    is(`${at} · a disk filling up is one card, first in All and in its count, and on no project's chip`, ['0 true', 'All 12', 'acme-api 1', 'acme-web 3', 'toolbox 1', 'Ghosts 6'], [`${more.length} ${c.first}`, ...q.chips]);
+    is(`${at} · ...what is free, and that nothing was removed`, ['The disk is filling up: 7.4 GB free', true], [c.title, c.said.some(s => s.endsWith('Nothing has been removed.'))]);
+    is(`${at} · ...what could go, each with its size, why, or that it was not measured`, ['fix-csv | acme-api · PR #77 merged | 3.1 GB', 'fix-csv | acme-api · containers: 2, volumes: 1 · PR #77 merged | 1.8 GB',
+      'nav-menu-with-a-long-name-of-its-own | acme-web · PR #41 closed | 812 MB', 'spike | toolbox · nothing of its own in it | under 1 MB', 'old-nav | acme-web · pushed, not merged | not measured'], c.rows);
+    is(`${at} · ...how many more, and the lead that has the list, with the way to it and nothing that removes`, [true, true, ['#/p/acme-api/s/master'], 0],
+      [c.said.includes('and 7 more'), c.said.includes('The lead of acme-api has this list. Tell it which ones to remove.'), c.to, c.buttons]);
+    is(`${at} · ...the sizes on one edge, nothing past the card's, a full target`, '1 / false / false / true', `${c.right} / ${c.wide} / ${q.sideways} / ${at !== 'phone' || c.tall >= 44}`);
+    await shot(`${at}-disk-en`);
+    await press('.queue-chips button', 'acme-api'); await settled(1);
+    is(`${at} · ...and not under a project's chip`, 0, (await card()).length);
+    await open(size, 'lang=en&logins=disk', '#/p/acme-api/queue');
+    is(`${at} · ...nor on a project's page, nor the sign-ins page`, '1 / 0 / No sign-in is waiting for you', await until(() => ev(() => document.querySelectorAll('.project-queue .extra-card').length || null))
+      .then(async n => { const d = (await card()).length; await open(size, 'lang=en&logins=disk', '#/sign-ins'); return `${n} / ${d + (await card()).length} / ${await until(() => ev(() => document.querySelector('.page .empty, .fleet-extra .empty')?.textContent))}`; }));
+    await open(size, 'lang=en&logins=disk2', '#/queue'); await settled(13);
+    is(`${at} · with a second machine each card says whose disk, and one with nothing to remove says that`, ['laptop', 'vm', 'No finished work was found that could go.', 0], await card().then(([a, b]) => [a.said[0], b.said[0], b.said.at(-1), b.to.length]));
+    await shot(`${at}-disk-two-en`);
+    await open(size, 'lang=es&logins=disk', '#/queue'); await settled(12);
+    is(`${at} · es · the card`, 'El disco se está llenando: 7,4 GB libres', (await card())[0].title.replace('7.4', '7,4'));
+    await shot(`${at}-disk-es`);
+    await open(size, 'lang=en&room=0', '#/p/acme-web');
+    await until(() => press('button', 'New session')); await until(() => ev(() => !!document.querySelector('.modal-body input')));
+    await ev(() => { const i = document.querySelector('.modal-body input'); i.value = 'side-panel'; i.dispatchEvent(new Event('input', { bubbles: true })); return null; });
+    await until(() => ev(() => !document.querySelector('.modal-body button[type=submit]').disabled));
+    await ev(() => { document.querySelector('.modal-body button[type=submit]').click(); return null; });
+    const no = await until(() => ev(() => { const e = document.querySelector('.modal-body .err'); if (!e) return null; e.scrollIntoView({ block: 'center' });
+      const m = e.closest('.modal-body'); return { said: e.innerText, wide: e.scrollWidth > e.clientWidth || m.scrollWidth > m.clientWidth }; }));
+    is(`${at} · a new session refused for want of room keeps its sheet, and says so on the lines it came on`, ['not enough disk space for a new worktree: 737 MB free, 1.4 GB needed (412 MB of files, plus 1 GB to work in).', 4, false],
+      [no?.said.split('\n')[0], no?.said.split('\n').length, no?.wide]);
+    await shot(`${at}-spawn-refused-en`);
   });
   await step(`${at} · in Spanish, and Ghosts-only`, async () => {
       await open(size, 'lang=es', '#/queue');
