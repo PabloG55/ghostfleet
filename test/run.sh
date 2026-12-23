@@ -7738,8 +7738,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 202 ] && ok "mod: ...and all 202 tests ran" \
-      || bad "mod: ...and all 202 tests ran" ">= 202 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 235 ] && ok "mod: ...and all 235 tests ran" \
+      || bad "mod: ...and all 235 tests ran" ">= 235 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -8143,7 +8143,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     console.log([prose === null, good.items.length, states, t1, t2, t3, src, over, s.open + '/' + s.promises,
       L.ledgerFile('/d', 'abc').endsWith('.json'), wide].join(' | '))" 2>&1)"
   is "ledger: prose closes nothing; unknown ids dropped; the verdict applied; gated never again; who asks; every width; not *.json" \
-     "true | 2 | 1:done:user,2:not-done:user,3:open:user,4:open:user,5:open:promise | 3 | - | 5 | user,user,-,-,- | 0 | 1/1 | false | ledger · 1 open · oldest 1m “add a changelog line” · promise: merge when green" "$lj"
+     "true | 2 | 1:done:user,2:not-done:user,3:open:user,4:open:user,5:open:promise | 3 | - | 5 | user,user,-,-,- | 0 | 1/1 | false | /ledger · 1 open · oldest 1m “add a changelog line” · promise: merge when green" "$lj"
 
   # A brief from the lead counts as done only with proof. Measured on one fleet: 40% of closed
   # items were closed by the judge with no proof, and in one weekend all 33 "done" items across
@@ -22302,6 +22302,90 @@ NODE
      "1:open:Pick the billing-svc webhook store: sqlite or postgres." "$(nmv keeps)"
 else
   skip "the ledger: a list of worker names under a waiting-on-you heading is no list of asks" "node missing"
+fi
+
+# ── /ledger shows the person what waits on the person ────────────────────────────────────────
+# It printed the list agents read: eighteen rows of the session's own work above the three the
+# person had to answer. And a number typed under a list was read against the last turn's
+# questions, so "2" could answer another one. Here: their list is theirs, a number answers the row
+# that printed it, the band leads with their count at every width, and what fleet-ledger prints
+# for agents still opens with the session's own work, by item id. The typed half, through the real
+# hooks, is mods/ghostfleet/test/ledger.test.ts; this half needs no claude.
+group "/ledger: only what waits on the person, and its numbers are the ones an answer resolves to"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  OV="$(cd "$(mktemp -d)" && pwd -P)"
+  ov="$(node --no-warnings --input-type=module - "$ROOT" "$OV" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const fs = await import('node:fs')
+const now = 20 * 86400000, ago = m => now - m * 60000
+const q = (id, text, m, extra) => ({ id, text, at: ago(m), turnId: 't' + id, state: 'open', source: 'question', via: 'judge', ...extra })
+const u = (id, text, m) => ({ id, text, at: ago(m), turnId: 't0', state: 'open', source: 'user' })
+const items = [u('1', 'fix the login redirect', 90), q('2', 'Rotate the acme-web staging key', 80), u('3', 'bump the acme-api version', 70),
+  q('5', 'Should billing-svc keep the log for 30 days?', 60, { n: 1, via: 'numbered' }),
+  q('7', 'Which store should billing-svc use?', 50, { n: 1, via: 'numbered', options: [{ key: 'a', text: 'sqlite' }, { key: 'b', text: 'postgres' }] })]
+const l = L.parseLedger(JSON.stringify({ v: 1, seq: 7, forYouV: 99, items }))
+fs.writeFileSync(process.argv[3] + '/s1.ledger', JSON.stringify(l))
+fs.writeFileSync(process.argv[3] + '/s1.json', JSON.stringify({ session_id: 's1', sock: 'cf-ovtest', slot: 'w1' }))
+const out = [], say = (k, v) => out.push(k + ' ' + v)
+const v = L.personLedger(l, now), lines = v.text.split('\n')
+say('rows', lines.filter(x => /^\d+\. /.test(x)).join('|'))
+say('how', lines.filter(x => /Reply/.test(x)).map(x => x.trim()).join('|'))
+say('last', lines[lines.length - 1])
+say('none', L.personLedger({ ...l, items: l.items.filter(i => i.source === 'user') }, now).text)
+say('ids', v.ids.join(',') + '/' + v.yours)
+const all = L.personLedger(l, now, { all: true })
+say('all', all.text.split('\n').filter(x => /^\d+\. /.test(x)).length + ':' + all.ids.join(','))
+const view = { ids: v.ids, yours: v.yours, chat: 'front' }
+const state = r => (r ? r.ledger : l).items.filter(i => i.source === 'question').map(i => i.id + ':' + i.state).join(',')
+// every number it shows answers the row that shows it
+say('each', v.ids.map((id, k) => (L.answerFromView(l, (k + 1) + ': b', { at: now, view }) || { ids: [] }).ids.join('+') === id).join(','))
+say('two', state(L.settlePerson(l, '2', { at: now, choiceTurn: 't7', view })))
+// numbered lines of new work, right after the list and a turn later; then lines that do answer
+const shut = t => ['front', 'later'].map(chat => state(L.settlePerson(l, t, { at: now, choiceTurn: '', view: { ...view, chat } }))).join('/')
+const open3 = '2:open,5:open,7:open/2:open,5:open,7:open'
+say('work', ['1. fix the login page\n2. add a dark mode', 'please do these:\n1. fix the login page\n2. add a dark mode', '1. fix the login page', '1- fix the login page',
+  '1. use a dark theme\n2. drop the old login page', '3. a dark mode', 'row 3 is misaligned in the table'].filter(t => shut(t) !== open3).map(t => t.replace(/\n/g, ' ')).join('|') || 'none')
+say('said', ['1. yes', '3. b', '2: next week'].map(shut).join(' '))
+say('unlisted', state(L.settlePerson(l, '1', { at: now, choiceTurn: 't7', view: null })))
+let over = 0, lead = 0, named = 0
+const s = L.ledgerSummary(l, now)
+for (const x of [s, { ...s, judgeFailing: 'reply was not the JSON asked for' }]) for (let c = 2; c <= 140; c++) {
+  const t = L.ledgerRuns(x, now, c).map(r => r.text).join('')
+  if ([...t].length > c || t.includes('\n')) over++
+  if (!/^3( for you|\?)/.test(t)) lead++
+  if (c >= 24 && !t.includes('/ledger')) named++
+}
+say('band', over + '/' + lead + '/' + named)
+// a person's list at a phone's width: no line past it
+say('narrow', [false, true].map(all => L.personLedger(l, now, { all, width: 34 }).text.split('\n').filter(x => [...x].length > 34).length).join('/'))
+const kept = t => { const p = L.parseVerdict(JSON.stringify({ items: [], promises: t }), []); return L.personAsks(L.emptyLedger(), p.forPerson, { at: now, turnId: 't' }).items.map(i => i.text).join('|') + '/' + p.promises.length }
+say('others', kept([{ text: 'Sam to call Lee today about the renewal', by: 'other' }, { text: '`suite-hang`', by: 'person' }, { text: 'Tell the reviewer which port to use', by: 'other' }]))
+say('theirs', kept([{ text: 'Ask Sam for the signed form', by: 'person' }, { text: 'Merge suite-hang once you have read it', by: 'person' }]))
+console.log(out.join('\n'))
+NODE
+)"
+  ovv() { grep "^$1 " <<< "$ov" | head -1 | cut -d' ' -f2-; }
+  is "/ledger: only the person's rows, numbered from 1, none of the session's own" \
+     "1. Rotate the acme-web staging key|2. Should billing-svc keep the log for 30 days?|3. Which store should billing-svc use?" "$(ovv rows)"
+  is "...each with the reply that answers it" 'Reply "1: your answer"|Reply "2: your answer"|Reply "3 a" or "3 b"' "$(ovv how)"
+  is "...then one line for the rest, and where it is" "2 more the session is working on: /ledger all" "$(ovv last)"
+  is "...and nothing waiting is one line, with that count" "Nothing waits on you. 2 the session is working on: /ledger all" "$(ovv none)"
+  is "...\"all\" lists everything open, theirs first" "5:2,5,7,1,3" "$(ovv all)"
+  is "every number it shows answers the row that shows it" "true,true,true" "$(ovv each)"
+  is "\"2\" after it answers its second row, not a question the last turn numbered" "2:open,5:done,7:open" "$(ovv two)"
+  is "a numbered list of new work typed after it closes none of its rows, right after or a turn later" "none" "$(ovv work)"
+  is "...while \"1. yes\", \"3. b\" and \"2: next week\" answer theirs in both" \
+     "2:done,5:open,7:open/2:done,5:open,7:open 2:open,5:open,7:done/2:open,5:open,7:done 2:open,5:done,7:open/2:open,5:done,7:open" "$(ovv said)"
+  is "...and with no list printed, a number is the last turn's as before" "2:open,5:open,7:done" "$(ovv unlisted)"
+  is "the band: fits every width on one row, their count first, /ledger named from 24 columns" "0/0/0" "$(ovv band)"
+  is "/ledger at 34 columns has no line past them, nor has its \"all\"" "0/0" "$(ovv narrow)"
+  is "someone else's task, an instruction to them and a bare name are nobody's question here, nor a promise" "/0" "$(ovv others)"
+  is "...and what does ask the person gets in" "Ask Sam for the signed form|Merge suite-hang once you have read it/0" "$(ovv theirs)"
+  is "fleet-ledger list, which agents read, still opens with the session's own work, by item id" "1 3" \
+     "$(env -u TMUX CLAUDE_FLEET_NOW_MS=1728000000 CLAUDE_FLEET_DIR="$OV" "$ROOT/bin/fleet-ledger" --session s1 list 2>&1 | awk '/^ *[0-9]+ /{print $1}' | head -2 | tr '\n' ' ' | sed 's/ $//')"
+  rm -rf "${OV:?}"
+else
+  skip "/ledger: only what waits on the person, and its numbers are the ones an answer resolves to" "node or jq missing"
 fi
 
 # ── a worker whose PR merged owes its lead nothing, and carried work closes when it lands ──

@@ -6,6 +6,17 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**`/ledger` shows what waits on you, and nothing else.** It used to print the session's own work
+first, eighteen rows of it above the three that needed an answer. Now it lists only yours, numbered,
+each with the reply that answers it, and ends with one line: `18 more the session is working on:
+/ledger all`. `/ledger all` is everything open, and `/ledger history` adds the closed ones, which is
+what `all` printed before. "2" typed after the list answers its second row, where it used to be read
+against the last turn's questions. A numbered list of new work typed under it ("1. fix the login
+page") answers nothing: each line is recorded as a request and your rows stay open. A number on a row that has options but names none leaves it open,
+and the session asks which. The band leads with your count and names `/ledger`. Tasks for a third
+person and bare names out of a list no longer become questions to you. `fleet-ledger list` is
+unchanged.
+
 **A heavy job waits its turn, and a hung one is noticed.** `fleet-lease suite -- ./test/run.sh`
 (also `dev`, `port` and `db`) admits a job only when a slot is free and the machine is under the
 load and memory limits in `~/.config/ghostfleet/leases.conf`. Until then the job says what it is

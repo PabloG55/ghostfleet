@@ -24,6 +24,11 @@ export type Ledger = {
   asOf: number
 }
 
+/** What `/ledger` last printed (hooks/ledger.js personLedger): the item ids in the order it numbered
+ *  them, the first `yours` of them the person's to answer, in the session `sid`. `chat`: what a
+ *  message typed since may answer by it: 'front' anything, 'later' a number, '' nothing. */
+export type LedgerView = { sid: string; ids: string[]; yours: number; chat: 'front' | 'later' | '' }
+
 /** A rotation on offer (band-shape.js rotateOffer): the up-to-three reasons this lead's conversation
  *  is past its project's line, and the slot `fleet-rotate` would restart. */
 export type RotateOffer = { why: string[]; slot: string }
@@ -61,7 +66,7 @@ export type DeliverySent = { id: string; ledgered: string[]; made: string[] }
 declare module 'claude-code' {
   interface PluginState {
     ghostfleet: {
-      band: Band | null; ledger: Ledger | null
+      band: Band | null; ledger: Ledger | null; ledgerView: LedgerView | null
       /** The rotation on offer for this conversation; null when there is none. */
       rotate: RotateOffer | null
       deliverySent: DeliverySent | null
