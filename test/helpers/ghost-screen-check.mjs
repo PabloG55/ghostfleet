@@ -375,7 +375,9 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
     is('on Windows macLocked is not asked', [null, 0], [await s.ready(), asked]);
     s.close();
   }
-  is('the Swift is untouched: macSourceHash is the one on staging', '0662cbcce0157847', macSourceHash());
+  // PINNED ON PURPOSE. Any byte of the Swift makes the owner's app stale, and they turn both of its
+  // switches on again. A red row here asks whether that is worth it, and the pull request must say so.
+  is('the Swift is the one the owner was last asked to set up again for (macSourceHash)', '3cbc327e0232efbf', macSourceHash());
 }
 {
   // THE ORDER: patterns before messages, `none` goes on, the first that works is the last tried.
@@ -863,7 +865,7 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const init = await m.rpc('initialize', { protocolVersion: '2025-06-18' });
   is('the tool answers initialize as an MCP server named ghost-screen', 'ghost-screen', init.result?.serverInfo?.name);
   const list = await m.rpc('tools/list');
-  is('it offers windows, focus, look, tree, click, type and done', ['windows', 'focus', 'look', 'tree', 'click', 'type', 'done'],
+  is('it offers windows, focus, look, tree, click, type and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'done'],
      (list.result?.tools || []).map(t => t.name));
   const tools = Object.fromEntries((list.result?.tools || []).map(t => [t.name, Object.keys(t.inputSchema?.properties || {})]));
   is('type takes a field by its name and a window, and click and type take nothingHappened', [true, true, true, true],

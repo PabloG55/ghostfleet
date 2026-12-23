@@ -44759,6 +44759,14 @@ fi
 # given back; a pop-up, a right click, a Cmd key and a minimized window are never forced; a password's
 # text is never written down; with the person's hands a probe goes first, the pointer is put back,
 # one Esc stops it, and with no event tap nothing is posted at all. #NA off a Mac.
+# And a web page in the owner's own Chrome or Brave, against test/fixtures/screen/mac-fake-browser.json,
+# which answers as the real ones were measured to: NO web area until the switch is on (not an empty
+# one), an error for a switch it takes all the same, no page for a window not seen since, and a covered
+# page that takes a press and says nothing of it. What it holds: a window with no web area is woken and
+# one that shows its page is left alone; the switch is given back; a page that changed, two windows with
+# the same words, the address bar and ghostfleet's own page are refused; what was sent to a covered page
+# is not sent twice; nobody is asked for the mouse because a window is covered; and an address is opened
+# by the browser's own command, in the profile the person said, in a window of the ghost's own.
 group "Ghosts: Use the screen on a Mac works through accessibility and never posts an event in the background"
 if command -v node >/dev/null 2>&1; then
   GM="$(mktemp -d "$TEST_RUNS.$$.gm.XXXXXX")"

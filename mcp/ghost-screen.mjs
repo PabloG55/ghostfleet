@@ -5,6 +5,7 @@
 //   windows   the open windows                    focus   ready a window, without taking the front
 //   look      a picture of one window, covered or not      tree    what a window holds, by name
 //   click     a thing by its name, or at a point  type    text and keys into a field by its name
+//   open      an address, in a window of the ghost's own in the owner's browser (a Mac)
 //   done      give the screen back
 //
 // One stdio MCP server per ghost session, wired by lib/ghosts.mjs into the ghost's own .mcp.json
@@ -24,7 +25,9 @@
 // it. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
 import fs from 'node:fs';
 import http from 'node:http';
-import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR } from '../lib/ghost-screen.mjs';
+import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
+import { Opener } from '../lib/screen-open.mjs';
+import { loadPeers, peersFile } from '../lib/peers.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 const DIR = arg('--dir');
@@ -41,13 +44,17 @@ const TOOLS = [
   { name: 'look', description: 'A picture of one window, even one that is covered. Points in it are what click takes as x and y. The whole screen (no window) only while you have the person\'s mouse.',
     inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE } } },
   { name: 'tree', description: 'What a window holds, by name and type (buttons, fields, lists), with each one\'s place in your last look.',
-    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE, depth: { type: 'integer', description: 'How deep to read (default 12).' } } } },
-  { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. It is done in the background, without the person\'s mouse, and the answer says which way it went; only when that cannot work is the owner asked for their mouse. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
+    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE, depth: { type: 'integer', description: 'How deep to read (default 12, and 40 on a Mac).' } } } },
+  { name: 'click', description: 'Click one thing: by its name as tree shows it (best), by its automation id, or at x,y of your last look. It is done in the background, without the person\'s mouse, and the answer says which way it went; only when every way in the background was tried and failed is the owner asked for their mouse, and the words say which ways; a covered window is never a reason. In a web page, read it with tree first, and send a form by its own button. Ghostfleet reads what is there first, and asks the owner before a click that issues, sends, deletes or voids, or on something with no name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' }, automationId: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, window: WHERE, handle: HANDLE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' }, nothingHappened: AGAIN } } },
-  { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt, Shift or Cmd ("ctrl+s", "cmd+s") needs the person\'s keyboard, which the owner is asked for, and on a Mac so does every key but Enter and Esc.',
+  { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt, Shift or Cmd ("ctrl+s", "cmd+s") needs the person\'s keyboard, which the owner is asked for, and on a Mac so does every key but Enter and Esc. In a web page, send a form by clicking its button, not with Enter.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE, handle: HANDLE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, replace: { type: 'boolean', description: 'Replace what the field holds instead of adding to it.' }, nothingHappened: AGAIN } } },
+  // On a Mac only, so a ghost elsewhere is not offered a tool that would refuse it.
+  ...(process.platform === 'darwin' ? [{ name: 'open', description: 'Open a web address in the owner\'s own Chrome or Brave, in a new window of yours, behind theirs. The only way to go to an address: never type one in a browser\'s address bar, and never use a tab of a window the person has open. With more than one browser profile it answers with the list: ask the person once which one. The answer gives your window\'s handle.',
+    inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The whole address, with https://.' }, browser: { type: 'string', enum: ['chrome', 'brave'] },
+      profile: { type: 'string', description: 'The profile\'s name as the list gives it, once the person has said which.' } }, required: ['url'] } }] : []),
   { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
 ];
 
@@ -78,6 +85,17 @@ async function check(req) {
   return { verdict: 'error', text: r.status ? `HTTP ${r.status}${r.json?.text ? `: ${r.json.text}` : ''}` : 'fleet-serve did not answer' };
 }
 
+// This computer's own ghostfleet, whose page a ghost never presses in: the port it answers on here, the
+// names it answers on, and those of the machines paired with it, which show this one's ghosts too.
+function fleet() {
+  const hosts = new Set(), add = (u) => { try { hosts.add(new URL(u).hostname.toLowerCase()); } catch {} };
+  try { for (const o of JSON.parse(fs.readFileSync(SERVE, 'utf8')).origins || []) add(o); } catch {}
+  try { for (const p of loadPeers(peersFile(SERVE)).peers) add(p.url); } catch {}
+  for (const h of ['localhost', '127.0.0.1', '[::1]']) hosts.delete(h);
+  const port = servePort();
+  return { ports: port ? [port] : [], hosts: [...hosts] };
+}
+
 // The helper: Windows' own or the Mac's, or — for the suite, which has neither — a stand-in that speaks
 // the same lines (GHOSTFLEET_SCREEN_HELPER, a node script).
 function command() {
@@ -87,7 +105,8 @@ function command() {
 }
 
 const cmd = command();
-const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), turnFile: TURN_FILE(DIR), shots: SHOTS_DIR(DIR) });
+const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), turnFile: TURN_FILE(DIR), shots: SHOTS_DIR(DIR),
+  opener: process.platform === 'darwin' ? new Opener({ keep: BROWSER_KEPT(DIR) }) : null, fleet });
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
 let queue = Promise.resolve();

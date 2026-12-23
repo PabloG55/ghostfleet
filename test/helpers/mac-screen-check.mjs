@@ -22,10 +22,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
+import { Opener } from '../../lib/screen-open.mjs';
 import { Helper, Screen, macBuild, macBuilt, macBinary, macTools, macStatus, macClickRoutes, macKeyable, MAC_ID, PAUSED } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FAKE = path.join(root, 'test/fixtures/screen/mac-fake-app.json');
+const WEB = path.join(root, 'test/fixtures/screen/mac-fake-browser.json');
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
 const na = (n, why) => rows.push(['#NA', n, why].join('\x1f'));
@@ -40,9 +43,37 @@ is('a right click is never tried in the background (a menu holds the mouse), and
 is('only Enter and Esc are keys a field can be asked for; a letter, a Tab or a chord with Cmd needs the keyboard', [true, true, true, false, false, false],
    [macKeyable('enter'), macKeyable('Return'), macKeyable('esc'), macKeyable('tab'), macKeyable('a'), macKeyable('cmd+a')]);
 
+// WHICH BROWSER AND PROFILE an address is opened in, and with what command: a home folder made here,
+// never the person's. Each profile has what a real one has beside its name, and none of it may be said.
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-mac-open-')));
+const profiles = (data, cache) => { const d = path.join(home, 'Library/Application Support', data); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'Local State'), JSON.stringify({ profile: { info_cache: cache } })); };
+const person = (name, user_name) => ({ name, user_name, gaia_name: 'Steady Heron Whole Name', last_downloaded_gaia_picture_url_with_size: 'https://pictures.example/1' });
+profiles('Google/Chrome', { Default: person('Work', 'steady.heron@acme.example'), 'Profile 1': person('steady.heron@toolbox.example', 'steady.heron@toolbox.example'), '../../Evil': person('Evil', '') });
+for (const a of ['Google Chrome', 'Brave Browser']) fs.mkdirSync(path.join(home, 'Applications', `${a}.app`), { recursive: true });
+const KEEP = path.join(home, 'ghost/.screen/browser.json');
+const opener = (o = {}) => new Opener({ home, keep: KEEP, apps: [path.join(home, 'Applications')], alive: () => 4242, ...o });
+{
+  const o = opener();
+  const all = o.choose({});
+  is('two browser profiles: neither is chosen, and the ghost is given the list to ask the person once', [true, true, true, false],
+     [!all.one, /Chrome profile "Work" \(acme\.example\)/.test(all.text), /Ask the person once/.test(all.text), fs.existsSync(KEEP)]);
+  is('… by name and the account\'s domain only: no address whole, no other name, no picture, and no folder a browser would not have made', [],
+     ['steady.heron', 'Whole Name', 'pictures.example', 'Evil', '@'].filter(x => JSON.stringify([all, o.profiles().map(({ profile, domain }) => [profile, domain])]).includes(x)));
+  const one = o.choose({ browser: 'chrome', profile: 'work' }).one;
+  is('a profile is taken by its name, and a name nobody has is answered with the list', ['Default', true], [one?.dir, /no profile is called that/.test(o.choose({ profile: 'Home' }).text)]);
+  o.remember(one);
+  is('… and once said it is kept: the next address asks nobody', 'Default', opener().choose({}).one?.dir);
+  const url = 'https://acme.example/intake?a=1&b=$(x)';
+  is('an address goes to the running browser by its own command, as arguments and never a shell, in a new window of that profile',
+     { file: path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), args: ['--profile-directory=Default', '--new-window', url] }, o.command(one, url));
+  const cold = opener({ alive: () => 0 }).command(one, url);
+  is('… and one that is not running is started behind the person\'s windows (open -g)', ['/usr/bin/open', '-g', url], [cold.file, cold.args[0], cold.args.at(-1)]);
+  fs.rmSync(path.dirname(KEEP), { recursive: true, force: true });
+}
+
 const NAMES = ['the helper is made from its source, signed as the app the switches belong to', 'the helper is its own responsible process',
   'the Mac helper in the background', 'the Mac helper with the person\'s hands'];
-if (process.platform !== 'darwin') { for (const n of NAMES) na(n, 'the Mac helper is made with Apple\'s compiler, which only a Mac has'); done(); process.exit(0); }
+if (process.platform !== 'darwin') { for (const n of NAMES) na(n, 'the Mac helper is made with Apple\'s compiler, which only a Mac has'); fs.rmSync(home, { recursive: true, force: true }); done(); process.exit(0); }
 if (!macTools()) { for (const n of NAMES) na(n, 'this Mac has no command line tools to make the helper with'); done(); process.exit(0); }
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-mac-screen-')));
@@ -210,6 +241,133 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   s.close(); helper.close?.();
 }
 
+// A WEB PAGE IN THE PERSON'S BROWSER (test/fixtures/screen/mac-fake-browser.json says what was measured
+// and how the stand-in does the same).
+const NOTES = [0, 25, 1420, 875];   // the person's window in front, with a gap of 20 points beside it
+const ALL = [0, 0, 1440, 900];      // … or one that fills the screen
+const FLEET = () => ({ ports: [8787], hosts: ['fleet.acme.example'] });
+const did = (what) => ev().filter(e => e.ev === what);
+const handsAsked = (asked) => asked.filter(a => a.action === 'hands' && !a.did).length;
+{
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: WEB });
+  s.fleet = FLEET;
+  const early = await s.call('click', { name: 'Refresh', window: 'Acme Docs' });
+  const d = await s.call('tree', { window: 'Acme Docs' });
+  is('a browser window that already shows its page is read as it is: no switch is set', [true, true, 0], [early.isError === true, /Read the docs/.test(words(d)), did('set').length]);
+
+  const t = await s.call('tree', { window: 'Acme Intake' });
+  is('a window with NO web area at all is woken, and its page\'s own fields, links and buttons are listed by name', [true, true, true, true],
+     [/Edit "Full name"/.test(words(t)), /Button "Submit intake"/.test(words(t)), /Hyperlink "Next step"/.test(words(t)), did('set').some(e => e.attr === 'AXEnhancedUserInterface' && e.value === true)]);
+  is('… and the ghost is told which page it is, without the part of an address where a secret rides', [true, false], [/https:\/\/acme\.example\/intake/.test(words(t)), /not-for-a-chat/.test(words(t))]);
+
+  const bar = await s.call('type', { name: 'Address and search bar', window: 'Acme Intake', text: 'docs.acme.example', keys: ['enter'] });
+  is('nothing is typed in a browser\'s address bar: the ghost is sent to open, and nobody is asked for the keyboard', [true, true, 0, 0],
+     [bar.isError === true, /call open/.test(words(bar)), did('set').filter(e => e.node === 'address').length, handsAsked(asked)]);
+
+  const n = await s.call('type', { name: 'Full name', window: 'Acme Intake', text: 'Steady Heron' });
+  is('a field and the words beside it share a name, and the field is the one typed into', [false, 'AXValue', 'done'], [n.isError === true, lastDid(asked)?.how, lastDid(asked)?.effect]);
+  await s.call('type', { name: 'Notes', window: 'Acme Intake', text: 'two lines' });
+  await s.call('click', { name: 'Submit intake', window: 'Acme Intake' });
+  is('a form is sent by its own button, in the background, and the answer can be read back', [true, 0],
+     [/sent: Steady Heron \/ two lines/.test(words(await s.call('tree', { window: 'Acme Intake' }))), handsAsked(asked)]);
+
+  // THE PAGE CAN CHANGE between a look and a press.
+  await s.call('click', { name: 'Next step', window: 'Acme Intake' });
+  const gone = await s.call('click', { name: 'Submit intake', window: 'Acme Intake' });
+  is('a page that changed since the ghost read it is not pressed until it is read again', [true, true, 1],
+     [gone.isError === true, /https:\/\/acme\.example\/confirm/.test(words(gone)), did('perform').filter(e => e.node === 'submit').length]);
+  await s.call('tree', { window: 'Acme Intake' });
+  is('… and is pressed once it has been', 2, (await s.call('click', { name: 'Submit intake', window: 'Acme Intake' }), did('perform').filter(e => e.node === 'submit').length));
+
+  // TWO WINDOWS MATCH.
+  const two = await s.call('click', { name: 'Refresh', window: 'Acme Report' });
+  is('two windows whose titles have the same words: neither is pressed, and both are given with their handles', [true, true, true, 0],
+     [two.isError === true, /9102/.test(words(two)), /9103/.test(words(two)), did('perform').filter(e => /^refresh/.test(e.node)).length]);
+  await s.call('look', { handle: 9102 });
+  const pt = await s.call('click', { x: 10, y: 10, window: 'Acme Report' });
+  is('… and a click at a point is held to the same', [true, true, 0], [pt.isError === true, /9103/.test(words(pt)), did('perform').filter(e => /^refresh/.test(e.node)).length]);
+
+  await s.call('tree', { window: 'Fleet' });
+  const own = await s.call('click', { name: 'Yes to it', window: 'Fleet' });
+  is('this computer\'s own ghostfleet, where the owner answers the ghost, is never pressed', [true, true, 0], [own.isError === true, /own ghostfleet/.test(words(own)), did('perform').filter(e => e.node === 'allow').length]);
+
+  await s.call('done', {});
+  is('done gives the switch back, though the browser answered it with an error when it was set', [true, false],
+     [did('set').some(e => e.attr === 'AXEnhancedUserInterface' && e.value === false), did('set').some(e => e.attr === 'AXManualAccessibility' && e.value === false)]);
+  is('a web page is worked without one key, click or window brought forward', [], posted(ev()));
+  s.close(); helper.close?.();
+}
+{
+  // A COVERED WINDOW, which is the person's: never moved, never a reason for their mouse.
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: WEB });
+  const t = await s.call('tree', { window: 'Acme Billing' });
+  const c = await s.call('click', { name: 'Refresh', window: 'Acme Billing' });
+  is('a page that is covered and was never seen: the ghost is told why it cannot be read, and nobody is asked for the mouse', [true, true, true, 0],
+     [/looks fully covered/.test(words(t)), c.isError === true, /Never ask for their mouse/.test(words(c)), handsAsked(asked)]);
+
+  await s.call('tree', { window: 'Acme Intake' });
+  await helper.request('simulate', { kind: 'cover', handle: 9100, under: [ALL] });
+  const typed = () => did('page').filter(e => e.node === 'notes').map(e => e.length);
+  const n1 = await s.call('type', { name: 'Notes', window: 'Acme Intake', text: 'two' });
+  const n2 = await s.call('type', { name: 'Notes', window: 'Acme Intake', text: 'two', nothingHappened: true });
+  is('text put in a covered page goes in once: the page cannot say so, so it is not sent again, and nobody is asked for the keyboard', [[3], true, true, 0],
+     [typed(), /Do not send it again/.test(words(n1)), n2.isError === true && /already sent/.test(words(n2)), handsAsked(asked)]);
+  await s.call('type', { name: 'Notes', window: 'Acme Intake', text: ' lines' });
+  is('… and more text goes on after it, not in its place', [3, 9], typed());
+  await helper.request('simulate', { kind: 'cover', handle: 9100, under: [NOTES] });
+  is('… and while no part of the window shows, what the page says is still the old text', false, /"two lines"/.test(words(await s.call('tree', { window: 'Acme Intake' }))));
+  await helper.request('simulate', { kind: 'cover', handle: 9100, under: [] });
+  is('… and once a part of it shows, all of it is there as typed, once', true, /"two lines"/.test(words(await s.call('tree', { window: 'Acme Intake' }))));
+  is('the person\'s own window is never moved to be seen', 0, did('set').filter(e => e.attr === 'AXPosition').length);
+  s.close(); helper.close?.();
+}
+{
+  // AN ADDRESS, opened by the browser's own command in a window of the ghost's own.
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: WEB });
+  s.fleet = FLEET;
+  const ran = [];
+  let next = 9200, front = false, extra = false;
+  const page = (url, id) => ({ id, title: 'Acme Orders - Chrome', frame: [100, 80, 900, 700], under: extra ? [] : [NOTES], children: [
+    { role: 'AXWebArea', title: 'Acme Orders', url, frame: [100, 160, 900, 600], children: [{ id: `order-${id}`, role: 'AXButton', title: 'New order', actions: ['AXPress'], frame: [120, 180, 100, 30] }] }] });
+  s.opener = opener({ spawn: (file, args) => {
+    ran.push(args);
+    const c = new EventEmitter(); c.unref = () => {};
+    setImmediate(async () => {
+      for (let i = 0; i < (extra ? 2 : 1); i++) await helper.request('simulate', { kind: 'window', pid: 510, front, window: page(args.at(-1), next++) });
+      c.emit('spawn');
+    });
+    return c;
+  } });
+  const ask1 = await s.call('open', { url: 'https://acme.example/orders?key=not-for-a-chat' });
+  is('open with two profiles opens nothing and has the ghost ask which', [true, true, 0], [ask1.isError === true, /Ask the person once/.test(words(ask1)), ran.length]);
+  const o1 = await s.call('open', { url: 'https://acme.example/orders?key=not-for-a-chat', profile: 'Work' });
+  is('an address is opened without the keyboard: the browser\'s own command, in the profile the person said, in a window of the ghost\'s own', [['--profile-directory=Default', '--new-window', 'https://acme.example/orders?key=not-for-a-chat'], true, [], 0],
+     [ran[0], /handle 9200/.test(words(o1)), posted(ev()), handsAsked(asked)]);
+  is('… the guard was asked first, by the address without what may be secret in it, and neither it nor the ghost was given that', [['click', 'Open https://acme.example/orders'], false],
+     [(({ action, target }) => [action, target?.name])(asked.find(a => !a.did) || {}), /not-for-a-chat/.test(JSON.stringify(asked) + words(o1))]);
+  const moved = did('set').filter(e => e.attr === 'AXPosition').length;
+  const own = await s.call('tree', { handle: 9200 });
+  is('the ghost\'s own window, which came up behind the person\'s, is moved until a strip of it shows, and its page is read', [1, true], [moved, /Button "New order"/.test(words(own))]);
+  front = true;
+  const o2 = await s.call('open', { url: 'https://acme.example/orders' });
+  const st = await helper.request('state');
+  is('the profile is kept, so the next address asks nobody; and if the browser took the front, the person\'s window is given back and the ghost says so', [2, 500, true],
+     [ran.length, st.front?.pid, /put back in front/.test(words(o2))]);
+  front = false; extra = true;
+  const o3 = await s.call('open', { url: 'https://acme.example/orders' });
+  is('two new windows with that page: which is the ghost\'s cannot be told, so none is taken', [true, true], [o3.isError === true, /could not be told/.test(words(o3))]);
+  extra = false;
+  const before = ran.length;
+  const no = [];
+  for (const url of ['file:///etc/hosts', 'javascript:alert(1)', 'acme.example', '--profile-directory=x', 'http://localhost:8787/', 'http://127.0.0.1:3000/', 'https://fleet.acme.example/', 'https://steady:heron@acme.example/']) no.push((await s.call('open', { url })).isError === true);
+  is('only a whole web address is opened: not a file, a script, a switch, this computer, its own ghostfleet or one with a password in it', [true, before], [no.every(Boolean), ran.length]);
+  asked.splice(0);
+  await s.call('open', { url: 'https://acme.example/orders/7?do=delete&key=not-for-a-chat' });
+  is('an address whose query says what it does is shown to the guard with that word', ['delete', false], [asked[0]?.target?.help, /not-for-a-chat/.test(JSON.stringify(asked))]);
+  s.close(); helper.close?.();
+}
+
+fs.rmSync(home, { recursive: true, force: true });
 fs.rmSync(tmp, { recursive: true, force: true });
 done();
 process.exit(0);

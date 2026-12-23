@@ -1,0 +1,41 @@
+{
+  "_": "A Mac with two browsers, as the Mac helper's stand-in layer sees it (GHOSTFLEET_SCREEN_FAKE, lib/screen/GhostScreenMac.swift FakeLayer), after what was measured on Chrome 159 and Brave 157. `missing`: until AXEnhancedUserInterface is on, a window has NO web area at all, and the switch answers kAXErrorNotImplemented though it is taken. `under`: the windows in front of it; a page whose window is all covered is not there if it was never seen since the switch, and otherwise takes a press and says nothing of it. The person is in Notes, in front, with a gap of 20 points beside it.",
+  "grants": { "accessibility": true, "recording": true },
+  "front": 500,
+  "cursor": [700, 450],
+  "apps": [
+    { "pid": 500, "name": "Notes", "bundle": "com.example.notes", "focused": "note", "windows": [
+      { "id": 9000, "title": "Notes", "frame": [0, 25, 1420, 875], "children": [
+        { "id": "note", "role": "AXTextArea", "description": "Note", "value": "the person's own note", "frame": [20, 60, 1380, 820], "settable": ["AXValue", "AXSelectedText", "AXSelectedTextRange"] } ] } ] },
+    { "pid": 510, "name": "Google Chrome", "bundle": "com.example.chrome", "needs": "AXEnhancedUserInterface", "missing": true, "engine": "browser", "windows": [
+      { "id": 9100, "title": "Acme Intake - Chrome", "frame": [100, 80, 900, 700], "children": [
+        { "id": "bar", "role": "AXToolbar", "frame": [100, 100, 900, 40], "children": [
+          { "id": "address", "role": "AXTextField", "description": "Address and search bar", "value": "acme.example/intake", "settable": ["AXValue"], "frame": [200, 105, 600, 30] } ] },
+        { "id": "intake", "role": "AXWebArea", "title": "Acme Intake", "url": "https://acme.example/intake?ticket=not-for-a-chat#top", "frame": [100, 160, 900, 600], "children": [
+          { "role": "AXHeading", "title": "New intake", "frame": [120, 170, 300, 30] },
+          { "role": "AXStaticText", "value": "Full name", "frame": [120, 210, 100, 20] },
+          { "id": "full-name", "role": "AXTextField", "title": "Full name", "value": "", "settable": ["AXValue", "AXSelectedText", "AXSelectedTextRange"], "ignores": ["AXSelectedText"], "frame": [230, 210, 300, 24] },
+          { "id": "notes", "role": "AXTextArea", "title": "Notes", "value": "", "settable": ["AXValue"], "frame": [230, 250, 300, 60] },
+          { "id": "sent", "role": "AXStaticText", "value": "nothing sent", "frame": [230, 330, 300, 20] },
+          { "id": "submit", "role": "AXButton", "title": "Submit intake", "actions": ["AXPress"], "frame": [230, 370, 140, 30],
+            "on": { "AXPress": [ { "op": "set", "id": "sent", "attr": "AXValue", "value": "sent: {{full-name}} / {{notes}}" } ] } },
+          { "id": "next", "role": "AXLink", "title": "Next step", "actions": ["AXPress"], "frame": [400, 370, 140, 30],
+            "on": { "AXPress": [ { "op": "set", "id": "intake", "attr": "AXURL", "value": "https://acme.example/confirm" } ] } } ] } ] },
+      { "id": 9101, "title": "Acme Billing - Chrome", "frame": [100, 80, 900, 700], "under": [[0, 25, 1420, 875]], "children": [
+        { "id": "billing", "role": "AXWebArea", "title": "Acme Billing", "url": "https://acme.example/billing", "frame": [100, 160, 900, 600], "children": [
+          { "id": "refresh", "role": "AXButton", "title": "Refresh", "actions": ["AXPress"], "frame": [120, 180, 100, 30] } ] } ] },
+      { "id": 9102, "title": "Acme Report - Chrome", "frame": [140, 120, 900, 700], "children": [
+        { "id": "report", "role": "AXWebArea", "title": "Acme Report", "url": "https://acme.example/report", "frame": [140, 160, 900, 600], "children": [
+          { "id": "refresh-2", "role": "AXButton", "title": "Refresh", "actions": ["AXPress"], "frame": [160, 180, 100, 30] } ] } ] },
+      { "id": 9103, "title": "Acme Report (old) - Chrome", "frame": [160, 140, 900, 700], "children": [
+        { "id": "report-old", "role": "AXWebArea", "title": "Acme Report (old)", "url": "https://acme.example/report", "frame": [160, 180, 900, 600], "children": [
+          { "id": "refresh-3", "role": "AXButton", "title": "Refresh", "actions": ["AXPress"], "frame": [180, 200, 100, 30] } ] } ] },
+      { "id": 9104, "title": "Fleet - Chrome", "frame": [180, 160, 900, 700], "children": [
+        { "id": "fleet", "role": "AXWebArea", "title": "Fleet", "url": "http://localhost:8787/", "frame": [180, 200, 900, 600], "children": [
+          { "id": "allow", "role": "AXButton", "title": "Yes to it", "actions": ["AXPress"], "frame": [200, 220, 100, 30] } ] } ] } ] },
+    { "pid": 511, "name": "Brave Browser", "bundle": "com.example.brave", "engine": "browser", "windows": [
+      { "id": 9110, "title": "Acme Docs - Brave", "frame": [100, 80, 900, 700], "children": [
+        { "id": "docs-page", "role": "AXWebArea", "title": "Acme Docs", "url": "https://docs.acme.example/", "frame": [100, 160, 900, 600], "children": [
+          { "id": "read", "role": "AXLink", "title": "Read the docs", "actions": ["AXPress"], "frame": [120, 180, 140, 20] } ] } ] } ] }
+  ]
+}
