@@ -8,7 +8,8 @@
 # fleet-rotate [-s SOCK] <session> --cancel    drop a rotation that has not fired yet
 #
 # Why a lead rotates, where the line is (20 compactions, 7 days or 100 MB by default, per project:
-# the project's rotate-at setting) and what the handoff carries: lib/rotate.mjs. The swap itself
+# the project's rotate-at setting; or two compactions in a row that each left it over 60% full)
+# and what the handoff carries: lib/rotate.mjs. The swap itself
 # is lib/agent-switch.sh's: the request returns at once, a detached watcher waits for the pane to
 # read idle, and a fresh claude that never reaches its prompt is replaced by the old conversation,
 # resumed. So this is safe to run from inside the session it rotates: it fires after the turn that

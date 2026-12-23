@@ -690,9 +690,11 @@ is_uuid() {
 #      matches, and its procStart matches the process's start time. A pid is reused and a
 #      crashed agent leaves its file behind, so a file under the right number can belong to
 #      a process that died last week — the same "right name, wrong conversation" failure
-#      the rest of this section exists to prevent. procStart is printed the way `ps -o
-#      lstart` prints it in UTC, so that is what it is compared against; a platform that
-#      prints it differently fails the match and is vetoed, which is the safe direction.
+#      the rest of this section exists to prevent. Its shape is the platform's: an lstart
+#      date on macOS, clock ticks since boot on Linux. This compared both with `ps -o lstart`,
+#      so on Linux every note was refused and nothing here could name a running session's
+#      conversation; lib/proc-start.mjs compares each with its own clock, and is the one
+#      place that does. A note with no start time, or one that cannot be read, is refused.
 #   2. --resume / --session-id on the process's own command line. That is what it was TOLD
 #      AT LAUNCH, and /clear is precisely how the two part company, so it is believed only
 #      when nothing else could be the conversation: no other transcript in that folder has
@@ -707,6 +709,17 @@ is_uuid() {
 LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""; LIVE_PID=""; LIVE_CFG=""; LIVE_NOTE=""
 PSTAB=""
 load_ps() { PSTAB="$(ps -axo pid=,ppid= 2>/dev/null)"; }
+# Every note, in every profile, that is about the process running under its pid now:
+# pid<US>profile<US>sessionId<US>cwd<US>kind. Once per run, for every session it will be asked
+# about: one node and one `ps`, where each pid of each pane used to cost a jq and a `ps`.
+NOTES=""
+load_notes() {
+  local c cfgs=()
+  command -v node >/dev/null 2>&1 || return 0
+  while IFS= read -r c; do [ -n "$c" ] && [ -d "$c/sessions" ] && cfgs+=("$c"); done < <(cfg_dirs)
+  [ "${#cfgs[@]}" -gt 0 ] || return 0
+  NOTES="$(node "${FLEET_ENV%/*}/proc-start.mjs" notes "${cfgs[@]}" 2>/dev/null)"
+}
 descendants() {   # pid -> itself and its descendants, nearest first, four levels deep
   printf '%s\n' "$PSTAB" | awk -v root="$1" '
     { kids[$2] = kids[$2] " " $1 }
@@ -778,22 +791,12 @@ follow_continued() {   # id transcript -> FOLLOW_ID FOLLOW_TR FOLLOW_PREV
 # process's own note: `kind:"bg"` and the conversation's id, believed only when its pid is
 # alive with the start time the note claims — the same test live_sid applies.
 bg_runner() {   # id -> the pid of a live bg process running it
-  local id="$1" cfg f row fpid fkind fstart
+  local id="$1" npid nid nkind _
   [ -n "$id" ] || return 1
-  while IFS= read -r cfg; do
-    [ -n "$cfg" ] && [ -d "$cfg/sessions" ] || continue
-    while IFS= read -r f; do
-      [ -f "$f" ] || continue
-      row="$(jq -r --arg id "$id" 'select(.sessionId == $id)
-              | [(.pid // "" | tostring), (.kind // ""), (.procStart // "")] | join("\u001f")' "$f" 2>/dev/null)"
-      [ -n "$row" ] || continue
-      IFS=$'\x1f' read -r fpid fkind fstart <<< "$row"
-      [ "$fkind" = bg ] && [ -n "$fpid" ] && [ -n "$fstart" ] || continue
-      [ "$(printf '%s' "$fstart" | tr -s ' ')" = \
-        "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$fpid" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')" ] || continue
-      printf '%s' "$fpid"; return 0
-    done < <(grep -lF "\"$id\"" "$cfg"/sessions/*.json 2>/dev/null)
-  done < <(cfg_dirs | sort -u)
+  while IFS=$'\x1f' read -r npid _ nid _ nkind; do
+    [ "$nid" = "$id" ] && [ "$nkind" = bg ] || continue
+    printf '%s' "$npid"; return 0
+  done <<< "$NOTES"
   return 1
 }
 
@@ -809,29 +812,22 @@ live_sid() {
   return 0
 }
 _live_sid() {
-  local sock="$1" slot="$2" top p cfg f row fpid fid fcwd fstart pstart id cwd age since m d pids chain
+  local sock="$1" slot="$2" top p cfg f npid nid ncwd _ id cwd age since m d pids chain
   LIVE_ID=""; LIVE_TR=""; LIVE_HOW=""; LIVE_PID=""; LIVE_CFG=""; LIVE_NOTE=""; FOLLOW_PREV=""
   command -v jq >/dev/null 2>&1 || return 1
   top="$(pane_pid_of "$sock" "$slot")"
   [ -n "$top" ] || return 1
   pids="$(descendants "$top")"
 
-  # 1. the agent's note about itself, when it is provably about this process
+  # 1. the agent's note about itself, when it is provably about this process (load_notes)
   for p in $pids; do
-    while IFS= read -r cfg; do
-      [ -n "$cfg" ] || continue
-      f="$cfg/sessions/$p.json"; [ -f "$f" ] || continue
-      row="$(jq -r '[(.pid // "" | tostring), (.sessionId // ""), (.cwd // ""), (.procStart // "")]
-                    | join("\u001f")' "$f" 2>/dev/null)"
-      IFS=$'\x1f' read -r fpid fid fcwd fstart <<< "$row"
-      [ "$fpid" = "$p" ] && is_uuid "$fid" && [ -n "$fstart" ] || continue
-      pstart="$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//')"
-      [ "$(printf '%s' "$fstart" | tr -s ' ')" = "$pstart" ] || continue
-      LIVE_ID="$fid"; LIVE_HOW=self; LIVE_PID="$p"; LIVE_CFG="$cfg"; LIVE_NOTE="$f"
-      d="$(proj_dir "$cfg" "$fcwd")"
-      [ -f "$d/$fid.jsonl" ] && LIVE_TR="$d/$fid.jsonl"
+    while IFS=$'\x1f' read -r npid cfg nid ncwd _; do
+      [ "$npid" = "$p" ] && is_uuid "$nid" || continue
+      LIVE_ID="$nid"; LIVE_HOW=self; LIVE_PID="$p"; LIVE_CFG="$cfg"; LIVE_NOTE="$cfg/sessions/$p.json"
+      d="$(proj_dir "$cfg" "$ncwd")"
+      [ -f "$d/$nid.jsonl" ] && LIVE_TR="$d/$nid.jsonl"
       return 0
-    done < <(cfg_dirs)
+    done <<< "$NOTES"
   done
 
   # 2. what it was told at launch, when nothing since could have replaced it
@@ -904,6 +900,31 @@ correct_record() {
      && jq -e --arg s "$sock" --arg l "$was" '.sock == $s and .slot == $l' "$src" >/dev/null 2>&1; then
     rm -f "$src" 2>/dev/null
   fi
+  return 0
+}
+
+# ── AND WHAT THE SLOT RESUMES ────────────────────────────────────────────────
+# <sock>.<slot>.last and claude's entry in .convs.json are the same claim as the record, for the
+# reader that comes when the record is gone: a relaunch after a crash or an /exit. A conversation
+# copied under a new id INSIDE its process (the other-organization dialog's "Copy to … and
+# continue", /branch) left them naming the original, because SessionEnd files the id that ended.
+# Corrected here, beside the record, and only from the process's own verified note: never from the
+# command line, which says what it was started on. What else comes along, and when: lib/rotate.mjs
+# follow. The test is on the text and costs no process, so a slot already right costs nothing.
+follow_target() {   # sock slot cwd
+  local k="${FLEET_DIR:?}/$1.$2" t f stale="" pid=""
+  case "$LIVE_HOW" in self) pid="$LIVE_PID" ;; self+continued) ;; *) return 0 ;; esac
+  [ -n "$LIVE_TR" ] && [ -f "$LIVE_TR" ] || return 0
+  for f in last convs.json; do
+    [ -f "$k.$f" ] || continue
+    IFS= read -r -d '' t < "$k.$f"
+    # Another agent's .last is what a switch comes back to, and not this conversation's to move.
+    case "$f:$t" in *"\"$LIVE_ID\""*) ;; *'"claude"'*) stale=yes ;; last:*'"agent":'*) ;; last:*) stale=yes ;; esac
+  done
+  [ -n "$stale" ] || return 0
+  # shellcheck disable=SC2086
+  node "${FLEET_ENV%/*}/rotate.mjs" follow --dir "$FLEET_DIR" --sock "$1" --slot "$2" --to "$LIVE_ID" \
+    --transcript "$LIVE_TR" --cwd "$3" ${pid:+--pid $pid} >/dev/null 2>&1
   return 0
 }
 
@@ -1224,6 +1245,7 @@ build_plan() {
           # it is a claim on a session whose hooks write somewhere else (sock_owner).
           [ "$LIVE_ID" = "$id" ] || [ -z "$rec" ] \
             || correct_record "$sock" "$slot" "$id" "$LIVE_ID" "$LIVE_TR" "$cwd" "${_rs:-$slot}" "$FOLLOW_PREV"
+          [ -z "$rec" ] || follow_target "$sock" "$slot" "$cwd"
           # the live transcript or none: falling back to the recorded one is the bug itself
           id="$LIVE_ID"; tr="$LIVE_TR"
         fi
@@ -1825,6 +1847,7 @@ print_plan() {
 
 command -v tmux >/dev/null 2>&1 || { echo "fleet-hibernate: tmux required" >&2; exit 1; }
 load_records; load_trusted; load_ps; load_owners
+case "$MODE" in plan|apply|pressure|resolve) load_notes ;; esac
 
 # ── -s NAMING ANOTHER PROFILE'S FLEET IS REFUSED, NOT RUN UNDER THIS ONE'S RULES ──
 # Every caller that names a socket already passes that fleet's own dir: the governor and the
@@ -1869,6 +1892,7 @@ case "$MODE" in
     case "$(sock_owner "$ONLY_SOCK")" in own|none) _rec=own ;; esac
     [ "$LIVE_ID" = "$_old" ] || [ -z "$_rec" ] \
       || correct_record "$ONLY_SOCK" "$NAMED" "$_old" "$LIVE_ID" "$LIVE_TR" "$_cwd" "$NAMED" "$FOLLOW_PREV"
+    [ -z "$_rec" ] || follow_target "$ONLY_SOCK" "$NAMED" "$_cwd"
     printf '%s\x1f%s\x1f%s\n' "$LIVE_ID" "$LIVE_TR" "$LIVE_HOW"
     exit 0 ;;
   # ── WHAT IS IN THE INPUT BOX, FOR A CALLER ABOUT TO TYPE INTO IT ──────────────

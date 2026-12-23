@@ -11,6 +11,16 @@ worker raises when it finishes or needs something; its lead is still told, and t
 still reach you. Off unless you create the file. See
 [Notifications](docs/OPERATIONS.md#notifications).
 
+**On Linux, a running session's conversation is found, so its lead can be given a fresh start.**
+`fleet-rotate <lead> --status` said "has no conversation to measure" about every lead that was running,
+so none could be rotated; `fleet-restart` refused with "its live conversation could not be
+established", and nothing ever slept. Check `hibernate.enabled` and `hibernate-leads.enabled` before
+you update a Linux machine: one that was already on starts to take effect. On every platform, when a
+conversation goes on as a copy inside its session ("Copy to <account> and continue", or `/branch`),
+a crash now resumes the copy and not the conversation it left, its open items come along, and its
+age is the original's. And a lead is offered a fresh start after two automatic compactions in a row
+that each left it over 60% full, however new it is (#469).
+
 **A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
 masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
 reads the field back and says what it holds, types digits as real keys where a field takes only
