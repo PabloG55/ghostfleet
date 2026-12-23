@@ -48,7 +48,7 @@ import {
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
   markGated, closeByHand, clearOpen, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
   judgeBatches, JUDGE_TOKENS, CONTEXT_TOKENS, contextWanted, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
-  markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, TOOL,
+  markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, raiseTargets, markRaised, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
   deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
@@ -1829,9 +1829,15 @@ async function ledgerPromptSubmit($, e, next) {
   // waiting items are on neither the open list nor contextNote, so without it the answer
   // to "whats the status" was whatever the model remembered of the turn that asked.
   const notes = [...(seen ? [seen.note] : []), ...(cur ? promptNotes(cur, e.text, at) : [])]
+  const raise = cur ? raiseTargets(cur, at).map(i => i.id) : []
   if (source) notePerson(e.text)
   if (seen) viewTexts = [...viewTexts, String(e.text || '').trim()].slice(-6)
   const r = await next(notes.length ? { ...e, context: [...(e.context || []), ...notes] } : e)
+  // The promises that note raised (ledger.js PROMISE_CAP), marked once it is on its way and not
+  // before: one marked in a prompt that never entered would close without the agent having read it.
+  if (raise.length && r && r.drop === undefined) {
+    await changeLedger($, l => markRaised(l, raise, { at, turnId: !e.turnId && currentTurn !== before ? currentTurn : '' }))
+  }
   if (!ids.length) return r
   if (!r || r.drop !== undefined) {
     // It never entered: its items go, and the window goes back to the one before. An item it
@@ -2012,7 +2018,10 @@ async function ledgerNoteOnTool($, done) {
   viewNoteDue = ''
   const file = await ledgerPath($)
   const cur = file ? await readLedger($, file) : null
-  const notes = [seen, cur ? contextNote(cur, await $.clock.now()) : ''].filter(Boolean)
+  const at = await $.clock.now()
+  const notes = [seen, cur ? contextNote(cur, at) : ''].filter(Boolean)
+  const raise = cur ? raiseTargets(cur, at).map(i => i.id) : []
+  if (raise.length) await changeLedger($, l => markRaised(l, raise, { at, turnId: currentTurn }))
   return notes.length ? { ...done, context: [...(done.context || []), ...notes] } : done
 }
 
@@ -2211,7 +2220,7 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
     if (verdict.partial) failed.push(`reply cut off after ${verdict.items.length} of ${batch.length} items`)
     answered += verdict.items.length
     waitingOnPerson = waitingOnPerson || verdict.waitingOnPerson
-    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn, person: k ? null : person })) || after
+    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn, person: k ? null : person })) || after
   }
   // What the judge added for the person (a step, a "by":"person" line) is answered by number or
   // a yes as the turn's own questions are, unless a turn has started since.

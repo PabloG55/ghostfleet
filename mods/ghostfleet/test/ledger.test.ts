@@ -1003,18 +1003,98 @@ test("what the agent asks the PERSON to do is not its promise", async ($, on) =>
   expect(openPromises(w).map((i: any) => i.text)).toEqual(['rerun the acme-api smoke test'])
 })
 
-test('at most five open promises: a sixth stales the oldest', async ($, on) => {
+// THE CAP ASKS BEFORE IT CLOSES (ledger.js PROMISE_CAP). The sixth promise used to close the oldest
+// on the spot, and nobody was told: 3 of one ledger's 14 stale items went that way, one still owed.
+// The marking is register.js's half, so it is proved here: which note raised it, and which turn ends it.
+const SIX = ['merge the PR', 'tag the release', 'publish to npm', 'update the docs site', 'rotate the deploy key', 'bump acme-web']
+const RAISE = 'More than 5 open promises, so the oldest go stale when this turn ends: '
+// judges no item, so neither the five-turn stale rule nor the cap closes one while they are made
+const sixPromises = async ($: any, clock: any, w: World) => {
+  for (const [k, p] of SIX.entries()) {
+    w.judge = () => ({ isAnswered: true, text: JSON.stringify({ items: [], promises: [p] }), usage: {} })
+    await turn($, clock, `p${k}`, `I'll ${p} next.`)
+  }
+}
+const one = (w: World, id = '1') => book(w).items.find((i: any) => i.id === id)
+const typedTurn = async ($: any, clock: any, id: string, text: string, answer: string) => {
+  await type($, text)
+  await clock.advance(5)
+  await $.turn.start({ text, turnId: id })
+  await clock.advance(5)
+  await $.turn.complete(done(id, answer))
+  await settle(clock)
+}
+
+test('a sixth promise closes none: the next note names the oldest, once, and the turn that says nothing of it closes it', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const w = world(on)
   await start($)
-  const seven = ['merge the PR', 'tag the release', 'publish to npm', 'update the docs site', 'rotate the deploy key', 'bump acme-web', 'archive toolbox']
-  for (const [k, p] of seven.entries()) {
-    // judges no item, so the five-turn stale rule never fires: only the cap closes one here
-    w.judge = () => ({ isAnswered: true, text: JSON.stringify({ items: [], promises: [p] }), usage: {} })
-    await turn($, clock, `t${k}`, `I'll ${p} next.`)
-  }
-  expect(openPromises(w).map((i: any) => i.text)).toEqual(seven.slice(2))
-  expect(book(w).items[0]).toEqual(expect.objectContaining({ state: 'stale', reason: 'over the cap of 5 open promises' }))
+  await sixPromises($, clock, w)
+  expect(openPromises(w).map((i: any) => i.text)).toEqual(SIX)
+  expect(one(w).raised).toBeUndefined()
+  // a turn that carried no note was not told, and closes none
+  w.judge = verdict(() => 'open')
+  await turn($, clock, 't1', 'Looked at the logs.')
+  expect(openPromises(w).length).toBe(6)
+  // typed over a running turn: that turn began before it was told, so its end closes none either
+  await $.turn.start({ text: '', turnId: 't2' })
+  await clock.advance(5)
+  await type($, 'fix the login redirect', 't2')
+  expect(notes(w).at(-1)).toContain(`${RAISE}1.`)
+  expect(one(w)).toEqual(expect.objectContaining({ state: 'open', raised: { at: expect.any(Number) } }))
+  await $.turn.complete(done('t2', 'Read the config.'))
+  await settle(clock)
+  expect(one(w).state).toBe('open')
+  // the next turn had it, whatever is typed after says nothing more of it, and it goes with its reason
+  await clock.advance(5)
+  await $.turn.start({ text: 'fix the login redirect', turnId: 't3' })
+  await type($, 'and bump the version', 't3')
+  expect(notes(w).at(-1)).not.toContain('More than 5')
+  await $.turn.complete(done('t3', 'Fixed the redirect.'))
+  await settle(clock)
+  expect(one(w)).toEqual(expect.objectContaining({ state: 'stale', closedBy: 'judge', reason: 'over the cap of 5 open promises: raised to the agent, and a turn ended without an answer' }))
+  expect(openPromises(w).map((i: any) => i.text)).toEqual(SIX.slice(1))
+  expect(nags(w).filter(e => String(e.text).includes('More than 5'))).toEqual([])
+})
+
+test('a raised promise the turn reports on stays, and is not raised again; one it finished closes as done', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  await sixPromises($, clock, w)
+  w.judge = verdict(id => (id === '1' ? 'in-progress' : 'done'))
+  await typedTurn($, clock, 't1', 'where is the merge?', 'The PR waits for CI; the rest is done.')
+  expect(notes(w).at(-1)).toContain(`${RAISE}1.`)
+  expect([one(w).state, openPromises(w).length]).toEqual(['open', 1])
+  await sixPromises($, clock, w)
+  // six more, and the one already answered for is out of the count: the oldest of the new ones is named
+  w.judge = verdict(() => 'open')
+  await typedTurn($, clock, 't2', 'and the changelog?', 'Wrote the changelog.')
+  expect(notes(w).at(-1)).not.toContain(`${RAISE}1.`)
+  expect(one(w).state).toBe('open')
+})
+
+test('a prompt the session refused raised nothing; a delivered one raises on its first tool result, and its own turn ends it', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  await sixPromises($, clock, w)
+  w.refuse = true
+  await type($, 'fix the login redirect')
+  expect(one(w).raised).toBeUndefined()
+  w.refuse = false
+  w.judge = verdict(() => 'open')
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: 'add the acme-api export endpoint' }))
+  await clock.advance(500)
+  await $.turn.start({ text: 'add the acme-api export endpoint', turnId: 't1' })
+  expect(one(w).raised).toBeUndefined()
+  await clock.advance(5)
+  const first: any = await $.tool.call({ tool: ADD, text: 'and post the result' } as any)
+  expect((first.context ?? []).join('\n')).toContain(`${RAISE}1.`)
+  expect(one(w).raised).toEqual({ at: expect.any(Number), turnId: 't1' })
+  await $.turn.complete(done('t1', 'Started on the endpoint.'))
+  await settle(clock)
+  expect(one(w).state).toBe('stale')
 })
 
 // ── THE HYBRID: the agent closes its own items with proof; the judge is the backup ─────────

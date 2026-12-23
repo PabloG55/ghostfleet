@@ -7841,8 +7841,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 237 ] && ok "mod: ...and all 237 tests ran" \
-      || bad "mod: ...and all 237 tests ran" ">= 237 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 239 ] && ok "mod: ...and all 239 tests ran" \
+      || bad "mod: ...and all 239 tests ran" ">= 239 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -22638,6 +22638,125 @@ NODE
   is "...and says when that worker left nothing" "ledger: nothing carried from nobody is still owed" "$(lfv drop-none)"
 else
   skip "the ledger: the owner's words, a day of waiting, a one-line rule, carried work that landed" "node missing"
+fi
+
+# ── the ledger: unfinished work never leaves without a trace ────────────────────
+# Two ways it did. The trim that keeps a ledger at KEEP_ITEMS took the oldest whatever their
+# state, so an ask still open went out of the file with no state change and no reason: on one busy
+# ledger 63 ids in a row were gone, at least one of them still owed, and how many others were
+# cannot be known. And the sixth open promise closed the oldest on the spot: 3 of one ledger's 14
+# stale items went that way, one still owed. Now the trim takes only what is over, in an order, and
+# goes over KEEP_ITEMS sooner than take anything else; and a promise over the cap is named to the
+# agent once, in the note its prompt carries, before a turn that says nothing of it closes it.
+group "the ledger: a trim never takes unfinished work, and a promise over the cap is raised first"
+if command -v node >/dev/null 2>&1; then
+  lk="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const h = 3600000, now = 20 * 86400000
+const item = (id, state, more = {}) => ({ id: String(id), text: `ask ${id}`, at: now - h, state, source: 'user', ...more })
+const run = (n, state, from) => Array.from({ length: n }, (_, k) => item(from + k, state))
+const book = items => ({ ...L.emptyLedger(), seq: 1000, items })
+const add = l => L.addItem(l, { text: 'one more ask', at: now, source: 'user', asIs: true })
+const has = (l, ...ids) => ids.map(id => `${id}:${l.items.some(i => i.id === String(id)) ? 'kept' : 'gone'}`).join(' ')
+// 1 is the oldest of 206, and the 205 after it are finished: seven must go
+const fin = add(book([item(1, 'open'), ...run(205, 'done', 2)]))
+out.push(`open ${has(fin, 1, 2, 8, 9, 206, 1001)} ${fin.items.length}`)
+// ...waiting, and on nobody the ledger calls the person: a brief from the lead, and a promise
+const wai = add(book([item(1, 'waiting', { source: 'fleet' }), item(2, 'waiting', { source: 'promise' }), ...run(205, 'done', 3)]))
+out.push(`waiting ${has(wai, 1, 2, 3, 10, 11)} ${wai.items.length}`)
+// one of every state, the most owed oldest, in a full file: which one each new ask pushes out
+let l = book([item(1, 'open'), item(2, 'not-done'), item(3, 'stale'), item(4, 'done'), item(5, 'dropped'), item(6, 'expired'), item(7, 'carried'),
+  item(8, 'moved'), item(9, 'some-later-state'), item(10, 'waiting'), item(11, 'stale'), ...run(L.KEEP_ITEMS - 11, 'open', 12)])
+const went = []
+for (let k = 0; k < 11; k++) { const n = add(l); went.push(l.items.filter(i => !n.items.includes(i)).map(i => i.id).join('+') || '-'); l = n }
+out.push(`order ${went.join(' ')} ${l.items.length}`)
+const all = book(run(205, 'open', 1)), more = add(all)
+out.push(`all-open ${all.items.every(i => more.items.includes(i)) ? 'none lost' : 'lost some'} ${more.items.length}`)
+// what reads a file over KEEP_ITEMS: the calls to the judge, the note and the status note stop where they did
+const big = book(run(405, 'open', 1).map((i, k) => ({ ...i, at: now - 5 * h + k })))
+const calls = L.judgeBatches(big.items)
+out.push(`bounded ${calls.length} ${calls[0][0].id} ${calls.at(-1).at(-1).id} ${L.contextNote(big, now).length <= L.NOTE_MAX ? 'note' : 'long'} ${L.statusNote(big, now).split('\n').filter(x => /^\d+ \(/.test(x)).length}`)
+console.log(out.join('\n'))
+NODE
+)"
+  lkv() { grep "^$1 " <<< "$lk" | head -1 | cut -d' ' -f2-; }
+  is "a full file: the oldest ask, still open, stays; the oldest finished ones go" "1:kept 2:gone 8:gone 9:kept 206:kept 1001:kept 200" "$(lkv open)"
+  is "...and so does one waiting on somebody the ledger does not call the person" "1:kept 2:kept 3:gone 10:gone 11:kept 200" "$(lkv waiting)"
+  is "what goes, in order: finished (done, dropped, expired, carried, moved), then stale, then not-done; never open, waiting or a state it does not know" \
+     "4 5 6 7 8 3 11 2 - - - 203" "$(lkv order)"
+  is "205 open: one more loses none, and the file is over its size" "none lost 206" "$(lkv all-open)"
+  is "405 open: the judge is asked about the newest 200, and the notes keep their size" "20 405 206 note 12" "$(lkv bounded)"
+  lp="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const m = 60000, T = 20 * 86400000
+const WORDS = ['merge the login fix', 'tag the release', 'publish to npm', 'update the docs site', 'rotate the deploy key', 'bump acme-web', 'archive toolbox']
+// A turn that started at `from` and ended at `to`: `st` is what the judge read of each item.
+const end = (l, turnId, from, to, st = {}, promises = []) => L.applyVerdict(l, { items: Object.entries(st).map(([id, status]) => ({ id, status, reason: 'r' })), promises },
+  { nowMs: to, startedAt: from, turnId, promises: 'show' })
+const promise = text => ({ text, same: '' })
+const state = (l, id = '1') => { const i = l.items.find(x => x.id === id); return i.state }
+const why = l => l.items[0].reason || ''
+const names = (l, at) => (L.contextNote(l, at).match(/^More than .*$/m) || [''])[0]
+// the note a prompt at `at` carries, and the mark of it, as register.js makes them
+const tell = (l, at, turnId = '') => L.markRaised(l, L.raiseTargets(l, at).map(i => i.id), { at, turnId }) || l
+let six = L.emptyLedger()
+for (const [k, w] of WORDS.slice(0, 6).entries()) six = end(six, `t${k}`, T + k * m, T + k * m + 1, {}, [promise(w)])
+const A = T + 10 * m
+out.push(`sixth ${state(six)} ${six.items.filter(i => i.state === 'open').length} ${/^More than 5 open promises, .*: 1\. /.test(names(six, A)) ? 'named' : 'silent'} ${/^1 \(you said you would\): merge the login fix$/m.test(L.contextNote(six, A)) ? 'listed' : 'unlisted'}`)
+const told = tell(six, A)
+out.push(`once ${names(told, A + m) || 'silent'} ${state(told)} ${tell(told, A + m) === told ? 'same' : 'marked-again'}`)
+// a turn that ignores it; the same with the file written and read again in between
+const open = { 1: 'open' }
+const left = end(told, 't7', A + 1, A + 2 * m, open)
+const back = L.parseLedger(JSON.stringify(told))
+out.push(`leaves ${state(left)} ${state(end(back, 't7', A + 1, A + 2 * m, open))} ${names(back, A + m) || 'silent'} | ${why(left)}`)
+// not by a turn that began before it was told, nor by one it was never told in, nor by a judge that never read it
+out.push(`stays ${state(end(told, 't6', A - m, A + m, open))} ${state(end(six, 't7', A + 1, A + 2 * m, open))} ${state(end(told, 't7', A + 1, A + 2 * m, { 2: 'open' }))}`)
+// ...but by the turn it was told in the middle of (the first tool result of a delivered prompt)
+out.push(`midturn ${state(end(tell(six, A, 't6'), 't6', A - m, A + m, open))}`)
+// answered: finished, closed by the agent, reported on, or said again; and a report is not asked for twice
+const done = end(told, 't7', A + 1, A + 2 * m, { 1: 'done' })
+const hand = L.closeByAgent(told, '1', 'PR #7', { nowMs: A + m, turnId: 't7' }).ledger
+const rep = end(told, 't7', A + 1, A + 2 * m, { 1: 'in-progress' })
+const said = end(told, 't7', A + 1, A + 2 * m, open, [{ text: 'merge the login fix when green', same: '1' }])
+const next = l => end(l, 't8', A + 3 * m, A + 4 * m, open)
+out.push(`answered ${state(done)} ${state(hand)} ${[rep, said].map(l => `${state(l)}>${state(next(l))}:${names(l, A + 3 * m) || 'silent'}`).join(' ')}`)
+// another promise finished in that turn: five are left, and none has to go
+out.push(`room ${state(end(told, 't7', A + 1, A + 2 * m, { 1: 'open', 3: 'done' }))}`)
+// an Esc may have taken the message back, and the note with it: told again
+const cut = L.markInterrupted(tell(six, A, 't7'), 't7', A + m)
+out.push(`esc ${names(cut, A + m) ? 'named' : 'silent'}`)
+// a long list: five promises at most in the note, the told ones among them, and the rest a count
+let many = { ...L.emptyLedger(), seq: 1000 }
+for (let k = 0; k < 9; k++) many = L.addItem(many, { text: `ask ${k} ` + 'x'.repeat(120), at: A, source: 'user', asIs: true })
+const few = many
+for (let k = 0; k < 12; k++) many = L.addItem(many, { text: `promise ${k} ` + 'y'.repeat(120), at: A, source: 'promise', asIs: true })
+const rows = l => { const n = L.contextNote(l, A), p = n.match(/^\d+ \(you said/gm) || [], q = n.match(/^\d+ \(asked/gm) || []
+  return `${p.length}+${q.length}+${(n.match(/^\+(\d+) more/m) || [, 0])[1]} ${n.length <= L.NOTE_MAX ? 'fits' : `over:${n.length}`}` }
+const only = { ...many, items: many.items.filter(i => i.source === 'promise') }
+out.push(`note ${rows(many)} ${L.raiseTargets(many, A).map(i => i.id).join(',')} | ${rows(only)} | ${rows(L.markRaised(only, only.items.map(i => i.id), { at: A }))} | ${rows(few)}`)
+out.push(`strip ${JSON.stringify(L.requestText(`${L.contextNote(many, A)}\nand bump the version`))}`)
+console.log(out.join('\n'))
+NODE
+)"
+  lpv() { grep "^$1 " <<< "$lp" | head -1 | cut -d' ' -f2-; }
+  is "a sixth promise: the oldest is still open, listed in the note and named as the one that goes" "open 6 named listed" "$(lpv sixth)"
+  is "...named once: the next note says nothing of it, and it is still open" "silent open same" "$(lpv once)"
+  is "...and a turn that ends without a word of it closes it, saying it was raised; written and read again in between, the same, and not raised twice" \
+     "stale stale silent | over the cap of 5 open promises: raised to the agent, and a turn ended without an answer" "$(lpv leaves)"
+  is "...not a turn that began before it was raised, nor one it was never raised in, nor a judge that did not read it" "open open open" "$(lpv stays)"
+  is "...while the turn it was raised in the middle of does" "stale" "$(lpv midturn)"
+  is "answered, it closes as answered, or stays when the turn reports on it or says it again, and is not raised a second time" \
+     "done done open>open:silent open>open:silent" "$(lpv answered)"
+  is "...and stays when another promise made room" "open" "$(lpv room)"
+  is "an interrupted turn may never have shown it: raised again" "named" "$(lpv esc)"
+  is "the note keeps its size: five promises at most, the raised among them, the rest a count" \
+     "3+3+15 fits 1010,1011,1012 | 5+0+7 fits | 5+0+7 fits | 0+8+1 fits" "$(lpv note)"
+  is "...and quoted back, all of it is stripped from the request" '"and bump the version"' "$(lpv strip)"
+else
+  skip "the ledger: a trim never takes unfinished work, and a promise over the cap is raised first" "node missing"
 fi
 
 # ── an answer in the person's own words closes what it answers, and nothing else does ──────
