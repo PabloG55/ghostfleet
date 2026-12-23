@@ -1813,8 +1813,9 @@ async function ledgerPromptSubmit($, e, next) {
     const base = answered ? answered.ledger : l
     seen = answered && answered.note ? answered : null
     // An answer to that list is one message about other turns' questions: one item, saying what it
-    // answered (`about`, for the judge), and never a reply folded into the last turn's.
-    if (seen) return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), whole: true, about: seen.about }, ids, made) || base
+    // answered (`about`, for the judge), and never a reply folded into the last turn's. One that
+    // answered none of it is what it says: numbered requests, an item each, as any other message.
+    if (seen) return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), whole: seen.ids.length > 0, about: seen.about }, ids, made) || base
     // A message that settled a question is that question's answer on record (ownerAnswers);
     // quoted as `asked` on the reply too, it would be the same decision twice.
     return addPrompt(base, { text: e.text, at, turnId: e.turnId || '', source, queued: Boolean(e.turnId), choiceTurn, asked: answered ? '' : choiceAsked, ...(source === 'fleet' ? { whole: true, readOnly: via && via.readOnly } : {}) }, ids, made)
@@ -1982,7 +1983,7 @@ async function ledgerDelivery($, p) {
     const answered = source === 'user' ? settlePerson(l, p.text, { at, choiceTurn: askTurnOf(l), view }) : null
     const base = answered ? answered.ledger : l
     p.viewNote = (answered && answered.note) || ''
-    if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: true, about: answered.about, readOnly: p.readOnly }, ids, made) || base
+    if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: answered.ids.length > 0, about: answered.about, readOnly: p.readOnly }, ids, made) || base
     return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
   if (source === 'user') notePerson(p.text)

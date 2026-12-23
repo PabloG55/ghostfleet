@@ -7595,8 +7595,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 231 ] && ok "mod: ...and all 231 tests ran" \
-      || bad "mod: ...and all 231 tests ran" ">= 231 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 235 ] && ok "mod: ...and all 235 tests ran" \
+      || bad "mod: ...and all 235 tests ran" ">= 235 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -22197,6 +22197,12 @@ const state = r => (r ? r.ledger : l).items.filter(i => i.source === 'question')
 // every number it shows answers the row that shows it
 say('each', v.ids.map((id, k) => (L.answerFromView(l, (k + 1) + ': b', { at: now, view }) || { ids: [] }).ids.join('+') === id).join(','))
 say('two', state(L.settlePerson(l, '2', { at: now, choiceTurn: 't7', view })))
+// numbered lines of new work, right after the list and a turn later; then lines that do answer
+const shut = t => ['front', 'later'].map(chat => state(L.settlePerson(l, t, { at: now, choiceTurn: '', view: { ...view, chat } }))).join('/')
+const open3 = '2:open,5:open,7:open/2:open,5:open,7:open'
+say('work', ['1. fix the login page\n2. add a dark mode', 'please do these:\n1. fix the login page\n2. add a dark mode', '1. fix the login page', '1- fix the login page',
+  '1. use a dark theme\n2. drop the old login page', '3. a dark mode', 'row 3 is misaligned in the table'].filter(t => shut(t) !== open3).map(t => t.replace(/\n/g, ' ')).join('|') || 'none')
+say('said', ['1. yes', '3. b', '2: next week'].map(shut).join(' '))
 say('unlisted', state(L.settlePerson(l, '1', { at: now, choiceTurn: 't7', view: null })))
 let over = 0, lead = 0, named = 0
 const s = L.ledgerSummary(l, now)
@@ -22224,6 +22230,9 @@ NODE
   is "...\"all\" lists everything open, theirs first" "5:2,5,7,1,3" "$(ovv all)"
   is "every number it shows answers the row that shows it" "true,true,true" "$(ovv each)"
   is "\"2\" after it answers its second row, not a question the last turn numbered" "2:open,5:done,7:open" "$(ovv two)"
+  is "a numbered list of new work typed after it closes none of its rows, right after or a turn later" "none" "$(ovv work)"
+  is "...while \"1. yes\", \"3. b\" and \"2: next week\" answer theirs in both" \
+     "2:done,5:open,7:open/2:done,5:open,7:open 2:open,5:open,7:done/2:open,5:open,7:done 2:open,5:done,7:open/2:open,5:done,7:open" "$(ovv said)"
   is "...and with no list printed, a number is the last turn's as before" "2:open,5:open,7:done" "$(ovv unlisted)"
   is "the band: fits every width on one row, their count first, /ledger named from 24 columns" "0/0/0" "$(ovv band)"
   is "/ledger at 34 columns has no line past them, nor has its \"all\"" "0/0" "$(ovv narrow)"

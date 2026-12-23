@@ -2,7 +2,7 @@
 // request becomes an item, one judge call per answered turn closes what the final text
 // addressed, and what is left gets ONE re-prompt, never a second, never after an Esc.
 import { test, expect, mock } from 'claude-code/testing'
-import { upgradeForYou, parseLedger, askOwner, emptyLedger, listing, answerFromView, turnQuestions } from '../hooks/ledger.js'
+import { upgradeForYou, parseLedger, askOwner, emptyLedger, listing, answerFromView, settlePerson, requestAsks, turnQuestions } from '../hooks/ledger.js'
 
 const DIR = '/fleet'
 const ID = 'sess-1'
@@ -2378,6 +2378,76 @@ test('"yes", a letter and "yes to all" speak to the list only while nothing has 
   expect([got('2', { chat: '' }), got('4', {}), got('3 b', { ids: ['2', '5', '1'], yours: 2 })]).toEqual([null, null, null])
 })
 
+// A numbered list typed after /ledger is as often new work as answers. "1. fix the login page" and
+// "2. add a dark mode" closed rows 1 and 2, recorded as what the person had decided about them.
+const VIEW = { ids: ['2', '5', '7'], yours: 3 }
+const closes = (text: string, view: object = VIEW, ledger = MIXED) => ['front', 'later'].map(chat => {
+  const r = settlePerson(parseLedger(ledger), text, { at: 1_000_000, choiceTurn: '', view: { ...view, chat } })
+  return r ? r.ids.map((id: string) => id + (r.ledger.items.find((i: any) => i.id === id).answer.option || '')).join(',') : ''
+}).join('/')
+const only = (options: object[]) => JSON.stringify({ v: 1, seq: 9, forYouV: 99, items: [ask('7', 'What happens to the v1 routes?', 500_000, { options })] })
+const ONE = { ids: ['7'], yours: 1 }
+
+test('numbered lines that are requests of their own close nothing on the list, right after it or later', () => {
+  for (const t of [
+    '1. fix the login page\n2. add a dark mode', 'please do these:\n1. fix the login page\n2. add a dark mode', '1. fix the login page',
+    '1) fix the login page\n2) add a dark mode', '1- fix the login page\n2- add a dark mode', '1.- arregla el login\n2.- modo oscuro', '1a. fix the login page',
+    // each opens with a word an answer opens with, or is, and goes on as a request
+    '1. use a dark theme\n2. drop the old login page', '1. merge #12 once green', '1. OK button is cut off', '2. all pages need a footer',
+    '1. si el login falla muestra el error', '2. no dark mode when printing', '3. a dark mode', '3. add postgres to the acme-web docs',
+    'row 3 is misaligned in the table', 'question 2 in the survey has a typo', 'ok for 2 days',
+  ]) expect([t, closes(t)]).toEqual([t, '/'])
+  // the only row, its options numbers: a new list's "1." is no option 1
+  const numbered = only([{ key: '1', text: 'keep them a month' }, { key: '2', text: 'turn them off' }])
+  for (const t of ['1. fix the login page\n2. add a dark mode', '2. add a dark mode', '1. 2 new pages']) expect([t, closes(t, ONE, numbered)]).toEqual([t, '/'])
+  expect(closes('1. no dark mode when printing', ONE, only([{ key: 'yes', text: 'Yes, turn them off' }, { key: 'no', text: 'No, hold them' }]))).toBe('/')
+})
+
+test('...and lines that answer still do: the row alone, its option, an answer word, or words after a colon', () => {
+  for (const [t, ids] of [
+    ['1', '2'], ['1.', '2'], ['1. yes', '2'], ['1. sí', '2'], ['1. done', '2'], ['1. done, rotated it', '2'], ['1. yes do it', '2'], ['1. ok go ahead', '2'],
+    ['2. no, 7 days', '5'], ['2. drop it', '5'], ['no to 2', '5'], ['2: next week', '5'], ['2: fix it next week', '5'], ['question 2: 30 days', '5'],
+    ['3. b', '7b'], ['3b', '7b'], ['3 b but only on staging', '7b'], ['3 a please', '7a'], ['3. postgres', '7b'], ['3. use postgres', '7b'], ['3. the second one', '7b'],
+    ['1. yes\n2. no\n3. b', '2,5,7b'], ['1. fix the login page\n2. yes', '5'],
+  ]) expect([t, closes(t)]).toEqual([t, `${ids}/${ids}`])
+  const numbered = only([{ key: '1', text: 'keep them a month' }, { key: '2', text: 'turn them off' }])
+  for (const [t, ids] of [['2', '72'], ['2. turn them off', '72'], ['2, but later', '72'], ['1. keep them', '71']]) expect([t, closes(t, ONE, numbered)]).toEqual([t, `${ids}/${ids}`])
+})
+
+test('a list of new work typed after /ledger is recorded as that work, and the session is not told it answers anything', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  const requests = () => book(w).items.filter((i: any) => i.source === 'user' && Number(i.id) > 9).map((i: any) => `${i.text}:${i.state}${i.about ? ':about' : ''}`)
+  await led($)
+  const work = 'please do these:\n1. fix the login page\n2. add a dark mode'
+  await type($, work)
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  // an item each, exactly as the same message is recorded with no list printed
+  expect(requests()).toEqual(requestAsks(work).map((t: string) => `${t}:open`))
+  expect(requests().slice(-2)).toEqual(['fix the login page:open', 'add a dark mode:open'])
+  const told = notes(w)[notes(w).length - 1]
+  expect(told).toContain('Nothing in the message was taken as an answer to that list')
+  expect(told).toContain('1 = ledger item 2, "Rotate the staging key in the acme-web dashboard": STILL OPEN. What they wrote as 1 does not read as an answer to it: it is a request of its own')
+  expect(told).toContain('Do what the message asks.')
+  expect(told).not.toContain("The person's message answers the list")
+  expect(told).not.toContain('already recorded and closed')
+  // a turn later the list still stands, and a list of work still closes none of it
+  await turnOf($, clock, 't1', 'how is the build?', 'Green on every leg.')
+  await type($, '1. use a dark theme\n2. drop the old footer')
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  // one of each: the answer is closed, the rest is still asked for, and the note tells them apart
+  await led($)
+  await type($, '1. done\n2. speed up the acme-web build')
+  expect(stateOf(w)).toBe('2:done 5:open 7:open')
+  expect(requests().pop()).toBe('1. done 2. speed up the acme-web build:open:about')
+  const both = notes(w)[notes(w).length - 1]
+  expect(both).toContain('1 = ledger item 2, "Rotate the staging key in the acme-web dashboard": answered, done')
+  expect(both).toContain('2 = ledger item 5, "Should billing-svc keep the webhook log for 30 days?": STILL OPEN. What they wrote as 2')
+  expect(both).toContain('Read the other numbers in their message by that list.')
+  // row 1 is closed now: a new "1." says nothing about it
+  await type($, '1. rename the toolbox scripts')
+  expect(notes(w)[notes(w).length - 1]).not.toContain('answered from /ledger')
+})
+
 test('the commands take the numbers the list shows; "#7" is the item\'s own id, and so is a number after history', async ($, on) => {
   const { clock, w } = await mixed($, on)
   await led($)
@@ -2399,6 +2469,15 @@ test('the owner\'s "2" from their phone answers the same row of the list', async
   await clock.advance(5_000)
   expect(w.submitted.map(e => e.text)).toEqual(['2: 30 days is right'])
   expect(stateOf(w)).toBe('2:open 5:done 7:open')
+})
+
+test('...and their list of new work from the phone closes no row, and is an item each', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  await led($)
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: '1. fix the login page\n2. add a dark mode', kind: 'owner' }))
+  await clock.advance(5_000)
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  expect(book(w).items.filter((i: any) => Number(i.id) > 9).map((i: any) => `${i.text}:${i.source}:${i.state}`)).toEqual(['fix the login page:user:open', 'add a dark mode:user:open'])
 })
 
 test('the band leads with what waits on the person and names /ledger, at every width it fits, on one row', async ($, on) => {

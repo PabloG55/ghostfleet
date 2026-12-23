@@ -2036,7 +2036,11 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   **The numbers are the ones an answer resolves to.** `2`, `2 b` or `2: next week`, typed there or
   sent from the phone, answers row 2 of the list as it was printed: a row answered since keeps its
   number. This holds until a later turn asks something or ends on numbered lines of its own; then a
-  number means that turn's again. While nothing has come between, "yes" or a lone letter answers a
+  number means that turn's again. Words after a number answer only when they are an answer: its
+  option (`2. postgres`), an answer word (`2. yes`, `2. drop it`), or anything after the colon the
+  list tells you to type. `1. fix the login page` is a request of its own, in every state of the
+  list: the row stays open, the request is recorded as one, and the session is told it answered
+  nothing and to ask if in doubt. `2 - next week` is read that way too. While nothing has come between, "yes" or a lone letter answers a
   list of one, and "yes to all" the whole list. A number alone on a row that has options picks none
   of them, so the row stays open and the session is told to ask which. The session is told which item
   each number was, because the list is on the screen and not in its conversation. `/ledger answer`,
