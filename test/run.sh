@@ -9001,10 +9001,23 @@ if [ -d "$CP" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2
      "$(cpitems "$CN" | paste -sd'|' -)"
   is "...the waiting one with its context, and where it came from" "the billing-svc restore needs it|waits on the person|copied from $CO|3" \
      "$(jq -r '.items[3] | [.context, .progress.reason, .movedFrom.dir, .movedFrom.id] | join("|")' "$CPC/fleet/$CN.ledger" 2>/dev/null)"
+  # Offered for review, not taken as plainly open: nobody closed anything in the ledger left behind.
+  cpreview() { node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.parseLedger(fs.readFileSync('$CPC/fleet/$CN.ledger', 'utf8')); $1
+    console.log(L.reviewNote(l).split('\n').slice(1).join(' ').split(',')[0] || '-');" 2>&1; }
+  is "...the session is asked to check the two that came, and not its own" "2 items (3-4) came from the earlier conversation" "$(cpreview '')"
+  is "...once: told, it is not asked again"               "-" "$(cpreview 'l = L.markReviewTold(l, 1);')"
+  is "...and never about one it has closed"               "1 item (4) came from the earlier conversation" "$(cpreview "l.items[2].state = 'done';")"
   is "...and the old ledger owes none of them"            "1 moved|2 done|3 moved|4 moved|5 not-done" "$(cpitems "$CO" | cut -d' ' -f1,2 | paste -sd'|' -)"
   is "...said in the log, once"                           "1" "$(grep -c "its process is in $CN, not $CO" "$CPC/fleet/slot-claim.log" || true)"
   CPB="$(cpsum)"; cplast; cpres >/dev/null
   is "copy: a second pass over the same state adds nothing" "$CPB $CN" "$(cpsum) $(cpid)"
+
+  # By hand, for a session restarted before its first turn on this code: the same carry.
+  cpstate requestSessionId
+  is "carry --copied: the same two, and the same question" "carried 2 item(s) 2 items (3-4) came from the earlier conversation" \
+     "$(cpenv node "$ROOT/lib/rotate.mjs" carry --dir "$CPC/fleet" --slot master --from "$CO" --to "$CN" --copied) $(cpreview '')"
 
   # ── /branch stamps its rows another way ──
   cpstate forkedFrom; cpnote master "$CN"; cpres >/dev/null
