@@ -35,6 +35,9 @@
 //            Never a `fleet` item, which is owed to the session that sent it, and never a
 //            promise, which is the agent's own word. It never expires: it stays until the
 //            person answers it or it is dropped (see FOR YOU)
+//   plain    { text, at, by? }: what the item is ABOUT, for a person reading it out of the message it
+//            came from (WHAT AN ITEM IS ABOUT, below). `by` is who said so: 'judge', 'turn' (quoted
+//            from the turn, no model), and absent when the session that asked wrote it
 //   explain  { askedAt, at?, text?, lang } on a for-you item: the person asked the session that
 //            raised it to explain it in plain words, and what it said (explainPrompt)
 //   gated    true once the gate has re-prompted about it: at most once per item, ever
@@ -727,8 +730,9 @@ export const EARLIER_CHARS = 1500
 // `forPerson`: what is already open for the person, so a line the turn asks of them again is named
 // (`same`) rather than added twice. `relist`: a waiting-on-you list held for pairing (captureForYou),
 // { items: [{ text }], old: [{ id, text }] }. `person`: on a turn the person's own message started,
-// that message and what is still open for them (personView), to say which it answers.
-export function judgePrompt(items, turn, { promises, earlier = [], openPromises = [], forPerson = [], relist = null, person = null }) {
+// that message and what is still open for them (personView), to say which it answers. `context`: on a
+// turn that asks the person something, what to say each ask is about (contextWanted).
+export function judgePrompt(items, turn, { promises, earlier = [], openPromises = [], forPerson = [], relist = null, person = null, context = null }) {
   const blocks = typeof turn === 'string' ? [turn] : turn || []
   const tail = turnText(blocks, ANSWER_CHARS)
   const final = blocks.length > 1 ? `the LAST block (${blocks.length} of ${blocks.length})` : 'the message'
@@ -788,13 +792,31 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
         ...relist.old.map(i => `${i.id}: ${excerpt(i.text, 160)}`),
         'Pair each N line with the earlier item it restates (the same thing asked of the person, in other words) in "relisted". A line that asks something different is left unpaired; [] if none.']
       : []),
+    ...(context ? ['', ...contextSection(context, { promises, relist: Boolean(relist && relist.items.length && relist.old.length) })] : []),
     ...(person && person.items.length ? ['', ...personSection(person)] : []),
     '',
     'Reply with ONLY this JSON, no prose, no code fence:',
-    `{"items":[{"id":"<id>","status":"done|in-progress|not-done|open","reason":"<at most 12 words>"}],"waitingOnPerson":false,"promises":[${promises === 'off' ? '' : '{"text":"<at most 12 words>","by":"agent|person|other","same":"<open promise, in-progress item or waiting-on-the-person id, or empty>"}'}]${
+    `{"items":[{"id":"<id>","status":"done|in-progress|not-done|open","reason":"<at most 12 words>"${context ? ',"context":"<only when it waits on the person>"' : ''}}],"waitingOnPerson":false,"promises":[${promises === 'off' ? '' : `{"text":"<at most 12 words>","by":"agent|person|other","same":"<open promise, in-progress item or waiting-on-the-person id, or empty>"${context ? ',"context":"<only when by is person>"' : ''}}`}]${
       relist && relist.items.length && relist.old.length ? ',"relisted":[{"new":"N1","old":"<id>"}]' : ''}${
-      person && person.items.length ? ',"answered":[{"id":"Q<id>","words":"<the part of the person\'s message that answers it, copied exactly>","option":"<the key of the option those words pick, or empty>"}]' : ''}}`,
+      person && person.items.length ? ',"answered":[{"id":"Q<id>","words":"<the part of the person\'s message that answers it, copied exactly>","option":"<the key of the option those words pick, or empty>"}]' : ''}${
+      context && (context.items.length || (relist && relist.items.length && relist.old.length)) ? ',"contexts":[{"id":"<C or N id>","text":"<its context, or empty>"}]' : ''}}`,
   ].join('\n')
+}
+
+// WHAT EACH ASK IS ABOUT, in the judge's own call (see WHAT AN ITEM IS ABOUT): the lines this turn
+// asked are `C<id>`, so none reads as an item to judge. Only the turn's words count, and "" is an
+// answer: an ask nobody explained falls back to what stands over it and what the person had asked.
+export const CONTEXT_WORDS = 45
+function contextSection({ items, lang }, { promises, relist }) {
+  return [
+    `CONTEXT. The person reads each thing asked of them on its own, later, without this turn in front of them. For each one listed here write, in ${lang === 'es' ? 'SPANISH' : 'ENGLISH'} and in plain words, at most ${CONTEXT_WORDS} words saying what work it comes from, what is being decided, and what each answer causes:`,
+    ...(items.length ? ['- each of these lines, which this turn asked them, in "contexts" by its id:',
+      ...items.map(i => `  C${i.id}: ${excerpt(i.text, 200)}${i.options && i.options.length ? ` [options: ${i.options.map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')}]` : ''}`)] : []),
+    ...(relist ? ['- each N line above, in "contexts" by its N id'] : []),
+    ...(promises === 'off' ? [] : ['- each "by":"person" line you put in "promises", as its "context"']),
+    '- each item you judge as waiting on the person, as its "context"',
+    'Take it ONLY from what THIS TURN says. Never add a reason, an effect, a name or a number it does not state, and never guess one: give only the parts it states, and "" for a line it says nothing about beyond the line itself. Do not repeat the question, and name no commit.',
+  ]
 }
 
 // WHAT THE PERSON ANSWERED IN THEIR OWN WORDS. A question the agent asked them closed only when
@@ -837,7 +859,8 @@ const ITEM_OBJ = /\{[^{}]*"id"[^{}]*\}/g
 const STATUSES = ['done', 'in-progress', 'not-done', 'open']
 // `asked`: the ids the person section showed (`Q<id>` there). A cut-off reply answers none of
 // them: what the judge never finished saying closes nothing of the person's.
-export function parseVerdict(text, ids, asked = []) {
+// `turn`: the text the judge read. A context holding a figure that is not in it is dropped (grounded).
+export function parseVerdict(text, ids, asked = [], turn = null) {
   const s = String(text || '')
   const a = s.indexOf('{'), b = s.lastIndexOf('}')
   if (a < 0) return null
@@ -854,16 +877,20 @@ export function parseVerdict(text, ids, asked = []) {
     const pm = s.match(/"promises"\s*:\s*(\[[^\]]*\])/)
     let promises = []
     if (pm) try { promises = JSON.parse(pm[1]) } catch {}
-    v = { items: found, promises, waitingOnPerson: /"waitingOnPerson"\s*:\s*true/.test(s) }
+    v = { items: found, promises, waitingOnPerson: /"waitingOnPerson"\s*:\s*true/.test(s), contexts: found }
     partial = true
   }
   const known = new Set(ids)
+  const about = t => {
+    const c = typeof t === 'string' ? excerpt(t, CONTEXT_CHARS) : ''
+    return c && (turn === null || grounded(c, turn)) ? { context: c } : {}
+  }
   const items = []
   for (const it of v.items) {
     if (!it || !known.has(String(it.id))) continue
     const status = String(it.status || '')
     if (!STATUSES.includes(status)) continue
-    items.push({ id: String(it.id), status, reason: excerpt(it.reason, 120) })
+    items.push({ id: String(it.id), status, reason: excerpt(it.reason, 120), ...about(it.context) })
   }
   if (partial && !items.length) return null
   // Each promise as { text, same? }: a plain string (the shape before `same`) is a new one, and
@@ -877,15 +904,17 @@ export function parseVerdict(text, ids, asked = []) {
     .map(p => ({ text: excerpt(p.text, 120), ...(p.same ? { same: String(p.same) } : {}) }))
     .filter(p => p.text && !addressedToPerson(p.text) && !waitsOnPerson(p.text)).slice(0, 3)
   const forPerson = said.filter(theirs)
-    .map(p => ({ text: excerpt(p.text, 160), ...(p.same ? { same: String(p.same) } : {}) }))
+    .map(p => ({ text: excerpt(p.text, 160), ...(p.same ? { same: String(p.same) } : {}), ...about(p.context) }))
     .filter(p => p.text && !waitsOnPerson(p.text)).slice(0, 8)
+  const contexts = (Array.isArray(v.contexts) ? v.contexts : []).filter(p => p && /^[CN]\d+$/i.test(String(p.id ?? '').trim()))
+    .map(p => ({ id: String(p.id).trim().toUpperCase(), ...about(p.text) })).filter(p => p.context)
   const relisted = (Array.isArray(v.relisted) ? v.relisted : []).filter(p => p && typeof p === 'object')
     .map(p => ({ new: String(p.new ?? ''), old: String(p.old ?? '') })).filter(p => p.new && p.old)
   const shown = new Set(asked.map(String))
   const answered = partial ? [] : (Array.isArray(v.answered) ? v.answered : []).filter(p => p && typeof p === 'object')
     .map(p => ({ id: String(p.id ?? '').trim().replace(/^Q/i, ''), words: String(p.words ?? '').slice(0, 600), option: String(p.option ?? '').trim().toLowerCase() }))
     .filter(p => shown.has(p.id))
-  return { items, promises, forPerson, relisted, answered, waitingOnPerson: v.waitingOnPerson === true, ...(partial ? { partial: true } : {}) }
+  return { items, promises, forPerson, relisted, answered, waitingOnPerson: v.waitingOnPerson === true, ...(contexts.length ? { contexts } : {}), ...(partial ? { partial: true } : {}) }
 }
 
 // The judge asks about at most JUDGE_BATCH items per call, the newest first. One verdict is
@@ -896,6 +925,10 @@ export function parseVerdict(text, ids, asked = []) {
 // The budget is a ceiling, not a cost: a call is billed for what it writes.
 export const JUDGE_BATCH = 10
 export const JUDGE_TOKENS = 1500
+// ...and room for the contexts, on a turn that asks the person something: CONTEXT_ITEMS lines of
+// CONTEXT_WORDS words, over what the verdicts take.
+export const CONTEXT_ITEMS = 8
+export const CONTEXT_TOKENS = 1200
 export function judgeBatches(items, n = JUDGE_BATCH) {
   const newest = [...items].sort((x, y) => (Number(y.at) || 0) - (Number(x.at) || 0) || Number(y.id) - Number(x.id))
   const out = []
@@ -1115,11 +1148,12 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist 
       return { ...i, state: v.status, closedAt: nowMs, closedBy: 'judge', ...(v.reason ? { reason: v.reason } : {}) }
     }),
   }
-  // The judge's half of FOR YOU (captureForYou): the list it was shown to pair, then what it read
-  // as asked of the person, then each held request's step, which may be one of those.
+  // The judge's half of FOR YOU (captureForYou): what each ask is about, then the list it was shown to
+  // pair, then what it read as asked of the person, then each held request's step, maybe one of those.
+  if (forPerson) next = giveContexts(next, verdict.contexts, { at: nowMs, turnId })
   if (relist && next.relist && next.relist.turnId === turnId) next = resolveRelist(next, verdict.relisted, { at: nowMs })
   if (forPerson && promises !== 'off') next = personAsks(next, verdict.forPerson, { at: nowMs, turnId })
-  next = linkSteps(next, turnId, nowMs)
+  next = linkSteps(next, turnId, nowMs, new Map(verdict.items.filter(i => i.context).map(i => [i.id, i.context])))
   if (promises === 'off') return next
   const openP = () => next.items.filter(i => i.source === 'promise' && i.state === 'open')
   const close = (ids, reason) => {
@@ -1327,14 +1361,14 @@ function awaitsHeld(items) {
 // judge's note, so the person sees what to do and never the request itself. A lead's brief is not
 // held on the owner (see FOR YOU), and a promise is the agent's own word: neither gets one.
 const owes = i => i.source !== 'fleet' && i.source !== 'promise' && i.source !== QUESTION
-export function linkSteps(ledger, turnId, nowMs) {
+export function linkSteps(ledger, turnId, nowMs, contexts = new Map()) {
   if (!turnId) return ledger
   const held = ledger.items.filter(i => i.state === 'waiting' && owes(i) && i.progress && i.progress.turnId === turnId && !awaiting(i))
   let next = ledger
-  for (const h of held) next = stepFor(next, h, { turnId, at: nowMs })
+  for (const h of held) next = stepFor(next, h, { turnId, at: nowMs, context: contexts.get(h.id) })
   return next
 }
-function stepFor(ledger, h, { turnId, at }) {
+function stepFor(ledger, h, { turnId, at, context = '' }) {
   const open = ledger.items.filter(forYou)
   const note = personNote(h.progress && h.progress.reason)
   const named = open.filter(q => sameAsk(q.text, `${h.text} ${note}`) || (note && sameAsk(q.text, note)))
@@ -1344,7 +1378,8 @@ function stepFor(ledger, h, { turnId, at }) {
   if (!ids.length) {
     if (!note) return ledger
     // As old as the wait it names: a request held a day has asked the person for a day.
-    next = addAsk(next, { text: excerpt(note), via: 'step' }, { at: Number(h.progress && h.progress.at) || at, turnId }, ids)
+    const since = Number(h.progress && h.progress.at) || at
+    next = addAsk(next, { text: excerpt(note), via: 'step', plain: (saysAbout(h) && h.plain) || judged(context, since) || stepPlain(ledger, h, since) }, { at: since, turnId }, ids)
   }
   return { ...next, items: next.items.map(i => (i.id === h.id ? { ...i, awaits: ids } : i)) }
 }
@@ -1440,7 +1475,7 @@ export function turnQuestions(answer) {
       if (open && ind >= seg.indent + 2) { last.more.push(tidy(line)); seg.end = k; continue }
       if (!open || n <= last.n) {
         if (open) seg.closed = true
-        seg = { lead: leadAt(k), indent: ind, items: [], end: k, closed: false }
+        seg = { lead: leadAt(k), top: k, indent: ind, items: [], end: k, closed: false }
         segs.push(seg)
       }
       seg.items.push({ n, text: tidy(m[3]), subs: [], more: [] })
@@ -1461,9 +1496,11 @@ export function turnQuestions(answer) {
   const asks = it => ASKS.test(it.text) || it.more.some(l => ASKS.test(l))
   const qs = last.items.filter(asks)
   if (qs.length) {
+    const over = overList(lines, last.top)
     return qs.slice(0, QUESTIONS_MAX).map(it => ({
       n: it.n, text: excerpt([it.text, ...it.more].join(' ')),
       ...(it.subs.length ? { options: it.subs.slice(0, 8).map(o => ({ key: o.key, text: excerpt(o.text, 120) })) } : {}),
+      ...(over ? { over } : {}),
     }))
   }
   const above = last.lead && ASKS.test(last.lead) ? last.lead : ''
@@ -1472,7 +1509,125 @@ export function turnQuestions(answer) {
   // A pick asked under the list reads with the line that led into it: "Two ways to do it: …
   // Which do you prefer?" says what is being picked; "Which do you prefer?" alone does not.
   const text = above || !last.lead ? ask : `${last.lead.replace(/[:\s]+$/, '')}: ${ask}`
-  return [{ text: excerpt(text), options: last.items.map(it => ({ key: String(it.n), text: excerpt(it.text, 120) })) }]
+  const over = overList(lines, last.top, last.lead)            // its lead line is in its text already
+  return [{ text: excerpt(text), options: last.items.map(it => ({ key: String(it.n), text: excerpt(it.text, 120) })), ...(over ? { over } : {}) }]
+}
+
+// ── WHAT AN ITEM IS ABOUT ────────────────────────────────────────────────────────
+// A for-you item was one line lifted out of its message, and the person reads it with that message
+// gone: "Once the hold is live, can I put it on acme-web and toolbox? I recommend yes." says neither
+// what the hold is nor what a yes does. So an item is made WITH what it is about, in `plain`, by the
+// one who knows best among those that said anything:
+//   the session that asked   `why` of fleet-ledger ask, `--context` of fleet-ledger add (ledger_add)
+//   the judge                by 'judge': from the turn's own words, in the call it makes anyway
+//                            (contextSection), put on the items it was shown (giveContexts)
+//   the turn itself          by 'turn', no model: the heading or paragraph right over the list
+//                            (overList) and the person's request that turn answered (requestOf), each
+//                            quoted. This is what an item has when the judge is off, fails or says ""
+// NOTHING IS MADE UP: a judge's context with a figure the turn does not hold is dropped (grounded),
+// and an item nobody said anything about has none, which every reader draws as nothing at all.
+//   Each only ever replaces a weaker one, and a line listed again keeps what it has: "still waiting:
+// 2" explains nothing, and is the turn most likely to be re-listing it.
+//   An item from before this has no `plain`. forYouItems works the third one out as it reads, from
+// the request the file still holds, and writes nothing.
+export const CONTEXT_CHARS = 400
+const OVER_CHARS = 240
+const REQUEST_CHARS = 160
+const YOU_ASKED = { en: 'You asked', es: 'Pediste' }
+const saysAbout = i => Boolean(i && i.plain && String(i.plain.text || '').trim())
+// Still to be said by somebody who knows: nothing yet, or only what the turn itself gave.
+const unexplained = i => !saysAbout(i) || i.plain.by === 'turn'
+const betters = (plain, i) => Boolean(plain) && (!saysAbout(i) || (i.plain.by === 'turn' && plain.by !== 'turn'))
+const judged = (context, at) => (context ? { text: context, at, by: 'judge' } : null)
+// Every number of two digits or more in `text` is in `source`. All a check without a model can say
+// about a sentence, and a figure nobody wrote is the invention that would be believed.
+export function grounded(text, source) {
+  const has = new Set(String(source || '').match(/\d{2,}/g) || [])
+  return (String(text || '').match(/\d{2,}/g) || []).every(n => has.has(n))
+}
+// A label over a list that names the list and nothing else: "Two calls before I go on:",
+// "## Questions for you", "Dos preguntas:". Every word is one of these, or it says something.
+const LABEL_WORDS = new Set(('a an the my your some these those one two three four five six seven eight nine ten few several couple '
+  + 'open quick last remaining more other first next still only just and or question questions decision decisions call calls thing things '
+  + 'item items option options ask asks point points choice choices for from to of on before after i go we you me need needs needed left '
+  + 'here is are there have waiting status summary update done now '
+  + 'el la los las un una unos unas mi tu tus su dos tres cuatro cinco seis siete ocho nueve diez abiertas abiertos pendiente pendientes '
+  + 'pregunta preguntas decision decisiones cosa cosas punto puntos opcion opciones duda dudas para de por ti antes seguir que necesito '
+  + 'me faltan falta quedan queda estado resumen listo hecho y o').split(' '))
+const saysNothing = line => {
+  const h = forYouHeading(line)
+  if (h && !h.inline && !h.about) return true
+  const words = fold(tidy(line)).replace(/^#+\s*/, '').split(/[^a-z0-9]+/).filter(Boolean)
+  return words.length <= 9 && words.every(w => LABEL_WORDS.has(w) || /^\d+$/.test(w))
+}
+const isHeading = line => /^\s*#{1,6}\s+\S/.test(line) || /^\s*(\*\*|__)(?:(?!\1).)+\1\s*:?\s*$/.test(line)
+const overText = t => tidy(String(t).replace(/^\s*#{1,6}\s+/, '').replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')).replace(/\s*[:：]$/, '')
+// The heading or the paragraph right over line `k`, word for word, and the heading over that
+// paragraph. A label that only announces the list is stepped over, and so is `used`, a line already
+// in the item's text. Anything else in between (another list, a table, a quote) means nothing stands
+// over it: what is further up is about something else.
+function overList(lines, k, used = '') {
+  let j = k - 1
+  const up = () => { while (j >= 0 && !lines[j].trim()) j-- }
+  up()
+  for (let n = 0; n < 2 && j >= 0 && !LIST_LINE.test(lines[j]) && ((used && tidy(lines[j]) === used) || saysNothing(lines[j])); n++) { j--; up() }
+  if (j < 0) return ''
+  if (isHeading(lines[j])) return excerpt(overText(lines[j]), OVER_CHARS)
+  const block = []
+  while (j >= 0 && lines[j].trim() && !LIST_LINE.test(lines[j]) && !isHeading(lines[j])) block.unshift(lines[j--])
+  if (!block.length || /^(?:\s{2,}|\t|\s*[|>])/.test(block[0])) return ''
+  const text = overText(block.join(' '))
+  up()
+  const head = j >= 0 && isHeading(lines[j]) && !saysNothing(lines[j]) ? overText(lines[j]) : ''
+  return excerpt(head ? `${head}: ${text}` : text, OVER_CHARS)
+}
+// What the person had asked for, in their words: a request, never a "go ahead", an answer to a
+// question before it, or a paste.
+const ownRequest = text => {
+  const t = oneLine(String(text || '').replace(/\[\+ pasted text\]/g, ' '))
+  return !t || pasteOnly(t) || ackOnly(t) || wordsIn(t) < 3 || answerRefs(t).length ? '' : t
+}
+// ...the request turn `turnId` was answering. A message that asked several things made several items:
+// the one this ask restates when there is one, else all of them. One typed over the running turn is
+// that turn's only when nothing else started it.
+function requestOf(ledger, turnId, about) {
+  if (!turnId) return ''
+  const of = ledger.items.filter(i => i.source === 'user' && i.turnId === turnId && !i.addedBy && !i.asked)
+  const first = of.filter(i => !i.queued)
+  const said = (first.length ? first : of).map(i => ownRequest(i.text)).filter(Boolean)
+  const named = said.filter(t => sameAsk(t, about))
+  return (named.length ? named : said).join('; ')
+}
+const quoted = (ledger, request) => (request ? `${YOU_ASKED[personLang(ledger)]}: "${excerpt(request, REQUEST_CHARS)}"` : '')
+function turnPlain(ledger, a, { at, turnId }) {
+  const text = [a.over, quoted(ledger, requestOf(ledger, turnId, a.text))].filter(Boolean).join('\n')
+  return text ? { text, at, by: 'turn' } : null
+}
+// A step's is the request it holds up: a step is made of the judge's note, which no list stands over.
+// Only a request they made themselves: "You asked" over a lead's brief or an item the agent added
+// would put words in their mouth, and `reason` names those anyway.
+function stepPlain(ledger, h, at) {
+  const text = h && h.source === 'user' && !h.addedBy && !h.asked ? quoted(ledger, ownRequest(h.text)) : ''
+  return text ? { text, at, by: 'turn' } : null
+}
+// What the judge is asked to say something about, when turn `turnId` asked the person anything: its
+// own asks nobody has explained yet, the first CONTEXT_ITEMS of them. null on a turn that asks
+// nothing, whose call then carries not one word of this.
+export function contextWanted(ledger, turnId, { asks = false } = {}) {
+  const items = ledger.items.filter(i => forYou(i) && turnId && i.turnId === turnId && i.via !== 'ask' && unexplained(i))
+    .slice(0, CONTEXT_ITEMS).map(i => ({ id: i.id, text: i.text, ...(i.options ? { options: i.options } : {}) }))
+  return items.length || asks ? { items, lang: personLang(ledger) } : null
+}
+// The judge's contexts, each on the item it was shown (`C<id>`) or on the held list's line (`N<k>`).
+function giveContexts(ledger, contexts, { at, turnId }) {
+  const by = new Map((contexts || []).map(c => [c.id, c.context]))
+  if (!by.size) return ledger
+  const on = (i, key) => (by.has(key) && unexplained(i) ? { ...i, plain: judged(by.get(key), at) } : i)
+  const relist = ledger.relist && ledger.relist.turnId === turnId ? ledger.relist : null
+  return {
+    ...ledger, items: ledger.items.map(i => (forYou(i) && i.turnId === turnId ? on(i, `C${i.id}`) : i)),
+    ...(relist ? { relist: { ...relist, items: relist.items.map((a, k) => on(a, `N${k + 1}`)) } } : {}),
+  }
 }
 
 // Each question an item of its own, FOR YOU, carrying its number and options. The same question
@@ -1547,9 +1702,10 @@ function forYouHeading(line) {
   if (!m) return null
   const rest = plain.slice(m[0].length)
   if (/^\s*(?:\([^)]{0,20}\))?\s*[:：]?\s*$/.test(rest)) return { inline: '' }
+  // `about`: the heading whole, when it says more than whose the list is ("Needs you for the export")
   const tailed = /^([^:：.?!,]{0,40})[:：]\s*(.*)$/.exec(rest)
-  if (tailed) return { inline: tidy(tailed[2]) }
-  if ((md || bold) && rest.length <= 48 && !/[.?!,]/.test(rest)) return { inline: '' }
+  if (tailed) return { inline: tidy(tailed[2]), about: /[a-z]/i.test(tailed[1]) ? `${m[0]}${tailed[1]}`.trim() : '' }
+  if ((md || bold) && rest.length <= 48 && !/[.?!,]/.test(rest)) return { inline: '', about: plain }
   return null
 }
 // A line that is nothing but names: "merge-queue", "`acme-api-fix`, `toolbox-docs`". A lead's
@@ -1569,6 +1725,7 @@ export function forYouSections(answer) {
     const li = LIST_LINE.exec(lines[k])
     const h = forYouHeading(li ? li[3] : lines[k])
     if (!h) continue
+    const top = k
     // A heading that is itself a bullet ("- **Needs you:** …") owns only what is indented under it.
     const own = li ? li[1].length : -1
     const got = []
@@ -1600,15 +1757,17 @@ export function forYouSections(answer) {
     const names = got.length ? got.every(it => NAMES_ONLY.test(lineOf(it))) : NAMES_ONLY.test(h.inline)
     if (names) continue
     found = found || []
+    const about = h.about || (li ? '' : overList(lines, top))
+    const over = about ? { over: about } : {}
     for (const it of got) {
       const text = lineOf(it)
       if (!text || (text.length <= 40 && NONE.test(text)) || NAMES_ONLY.test(text)) continue
       found.push({
         text: excerpt(text), via: 'section', ...(it.n ? { n: it.n } : {}),
-        ...(it.subs.length ? { options: it.subs.slice(0, 8).map(o => ({ key: o.key, text: excerpt(o.text, 120) })) } : {}),
+        ...(it.subs.length ? { options: it.subs.slice(0, 8).map(o => ({ key: o.key, text: excerpt(o.text, 120) })) } : {}), ...over,
       })
     }
-    if (!got.length && h.inline && !(h.inline.length <= 40 && NONE.test(h.inline))) found.push({ text: excerpt(h.inline), via: 'section' })
+    if (!got.length && h.inline && !(h.inline.length <= 40 && NONE.test(h.inline))) found.push({ text: excerpt(h.inline), via: 'section', ...over })
   }
   return found
 }
@@ -1616,12 +1775,14 @@ export function forYouSections(answer) {
 // options numbered from 1 in the line itself.
 const CHOICE_OPT = /(?:^|[\s,;:¿(])(\d{1,2})\s*\(([^()\n]{1,120})\)/g
 export function inlineChoice(answer) {
-  const lines = turnLines(answer).map(l => l.trim()).filter(Boolean)
-  for (const line of lines.slice(-TAIL_LINES).reverse()) {
+  const lines = turnLines(answer)
+  for (const k of lines.map((l, at) => at).filter(at => lines[at].trim()).slice(-TAIL_LINES).reverse()) {
+    const line = lines[k].trim()
     if (!ASKS.test(line)) continue
     const opts = [...line.matchAll(CHOICE_OPT)].map(m => ({ key: m[1], text: tidy(m[2]) }))
     if (opts.length < 2 || opts.some((o, k) => Number(o.key) !== k + 1)) continue
-    return { text: excerpt(tidy(line)), via: 'choice', options: opts.slice(0, 9).map(o => ({ key: o.key, text: excerpt(o.text, 120) })) }
+    const over = overList(lines, k)
+    return { text: excerpt(tidy(line)), via: 'choice', options: opts.slice(0, 9).map(o => ({ key: o.key, text: excerpt(o.text, 120) })), ...(over ? { over } : {}) }
   }
   return null
 }
@@ -1691,27 +1852,27 @@ function turnAsks(found) {
   for (const q of found.asks || []) {
     const k = out.findIndex(a => normAsk(a.text) === normAsk(q.text))
     if (k < 0) { out.push(q); continue }
-    out[k] = { ...out[k], ...(q.n && !out[k].n ? { n: q.n } : {}), ...(q.options && !out[k].options ? { options: q.options } : {}) }
+    out[k] = { ...out[k], ...(q.n && !out[k].n ? { n: q.n } : {}), ...(q.options && !out[k].options ? { options: q.options } : {}), ...(q.over && !out[k].over ? { over: q.over } : {}) }
   }
   return out
 }
 function addAsk(ledger, a, { at, turnId }, ids) {
   let next = addItem(ledger, { text: a.text, at, turnId, source: QUESTION, asIs: true })
   const it = next.items[next.items.length - 1]
-  next = { ...next, items: next.items.map(i => (i === it ? { ...i, via: a.via, ...(a.n ? { n: a.n } : {}), ...(a.options ? { options: a.options } : {}) } : i)) }
+  next = { ...next, items: next.items.map(i => (i === it ? { ...i, via: a.via, ...(a.n ? { n: a.n } : {}), ...(a.options ? { options: a.options } : {}), ...(a.plain ? { plain: a.plain } : {}) } : i)) }
   ids.push(it.id)
   return next
 }
 // Listed again: the newest words, this turn's number and options, the same id. A decision card
 // (via `ask`) keeps its own: its options are what its recommendation and explanation name, and a
 // chat line that repeats the question loosely would leave the recommendation pointing at an
-// option that is no longer there.
+// option that is no longer there. What it is about stays too (WHAT AN ITEM IS ABOUT).
 function relisted(i, a, { at, turnId }) {
   if (i.via === 'ask') return { ...i, askedAgain: at }
   const { n: _n, options: _o, ...rest } = i
   return {
     ...rest, text: a.text, ...(turnId ? { turnId } : {}), ...(a.n ? { n: a.n } : {}), ...(a.options ? { options: a.options } : {}),
-    ...(a.via === 'section' || !i.via ? { via: a.via } : {}), askedAgain: at,
+    ...(a.via === 'section' || !i.via ? { via: a.via } : {}), ...(betters(a.plain, i) ? { plain: a.plain } : {}), askedAgain: at,
   }
 }
 export const NOT_LISTED = 'no longer listed'
@@ -1734,7 +1895,8 @@ export function captureForYou(ledger, found, { at, turnId, hold = false, backfil
   // This turn read again (a turn queued behind a judge is completed twice): its list is held already.
   if (ledger.relist && turnId && ledger.relist.turnId === turnId) return null
   let next = ledger.relist ? resolveRelist(ledger, [], { at }) : ledger
-  const asks = turnAsks(found)
+  // `over` is the turn's, never the file's: what is stored is `plain`.
+  const asks = turnAsks(found).map(({ over, ...a }) => { const plain = turnPlain(ledger, { ...a, over }, { at, turnId }); return plain ? { ...a, plain } : a })
   const pool = next.items.filter(i => i.source === QUESTION && (backfill || i.state === 'open'))
   const pair = matchAsks(asks, pool)
   const ids = []
@@ -1792,7 +1954,7 @@ export function personAsks(ledger, asks, { at, turnId }) {
   for (const p of asks || []) {
     const open = next.items.filter(forYou)
     if ((p.same && open.some(i => i.id === p.same)) || open.some(i => sameAsk(i.text, p.text)) || NAMES_ONLY.test(tidy(p.text))) continue
-    next = addAsk(next, { text: excerpt(p.text), via: 'judge' }, { at, turnId }, [])
+    next = addAsk(next, { text: excerpt(p.text), via: 'judge', plain: judged(p.context, at) || turnPlain(next, p, { at, turnId }) }, { at, turnId }, [])
   }
   return next
 }
@@ -2255,13 +2417,15 @@ export function forYouItems(ledger, nowMs) {
     // A step says what to do for one held request: with that request moved on it asks nothing
     // (settleSteps closes it at the next write), and its card says what answering it unblocks.
     if (!stepLive(i, held, nowMs)) continue
-    const h = held.get(i.id)
+    const h = held.get(i.id), since = Number(i.at) || 0
+    // Made before items said what they are about: worked out here, from what the file still holds.
+    const plain = saysAbout(i) ? i.plain : i.via === 'step' ? (saysAbout(h) && h.plain) || stepPlain(ledger, h, since) : turnPlain(ledger, i, { at: since, turnId: i.turnId })
     rows.push({
       id: i.id, text: excerpt(i.text), source: i.source, at: Number(i.at) || 0, state: 'question',
       reason: i.via === 'step' ? excerpt(`unblocks: ${oneLine(h.text)}`, 160) : '',
       since: Number(i.askedAgain) || Number(i.at) || 0,
       ...(i.n ? { n: Number(i.n) } : {}), ...(i.options ? { options: i.options } : {}), ...(i.explain ? { explain: i.explain } : {}),
-      ...(i.plain ? { plain: i.plain } : {}), ...(i.recommended ? { recommended: i.recommended } : {}),
+      ...(plain ? { plain } : {}), ...(i.recommended ? { recommended: i.recommended } : {}),
     })
   }
   return rows.sort((a, b) => a.since - b.since || (a.n || 0) - (b.n || 0) || Number(a.id) - Number(b.id))
@@ -2566,7 +2730,7 @@ export const TOOL = { close: 'mcp__ghostfleet__ledger_close', drop: 'mcp__ghostf
 // 3,305 times through fleet-ledger and 0 times through the tools, while every note (~15,800 of
 // them, ~740 characters each) spelled out both. The tools' handlers stay, for a session that
 // does have them; the words go.
-export const CLI = { close: 'fleet-ledger close <id> "<proof>"', drop: 'fleet-ledger drop <id> "<reason>"', add: 'fleet-ledger add "<ask>"' }
+export const CLI = { close: 'fleet-ledger close <id> "<proof>"', drop: 'fleet-ledger drop <id> "<reason>"', add: 'fleet-ledger add "<ask>" --context "<about>"' }
 const CLI_ANSWER = 'fleet-ledger answer <id> "<answer>"'
 const CLI_EXPLAIN = 'fleet-ledger explain <id>'
 const PANE_ANSWER = '/ledger answer <id> <option>'
@@ -2600,12 +2764,17 @@ export function dropByAgent(ledger, id, reason, ctx) {
   if (!oneLine(reason)) return { ledger: null, said: `ledger: ${id} not dropped: a reason is required` }
   return closeAs(ledger, id, 'dropped', 'reason', reason, ctx)
 }
-// An ask the split missed joins the latest prompt's window, so the gate covers it too.
-export function addByAgent(ledger, text, { nowMs, turnId }) {
+// An ask the split missed joins the latest prompt's window, so the gate covers it too. `context`:
+// what it is about, in the agent's words, kept on it and given to its step if it ends up waiting on
+// the person. Cut, never refused, past PLAIN_WORDS: the ask matters more than its explanation.
+export function addByAgent(ledger, text, { nowMs, turnId, context = '' }) {
   const t = excerpt(text)
   if (!t) return { ledger: null, said: 'ledger: nothing added: the text was empty' }
   const next = addItem(ledger, { text: t, at: nowMs, turnId, source: 'user', prompt: Number(ledger.prompt) || 0, by: 'agent', asIs: true })
-  return { ledger: next, said: `ledger: tracking ${next.seq}` }
+  const words = oneLine(context).split(' ')
+  const about = words.length > PLAIN_WORDS ? `${words.slice(0, PLAIN_WORDS).join(' ')}…` : words.join(' ')
+  const said = `ledger: tracking ${next.seq}`
+  return about ? { ledger: { ...next, items: next.items.map(i => (i.id === String(next.seq) ? { ...i, plain: { text: about, at: nowMs } } : i)) }, said } : { ledger: next, said }
 }
 
 // The note a prompt carries to the model, never shown the person: what is open, by id, and
@@ -2998,12 +3167,13 @@ export function listing(ledger, nowMs, { all = false } = {}) {
   const opts = r => (r.options ? `  [${r.options.map(o => `${o.key}) ${excerpt(o.text, 30)}${o.key === r.recommended ? ' ★' : ''}`).join(' ')}]` : '')
   // A decision card (askOwner) is the row and, under it, what is being decided in the asker's
   // plain words, then each option on its own line with the recommended one starred: the card the
-  // phone draws, in the same rows. An item without them (asked in chat) is the one row it was.
-  const card = r => (r.plain ? [...paragraph(excerpt(r.plain.text, 900), 64).map(l => `       ${l}`), ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
+  // phone draws, in the same rows. Any other item is the one row it was: this list is the agent's to
+  // read, and it knows what its own question is about. The person's is personLedger.
+  const card = r => (r.plain && r.recommended ? [...paragraph(excerpt(r.plain.text, 900), 64).map(l => `       ${l}`), ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
   const waits = [
     ...(inTurn ? [`+${inTurn} in the turn answering ${inTurn === 1 ? 'it' : 'them'}, owed only if not done there (all lists them)`] : []),
     ...(yours.length ? [`for you (${yours.length}): answer by number in the chat, or ${yours.some(r => r.options) ? `${PANE_ANSWER} (it tells the session too), or ` : ''}${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
-      ...yours.flatMap(r => [`${r.id.padStart(3)}  ${r.state.padEnd(8)} ${(r.n ? `#${r.n}` : '').padEnd(7)} ${ago(nowMs - r.since).padStart(4)}  ${excerpt(r.text, 100)}${r.plain ? '' : opts(r)}${r.reason ? `  (${excerpt(r.reason, 60)})` : ''}${r.explain && r.explain.text ? '  [explained]' : r.explain && r.explain.failed ? '  [explain failed]' : r.explain ? '  [explain asked]' : ''}`, ...card(r)])] : []),
+      ...yours.flatMap(r => [`${r.id.padStart(3)}  ${r.state.padEnd(8)} ${(r.n ? `#${r.n}` : '').padEnd(7)} ${ago(nowMs - r.since).padStart(4)}  ${excerpt(r.text, 100)}${r.recommended ? '' : opts(r)}${r.reason ? `  (${excerpt(r.reason, 60)})` : ''}${r.explain && r.explain.text ? '  [explained]' : r.explain && r.explain.failed ? '  [explain failed]' : r.explain ? '  [explain asked]' : ''}`, ...card(r)])] : []),
   ]
   const j = ledger.judge
   const judged = !j ? [] : [j.ok
@@ -3049,13 +3219,19 @@ export function personLedger(ledger, nowMs, { all = false, width = VIEW_WIDTH } 
   // A line of its own over the rows: the host prints the plugin's name before the first line, which
   // put row 1 out of line with the rest and past the edge of a narrow pane.
   const out = yours.length ? [`${yours.length} for you:`, ''] : []
+  // What the turn itself gave is one text for every question of its list: said on the first, not
+  // twenty times down a list of twenty.
+  let above = ''
   yours.forEach((r, k) => {
     const n = k + 1, opts = r.options || [], keys = opts.map(o => String(o.key))
     // The one row, its options numbers: the number is the option, there being no other row to name.
     const picks = yours.length === 1 && keys.length && keys.every(x => /^\d+$/.test(x)) ? keys : keys.map(x => `${n} ${x}`)
     out.push(...hang(lead(n), r.text, width))
-    if (r.plain) out.push(...hang(gap, excerpt(r.plain.text, 900), width))
-    if (r.reason) out.push(...hang(gap, `(${r.reason})`, width))
+    const about = r.plain && r.plain.by === 'turn' && r.plain.text === above ? '' : r.plain ? r.plain.text : ''
+    above = r.plain ? r.plain.text : ''
+    for (const l of about.split('\n').filter(Boolean)) out.push(...hang(gap, excerpt(l, 900), width))
+    // A step's own request, quoted just above, is what it unblocks: not said twice.
+    if (r.reason && !(r.plain && r.plain.by === 'turn')) out.push(...hang(gap, `(${r.reason})`, width))
     for (const o of opts) out.push(...hang(`${gap}${o.key === r.recommended ? '★' : ' '} ${o.key}) `, `${o.text}${o.key === r.recommended ? ' (recommended)' : ''}`, width, gap.length + 3))
     out.push(...hang(gap, `Reply ${orList((keys.length ? picks : [`${n}: your answer`]).map(p => `"${p}"`))}`, width), '')
   })
