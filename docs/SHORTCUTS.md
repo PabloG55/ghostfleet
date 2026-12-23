@@ -312,7 +312,7 @@ explaining it's a keyboard-navigable mini file browser.
 
 | key | what it does | source |
 |---|---|---|
-| `↑↓←→` / `hjkl` | move selection | README |
+| `↑↓←→` / `hjkl` | move selection. When the cards do not all fit, whole rows of them scroll to keep the selected one on screen, and the line above the key help says how many are above and below. In a terminal too small for a card, each one is a line | README + [CODE] |
 | `⇧h` `⇧j` `⇧k` `⇧l` (`H J K L`) | **reorders** the selected session's card (persisted per fleet — see below) | README |
 | `/` | **find an agent**: every printable key types into the query (card verbs included — `p` or `x` there is a letter, not a pause or a kill), matched against each card's label and session name, case-insensitive. Matching cards are drawn bold with the matched letters reversed; the rest are dimmed in place; the cursor jumps to the first match. `⏎` locks the search — then `n` / `N` next / previous (wrapping), `⏎` opens, `/` or `⌫` edits again. `Esc` clears it from either step; `q` / `` ` `` clear a locked one before they would leave the grid. Matching lives in `lib/grid-search.mjs` | [CODE] |
 | `⏎` | enters the selected session in full | README |

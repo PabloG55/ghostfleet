@@ -64,9 +64,12 @@ const lifted = [
   // cardLines marks a search's matches through this; the module is a data: URL, so the
   // import has to be absolute
   `import { matchSpan } from '${new URL('../../lib/grid-search.mjs', import.meta.url).href}';`,
+  // the TUI measures text by the phone's own table, loaded the way fleet-grid.mjs loads it
+  `import { cellWidth } from '${new URL('../../web/grid.js', import.meta.url).href}';`,
   lift(/^const C = \{/),
   lift(/^const STATUS = \{/),
   lift(/^function vis\(/),
+  lift(/^function cutTo\(/),
   lift(/^function clip\(/),
   lift(/^function padEndV\(/),
   lift(/^function twoCol\(/),
@@ -110,14 +113,19 @@ for (const k of tuiKeys) {
   is(`STATUS.${k} label`, TUI.STATUS[k].label, PWA.STATUS[k]?.label);
   is(`STATUS.${k} colour`, cName(TUI.STATUS[k].color), PWA.STATUS[k]?.color);
 }
-// The glyph is the first code point of the label, and it must stay one code point —
-// vis() counts code points, so a two-code-point glyph (a flag, an emoji with a
-// variation selector) breaks the 32-column arithmetic on both sides at once.
+// The glyph is the first code point of the label, and it must stay one code point: how many
+// cells a two-code-point glyph takes (a flag, an emoji with a variation selector) depends on
+// the terminal, and the text after it moves with the answer.
 for (const k of tuiKeys) {
   const g = [...PWA.STATUS[k].label][0];
   is(`STATUS.${k} glyph is one code point`, 1, [...g].length);
 }
 is('CW is the same 30', TUI.CW, PWA.CW);
+// A card is CW+2 CELLS wide on every line whatever its title is made of: a border padded by
+// characters is pushed out by one for each two-cell glyph, and the rest of its row with it.
+for (const label of ['✅ a session title that is too long for its card', '日本 notes', '🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀', '⭐ short', 'plain'])
+  is(`a card titled '${label}' keeps its borders`, '32 32 32 32 32',
+     TUI.cardLines({ name: 'api-fix', label, status: 'ready', cwd: '/tmp/acme-api', age: 14 }, false, 0).map(l => PWA.cellWidth(strip(l))).join(' '));
 
 // ── 2. every FACT of every fixture card ────────────────────────────────────
 // THIS USED TO COMPARE THE TWO CARDS LINE FOR LINE, and that contract is deliberately
