@@ -78,7 +78,7 @@ the phone's is `web/src/adapter.js`, over fleet-serve. An adapter is a plain obj
 | `portsRefresh(project)` | optional, → `{ at }` | a scan now, offered only when the read said `can_refresh` (a direct localhost request); the phone never has it |
 | `portsStop(project, name, want, kill)` | optional, → `{ result, text }` | stop ONE row, as the sheet showed it (`want`: kind plus pid, start and command, or container id, or UDID); offered only when the read said `can_stop` (a direct localhost request, not a work-profile project), always through a modal; `kill` only after a TERM left it running; the phone never has it |
 | `models(project, name)` | optional, → `{ models: { <agent>: [{ id, name }] }, agent, model, switching, failed }` | the session's Switch agent sheet: each agent's models as `fleet-model --models` lists them, what the session runs now, a switch still waiting on its turn, and why the last one did not happen; read once when the sheet opens, never polled. The switch is `fleet_model` through `act`. Without it there is no Switch agent entry |
-| `act(tool, args, opts?)` | → `{ text, queued? }` | every change (below); `queued` is `'question'` or truthy when it waits behind a turn |
+| `act(tool, args, opts?)` | → `{ text, queued? }` | every change (below); `queued` is `'question'` or truthy when it waits behind a turn. A thrown error with `unconfirmed` true means no answer came, so the call may have run |
 | `attach(project, session, file)` | → `{ path }` | an upload; the composer cites the path |
 | `attachPerMessage` | number | how many files one message may carry |
 | `lead(project)` | → `{ started }` | start the project's lead session if it is not running; `started` says which it was |

@@ -21,6 +21,9 @@
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
+//   - the Reply window is padded as its siblings are, and an answer is optimistic: the window closes and
+//     the card leaves before the server has answered, a refusal or a lost line brings both back with what
+//     was typed, and one item is never sent twice;
 //   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
 //     pick once per direction, under the names of the sessions it is for, each a link, and nothing on
 //     it, or on that session's own prompt, that answers the dialog. A project's Queue tab has it with
@@ -185,6 +188,10 @@ const PAGE = `
       const mode = window.__items || q.get('items');
       if (mode === 'none') j.items = [];
       if (mode === 'nowebs') j.items = j.items.filter(i => i.project !== 'acme-web');
+      // A second card with option buttons, under the first: where the second tap of a double tap lands.
+      if (mode === 'two') { const d = j.items.find(i => i.options && i.plain); j.items.splice(j.items.indexOf(d) + 1, 0, { ...d, project: 'acme-mobile', id: '31' }); }
+      // A question long enough to wrap several times in the Reply window.
+      if (mode === 'long') for (const i of j.items) if (i.project === 'toolbox') i.text = 'Should the weekly report keep the old column order, or the one the finance sheet uses, given that two exports already downstream read the columns by position and would need changing on the same day as this one?';
       if (mode === 'held') j.items.push({ project: 'acme-api', session: 'cache-keys', id: 'held', state: 'held', text: "cache-keys's input box has unsent text", since_ago: 60 });
       // One name in two profiles, with the same number in each; and enough projects to outrun a phone.
       if (mode === 'many') {
@@ -280,6 +287,7 @@ async function look(at, size, srv, rows) {
   async function step(name, fn) {
     try { await fn(); } catch (e) { is(`${name}: ran to the end`, 'yes', String((e && e.message) || e).slice(0, 160)); }
   }
+  const to = (h) => ev((x) => { location.hash = x; return null; }, h);
   const settled = async (count) => { await until(async () => (await queue()).cards === count); await sleep(150); return queue(); };
 
   const ORDER = ['steady-heron/ask-q1', 'steady-heron/hold-h1', 'steady-heron/ask-q2', 'amber-otter/signin', 'quiet-tern/sms', 'brisk-finch/intro'];
@@ -379,7 +387,6 @@ async function look(at, size, srv, rows) {
         sideways: document.documentElement.scrollWidth > innerWidth || !!main && main.scrollWidth > main.clientWidth };
     });
     const shows = async (n) => { await until(async () => { const p = await page(); return p.cards === n && p.n === (n ? String(n) : ''); }); await sleep(150); return page(); };
-    const to = (h) => ev((x) => { location.hash = x; return null; }, h);
     const kept = () => ev(() => localStorage.getItem('gf.queue.filter'));
     const chip = async (name) => (await queue()).chips.find(c => c.startsWith(`${name} `)) || '(no chip)';
     // Four projects of other names, one of this name in another profile, a sign-in: all in one Queue.
@@ -501,6 +508,136 @@ async function look(at, size, srv, rows) {
       await open(s, `lang=${lang}`, '#/p/acme-api'); await until(async () => (await page()).n); await sleep(400); await shot(`${s.w}-project-sessions-${lang}`);
       await open(s, `lang=${lang}&items=none`, '#/p/acme-web/queue'); await until(async () => (await page()).empty); await shot(`${s.w}-project-queue-empty-${lang}`);
     }
+  });
+  // THE REPLY WINDOW has no padding of its own: its body and its footer give it. Everything in it stands at
+  // least as far from the window's edges as the header keeps its X from the right one.
+  const TYPED = '  Keep the old order for now.\n';
+  const dialog = () => ev(() => { const m = document.querySelector('[role="dialog"]'); return m ? { typed: m.querySelector('textarea')?.value, err: m.querySelector('.err')?.textContent || '' } : null; });
+  const store = (k, v) => ev((key, val) => { if (val === null) localStorage.removeItem(key); else localStorage.setItem(key, val); return null; }, k, v);
+  const openReply = async (project) => {
+    await ev((p) => { [...document.querySelectorAll('.foryou-card')].find(c => c.querySelector('h3').textContent.startsWith(p)).querySelector('.foryou-actions .btn:last-child').click(); return null; }, project);
+    await until(() => ev(() => !!document.querySelector('[role="dialog"] textarea')));
+  };
+  const write = async (text) => {
+    await ev((v) => { const x = document.querySelector('[role="dialog"] textarea'); x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); return null; }, text);
+    await until(() => ev(() => !document.querySelector('[role="dialog"] .btn').disabled));
+  };
+  const pressSend = (times = 1) => ev((n) => { const x = document.querySelector('[role="dialog"] .btn'); for (let i = 0; i < n; i++) x.click(); return null; }, times);
+  const toasts = () => ev(() => [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' | '));
+  // Oldest first: the log is written when a call has been answered.
+  const calls = () => ev(async () => (await import(`${location.origin}/api.js`)).auditLog().map(r => r.tool === 'fleet_send' ? `send ${r.args.project}` : `${r.args.verb} ${r.args.project}`).reverse().join(', '));
+  const has = (project) => ev((p) => [...document.querySelectorAll('.foryou-card')].some(c => c.querySelector('h3').textContent.startsWith(p)), project);
+  await step(`${at} · the Reply window`, async () => {
+    const box = () => ev(() => {
+      const m = document.querySelector('[role="dialog"]'), head = getComputedStyle(m.querySelector('header'));
+      const inset = parseFloat(head.paddingRight), edge = m.clientLeft, r = m.getBoundingClientRect();
+      m.scrollTop = m.scrollHeight;
+      const parts = [...m.querySelectorAll('p, .field > span, textarea, .btn')], seen = parts.map(x => [x, x.getBoundingClientRect()]);
+      const name = (x) => x.classList.contains('btn') ? 'Send' : x.classList.contains('err') ? 'error' : x.classList.contains('muted') ? 'hint' : x.tagName === 'P' ? 'question' : x.tagName.toLowerCase();
+      const near = seen.flatMap(([x, q]) => [['left', q.left - r.left - edge], ['right', r.right - edge - q.right], ['bottom', r.bottom - edge - q.bottom]]
+        .filter(([, d]) => d < inset - .5).map(([side, d]) => `${name(x)} ${side} ${Math.round(d)}`));
+      // One column, nothing inset twice, and no block touching the one above it.
+      const lefts = new Set(seen.filter(([x]) => !x.classList.contains('btn')).map(([, q]) => Math.round(q.left)));
+      const rights = new Set(seen.filter(([x]) => x.matches('textarea, .btn')).map(([, q]) => Math.round(q.right)));
+      const stack = seen.filter(([x]) => x.matches('p, textarea, .btn'));
+      const gaps = stack.slice(1).map(([x, q], i) => [name(x), Math.round(q.top - stack[i][1].bottom)]);
+      return { parts: parts.map(name).join(), near: near.join(', '), columns: `${lefts.size} ${rights.size}`, tight: gaps.filter(([, g]) => g < 6).map(([n, g]) => `${n} ${g}`).join(', '),
+        sideways: m.scrollWidth > m.clientWidth };
+    });
+    await open(size, 'lang=en&items=long', '#/queue');
+    await settled(11);
+    await store('gf.fixture.shipped', 'master');
+    await openReply('toolbox');
+    await sleep(300);
+    const empty = await box();
+    is(`${at} · reply · the window holds the question, the hint, the field and Send`, 'question,hint,span,textarea,Send', empty.parts);
+    is(`${at} · reply · none of them closer to its edges than the header's own inset`, '', empty.near);
+    is(`${at} · reply · ...in one column, inset once, Send ending where the field does`, '1 1', empty.columns);
+    is(`${at} · reply · ...none touching the one above it, and nothing sideways`, ' false', `${empty.tight} ${empty.sideways}`);
+    await shot(`${at}-reply-long-dark`);
+    await write('Keep the old order for now.');
+    await pressSend();
+    await until(() => has('toolbox'));
+    await openReply('toolbox');
+    await sleep(300);
+    const failed = await box();
+    is(`${at} · reply · reopened after a refusal, it says why`, 'question,hint,span,textarea,error,Send', failed.parts);
+    is(`${at} · reply · ...the error inset and apart like the rest`, ' | 1 1 |  false', `${failed.near} | ${failed.columns} | ${failed.tight} ${failed.sideways}`);
+    await shot(`${at}-reply-error-dark`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' }] });
+    await shot(`${at}-reply-error-system-light`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  });
+  // AN ANSWER WAITS FOR NOTHING. The fixture answers late (`delay`), refuses (`shipped`) or says nothing (`lost`).
+  await step(`${at} · an answer sent late`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '7000');
+    await openReply('toolbox'); await write(TYPED);
+    await pressSend(2);
+    await sleep(300);
+    is(`${at} · send · the window closes before the server answers`, 'null / ""', `${JSON.stringify(await dialog())} / ${JSON.stringify(await calls())}`);
+    is(`${at} · send · ...the card and its count gone meanwhile`, 'false All 10', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    is(`${at} · send · ...and a toast says it is on its way`, true, (await toasts()).includes('Sending your answer'));
+    await shot(`${at}-reply-sending`);
+    // Past the minute an answered item is remembered, and past a poll: still on its way, still gone.
+    await ev(() => { const real = Date.now; window.__real = real; Date.now = () => real() + 120000; return null; });
+    await sleep(5500);
+    is(`${at} · send · ...through a poll, however long it takes`, 'false All 10', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    await until(async () => (await calls()).includes('answer'), 10000);
+    await ev(() => { Date.now = window.__real; return null; });
+    is(`${at} · send · a double tap sends once, the message before the ledger`, 'send toolbox, answer toolbox', await calls());
+  });
+  await step(`${at} · two in flight`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '4000');
+    const option = () => ev(() => { document.querySelector('.foryou-choices .btn').click(); return null; });
+    await openReply('toolbox'); await write('yes'); await pressSend();
+    await sleep(500); await option();
+    await sleep(200);
+    is(`${at} · send · a second item is answered while the first is on its way`, 'All 9', (await queue()).chips[0]);
+    await to('#/p/toolbox/queue');
+    await until(() => ev(() => !!document.querySelector('.project-queue .empty, .project-queue .foryou-card')));
+    is(`${at} · send · ...and the project's own tab does not offer it again`, false, await has('toolbox'));
+    await until(async () => (await calls()).split(', ').length === 4, 15000);
+    is(`${at} · send · ...both arriving`, ['send acme-api', 'send toolbox', 'answer acme-api', 'answer toolbox'].sort(), (await calls()).split(', ').sort());
+  });
+  await step(`${at} · a refusal after leaving`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.delay', '2000'); await store('gf.fixture.shipped', 'master');
+    await openReply('toolbox'); await write(TYPED); await pressSend();
+    await to('#/');
+    await until(async () => (await toasts()).includes('Could not send'), 10000);
+    is(`${at} · send · a refusal is said, on whatever screen the person is by then`, true, (await toasts()).includes('Could not send the answer: fleet-send:'));
+    await to('#/queue');
+    await settled(11);
+    is(`${at} · send · ...the card is back`, 'true All 11', `${await has('toolbox')} ${(await queue()).chips[0]}`);
+    await openReply('toolbox');
+    is(`${at} · send · ...with exactly what was typed, and the reason`, `${JSON.stringify(TYPED)} true`, await dialog().then(d => `${JSON.stringify(d.typed)} ${d.err.includes('Could not send')}`));
+    is(`${at} · send · ...and it was not sent again by itself`, 'send toolbox', await calls());
+  });
+  await step(`${at} · an answer never confirmed`, async () => {
+    await open(size, 'lang=en', '#/queue');
+    await settled(11);
+    await store('gf.fixture.lost', 'master');
+    await openReply('toolbox'); await write('yes'); await pressSend();
+    await until(async () => (await toasts()).includes('Could not confirm'));
+    await settled(11);
+    await openReply('toolbox');
+    is(`${at} · send · with no answer it says it could not be confirmed, not that it failed`, 'true false', await dialog().then(d => `${d.err.startsWith('Could not confirm')} ${d.err.includes('Could not send')}`));
+  });
+  await step(`${at} · a double tap on an option`, async () => {
+    await open(size, 'lang=en&items=two', '#/queue');
+    await settled(12);
+    await store('gf.fixture.delay', '1000');
+    // The second lands on whatever option is there by then.
+    await ev(async () => { const tap = () => document.querySelector('.foryou-choices .btn')?.click(); tap(); await new Promise(r => setTimeout(r, 60)); tap(); return null; });
+    await until(async () => (await calls()).includes('answer'));
+    is(`${at} · send · ...the card under it keeping its buttons`, true, await has('acme-mobile'));
+    await sleep(1300);
+    is(`${at} · send · a double tap on an option answers once`, 'send acme-api, answer acme-api', await calls());
   });
   await step(`${at} · nothing waiting`, async () => {
       await open(size, 'lang=en&waits=0', '#/ghosts/_waiting');
