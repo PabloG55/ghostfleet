@@ -185,6 +185,8 @@ const PAGE = `
       const mode = window.__items || q.get('items');
       if (mode === 'none') j.items = [];
       if (mode === 'nowebs') j.items = j.items.filter(i => i.project !== 'acme-web');
+      // A question long enough to wrap several times in the Reply window.
+      if (mode === 'long') for (const i of j.items) if (i.project === 'toolbox') i.text = 'Should the weekly report keep the old column order, or the one the finance sheet uses, given that two exports already downstream read the columns by position and would need changing on the same day as this one?';
       if (mode === 'held') j.items.push({ project: 'acme-api', session: 'cache-keys', id: 'held', state: 'held', text: "cache-keys's input box has unsent text", since_ago: 60 });
       // One name in two profiles, with the same number in each; and enough projects to outrun a phone.
       if (mode === 'many') {
@@ -501,6 +503,51 @@ async function look(at, size, srv, rows) {
       await open(s, `lang=${lang}`, '#/p/acme-api'); await until(async () => (await page()).n); await sleep(400); await shot(`${s.w}-project-sessions-${lang}`);
       await open(s, `lang=${lang}&items=none`, '#/p/acme-web/queue'); await until(async () => (await page()).empty); await shot(`${s.w}-project-queue-empty-${lang}`);
     }
+  });
+  // THE REPLY WINDOW has no padding of its own: its body and its footer give it. Everything in it stands at
+  // least as far from the window's edges as the header keeps its X from the right one.
+  await step(`${at} · the Reply window`, async () => {
+    const box = () => ev(() => {
+      const m = document.querySelector('[role="dialog"]'), head = getComputedStyle(m.querySelector('header'));
+      const inset = parseFloat(head.paddingRight), edge = m.clientLeft, r = m.getBoundingClientRect();
+      m.scrollTop = m.scrollHeight;
+      const parts = [...m.querySelectorAll('p, .field > span, textarea, .btn')], seen = parts.map(x => [x, x.getBoundingClientRect()]);
+      const name = (x) => x.classList.contains('btn') ? 'Send' : x.classList.contains('err') ? 'error' : x.classList.contains('muted') ? 'hint' : x.tagName === 'P' ? 'question' : x.tagName.toLowerCase();
+      const near = seen.flatMap(([x, q]) => [['left', q.left - r.left - edge], ['right', r.right - edge - q.right], ['bottom', r.bottom - edge - q.bottom]]
+        .filter(([, d]) => d < inset - .5).map(([side, d]) => `${name(x)} ${side} ${Math.round(d)}`));
+      // One column, nothing inset twice, and no block touching the one above it.
+      const lefts = new Set(seen.filter(([x]) => !x.classList.contains('btn')).map(([, q]) => Math.round(q.left)));
+      const rights = new Set(seen.filter(([x]) => x.matches('textarea, .btn')).map(([, q]) => Math.round(q.right)));
+      const stack = seen.filter(([x]) => x.matches('p, textarea, .btn'));
+      const gaps = stack.slice(1).map(([x, q], i) => [name(x), Math.round(q.top - stack[i][1].bottom)]);
+      return { parts: parts.map(name).join(), near: near.join(', '), columns: `${lefts.size} ${rights.size}`, tight: gaps.filter(([, g]) => g < 6).map(([n, g]) => `${n} ${g}`).join(', '),
+        sideways: m.scrollWidth > m.clientWidth };
+    });
+    await open(size, 'lang=en&items=long', '#/queue');
+    await settled(11);
+    await ev(() => { localStorage.setItem('gf.fixture.shipped', 'master'); return null; });
+    await ev(() => { [...document.querySelectorAll('.foryou-card')].find(c => /^toolbox/.test(c.querySelector('h3').textContent)).querySelector('.foryou-actions .btn:last-child').click(); return null; });
+    await until(() => ev(() => !!document.querySelector('[role="dialog"] textarea')));
+    await sleep(300);
+    const empty = await box();
+    is(`${at} · reply · the window holds the question, the hint, the field and Send`, 'question,hint,span,textarea,Send', empty.parts);
+    is(`${at} · reply · none of them closer to its edges than the header's own inset`, '', empty.near);
+    is(`${at} · reply · ...in one column, inset once, Send ending where the field does`, '1 1', empty.columns);
+    is(`${at} · reply · ...none touching the one above it, and nothing sideways`, ' false', `${empty.tight} ${empty.sideways}`);
+    await shot(`${at}-reply-long-dark`);
+    await ev(() => { const x = document.querySelector('[role="dialog"] textarea'); x.value = 'Keep the old order for now.'; x.dispatchEvent(new Event('input', { bubbles: true })); return null; });
+    await until(() => ev(() => !document.querySelector('[role="dialog"] .btn').disabled));
+    await ev(() => { document.querySelector('[role="dialog"] .btn').click(); return null; });
+    await until(() => ev(() => !!document.querySelector('[role="dialog"] .err')));
+    await sleep(150);
+    const failed = await box();
+    is(`${at} · reply · a send that was refused says so in the window`, 'question,hint,span,textarea,error,Send', failed.parts);
+    is(`${at} · reply · ...the error inset and apart like the rest`, ' | 1 1 |  false', `${failed.near} | ${failed.columns} | ${failed.tight} ${failed.sideways}`);
+    await shot(`${at}-reply-error-dark`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' }] });
+    await shot(`${at}-reply-error-system-light`);
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await ev(() => { localStorage.removeItem('gf.fixture.shipped'); return null; });
   });
   await step(`${at} · nothing waiting`, async () => {
       await open(size, 'lang=en&waits=0', '#/ghosts/_waiting');

@@ -950,6 +950,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 }
 .modal-body { padding: 14px 18px; }
 .modal-body p { margin: 0 0 .6em; }
+/* A field has no margin of its own, so an error under one touched it. */
+.modal-body > .field + .err { margin-top: .6em; }
 .modal > .field { padding: 0 18px 8px; }
 .modal footer { display: flex; justify-content: flex-end; gap: 8px; padding: 0 18px 16px; }
 .modal-body footer { padding: 6px 0 0; }

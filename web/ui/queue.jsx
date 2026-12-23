@@ -189,7 +189,15 @@ function QueueList({ q, rows, waits, logins, stopped, children }) {
         onChoose={(o) => choose(r, o)} choosing={choosing && choosing.key === keyOf(r) ? choosing.option : choosing ? '' : null}
         profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{waits.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
     {children}
-    {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => !busy && setRow(null)}><p>{row.text}</p><p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p><label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={text} onInput={e => setText(e.currentTarget.value)} /></label>{failure ? <p class="err" role="alert">{failure}</p> : null}<Btn kind="primary" disabled={busy || !text.trim()} onClick={send}>{t('common.send')}</Btn></Modal> : null}
+    {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => !busy && setRow(null)}>
+      <div class="modal-body">
+        <p>{row.text}</p>
+        <p class="muted">{t(yours(row) ? 'phone.replyHintYours' : 'phone.replyHint')}</p>
+        <label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={text} onInput={e => setText(e.currentTarget.value)} /></label>
+        {failure ? <p class="err" role="alert">{failure}</p> : null}
+      </div>
+      <footer><Btn kind="primary" disabled={busy || !text.trim()} onClick={send}>{t('common.send')}</Btn></footer>
+    </Modal> : null}
     {explaining ? <ExplainSheet row={live} was={explaining} asked={asked[keyOf(explaining)]} reload={reload}
       draft={drafts[keyOf(explaining)] || ''} setDraft={(v) => setDrafts(d => ({ ...d, [keyOf(explaining)]: v }))}
       onAnswer={async (said, option) => { await answer(explaining, said, option); clearDraft(explaining); setExplaining(null); reload(); toast(t('phone.answered')); }}
