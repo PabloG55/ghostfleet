@@ -10,7 +10,7 @@ import { ACTIONS, EVENTS, STATES, needsPasskey } from '../../lib/automations-mod
 // THE APP'S LANGUAGE, told to the ghosts (lib/ghosts.mjs setLang): when the owner changes it in
 // Settings, and each time the roster is read, for an owner who chose it before this existed.
 // It is only ever sent when it differs from what this page last sent; a refusal is swallowed, since
-// the screen works without it and the ghosts keep "the language they write in" until it lands.
+// the screen works without it: the ghosts answer in what the owner types, and use this only before that.
 // What it sends says whether the language is the person's own choice or only the page's guess (the
 // browser's, or the page around a relay frame's), which the server never lets replace a choice.
 let toldLang = null;

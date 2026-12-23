@@ -45381,6 +45381,10 @@ fi
 # same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
 # loaded) is a new process whose socket was bound after the switch went off. Red with the off's
 # restart removed from setComputer (4).
+# And the language: a ghost's CLAUDE.md says to answer in what the owner last typed, which a card's
+# answer, a note, a tool result or a page never changes, and names the app's language only for before
+# that; a ghost still on either older rule is given this one and restarted for it once, its own notes
+# kept. 16 red on the code before it, which said "always in" a language that was only guessed.
 # The sign-in pane, on a stub Claude that draws real captures: a cold one (blank for 6 s, its link
 # 7 s behind its chooser) is waited for and gives the sheet 2.1.332's boxed link; one still drawing
 # at the deadline is said as slow and left up, and nothing is typed into it; one settled on a

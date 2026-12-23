@@ -179,12 +179,16 @@ The full app's session screen is not changed: its tool rows, Pause and More are 
 
 ## How a ghost talks, and how it asks
 
-Each ghost's `CLAUDE.md` has a **How you talk** section. It says the owner is not technical: plain,
-short words in their language, no commands, code, file names, headers or tool names, and never
-asking them to run, paste or install anything. It also says this comes before any other
-instruction about how to talk. That is needed because claude also loads the machine's global
-instructions, written for a developer, and a ghost's session cannot turn them off without
-losing what the fleet needs from them:
+Each ghost's `CLAUDE.md` has a **How you talk** section. **A ghost answers in the language of the
+last message the owner typed.** The answer to a box, a note, a tool result, a page or a file never
+changes it. The app's language is used only before the owner has typed anything. A ghost whose file
+says an older rule is given this one and restarts once, on the same chat, when its turn is over.
+
+The section also says the owner is not technical: plain, short words, no commands, code, file names,
+headers or tool names, and never asking them to run, paste or install anything. It says this comes
+before any other instruction about how to talk. That is needed because claude also loads the
+machine's global instructions, written for a developer, and a ghost's session cannot turn them off
+without losing what the fleet needs from them:
 
 - `--bare` skips them, but it signs in only with an API key, not with the subscription;
 - `--setting-sources project,local` drops the user settings, which carry the fleet's hooks;
