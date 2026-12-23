@@ -3799,6 +3799,9 @@ else
   is "another session gets its own, never the first's"     "yes" "$([ -n "$pb" ] && [ "$pb" != "$pa" ] && echo yes || echo no)"
   for _ in $(seq 1 60); do [ "$(grep -c '^exit' "$SM/fake.log" 2>/dev/null)" -ge 2 ] && break; sleep 0.1; done
   is "both are gone after the idle timeout"                "yes yes" "$(grep -qx "exit $pa" "$SM/fake.log" && echo yes || echo no) $(grep -qx "exit $pb" "$SM/fake.log" && echo yes || echo no)"
+  # The fake writes `exit` from inside its exit handler, so while it is still a process: read at
+  # once, a slow runner answered `gone alive`. Waited for, five seconds at most.
+  for _ in $(seq 1 50); do [ "$(gone "$pa") $(gone "$pb")" = "gone gone" ] && break; sleep 0.1; done
   is "...and not only from the log"                        "gone gone" "$(gone "$pa") $(gone "$pb")"
   pa2="$(who "$SA")"
   is "the next call starts it again"                       "yes" "$([ -n "$pa2" ] && [ "$pa2" != "$pa" ] && kill -0 "$pa2" 2>/dev/null && echo yes || echo no)"

@@ -117,7 +117,10 @@ export function useShipTips() {
     if (cover() >= up) at('up');
   };
   useLayoutEffect(() => { if (tip) place(); });
-  useEffect(() => {
+  // A LAYOUT effect: the listeners are on before the card can be seen. As a plain effect they
+  // came a frame or so later, and a pointer that left the ship for the card in that gap was
+  // never heard there, so the ship's leave closed the card under it.
+  useLayoutEffect(() => {
     if (!tip) return undefined;
     const on = (e) => { if (!(e.type === 'scroll' && box.current?.contains(e.target))) place(); };
     // A hovered card is held open by where the pointer is, since it never hears the pointer

@@ -62,6 +62,16 @@ const INJECT = `(() => {
   };
 })();`;
 
+// Frames 300 ms late, and Preact's 35 ms fallback for a frame with them: every plain effect runs
+// late. For the boat part, where the card is asked to hold the pointer the moment it is drawn: a
+// listener put on by a plain effect lost that race now and then on a busy runner, and loses it
+// every time here.
+const LATE_EFFECTS = `(() => {
+  const raf = window.requestAnimationFrame.bind(window), later = window.setTimeout.bind(window);
+  window.requestAnimationFrame = (f) => raf((t) => later(() => f(t), 300));
+  window.setTimeout = (f, ms, ...a) => later(f, ms === 35 ? 300 : ms, ...a);
+})();`;
+
 // A desk with a mouse, declared: a CI runner has no pointing device (dialogs-check.mjs).
 const MOUSE = ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'];
 
@@ -244,6 +254,7 @@ try {
   for (const [size, opts] of [['desk', { width: 1440, height: 900, scale: 1, mobile: false, args: MOUSE }],
                               ['phone', { width: 393, height: 852, scale: 2, mobile: true }]]) {
     await start(opts);
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: LATE_EFFECTS });
     await open();
     await until(() => !!document.querySelector('.sea-map .sea-stage:not(.sk) .sea-flag[data-project="acme-api"]'), 10000);
     await sleep(600);
