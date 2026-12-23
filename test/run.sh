@@ -7302,14 +7302,17 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   done
   cfstart 140 24 many
   is "140x24: down to the last card"                     "kept"  "$(cfask walk l '+ new session' 40)"
-  is "...and back up to the first"                       "kept"  "$(cfask walk h '1 task-01' 40)"
+  # Left over the edge of a row, then up by rows: where a refresh outlasts the tick, a key is one refresh.
+  is "...and back over the edge of its row"              "kept"  "$(cfask walk h task-33 40)"
+  is "...and up to the first"                            "kept"  "$(cfask walk k '1 task-01' 40)"
   is "...where nothing is above any more"                "0"     "$(grep -c '↑ [0-9]* more' <<< "$(cfcap)" || true)"
   cfkey /; cfkey -l 33
   is "/ brings the card it finds onto the screen"        "task-33" "$(cfask sel task-33)"
   # A card at the other end too: the old screen always showed the last rows, so it passed the row above.
   cfkey Escape; sleep 0.8; cfkey /; cfkey -l 10
   is "...above the window as well as below it"           "task-10" "$(cfask sel task-10)"
-  cfkey Escape; sleep 0.8; cfkey J; sleep 0.3; cfkey J; sleep 0.3; cfkey J; sleep 0.5
+  # Settled first: task-10 is selected and on the screen before the moves too.
+  cfkey Escape; sleep 0.8; cfkey J; cfkey J; cfkey J; cfask settle >/dev/null
   is "a card moved three rows down is still on the screen" "task-10" "$(cfask sel task-10)"
   is "...and so is the rest of it"                       "ok 40" "$(cfask fits 'ok 40')"
   cfkey 2; wait_for 15 "the choice" '[ -s "$CF/choice" ]' || true

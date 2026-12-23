@@ -6,6 +6,7 @@
 //     node card-screen.mjs <tmux socket> at '<title>'   -> `<x> <y>`, a cell inside that card
 //     node card-screen.mjs <tmux socket> walk <key> '<title>' <cards>
 //                                                       -> `kept`, or the first frame that was not
+//     node card-screen.mjs <tmux socket> settle         -> `settled` once every key sent is handled
 //
 // Read off the SCREEN, by where the borders are, so a row can ask whether a frame fits without
 // repeating the arithmetic that drew it. `fits` is the whole claim: the header is on the first row,
@@ -13,9 +14,14 @@
 // number it prints is the cards drawn plus the ones the screen says are above and below, which is
 // all of them, or the screen is not saying where the rest are.
 //   A frame is drawn after its key, not with it, so a question with a `want` is asked again until the
-// answer is that, for six seconds. `walk` presses one key at a time until the card named is
+// answer is that, for fifteen seconds. `walk` presses one key at a time until the card named is
 // selected, and every frame on the way has to fit and show the card the cursor is on. It is one
 // process for the whole walk: one per key is most of a minute of starting node.
+//   HOW LONG A KEY TAKES SAYS NOTHING ABOUT WHETHER IT WAS HANDLED. A refresh reads no key, and with
+// forty sessions one starts some two hundred programs: a second on a fast machine, and long enough on
+// a CI runner that a walk giving each key three seconds called a late one ignored. So before `walk`
+// says a key did nothing it asks `settled`, which sends one more, `/`: keys are handled in order, and
+// once that one's prompt is up the others have been.
 import { spawnSync } from 'node:child_process';
 import { cellWidth } from '../../web/grid.js';
 
@@ -61,9 +67,17 @@ function fits({ rows, text, cards }) {
   const says = text.join('\n'), off = (re) => Number(re.exec(says)?.[1] || 0);
   return wrong.length ? [...new Set(wrong)].slice(0, 3).join('; ') : `ok ${cards.length + off(/↑ (\d+) more above/) + off(/↓ (\d+) more below/)}`;
 }
-async function until(f, good, ms = 6000) {
+async function until(f, good, ms = 15000) {
   const end = Date.now() + ms;
   for (;;) { const got = f(read()); if (good(got) || Date.now() > end) return got; await pause(25); }
+}
+// `/` and Esc leave the selection where it is, on both screens.
+async function settled() {
+  const asking = ({ text }) => /type part of/.test(text.join('\n'));
+  tmux('send-keys', '/');
+  if (!await until(asking, a => a, 30000)) return false;
+  tmux('send-keys', 'Escape');
+  return !await until(asking, a => !a, 30000);
 }
 
 if (ask === 'at') {
@@ -75,13 +89,17 @@ if (ask === 'at') {
   for (let n = 0; was !== title && said === 'kept'; n++) {
     tmux('send-keys', key);
     // The selection and the frame are read from one capture, which may still be the frame before.
-    const got = await until((s) => `${sel(s)}\n${fits(s)}`, g => !g.startsWith(`${was}\n`) && !g.startsWith('none\n'), 3000);
+    const look = (s) => `${sel(s)}\n${fits(s)}`, moved = (g) => !g.startsWith(`${was}\n`) && !g.startsWith('none\n');
+    let got = await until(look, moved, 6000);
+    if (!moved(got)) got = await settled() ? look(read()) : 'none\nno key is answered';
     const [now, fit] = got.split('\n');
     if (now === was || now === 'none' || fit !== `ok ${count}`) said = `after '${was}': selected ${now}, ${fit}`;
     else if (n > 60) said = `never got to ${title}`;
     was = now;
   }
   console.log(said);
+} else if (ask === 'settle') {
+  console.log(await settled() ? 'settled' : 'no key is answered');
 } else {
   const f = ask === 'sel' ? sel : fits;
   console.log(args[0] == null ? f(read()) : await until(f, g => g === args[0]));
