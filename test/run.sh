@@ -1735,6 +1735,83 @@ is "BUSY_RE == claude's busy_re_js" "true" "$(node -e '
   console.log(String(new RegExp(adapter,"i").source===new RegExp(m[1],"i").source));
 ' "$ROOT")"
 
+# NO KEY IS READ WHILE THE GRID REFRESHES, and what a refresh was made of was processes: four
+# captures, a `git rev-parse` and now and then a pgrep FOR EACH SESSION. With 40 of them the arrows
+# were dead for 0.9 s of every 1.2 s. The rows count what a refresh starts and never time it: a slow
+# runner is slow, and a grid that asks once is right on it too. They run the grid itself, with a
+# `tmux`, `git`, `pgrep` and `ps` first on PATH that write down each call and then make it.
+group "a refresh of the grid asks once, however many sessions"
+if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  RF="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$RF/bin" "$RF/fleet" "$RF/w" "$RF/pc" "$RF/br" "$RF/empty"
+  for c in tmux git pgrep ps; do
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >> "%s/log"\nexec "%s" "$@"\n' "$c" "$RF" "$(command -v "$c")" > "$RF/bin/$c"
+    chmod +x "$RF/bin/$c"
+  done
+  rfgit() { GIT_CONFIG_GLOBAL=/dev/null git -c user.name=x -c user.email=x@example.com -C "$RF/w/acme-api" "$@" >/dev/null 2>&1; }
+  mkdir -p "$RF/w/acme-api"; rfgit init -q -b main; rfgit commit -q --allow-empty -m one
+  rfgit worktree add -q -b feat/before "$RF/w/one"; rfgit worktree add -q --detach "$RF/w/two"
+  rfs() {                          # $1 = name, $2 = columns, $3 = folder, $4 = what the pane shows
+    printf '%s\n' "$4" > "$RF/$1.txt"
+    tmux -L cfrefresh new-session -d -s "$1" -x "$2" -y 30 -c "$3" "cat '$RF/$1.txt'; exec sleep 300" 2>/dev/null
+  }
+  rfenv() { env -u TMUX -u TMUX_PANE PATH="$RF/bin:$PATH" CLAUDE_FLEET_DIR="$RF/fleet" CLAUDE_CONFIG_DIR="$RF" CLAUDE_FLEET_ROOT= "$@"; }
+  rfjson() { : > "$RF/log"; rfenv node "$ROOT/bin/fleet-grid.mjs" cfrefresh --json 2>/dev/null; }
+  # one --json is one refresh
+  rfs one 120 "$RF/w/one" '✻ Flowing… (18s)'
+  rfs two 27 "$RF/w/two" 'Login expired · Please run /login'
+  rfs three 120 "$RF/w/acme-api" '❯ '
+  sleep 1
+  rfcards="$(rfjson | jq -r '.cards[] | "\(.name)=\(.status),\(.branch)"' 2>/dev/null | sort | tr '\n' ' ')"
+  is "the statuses are the panes' own"            "one=working,feat/before three=idle,main two=need-you,HEAD " "$rfcards"
+  is "three sessions are captured in one call"    "1" "$(grep -c 'capture-pane' "$RF/log" || true)"
+  is "...each once as drawn"                      "3" "$(grep -o 'capture-pane -p -t =[a-z]*:' "$RF/log" | sort -u | wc -l | tr -d ' ')"
+  is "...and no more than that"                   "3" "$(grep -o 'capture-pane -p -t [^ ]*' "$RF/log" | wc -l | tr -d ' ')"
+  is "...and each once with its wraps undone"     "3" "$(grep -o 'capture-pane -p -J -t [^ ]*' "$RF/log" | wc -l | tr -d ' ')"
+  # git is left out: a grid that has just started asks it once for each checkout (below)
+  rf3="$(grep -vc '^git ' "$RF/log" || true)"
+  for i in 1 2 3 4 5 6 7 8 9; do rfs "more$i" 80 "$RF/empty" '❯ '; done
+  sleep 1; rfn="$(rfjson | jq -r '.cards | length' 2>/dev/null)"
+  is "all twelve are drawn"                       "12" "$rfn"
+  is "twelve sessions start no more programs than three" "$rf3" "$(grep -vc '^git ' "$RF/log" || true)"
+
+  # the grid on the screen, refresh after refresh
+  : > "$RF/log"; tmux -L cfrefreshv kill-server 2>/dev/null
+  rfenv tmux -L cfrefreshv new-session -d -s v -x 200 -y 50 "node '$ROOT/bin/fleet-grid.mjs' cfrefresh; sleep 60" 2>/dev/null
+  rfcaps() { grep -c 'capture-pane -p -t =one:' "$RF/log" || true; }
+  rfasks() { grep -c "^git .*$1 .*rev-parse" "$RF/log" || true; }
+  rfsees() { tmux -L cfrefreshv capture-pane -p -t v 2>/dev/null; }
+  i=0; while [ "$(rfcaps)" -lt 4 ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done
+  is "it goes on refreshing"                      "yes" "$([ "$(rfcaps)" -ge 4 ] && echo yes || echo no)"
+  is "...and git was asked about a checkout once" "1" "$(rfasks "$RF/w/one")"
+  is "...with its branch on the card"             "yes" "$(grep -q 'feat/before' <<< "$(rfsees)" && echo yes || echo no)"
+  git -C "$RF/w/one" checkout -q -b feat/after 2>/dev/null; rfat="$(rfcaps)"
+  i=0; while ! grep -q 'feat/after' <<< "$(rfsees)" && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  is "a checkout shows on the card"               "yes" "$(grep -q 'feat/after' <<< "$(rfsees)" && echo yes || echo no)"
+  is "...within three refreshes"                  "yes" "$([ $(( $(rfcaps) - rfat )) -le 3 ] && echo yes || echo no)"
+  is "...for one more question to git"            "2" "$(rfasks "$RF/w/one")"
+  tmux -L cfrefreshv kill-server 2>/dev/null; tmux -L cfrefresh kill-server 2>/dev/null
+
+  rfbr="$(node "$ROOT/test/helpers/grid-branch-check.mjs" "$ROOT/bin/fleet-grid.mjs" "$RF/br" 2>&1)"
+  is "the branch is git's, whatever moved HEAD"   "ok" "$(head -1 <<< "$rfbr")"
+  is "...and git is left alone while nothing did" "asked again with nothing changed: 0" "$(sed -n 2p <<< "$rfbr")"
+
+  # what the one call returns is what a capture per reader returned
+  rfpc="$(node "$ROOT/test/helpers/pane-capture-check.mjs" "$FIX" "$RF/pc" 2>&1)"
+  rfq() { sed -n "s/^$1 //p" <<< "$rfpc"; }
+  is "the check of the captures ran to its end"   "yes" "$(rfq ended)"
+  is "every fixture reads as it does on its own"  "same" "$(rfq fixtures)"
+  is "...some of them with rows tmux wrapped"     "yes" "$(rfq wrapped)"
+  is "a wrapped sign-in needs the joined form"    "joined" "$(rfq sign-in)"
+  is "a session that went away costs only itself" "one,two" "$(rfq gone)"
+  is "a sign-in being submitted is not read"      "one,two" "$(rfq private)"
+  is "names too long for one call are read"       "read" "$(rfq long-names)"
+  is "no reader's lease is left behind"           "0" "$(rfq leases-left)"
+  is "no server is no answer, not a crash"        "0" "$(rfq no-server)"
+  rm -rf "$RF"
+else
+  skip "one refresh, one question" "tmux or git missing"
+fi
+
 group "ready detectors (ready_re)"
 cre="$("$ROOT/bin/fleet-agent" field codex ready_re)"
 # "· /" passed its original test only because that worktree sat in /private/tmp.
