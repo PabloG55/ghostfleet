@@ -44,6 +44,8 @@
 //   answered { at, turnId, reason }: a `fleet` item the judge read as done. It stays OPEN:
 //            a brief from the lead is done only with proof (needsProof); the gate asks for
 //            that proof once (proofAskedAt, see proofTargets)
+//   raised   { at, turnId?, answeredAt? } on a promise over PROMISE_CAP: when the agent was told, in
+//            the note a prompt carries, that it is the one to go (raiseTargets). Once per item
 //   progress { at, turnId, reason }: a judged turn reported the item's state and said the
 //            work goes on elsewhere (a worker, a build, CI) or waits on the person. It stays
 //            open, listed and judged, and the gate never names it (gateTargets)
@@ -76,7 +78,7 @@
 // does not load, and then none of the mod runs (secret-shape.js says how that went).
 import { scrubDeep } from './secret-shape.js'
 export const LEDGER_VERSION = 1
-export const KEEP_ITEMS = 200                 // the file keeps the newest 200
+export const KEEP_ITEMS = 200                 // past this the file drops what is finished (kept)
 export const BAND_DAYS = 7                    // older than this drops off the band and the gate
 export const EXCERPT = 240                    // a request's text as kept
 const DAY_MS = 86_400_000
@@ -596,14 +598,25 @@ export function addItem(ledger, { text, at, turnId, source, queued, prompt, by, 
   }
   return { ...ledger, seq, items: kept([...ledger.items, item]) }
 }
-// The ledger keeps its last KEEP_ITEMS items, and what waits on the person is never what goes:
-// the oldest of the rest go first. A trim by position alone took the oldest for-you item with
-// it, and that is the one the person has been asked longest.
+// PAST KEEP_ITEMS THE FILE DROPS WHAT IS OVER, NEVER WHAT IS OWED. The trim took the oldest items
+// whatever their state, sparing only what waits on the person, so an ask still open left the file
+// with no state change and no reason. A busy lead closes over a hundred items a day: finished
+// history alone filled the file in two, and on one ledger 63 ids in a row were gone, at least one
+// of them still owed. How many others were open cannot be known, which is the failure.
+//   So each group below goes only once the one before it is used up, the oldest first in each:
+//   finished   done, dropped, expired; carried and moved, which live on in another ledger
+//   stale      a promise nobody took up. After the finished, because a turn that mentions one has
+//              it judged again (revisit) and a reply can reopen it (foldReply)
+//   not-done   last. Nothing here reopens one, but it is still read as owed: a stopped worker's
+//              goes to its lead (carryItems), a moved session's goes with it (adoptLedger)
+// Anything else stays, however many: open, waiting (whoever it waits on), and a state this list
+// does not know, which counts as unfinished. When those alone pass KEEP_ITEMS, so does the file.
+const TRIMMED = [['done', 'dropped', 'expired', 'carried', 'moved'], ['stale'], ['not-done']]
 function kept(items) {
-  if (items.length <= KEEP_ITEMS) return items
-  let over = items.length - KEEP_ITEMS
-  const out = items.filter(i => (over > 0 && !heldOnPerson(i) ? (over--, false) : true))
-  return out.length > KEEP_ITEMS ? out.slice(-KEEP_ITEMS) : out
+  const over = items.length - KEEP_ITEMS
+  if (over <= 0) return items
+  const gone = new Set(TRIMMED.flatMap(states => items.filter(i => states.includes(i.state))).slice(0, over))
+  return items.filter(i => !gone.has(i))
 }
 
 const fresh = (i, nowMs) => nowMs - (Number(i.at) || 0) <= BAND_DAYS * DAY_MS
@@ -929,8 +942,10 @@ export const JUDGE_TOKENS = 1500
 // CONTEXT_WORDS words, over what the verdicts take.
 export const CONTEXT_ITEMS = 8
 export const CONTEXT_TOKENS = 1200
+// Of the newest KEEP_ITEMS, so twenty calls a turn at most. The file's size used to be that bound,
+// and unfinished items can pass it (kept); an older one stays open, for the agent or the person.
 export function judgeBatches(items, n = JUDGE_BATCH) {
-  const newest = [...items].sort((x, y) => (Number(y.at) || 0) - (Number(x.at) || 0) || Number(y.id) - Number(x.id))
+  const newest = [...items].sort((x, y) => (Number(y.at) || 0) - (Number(x.at) || 0) || Number(y.id) - Number(x.id)).slice(0, KEEP_ITEMS)
   const out = []
   for (let k = 0; k < newest.length; k += n) out.push(newest.slice(k, k + n))
   return out
@@ -1009,9 +1024,34 @@ const WAITS = /\b(wait(?:ing)?|await(?:ing)?|hear(?:ing)? back|stand(?:ing)? by)
 const UPON = /^(once|when|after|if|until) (the )?(user|person|owner|they) (decides?|repl(y|ies)|answers?|confirms?|picks?|chooses?|approves?|responds?)\b/i
 export const waitsOnPerson = text => WAITS.test(String(text || '')) || UPON.test(String(text || '').trim())
 
-// At most PROMISE_CAP open promises: a new one past it stales the oldest. Promises are shown,
-// not gated, and five is already more than a band row or a person can keep in view.
+// At most PROMISE_CAP open promises: past it the oldest goes. Promises are shown, not gated, and
+// five is already more than a band row or a person can keep in view.
+//   IT IS RAISED BEFORE IT GOES. The sixth closed the oldest on the spot, and nobody was told: on
+// one ledger 3 of 14 stale items went that way, one of them still owed. So the promise the cap
+// would take is first named to the agent, in the note its prompt carries (contextNote), and marked
+// `raised` when that note was delivered (register.js). It goes at the end of a turn that had the
+// note and that the judge read as saying nothing of it. Until then it stays open, over the cap.
+//   ONCE, and the mark is in the file, so a reload neither forgets it nor raises it again. A turn
+// that reports on it or says it again has answered: it stays, out of the cap's count, or each new
+// promise would have the agent answer for it again. STALE_TURNS still ends one nobody mentions,
+// raised or not, which is what bounds how many can be open past the cap.
+//   Counted among the items still fresh, the ones the note can name and the judge reads.
 export const PROMISE_CAP = 5
+export const RAISE_MAX = 3
+const raiseAnswered = i => Math.max(Number(i.raised.answeredAt) || 0, Number(i.progress && i.progress.at) || 0) >= i.raised.at
+function overCap(ledger, nowMs) {
+  const counted = openItems(ledger, nowMs).filter(i => i.source === 'promise' && !(i.raised && raiseAnswered(i)))
+  return counted.slice(0, Math.max(0, counted.length - PROMISE_CAP))
+}
+export const raiseTargets = (ledger, nowMs) => overCap(ledger, nowMs).filter(i => !i.raised).slice(0, RAISE_MAX)
+// `turnId`: the turn the note reached, when it is known to have started. A note on a message typed
+// over a running turn has none: it is the next turn's, or is folded into this one, and only a turn
+// that starts after it counts.
+export function markRaised(ledger, ids, { at, turnId = '' }) {
+  const due = i => ids.includes(i.id) && i.state === 'open' && !i.raised
+  if (!ledger.items.some(due)) return null
+  return { ...ledger, items: ledger.items.map(i => (due(i) ? { ...i, raised: { at, ...(turnId ? { turnId } : {}) } } : i)) }
+}
 
 // A BRIEF FROM THE LEAD IS DONE ONLY WITH PROOF. The judge reads a turn's prose and never its
 // work, so "done" from it is a reading of what the agent said. For the person's own messages
@@ -1117,7 +1157,8 @@ function answeredOnly(i, v, nowMs, turnId) {
 // the person's, not a lead's brief, whose asks are the lead's to answer. `person`: this call was
 // shown the person's message (personView); what it answered is settled FIRST, so a request the
 // answer hands back (wakeAwaiting) is the one this verdict then judges, and never one it closed.
-export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist = false, forPerson = true, person = null }) {
+// `startedAt`: when the turn started, 0 when not known: which promises it was told of (PROMISE_CAP).
+export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, promises, relist = false, forPerson = true, person = null }) {
   const by = new Map(verdict.items.map(i => [i.id, i]))
   const base = person && verdict.answered && verdict.answered.length
     ? settleByPerson(ledger, verdict.answered, { nowMs, said: person.said, shown: person.items.map(i => i.id) }).ledger
@@ -1154,18 +1195,27 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist 
   if (relist && next.relist && next.relist.turnId === turnId) next = resolveRelist(next, verdict.relisted, { at: nowMs })
   if (forPerson && promises !== 'off') next = personAsks(next, verdict.forPerson, { at: nowMs, turnId })
   next = linkSteps(next, turnId, nowMs, new Map(verdict.items.filter(i => i.context).map(i => [i.id, i.context])))
-  if (promises === 'off') return next
   const openP = () => next.items.filter(i => i.source === 'promise' && i.state === 'open')
   const close = (ids, reason) => {
     next = { ...next, items: next.items.map(i => (ids.includes(i.id) ? { ...i, state: 'stale', closedAt: nowMs, closedBy: 'judge', reason } : i)) }
   }
+  // Only what THIS call was shown and read as not addressed: with more than one batch, the oldest
+  // promise is in a later one, and the first must not close what nobody has judged yet.
+  const told = r => (turnId && r.turnId === turnId) || startedAt >= r.at
+  const closeRaised = () => {
+    const due = overCap(next, nowMs).filter(i => i.raised && told(i.raised) && (by.get(i.id) || {}).status === 'open')
+    if (due.length) close(due.map(i => i.id), `over the cap of ${PROMISE_CAP} open promises: raised to the agent, and a turn ended without an answer`)
+    return next
+  }
+  if (promises === 'off') return closeRaised()
+  const saidAgain = i => (i.raised ? { raised: { ...i.raised, answeredAt: nowMs } } : {})
   const working = next.items.filter(i => i.state === 'open' && i.source !== 'promise' && i.progress)
   for (const p of verdict.promises) {
     if (p.same && working.some(i => i.id === p.same)) continue
     if (working.some(i => samePromise(i.text, p.text))) continue
     const named = p.same && openP().find(i => i.id === p.same)
     if (named) {
-      next = { ...next, items: next.items.map(i => (i === named ? { ...i, text: excerpt(p.text) } : i)) }
+      next = { ...next, items: next.items.map(i => (i === named ? { ...i, text: excerpt(p.text), ...saidAgain(i) } : i)) }
       continue
     }
     const said = i => [i.text, ...(i.said || [])]
@@ -1175,15 +1225,13 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, promises, relist 
       // the same one all along.
       const keep = like[0]
       const words = [...new Set([...(keep.said || []), ...like.slice(1).flatMap(said), p.text])].filter(t => t !== keep.text).slice(-SAID_KEPT)
-      next = { ...next, items: next.items.map(i => (i.id === keep.id ? { ...i, said: words } : i)) }
+      next = { ...next, items: next.items.map(i => (i.id === keep.id ? { ...i, said: words, ...saidAgain(i) } : i)) }
       if (like.length > 1) close(like.slice(1).map(i => i.id), `same as promise ${keep.id}`)
       continue
     }
     next = addItem(next, { text: p.text, at: nowMs, turnId, source: 'promise', prompt: Number(next.prompt) || 0 })
   }
-  const over = openP().length - PROMISE_CAP
-  if (over > 0) close(openP().slice(0, over).map(i => i.id), `over the cap of ${PROMISE_CAP} open promises`)
-  return next
+  return closeRaised()
 }
 
 // DORMANT ITEMS STAY JUDGEABLE. `stale` was a dead end: the judge reads only open items, so a
@@ -2671,13 +2719,18 @@ export function withdrawn(items, userTexts, all = items) {
 }
 
 // The person's items of a turn that was interrupted: the gate asks the transcript about
-// them before naming any (see `withdrawn`).
+// them before naming any (see `withdrawn`). And a promise raised to that turn (PROMISE_CAP) is
+// raised again: the Esc may have taken the message back, and the note with it.
 export function markInterrupted(ledger, turnId, nowMs) {
-  if (!turnId || !ledger.items.some(i => i.turnId === turnId && i.state === 'open' && i.source !== 'promise')) return null
+  const cut = i => i.turnId === turnId && i.state === 'open' && i.source !== 'promise'
+  const unheard = i => i.state === 'open' && i.raised && i.raised.turnId === turnId
+  if (!turnId || !ledger.items.some(i => cut(i) || unheard(i))) return null
   return {
     ...ledger,
-    items: ledger.items.map(i => (i.turnId === turnId && i.state === 'open' && i.source !== 'promise'
-      ? { ...i, interrupted: true, ...(nowMs ? { interruptedAt: nowMs } : {}) } : i)),
+    items: ledger.items.map(i => {
+      if (unheard(i)) { const { raised, ...rest } = i; return rest }
+      return cut(i) ? { ...i, interrupted: true, ...(nowMs ? { interruptedAt: nowMs } : {}) } : i
+    }),
   }
 }
 
@@ -2799,6 +2852,8 @@ export function addByAgent(ledger, text, { nowMs, turnId, context = '' }) {
 // clean ledger reads nothing extra.
 // Owed items only (see owed): the message this note rides on is turn-scoped, and naming it
 // told the agent to spend a tool call closing an instruction it was about to carry out.
+// PROMISE_CAP promises at most, among them the ones it raises, which are always listed: the line
+// that says they go next takes the room of two items, so the note keeps its size.
 // The rule line ends on the words it always ended on ("for an ask this list missed."), which
 // is what REMINDER strips a quoted note by, old or new.
 export const NOTE_ITEMS = 8
@@ -2810,13 +2865,15 @@ export function contextNote(ledger, nowMs) {
   if (!open.length) return ''
   const newest = (a, b) => Number(b.id) - Number(a.id)
   const req = open.filter(i => i.source !== 'promise').sort(newest)
-  const prom = open.filter(i => i.source === 'promise').sort(newest)
-  const shown = [...req, ...prom].slice(0, NOTE_ITEMS)
+  const raise = raiseTargets(ledger, nowMs)
+  const prom = open.filter(i => i.source === 'promise' && !raise.includes(i)).sort(newest).slice(0, PROMISE_CAP - raise.length)
+  const shown = [...[...req, ...prom].slice(0, raise.length ? NOTE_ITEMS - 2 - raise.length : NOTE_ITEMS), ...raise]
   const more = open.length - shown.length
   return [
     NOTE_HEAD,
     ...shown.map(i => `${i.id} ${i.source === 'promise' ? '(you said you would)' : '(asked)'}: ${excerpt(i.text, NOTE_TEXT)}`),
     ...(more > 0 ? [`+${more} more open (/ledger lists them)`] : []),
+    ...(raise.length ? [`More than ${PROMISE_CAP} open promises, so the oldest go stale when this turn ends: ${raise.map(i => i.id).join(', ')}. To keep one, do it or say where it stands; close or drop one that is over. (Said once.)`] : []),
     `Close from Bash when done: ${CLI.close} (proof required: a commit, PR, path or command output); ${CLI.drop} if not a real ask or cancelled; ${CLI.add} for an ask this list missed.`,
   ].join('\n')
 }

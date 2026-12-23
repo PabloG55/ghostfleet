@@ -1997,8 +1997,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   turn-scoped.
 - **The note.** Each prompt carries a note to the model, never shown the person: the open
   items it owes (never the message it rides on, see above) with their ids, requests first and
-  newest first, then promises, **eight at most** (each cut to 100 characters, so the note
-  stays under 1,250 characters), `+N more open (/ledger lists them)` past that, and the rule
+  newest first, then promises (five at most), **eight at most** in all (each cut to 100
+  characters, so the note stays under 1,250 characters), `+N more open (/ledger lists them)` past that, and the rule
   in one line, in the form every session can run: `fleet-ledger close <id> "<proof>"` (proof
   required), `fleet-ledger drop <id> "<reason>"`, `fleet-ledger add "<ask>" --context
   "<about>"`. Measured over
@@ -2047,7 +2047,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   Measured on haiku, one call for 46 items needed 1,737 tokens of reply and was cut off at
   700 before its closing brace; a call of ten takes at most ~600, and each may now use
   1,500. A reply cut off anyway still applies every item it finished. The judge still reads
-  older open items too, and may close them; it is only the gate that ignores them.
+  older open items too, and may close them; it is only the gate that ignores them. It is asked
+  about the newest 200, twenty calls at most, however many are open.
 - **Promises.** The same call lists commitments from the final message ("next I'll add the
   tests"), firm ones only: not offers that wait on the person, not "I'll keep doing X". Each
   becomes an item with `source: promise`, drawn separately on the band, and closed the same
@@ -2060,8 +2061,12 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   promise (or any earlier phrasing of it) is that promise too. What the agent asks the
   person to do ("still waiting on you: run X") is never a promise, nor is waiting on them
   ("I'll wait for your reply", "once they decide"), nor the follow-through of an item judged
-  `in-progress` ("I'll ship it when the worker lands"). At most five are open;
-  a sixth closes the oldest as `stale`.
+  `in-progress` ("I'll ship it when the worker lands"). Past five open, the
+  oldest goes, but not unseen: the next note names it ("More than 5 open promises, so the oldest
+  go stale when this turn ends: 12"), once ever, and it stays open until a turn that carried that
+  note ends without a word of it. Then it closes as `stale`, and its reason says it was raised. A
+  turn that reports on it or says it again keeps it, out of the count. The mark is `raised` on
+  the item, in the file, so a reload neither forgets it nor raises it twice.
 - **The gate.** Items **from the latest prompt** still open after the judge get **one**
   framed re-prompt ("the ghostfleet plugin sent a message") naming them and asking the agent
   to finish and close each with proof, or say why not. The latest prompt is the last message
@@ -2269,8 +2274,11 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
   asked again or reworded since. The judge is a model, so read the plan first. `clear` closes every open item and keeps the history; `all` shows
   who closed each and the proof or reason. Items the agent owes drop off the band and the gate
-  after 7 days; what is for the person stays until they answer it. The file keeps the newest
-  200, and a for-you item is never what the trim takes.
+  after 7 days; what is for the person stays until they answer it. Past 200 items the
+  file drops what is over: the oldest finished first (`done`, `dropped`, `expired`, and what
+  moved to another ledger), then `stale`, then `not-done`, which a stop still hands to the lead.
+  What is `open` or `waiting` is never dropped, so a session that owes more than 200 has a file
+  of more than 200, the ones older than 7 days included, until somebody closes them.
 - **A stopped worker's unfinished items go to its lead.** `fleet-stop` (with or without
   `--reclaim`, and the MCP `fleet_stop`, which runs it) hands each item still `open`,
   `waiting` or `not-done` to the lead's ledger: its sub-lead's when it has one, else
