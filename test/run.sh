@@ -45267,15 +45267,20 @@ fi
 # Linux legs: a sign-in is mostly a cookie the browser keeps in memory, and a browser that ends with
 # its last tab took it along. A Mac's stays up without a tab, so the rows after that one end the
 # browser with it, and are red here too without what holds the cookies: nothing kept of a shown
-# browser that went (2), Hide asking only a browser that is ending (1), not read once a second (1),
-# not read as pages load (2), not dropped at the ghost's done (1), not given to the next launch (2).
+# browser that went (2), not read once a second (1), not read as pages load (2), not dropped at the
+# ghost's done (1), not given to the next launch (2).
+#   AND THE MOMENT IT GOES. With all of that the row was still red on Linux and green here: there the
+# browser went while Hide was asking it for its cookies, which a wait in a row only meets by luck. So
+# the rows after choose the moment, from inside the call that asks. Watched red: what moved while it
+# was asked not looked for (1), a browser with no tab left asked (2), its empty answer taken (1), a
+# launch that goes as it starts taking what was held along (1), a copy given and kept as well (5).
 group "Ghosts: a browser of its own fills real forms, and says what the page did with it"
 if command -v node >/dev/null 2>&1; then
   GF="$(mktemp -d "$TEST_RUNS.$$.gf.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-forms-check.mjs" "$GF" > "$GF/rows" 2> "$GF/err"
   is "browser forms helper exits cleanly" "0" "$?"
   is "browser forms helper: no errors" "" "$(cat "$GF/err")"
-  gfmin=59; grep -q '^#SKIP' "$GF/rows" && gfmin=5
+  gfmin=65; grep -q '^#SKIP' "$GF/rows" && gfmin=5
   is "browser forms helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GF/rows")" -ge "$gfmin" ] && echo yes || echo "no: $(wc -l < "$GF/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue

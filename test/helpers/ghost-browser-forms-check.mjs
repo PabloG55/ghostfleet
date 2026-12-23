@@ -269,7 +269,8 @@ if (!found.ok) {
       for (let i = 0; gone && i < 100 && gb.b; i++) await sleep(50);
       return !gb.b;
     };
-    const signedOut = async () => { await gb.b.cdp.send('Storage.clearCookies', {}); await go('/login'); };
+    // Nothing held from the row before either, or a row that lost its own copy passes on that one.
+    const signedOut = async () => { gb.left = null; await gb.b.cdp.send('Storage.clearCookies', {}); await go('/login'); };
     for (const [gone, words] of [[true, 'and it is gone before they press Hide'], [false, 'and they press Hide while it is ending']]) {
       await signedOut();
       await gb.show('window'); await signIn();
@@ -277,6 +278,52 @@ if (!found.ok) {
       await readPage();
       is(`the browser ends with its last tab, ${words}: signed in, on the page they left, with nothing opened again`,
          [gone, true, true, true, 0], [ended, back.ok, page.includes(`at ${site.base}/inside`), /Signed in as the ghost/.test(page), asked.filter(a => a.action === 'open').length - opens]);
+    }
+    // A browser that is ending can go at any moment of a Hide, and on Linux it went at the one the rows
+    // above do not reach here: while it was being asked for its cookies. So these choose the moment,
+    // from inside the call that asks (the first one Hide makes, not one the engine makes as they go).
+    const asHideAsks = (answer) => {
+      const b = gb.b, keep = gb.keep, send = b.cdp.send, was = { asked: false };
+      gb.keep = function () {
+        gb.keep = keep;
+        b.cdp.send = (m, ...a) => { if (m !== 'Storage.getCookies') return send(m, ...a); b.cdp.send = send; was.asked = true; return answer(b, send); };
+        const k = keep.call(gb);
+        b.cdp.send = send;
+        return k;
+      };
+      return was;
+    };
+    const goes = async (b, send) => { send('Browser.close').catch(() => {}); while (gb.b === b) await sleep(20); throw new Error('Storage.getCookies: the browser is gone'); };
+    const closeTab = async () => { await gb.b.cdp.send('Target.closeTarget', { targetId: gb.current }).catch(() => {}); for (let i = 0; i < 100 && gb.order.length; i++) await sleep(20); };
+    for (const [words, answer, tab] of [
+      ['the browser goes while Hide asks it for its cookies, its tab still open', goes, true],
+      ['its tab goes while Hide asks, and it answers that it has no cookies', async () => { await closeTab(); return { cookies: [] }; }, true],
+      ['the browser goes at a Hide with no tab left', goes, false],
+      ['with no tab left, a browser that would say it has no cookies', async () => ({ cookies: [] }), false],
+    ]) {
+      await signedOut();
+      await gb.show('window'); await signIn();
+      const opens = asked.filter(a => a.action === 'open').length;
+      if (!tab) await closeTab();
+      const hide = gb.b ? asHideAsks(answer) : { asked: false };
+      const back = await gb.hide(), held = gb.left;
+      await readPage();
+      is(`${words}: signed in, on the page they left, with nothing opened again and nothing kept back for later${tab ? '' : '; and it was not asked'}`,
+         [tab, true, true, true, 0, null], [hide.asked, back.ok, page.includes(`at ${site.base}/inside`), /Signed in as the ghost/.test(page), asked.filter(a => a.action === 'open').length - opens, held && 'held']);
+    }
+    const startPiped = gb.startPiped;
+    for (const [words, fails] of [
+      ['cannot be made', async () => { throw new Error('no room for it'); }],
+      ['goes as it starts', async (...a) => { await startPiped.call(gb, ...a); const b = gb.b, send = b.cdp.send; b.cdp.send = (m, ...x) => (m === 'Target.getTargets' ? goes(b, send) : send(m, ...x)); }],
+    ]) {
+      await signedOut();
+      await gb.show('window'); await signIn();
+      gb.remember('a-word-it-filled');
+      gb.startPiped = (...a) => { gb.startPiped = startPiped; return fails(...a); };
+      const failed = await gb.hide(), masked = gb.values.has('a-word-it-filled');
+      await readPage();
+      is(`the browser that Hide launches ${words}: it says so, and the ghost's next call starts one signed in, on the page they left, with what is never said still known`,
+         [[false, 'launch-failed'], true, true, true], [[failed.ok, failed.why], page.includes(`at ${site.base}/inside`), /Signed in as the ghost/.test(page), masked]);
     }
     await signedOut();
     await gb.show('window');
