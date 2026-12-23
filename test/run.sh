@@ -46288,7 +46288,10 @@ EOJ
   TMUX_TMPDIR="$KH/run/gone" tmux -L lost -f /dev/null new-session -d 'sleep 300'
   KHT="$(TMUX_TMPDIR="$KH/run/gone" tmux -L lost display-message -p '#{pid}')"
   rm -rf "$KH/run/gone"
-  KHNODE="$(command -v node)"
+  # node by its REAL path. Where claude and node share a directory, `command -v node` is this run's
+  # own shadow link (the PATH block at the top), and a command line naming a run directory other
+  # than the fixture's is another run's process to leftovers.mjs, which rightly leaves it alone.
+  KHNODE="$(node -p 'require("fs").realpathSync(process.execPath)')"
   ( cd "$KH/co" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/in.pid" )
   ( cd "$KH/elsewhere" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/out.pid" )
   ( cd "$KH/co" && exec sleep 300 ) & KHCHILD=$!; disown "$KHCHILD"
