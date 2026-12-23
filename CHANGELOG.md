@@ -27,6 +27,13 @@ answered could disappear. And a ghost answers in the language of the last messag
 app whose language was only guessed could hold it to English. Each ghost restarts once after the
 update to learn that, on the same chat, when its turn is over.
 
+**Don't on your mouse and keyboard no longer stops the whole job.** A ghost that asked for them for one
+step, and was told Don't, was also told not to try another way, so it dropped everything, even when you
+had since written "try again". Now it leaves your mouse alone, does not ask for it again for that step,
+and goes on in the background where its rules leave a way. If there is none it says so in one line.
+Don't still stops every way of doing it when the step was to send, pay, delete or issue something, or is
+under a rule of yours. What a ghost may do without asking is unchanged.
+
 **One command retires every finished worker.** `fleet-clean --finished` lists the workers of your
 fleet whose work is over, with what each one frees, and then the others with the reason each one
 stays; `--go` retires the finished ones, one at a time. A worker is finished when its PR merged, or

@@ -45569,6 +45569,10 @@ fi
 # break at a time, on the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the
 # command line, a server's hold being ignored, a password's text being sent, and each rule of the
 # order, the ask, the fight, the Esc and the typing wait.
+# A no to the person's mouse alone is told as that, and a no to anything else as it always was
+# (lib/ghost-guard.mjs mouseOnly). Red with every no strict, with every no the mouse's, with one act
+# enough instead of all, with the act told by its words, and with each reason to stay strict taken out
+# (the press's words, paying, no name, Delete, a key after the first, the owner's rule).
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -46563,9 +46567,12 @@ group "Ghosts: any number of requests wait on the owner, and one goes only when 
 # ANSWERED that goes. 11 of the 13 rows were red on the tree before it. Red too with the list cut to
 # its newest forty (10), cut by place instead of by answer (1), a second card for the same call (4),
 # the unspent Allow once cut to forty (1), a cap of three (9), and a day-old one dropped (4).
+# And a no to the person's mouse, hours after it was asked: 1 of its 3 rows was red before it, one with
+# the owner's rules left out of the answer or every no the mouse's, and one with an answered box taken
+# for one that still waits.
 GWT="$(mktemp -d "$TEST_RUNS.$$.waiting.XXXXXX")"
 node "$ROOT/test/helpers/ghost-waiting-check.mjs" > "$GWT/rows" 2> "$GWT/err"
-is "waiting helper emits every row" "13" "$(wc -l < "$GWT/rows" | tr -d ' ')"
+is "waiting helper emits every row" "16" "$(wc -l < "$GWT/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GWT/rows"
