@@ -2448,9 +2448,22 @@ export function langOf(text) {
   const t = String(text || '')
   return count(t, ES_WORDS) + count(t, ES_MARKS) > count(t, EN_WORDS) ? 'es' : 'en'
 }
+// The person's own words in this ledger. Not every `user` item is: one a session added itself
+// (`addedBy`) is written in English whatever the person writes, and a lead that added a dozen
+// read as an English writer to a Spanish one, so `ask` refused their language. A reply to a
+// ledger item (replyFor) opens with an English header that quotes the item, which may be one of
+// those: only what follows the quote is theirs, and a bare "a" or "2" says no language at all.
+// A stored reply cut short before the quote closed gives nothing.
+const theirs = text => {
+  if (!/^Re your ledger item \d+: "/.test(text)) return text
+  const end = text.lastIndexOf('" ')
+  const said = end < 0 ? '' : text.slice(end + 2)
+  return isBareChoice(said) ? '' : said
+}
+const ownWords = ledger => ledger.items.filter(i => i.source === 'user' && !i.addedBy).map(i => theirs(i.text)).filter(Boolean)
 // The person's language is the one they write in here: their own last words in this ledger.
 export function personLang(ledger, fallback = '') {
-  const said = ledger.items.filter(i => i.source === 'user').slice(-12).map(i => i.text).join(' ')
+  const said = ownWords(ledger).slice(-12).join(' ')
   return said.trim() ? langOf(said) : fallback ? langOf(fallback) : 'en'
 }
 export function explainPrompt(item, { lang = 'en' } = {}) {
@@ -2522,7 +2535,7 @@ export function askOwner(ledger, questions, { nowMs, turnId = '' }) {
   const no = said => ({ ledger: null, said: `ledger: nothing asked: ${said}` })
   if (!qs.length) return no('give at least one question')
   if (qs.length > ASK_MAX) return no(`at most ${ASK_MAX} questions at once; ask the ones that block you now`)
-  const lang = ledger.items.some(i => i.source === 'user') ? personLang(ledger) : ''
+  const lang = ownWords(ledger).length ? personLang(ledger) : ''
   const cards = []
   for (const [k, q] of qs.entries()) {
     const at = `question ${k + 1}`
