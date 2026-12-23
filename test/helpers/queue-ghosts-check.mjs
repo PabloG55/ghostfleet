@@ -21,6 +21,10 @@
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
+//   - sessions stopped on Claude Code's other-organization dialog are one card per profile: what to
+//     pick once per direction, under the names of the sessions it is for, each a link, and nothing on
+//     it, or on that session's own prompt, that answers the dialog. A project's Queue tab has it with
+//     that project's sessions alone, one more in its count; the sign-ins page has it whole;
 //   - A PROJECT'S OWN PAGE has a Queue tab: that project's items and sign-ins and nobody else's (one name
 //     in another profile, and on another machine, is another project), as many as its count and as its
 //     chip on the Queue. It leaves the Queue's remembered choice alone; an item answered in either is out
@@ -130,6 +134,14 @@ const SAY = {
   ask: 'Should the head count for the venue stay at 40?', later: 'Which address should the invoice go to?',
   raw: 'curl -s https://portal.example.com/pay --data amount=120',
 };
+// Both directions stopped at once, over two projects; then what is left when a row or a name is not
+// on the pane.
+const [ACME, SPARE] = ['dev@example.com (Acme)', 'dev@example.com (Acme Backup)'];
+const off = (project, session, row, from = ACME, to = SPARE) => ({ project, session, sock: `cf-${project}`, row, from, to });
+const STOPPED = {
+  org: [off('acme-web', 'api-2', 'keep'), off('acme-web', 'docs-pass', 'keep'), off('acme-api', 'api-fix', 'keep', SPARE, ACME)],
+  org2: [off('acme-web', 'api-2', 'copy'), off('acme-web', 'docs-pass', 'confirm'), off('acme-api', 'api-fix', '', '', '')],
+};
 const PAGE = `
   localStorage.setItem('gf.base', 'fixtures');
   const q = new URLSearchParams(location.search);
@@ -182,6 +194,13 @@ const PAGE = `
       }
       return sent(j);
     });
+    if (u.includes('/fixtures/logins.json') && /^org/.test(q.get('logins') || '')) return Promise.resolve(sent({ items: [], accounts: 2, hosts: 1,
+      stopped: [{ id: 'org-work', profile: 'work', host: 'laptop', host_key: '', sessions: ${JSON.stringify(STOPPED)}[q.get('logins')] }] }));
+    // A server's rows all say their profile, and the demo's items do not.
+    if (u.includes('/fixtures/waiting.json') && /^org/.test(q.get('logins') || '')) return real(url, opts).then(r => r.json()).then(j => sent({ ...j, items: j.items.map(i => ({ ...i, profile: 'work' })) }));
+    if (u.includes('/fixtures/pane-acme-api-api-fix.json') && q.get('logins') === 'org') return real(url, opts).then(r => r.json()).then(j =>
+      sent({ ...j, prompt: { kind: 'org', agent: 'claude', tool: '', command: '', question: 'This session belongs to another organization.', options: [], fingerprint: 'f1',
+        org: { row: 'keep', from: '${SPARE}', to: '${ACME}' } } }));
     // A sign-in open in a project that has items and in one that has none, and one that ran out.
     if (u.includes('/fixtures/logins.json') && q.get('logins')) return Promise.resolve(sent({ items: [
       { id: 'l1', kind: 'account', status: 'needs-login', provider: 'Claude account sign-in', server: 'Claude account', project: 'acme-web', session: 'api-2' },
@@ -530,6 +549,67 @@ async function look(at, size, srv, rows) {
     is('phone · ...and is one of the cards its chip shows', '4', await settled(4).then(x => String(x.cards)));
     await press('.queue-chips button', 'Ghosts');
     is('phone · ...and no sign-in is under Ghosts, which is the ghosts\' own list', '6', await settled(6).then(x => String(x.cards)));
+  });
+  await step(`${at} · stopped on the other-organization dialog`, async () => {
+    const wide = size.touch ? size : { w: 1440, h: 900, touch: false };
+    const card = () => ev(() => [...document.querySelectorAll('.org-stopped')].map(c => ({ title: c.querySelector('h3').textContent,
+      remembers: /remembers/.test(c.textContent), groups: [...c.querySelectorAll('.org-group')].map(g => ({ steps: [...g.querySelectorAll('.org-steps li')].map(x => x.textContent), to: [...g.querySelectorAll('a')].map(a => a.getAttribute('href')) })),
+      // Where they are drawn, not where they are in the markup: every name of a group above its first step.
+      order: [...c.querySelectorAll('.org-group')].map(g => { const at = (s) => [...g.querySelectorAll(s)].map(x => x.getBoundingClientRect()), names = at('a'), steps = at('.org-steps li');
+        return names.length && steps.length && Math.max(...names.map(r => r.bottom)) <= Math.min(...steps.map(r => r.top)) ? 'names, steps' : 'mixed'; }),
+      lines: [...c.querySelectorAll('.org-group')].map(g => [g, ...g.querySelectorAll('li')].map(x => parseFloat(getComputedStyle(x).borderTopWidth) > 0 ? '1' : '0').join('')),
+      keys: c.querySelectorAll('button, input').length, low: Math.min(...[...c.querySelectorAll('a')].map(a => a.offsetHeight)), wide: c.scrollWidth > c.clientWidth })));
+    await open(wide, 'lang=en&logins=org', '#/queue');
+    const q = await settled(12), [c, ...more] = await card();
+    is(`${at} · three stopped sessions of one profile are one card, counted under each project`, ['All 12', 'acme-api 2', 'acme-web 4', 'toolbox 1', 'Ghosts 6'], q.chips);
+    is(`${at} · ...one card, and how many`, '0 / 3 sessions are stopped', `${more.length} / ${c.title}`);
+    is(`${at} · ...what to pick, once per direction, in the dialog's own words`, [[ACME, SPARE], [SPARE, ACME]].map(([a, b]) =>
+      [`Move to “Continue, and don't ask again for ${a} → ${b}” and press Enter.`, 'On the next screen, move to “Continue” and press Enter.']), c.groups.map(g => g.steps));
+    is(`${at} · ...each session a way to it, under its own direction`, [['#/p/acme-web/s/api-2', '#/p/acme-web/s/docs-pass'], ['#/p/acme-api/s/api-fix']], c.groups.map(g => g.to));
+    is(`${at} · ...in each group its names first and its steps under them, so no name is over another group's steps`, ['names, steps', 'names, steps'], c.order);
+    is(`${at} · ...a line between the groups, and none between the names of one`, ['00000', '1000'], c.lines);
+    is(`${at} · ...with nothing on it that answers the dialog, a thumb's row each, and nothing past its edge`, '0 / true / false / false', `${c.keys} / ${c.low >= 44} / ${c.wide} / ${q.sideways}`);
+    await shot(`${at}-org-en`);
+    await press('.queue-chips button', 'acme-web'); await settled(4);
+    is(`${at} · ...under one project, that project's sessions only`, [['#/p/acme-web/s/api-2', '#/p/acme-web/s/docs-pass']], await card().then(x => x[0].groups.map(g => g.to)));
+    await open(wide, 'lang=en&logins=org2', '#/queue'); await settled(12);
+    is(`${at} · no such row on the pane: the Copy row; the second screen: Continue; not read: said`, [`Move to “Copy to ${SPARE} and continue” and press Enter.`,
+      'It is already on the second screen: move to “Continue” and press Enter.', 'Its rows could not be read from here. Read them there before you press anything.'],
+      await card().then(x => x[0].groups.flatMap(g => g.steps)));
+    is(`${at} · ...each under its own session's name, a line between`, 'names, steps | names, steps | names, steps / 000 100 100', await card().then(x => `${x[0].order.join(' | ')} / ${x[0].lines.join(' ')}`));
+    is(`${at} · ...and "don't ask again" is explained only where a session has that row`, 'true / false', `${c.remembers} / ${await card().then(x => x[0].remembers)}`);
+    await shot(`${at}-org-rows-en`);
+    const ask = () => until(() => ev(() => { const a = document.querySelector('.ask .org-steps')?.closest('.ask'); return a && `${a.querySelectorAll('button, input').length} / ${a.querySelector('.org-steps li').textContent}`; }));
+    await open(wide, 'lang=en&logins=org', '#/p/acme-api/s/api-fix');
+    is(`${at} · the session's own prompt says the same, with nothing to tap`, `0 / Move to “Continue, and don't ask again for ${SPARE} → ${ACME}” and press Enter.`, await ask());
+    await shot(`${at}-org-session-en`);
+    // ON A PROJECT'S OWN PAGE, in its Queue tab, and on the page of the sign-ins.
+    const tab = (n) => until(() => ev((c) => {
+      const box = document.querySelector('.project-queue'), b = document.querySelector('.page-tabs .queue-tab b')?.textContent || '';
+      const cards = box ? box.querySelectorAll('.extra-grid > .extra-card').length : -1;
+      return cards === c && b === String(c) && { n: b, cards, org: [...box.querySelectorAll('.org-stopped')].map(o => [...o.querySelectorAll('a')].map(a => a.textContent.trim().split(' ')[0]).join(' ')),
+        empty: box.querySelectorAll('.empty').length, wide: document.documentElement.scrollWidth > innerWidth };
+    }, n)).then(async t => t || { n: await ev(() => document.querySelector('.page-tabs')?.textContent || 'no tabs'), org: [] });
+    const said = (t) => `${t.n} / ${t.org.join(' | ')} / ${t.empty} / ${t.wide}`;
+    await open(wide, 'lang=en&logins=org', '#/p/acme-web/queue');
+    is(`${at} · a project's Queue tab: one card with its sessions alone, one more in its count, which is its chip's`, '4 / api-2 docs-pass / 0 / false', said(await tab(4)));
+    await shot(`${at}-org-project-en`);
+    await open(wide, 'lang=en&logins=org', '#/p/acme-api/queue');
+    is(`${at} · ...the other project's tab has the other direction's`, '2 / api-fix / 0 / false', said(await tab(2)));
+    await open(wide, 'lang=en&logins=org', '#/p/toolbox/queue');
+    is(`${at} · ...and a project with none stopped has no such card`, '1 /  / 0 / false', said(await tab(1)));
+    await open(wide, 'lang=en&logins=org&items=none', '#/p/acme-web/queue');
+    is(`${at} · ...with nothing else waiting it is still counted, and nothing says that nothing waits`, '1 / api-2 docs-pass / 0 / false', said(await tab(1)));
+    const signs = async () => { await until(async () => (await card()).length); await sleep(150); const [x, ...rest] = await card(); return `${rest.length} / ${x?.title} / ${x?.groups.length} / ${x?.keys} / ${x?.wide} / ${await ev(() => document.querySelectorAll('.page .empty').length)}`; };
+    await open(wide, 'lang=en&logins=org', '#/sign-ins');
+    is(`${at} · the sign-ins page has the card whole, and does not say there is none`, '0 / 3 sessions are stopped / 2 / 0 / false / 0', await signs());
+    await shot(`${at}-org-signins-en`);
+    if (!SHOTS) return;
+    await open(wide, 'lang=es&logins=org', '#/p/acme-web/queue'); await tab(4); await shot(`${at}-org-project-es`);
+    await open(wide, 'lang=es&logins=org', '#/sign-ins'); await signs(); await shot(`${at}-org-signins-es`);
+    await open(wide, 'lang=es&logins=org', '#/queue'); await settled(12); await shot(`${at}-org-es`);
+    await open(wide, 'lang=es&logins=org2', '#/queue'); await settled(12); await shot(`${at}-org-rows-es`);
+    await open(wide, 'lang=es&logins=org', '#/p/acme-api/s/api-fix'); await ask(); await shot(`${at}-org-session-es`);
   });
   await step(`${at} · in Spanish, and Ghosts-only`, async () => {
       await open(size, 'lang=es', '#/queue');

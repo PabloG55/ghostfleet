@@ -5,6 +5,8 @@ import { useFleet } from './adapter.jsx';
 import { usePoll, Btn, STATUS } from './ui.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, CardStatePill, joinMeta } from './phone-screen.jsx';
+import { stoppedIn } from './queue-filter.js';
+import { OrgStoppedCard } from './org-stopped.jsx';
 import { SigninSteps } from './claude-signin.jsx';
 // `one`: this machine has one Claude account and no other machine paired (fleet-serve /api/logins),
 // so the card leaves out the profile (".claude") and "This host": there is nothing to tell apart.
@@ -74,6 +76,8 @@ export function SignInCard({ row, one = false, onChanged = () => {} }) {
 // `empty` says so when there is none. Its own page asks for that; above Queue's items it stays
 // silent, since Queue has its own empty line and two would say the same thing twice.
 // `only` narrows it to the sign-ins the Queue is showing (one project's); null is all of them.
+// `stopped` is the cards of sessions stopped on the other-organization dialog, already narrowed the
+// same way (stoppedIn: a card keeps only that project's sessions); null is every one read.
 // `read` is the poll below, made by whoever draws this: the Queue counts the sign-ins too, and a
 // project's tab has to count them while its list is not on the screen. Kept for the next screen (`key`)
 // as the Queue's other reads are: a project's count waits for all of them, so without it every visit to a
@@ -82,10 +86,11 @@ export const useSignIns = (live = true) => {
   const fleet = useFleet();
   return usePoll(() => (live ? fleet.pendingSignIns() : Promise.resolve(null)), live ? 5000 : 0, [live], live ? { key: 'sign-ins' } : undefined);
 };
-export function PendingSignIns({ read, empty = false, only = null }) {
+export function PendingSignIns({ read, empty = false, only = null, stopped = null }) {
   const { data, error, reload } = read;
-  const items = (data?.items || []).filter(r => !only || only(r));
-  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{items.map(r => <SignInCard key={r.id} row={r} one={data?.accounts === 1 && data?.hosts === 1} onChanged={reload} />)}</div>{empty && data && !items.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
+  const items = (data?.items || []).filter(r => !only || only(r)), cards = stopped || stoppedIn(data?.stopped);
+  const one = data?.accounts === 1 && data?.hosts === 1;
+  return <>{error ? <p class="err" role="alert">{t('phone.loginReadFailed')}</p> : null}<div class="extra-grid">{cards.map(r => <OrgStoppedCard key={`${r.host_key || ''}/${r.id}`} row={r} one={one} />)}{items.map(r => <SignInCard key={r.id} row={r} one={one} onChanged={reload} />)}</div>{empty && data && !items.length && !cards.length ? <p class="empty">{t('phone.noSignIns')}</p> : null}</>;
 }
 export function SignIns() {
   const read = useSignIns();

@@ -102,6 +102,23 @@ while [ -L "$src" ]; do
   case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
 done
 DETECT="$(cd "$(dirname "$src")" 2>/dev/null && pwd)/../lib/permission-dialog.mjs"
+# CLAUDE CODE'S OTHER-ORGANIZATION DIALOG TAKES NO KEY FROM HERE, whatever it is and whoever says a
+# human approved it. It reads as an ordinary unnumbered menu, so "3" was walked to with the arrows
+# and confirmed: that copies the conversation, files it read included, to another organization, and
+# "1", Enter and Escape each quit the session. The owner chooses in the session itself. Asked before
+# --expect and --check, so neither can say yes to it.
+ORG_DIALOG_LIB="${DETECT%/*}"
+if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
+else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
+fi
+org_stop() {                       # $1 = what did not happen
+  org_dialog_on "$SOCK" "$SESSION" || return 0
+  { echo "fleet-answer: REFUSED — $1 to '$SESSION': $ORG_DIALOG_WHY"
+    echo "  --human-approved does not change this, and neither does \"agents can approve tool calls\"."
+    echo "  If you are an agent: tell the owner which session is stopped, and leave the dialog alone."; } >&2
+  exit 3
+}
+org_stop "nothing is sent"
 dargs=()
 if [ "${#KEYS[@]}" -gt 0 ]; then for k in "${KEYS[@]}"; do dargs+=(--key "$k"); done; else dargs+=(--text "$TEXT"); fi
 [ "$EXPECT_SET" = 1 ] && dargs+=(--expect "$EXPECT")
@@ -223,7 +240,10 @@ elif [ "$drc" = 10 ]; then
 fi
 
 if [ "${#KEYS[@]}" -gt 0 ]; then
-  for k in "${KEYS[@]}"; do tmux -L "$SOCK" send-keys -t "$SESSION" "$k"; done
+  for k in "${KEYS[@]}"; do
+    org_stop "'$k' was not sent"
+    tmux -L "$SOCK" send-keys -t "$SESSION" "$k"
+  done
   desc="keys: ${KEYS[*]}"
 elif [ -n "$ARROW" ]; then
   i=0; while [ "$i" -lt "$ARROWS" ]; do tmux -L "$SOCK" send-keys -t "$SESSION" "$ARROW"; i=$((i + 1)); done
@@ -239,12 +259,13 @@ elif [ -n "$ARROW" ]; then
       echo "  The menu's selection is on: ${now:-no option it can read}."; } >&2
     exit 5
   fi
+  org_stop "Enter was not pressed"
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
   desc="'$TLABEL' ($ARROWS × $ARROW, then Enter: this menu takes no digits)"
 else
   tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"
   desc="'$TEXT'"
-  if [ "$NOENTER" != 1 ]; then tmux -L "$SOCK" send-keys -t "$SESSION" Enter; else desc="$desc (no enter)"; fi
+  if [ "$NOENTER" != 1 ]; then org_stop "the text went in, Enter was not sent"; tmux -L "$SOCK" send-keys -t "$SESSION" Enter; else desc="$desc (no enter)"; fi
 fi
 
 sleep 0.5

@@ -7,6 +7,17 @@
 /* WHICH ACCOUNT is the question an account sign-in asks, so its profile is set like the card's
  * title, not like the line of where it runs. */
 .fleet-extra .login-profile { color:var(--white); font:600 15.5px var(--mono); }
+/* Sessions stopped on a dialog that is answered at the computer, a row each, tall enough for a thumb,
+   then what to do in them. The line is between one such group and the next, never inside one, and the
+   note that closes the card stands off the last. The steps name whole accounts, which have no place to break. */
+.fleet-extra .org-steps { margin:0; padding-left:1.4em; overflow-wrap:anywhere; }
+.fleet-extra .org-steps li + li { margin-top:6px; }
+.fleet-extra .org-steps:has(> :only-child) { padding-left:0; list-style:none; }
+.fleet-extra .org-group { width:100%; }
+.fleet-extra .org-group + .org-group { border-top:1px solid var(--line); padding-top:8px; }
+.fleet-extra .extra-card .org-group + p { margin-top:10px; }
+.fleet-extra .org-list { list-style:none; margin:0; padding:0; width:100%; }
+.fleet-extra .org-list a { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; min-height:44px; padding:6px 0; color:var(--fg); }
 .fleet-extra h2 { margin:20px 0 10px; font-size:14px; color:var(--dim); }
 /* A grid with nothing in it yet takes no room: it is a flex item of the page, so it would put a
  * gap of nothing above the skeleton, and the first card would land that much higher. */

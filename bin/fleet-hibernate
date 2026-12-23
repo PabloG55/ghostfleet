@@ -1079,6 +1079,14 @@ veto_for() {
     working|need-you|limit|interrupted)
       awk -v a="$age_h" 'BEGIN{exit !(a < 1)}' && { printf '%s, and said so within the hour' "$st"; return; } ;;
   esac
+  # STOPPED ON THE OTHER-ORGANIZATION DIALOG (lib/org-dialog.mjs), which draws no spinner and leaves
+  # the last word at `ready`: idle, by everything read above, at any age. It is waiting on the owner,
+  # and a session put to sleep there is a question that goes away unanswered.
+  if [ "$agent" = claude ]; then
+    ORG_DIALOG_LIB="$BIN_DIR/../lib"
+    [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ] && . "$ORG_DIALOG_LIB/org-dialog.sh" && org_dialog_on "$sock" "$slot" \
+      && { printf "stopped on Claude Code's other-organization dialog — it needs the owner"; return; }
+  fi
   # ── A PROMPT WAITING IN THE QUEUE IS A PROMPT A SLEEP WOULD STRAND ──────────
   # The queue is drained by the session's own Stop (hooks/fleet-event.sh), and a slept session
   # has none: the prompt would sit there until somebody woke it and it then finished a turn.

@@ -609,9 +609,19 @@ agent_busy() {
   [ -n "$re" ] || return 2
   pane "$s" | grep -qE "$re" && return 0 || return 1
 }
+# claude has no pattern for its dialogs, so its answer was always "unknown", which every caller
+# takes as "not blocked". One of them is known, and is the one that must not read as idle: the
+# other-organization dialog (lib/org-dialog.mjs), where the keys an idle session is sent quit it.
 agent_blocked() {
-  local s="$1" re=""
-  re="$(agent_field "$(agent_of "$s")" blocked_re)" || return 2
+  local s="$1" re="" a
+  a="$(agent_of "$s")"
+  if [ "$a" = claude ]; then
+    local src="${BASH_SOURCE[0]}" l
+    while [ -L "$src" ]; do l="$(readlink "$src")"; case "$l" in /*) src="$l" ;; *) src="$(dirname "$src")/$l" ;; esac; done
+    ORG_DIALOG_LIB="$(cd "$(dirname "$src")" 2>/dev/null && pwd)/../lib"
+    [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ] && . "$ORG_DIALOG_LIB/org-dialog.sh" && org_dialog_on "$SOCK" "$s" && return 0
+  fi
+  re="$(agent_field "$a" blocked_re)" || return 2
   [ -n "$re" ] || return 2
   pane "$s" | grep -qE "$re" && return 0 || return 1
 }

@@ -35,6 +35,26 @@ export function countedSignIns(signIns, items, waits, ghosts = new Set(), nowMs 
   return (signIns || []).filter(r => openSignIn(r, nowMs) && !(r.kind === 'account' && ghosts.has(r.project) && said.has(`${r.host_key || ''}/${r.session}`)))
     .map(r => ({ ...r, profile: r.profile || (items || []).find(i => i.project === r.project)?.profile || '' }));
 }
+// THE SESSIONS STOPPED ON THE OTHER-ORGANIZATION DIALOG, one row per profile with sessions in several
+// projects. `under` (asked with a { project, profile }) narrows each to one project's, and a row with none left is no card.
+export const stoppedIn = (rows, under = null) => (rows || [])
+  .map(r => ({ ...r, sessions: (r.sessions || []).filter(s => !under || under({ project: s.project, profile: r.profile })) }))
+  .filter(r => r.sessions.length);
+// What those cards add to the chips: a card is under every project it has a session of, once in each,
+// so a chip still counts the cards it shows.
+export const stoppedChips = (rows) => stoppedIn(rows).flatMap(r => [...new Set(r.sessions.map(s => s.project))].map(project => ({ project, profile: r.profile })));
+// A card's sessions by what is to be done on their dialog, which names two accounts: both directions
+// can be stopped at once, and each has a row of its own to pick. The ones to do once come first.
+const ORG_ROWS = ['keep', 'copy', 'confirm', ''];
+export function orgGroups(sessions) {
+  const by = new Map();
+  for (const s of sessions || []) {
+    const row = ORG_ROWS.includes(s.row) ? s.row : '', key = [row, s.from || '', s.to || ''].join('\n');
+    if (!by.has(key)) by.set(key, { key, row, from: s.from || '', to: s.to || '', sessions: [] });
+    by.get(key).sessions.push(s);
+  }
+  return [...by.values()].sort((a, b) => ORG_ROWS.indexOf(a.row) - ORG_ROWS.indexOf(b.row));
+}
 // The project the ghosts live in, on each machine: its sessions are the ghosts, so what waits there is
 // theirs and stands in All, not under a chip named `ghosts` beside the one named Ghosts.
 const ghostHome = (g, data) => (g.host_key ? `${g.project || data?.project}@${g.host_key}` : g.project || data?.project);
@@ -53,11 +73,13 @@ export function pageProject(name, projects, grid) {
 // the demo's) is the page's, as an address without one is.
 //   The Queue puts what the ghosts wait for under a chip of their own and never under a project's. Here it
 // is on the page of the project they live in, or that page would say nothing waits while a ghost does.
-export function projectShare(place, { items = [], logins = [], waits = [], ghosts = null }) {
-  if (!place) return { rows: [], logins: [], waits: [], n: 0 };
+//   The sessions stopped on the other-organization dialog are one card here too, with this project's alone
+// on it, and it counts one however many it lists: the count is the cards under it.
+export function projectShare(place, { items = [], logins = [], stopped = [], waits = [], ghosts = null }) {
+  if (!place) return { rows: [], logins: [], stopped: [], waits: [], n: 0 };
   const here = (r) => projectKey({ ...r, profile: r.profile || place.profile }) === projectKey(place);
-  const share = { rows: items.filter(here), logins: logins.filter(here), waits: waits.filter(w => ghostHome(w.g, ghosts) === place.project) };
-  return { ...share, n: share.rows.length + share.logins.length + share.waits.length };
+  const share = { rows: items.filter(here), logins: logins.filter(here), stopped: stoppedIn(stopped, here), waits: waits.filter(w => ghostHome(w.g, ghosts) === place.project) };
+  return { ...share, n: share.rows.length + share.logins.length + share.stopped.length + share.waits.length };
 }
 
 // THE CHOICE, REMEMBERED IN THIS BROWSER: which project a person is on is theirs and this device's.
