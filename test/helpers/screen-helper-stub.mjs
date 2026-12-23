@@ -22,6 +22,8 @@
 //               and its keys work, and the button with no name offers nothing (it is drawn by its
 //               owner and only takes a real mouse): every other way answers `none`.
 //   focus       names the field that has the focus (Cliente when absent).
+//   no-grant    this start of the helper is refused by macOS: `hello` answers as the Mac's own does then,
+//               in its own words, for as long as this process lives. Read once, as it starts.
 //
 // Copied to a folder named powershell.exe's way, it is also the program the WSL hop starts.
 import fs from 'node:fs';
@@ -54,6 +56,9 @@ function routeOf(e, route) {
   const mine = { ...DEFAULT_ROUTES(e), ...(custom[e.name] || {}), ...(custom[e.runtimeId] || {}) };
   return mine[route] || 'none';
 }
+// What macOS told a helper when it started is what it goes on answering, so only a new one is let.
+const REFUSED = has('no-grant');
+put('starts', `${process.pid}\n`);
 // `focused`: the field the person's keyboard last typed into, as the real helper focuses it first.
 let watching = false, paused = false, pausedBy = '', mode = '', fought = 0, typing = 0, typedInto = '';
 function handle(q) {
@@ -63,7 +68,9 @@ function handle(q) {
   if (k !== null) typing = Number(k.trim()) || 1;
   const stop = () => (paused ? { ok: false, error: 'paused', text: 'the person pressed Esc' } : null);
   switch (q.op) {
-    case 'hello': return { ok: true, version: 2, background: true, pid: process.pid, selfTest: false, interactive: true, spanish: false };
+    case 'hello': if (REFUSED) return { ok: false, error: 'no-grant', platform: 'mac', accessibility: false, recording: false, disclaimed: true,
+      text: 'this Mac has not let ghostfleet\'s screen helper use Accessibility, so nothing in a window can be read or pressed. Nothing was done. Tell the owner in one line: the Edit sheet of this ghost, under Use the screen, says which switch to turn on' };
+      return { ok: true, version: 2, background: true, pid: process.pid, selfTest: false, interactive: true, spanish: false };
     case 'echo': return { ok: true, echo: q };
     case 'state': return { ok: true, watching, paused, pausedBy, mode, fought, hook: true };
     case 'watch': watching = true; paused = false; pausedBy = ''; mode = q.mode === 'foreground' ? 'foreground' : 'background'; return { ok: true, name: q.name, mode };

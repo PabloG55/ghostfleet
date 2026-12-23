@@ -2563,6 +2563,55 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await press('Turn on');
       await until(async () => !(await dialog(ASK)) && (await usesScreen()) === true && (await srow()).on === true, 10000);
       is('...Turn on: on, kept for the ghost', [true, true], [await usesScreen(), (await srow()).on]);
+
+      // 4b. ON, OVER A MAC WHERE IT CANNOT WORK. The switch stood here on with nothing said: the sheet
+      //     looked at the Mac only while it was off. One line says why in the hint's place, the hint
+      //     keeping its room, so no row moves; the roster brings it, with the sheet left open.
+      const line = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-screen .ghost-screen-line > span')].filter(x => getComputedStyle(x).visibility !== 'hidden').map(x => x.textContent.trim()));
+      const rowNow = () => browser.evaluate(() => Math.round(document.querySelector('.ghost-pane-guard .ghost-screen').getBoundingClientRect().height));
+      const says = async (re) => until(async () => { const l = await line(); return l.length === 1 && re.test(l[0]) ? l : null; }, 12000);
+      await until(() => browser.evaluate(() => !document.querySelector('.toasts .toast')), 10000);
+      const g0 = [await line(), (await srow()).tops, await rowNow()];
+      const phoneRow = [];
+      const atPhone = async (fn) => {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await sleep(400); const v = await fn();
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await sleep(200); return v;
+      };
+      phoneRow.push(await atPhone(rowNow));
+      setMacSwitches({ accessibility: true, recording: false });
+      const g1 = [await says(/turn on Ghostfleet Screen/), (await srow()).tops, (await srow()).on];
+      phoneRow.push(await atPhone(rowNow));
+      await macShots('mac-on-switch-off');
+      setMacSwitches({ built: 'stale' });
+      const g2 = [await says(/set up again/), (await srow()).tops];
+      phoneRow.push(await atPhone(rowNow));
+      setMacSwitches({ accessibility: true, recording: true });
+      const g3 = await says(/^Clicks and types/);
+      const heron = path.join(GH, SH);
+      const said = await api('POST', '/api/ghosts/screen-check', { dir: heron, refused: 'accessibility' });
+      const g4 = [await says(/refused/), (await srow()).tops];
+      phoneRow.push(await atPhone(rowNow));
+      await macShots('mac-on-refused');
+      // Every line in both languages, in the row's own width on a phone, against the hint's height.
+      const tall = [['en', en], ['es', es]].map(([l, w]) => ({ l, hint: w['ghosts.screen.mac.hint'], lines: [w['ghosts.screen.warn.remake'], w['ghosts.screen.warn.refused'],
+        ...['accessibility', 'recording'].map(k => w['ghosts.screen.warn.off'].replace('{what}', w[`ghosts.screen.macSetup.${k}`]))] }));
+      const over = await atPhone(() => browser.evaluate((sets) => {
+        const at = document.querySelector('.ghost-pane-guard .ghost-screen .ghost-screen-line');
+        const h = (x) => { const c = at.cloneNode(false); const s = document.createElement('span'); s.textContent = x; c.append(s); at.after(c); const v = c.getBoundingClientRect().height; c.remove(); return v; };
+        return sets.map(({ l, hint, lines }) => [l, h(hint) > 0, lines.filter(x => h(x) > h(hint))]);
+      }, tall));
+      await api('POST', '/api/ghosts/screen-check', { dir: heron, action: 'windows', target: {}, window: {} });
+      const g5 = await says(/^Clicks and types/);
+      is('Mac, Use the screen on and a switch of the Mac\'s off: the row says it cannot be used now and which switch to turn on, where, and stays on',
+         [[MAC_HINT], ["Can't work now. On this Mac, turn on Ghostfleet Screen in System Settings → Privacy & Security → Screen & System Audio Recording."], true], [g0[0], g1[0], g1[2]]);
+      is('...its helper from another version: it says to set it up again, by turning this off and on',
+         ["Can't work now. Ghostfleet Screen must be set up again on this Mac: turn this off, then on."], g2[0]);
+      is('...both switches on and the ghost\'s own helper refused: it says the two disagree, and what to do; the ghost\'s next call that goes through ends it',
+         [[MAC_HINT], 'deny', ["This Mac refused the screen helper, though both its switches are on. Turn this off, then on, to restart the ghost."], [MAC_HINT]], [g3, said.json?.verdict, g4[0], g5]);
+      is('...none of them moves a row, and on a phone the row is as tall with each', [[g0[1], g0[1], g0[1]], 1], [[g1[1], g2[1], g4[1]], new Set(phoneRow).size]);
+      is('...and on a phone no line is taller than the hint it stands in for, in English or Spanish', [['en', true, []], ['es', true, []]], over);
       await tap();
       await until(async () => (await usesScreen()) === false && (await srow()).on === false, 10000);
 
@@ -3233,10 +3282,42 @@ try {
        [[d1, d2, d3].map(r => r.json.verdict), audits.slice(n0).map(r => r.verb), audits.slice(n0).map(r => r.output)]);
     is('screen-check: a report of what was done holds nothing and asks nothing', 0, (smeta().holds || []).filter(x => !x.state).length);
 
+    // macOS REFUSED THE GHOST'S OWN HELPER, as its tool reports it. The sheet's check runs a helper of
+    // its own, so once the two disagreed: the sheet showed a switch that was on, and the ghost sent its
+    // owner there to turn one on. What the Mac says now decides the words, and a refusal no switch
+    // explains is kept for the sheet until the helper is let or the owner turns the switch.
+    const row = async () => ((await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.ghosts || []).find(g => g.slug === SG)?.guard?.screenRefused ?? null;
+    const refused = (what, more) => chk({ dir: sdir, refused: what }, more);
+    const holdsNow = (smeta().holds || []).length;
+    setScreenHere('mac-no-grant'); setMacSwitches({ accessibility: true, recording: true });
+    const r1 = await refused('accessibility');
+    const kept1 = await row();
+    is('refused with both switches on: the ghost is told none is missing and not to send its owner to one, the list carries the refusal, and the audit says it',
+       ['deny', true, false, 'accessibility', true, 'ghost_screen_refused', 'macOS refused its screen helper Accessibility, though that switch is on', false],
+       [r1.json.verdict, /none is missing/.test(r1.json.reason || ''), /which switch|names what is off/.test(r1.json.reason || ''), kept1?.what, kept1?.at > 0, audits.at(-1)?.verb, audits.at(-1)?.output, audits.at(-1)?.ok]);
+    is('... and it is held for nobody: no box, no question', holdsNow, (smeta().holds || []).length);
+    const okNow = (await chk(press('Guardar'))).json.verdict;
+    is('... the next call its helper is let for ends it', ['allow', null], [okNow, await row()]);
+    setMacSwitches({ accessibility: false, recording: true });
+    await refused('recording'); const keptRec = await row();
+    const r2 = await refused('accessibility');
+    is('refused a switch that is off: the ghost sends its owner to the Edit sheet, which names it, and nothing is kept; the other one, on, is still a refusal of its own',
+       ['recording', 'deny', true, false, null], [keptRec?.what, r2.json.verdict, /the Edit sheet of this ghost, under Use the screen, names what is off on this Mac/.test(r2.json.reason || ''), /none is missing/.test(r2.json.reason || ''), await row()]);
+    setMacSwitches({ accessibility: true, recording: true });
+    await refused('recording');
+    await chk(press('Guardar')); const still = await row();
+    await chk({ ...press('Guardar'), sees: true });
+    is('refused Screen Recording: a press does not end it, since a press needs none; a helper that says it can see does', ['recording', null], [still?.what, await row()]);
+    const alien = await refused('accessibility', { caller: { ...ghostCaller, slot: 'ghost-2' } });
+    is('... another ghost cannot report one for it', [403, null], [alien.status, await row()]);
+    await refused('accessibility');
+    const before = await row();
+
     passkey = null;
     // Off is taken anywhere, even on a machine where it could not be turned on now.
     setScreenHere('linux');
     const off = await sv('screen', { slug: SG, on: false });
+    is('... and turning Use the screen off ends it', ['accessibility', undefined], [before?.what, smeta().screenRefused?.what]);
     setScreenHere('wsl');
     const offCheck = await chk(press('Guardar'));
     is('Use the screen: off needs no passkey and is taken anywhere; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
