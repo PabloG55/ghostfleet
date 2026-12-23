@@ -1734,6 +1734,17 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
   useEffect(() => { setScr(c => (c === !!guard.usesScreen ? null : c)); }, [!!guard.usesScreen]);
   const screen = scr === null ? !!guard.usesScreen : scr;
   const scrBlock = hereNow !== 'ok' ? (SCREEN_BLOCK[hereNow] || 'notWindows') : !computer ? 'needsComputer' : null;
+  // ON, AND IT CANNOT WORK ON THIS MAC: a switch of the Mac's is off or its helper has to be made
+  // again, or this ghost's own helper was refused though both are on (guard.screenRefused, which its
+  // tool reported). The sheet's check runs a helper of its own, so on its word alone the switch stood
+  // here on, with nothing said, over a ghost whose helper was refused. One line in the hint's place;
+  // the hint keeps its room under it, and no line is longer than it on a phone, in either language
+  // (which is why none has the ghost's name in it), so the row is as tall either way.
+  const macOff = onMac && hereNow !== 'ok' ? (macNow.built !== 'current' ? 'remake' : MAC_STEPS.find(k => macNow[k] !== true) || 'remake') : null;
+  const scrWarn = !screen || !onMac ? null
+    : macOff === 'remake' ? t('ghosts.screen.warn.remake')
+    : macOff ? t('ghosts.screen.warn.off', { what: t(`ghosts.screen.macSetup.${macOff}`) })
+    : guard.screenRefused ? t('ghosts.screen.warn.refused') : null;
   // What the tap on a shut switch does, and the Mac sheet's Continue once both switches are on.
   const screenNext = () => { if (scrBlock) setScrWhy(scrBlock); else setScrAsk(true); };
   const setScreen = async (on) => {
@@ -2000,7 +2011,9 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
             {/* USE THE SCREEN, under the switch it needs. Shut (it cannot be turned on here or yet),
                 it is drawn the same, its switch dimmed, and a tap says why in a sheet. */}
             <label class={`ghost-switch-row ghost-screen${screen ? ' is-on' : ''}${!screen && scrBlock ? ' is-shut' : ''}`} for="ghost-sw-screen">
-              <span class="ghost-switch-text"><span>{t('ghosts.screen')}</span><span class="muted small">{t(onMac ? 'ghosts.screen.mac.hint' : 'ghosts.screen.hint')}</span></span>
+              <span class="ghost-switch-text"><span>{t('ghosts.screen')}</span>
+                <span class="ghost-screen-line small"><span class="muted" aria-hidden={scrWarn ? 'true' : undefined}>{t(onMac ? 'ghosts.screen.mac.hint' : 'ghosts.screen.hint')}</span>
+                  {scrWarn ? <span class="ghost-screen-warn">{scrWarn}</span> : null}</span></span>
               <span class="switch"><input id="ghost-sw-screen" type="checkbox" role="switch" checked={screen} disabled={scrBusy}
                                           aria-disabled={!screen && scrBlock ? 'true' : undefined} aria-busy={scrBusy ? 'true' : undefined}
                                           onChange={(e) => {

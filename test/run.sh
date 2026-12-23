@@ -44729,6 +44729,9 @@ fi
 #   Use this computer first and then the passkey ask, in what is true on a Mac; no tools and too
 #   old are a sheet each; a ghost asking for the setup is refused and nothing opens; Linux that is
 #   not WSL keeps the Windows sheet and words. Each watched red on a copy broken for that row.
+#   On, over a Mac where it cannot work, the row says why in its hint's place and moves nothing: a
+#   switch of the Mac's off, its helper from another version, or both on and the ghost's own helper
+#   refused, which its tool reports and the next call that goes through, or the switch, ends.
 group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
@@ -44759,6 +44762,13 @@ fi
 # program). With them in use a move of the person's mouse is fought, not obeyed, their typing is
 # waited out (1.5 s after the last key), and one Esc of theirs pauses everything until their next
 # message; in the background their Esc is theirs. The audit is told which way each press went.
+# On a Mac the helper is started through lib/screen/mac-start.js, by the tool, by the sheet's check and
+# by the owner's Open alike: a stand-in in the helper's place shows it is the same process, with its
+# words, input and exit code, and its own responsible one to macOS (#NA off a Mac), that nothing else
+# can be started that way, and that a ghost running it is refused. A helper macOS refuses is stopped and
+# asked for again on the next call, and its words follow what the Mac's switches say: never to a switch
+# that is on. Watched red with the helper started directly, with it a child of the launcher, with no
+# disclaim, with the launcher's own check gone, and with the helper's words passed on as they were.
 # Windows itself is the windows-latest job's (.github/workflows/screen-windows.yml). Watched red, one
 # break at a time, on the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the
 # command line, a server's hold being ignored, a password's text being sent, and each rule of the
