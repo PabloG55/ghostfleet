@@ -7,8 +7,8 @@
 #
 # Removes:
 #   • worktrees safe to drop — clean (no uncommitted changes), NO live session, and
-#     no local-only commits (fully pushed, OR nothing beyond main, OR a scratch/*
-#     throwaway). Then `git worktree remove` + prune.
+#     no local-only commits (fully pushed, OR nothing beyond main, OR its PR merged with
+#     every commit here in it, OR a scratch/* throwaway). Then `git worktree remove` + prune.
 #   • their branch, when it's clearly done — merged into main, upstream "gone"
 #     (remote branch deleted after a squash-merge), or scratch/*.
 #   • stale fleet state — dead *.governor.pid, orphan *.parked / *.sched markers.
@@ -38,6 +38,8 @@
 # inside. It used to be this socket's panes only, so a sweep from one fleet saw another
 # fleet's eight live worktrees as session-less and removed all eight in the same second,
 # mid-turn. A check that cannot run keeps the tree and says so.
+#   An ASLEEP session stands there too, though it has neither: the folder in its marker is where
+# it wakes. Every profile's markers are read, and one that cannot be read keeps every tree.
 #
 # --list IS THE SAME SWEEP WITH ONLY ITS ANSWER PRINTED: one line per worktree a plain --go
 # would remove, `<path>\t<branch>\t<why>`, and nothing else on stdout. It is for a program
@@ -217,7 +219,31 @@ locked_wt() { git -C "$GITROOT" worktree list --porcelain 2>/dev/null | awk -v w
 # Branches whose PR is merged — asked once, cached by fleet-merged. Empty means "could
 # not tell", never "nothing is merged": every caller must fall back, not assume.
 MERGED="$("$(dirname "$0")/fleet-merged" "$GITROOT" 2>/dev/null || true)"
-is_merged() { [ -n "$MERGED" ] && printf '%s\n' "$MERGED" | grep -qxF -- "$1"; }
+is_merged() { [ -n "$MERGED" ] && grep -qxF -- "$1" <<< "$MERGED"; }
+
+# WHAT NEITHER A PANE NOR A BRANCH NAME CAN SAY, asked of lib/finished.mjs once for every
+# candidate, and after the occupancy check on purpose: a session put to sleep in between was
+# still a pane there, and one that woke is a pane again when `retire` looks before a removal.
+#   keep    a session is asleep and wakes in this tree, in whatever fleet of whatever profile,
+#           or some profile's sleep records could not be read, so nobody can say it is not one
+#   after   its PR merged, and a commit made after that is only here (or nobody could say)
+#   done    its PR merged, and everything here was in it
+#   pushed  no PR says so, but every commit is on a remote branch; asked for one named tree only
+gate_list() {                      # a function: bash 3.2 cannot parse a `case` inside $( … )
+  local w b m
+  while IFS=$'\t' read -r w b; do
+    [ -n "$w" ] && [ -d "$w" ] || continue
+    if [ -n "$ONLY" ]; then case "$w" in "$ONLY"|"$ONLY"/) ;; *) continue ;; esac; fi
+    m=0; if is_merged "$b"; then m=1; fi
+    printf '%s\t%s\t%s\n' "$w" "$b" "$m"
+  done <<< "$(tail -n +2 <<< "$WTLIST")"
+}
+GATE=""; GATE_RC=0
+if [ "${#cands[@]}" -gt 0 ]; then
+  GATE="$(gate_list | node "$HERE/../lib/finished.mjs" gate --dir "$FLEET_DIR" --repo "$GITROOT" --main "$MAIN" ${ONLY:+--ask} 2>/dev/null)"; GATE_RC=$?
+fi
+[ "$GATE_RC" = 0 ] || GATE=""
+gated() { awk -F'\t' -v w="$1" -v k="$2" '$1==w && $2==k{print $3; exit}' <<< "$GATE"; }   # <worktree> <keep|after|done|pushed>
 
 echo "worktrees:"
 first=1; removed=0; kept=0
@@ -252,6 +278,11 @@ while IFS=$'\t' read -r wt br; do
   # "working directory no longer exists" — a break in something nobody asked us to touch.
   # Whichever fleet it belongs to, and whether or not it is in tmux at all.
   [ -z "$s" ] || { echo "  keep $base — $s"; kept=$((kept+1)); continue; }
+  # A sleeper is somebody too, and kept under --force for the same reason: it has no pane and no
+  # process, and it wakes into a folder that is not there any more.
+  if [ "$GATE_RC" = 0 ]; then s="$(gated "$wt" keep)"
+  else s="could not check who is asleep and which commits are only here (exit $GATE_RC), so nothing is assumed finished"; fi
+  [ -z "$s" ] || { echo "  keep $base — $s"; kept=$((kept+1)); continue; }
   if [ -z "$ONLY" ]; then
     o="$(owner_fleet "$wt")"
     [ -z "$o" ] || { echo "  keep $base — belongs to fleet $o (its manifest lists this worktree)"; kept=$((kept+1)); continue; }
@@ -278,18 +309,20 @@ while IFS=$'\t' read -r wt br; do
   # could ever reclaim the only kind of finished work the fleet actually produces.
   #   fleet-merged prints nothing when it cannot know (no gh, no network, no PR), so the
   # conservative git checks below still decide in that case.
-  if [ "$safe" = 0 ] && is_merged "$br"; then safe=1; why="PR merged"; fi
-  # ...AND THE CACHE IS WRONG FOR TEN MINUTES AFTER EVERY MERGE. fleet-merged's answer was
-  # fetched before the PR merged, so the moment a lead is most likely to reclaim a worker —
-  # right after merging it — is the moment it says "not merged", and every git test below
-  # agrees, because the squash put the work in a NEW commit and deleted the remote branch.
-  # Refused twice in one day that way, each time with "remove it anyway: --force" as the
-  # only advice. So for ONE named worktree (--only, which is what fleet-stop --reclaim
-  # sends), ask GitHub about that branch directly: one call, and the gate it opens is still
-  # "clean tree" above. Silence or an error is "I don't know" and falls through, as ever.
-  if [ "$safe" = 0 ] && [ -n "$ONLY" ] && [ "$br" != "(detached)" ] && command -v gh >/dev/null 2>&1; then
-    st="$( cd "$wt" 2>/dev/null && gh pr view "$br" --json state -q .state 2>/dev/null )" || st=""
-    [ "$st" = MERGED ] && { safe=1; why="PR merged"; }
+  #   BUT IT IS AN ANSWER ABOUT THE COMMITS THAT WERE IN IT. A commit made after the merge and
+  # pushed nowhere is as absent from every remote as the squashed ones are, and it was removed with
+  # them, because all that was asked was whether the branch's NAME is in the merged list. So the
+  # commit the PR ended on decides (lib/finished.mjs), and what came after it is counted and keeps
+  # the tree. GitHub silent about that commit keeps it too: "merged" alone does not cover them.
+  #   For ONE named worktree (--only, which is what fleet-stop --reclaim sends) GitHub is asked
+  # about the branch even when the cached list does not have it: the list is wrong for ten minutes
+  # after every merge, which is exactly when a lead reclaims the worker, and a reclaim was refused
+  # twice in one day that way, with "remove it anyway: --force" as the only advice. Silence about a
+  # branch nobody said was merged is "I don't know" and falls through to git, as ever.
+  if [ "$safe" = 0 ]; then
+    after="$(gated "$wt" after)"
+    [ -z "$after" ] || { echo "  keep $base — $after"; kept=$((kept+1)); continue; }
+    why="$(gated "$wt" done)"; [ -z "$why" ] || safe=1
   fi
   if [ "$safe" = 0 ]; then
     up="$(git -C "$wt" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)"
@@ -297,6 +330,7 @@ while IFS=$'\t' read -r wt br; do
       safe=1; why="fully pushed"
     elif [ "$(git -C "$GITROOT" rev-list --count "$MAIN..$br" 2>/dev/null || echo 1)" = 0 ]; then
       safe=1; why="no commits beyond $MAIN"
+    else why="$(gated "$wt" pushed)"; [ -z "$why" ] || safe=1
     fi
   fi
   [ "$safe" = 1 ] || { echo "  keep $base — unpushed local commits on '$br'"; kept=$((kept+1)); continue; }

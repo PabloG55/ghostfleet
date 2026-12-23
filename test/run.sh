@@ -14745,6 +14745,122 @@ else
   skip "removal across fleets" "git, tmux or node missing"
 fi
 
+# ── 4a10b2. what a sweep must not take: work that is only here, and a sleeper's folder ──
+# Two ways the sweep called a worktree finished when it was not, each reproduced before it was
+# fixed. A MERGED PULL REQUEST WAS ENOUGH ON ITS OWN, so a commit made after the merge, and
+# pushed nowhere, went with the folder: the branch name was looked up in the merged list and
+# nothing compared the commits. And A SESSION PUT TO SLEEP has no pane and no process, so the
+# occupancy check above cannot see it: the folder it will wake in read as empty, whichever
+# fleet it belonged to, and the manifests cover only the fleets of the sweeping profile.
+#   A squash merge is why git cannot settle the first one alone: the branch's own commits are in
+# no remote branch once the merge deletes it, so "is it on a remote" says no for finished work
+# too. The commit the pull request ended on is the only thing that tells the two apart, and the
+# `finished` tree here is the row that keeps a check from passing by keeping everything.
+group "fleet-clean keeps a commit made after the merge, and the folder a sleeping session wakes in"
+if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  S0="$(cd "$(mktemp -d)" && pwd -P)"; S0H="$S0/home"
+  mkdir -p "$S0/bin" "$S0H/.config/ghostfleet" "$S0H/.claude-personal/fleet" "$S0H/.claude/fleet"
+  printf 'acme-api\t%s\tpersonal\n' "$S0/repo" > "$S0H/.config/ghostfleet/projects.personal"
+  printf 'acme-web\t%s\twork\n' "$S0/elsewhere" > "$S0H/.config/ghostfleet/projects"
+  git init -q --bare -b main "$S0/origin.git" 2>/dev/null; git init -q -b main "$S0/repo" 2>/dev/null
+  git -C "$S0/repo" config user.email t@t; git -C "$S0/repo" config user.name t
+  git -C "$S0/repo" config remote.origin.url https://github.com/acme/acme-api.git
+  git -C "$S0/repo" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git -C "$S0/repo" config "url.$S0/origin.git.insteadOf" https://github.com/acme/acme-api.git
+  : > "$S0/repo/f"; git -C "$S0/repo" add f; git -C "$S0/repo" commit -qm init 2>/dev/null
+  git -C "$S0/repo" push -q -u origin main 2>/dev/null
+  s0_wt() {                        # <name>: a worktree with one commit, pushed
+    git -C "$S0/repo" worktree add -q "$S0/$1" -b "feat/$1" 2>/dev/null
+    echo "$1" > "$S0/$1/$1"; git -C "$S0/$1" add "$1"; git -C "$S0/$1" commit -qm "$1" 2>/dev/null
+    git -C "$S0/$1" push -q -u origin "feat/$1" 2>/dev/null
+  }
+  s0_more() { echo "$2" > "$S0/$1/$2"; git -C "$S0/$1" add "$2"; git -C "$S0/$1" commit -qm "$2" 2>/dev/null; }
+  s0_merge() {                     # <name> <pr>: what GitHub does: one new commit on main, and the branch deleted
+    printf '%s %s %s\n' "feat/$1" "$2" "$(git -C "$S0/$1" rev-parse HEAD)" >> "$S0/merged"
+    git -C "$S0/repo" push -q origin --delete "feat/$1" 2>/dev/null
+  }
+  # gh, for the three ways it is asked: fleet-merged's list (already through its --jq), the pull
+  # requests with the commit each one ended on, and the commits of one whose last is not in this clone.
+  cat > "$S0/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$S0/gh.log"
+[ -e "$S0/gh.down" ] && exit 1
+case "\$*" in
+  *"pr list"*"--state merged"*"--jq"*) awk '{printf "%s\\037%s\\037MERGED\\037\\n", \$1, \$2}' "$S0/merged" ;;
+  *"pr list"*headRefOid*) awk 'BEGIN{printf "["} {printf "%s{\\"headRefName\\":\\"%s\\",\\"number\\":%s,\\"state\\":\\"MERGED\\",\\"headRefOid\\":\\"%s\\"}", (NR>1?",":""), \$1, \$2, \$3} END{print "]"}' "$S0/merged" ;;
+  *"pr view"*"--json commits"*) cat "$S0/commits.\$3" ;;
+esac
+STUB
+  chmod +x "$S0/bin/gh"; : > "$S0/merged"
+  s0_wt acme-done; s0_merge acme-done 71
+  s0_wt acme-later; s0_merge acme-later 72; s0_more acme-later one; s0_more acme-later two
+  s0_wt billing-svc; s0_wt toolbox; s0_wt scratch-pad
+  # ...and one whose pull request ended on a commit somebody else pushed, which never came here.
+  s0_wt acme-web; git clone -q -b feat/acme-web "$S0/origin.git" "$S0/other" 2>/dev/null
+  git -C "$S0/other" -c user.email=t@t -c user.name=t commit -q --allow-empty -m theirs 2>/dev/null
+  git -C "$S0/other" push -q origin feat/acme-web 2>/dev/null
+  printf 'feat/acme-web 73 %s\n' "$(git -C "$S0/other" rev-parse HEAD)" >> "$S0/merged"
+  printf '{"commits":[{"oid":"%s"},{"oid":"%s"}]}\n' "$(git -C "$S0/acme-web" rev-parse HEAD)" "$(git -C "$S0/other" rev-parse HEAD)" > "$S0/commits.73"
+  git -C "$S0/repo" push -q origin --delete feat/acme-web 2>/dev/null
+  git -C "$S0/repo" fetch -q --prune origin 2>/dev/null
+  s0_clean() { ( cd "$S0/repo" && env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SLOT HOME="$S0H" CLAUDE_CONFIG_DIR="$S0H/.claude-personal" \
+                 CLAUDE_FLEET_MERGED_TTL="${S0TTL:-0}" PATH="$S0/bin:$PATH" "$ROOT/bin/fleet-clean" -s cf-personal-acme-api "$@" 2>&1 ); }
+  s0_says() { grep -cF -- "$1" <<< "$s0out" || true; }
+  is "fixture: the merged branches are on no remote, as after a squash merge" "1 3" \
+     "$(git -C "$S0/acme-done" rev-list --count HEAD --not --remotes) $(git -C "$S0/acme-later" rev-list --count HEAD --not --remotes)"
+
+  s0out="$(s0_clean)"
+  is "merged, and nothing after it: removable" "1" "$(s0_says 'remove acme-done (feat/acme-done) — PR merged')"
+  is "merged, with 2 commits made after it that are only here: kept, with the count" "1|0" \
+     "$(s0_says 'keep acme-later — PR #72 merged, but 2 commits made after it exist only on this machine')|$(s0_says 'remove acme-later')"
+  is "merged, and it ended on a commit this clone never had: its own commits were in it, so removable" "absent 1" \
+     "$(git -C "$S0/repo" cat-file -e "$(git -C "$S0/other" rev-parse HEAD)" 2>/dev/null && echo here || echo absent) $(s0_says 'remove acme-web (feat/acme-web) — PR merged')"
+  is "...and a program that asks for the list is not given it" "acme-done acme-web billing-svc scratch-pad toolbox" \
+     "$(s0_clean --list | cut -f1 | sed 's#.*/##' | sort | paste -sd' ' -)"
+  is "...nor does naming it remove it, which is what fleet-stop --reclaim does" "1|1" \
+     "$(s0out="$(s0_clean --only "$S0/acme-later" --go)"; s0_says '2 commits made after it exist only on this machine')|$([ -d "$S0/acme-later" ] && echo 1 || echo 0)"
+  # GitHub answers the merged list from a cache for ten minutes, and the commit from nowhere: with
+  # the commit unknown, "merged" is not proof that these commits were in it.
+  : > "$S0/gh.down"
+  s0out="$(S0TTL=600 s0_clean)"
+  is "GitHub cannot say which commit the pull request ended on: kept, and it says so" "1" \
+     "$(s0_says 'keep acme-done — its PR merged, but GitHub could not say which commit it ended on')"
+  rm -f "$S0/gh.down"
+
+  # ASLEEP: in this fleet, and in a fleet of another profile. Columns as fleet-hibernate writes them.
+  s0_sleep() { printf '1760000000\ts-1\t%s\t9.0\tclaude\t\n' "$2" > "$1"; }
+  s0_sleep "$S0H/.claude-personal/fleet/cf-personal-acme-api.api-fix.asleep" "$S0/billing-svc"
+  s0_sleep "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep" "$S0/toolbox"
+  s0out="$(s0_clean)"
+  is "a session of this fleet is asleep there: kept, naming it" "1" \
+     "$(s0_says "keep billing-svc — session 'api-fix' of fleet cf-personal-acme-api is asleep and wakes here")"
+  is "a session of ANOTHER profile's fleet is asleep there: kept, naming it" "1" \
+     "$(s0_says "keep toolbox — session 'chat-reply' of fleet cf-acme-web is asleep and wakes here")"
+  is "...and a folder nobody sleeps in still goes" "1" "$(s0_says 'remove scratch-pad')"
+  s0_clean --only "$S0/toolbox" --go --force >/dev/null
+  is "...even named and forced: a sleeper is somebody, not unfinished work" "1" "$([ -d "$S0/toolbox" ] && echo 1 || echo 0)"
+  rm -f "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  s0out="$(s0_clean)"
+  is "...and once that session is gone, so is the reason" "1" "$(s0_says 'remove toolbox')"
+  # Records that cannot be read are not "nobody asleep". A directory in the marker's place cannot be
+  # read by anyone, root in a container included, where a chmod would prove nothing.
+  mkdir "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  s0out="$(s0_clean)"
+  is "another profile's sleep record cannot be read: every tree is kept, and it says which record" "1|0" \
+     "$(s0_says "keep toolbox — could not read who is asleep: $S0H/.claude/fleet/cf-acme-web.chat-reply.asleep")|$(s0_says 'remove ')"
+  rmdir "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  mv "$S0H/.claude/fleet" "$S0H/.claude/fleet.was"; : > "$S0H/.claude/fleet"
+  s0out="$(s0_clean)"
+  is "...the same when the whole folder of records cannot be listed" "1|0" \
+     "$(s0_says "keep toolbox — could not read who is asleep: $S0H/.claude/fleet")|$(s0_says 'remove ')"
+  rm -f "$S0H/.claude/fleet"
+  s0out="$(s0_clean)"
+  is "...while a profile that has no such folder has nobody asleep" "1" "$(s0_says 'remove toolbox')"
+  rm -rf "${S0:?}"
+else
+  skip "work that is only here, and a sleeper's folder" "git or node missing"
+fi
+
 # ── 4a10c. a retired worktree's own jobs are stopped, and nobody else's ───────
 # Retiring a worktree left whatever it had started: its dev server kept its port and its
 # compose stack kept running, with the leases still taken. Once the occupancy check above
@@ -23010,16 +23126,21 @@ fi
 # killed the session and dropped its manifest row, so the second run could not find out
 # where it had been — "could not tell which worktree it was in — nothing removed", with
 # the worktree still on disk. The escalation the tool itself recommends has to work.
-#   `gh` is a stub here: `pr view` answers per branch and `pr list` answers NOTHING,
-# which is exactly the stale-cache moment (fleet-merged prints nothing, "I can't tell").
+#   `gh` is a stub here: asked about ONE branch (`pr view`, `pr list --head`) it answers, and
+# the list of merged ones is NOTHING, which is exactly the stale-cache moment (fleet-merged
+# prints nothing, "I can't tell").
 group "fleet-stop --reclaim after a squash merge"
 if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   SQ="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$SQ/fleet" "$SQ/stub"
   cat > "$SQ/stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  *"pr view feat/squashed"*|*"pr view feat/messy"*) echo MERGED ;;
+  *"pr view feat/squashed"*|*"pr view feat/messy"*) echo "MERGED 1" ;;
   *"pr view"*) echo OPEN ;;
+  *"pr list --head"*headRefOid*)
+    b="$(sed -E 's/.*--head ([^ ]+).*/\1/' <<< "$*")"
+    case "$b" in feat/squashed|feat/messy) st=MERGED ;; *) st=OPEN ;; esac
+    printf '[{"headRefName":"%s","number":1,"state":"%s","headRefOid":"%s"}]\n' "$b" "$st" "$(git rev-parse HEAD)" ;;
 esac
 exit 0
 STUB
