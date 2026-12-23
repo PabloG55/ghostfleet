@@ -103,9 +103,11 @@
 .fleet-extra .foryou-options { margin:0; padding:0 0 0 18px; color:var(--dim); }
 .fleet-extra .foryou-options li { margin:2px 0; }
 .fleet-extra .foryou-actions { display:flex; flex-wrap:wrap; gap:8px; }
-/* A decision card (queue.jsx): the asker's plain words under the question, ruled as the sheet
- * rules the item it quotes, then each option a full-width button, the recommended one primary. */
-.fleet-extra .foryou-plain { padding:2px 0 2px 12px; border-left:2px solid var(--line); white-space:pre-line; }
+/* What an item is about (queue.jsx About), under the question and ruled as the sheet rules the item
+ * it quotes: whole in the Reply window, six lines of it on a card, so a list of cards stays a list. */
+.foryou-plain { padding-left:12px; border-left:2px solid var(--line); white-space:pre-line; overflow-wrap:anywhere; }
+.extra-card .foryou-plain { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:6; overflow:hidden; }
+/* A decision card: each option a full-width button, the recommended one primary. */
 .fleet-extra .foryou-choices { display:flex; flex-direction:column; gap:8px; align-self:stretch; }
 .fleet-extra .foryou-choices .btn { justify-content:flex-start; text-align:left; white-space:normal; width:100%; min-height:44px; }
 .fleet-extra .foryou-choices .foryou-choice { flex:1; min-width:0; overflow-wrap:anywhere; }

@@ -1350,6 +1350,8 @@ export default {
   "phone.answerOwnWords": "Or answer in your own words",
   "phone.answerWords": "Answer in your own words",
   "phone.answered": "Answered",
+  "phone.answerSending": "Sending your answer…",
+  "phone.answerUnconfirmed": "Could not confirm that your answer arrived: {why}. Check the session before sending it again.",
   "phone.recommended": "Recommended",
   "phone.answerFailed": "Could not send the answer: {why}",
   "phone.answerNotMarked": "Sent, but the list could not mark it answered: {why}",

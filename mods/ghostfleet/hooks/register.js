@@ -47,7 +47,7 @@ import {
   ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
   markGated, closeByHand, clearOpen, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
-  judgeBatches, JUDGE_TOKENS, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
+  judgeBatches, JUDGE_TOKENS, CONTEXT_TOKENS, contextWanted, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
   deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
@@ -1670,7 +1670,7 @@ async function ledgerStart($) {
       name: 'ledger', description: 'What waits on you, numbered, and how to answer each; all, history, close <n>, explain <n>, clear (no turn)', immediate: true,
     }),
     // Not deferred: a tool the agent has to go looking for is a tool it forgets to call, and
-    // the three schemas together are a few hundred characters.
+    // the three together (names, descriptions, schemas) are about twelve hundred characters.
     $.tool.register({
       name: 'ledger_close', isDeferred: false,
       description: "Close one of this session's ledger items (the open requests and promises the prompt's ledger note lists) once it is finished. The proof is required: a path, link, commit, PR number or command result that shows it is done.",
@@ -1683,8 +1683,8 @@ async function ledgerStart($) {
     }),
     $.tool.register({
       name: 'ledger_add', isDeferred: false,
-      description: "Track an ask from the person's latest message that the ledger note did not list.",
-      inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'The ask, in the person\'s words' } }, required: ['text'] },
+      description: "Track an ask from the person's latest message that the ledger note did not list. Give its context too: the person may read it later with nothing around it.",
+      inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'The ask, in the person\'s words' }, context: { type: 'string', description: 'What it is about, in one to three plain sentences and the person\'s language: the work it comes from, what is being decided, what each answer causes' } }, required: ['text'] },
     }),
   ]), IO_MS, null)
   ledgerShown = ''
@@ -1861,7 +1861,7 @@ async function onLedgerTool($, e) {
   const ctx = { nowMs: await $.clock.now(), turnId: currentTurn }
   const act = e.tool === TOOL.close ? l => closeByAgent(l, a.id, a.proof, ctx)
     : e.tool === TOOL.drop ? l => dropByAgent(l, a.id, a.reason, ctx)
-      : l => addByAgent(l, a.text, ctx)
+      : l => addByAgent(l, a.text, { ...ctx, context: a.context })
   let said = 'ledger: the file could not be read just now; nothing changed'
   await changeLedger($, l => { const r = act(l); said = r.said; return r.ledger })
   return { result: said }
@@ -2185,6 +2185,11 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
     items: relist.items,
     old: relist.old.map(id => cur.items.find(i => i.id === id)).filter(i => i && forYou(i)).map(i => ({ id: i.id, text: i.text })),
   } : null
+  // On a turn that asked the person something, the first call also says what each ask is about
+  // (ledger.js contextWanted). It never makes a call of its own: a turn with nothing to judge
+  // keeps what captureForYou took from the turn itself.
+  const context = leadTurn ? null : contextWanted(cur, e.turnId, { asks: asksPerson || Boolean(relist) })
+  const said = blocks.join('\n')
   let after = null
   const failed = []
   let answered = 0
@@ -2193,11 +2198,11 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   for (const [k, batch] of batches.entries()) {
     const r = await $.model.complete({
       model: cfg.model,
-      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView, person: k ? null : person }),
-      maxTokens: JUDGE_TOKENS, effort: 'low', timeoutMs: JUDGE_MS,
+      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView, person: k ? null : person, context: k ? null : context }),
+      maxTokens: JUDGE_TOKENS + (context && !k ? CONTEXT_TOKENS : 0), effort: 'low', timeoutMs: JUDGE_MS,
     })
     if (r && r.usage) usage.push(r.usage)
-    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id), !k && person ? person.items.map(i => i.id) : []) : null
+    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id), !k && person ? person.items.map(i => i.id) : [], said) : null
     if (!verdict) {
       failed.push(!r ? 'no result' : !r.isAnswered ? `${r.reason}${r.error ? ` ${r.error}` : ''}` : 'reply was not the JSON asked for')
       continue

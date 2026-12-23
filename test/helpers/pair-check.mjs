@@ -136,17 +136,20 @@ async function stop(h) {
   for (let i = 0; i < 50 && h.kid.exitCode === null && h.kid.signalCode === null; i++) await sleep(50);
 }
 // A master holding one item for the owner, on that host's work fleet dir: a question it asked
-// them, the one kind of item that is the owner's (ledger.js forYou).
-function plantWaiting(h, sock, sid, text, fd = path.join(h.home, '.claude', 'fleet')) {
+// them, the one kind of item that is the owner's (ledger.js forYou). `more` is the rest of the item,
+// and `request` a finished ask of theirs that its turn answered.
+function plantWaiting(h, sock, sid, text, fd = path.join(h.home, '.claude', 'fleet'), { more = {}, request = '' } = {}) {
   fs.writeFileSync(path.join(fd, `${sid}.json`), JSON.stringify({ session_id: sid, sock, slot: 'master', status: 'ready', ts: Math.floor(now / 1000) }) + '\n');
   fs.writeFileSync(path.join(fd, `${sid}.ledger`), JSON.stringify({ v: 1, seq: 2, items: [
-    { id: '1', text, at: now - 3 * 3600e3, state: 'open', source: 'question', turnId: 't1' }] }));
+    ...(request ? [{ id: '2', text: request, at: now - 3 * 3600e3 - 1000, state: 'done', source: 'user', turnId: 't1' }] : []),
+    { id: '1', text, at: now - 3 * 3600e3, state: 'open', source: 'question', turnId: 't1', ...more }] }));
 }
 
 const A = await host('a', [['acme-api', 'work'], ['scratch', 'personal']]);
 const B = await host('b', [['acme-api', 'work'], ['toolbox', 'work']]);
-plantWaiting(A, 'cf-acme-api', 'mh-a-master', 'the laptop ask');
-plantWaiting(B, 'cf-toolbox', 'mh-b-master', 'the vm ask');
+// What each is about: the laptop's stored on it, the vm's from before items had it, worked out there.
+plantWaiting(A, 'cf-acme-api', 'mh-a-master', 'the laptop ask', undefined, { more: { plain: { text: 'why the laptop asks', at: now, by: 'judge' } } });
+plantWaiting(B, 'cf-toolbox', 'mh-b-master', 'the vm ask', undefined, { request: 'move the toolbox jobs to the vm' });
 // WHETHER SOMEONE IS AT A KEYBOARD is injected on both, the way the push group injects it:
 // the VM says someone typed there 7s ago, the laptop has no reading at all (a missing file is
 // what a Linux host without HID looks like). Neither then reads the keyboard of the machine
@@ -339,6 +342,9 @@ is('a read outside the scope does not cross', 400, r.status);
 r = await pa.api(A.base, 'GET', '/api/waiting');
 const items = ((r.json && r.json.items) || []).map(i => `${i.project}:${i.host}:${i.text}`).sort().join(' | ');
 is('the queue is merged: each master\'s item, with its host', 'acme-api:laptop:the laptop ask | toolbox@vm:vm:the vm ask', items);
+is('...and what each is about crosses with it, stored on the item or worked out where it is kept',
+   'acme-api:why the laptop asks | toolbox@vm:You asked: "move the toolbox jobs to the vm"',
+   ((r.json && r.json.items) || []).map(i => `${i.project}:${(i.plain || {}).text}`).sort().join(' | '));
 is('...and with every machine answering, none is named as silent', '[]', JSON.stringify(r.json && r.json.away));
 r = await pa.api(A.base, 'GET', '/api/usage');
 is('usage is merged without failing on a host whose accounts are off', 200, r.status);
