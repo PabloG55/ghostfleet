@@ -6,6 +6,15 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost on a Mac keeps Use the screen after ghostfleet updates.** macOS judges the screen helper by
+the program that began its chain, and an update restarts that program. From then on every ghost was
+refused Accessibility and Screen Recording with both switches on, and sent its owner to turn on a
+switch that was not off. The helper now starts as its own program whoever starts it, and your two
+switches stay as they are: the helper itself has not changed. A ghost that is running when you
+update keeps the old way until its session restarts: turn Use the screen off and on in its Edit
+sheet. That sheet now also says when a switch is off on the Mac under a ghost that has the screen
+on, or when macOS refused its helper though both are on.
+
 **`/ledger` shows what waits on you, and nothing else.** It used to print the session's own work
 first, eighteen rows of it above the three that needed an answer. Now it lists only yours, numbered,
 each with the reply that answers it, and ends with one line: `18 more the session is working on:

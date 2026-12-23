@@ -24,7 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { Opener } from '../../lib/screen-open.mjs';
-import { Helper, Screen, macBuild, macBuilt, macBinary, macTools, macStatus, macClickRoutes, macKeyable, MAC_ID, PAUSED } from '../../lib/ghost-screen.mjs';
+import { Helper, Screen, macBuild, macBuilt, macCommand, refusedWords, macTools, macStatus, macClickRoutes, macKeyable, MAC_ID, PAUSED } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const FAKE = path.join(root, 'test/fixtures/screen/mac-fake-app.json');
@@ -107,10 +107,17 @@ function start(env = {}) {
   LOG = path.join(tmp, `fake-${++logs}.log`);
   fs.writeFileSync(LOG, '');
   Object.assign(process.env, { GHOSTFLEET_SCREEN_FAKE: FAKE, GHOSTFLEET_SCREEN_FAKE_LOG: LOG, ...env });
-  const helper = new Helper({ file: macBinary(APP), args: ['--serve'], cwd: undefined });
+  // Started the way the ghost's tool starts it: through the launcher, which becomes the helper.
+  const helper = new Helper({ ...macCommand(APP, ['--serve']), cwd: undefined });
   const asked = [];
   let hands = { verdict: 'hold', reason: 'HELD: hands. Ask the owner.' };
-  const check = async (req) => { asked.push(req); if (req.did) return { verdict: 'allow' }; if (req.action === 'hands') return hands; return { verdict: 'allow' }; };
+  const check = async (req) => {
+    asked.push(req);
+    if (req.did) return { verdict: 'allow' };
+    // As the server answers it on a Mac with both switches off.
+    if (req.refused) return { verdict: 'deny', reason: refusedWords(req.refused, { built: 'current', accessibility: false, recording: false }) };
+    return req.action === 'hands' ? hands : { verdict: 'allow' };
+  };
   // The stand-in Mac is signed in; whether this runner's own console is ours is another question
   // (test/helpers/ghost-screen-check.mjs asks it), and a runner may have nobody at its screen, or its screen locked (macLocked).
   const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true, locked: () => false });
@@ -234,8 +241,9 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   const nog = path.join(tmp, 'no-grant.json');
   const j = JSON.parse(fs.readFileSync(FAKE, 'utf8')); j.grants = { accessibility: false, recording: false };
   fs.writeFileSync(nog, JSON.stringify(j));
-  const { s, helper } = start({ GHOSTFLEET_SCREEN_FAKE: nog });
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: nog });
   const r = await s.call('tree', { window: 'Acme Chat' });
+  is('… and the server is told which it was refused, so its switches are read again', ['accessibility'], asked.map(a => a.refused));
   is('a Mac that has not let the helper use Accessibility: nothing is read or pressed, and the owner is pointed at the Edit sheet', [true, true, []],
      [r.isError === true, /Edit sheet of this ghost/.test(words(r)), ev().filter(e => e.ev === 'set' || e.ev === 'perform').map(e => `${e.ev} ${e.node} ${e.attr || e.action}`)]);
   s.close(); helper.close?.();

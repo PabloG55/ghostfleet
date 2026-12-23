@@ -306,6 +306,11 @@
    sheet saying why; its words stay at full strength, since they are what the tap is about. */
 .ghost-form .ghost-screen { border-bottom-color: var(--line); }
 .ghost-form .ghost-screen.is-shut .switch { opacity: .45; }
+/* On, on a Mac where it cannot work now: why, in the hint's own cell, with the hint keeping its room. */
+.ghost-form .ghost-screen-line { display: grid; }
+.ghost-form .ghost-screen-line > span { grid-area: 1 / 1; }
+.ghost-form .ghost-screen-line > [aria-hidden] { visibility: hidden; }
+.ghost-form .ghost-screen-warn { color: var(--yellow); }
 .ghost-form .ghost-guard-lead > span { grid-area: 1 / 1; }
 .ghost-form .ghost-guard-lead > span[aria-hidden] { visibility: hidden; }
 /* A restart to load a change, in its chat (GhostChat): one line that says it will restart, is

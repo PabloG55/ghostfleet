@@ -23,7 +23,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash } from '../../lib/ghost-screen.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
+         macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -194,6 +195,82 @@ is('off Windows, off WSL and off a Mac there is no screen, and it says so', true
 is('a Mac whose helper is not made yet points the owner at the Edit sheet, and starts nothing', [true, undefined],
    [/not set up on this Mac yet.*Edit sheet/.test(helperCommand({ platform: 'darwin', env: { GHOSTFLEET_SCREEN_APP: path.join(tmp, 'none', 'Ghostfleet Screen.app') } }).error || ''),
     helperCommand({ platform: 'darwin', env: { GHOSTFLEET_SCREEN_APP: path.join(tmp, 'none', 'Ghostfleet Screen.app') } }).file]);
+// ── how the Mac's helper is started ───────────────────────────────────────────────────────────
+// macOS judges a program by the one responsible for it. The helper disclaims its parent for itself,
+// but not when the program that began its chain has ended, since macOS then names the helper itself as
+// responsible while still refusing it: a ghost's helper, under a tmux server whose starter a deploy had
+// replaced, was refused with both switches on, while the sheet's own check, under the new one, was let.
+// So everything starts it through lib/screen/mac-start.js. The app here is a stand-in: a script where
+// the helper's program is, which macOS has never been asked about.
+const MACAPP = path.join(tmp, 'Mac apps', 'Ghostfleet Screen.app'), MACBIN = macBinary(MACAPP);
+fs.mkdirSync(path.dirname(MACBIN), { recursive: true });
+fs.writeFileSync(path.join(MACAPP, 'Contents', 'Info.plist'), macPlist(macSourceHash()));
+fs.writeFileSync(MACBIN, `#!/bin/sh
+if [ "$1" = --status ]; then echo '{"accessibility":true,"recording":true}'; exit 0; fi
+echo "$$|$#|$1|$2|$3|$GF_MARK"
+read -r line; echo "said $line"; exit 7
+`, { mode: 0o755 });
+{
+  const ran = [];
+  const st = macStatus(MACAPP, { run: (f, a) => { ran.push([f, ...a]); return '{"accessibility":true,"recording":false}'; } });
+  const start = ['/usr/bin/osascript', '-l', 'JavaScript', MAC_START, MACBIN];
+  const c = helperCommand({ platform: 'darwin', env: { GHOSTFLEET_SCREEN_APP: MACAPP } });
+  is('the ghost\'s helper on a Mac is started through mac-start.js, and so is the check behind the Edit sheet: one way in, so they cannot be judged as two programs',
+     [[...start, '--serve'], [[...start, '--status']], { accessibility: true, recording: false }, true],
+     [[c.file, ...(c.args || [])], ran, st, fs.existsSync(MAC_START)]);
+}
+{
+  const NAMES = ['mac-start.js becomes the helper: the same process, its words one by one, its environment, its input and its exit code',
+    'mac-start.js makes the helper its own responsible process to macOS, whoever started it', 'mac-start.js starts nothing but the helper',
+    'the switch the owner\'s Open asks macOS to list is asked by a helper started the same way'];
+  if (process.platform !== 'darwin') for (const n of NAMES) na(n, 'only a Mac has osascript, and a program macOS holds responsible for another');
+  else {
+    const run = (file, args, feed) => new Promise((resolve) => {
+      const p = spawn(file, args, { env: { ...process.env, GF_MARK: 'ñ é = "x"' }, stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '', asked = '';
+      p.stdin.on('error', () => {});
+      p.stdout.on('data', (d) => {
+        out += d;
+        if (asked || !out.includes('\n')) return;
+        // While it waits for its line: which program macOS holds responsible for it.
+        const q = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.bindFunction('responsibility_get_pid_responsible_for_pid', ['int', ['int']]); $.responsibility_get_pid_responsible_for_pid(${p.pid})`], { stdio: ['ignore', 'pipe', 'ignore'] });
+        asked = 'none'; let r = '';
+        q.stdout.on('data', (x) => { r += x; });
+        q.on('exit', () => { asked = r.trim(); p.stdin.write(`${feed}\n`); });
+      });
+      const t = setTimeout(() => p.kill(), 15000);
+      p.on('exit', (code) => { clearTimeout(t); setTimeout(() => resolve({ pid: p.pid, out, code, asked }), 50); });
+    });
+    const c = macCommand(MACAPP, ['--serve', 'two words', '"q" $HOME é']);
+    const r = await run(c.file, c.args, 'hello there');
+    is(NAMES[0], [`${r.pid}|3|--serve|two words|"q" $HOME é|ñ é = "x"`, 'said hello there', 7], [...r.out.trim().split('\n'), r.code]);
+    is(NAMES[1], String(r.pid), r.asked);
+    const other = path.join(tmp, 'other-program');
+    fs.writeFileSync(other, `#!/bin/sh\ntouch '${tmp}/other-ran'\n`, { mode: 0o755 });
+    const o = await run('/usr/bin/osascript', ['-l', 'JavaScript', MAC_START, other], '');
+    const none = await run('/usr/bin/osascript', ['-l', 'JavaScript', MAC_START], '');
+    is(NAMES[2], [false, true, true], [fs.existsSync(path.join(tmp, 'other-ran')), o.code !== 0, none.code !== 0]);
+    // screenSetup with everything it would run written down and nothing run: no box, no System Settings.
+    const keep = process.env.GHOSTFLEET_SCREEN_APP, ran = [];
+    process.env.GHOSTFLEET_SCREEN_APP = MACAPP;
+    const { screenSetup } = await import('../../lib/ghosts.mjs');
+    screenSetup({ open: 'recording' }, { run: (f, a) => { ran.push([f, ...a]); return ''; } });
+    if (keep === undefined) delete process.env.GHOSTFLEET_SCREEN_APP; else process.env.GHOSTFLEET_SCREEN_APP = keep;
+    is(NAMES[3], [['/usr/bin/osascript', '-l', 'JavaScript', MAC_START, MACBIN, '--request', 'recording'], ['/usr/bin/open', 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture']], ran);
+  }
+}
+{
+  // The launcher is a file a ghost can read. Run by one, it is the helper started from its shell,
+  // which the guard refuses by the helper's name: the name is in the file, since the guard reads the
+  // script an osascript runs and takes the words after it for data.
+  // Use this computer on, so what is refused is refused by that name and not held for being unread.
+  const ctx = G.contextOf({ dir: path.join(tmp, 'ghosts', 'steady-heron'), home: path.join(tmp, 'ghosts') });
+  const verdictOf = (command) => G.decide('Bash', { command }, {}, ctx, { computer: true }).verdict;
+  const copy = path.join(tmp, 'notes.js');
+  fs.copyFileSync(MAC_START, copy);
+  is('a ghost that runs mac-start.js, or a copy of it under another name, is refused', ['deny', 'deny'],
+     [verdictOf(`/usr/bin/osascript -l JavaScript '${MAC_START}' "$X" --serve`), verdictOf(`osascript -l JavaScript '${copy}' "$X" --serve`)]);
+}
 is('WSL is known by its variables', [true, true, false], [isWsl({ WSL_DISTRO_NAME: 'Ubuntu' }), isWsl({ WSL_INTEROP: '/run/WSL/1' }),
   isWsl({}, () => '6.8.0-generic')]);
 is('… or by its kernel', true, isWsl({}, () => '5.15.153.1-microsoft-standard-WSL2'));
@@ -259,6 +336,25 @@ is('powershell.exe is found in a folder with a space in its name', path.join(BIN
   is('… and the next call starts it again', true, (await h.request('hello')).ok);
   h.close();
   delete process.env.STUB_DIR;
+}
+
+{
+  // A helper that was closed and started again: the old one's end must not be taken for the new one's.
+  const procs = [];
+  const fakeProc = () => {
+    const on = {}, out = {};
+    const p = { exitCode: null, killed: false, stdin: { write: () => true, end: () => {}, on: () => {} }, stderr: { setEncoding: () => {}, on: () => {} },
+                stdout: { setEncoding: () => {}, on: (e, f) => { out[e] = f; } }, on: (e, f) => { on[e] = f; }, kill: () => {}, exit: (c) => { p.exitCode = c; on.exit(c); }, say: (j) => out.data(`${JSON.stringify(j)}\n`) };
+    procs.push(p); return p;
+  };
+  const h = new Helper({ file: 'x', args: [] }, { spawn: fakeProc });
+  const a = h.request('hello'); procs[0].say({ id: 1, ok: false, error: 'no-grant' }); await a;
+  h.close();
+  const b = h.request('hello');
+  procs[0].exit(0);
+  procs[1].say({ id: 2, ok: true });
+  is('a helper closed and started again: the old one ending does not end what the new one was asked', [true, 2], [(await b).ok, procs.length]);
+  h.close();
 }
 
 // ── the screen in one process: the order, the person's hands, Esc, typing, release ────────────
@@ -799,6 +895,84 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   s.close();
 }
 
+// ── macOS refuses the helper ──────────────────────────────────────────────────────────────────
+{
+  // The helper's own words for a refusal, as lib/screen/GhostScreenMac.swift has them.
+  const AXW = 'this Mac has not let ghostfleet\'s screen helper use Accessibility, so nothing in a window can be read or pressed. Nothing was done. Tell the owner in one line: the Edit sheet of this ghost, under Use the screen, says which switch to turn on';
+  const RECW = 'this Mac has not let ghostfleet\'s screen helper record the screen, so no window can be seen. tree, click and type still work. Tell the owner in one line: the Edit sheet of this ghost, under Use the screen, says which switch to turn on';
+  const swift = read(path.join(root, 'lib/screen/GhostScreenMac.swift'));
+  is('(the two refusals below are the helper\'s own words)', [true, true], [swift.includes(AXW), swift.includes(RECW)]);
+  const both = { built: 'current', accessibility: true, recording: true };
+  const refusals = (mac) => { const asked = []; return { asked, check: async (req) => { asked.push(req); return req.refused ? { verdict: 'deny', reason: refusedWords(req.refused, mac) } : { verdict: 'allow' }; } }; };
+  const mk = (plan, check) => { const h = scripted({ windows: () => ({ ok: true, windows: [], foreground: 0 }), ...plan }); h.closed = 0; h.close = () => { h.closed++; }; return { h, s: new Screen({ helper: h, check, signedIn: () => true, locked: () => false }) }; };
+  // Anything that would send the owner to a switch, or to a sheet that shows one.
+  const toSwitch = /says which switch|which switch to turn on|names what is off/;
+  {
+    let no = true;
+    const c = refusals(both);
+    const { h, s } = mk({ hello: () => (no ? { ok: false, error: 'no-grant', text: AXW } : { ok: true, platform: 'mac', recording: true }) }, c.check);
+    const r = await s.call('windows');
+    is('refused Accessibility with both switches on: the ghost is told no switch is missing and not to send the owner to one, and nothing is asked of that helper past hello',
+       [true, false, true, true, true, ['hello']], [r.isError === true, toSwitch.test(words(r)), /macOS refused .* Accessibility/.test(words(r)), /none is missing/.test(words(r)), /turning Use the screen off and on again/.test(words(r)), h.sent]);
+    is('… the server is told which switch it was refused, and the refused helper is stopped, since it would go on answering what it was told when it started', [['accessibility'], 1], [c.asked.map(a => a.refused), h.closed]);
+    no = false;
+    const r2 = await s.call('windows');
+    is('… and the next call asks a new one: let, the windows are listed, and the server hears that it can see', [false, true], [r2.isError === true, c.asked.at(-1)?.action === 'windows' && c.asked.at(-1)?.sees === true]);
+    s.close();
+  }
+  {
+    const c = refusals({ built: 'current', accessibility: false, recording: true });
+    const { s } = mk({ hello: () => ({ ok: false, error: 'no-grant', text: AXW }) }, c.check);
+    const r = words(await s.call('look', { window: 'W' }));
+    is('refused Accessibility with that switch off: the owner is sent to the Edit sheet, which names it', [true, false], [/the Edit sheet of this ghost, under Use the screen, names what is off on this Mac/.test(r), /none is missing/.test(r)]);
+    s.close();
+  }
+  {
+    const { s } = mk({ hello: () => ({ ok: false, error: 'no-grant', text: AXW }) }, async () => { throw new Error('ECONNREFUSED'); });
+    const r = words(await s.call('look', { window: 'W' }));
+    is('refused with no server to say what the switches are: the ghost is told only that, not that one is off', [false, true], [toSwitch.test(r), /could not be asked whether that switch is on, so do not say that it is off/.test(r)]);
+    s.close();
+  }
+  {
+    const c = refusals(both);
+    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: false }), look: () => ({ ok: false, error: 'no-grant', text: RECW }) }, c.check);
+    const r = await s.call('look', { window: 'W' });
+    is('refused Screen Recording by a look, with both switches on: the same, for that switch; the screen is given back and the helper stopped',
+       [true, false, true, 'recording', undefined, ['look', 'release'], 1],
+       [r.isError === true, toSwitch.test(words(r)), /macOS refused .* Screen & System Audio Recording, so no window can be seen \(tree, click and type still work\).*none is missing/.test(words(r)),
+        c.asked.at(-1)?.refused, c.asked.find(a => a.action === 'look')?.sees, h.sent.slice(-2), h.closed]);
+    s.close();
+  }
+  {
+    // Accessibility taken away between a press's two parts: what went first is still said.
+    const c = refusals({ built: 'current', accessibility: false, recording: true });
+    const { s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }), bg: (a) => (a.route === 'keys' ? { ok: false, error: 'no-grant', text: AXW } : { ok: true, result: 'done' }) }, c.check);
+    const r = words(await s.call('type', { name: 'Cliente', window: 'W', text: 'Acme', keys: ['enter'] }));
+    is('refused halfway through a press: what went before it is still in the answer', [true, true, 'accessibility'], [/names what is off on this Mac/.test(r), /typed 4 characters into "Cliente".* went first/.test(r), c.asked.at(-1)?.refused]);
+    s.close();
+  }
+  {
+    // Two windows with the same words, and the list that would tell them apart refused: the question
+    // is still the answer, not a refusal in its place.
+    const c = refusals(both);
+    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }), windows: () => ({ ok: false, error: 'no-grant', text: AXW }),
+      resolve: () => ({ ok: false, error: 'ambiguous', text: '2 windows match "W"', windows: ['W one', 'W two'] }) }, c.check);
+    const r = words(await s.call('click', { name: 'Guardar', window: 'W' }));
+    is('a refusal the answer did not need leaves the answer as it was; the server is told, and the next call starts another helper', [true, false, 'accessibility', 1], [/2 windows match "W"/.test(r), /macOS refused/.test(r), c.asked.at(-1)?.refused, h.closed]);
+    s.close();
+  }
+  {
+    // `open` asks the helper too: refused there, it says so, and no address went to the browser.
+    const c = refusals({ built: 'current', accessibility: false, recording: true });
+    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }), windows: () => ({ ok: false, error: 'no-grant', text: AXW }) }, c.check);
+    let started = 0;
+    s.opener = { choose: () => ({ one: { name: 'Chrome', app: 'Google Chrome', profile: 'work', domain: '' } }), start: async () => { started++; return null; }, remember: () => {} };
+    const r = words(await s.call('open', { url: 'https://acme.example/orders' }));
+    is('refused as open looks at the windows: the ghost is told which switch, the server hears of it, and nothing was opened', [true, 'accessibility', 0, 1], [/names what is off on this Mac/.test(r), c.asked.at(-1)?.refused, started, h.closed]);
+    s.close();
+  }
+}
+
 // ── the ghost's tool, end to end against a stand-in server ────────────────────────────────────
 const GD = path.join(tmp, 'ghosts', 'steady-heron');
 fs.mkdirSync(path.join(GD, '.claude'), { recursive: true });
@@ -817,6 +991,7 @@ const server = http.createServer((req, res) => {
     try { body = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch {}
     asked.push({ path: req.url, body });
     if (mode === '500') { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end('{"text":"boom"}'); }
+    if (body.refused) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ verdict: 'deny', reason: refusedWords(body.refused, { built: 'current', accessibility: true, recording: true }) })); }
     const d = body.did ? { verdict: 'allow' } : G.screenDecide(body, guard);
     let json;
     if (d.verdict === 'allow') json = { verdict: 'allow', text: 'ok', ...(d.act?.action === 'hands' ? { by: 'always' } : {}) };
@@ -1000,6 +1175,21 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const before = presses().length;
   const r = await m.call('click', { name: 'Guardar' });
   is('with fleet-serve not set up, nothing is pressed and the ghost is told', [true, true, before], [r.isError === true, /could not ask/.test(text(r)), presses().length]);
+  m.end(); await m.exited;
+}
+{
+  // The ghost's tool, over a helper macOS refuses and then one it lets: two processes, and no restart
+  // of the session between them.
+  fs.writeFileSync(path.join(SD, 'no-grant'), ''); fs.rmSync(path.join(SD, 'starts'), { force: true });
+  const n0 = asked.length;
+  const m = mcp(['--dir', GD, '--serve', SERVE]);
+  await m.rpc('initialize', {});
+  const r1 = await m.call('windows', {});
+  fs.rmSync(path.join(SD, 'no-grant'));
+  const r2 = await m.call('windows', {});
+  is('the tool whose helper is refused says so in the server\'s words, as this ghost, and its next call starts another helper, which is let',
+     [true, true, false, { sock: 'fleet-test', slot: 'steady-heron' }, false, 2],
+     [r1.isError === true, /none is missing/.test(text(r1)), /says which switch/.test(text(r1)), asked.slice(n0).find(a => a.body.refused === 'accessibility')?.body.by, r2.isError === true, read(path.join(SD, 'starts')).split('\n').filter(Boolean).length]);
   m.end(); await m.exited;
 }
 {
