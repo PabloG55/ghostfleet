@@ -550,6 +550,10 @@ fi
 # and fail on a runner. The rows about logging in turn it on, with a stub that answers. Set
 # AFTER the sweep above, which takes every CLAUDE_FLEET_ name this file exported before it too.
 CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
+# ...nor how full its disk is. fleet-spawn refuses a checkout that would not fit and every governor
+# looks at the space there is (lib/disk.mjs), so on a machine that is short of it every group that
+# spawns would be red for a reason of the machine's. The disk's own group sets its own number.
+CLAUDE_FLEET_DISK_FREE=500000000000; export CLAUDE_FLEET_DISK_FREE
 
 # THE SUITE NEVER REACHES THE REAL `claude` ON THE MACHINE RUNNING IT. CI has none, so the app's
 # own question — `claude auth status --json`, run by lib/ghosts.mjs claudeAccount() — dies with
@@ -1734,6 +1738,83 @@ is "BUSY_RE == claude's busy_re_js" "true" "$(node -e '
   if(!m){console.log("NO-BUSY_RE-FOUND");process.exit(0)}
   console.log(String(new RegExp(adapter,"i").source===new RegExp(m[1],"i").source));
 ' "$ROOT")"
+
+# NO KEY IS READ WHILE THE GRID REFRESHES, and what a refresh was made of was processes: four
+# captures, a `git rev-parse` and now and then a pgrep FOR EACH SESSION. With 40 of them the arrows
+# were dead for 0.9 s of every 1.2 s. The rows count what a refresh starts and never time it: a slow
+# runner is slow, and a grid that asks once is right on it too. They run the grid itself, with a
+# `tmux`, `git`, `pgrep` and `ps` first on PATH that write down each call and then make it.
+group "a refresh of the grid asks once, however many sessions"
+if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  RF="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$RF/bin" "$RF/fleet" "$RF/w" "$RF/pc" "$RF/br" "$RF/empty"
+  for c in tmux git pgrep ps; do
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >> "%s/log"\nexec "%s" "$@"\n' "$c" "$RF" "$(command -v "$c")" > "$RF/bin/$c"
+    chmod +x "$RF/bin/$c"
+  done
+  rfgit() { GIT_CONFIG_GLOBAL=/dev/null git -c user.name=x -c user.email=x@example.com -C "$RF/w/acme-api" "$@" >/dev/null 2>&1; }
+  mkdir -p "$RF/w/acme-api"; rfgit init -q -b main; rfgit commit -q --allow-empty -m one
+  rfgit worktree add -q -b feat/before "$RF/w/one"; rfgit worktree add -q --detach "$RF/w/two"
+  rfs() {                          # $1 = name, $2 = columns, $3 = folder, $4 = what the pane shows
+    printf '%s\n' "$4" > "$RF/$1.txt"
+    tmux -L cfrefresh new-session -d -s "$1" -x "$2" -y 30 -c "$3" "cat '$RF/$1.txt'; exec sleep 300" 2>/dev/null
+  }
+  rfenv() { env -u TMUX -u TMUX_PANE PATH="$RF/bin:$PATH" CLAUDE_FLEET_DIR="$RF/fleet" CLAUDE_CONFIG_DIR="$RF" CLAUDE_FLEET_ROOT= "$@"; }
+  rfjson() { : > "$RF/log"; rfenv node "$ROOT/bin/fleet-grid.mjs" cfrefresh --json 2>/dev/null; }
+  # one --json is one refresh
+  rfs one 120 "$RF/w/one" '✻ Flowing… (18s)'
+  rfs two 27 "$RF/w/two" 'Login expired · Please run /login'
+  rfs three 120 "$RF/w/acme-api" '❯ '
+  sleep 1
+  rfcards="$(rfjson | jq -r '.cards[] | "\(.name)=\(.status),\(.branch)"' 2>/dev/null | sort | tr '\n' ' ')"
+  is "the statuses are the panes' own"            "one=working,feat/before three=idle,main two=need-you,HEAD " "$rfcards"
+  is "three sessions are captured in one call"    "1" "$(grep -c 'capture-pane' "$RF/log" || true)"
+  is "...each once as drawn"                      "3" "$(grep -o 'capture-pane -p -t =[a-z]*:' "$RF/log" | sort -u | wc -l | tr -d ' ')"
+  is "...and no more than that"                   "3" "$(grep -o 'capture-pane -p -t [^ ]*' "$RF/log" | wc -l | tr -d ' ')"
+  is "...and each once with its wraps undone"     "3" "$(grep -o 'capture-pane -p -J -t [^ ]*' "$RF/log" | wc -l | tr -d ' ')"
+  # git is left out: a grid that has just started asks it once for each checkout (below)
+  rf3="$(grep -vc '^git ' "$RF/log" || true)"
+  for i in 1 2 3 4 5 6 7 8 9; do rfs "more$i" 80 "$RF/empty" '❯ '; done
+  sleep 1; rfn="$(rfjson | jq -r '.cards | length' 2>/dev/null)"
+  is "all twelve are drawn"                       "12" "$rfn"
+  is "twelve sessions start no more programs than three" "$rf3" "$(grep -vc '^git ' "$RF/log" || true)"
+
+  # the grid on the screen, refresh after refresh
+  : > "$RF/log"; tmux -L cfrefreshv kill-server 2>/dev/null
+  rfenv tmux -L cfrefreshv new-session -d -s v -x 200 -y 50 "node '$ROOT/bin/fleet-grid.mjs' cfrefresh; sleep 60" 2>/dev/null
+  rfcaps() { grep -c 'capture-pane -p -t =one:' "$RF/log" || true; }
+  rfasks() { grep -c "^git .*$1 .*rev-parse" "$RF/log" || true; }
+  rfsees() { tmux -L cfrefreshv capture-pane -p -t v 2>/dev/null; }
+  i=0; while [ "$(rfcaps)" -lt 4 ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done
+  is "it goes on refreshing"                      "yes" "$([ "$(rfcaps)" -ge 4 ] && echo yes || echo no)"
+  is "...and git was asked about a checkout once" "1" "$(rfasks "$RF/w/one")"
+  is "...with its branch on the card"             "yes" "$(grep -q 'feat/before' <<< "$(rfsees)" && echo yes || echo no)"
+  git -C "$RF/w/one" checkout -q -b feat/after 2>/dev/null; rfat="$(rfcaps)"
+  i=0; while ! grep -q 'feat/after' <<< "$(rfsees)" && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  is "a checkout shows on the card"               "yes" "$(grep -q 'feat/after' <<< "$(rfsees)" && echo yes || echo no)"
+  is "...within three refreshes"                  "yes" "$([ $(( $(rfcaps) - rfat )) -le 3 ] && echo yes || echo no)"
+  is "...for one more question to git"            "2" "$(rfasks "$RF/w/one")"
+  tmux -L cfrefreshv kill-server 2>/dev/null; tmux -L cfrefresh kill-server 2>/dev/null
+
+  rfbr="$(node "$ROOT/test/helpers/grid-branch-check.mjs" "$ROOT/bin/fleet-grid.mjs" "$RF/br" 2>&1)"
+  is "the branch is git's, whatever moved HEAD"   "ok" "$(head -1 <<< "$rfbr")"
+  is "...and git is left alone while nothing did" "asked again with nothing changed: 0" "$(sed -n 2p <<< "$rfbr")"
+
+  # what the one call returns is what a capture per reader returned
+  rfpc="$(node "$ROOT/test/helpers/pane-capture-check.mjs" "$FIX" "$RF/pc" 2>&1)"
+  rfq() { sed -n "s/^$1 //p" <<< "$rfpc"; }
+  is "the check of the captures ran to its end"   "yes" "$(rfq ended)"
+  is "every fixture reads as it does on its own"  "same" "$(rfq fixtures)"
+  is "...some of them with rows tmux wrapped"     "yes" "$(rfq wrapped)"
+  is "a wrapped sign-in needs the joined form"    "joined" "$(rfq sign-in)"
+  is "a session that went away costs only itself" "one,two" "$(rfq gone)"
+  is "a sign-in being submitted is not read"      "one,two" "$(rfq private)"
+  is "names too long for one call are read"       "read" "$(rfq long-names)"
+  is "no reader's lease is left behind"           "0" "$(rfq leases-left)"
+  is "no server is no answer, not a crash"        "0" "$(rfq no-server)"
+  rm -rf "$RF"
+else
+  skip "one refresh, one question" "tmux or git missing"
+fi
 
 group "ready detectors (ready_re)"
 cre="$("$ROOT/bin/fleet-agent" field codex ready_re)"
@@ -7738,8 +7819,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 235 ] && ok "mod: ...and all 235 tests ran" \
-      || bad "mod: ...and all 235 tests ran" ">= 235 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 237 ] && ok "mod: ...and all 237 tests ran" \
+      || bad "mod: ...and all 237 tests ran" ">= 237 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -15762,6 +15843,109 @@ else
   skip "cross-profile reply-to" "tmux missing"
 fi
 
+# A LEAD ASKED ANOTHER PROJECT'S LEAD A QUESTION AND LEFT OUT --reply-to. It was answered, in
+# that pane only; the asker was told nothing, and a person pasted the answer across by hand.
+# So that send says the answer will not come back. BOTH DIRECTIONS: a line on every send would
+# pass the first half and teach every agent to read past it.
+group "fleet-send: a question to another project's lead with no --reply-to says no answer will come back"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  NR="$(mktemp -d "$TEST_RUNS.$$.nr.XXXXXX")"; NR="$(cd "$NR" && pwd -P)"; NRF="$NR/fleet"
+  mkdir -p "$NRF" "$NR/home/.config/ghostfleet" "$NR/acme-api" "$NR/acme-web"
+  printf 'acme-api\t%s\nacme-web\t%s\n' "$NR/acme-api" "$NR/acme-web" > "$NR/home/.config/ghostfleet/projects"
+  # A composer drawn once, which echoes nothing it is handed: a submit is then confirmed at once
+  # however many sends a pane has had (the --why group's reason).
+  printf '#!/bin/sh\nprintf "────────────\\n❯ \\n────────────\\n"\nstty -echo -icanon\nexec cat >/dev/null\n' > "$NR/composer"
+  chmod +x "$NR/composer"
+  for s in cf-acme-api cf-acme-web cf-billing-svc; do tmux -L "$s" kill-server 2>/dev/null; done
+  tmux -u -L cf-acme-api new-session -d -s master  -c "$NR/acme-api" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-api new-session -d -s api-fix -c "$NR/acme-api" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-web new-session -d -s master  -c "$NR/acme-web" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-web new-session -d -s w1      -c "$NR/acme-web" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-billing-svc new-session -d -x 200 -y 40 -s master "printf 'esc to interrupt\n'; sleep 120" 2>/dev/null
+  sleep 0.4
+  # What $TMUX reads inside a session: <socket path>,<server pid>,<session id without its $>.
+  nrtmux() { tmux -u -L "$1" display-message -p -t "=$2:" '#{socket_path},#{pid},#{session_id}' 2>/dev/null | sed 's/,\$/,/'; }
+  NRMASTER="$(nrtmux cf-acme-api master)"; NRWORKER="$(nrtmux cf-acme-api api-fix)"
+  NRENV=(env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_ASKER
+         HOME="$NR/home" CLAUDE_FLEET_DIR="$NRF" CLAUDE_FLEET_SUBMIT_DELAY=0.1)
+  # $1 = the caller's $TMUX ('' for a person's shell), then fleet-send's arguments. Leaves the
+  # two streams apart in NROUT and NRERR, and the status in NRRC.
+  nr() { local t="$1"; shift
+         NROUT="$("${NRENV[@]}" ${t:+TMUX="$t"} "$ROOT/bin/fleet-send" "$@" 2>"$NR/err")"; NRRC=$?
+         NRERR="$(cat "$NR/err")"; }
+  nrn() { grep -c 'will not come back' <<< "$NRERR" || true; }
+
+  nr "$NRMASTER" -s cf-acme-web master 'Does the export dedupe by id?'
+  is "a lead asking another project's lead is told"        "1 0" "$(nrn) $NRRC"
+  is "...on one line that names the flag to add"           "1" "$(grep -c "^fleet-send: note — no --reply-to, so the answer from acme-web's master will not come back here.*add --reply-to me" <<< "$NRERR" || true)"
+  is "...with stdout as it was"                            "fleet-send: → master" "$NROUT"
+  nr "$NRWORKER" -s cf-acme-web master 'Does the export dedupe by id?'
+  is "a worker asking another project's lead is told too"  "1 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --now master 'Does the export dedupe by id?'
+  is "...and so is a --now send"                           "1 0" "$(nrn) $NRRC"
+  # A message with no channel is typed in under a `[fleet]` head of the fleet's own, which must
+  # not read as one of the fleet's relays.
+  tmux -L cf-acme-web setenv -t master CLAUDE_CONFIG_DIR "$NR/other-profile" 2>/dev/null
+  nr "$NRMASTER" -s cf-acme-web --message master 'Which id does the export use?'
+  is "...and a --message that fell back to the paste"      "1 1 0" "$(grep -c 'not an agent message' <<< "$NRERR" || true) $(nrn) $NRRC"
+  tmux -L cf-acme-web setenv -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+
+  # QUEUED: told when it is sent, and not again when the queue hands it over.
+  nr "$NRMASTER" -s cf-billing-svc --after-turn master 'Which invoices are open?'
+  is "a send that is queued is told at the send"           "1 0 1" "$(nrn) $NRRC $(grep -c 'queued #1' <<< "$NROUT" || true)"
+  tmux -L cf-billing-svc respawn-pane -k -t master "$NR/composer" 2>/dev/null; sleep 0.4
+  nr "$NRMASTER" -s cf-billing-svc --dequeue master
+  is "...and not again when the queue delivers it"         "0 0 gone" "$(nrn) $NRRC $([ -s "$NRF/cf-billing-svc.master.queue" ] && echo waiting || echo gone)"
+
+  # ── SILENT ── each delivered (rc 0), so no row here passes by the send having failed.
+  nr "$NRWORKER" -s cf-acme-api --dispatch master 'The export is fixed.'
+  is "a send inside one project is quiet"                  "0 0" "$(nrn) $NRRC"
+  nr '' -s cf-acme-web master 'Does the export dedupe by id?'
+  is "...so is a person's plain shell"                     "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --reply-to me master 'Does the export dedupe by id?'
+  is "...a send with --reply-to"                           "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --owner master 'Ship it.'
+  is "...the owner's words"                                "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --nudge master 'A worker finished, run fleet-inbox.'
+  is "...a nudge"                                          "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --explain master 'Explain item 4.'
+  is "...an explain request"                               "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web master ' /model sonnet'
+  is "...a slash command"                                  "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web master '[fleet] acme-api/master ANSWERED your request: yes'
+  is "...the fleet's own relay"                            "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web w1 'Re-read the export.'
+  is "...a send to another project's worker"               "0 0" "$(nrn) $NRRC"
+  # No mod on either side here, so this one ends NOT SENT, after every check that could refuse it.
+  nr "$NRMASTER" -s cf-acme-web --message master 'Does the export dedupe by id?'
+  is "...and a send that did not go says only why"         "1 0 2" "$(grep -c 'NOT SENT' <<< "$NRERR" || true) $(nrn) $NRRC"
+
+  # ── THE MCP DOOR ── which clears $TMUX for another project and drops the stderr of a send
+  # that worked. This process is in no session's pane, so no --sender is passed: the shape the
+  # shared server has.
+  nrm() { local t="$1"; shift
+          "${NRENV[@]}" ${t:+TMUX="$t"} node --input-type=module -e "
+            const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+            process.stdout.write(String(await m.callTool('fleet_send', JSON.parse(process.argv[1]))));" "$1" 2>&1; }
+  NRM="$(nrm "$NRMASTER" '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?"}')"
+  is "fleet_send to another project's lead returns the line"  "1 1" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back.*reply_to:true' <<< "$NRM" || true)"
+  NRM="$(nrm "$NRMASTER" '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?","reply_to":true}')"
+  is "...not with reply_to"                                  "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+  NRM="$(nrm "$NRWORKER" '{"session":"master","prompt":"The export is fixed.","message":false}')"
+  is "...nor inside one project"                             "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+  NRM="$(nrm '' '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?"}')"
+  is "...nor from outside every fleet"                       "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+
+  for s in cf-acme-api cf-acme-web cf-billing-svc; do tmux -L "$s" kill-server 2>/dev/null; done
+  rm -rf "$NR"
+else
+  skip "a send with no way back" "tmux or node missing"
+fi
+
 # A PROCESS A HOOK LEAVES RUNNING MUST NOT STAND IN THE WORKER'S TREE. The hook is started in
 # the session's cwd, and a detached sleeper inherits it: the gathered-DONE sleeper then sat in
 # the worker's worktree for the whole quiet window (600s, up to 3x), and fleet-stop --reclaim
@@ -22386,6 +22570,157 @@ NODE
   rm -rf "${OV:?}"
 else
   skip "/ledger: only what waits on the person, and its numbers are the ones an answer resolves to" "node or jq missing"
+fi
+
+# ── what an item waiting on the person is about ──────────────────────────────────────────────
+# The queue showed one bare line ("Once the hold is live, can I put it on acme-web and toolbox?"),
+# and out of the message it came from nobody could tell what the hold was, why it was asked, or
+# what a yes did. So every path that makes an item for the person stores what it is about, in
+# `plain`: the judge's words from the call it makes anyway, or, with no judge, the heading or
+# paragraph over the list and the person's own request, quoted. Both directions throughout: each
+# path has it, nothing is made up, and an item nobody said anything about has no field at all.
+group "the ledger: every item that waits on the person says what it is about, and nothing is made up"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  AB="$(mktemp -d)" && AB="$(cd "${AB:?}" && pwd -P)"
+  mkdir -p "$AB/fleet"
+  ab="$(node --no-warnings --input-type=module - "$ROOT" "$AB/fleet" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const fs = await import('node:fs')
+const now = 20 * 86400000, T = now - 60000
+const out = [], say = (k, v) => out.push(k + ' ' + v)
+const REQ = 'stop charging a card that failed twice, on every service'
+const asks = (text = REQ, extra = {}) => L.addItem(L.emptyLedger(), { text, at: T - 5000, source: 'user', turnId: 't1', asIs: true, ...extra })
+const cap = (answer, l = asks()) => (L.captureForYou(l, L.turnForYou(answer), { at: T, turnId: 't1' }) || { ledger: l }).ledger
+const about = i => (i && i.plain ? `${i.plain.by || 'asker'}: ${i.plain.text.replace(/\n/g, ' / ')}` : 'none')
+const q = (l, via) => l.items.filter(i => i.source === 'question' && (!via || i.via === via))
+const judge = (l, body, turn = null, ids = l.items.filter(i => i.source === 'user').map(i => i.id)) =>
+  L.applyVerdict(l, L.parseVerdict(JSON.stringify({ items: [], waitingOnPerson: false, promises: [], ...body }), ids, [], turn), { nowMs: T + 1000, turnId: 't1', promises: 'show' })
+
+// no judge: each way a final message asks, with what stood over the list and the request it answered
+const HOLD = 'Built it.\n\n## The billing hold\n\nThe hold stops a charge once a card has failed twice.\nIt is live on scratch only.\n\nTwo calls before I go on:\n\n1. Can I put it on acme-web and toolbox? I recommend yes.\n2. Should it email the customer?'
+const n = cap(HOLD)
+say('numbered', q(n).map(about).join(' || '))
+say('section', about(q(cap('The export is on staging.\n\n**Waiting on you**\n- Rotate the acme-web staging key.'))[0]))
+say('heading', about(q(cap('Done.\n\n**Needs you for the export**\n- Rotate the acme-web staging key.'))[0]))
+say('choice', about(q(cap('The cache fix is in #171 and the retry fix is in #172.\n\nShall I go on with 1 (#171), 2 (#172) or 3 (both)?'), 'choice')[0]))
+say('pick', about(q(cap('The log is behind one interface.\n\nWhich store should billing-svc use?\n1. sqlite\n2. postgres'))[0]))
+// a list with another list over it, or a table: that is about something else
+say('far', about(q(cap('The hold is live.\n\n- moved the config\n- renamed the flag\n\n1. Should it email the customer?\n2. Keep the log for 30 days?', L.emptyLedger()))[0]))
+// "go ahead" and an answer to an earlier question are no request to quote; nor is a lead's brief, nor the agent's own item
+say('noquote', [['dale, sigue'], ['use postgres for the billing log', { asked: 'x' }], [REQ, { source: 'fleet' }], [REQ, { by: 'agent' }]]
+  .map(([t, x]) => about(q(cap('Two questions:\n1. Should it email the customer?\n2. Keep the log for 30 days?', asks(t, x)))[0])).join(','))
+say('spanish', about(q(cap('1. ¿Lo pongo en acme-web?\n2. ¿Aviso al cliente?', asks('deja de cobrar una tarjeta que falló dos veces, en todos los servicios por favor')))[0]))
+const bare = cap('1. Should it email the customer?\n2. Keep the log for 30 days?', L.emptyLedger())
+say('empty', bare.items.map(i => 'plain' in i).join(',') + ' ' + L.forYouItems(bare, now).map(r => 'plain' in r).join(','))
+
+// the judge: its words on the question it was shown, the other left with what the turn gave
+const J1 = 'The hold stops a charge once a card has failed twice. A yes puts it on acme-web and toolbox too.'
+const j = judge(n, { contexts: [{ id: 'C2', text: J1 }, { id: 'C3', text: '' }] }, HOLD)
+say('judged', q(j).map(about).join(' || '))
+say('failed', about(q(L.applyVerdict(n, L.parseVerdict('{"items":[]}', []), { nowMs: T, turnId: 't1', promises: 'show' }))[0]).slice(0, 5))
+// a figure the turn never wrote is an invention: dropped, and what the turn said stays
+say('invented', about(q(judge(n, { contexts: [{ id: 'C2', text: 'The hold saves 4500 a month.' }] }, HOLD))[0]).slice(0, 5))
+// a question the judge finds, and a step, each with the judge's words and without them
+const prose = l => judge(l, { promises: [{ text: 'approve the rollout to acme-web', by: 'person', context: 'The hold is on scratch only until they do.' }] })
+say('found', about(q(prose(asks()), 'judge')[0]) + ' || ' + about(q(judge(asks(), { promises: [{ text: 'approve the rollout to acme-web', by: 'person' }] }), 'judge')[0]))
+const step = (l, context) => q(judge(l, { items: [{ id: '1', status: 'in-progress', reason: 'waits on the person: rotate the staging key', ...(context ? { context } : {}) }] }), 'step')[0]
+say('step', about(step(asks(), 'The deploy to staging needs a new key.')) + ' || ' + about(step(asks())))
+// what the agent said as it added the ask goes on to the step that asks the person for it
+const added = L.addByAgent(L.emptyLedger(), 'ship the acme-web export', { nowMs: T, turnId: 't1', context: 'The export replaces the nightly CSV. Shipping it turns the CSV off.' })
+say('added', added.said + ' ' + about(added.ledger.items[0]) + ' || ' + about(step(added.ledger, 'something the judge said')))
+say('added-none', String('plain' in L.addByAgent(L.emptyLedger(), 'ship it', { nowMs: T, turnId: 't1', context: '  ' }).ledger.items[0]))
+// a decision card's `why` is the asker's: neither a judge nor a turn that lists it again takes its place
+const WHY = 'Two toolbox scripts still call v1; they stop on Friday until moved.'
+let c = L.askOwner(L.emptyLedger(), [{ question: 'Turn off the acme-api v1 routes this Friday?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why: WHY }], { nowMs: T }).ledger
+c = L.claimCards(c, 't1', T - 10).ledger
+c = cap('## Something else\n\n1. Turn off the acme-api v1 routes this Friday?', c)
+say('card', about(judge(c, { contexts: [{ id: 'C1', text: 'the judge on the card' }] }).items[0]) + ' ' + (L.contextWanted(c, 't1') === null))
+// a later turn lists it again under other words: what it had stays
+const again = L.captureForYou(j, L.turnForYou('The nightly run was green.\n\n1. Can I put it on acme-web and toolbox? I recommend yes.'), { at: now, turnId: 't2' }).ledger
+say('again', q(again).length + ' ' + about(q(again)[0]))
+
+// the prompt: asked of the first call only on a turn that asked the person something, in their language, by C ids
+const P = o => L.judgePrompt(n.items.slice(0, 1), HOLD, { promises: 'show', ...o })
+const w = L.contextWanted(n, 't1')
+say('prompt', [/^  C2: Can I put it/m, /^  C3: Should it/m, /in ENGLISH/, /Take it ONLY from what THIS TURN says/, /"contexts":\[/].map(r => (r.test(P({ context: w })) ? 'y' : 'n')).join('') + ' ' + /^CONTEXT\.|"contexts?"/m.test(P({ context: L.contextWanted(n, 't9') })) + ' ' + String(L.contextWanted(n, 't9')))
+
+// AN ITEM ALREADY OPEN, from before any of this: worked out as it is read, and the file not changed by it
+const old = { v: 1, seq: 3, forYouV: 99, items: [
+  { id: '1', text: REQ, at: T, turnId: 't1', state: 'waiting', source: 'user', awaits: ['3'], progress: { at: T, turnId: 't1', reason: 'waits on the person: rotate the key' } },
+  { id: '2', text: 'Should it email the customer?', at: T, turnId: 't1', state: 'open', source: 'question', via: 'numbered', n: 1 },
+  { id: '3', text: 'Rotate the key', at: T, turnId: 't1', state: 'open', source: 'question', via: 'step' },
+  { id: '4', text: 'Keep the log for 30 days?', at: T, turnId: 't0', state: 'open', source: 'question', via: 'judge' }] }
+const parsed = L.parseLedger(JSON.stringify(old)), before = JSON.stringify(parsed)
+const rows = L.forYouItems(parsed, now)
+say('old', rows.sort((a, b) => a.id - b.id).map(r => `${r.id}=${about(r)}`).join(' || ') + ' ' + (JSON.stringify(parsed) === before && !/plain/.test(before)))
+say('old-none', String('plain' in rows.find(r => r.id === '4')))
+
+// the pane's list for the person: under the question, one text of a whole list said once, no blank where there is none
+const v = L.personLedger(n, now).text
+say('ledger', [/1\. Can I put it on acme-web[^\n]*\n   The billing hold: The hold stops/.test(v), (v.match(/The billing hold:/g) || []).length, (v.match(/You asked:/g) || []).length, /\n   \n/.test(v)].join(' '))
+say('ledger-step', String((L.personLedger(parsed, now).text.match(/stop charging a card/g) || []).length))
+say('list', String(L.listing(n, now).split('\n').filter(x => /The billing hold|You asked/.test(x)).length))
+// a secret in the words over a list is scrubbed with every other field
+const key = 'gh' + 'p_' + 'a1B2'.repeat(9)
+say('scrub', JSON.stringify(L.scrubLedger(cap(`The deploy key is ${key} for now.\n\n1. Should it email the customer?`))).includes(key) + ' ' + /redacted/.test(about(q(L.scrubLedger(cap(`The deploy key is ${key} for now.\n\n1. Should it email the customer?`)))[0])))
+fs.writeFileSync(process.argv[3] + '/ab-1.ledger', JSON.stringify(L.emptyLedger()))
+console.log(out.join('\n'))
+NODE
+)"
+  abv() { grep "^$1 " <<< "$ab" | head -1 | cut -d' ' -f2-; }
+  ABQ='You asked: "stop charging a card that failed twice, on every service"'
+  ABH="turn: The billing hold: The hold stops a charge once a card has failed twice. It is live on scratch only. / $ABQ"
+  is "no judge: a numbered question keeps the heading and paragraph over its list, past the line that only announces it, and the request the turn answered" \
+     "$ABH || $ABH" "$(abv numbered)"
+  is "...a line under \"Waiting on you\", what stood over that heading" "turn: The export is on staging. / $ABQ" "$(abv section)"
+  is "...or the heading itself when it says what for" "turn: Needs you for the export / $ABQ" "$(abv heading)"
+  is "...a choice in the closing line, the paragraph over it" "turn: The cache fix is in #171 and the retry fix is in #172. / $ABQ" "$(abv choice)"
+  is "...a pick from a list, the paragraph over its question, which is not said twice" "turn: The log is behind one interface. / $ABQ" "$(abv pick)"
+  is "...another list in between is about something else, and is not taken" "none" "$(abv far)"
+  is "\"go ahead\", an answer, a lead's brief and the agent's own item are never quoted as what they asked" "none,none,none,none" "$(abv noquote)"
+  is "...and the quote is led in the person's language" \
+     'turn: Pediste: "deja de cobrar una tarjeta que falló dos veces, en todos los servicios por favor"' "$(abv spanish)"
+  is "an item nobody said anything about has no field, stored or read" "false,false false,false" "$(abv empty)"
+  is "the judge's words go on the question it was shown; one it has nothing for keeps what the turn gave" \
+     "judge: The hold stops a charge once a card has failed twice. A yes puts it on acme-web and toolbox too. || $ABH" "$(abv judged)"
+  is "...a judge that returns none leaves the turn's" "turn:" "$(abv failed)"
+  is "...and one that writes a figure the turn does not hold is not believed" "turn:" "$(abv invented)"
+  is "a question the judge finds in prose has its words, and the request alone without them" \
+     "judge: The hold is on scratch only until they do. || turn: $ABQ" "$(abv found)"
+  is "a step has them too, and the request it holds up without them" \
+     "judge: The deploy to staging needs a new key. || turn: $ABQ" "$(abv step)"
+  is "ledger_add's context is on the item, and goes on to the step that asks the person, over the judge's" \
+     "ledger: tracking 1 asker: The export replaces the nightly CSV. Shipping it turns the CSV off. || asker: The export replaces the nightly CSV. Shipping it turns the CSV off." "$(abv added)"
+  is "...and a blank one is no context" "false" "$(abv added-none)"
+  is "a decision card keeps its asker's own words, and the judge is not asked for others" \
+     "asker: Two toolbox scripts still call v1; they stop on Friday until moved. true" "$(abv card)"
+  is "a question listed again keeps what the judge said of it, not what stands over the new list" \
+     "2 judge: The hold stops a charge once a card has failed twice. A yes puts it on acme-web and toolbox too." "$(abv again)"
+  is "the judge is asked in the call it makes, by id, in the person's language, from the turn alone; a turn that asked nothing carries not a word of it" \
+     "yyyyy false null" "$(abv prompt)"
+  is "an item open from before says it as it is read, a question and a step, and the ledger is not changed by reading" \
+     "2=turn: $ABQ || 3=turn: $ABQ || 4=none true" "$(abv old)"
+  is "...and one whose request the file no longer holds has none" "false" "$(abv old-none)"
+  is "/ledger says it under the question, once for a list that shares it, with no blank line in its place" "true 1 1 false" "$(abv ledger)"
+  is "...and a step names its request once, not as its context and again as what it unblocks" "2" "$(abv ledger-step)"
+  is "the list agents read is the one row it was" "0" "$(abv list)"
+  is "a secret in the words over the list is scrubbed like every other field" "false true" "$(abv scrub)"
+
+  # the CLI's half: --context before the ask or after it, kept apart from its words
+  abl() { env -u TMUX -u CLAUDE_FLEET_SOCK CLAUDE_FLEET_DIR="$AB/fleet" CLAUDE_FLEET_KNOW=off "$ROOT/bin/fleet-ledger" --session ab-1 "$@" 2>&1; }
+  abl add "ship the export" --context "It replaces the nightly CSV." >/dev/null
+  abl add --context "Two scripts still pass it." drop the legacy flag >/dev/null
+  abl add "rename the --context flag" >/dev/null
+  is "fleet-ledger add --context: after the ask or before it; an ask that only mentions it is an ask" \
+     "ship the export=It replaces the nightly CSV.|drop the legacy flag=Two scripts still pass it.|rename the --context flag=none" \
+     "$(jq -r '[.items[]|"\(.text)=\(.plain.text // "none")"]|join("|")' "$AB/fleet/ab-1.ledger")"
+  is "...with nothing after it, it is refused and nothing is added" "fleet-ledger: --context needs what the ask is about|3" \
+     "$(abl add "one more" --context)|$(jq '.items|length' "$AB/fleet/ab-1.ledger")"
+  is "...and --help says what it is for, and still ends where it did" "1 1 0" \
+     "$(abl --help | grep -c -- 'add <ask> \[--context <text>\]$' || true) $(abl --help | grep -c 'is closed\|^session this runs in' || true) $(abl --help | grep -c 'pipefail' || true)"
+  rm -rf "${AB:?}"
+else
+  skip "the ledger: every item that waits on the person says what it is about, and nothing is made up" "node or jq missing"
 fi
 
 # ── a worker whose PR merged owes its lead nothing, and carried work closes when it lands ──
@@ -30132,6 +30467,30 @@ else
   skip "the other-organization dialog" "tmux, node or jq missing"
 fi
 
+# ── A DISK THAT IS FILLING UP IS SAID ONCE, BEFORE IT IS FULL ────────────────────────────────
+# A machine went down to 737 MB free under 60 worktrees, most of them of finished work, and the
+# first anybody heard was a spawn dying in the middle of its checkout. test/helpers/disk-check.mjs
+# is a machine of its own, two profiles and three projects with a tmux server each, and the real
+# commands on it: every governor's --once (one row in one inbox, none on the next pass, one again
+# after the space came back with a margin and went, or halved); what is named, with a row each for
+# the tree with uncommitted work, unpushed work, a live session, an asleep one, a lock; a size that
+# was not measured in time said so; fleet-spawn refusing and leaving no branch, worktree, lease or
+# session, and going on when there is room or it is told to; the MCP's and the app's spawn saying
+# the same words; and the owner's one push. The space free is a number in a file throughout.
+group "a disk that is filling up is said once for the machine, and a spawn that would not fit makes nothing"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  DKW="$(cd "$(mktemp -d "$TEST_RUNS.$$.disk.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/disk-check.mjs" > "$DKW/out" 2> "$DKW/err"
+  is "disk-check ran"                "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$DKW/out")" -ge 89 ] && echo yes || echo "no: $(wc -l < "$DKW/out") rows: $(tail -c 400 "$DKW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$DKW/out"
+  rm -rf "${DKW:?}"
+else
+  skip "a disk that is filling up" "no tmux, node or jq"
+fi
+
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
 # directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
@@ -30579,7 +30938,7 @@ if command -v node >/dev/null 2>&1; then
     const d = '$WT/home/.claude/fleet', now = Date.now();
     const rec = (id, sock, slot, ts) => fs.writeFileSync(d + '/' + id + '.json', JSON.stringify({ session_id: id, sock, slot, status: 'ready', ts }));
     const led = (id, items) => fs.writeFileSync(d + '/' + id + '.ledger', JSON.stringify({ v: 1, seq: 9, items }));
-    const W = (id, text) => ({ id, text, at: now - 7200e3, state: 'open', source: 'question', turnId: 't1' });
+    const W = (id, text) => ({ id, text, at: now - 7200e3, state: 'open', source: 'question', turnId: 't1', plain: { text: 'the context of ' + text, at: now, by: 'judge' } });
     rec('ma', 'cf-acme-api', 'master', 1); rec('mw', 'cf-acme-web', 'master', 1); rec('wk', 'cf-acme-api', 'api-fix', 5);
     led('ma', [W('1', 'the first ask')]); led('mw', []); led('wk', [W('1', 'a worker ask')]);
     const list = [{ name: 'acme-api', profile: 'work', sock: 'cf-acme-api', cfg: '$WT/home/.claude' },
@@ -30607,14 +30966,16 @@ if command -v node >/dev/null 2>&1; then
     out.push(tick().length);
     const p = pushPayload(two, 'named'), a = pushPayload(two, 'anonymous');
     out.push(p.kind + ':' + p.open + ':' + JSON.stringify(Object.keys(p).sort()));
-    out.push(JSON.stringify(p).includes('ask') ? 'TEXT' : 'no-text');
+    // the items carry their text and what they are about, and the scan that rings reads both
+    out.push(heldScan(list, Date.now(), new Map()).rows.every(r => /^the context of/.test((r.plain || {}).text)) ? 'read' : 'NOT-READ');
+    out.push(/ask|context/.test(JSON.stringify([two, p, a])) ? 'TEXT' : 'no-text');
     out.push(JSON.stringify(a.sessions || null) + ':' + a.open);
     out.push(pushResolved(two[0], 'working') + ':' + pushResolved(two[0], 'ready'));
     // a need-you in the same burst is not a 'waiting' push: no landing on the list
     out.push(String(pushPayload([...two, { kind: 'needs-you', project: 'acme-api', session: 'api-fix', sock: 'cf-acme-api' }], 'named').open));
     console.log(out.join(' | '))" 2>&1)"
-  is "baseline, silent, ONE per project, silent, no worker bell, answered then waiting again rings, a restarted master rings, the payload carries no text" \
-     '0 | 0 | 2:acme-api/master,acme-web/master | 0 | 0 | 0 | 1 | 1 | waiting:waiting:["at","kind","n","open","sessions","v"] | no-text | null:waiting | false:false | undefined' "$out"
+  is "baseline, silent, ONE per project, silent, no worker bell, answered then waiting again rings, a restarted master rings, the payload carries no text and nothing of what an item is about" \
+     '0 | 0 | 2:acme-api/master,acme-web/master | 0 | 0 | 0 | 1 | 1 | waiting:waiting:["at","kind","n","open","sessions","v"] | read | no-text | null:waiting | false:false | undefined' "$out"
   rm -rf "${WT:?}"
 else
   skip "waiting push" "node missing"
@@ -31731,8 +32092,11 @@ if [ -d "$ROOT/web" ]; then
   # fixture queue — every item for the person a card with Explain; one tap sends one request
   # for that item; the answer opens in a sheet on the phone and a dialog at the desk, never
   # inline, with the item's options; a busy session's request waits and the sheet says so; an
-  # option chosen answers the item. Watched red with the sheet taken off the Modal, the options
-  # dropped from the sheet, and the ledger's answer call removed.
+  # option chosen answers the item. And what each item is about: on its card in the card's first
+  # frame, cut when long, whole in the Reply window, and no box where there is none. Watched red
+  # with the sheet taken off the Modal, the options dropped from the sheet, the ledger's answer
+  # call removed, and the context taken off the card, off the window, drawn a frame late, drawn
+  # empty and left uncut.
   node "$ROOT/test/helpers/explain-check.mjs" > "$PW/explain" 2> "$PW/explain.err"
   exrc=$?
   if grep -q '^no chrome$' "$PW/explain" 2>/dev/null; then
@@ -31740,7 +32104,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "explain-check ran"            "0" "$exrc"
     is "...without complaining"       ""  "$(head -2 "$PW/explain.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/explain")" -ge 38 ] && echo yes || echo "no: $(wc -l < "$PW/explain") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/explain")" -ge 78 ] && echo yes || echo "no: $(wc -l < "$PW/explain") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/explain"
@@ -31754,7 +32118,10 @@ if [ -d "$ROOT/web" ]; then
   # ghost's chat at the item; a held call never showing its command line; and a machine that did
   # not answer named, never read as "nothing is waiting". And a project's own Queue tab: that
   # project's cards alone, as many as its count and its chip, the Queue's choice untouched, and an
-  # item answered in either gone from both. Its header says what the rows were red on.
+  # item answered in either gone from both. And twelve of one ghost's requests, all unanswered, at
+  # 390 and at 1440 in both languages: every one in the Queue, in the list and in its chat, still
+  # asking. And a machine's disk filling up: one card, under All alone, and a new session refused
+  # for want of room said in its sheet. Its header says what the rows were red on.
   node "$ROOT/test/helpers/queue-ghosts-check.mjs" > "$PW/qghosts" 2> "$PW/qghosts.err"
   qgrc=$?
   if grep -q '^no chrome$' "$PW/qghosts" 2>/dev/null; then
@@ -31762,7 +32129,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 196 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 270 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"
@@ -45310,6 +45677,10 @@ fi
 # same chat with why computer, and its browser's tool (the real one, from the .mcp.json the session
 # loaded) is a new process whose socket was bound after the switch went off. Red with the off's
 # restart removed from setComputer (4).
+# And the language: a ghost's CLAUDE.md says to answer in what the owner last typed, which a card's
+# answer, a note, a tool result or a page never changes, and names the app's language only for before
+# that; a ghost still on either older rule is given this one and restarted for it once, its own notes
+# kept. 16 red on the code before it, which said "always in" a language that was only guessed.
 # The sign-in pane, on a stub Claude that draws real captures: a cold one (blank for 6 s, its link
 # 7 s behind its chooser) is waited for and gives the sheet 2.1.332's boxed link; one still drawing
 # at the deadline is said as slow and left up, and nothing is typed into it; one settled on a
@@ -45652,17 +46023,54 @@ rm -rf "$GSI"
 group "Ghosts: the owner's switches take a passkey touched now, never local trust"
 # lib/ghosts.mjs PASSKEY_ON and bin/fleet-serve.mjs freshPasskey, against a real fleet-serve on a
 # throwaway HOME with no local-trust file, which is local trust on: Use a browser, this Mac's
-# Messages, Use this computer and Use the screen, each asked as a plain local process would ask.
+# Messages, Use this computer, Skip permissions and Use the screen, each asked as a plain local
+# process would ask, and turning off one of the three that ask before a press.
 # Each on's audit row names the passkey that let it, never local; red with the stamp dropped in
 # lib/ghosts.mjs (1) or in fleet-serve (1).
 GST="$(mktemp -d "$TEST_RUNS.$$.switch-trust.XXXXXX")"
 node "$ROOT/test/helpers/ghost-switch-trust-check.mjs" > "$GST/rows" 2> "$GST/err"
-is "switch-trust helper emits every row" "17" "$(wc -l < "$GST/rows" | tr -d ' ')"
+is "switch-trust helper emits every row" "19" "$(wc -l < "$GST/rows" | tr -d ' ')"
 is "switch-trust helper ran with no errors" "" "$(cat "$GST/err")"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GST/rows"
 rm -rf "$GST"
+
+group "Ghosts: Skip permissions stops the asking Use this computer leaves, and never the owner's rules, their mouse or a password"
+# test/helpers/ghost-skip-check.mjs: decide() on scripts a script host is handed and nobody can read
+# whole (run, refused for a readable click, password or guard file, or asked for a debugging port, the
+# browsers' sign-ins or an own rule), screenDecide() on a press, and lib/ghosts.mjs route() for who
+# turns the switch, where it is kept and what each press is audited as. Three rows drive the ghost's own
+# tool against that route: `open` and a press in a web page are asked about by the same check, off and
+# on. 22 of the other 29 rows were red on the tree before it. Red too with one break at a time: `open`
+# not asking (2), the switch not reaching a press (2), an own rule on a press dropped (1), the
+# person's mouse let through (2), the closer read gone (5), its clicks (1), passwords (2), own files
+# (1), debugging port (1), cookies (1) or own rules (1) gone, an encoded command left undecoded (1), a
+# loop's second file not read (1), the switch counted without Use this computer (2), its 409 (1), its
+# passkey (2), its owner check (1) or the press switches' passkey (1) gone, not kept when Use this
+# computer is turned on again (1), its row under another verb (1), and `fleet-ghost skip` let run (1).
+GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
+node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
+is "skip helper emits every row" "32" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GSK/rows"
+rm -rf "$GSK"
+
+group "Ghosts: any number of requests wait on the owner, and one goes only when it is answered"
+# test/helpers/ghost-waiting-check.mjs: lib/ghosts.mjs holdOrOnce and lib/ghost-guard.mjs holdsKept
+# through route(), on a throwaway ghosts home. 41 nobody answered are 41 kept and listed, a year later
+# too; the same call is the same card; forty answered then run; and past forty it is the first
+# ANSWERED that goes. 11 of the 13 rows were red on the tree before it. Red too with the list cut to
+# its newest forty (10), cut by place instead of by answer (1), a second card for the same call (4),
+# the unspent Allow once cut to forty (1), a cap of three (9), and a day-old one dropped (4).
+GWT="$(mktemp -d "$TEST_RUNS.$$.waiting.XXXXXX")"
+node "$ROOT/test/helpers/ghost-waiting-check.mjs" > "$GWT/rows" 2> "$GWT/err"
+is "waiting helper emits every row" "13" "$(wc -l < "$GWT/rows" | tr -d ' ')"
+while IFS=$'\x1f' read -r name want got; do
+  is "$name" "$want" "$got"
+done < "$GWT/rows"
+rm -rf "$GWT"
 
 group "Ghosts: a person at their own computer with no passkey makes one in a sheet, and the switch then takes it"
 # bin/fleet-serve.mjs /api/desk-enrol, web/passkey.js enrolNow and web/ui/passkey-setup.jsx, against a
@@ -46219,7 +46627,10 @@ EOJ
   TMUX_TMPDIR="$KH/run/gone" tmux -L lost -f /dev/null new-session -d 'sleep 300'
   KHT="$(TMUX_TMPDIR="$KH/run/gone" tmux -L lost display-message -p '#{pid}')"
   rm -rf "$KH/run/gone"
-  KHNODE="$(command -v node)"
+  # node by its REAL path. Where claude and node share a directory, `command -v node` is this run's
+  # own shadow link (the PATH block at the top), and a command line naming a run directory other
+  # than the fixture's is another run's process to leftovers.mjs, which rightly leaves it alone.
+  KHNODE="$(node -p 'require("fs").realpathSync(process.execPath)')"
   ( cd "$KH/co" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/in.pid" )
   ( cd "$KH/elsewhere" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' >/dev/null 2>&1 & echo $! > "$KH/out.pid" )
   ( cd "$KH/co" && exec sleep 300 ) & KHCHILD=$!; disown "$KHCHILD"

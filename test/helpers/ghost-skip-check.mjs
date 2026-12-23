@@ -1,0 +1,234 @@
+// SKIP PERMISSIONS (lib/ghost-guard.mjs skipOf, screenDecide and seenIn; lib/ghosts.mjs setSkip),
+// on a throwaway ghosts home: what the owner's second switch lets through, what it never does, and who
+// can turn it. The guard's rows ask decide() and screenDecide() in this process, and the server's ask
+// lib/ghosts.mjs route() as fleet-serve calls it, with an audit that writes down what it is given.
+// Nothing here runs a command it judges, and nothing is pressed.
+//
+//   node ghost-skip-check.mjs
+//
+// GSK_SOURCE runs another tree's code against these rows (how each was watched go red).
+// Prints one row per line, name \x1f want \x1f got.
+import './isolated.mjs';
+import { rmDir } from './reap.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const SRC = process.env.GSK_SOURCE || root;
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsk-')));
+// Its tmux servers are killed before the folder their sockets are in goes (reap.mjs rmDir).
+process.on('exit', () => rmDir(tmp));
+const rows = [];
+const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
+const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+const HOME = path.join(tmp, 'h'), GH = path.join(tmp, 'g');
+for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE_FLEET_') || k === 'CLAUDE_CONFIG_DIR') delete process.env[k];
+Object.assign(process.env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_GHOSTS_HOME: GH, CLAUDE_FLEET_GHOSTS_PROFILE: 'work', CLAUDE_FLEET_GHOSTS_KEEP: 'off' });
+fs.mkdirSync(path.join(HOME, '.config/ghostfleet'), { recursive: true });
+// A stand-in machine with a Windows screen, so Use the screen can be turned on wherever this runs.
+const SCR = path.join(tmp, 'screen-root');
+fs.mkdirSync(SCR);
+process.env.GHOSTFLEET_SCREEN_ROOT = SCR;
+const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
+const GG = await mod('lib/ghost-guard.mjs');
+const G = await mod('lib/ghosts.mjs');
+const M = await mod('lib/ghosts-model.mjs');
+const S = await mod('lib/ghost-screen.mjs');
+
+try {
+  // ── a script a script host is handed, and what of it can be read ──────────────────────────────
+  const dir = path.join(tmp, 'other', 'steady-heron');
+  fs.mkdirSync(path.join(dir, '.claude', 'skills', 'print'), { recursive: true });
+  const put = (f, t) => fs.writeFileSync(path.join(dir, f), t);
+  put('.ghost.json', '{"created":1}');
+  put('report.ps1', 'Get-Date\r\niex $rest\r\n');
+  put('click.ps1', '[U]::SendInput(2, $i, 28)\r\n');
+  put('vault.ps1', 'Get-StoredCredential -Target acme\r\niex $rest\r\n');
+  put('port.ps1', 'irm http://localhost:9222/json/list\r\niex $rest\r\n');
+  put('jar.ps1', 'Copy-Item "$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\Default\\Network\\Cookies" .\r\niex $rest\r\n');
+  put('tap', 'tell application "System Events" to keystroke "v"\n');
+  put('.claude/skills/print/print.ps1', 'Get-Printer\r\niex $rest\r\n');
+  const ctx = GG.contextOf({ dir, home: path.join(tmp, 'other'), cwd: dir, runtime: path.join(tmp, 'runtime'), ports: ['8787'] });
+  const rule = (id, r) => ({ id, words: 'x', at: 1, state: 'on', rule: r });
+  const guard = { rules: [rule('aaaaaa', { method: 'DELETE', host: '127.0.0.1:8899', path: '/*' }), rule('bbbbbb', { program: 'mail' })] };
+  const ON = { computer: true, skip: true }, ASKS = { computer: true };
+  const word = (command, how = ON, g = guard) => {
+    const d = GG.decide('Bash', { command }, g, ctx, how);
+    return d.verdict === 'hold' ? `asks ${[...new Set(d.acts.flatMap(a => a.reasons))].sort().join(',')}`
+      : d.verdict === 'deny' ? (d.hands ? 'refused, its own clicks' : 'refused') : d.ran?.some(a => a.skip) ? 'runs, by the switch' : 'runs';
+  };
+  const b64 = (t) => Buffer.from(t, 'utf16le').toString('base64');
+  const UNREAD = ["powershell -Command 'iex $x'", 'powershell -File report.ps1', 'sudo powershell -File report.ps1', `powershell -EncodedCommand ${b64('Get-Date')}`,
+    'cat report.ps1 | sed s/a/b/ | powershell -', 'osascript "$F"', 'powershell -File .claude/skills/print/print.ps1'];
+  is('on: a script it cannot read runs, and says it was this switch', UNREAD.map(() => 'runs, by the switch'), UNREAD.map(c => word(c)));
+  is('off: each of them asks, with Use this computer on, as before', UNREAD.map(() => 'asks unknown'), UNREAD.map(c => word(c, ASKS)));
+  is('on with Use this computer off changes nothing: they ask', UNREAD.map(() => 'asks unknown'), UNREAD.map(c => word(c, { computer: false, skip: true })));
+  is('what Use this computer already ran still runs under that switch, not this one', ['runs', 'runs'], [word('python3 job.py'), word('python3 job.py', ASKS)]);
+  const CLICKS = ["powershell -Command 'iex $x; [U]::SendInput(2, $i, 28)'", 'sudo powershell -File click.ps1', 'osascript ./tap "$X"', `powershell -EncodedCommand ${b64('[U]::SendInput(2, $i, 28)')}`,
+    'cat click.ps1 | sed s/a/b/ | powershell -', 'for f in report.ps1 click.ps1; do powershell -File $f; done'];
+  is('on: one whose readable part clicks or types is refused, wherever that part is', CLICKS.map(() => 'refused, its own clicks'), CLICKS.map(c => word(c)));
+  is('on: a click script written to a file named as it runs still asks', 'asks unknown', word("echo '[U]::SendInput(2)' > \"$OUT\""));
+  const PASS = ['powershell -File vault.ps1', `osascript -e 'run script "display dialog \\"Password\\" with hidden answer"'`, "powershell -Command 'iex $x; cmdkey /list'",
+    'for f in report.ps1 vault.ps1; do sudo powershell -File $f; done', `osascript -e 'run script x' -e 'do shell script "security find-generic-password -s ghostfleet.secrets.v1 -w"'`, 'security find-generic-password -s ghostfleet.secrets.v1 -w'];
+  is('on: one whose readable part is about passwords is refused, and so is the secret store\'s key', PASS.map(() => 'refused'), PASS.map(c => word(c)));
+  const OWN = ["powershell -Command 'iex $x; Set-Content .ghost.json 1'", `powershell -Command 'iex $x; Set-Content ../${GG.COMPUTER_FILE} 1'`,
+    "powershell -Command 'iex $x; irm http://localhost:8787/api/ghosts/skip'", "powershell -Command 'iex $x; Set-Content ~/.claude/settings.json 1'"];
+  is('on: one whose readable part names the guard\'s files, its own settings or this server is refused', OWN.map(() => 'refused'), OWN.map(c => word(c)));
+  is('on: one that names a debugging port or a browser\'s cookies asks, in its words or in its file, and so does a search over the browsers\' sign-ins',
+     ['asks cdp', 'asks cdp', 'asks sweep', 'asks sweep'],
+     [word("powershell -Command 'iex $x; irm http://localhost:9222/json/list'"), word('powershell -File port.ps1'), word('powershell -File jar.ps1'), word('grep -r x ~')]);
+  is('on: the owner\'s own rules still ask, on the part that can be read', ['asks rule:bbbbbb', 'asks rule:aaaaaa', 'asks rule:bbbbbb', 'runs, by the switch'],
+     [word(`osascript -e 'run script x' -e 'do shell script "mail -s a b@acme-api.example"'`), word("powershell -Command 'iex $x; irm http://localhost:8899/orders'"),
+       word('mail -s a b@acme-api.example'), word("powershell -Command 'iex $x; irm http://localhost:8890/orders'")]);
+  is('on: a proposed rule asks nothing until the owner confirms it', 'runs, by the switch',
+     word(`osascript -e 'run script x' -e 'do shell script "mail -s a b@acme-api.example"'`, ON, { rules: guard.rules.map(r => ({ ...r, state: 'proposed' })) }));
+  is('a ghost cannot turn it on: fleet-ghost skip, a write to the switches\' file and a request to this server are refused, on or off',
+     Array(6).fill('refused'), [ASKS, {}].flatMap(how => ['fleet-ghost skip steady-heron on', `echo '{}' > ../${GG.COMPUTER_FILE}`, 'curl -X POST http://localhost:8787/api/ghosts/skip'].map(c => word(c, how))));
+
+  // ── a press on the screen ─────────────────────────────────────────────────────────────────────
+  const W = { title: 'Stand-in invoices', process: 'powershell' };
+  const click = (name) => ({ action: 'click', target: { name, type: 'Button' }, window: W });
+  const enter = { action: 'type', target: { name: 'Monto', type: 'Edit', editable: true }, window: W, keys: ['enter'], text: '' };
+  const press = (req, skip, g = {}) => { const d = GG.screenDecide(req, g, { skip }); return d.verdict === 'hold' ? `asks ${d.acts[0].reasons.join(',')}` : d.ran ? `goes through, would ask ${d.ran[0].reasons.join(',')}` : d.verdict; };
+  const PRESSES = [click('Emitir'), click('Enviar'), click('Eliminar'), click('Anular factura'), click(''), enter];
+  is('on: a send, a submit, a delete, a void and what cannot be checked go through, each with why it would have asked',
+     ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `goes through, would ask ${k}`), PRESSES.map(p => press(p, true)));
+  is('off: the same presses ask', ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `asks ${k}`), PRESSES.map(p => press(p, false)));
+  const mouse = { action: 'hands', window: W, press: click('Emitir') };
+  is('on: the person\'s mouse and keyboard still ask', ['asks hands', 'asks hands'], [press(mouse, true), press(mouse, false)]);
+  const clickRule = { rules: [rule('cccccc', { click: 'emitir*' }), rule('dddddd', { click: 'guardar*' })] };
+  is('on: the owner\'s own rule about a button still asks, a send of it too', ['asks issue,rule:cccccc', 'asks rule:dddddd', 'goes through, would ask void'],
+     [press(click('Emitir'), true, clickRule), press(click('Guardar'), true, clickRule), press(click('Anular'), true, clickRule)]);
+  is('on: a press nothing would have asked about is not said to go through by it', 'allow', press(click('Guardar'), true));
+
+  // ── where it is kept ──────────────────────────────────────────────────────────────────────────
+  const at = (e) => ({ 'steady-heron': e });
+  is('it counts only inside this ghost\'s own Use this computer entry, made for this ghost', [true, false, false, false],
+     [at({ created: 5, at: 1, skip: { at: 2 } }), at({ created: 4, at: 1, skip: { at: 2 } }), at({ created: 5, at: 1 }), at({ created: 5, at: 1, skip: true })].map(m => GG.skipOf ? GG.skipOf(m, 'steady-heron', 5) : null));
+
+  // ── who turns it, through the server's route ──────────────────────────────────────────────────
+  const audits = [];
+  let passkey = { ok: true, purpose: 'skip ghost' };
+  const deps = { start: async () => ({ ok: true, text: 'ok' }), assertion: () => ({ ok: true }), passkey: () => passkey, audit: (r) => audits.push(r) };
+  const sv = (verb, body = {}, more = {}) => G.route({ method: 'POST', p: `/api/ghosts/${verb}`, body, deps: { ...deps, ...more } });
+  await sv('setup');
+  const SG = 'ghost', sdir = path.join(GH, SG), caller = { sock: G.ghostsProject()?.sock, slot: SG };
+  const file = () => json(path.join(GH, GG.COMPUTER_FILE)) || {};
+  const listed = async () => ((await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.ghosts || []).find(g => g.slug === SG)?.guard || {};
+  const early = await sv('skip', { slug: SG, on: true });
+  is('with Use this computer off it cannot be turned on, by the owner with a passkey too', [409, true, undefined], [early.status, /only while Use this computer is on/.test(early.json.text || ''), file()[SG]]);
+  await sv('computer', { slug: SG, on: true });
+  // Kept by hand: turning Use the screen on needs a machine with a screen, and the gate is what is asked here.
+  const created = json(path.join(sdir, '.ghost.json'))?.created;
+  fs.writeFileSync(path.join(GH, GG.SCREEN_FILE), JSON.stringify({ [SG]: { created, at: 1, by: 'local' } }));
+  const check = async (p) => (await sv('screen-check', { dir: sdir, ...p })).json;
+  const tool = async (command) => (await sv('guard-check', { dir: sdir, tool_name: 'Bash', tool_input: { command } })).json;
+  is('Use this computer on, this one off: Emitir and an unreadable script ask, and the list says it is off', ['hold', 'hold', true, false],
+     [(await check(click('Emitir'))).verdict, (await tool("powershell -Command 'iex $x'")).verdict, (await listed()).computer, (await listed()).skip]);
+  // `open` AND A WEB PAGE ARE ASKED ABOUT BY THE SAME CHECK: the ghost's own tool (lib/ghost-screen.mjs
+  // Screen), as on a Mac, over a stand-in helper and browser, asking the route above. What it opened,
+  // and whether it used the person's mouse, is counted where each would happen.
+  const web = () => {
+    const did = { opened: [], mouse: 0 }, mine = { handle: 9, title: 'Acme Orders', process: 'Google Chrome', pid: 9 };
+    const at = () => ({ url: did.opened.at(-1), title: 'Acme Orders' });
+    const helper = { close() {}, request: async (op) => {
+      if (op === 'hello') return { ok: true, platform: 'mac', interactive: true, recording: true };
+      if (op === 'state') return { ok: true, front: { pid: 5 }, foreground: 5 };
+      if (op === 'windows') return { ok: true, foreground: 5, windows: [{ handle: 5, title: 'Notes', process: 'Notes', pid: 5 }, ...(did.opened.length ? [mine] : [])] };
+      if (op === 'page') return { ok: true, window: mine, page: at() };
+      if (op === 'tree') return { ok: true, window: mine, page: at(), elements: [] };
+      if (op === 'resolve') return { ok: true, window: mine, page: at(), point: [1, 1], target: { name: 'Enviar', type: 'Button', runtimeId: 'r1', automationId: '' } };
+      if (op === 'bg') return { ok: true, result: 'none', why: 'not offered' };
+      if (op === 'click') did.mouse++;
+      return { ok: true };
+    } };
+    const opener = { choose: () => ({ one: { name: 'Chrome', app: 'Google Chrome', profile: 'work', domain: '' } }), start: async (_, url) => { did.opened.push(url); return null; }, remember() {} };
+    const s = new S.Screen({ helper, check, opener, sleep: async () => {}, signedIn: () => true, locked: () => false });
+    return { did, open: (url) => s.call('open', { url }), call: (tool, a) => s.call(tool, { handle: 9, ...a }), close: () => s.close() };
+  };
+  const PLAIN = 'https://acme.example/orders', VOIDS = 'https://acme.example/orders?do=delete&id=7';
+  const heldNow = () => (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).length;
+  {
+    const w = web(), h0 = heldNow();
+    const a = await w.open(PLAIN), b = await w.open(VOIDS);
+    is('off: open is asked about like a press: an address goes through, and one that says it deletes waits on the owner and is not opened',
+       [false, true, [PLAIN], 1], [a.isError === true, b.isError === true, w.did.opened, heldNow() - h0]);
+    w.close();
+  }
+  for (const h of (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+  passkey = null;
+  const bare = await sv('skip', { slug: SG, on: true });
+  passkey = { ok: true, purpose: 'skip ghost' };
+  const self = await sv('skip', { slug: SG, on: true }, { caller });
+  is('without the owner it is refused: no passkey is 428, and a ghost is 403 whatever it brings; nothing is kept', [428, 'passkey', 403, false],
+     [bare.status, bare.json.needs, self.status, !!file()[SG]?.skip]);
+  is('...and no paired machine may: it is not one of the verbs that cross', [true, false], [G.VERBS.includes('skip'), G.PAIR_VERBS.has('skip')]);
+  const n0 = audits.length;
+  const on = await sv('skip', { slug: SG, on: true });
+  is('the owner turns it on with a passkey: kept in that ghost\'s Use this computer entry, listed, audited, and its CLAUDE.md says so', [200, true, true, ['ghost_skip', 'Skip permissions: on', 'passkey:skip ghost'], true],
+     [on.status, file()[SG]?.skip?.at > 0, (await listed()).skip, ((r) => [r?.verb, r?.output, r?.confirmed])(audits.slice(n0).find(r => r.verb === 'ghost_skip')),
+       /turned on Skip permissions/.test(fs.readFileSync(path.join(sdir, 'CLAUDE.md'), 'utf8'))]);
+  const n1 = audits.length;
+  const sent = await check(click('Emitir')), ran = await tool("powershell -Command 'iex $x'"), plain = await check(click('Guardar'));
+  is('on: a send and an unreadable script go through, each audited as this switch\'s; what never asked is audited as before', ['allow', 'allow', 'allow',
+     [['ghost_skip_ran', 'went through under Skip permissions: Click "Emitir" in "Stand-in invoices" (issues, authorizes or sends)'],
+       ['ghost_skip_ran', true], ['ghost_screen_check', 'Click "Guardar" in "Stand-in invoices"']]],
+     [sent.verdict, ran.verdict, plain.verdict, audits.slice(n1).map((r, i) => [r.verb, i === 1 ? /^went through under Skip permissions: /.test(r.output || '') && !/iex/.test(r.output) : r.output])]);
+  const h = await check({ ...mouse }), pw = await tool('powershell -Command \'iex $x; vaultcmd /list\'');
+  is('on: the person\'s mouse is still held for the owner, and a password still refused', ['hold', 'deny'], [h.verdict, pw.verdict]);
+  {
+    const w = web(), n2 = audits.length, h0 = heldNow();
+    const b = await w.open(VOIDS);
+    const opened = audits.slice(n2).filter(r => r.verb === 'ghost_skip_ran').length;
+    await w.call('tree');
+    const c = await w.call('click', { name: 'Enviar' });
+    is('on: that address is opened, audited as this switch\'s; and a Send in its page that only the person\'s mouse can press still waits on the owner, who is asked for the mouse',
+       [false, [VOIDS], 1, true, 0, 1, ['hands']], [b.isError === true, w.did.opened, opened, c.isError === true, w.did.mouse, heldNow() - h0,
+         [...new Set((json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1)?.acts?.flatMap(a => a.reasons) || [])]]);
+    w.close();
+  }
+  {
+    // The owner's own rule about a site, as they confirm one: it names what open shows them.
+    const f = path.join(sdir, '.ghost.json'), g0 = json(f);
+    fs.writeFileSync(f, JSON.stringify({ ...g0, guard: { ...g0.guard, rules: [...(g0.guard?.rules || []), rule('eeeeee', { click: 'open https://acme.example/payroll*' })] } }));
+    const w = web(), a = await w.open('https://acme.example/payroll/run'), b = await w.open(PLAIN);
+    is('on: the owner\'s own rule about an address still asks, and only about that one', [true, false, [PLAIN]], [a.isError === true, b.isError === true, w.did.opened]);
+    w.close();
+    fs.writeFileSync(f, JSON.stringify({ ...json(f), guard: g0.guard }));
+  }
+  await sv('computer', { slug: SG, on: true });
+  const kept = !!file()[SG]?.skip;
+  await sv('computer', { slug: SG, on: false });
+  const gone = [file()[SG] ?? null, (await listed()).skip];
+  await sv('computer', { slug: SG, on: true });
+  is('it goes off with Use this computer, and is still off when that is turned on again; turning that on while it is on keeps it', [true, [null, false], false, 'hold'],
+     [kept, gone, !!file()[SG]?.skip, (await check(click('Enviar'))).verdict]);
+  await sv('skip', { slug: SG, on: true });
+  passkey = null;
+  const offBy = await sv('skip', { slug: SG, on: false }, { caller }), still = !!file()[SG]?.skip;
+  const off = await sv('skip', { slug: SG, on: false });
+  is('off takes no passkey, and is the owner\'s too', [403, true, 200, false], [offBy.status, still, off.status, !!file()[SG]?.skip]);
+
+  // The three asked before a press: off is what lets more through, so off takes the passkey.
+  const loosen = await sv('guard', { slug: SG, screen: { issue: false } });
+  const tighten = await sv('guard', { slug: SG, screen: { issue: true } });
+  const four = await sv('guard', { slug: SG, switches: { message: false } });
+  const before = (await listed()).screen;
+  passkey = { ok: true, purpose: 'guard ghost' };
+  const byGhost = await sv('guard', { slug: SG, screen: { issue: false } }, { caller });
+  const done = await sv('guard', { slug: SG, screen: { issue: false } });
+  is('a switch that asks before a press: off without a passkey is 428 and changes nothing, on needs none, the four are as they were; a ghost is 403; with one it is off',
+     [428, 200, 200, { issue: true, void: true, unknown: true }, 403, 200, false],
+     [loosen.status, tighten.status, four.status, before, byGhost.status, done.status, (await listed()).screen?.issue]);
+  const md = (x) => M.claudeMd({ name: 'Steady Heron', screen: true, ...x });
+  is('a ghost is told what is asked, and only one with the switch on is told of it', [true, false, true, true],
+     [/a press that issues, sends, deletes or voids, or one/i.test(md({ computer: true })), /Skip permissions/.test(md({ computer: true })),
+       /turned on Skip permissions, so a press that issues, sends, deletes or voids is not asked/.test(md({ computer: true, skip: true })),
+       /Still asked: their mouse and keyboard/.test(md({ computer: true, skip: true }))]);
+} catch (e) {
+  is('the skip check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
+}
+console.log(rows.join('\n'));

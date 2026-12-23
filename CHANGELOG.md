@@ -6,11 +6,48 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost can work a web page in your own Chrome or Brave without your mouse, on a Mac.** Asked to fill
+in a site, it used to open a tab in the window you were using, ask for your keyboard to press Enter in
+the address bar, and say it could not read the page. Now it opens the address in a window of its own,
+in the browser profile you name once, and reads, fills and sends the page behind your windows. It sees
+the names of your profiles and their account's domain, nothing else of them. A window being covered is
+never a reason to ask for your mouse; a drop-down still is. **This one changes the screen helper**, so
+after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
+switches off and on, once.
+
+**A ghost can go on without asking, asks for as much as it needs, and answers in your language.** Under
+Use this computer, in a ghost's Edit sheet, there is a second switch: **Skip permissions**. Off, as it
+starts, nothing changes. On, the ghost also sends, deletes and presses on the screen without asking,
+and runs a script that cannot be read first. It still asks for your mouse and keyboard, the browsers'
+sign-ins and your own rules, and passwords stay closed to it. Turning it on takes your passkey. Any
+number of requests can now wait on you: a fourth used to be refused, and an old one nobody had
+answered could disappear. And a ghost answers in the language of the last message you typed, where an
+app whose language was only guessed could hold it to English. Each ghost restarts once after the
+update to learn that, on the same chat, when its turn is over.
+
+**The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
+inbox, the owner gets one push, and the Queue shows a card, once for the machine however many
+projects and profiles are on it. It names up to five finished worktrees or their containers, with
+sizes, and removes nothing. The limit is a number in `~/.config/ghostfleet/disk.warn-gb`, and `0`
+turns it off. `fleet-spawn` now refuses a new worktree that would not fit, before it creates
+anything; `--ignore-disk` starts it anyway. In the app, a session that could not be started says why
+and keeps the form open, where it used to look started.
+
+**What waits on you says what it is about.** An item in the Queue was the agent's one line and nothing
+else ("Can I put the hold on acme-web and toolbox?"), and out of its conversation nobody could tell
+what the hold was or what a yes would do. Now each one carries what work it comes from, what is being
+decided and what each answer causes, under the question: on the card, whole in the Reply window, and in
+`/ledger`. It comes from the judge call the turn already makes, or, without one, from the heading or
+paragraph over the question and your own request, quoted. Items already open get the second as they are
+read. `fleet-ledger add` takes it as `--context "<text>"`. An item nobody said anything about shows
+nothing extra. A decision card's long explanation is now cut to six lines on the card and whole in the
+Reply window.
+
 **A ghost on a Mac keeps Use the screen after ghostfleet updates.** macOS judges the screen helper by
 the program that began its chain, and an update restarts that program. From then on every ghost was
 refused Accessibility and Screen Recording with both switches on, and sent its owner to turn on a
-switch that was not off. The helper now starts as its own program whoever starts it, and your two
-switches stay as they are: the helper itself has not changed. A ghost that is running when you
+switch that was not off. The helper now starts as its own program whoever starts it, and that
+does not touch your two switches. A ghost that is running when you
 update keeps the old way until its session restarts: turn Use the screen off and on in its Edit
 sheet. That sheet now also says when a switch is off on the Mac under a ghost that has the screen
 on, or when macOS refused its helper though both are on.

@@ -795,6 +795,8 @@ function pushText(d) {
   // this is not the surface that knows what.
   const usable = d && typeof d.n === 'number' && d.n > 0 && typeof d.kind === 'string';
   if (!usable) return { title: 'ghostfleet', body: 'something needs you — open to see which' };
+  // Before the rest: it is sent once, so in a burst with others it is still what the line says.
+  if (d.disk && typeof d.disk === 'object') return diskText(d.disk, d.n);
   if (d.kind === 'account' && d.account && typeof d.account === 'object') return accountText(d.account);
   const n = d.n;
   const named = Array.isArray(d.sessions) ? d.sessions.filter(x => x && x.project && x.session) : [];
@@ -847,6 +849,16 @@ function pushText(d) {
            // No names to list is the POINT of anonymous mode, not a degraded version of
            // the other one, so it says what to do instead of showing an empty list.
            body: named.length ? named.map(x => `${x.project}/${x.session}${x.server ? ` · ${x.server} needs authorization` : ''}`).join(' · ') : 'open ghostfleet to see which' };
+}
+// A machine's disk is filling up (lib/disk.mjs): what is free, and the largest things that could go.
+// `n` counts what came in the same burst, the disk included. Sizes read as lib/disk.mjs size() does.
+function diskText(d, n) {
+  const size = (b) => (b >= 9.95e9 ? `${Math.round(b / 1e9)} GB` : b >= 0.9995e9 ? `${(b / 1e9).toFixed(1).replace(/\.0$/, '')} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : 'under 1 MB');
+  const items = (Array.isArray(d.items) ? d.items : []).filter(i => i && i.project && i.name);
+  const could = items.map(i => `${i.docker ? 'containers of ' : ''}${i.project}/${i.name} ${Number.isFinite(i.bytes) ? size(i.bytes) : '(not measured)'}`).join(', ');
+  const more = Number(d.total) > items.length ? Number(d.total) - items.length : 0;
+  const body = could ? `Could go: ${could}${more ? `, and ${more} more` : ''}` : more ? `${more === 1 ? '1 finished thing' : `${more} finished things`} could go — open to see` : 'Open to see it';
+  return { title: `${d.host ? `${d.host}: ` : ''}the disk is filling up, ${size(Number(d.free) || 0)} free`, body: n > 1 ? `${body} · ${n - 1} more need${n === 2 ? 's' : ''} you` : body };
 }
 // A Claude account notice (fleet-accounts): which profile moved to which login, or ran out.
 // Every word is here; the payload carries an event word, names (absent in anonymous mode),

@@ -179,12 +179,16 @@ The full app's session screen is not changed: its tool rows, Pause and More are 
 
 ## How a ghost talks, and how it asks
 
-Each ghost's `CLAUDE.md` has a **How you talk** section. It says the owner is not technical: plain,
-short words in their language, no commands, code, file names, headers or tool names, and never
-asking them to run, paste or install anything. It also says this comes before any other
-instruction about how to talk. That is needed because claude also loads the machine's global
-instructions, written for a developer, and a ghost's session cannot turn them off without
-losing what the fleet needs from them:
+Each ghost's `CLAUDE.md` has a **How you talk** section. **A ghost answers in the language of the
+last message the owner typed.** The answer to a box, a note, a tool result, a page or a file never
+changes it. The app's language is used only before the owner has typed anything. A ghost whose file
+says an older rule is given this one and restarts once, on the same chat, when its turn is over.
+
+The section also says the owner is not technical: plain, short words, no commands, code, file names,
+headers or tool names, and never asking them to run, paste or install anything. It says this comes
+before any other instruction about how to talk. That is needed because claude also loads the
+machine's global instructions, written for a developer, and a ghost's session cannot turn them off
+without losing what the fleet needs from them:
 
 - `--bare` skips them, but it signs in only with an API key, not with the subscription;
 - `--setting-sources project,local` drops the user settings, which carry the fleet's hooks;
@@ -231,7 +235,8 @@ told why.
 
 Edit has it as a tab of its own, between Basics and Routines. It is a different task from Basics
 (what the ghost may do, not who it is), and its lists grow with use, so inside Basics it would push
-Remove below a phone's fold. Four switches, in words:
+Remove below a phone's fold. Four switches, in words
+(three more, about the screen, sit under them: [Use the screen](#use-the-screen)):
 
 | Switch | What it holds |
 |---|---|
@@ -259,7 +264,15 @@ Spends money · A new web address"), and three answers of the same size:
 - **Don't**: the ghost is told the owner said no, and not to try another way.
 
 The answer takes the buttons' place. The hold is kept by the server, so a reload, another device
-or the next day finds it still asking. Meanwhile the ghost reads **Waiting on you** in its header
+or the next day finds it still asking.
+
+**Any number may wait.** Each stays in the chat, in the Queue and in Waiting on you until the owner
+answers it. Time, how many there are, or a message from the owner never drops one, and a message is
+never read as a yes to one. What a ghost forgets is answered ones, past the last 40. A held call
+stops that call and nothing else: the ghost is told which one waits, and goes on with other work or
+asks for something else. The same call again is the same box, not a second one.
+
+Meanwhile the ghost reads **Waiting on you** in its header
 and in the list, and a phone with notifications on is told, as for any session that needs its
 owner. Never the command line: the box shows what the call does and where, so a key typed into a
 command by mistake is not shown again.
@@ -321,7 +334,7 @@ run something when it loads. The routes that change a switch, answer a box or co
 a request from a ghost. And if the hook fails in any way, or fleet-serve does not answer it, the
 call does not run.
 
-**Use this computer** is the owner's one switch that asks about nothing. It is off for every ghost,
+**Use this computer** lets a ghost run commands and change files without asking. It is off for every ghost,
 and only the owner turns it on, one ghost at a time (the route refuses a ghost), with a passkey
 touched for it now, at this machine too. Local trust never stands in for it: local trust is any
 process of the owner's account that reaches the loopback, and a ghost's own shell is one, so with
@@ -329,10 +342,35 @@ local trust answering for the passkey a ghost could turn it on for itself. At th
 the first switch turned on with no passkey in that browser opens a sheet, **Set up a passkey**:
 **Set up passkey** asks the computer for a fingerprint or its password, and the passkey stays on that
 computer; turning the switch on then asks for it once more, for the switch itself. Off needs none.
-On, only the owner's own confirmed rules still hold a call; what a switch, or "it could not check",
-would have held runs, and each is one audit row in words, never the command line. Two things it never
-loosens: everything in the paragraph above is still refused, and so are a ghost's own clicks, keys
-and screenshots.
+On, a command, a file, a request or an app tool that a switch, or "it could not check", would have held
+runs, and each is one audit row in words, never the command line. **It still asks about** the owner's
+own confirmed rules, a press on the screen (below), a script handed to a script host that the guard
+cannot read, a search that would read the browsers' sign-ins, a browser's debugging port, and what the
+ghost does in its own browser. Two things it never loosens: everything in the paragraph above is still
+refused, and so are a ghost's own clicks, keys and screenshots.
+
+**Skip permissions** (**Sin pedir permiso**, in Spanish) is a second switch, under Use this computer and
+apart from it, since letting a ghost run commands is not letting it press Send. It is off for every
+ghost; only the owner turns it on, one ghost at a time, with a passkey touched for it now, and no
+command, tool, ghost or paired machine can. It can be on only while Use this computer is on, and goes
+off with it: the next time that one is turned on, this one starts off.
+
+| With Skip permissions on | |
+|---|---|
+| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
+| Still asks | taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
+| Still refused | passwords, the guard's own files, the ghost's own settings, its own click scripts |
+
+Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
+permissions: …", with what it was and why it would have been asked.
+
+**A script that cannot be read runs without asking while it is on, so nobody can promise what is inside
+it.** The sheet that turns it on says so. What the guard can read of such a script still decides first:
+the words written out, what is piped into it, the files it names (four deep, 32 files) and what
+`-EncodedCommand` decodes to. If that part clicks or types, names saved passwords, or touches the guard's
+files or the ghost's settings, the call is refused; if it reaches the browsers' sign-ins or a debugging
+port, or names what one of the owner's own rules is about, it asks. A part it cannot read never lifts
+that. A click script written to a file whose name is only known as it runs still asks as well.
 
 **A ghost's own clicks, keys and screenshots are refused, on every OS, whatever the switches say.**
 Seen on the first Windows PC: a ghost with Use this computer on, whose screen tools had not loaded
@@ -355,7 +393,8 @@ program of your own (CopyFromScreen in shot.ps1). Another program's window is wo
 screen tools … Use the screen must be on; ask the owner.", and the audit row reads "refused, its
 own clicks or keys: …".
 
-**What the guard cannot read is still asked, even with Use this computer on**, when a Windows
+**What the guard cannot read is still asked, even with Use this computer on** (unless Skip permissions
+is on too), when a Windows
 program or a script host (`powershell`, `pwsh`, `cmd`, `wscript`, `cscript`, `mshta`, `rundll32`,
 `osascript`) is handed it: `-EncodedCommand` in any of its short forms, `Invoke-Expression` or
 `iex`, a script block it builds or a command it decodes, a command named by a variable (`& $x`,
@@ -391,7 +430,7 @@ mid-turn, and a message sent meanwhile is queued and delivered to the new sessio
 one line where the switch was changed: it will restart, it is restarting, then it restarted.
 Changing its name, its role or whether it is the principal restarts it the same way, because those
 are written in its CLAUDE.md. Settings the guard reads on every call do not restart it: **Use this
-computer**, the **Ask me first** switches, rules and allows. A ghost that is not running is not
+computer**, **Skip permissions**, the **Ask me first** switches, rules and allows. A ghost that is not running is not
 started for any of this: whatever starts it next reads the change. With the keeper off
 (`CLAUDE_FLEET_GHOSTS_KEEP=off`), nothing restarts it, and the change waits for its next start.
 
@@ -468,7 +507,9 @@ Esc lo detiene").
 **Ask me first, on the screen.** Before a press the helper reads what is at the target (its name,
 its tooltip, its kind), and the guard decides from that, never from what the ghost says it is
 pressing. The helper reads it again just before the press, and if something else is there by
-then, nothing is pressed. Held, each a switch of its own, all on:
+then, nothing is pressed. Held, each a switch of its own under the four in **Ask me first**, all on.
+Turning one off lets more through, so it takes a passkey touched for it now; turning it back on takes
+none. Skip permissions covers all three while it is on, and they come back as the owner left them:
 
 | Switch | What it holds |
 |---|---|
@@ -519,7 +560,9 @@ button. What differs:
   page comes up in the owner's browser, signed in as they are, in a window of the ghost's own and
   never in a tab of one they are using. If the browser comes to the front as it does this, the
   person's window is put back and the ghost says so. Only `http` and `https`; not this computer, its
-  network or ghostfleet's own page. The guard is asked first, by the address without its query.
+  network or ghostfleet's own page. The guard is asked first, by the address without its
+  query, as for any press: one whose words say it sends or deletes waits on the owner, Skip permissions
+  lets it through the same way, and an owner's rule (`--click "Open https://acme.example/*"`) still asks.
 - **Which profile** is the person's to say. With one it is used; with more, the ghost gets the list
   and asks once, and the answer is kept in its own folder (`.screen/browser.json`). It sees each
   profile's name and its account's domain, never the whole address, the cookies, the passwords or the

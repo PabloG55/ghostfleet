@@ -10,7 +10,7 @@ import { ACTIONS, EVENTS, STATES, needsPasskey } from '../../lib/automations-mod
 // THE APP'S LANGUAGE, told to the ghosts (lib/ghosts.mjs setLang): when the owner changes it in
 // Settings, and each time the roster is read, for an owner who chose it before this existed.
 // It is only ever sent when it differs from what this page last sent; a refusal is swallowed, since
-// the screen works without it and the ghosts keep "the language they write in" until it lands.
+// the screen works without it: the ghosts answer in what the owner types, and use this only before that.
 // What it sends says whether the language is the person's own choice or only the page's guess (the
 // browser's, or the page around a relay frame's), which the server never lets replace a choice.
 let toldLang = null;
@@ -37,7 +37,11 @@ async function assertion(purpose) {
 // `needs: 'passkey-setup'`: the screen opens the sheet that makes one (web/ui/passkey-setup.jsx),
 // and the switch is asked again after it, for its own passkey. The 428 is the server's word, not a
 // guess from here: a server that took local trust for these would simply turn the switch on.
-const SWITCHES = new Set(['computer', 'screen', 'browser', 'sms-mac']);
+const SWITCHES = new Set(['computer', 'skip', 'screen', 'browser', 'sms-mac']);
+// Skip permissions is one of them, and so is turning OFF one of the three switches that ask before a
+// press on the screen: that is the way round in which those let more through.
+const letsMore = (verb, body) => (SWITCHES.has(verb) && body?.on === true)
+  || (verb === 'guard' && Object.values(body?.screen || {}).includes(false));
 const deskWithNone = () => api.localTrusted() && !passkey.registered() && !passkey.bypassAllowed();
 function switchPasskey(purpose) {
   if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
@@ -114,7 +118,7 @@ export const adapterExtras = {
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
-    if (SWITCHES.has(verb) && body?.on === true)
+    if (letsMore(verb, body))
       return deskWithNone() ? switchBare(verb, body) : api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
     // A key for the door texts come in by, made by this computer's own app: once a passkey is set up
     // the server takes one touched for 'sms-token' (fleet-serve gateWindow), the switches' way. A

@@ -35,7 +35,7 @@ import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { settleHeight } from './motion.js';
 import { t, locale } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
@@ -1709,6 +1709,42 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     } catch (x) { setComp(null); if (!pks.take(x, () => setComputer(true))) toast(x.message || String(x), 'bad'); }
     finally { setCompBusy(false); }
   };
+  // SKIP PERMISSIONS (lib/ghosts.mjs setSkip): what Use this computer still asks about goes through
+  // too. It is only there while that one is on, and goes off with it, so off or shut it is drawn off;
+  // shut, its tap says in a sheet what to turn on first. On asks in a sheet of its own, with a passkey.
+  const [skp, setSkp] = useState(null);
+  const [skpAsk, setSkpAsk] = useState(false);
+  const [skpWhy, setSkpWhy] = useState(false);
+  const [skpBusy, setSkpBusy] = useState(false);
+  useEffect(() => { setSkp(v => (v === !!guard.skip ? null : v)); }, [!!guard.skip]);
+  const skip = computer && (skp === null ? !!guard.skip : skp);
+  const setSkip = async (on) => {
+    if (skpBusy) return;
+    setSkpBusy(true); setSkp(on);
+    try {
+      await fleet.ghostVerb('skip', { slug: ghost.slug, on });
+      toast(t(on ? 'ghosts.skip.onDone' : 'ghosts.skip.offDone', { name: g.name }), 'good');
+      onChanged?.();
+    } catch (x) { setSkp(null); if (!pks.take(x, () => setSkip(true))) toast(x.message || String(x), 'bad'); }
+    finally { setSkpBusy(false); }
+  };
+  // THE THREE ASKED BEFORE A PRESS on a window (guard.screen), drawn from what the server holds and
+  // covered by Skip permissions as the four are by Use this computer. Turning one OFF is what lets
+  // more through here, so that way takes the passkey (lib/ghosts.mjs screenLoosened).
+  const pressed = guard.screen || {};
+  const [ps, setPs] = useState({});
+  const [psBusy, setPsBusy] = useState('');
+  useEffect(() => { setPs(m => Object.fromEntries(Object.entries(m).filter(([k, v]) => (pressed[k] !== false) !== v))); }, [JSON.stringify(pressed)]);
+  const press = (k) => (k in ps ? ps[k] : pressed[k] !== false);
+  const flipPress = async (k, v) => {
+    if (psBusy) return;
+    setPs(m => ({ ...m, [k]: v })); setPsBusy(k);
+    try { await fleet.ghostVerb('guard', { slug: ghost.slug, screen: { [k]: v } }); onChanged?.(); }
+    catch (x) {
+      setPs(m => { const n = { ...m }; delete n[k]; return n; });
+      if (!pks.take(x, () => flipPress(k, v))) toast(x.message || String(x), 'bad');
+    } finally { setPsBusy(''); }
+  };
   // USE THE SCREEN (lib/ghost-screen.mjs, lib/ghosts.mjs setScreen): the ghost's hands on a Windows
   // desktop, or on a Mac's apps through their accessibility. It can be turned on only where that
   // can work, which is this machine's to say (here: 'ok' on a Windows PC from its WSL, or on a Mac
@@ -1873,6 +1909,28 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                onClose={() => setCompAsk(false)} />
     );
   }
+  // Skip permissions, the same way and keyed for the same reason as the screen's below: what it will
+  // no longer ask about, the script nobody can read, and what still asks.
+  if (skpAsk) {
+    ask = (
+      <Confirm key="skip" title={t('ghosts.skip.title', { name: g.name })} action={t('ghosts.skip.yes')} danger sheet
+               body={<><p>{t('ghosts.skip.body', { name: g.name })}</p><p>{t('ghosts.skip.scripts')}</p>
+                      <p>{t('ghosts.skip.asks')}</p><p class="muted">{t('ghosts.skip.kept')}</p></>}
+               onYes={() => setSkip(true)}
+               onClose={() => setSkpAsk(false)} />
+    );
+  }
+  if (skpWhy) {
+    ask = (
+      <Modal key="skip-why" sheet title={t('ghosts.screen.needsComputer.title')} onClose={() => setSkpWhy(false)}>
+        <div class="modal-body ghost-elsewhere">
+          <p>{t('ghosts.skip.needsComputer')}</p>
+          <p class="ghost-elsewhere-do"><b>{t('ghosts.screen.needsComputer.do')}</b></p>
+        </div>
+        <footer><Btn kind="primary" onClick={() => setSkpWhy(false)}>{t('common.close')}</Btn></footer>
+      </Modal>
+    );
+  }
   // Use the screen asks first the same way, in the words of what it hands over and what still holds.
   // Keyed: a Confirm in the slot Use this computer's just left would be that one, reused, and would
   // open already busy if that one's answer had not come back yet.
@@ -2008,6 +2066,18 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                                             if (on) setCompAsk(true); else setComputer(false);
                                           }} /><i /></span>
             </label>
+            {/* SKIP PERMISSIONS, under the switch it needs and goes off with: a switch of its own, since
+                letting a ghost run commands is not letting it press Send. */}
+            <label class={`ghost-switch-row ghost-skip${skip ? ' is-on' : ''}${!computer ? ' is-shut' : ''}`} for="ghost-sw-skip">
+              <span class="ghost-switch-text"><span>{t('ghosts.skip')}</span><span class="muted small">{t('ghosts.skip.hint')}</span></span>
+              <span class="switch"><input id="ghost-sw-skip" type="checkbox" role="switch" checked={skip} disabled={skpBusy}
+                                          aria-disabled={!computer ? 'true' : undefined} aria-busy={skpBusy ? 'true' : undefined}
+                                          onChange={(e) => {
+                                            const on = e.currentTarget.checked;
+                                            e.currentTarget.checked = skip;
+                                            if (!on) setSkip(false); else if (!computer) setSkpWhy(true); else setSkpAsk(true);
+                                          }} /><i /></span>
+            </label>
             {/* USE THE SCREEN, under the switch it needs. Shut (it cannot be turned on here or yet),
                 it is drawn the same, its switch dimmed, and a tap says why in a sheet. */}
             <label class={`ghost-switch-row ghost-screen${screen ? ' is-on' : ''}${!screen && scrBlock ? ' is-shut' : ''}`} for="ghost-sw-screen">
@@ -2038,6 +2108,28 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                     <span class="ghost-switch-text"><span>{t(`ghosts.sw.${k}`)}</span><span class="muted small">{t(`ghosts.sw.${k}.hint`)}</span></span>
                     <span class="switch"><input id={`ghost-sw-${k}`} type="checkbox" role="switch" checked={switches[k] !== false} disabled={!!swBusy || computer}
                                                 aria-busy={swBusy === k ? 'true' : undefined} onChange={(e) => flip(k, e.currentTarget.checked)} /><i /></span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            {/* The three asked before a press on a window, under the four and drawn the same: always
+                there, covered while Skip permissions is on, their two lead lines in one cell too. */}
+            <p class="muted ghost-guard-lead ghost-press-lead">
+              <span aria-hidden={skip || undefined}>{t('ghosts.press.lead', { name: g.name })}</span>
+              <span aria-hidden={!skip || undefined}>{t('ghosts.press.covered', { name: g.name })}</span>
+            </p>
+            <ul class={`ghost-switches${skip ? ' is-covered' : ''}`}>
+              {PRESS_SWITCHES.map(k => (
+                <li key={k}>
+                  <label class="ghost-switch-row" for={`ghost-sw-${k}`}>
+                    <span class="ghost-switch-text"><span>{t(`ghosts.why.${k}`)}</span><span class="muted small">{t(`ghosts.press.${k}.hint`)}</span></span>
+                    <span class="switch"><input id={`ghost-sw-${k}`} type="checkbox" role="switch" checked={press(k)} disabled={!!psBusy || skip}
+                                                aria-busy={psBusy === k ? 'true' : undefined}
+                                                onChange={(e) => {
+                                                  const on = e.currentTarget.checked;
+                                                  e.currentTarget.checked = press(k);
+                                                  flipPress(k, on);
+                                                }} /><i /></span>
                   </label>
                 </li>
               ))}
