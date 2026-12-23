@@ -15839,6 +15839,109 @@ else
   skip "cross-profile reply-to" "tmux missing"
 fi
 
+# A LEAD ASKED ANOTHER PROJECT'S LEAD A QUESTION AND LEFT OUT --reply-to. It was answered, in
+# that pane only; the asker was told nothing, and a person pasted the answer across by hand.
+# So that send says the answer will not come back. BOTH DIRECTIONS: a line on every send would
+# pass the first half and teach every agent to read past it.
+group "fleet-send: a question to another project's lead with no --reply-to says no answer will come back"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  NR="$(mktemp -d "$TEST_RUNS.$$.nr.XXXXXX")"; NR="$(cd "$NR" && pwd -P)"; NRF="$NR/fleet"
+  mkdir -p "$NRF" "$NR/home/.config/ghostfleet" "$NR/acme-api" "$NR/acme-web"
+  printf 'acme-api\t%s\nacme-web\t%s\n' "$NR/acme-api" "$NR/acme-web" > "$NR/home/.config/ghostfleet/projects"
+  # A composer drawn once, which echoes nothing it is handed: a submit is then confirmed at once
+  # however many sends a pane has had (the --why group's reason).
+  printf '#!/bin/sh\nprintf "────────────\\n❯ \\n────────────\\n"\nstty -echo -icanon\nexec cat >/dev/null\n' > "$NR/composer"
+  chmod +x "$NR/composer"
+  for s in cf-acme-api cf-acme-web cf-billing-svc; do tmux -L "$s" kill-server 2>/dev/null; done
+  tmux -u -L cf-acme-api new-session -d -s master  -c "$NR/acme-api" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-api new-session -d -s api-fix -c "$NR/acme-api" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-web new-session -d -s master  -c "$NR/acme-web" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-acme-web new-session -d -s w1      -c "$NR/acme-web" "$NR/composer" 2>/dev/null
+  tmux -u -L cf-billing-svc new-session -d -x 200 -y 40 -s master "printf 'esc to interrupt\n'; sleep 120" 2>/dev/null
+  sleep 0.4
+  # What $TMUX reads inside a session: <socket path>,<server pid>,<session id without its $>.
+  nrtmux() { tmux -u -L "$1" display-message -p -t "=$2:" '#{socket_path},#{pid},#{session_id}' 2>/dev/null | sed 's/,\$/,/'; }
+  NRMASTER="$(nrtmux cf-acme-api master)"; NRWORKER="$(nrtmux cf-acme-api api-fix)"
+  NRENV=(env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_ASKER
+         HOME="$NR/home" CLAUDE_FLEET_DIR="$NRF" CLAUDE_FLEET_SUBMIT_DELAY=0.1)
+  # $1 = the caller's $TMUX ('' for a person's shell), then fleet-send's arguments. Leaves the
+  # two streams apart in NROUT and NRERR, and the status in NRRC.
+  nr() { local t="$1"; shift
+         NROUT="$("${NRENV[@]}" ${t:+TMUX="$t"} "$ROOT/bin/fleet-send" "$@" 2>"$NR/err")"; NRRC=$?
+         NRERR="$(cat "$NR/err")"; }
+  nrn() { grep -c 'will not come back' <<< "$NRERR" || true; }
+
+  nr "$NRMASTER" -s cf-acme-web master 'Does the export dedupe by id?'
+  is "a lead asking another project's lead is told"        "1 0" "$(nrn) $NRRC"
+  is "...on one line that names the flag to add"           "1" "$(grep -c "^fleet-send: note — no --reply-to, so the answer from acme-web's master will not come back here.*add --reply-to me" <<< "$NRERR" || true)"
+  is "...with stdout as it was"                            "fleet-send: → master" "$NROUT"
+  nr "$NRWORKER" -s cf-acme-web master 'Does the export dedupe by id?'
+  is "a worker asking another project's lead is told too"  "1 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --now master 'Does the export dedupe by id?'
+  is "...and so is a --now send"                           "1 0" "$(nrn) $NRRC"
+  # A message with no channel is typed in under a `[fleet]` head of the fleet's own, which must
+  # not read as one of the fleet's relays.
+  tmux -L cf-acme-web setenv -t master CLAUDE_CONFIG_DIR "$NR/other-profile" 2>/dev/null
+  nr "$NRMASTER" -s cf-acme-web --message master 'Which id does the export use?'
+  is "...and a --message that fell back to the paste"      "1 1 0" "$(grep -c 'not an agent message' <<< "$NRERR" || true) $(nrn) $NRRC"
+  tmux -L cf-acme-web setenv -u -t master CLAUDE_CONFIG_DIR 2>/dev/null
+
+  # QUEUED: told when it is sent, and not again when the queue hands it over.
+  nr "$NRMASTER" -s cf-billing-svc --after-turn master 'Which invoices are open?'
+  is "a send that is queued is told at the send"           "1 0 1" "$(nrn) $NRRC $(grep -c 'queued #1' <<< "$NROUT" || true)"
+  tmux -L cf-billing-svc respawn-pane -k -t master "$NR/composer" 2>/dev/null; sleep 0.4
+  nr "$NRMASTER" -s cf-billing-svc --dequeue master
+  is "...and not again when the queue delivers it"         "0 0 gone" "$(nrn) $NRRC $([ -s "$NRF/cf-billing-svc.master.queue" ] && echo waiting || echo gone)"
+
+  # ── SILENT ── each delivered (rc 0), so no row here passes by the send having failed.
+  nr "$NRWORKER" -s cf-acme-api --dispatch master 'The export is fixed.'
+  is "a send inside one project is quiet"                  "0 0" "$(nrn) $NRRC"
+  nr '' -s cf-acme-web master 'Does the export dedupe by id?'
+  is "...so is a person's plain shell"                     "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --reply-to me master 'Does the export dedupe by id?'
+  is "...a send with --reply-to"                           "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --owner master 'Ship it.'
+  is "...the owner's words"                                "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --nudge master 'A worker finished, run fleet-inbox.'
+  is "...a nudge"                                          "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web --explain master 'Explain item 4.'
+  is "...an explain request"                               "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web master ' /model sonnet'
+  is "...a slash command"                                  "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web master '[fleet] acme-api/master ANSWERED your request: yes'
+  is "...the fleet's own relay"                            "0 0" "$(nrn) $NRRC"
+  nr "$NRMASTER" -s cf-acme-web w1 'Re-read the export.'
+  is "...a send to another project's worker"               "0 0" "$(nrn) $NRRC"
+  # No mod on either side here, so this one ends NOT SENT, after every check that could refuse it.
+  nr "$NRMASTER" -s cf-acme-web --message master 'Does the export dedupe by id?'
+  is "...and a send that did not go says only why"         "1 0 2" "$(grep -c 'NOT SENT' <<< "$NRERR" || true) $(nrn) $NRRC"
+
+  # ── THE MCP DOOR ── which clears $TMUX for another project and drops the stderr of a send
+  # that worked. This process is in no session's pane, so no --sender is passed: the shape the
+  # shared server has.
+  nrm() { local t="$1"; shift
+          "${NRENV[@]}" ${t:+TMUX="$t"} node --input-type=module -e "
+            const m = await import('$ROOT/mcp/fleet-dispatch.mjs');
+            process.stdout.write(String(await m.callTool('fleet_send', JSON.parse(process.argv[1]))));" "$1" 2>&1; }
+  NRM="$(nrm "$NRMASTER" '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?"}')"
+  is "fleet_send to another project's lead returns the line"  "1 1" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back.*reply_to:true' <<< "$NRM" || true)"
+  NRM="$(nrm "$NRMASTER" '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?","reply_to":true}')"
+  is "...not with reply_to"                                  "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+  NRM="$(nrm "$NRWORKER" '{"session":"master","prompt":"The export is fixed.","message":false}')"
+  is "...nor inside one project"                             "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+  NRM="$(nrm '' '{"project":"acme-web","session":"master","prompt":"Does the export dedupe by id?"}')"
+  is "...nor from outside every fleet"                       "1 0" \
+     "$(grep -c '^fleet-send: → master' <<< "$NRM" || true) $(grep -c 'will not come back' <<< "$NRM" || true)"
+
+  for s in cf-acme-api cf-acme-web cf-billing-svc; do tmux -L "$s" kill-server 2>/dev/null; done
+  rm -rf "$NR"
+else
+  skip "a send with no way back" "tmux or node missing"
+fi
+
 # A PROCESS A HOOK LEAVES RUNNING MUST NOT STAND IN THE WORKER'S TREE. The hook is started in
 # the session's cwd, and a detached sleeper inherits it: the gathered-DONE sleeper then sat in
 # the worker's worktree for the whole quiet window (600s, up to 3x), and fleet-stop --reclaim

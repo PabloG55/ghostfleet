@@ -71,6 +71,8 @@
 # Stop only ever reaches ITS OWN fleet's master (hooks/fleet-event.sh), which is why a
 # question sent across projects looked like it was ignored. See that hook for the
 # routing; --reply-dir is for callers whose env doesn't name the asker's fleet dir.
+# Leaving it off a send to ANOTHER project's master prints one line on stderr that says the
+# answer will not come back (see "a question with no way back").
 set -uo pipefail
 
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
@@ -221,7 +223,8 @@ Why: $WHY"
   && printf 'child %s\n' $$ >> "$CLAUDE_FLEET_QUEUE_JOURNAL" 2>/dev/null
 [ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] [--message | --dispatch] [--why \"<reason>\"] <session> <prompt>
   (to a working session the prompt goes into the running turn, labelled as queued work;
-   --after-turn holds it until that turn ends; --now interrupts with no label)" >&2; exit 1; }
+   --after-turn holds it until that turn ends; --now interrupts with no label;
+   without --reply-to, another project's master answers only in its own pane)" >&2; exit 1; }
 [ "$AFTER" = 1 ] && [ "$MODE" = now ] && { echo "fleet-send: --after-turn and --now ask for opposite things; pass one" >&2; exit 1; }
 [ -n "$MSG" ] || [ "$MODE" = dequeue ] || [ "$MODE" = list ] || [ "$MODE" = stranded ] || [ "$MODE" = probe ] || { echo "fleet-send: empty prompt" >&2; exit 1; }
 # A TAB IS NOT AN AGENT. fleet-tab's _term-*/_edit-* sessions live on this same socket
@@ -343,6 +346,12 @@ SENT_AT=""; SENT_OUT=""; SENT_LEN=""; SENT_DIG=""; SENT_BY=""
 _sent_log="$FLEET_DIR/$SOCK.sent"
 _sent_flush() {                    # $1 = the exit status, taken before anything resets it
   local rc="${1:-0}" out
+  # A send that worked, to a lead that cannot answer back (NO_REPLY, below). Once, whichever
+  # of the successful exits this is.
+  if [ "${NO_REPLY:-}" = 1 ] && [ "$rc" = 0 ]; then
+    NO_REPLY=""
+    echo "fleet-send: note — no --reply-to, so the answer from ${SOCK#cf-}'s master will not come back here. If you are asking something, add --reply-to me next time (MCP: reply_to:true)." >&2
+  fi
   # The draft a wake held for this send's paste (the asleep block, below): back in the box now
   # that the paste is in, or was never typed. Said on stderr either way; never changes the
   # status, which is the send's.
@@ -357,6 +366,31 @@ _sent_flush() {                    # $1 = the exit status, taken before anything
     >> "$_sent_log" 2>/dev/null || true
   SENT_AT=""
 }
+
+# ── A QUESTION WITH NO WAY BACK ──────────────────────────────────────────────
+# A target's Stop reaches ITS OWN fleet's master and nobody else. A lead asked another
+# project's lead a question and left out --reply-to: it was answered in that pane only, the
+# asker was told nothing, and a person had to carry the answer across. So a send from a fleet
+# session to another fleet's master with no --reply-to says so. A note and nothing more: the
+# status is the send's, and --reply-to is never turned on for the sender, which would send
+# every status note back as a conversation. Nothing here guesses whether the words ask.
+#   Not for what is no session asking: --owner, --nudge, --explain, a slash command and the
+# fleet's own `[fleet]` messages (a relayed answer, a resume). The queue's delivery (--queued)
+# is silent too: the sender was told when it sent.
+#   Decided HERE, on the words as sent (a message that falls back to the paste is rewritten
+# below), and printed by _sent_flush, which every successful exit from here on runs.
+#   CLAUDE_FLEET_ASKER is the MCP server's word for the caller's fleet, for where $TMUX is
+# cleared and --sender cannot be given (the shared server is in no session's pane). It only
+# ever decides whether this line is printed, so it is not checked as --sender is.
+NO_REPLY=""
+_asker="$SELF_SOCK"
+[ -n "$_asker" ] || case "${CLAUDE_FLEET_ASKER:-}" in cf-*/?*) _asker="${CLAUDE_FLEET_ASKER%%/*}" ;; esac
+unset CLAUDE_FLEET_ASKER          # this call's, not for anything it starts
+if { [ "$MODE" = send ] || [ "$MODE" = now ]; } && [ -z "$KIND" ] && [ -z "$REPLY_TO" ] \
+   && [ -n "$_asker" ] && [ "$_asker" != "$SOCK" ] && [ "$SESSION" = master ]; then
+  case "${MSG#"${MSG%%[![:space:]]*}"}" in /*|'[fleet]'*) ;; *) NO_REPLY=1 ;; esac
+fi
+trap '_sent_flush $?' EXIT
 
 # mkdir is the lock because it is atomic everywhere this runs (flock is not on macOS).
 # The holder's pid goes inside, so one that died holding it is taken over rather than

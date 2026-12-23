@@ -17,7 +17,7 @@
 //
 // Node builtins only: ghostfleet is a zero-dependency package and this is on its
 // import path.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -164,6 +164,7 @@ function invocation(p) {
                     CLAUDE_FLEET_ROOT: t.path,
                     CLAUDE_FLEET_AGENT: t.agent || 'claude' }
                 : process.env;
+  const asked = p.opts.asker ? { ...env, CLAUDE_FLEET_ASKER: p.opts.asker } : env;
   if (t && p.cmd === 'fleet-spawn') {
     // A named project can be the caller's own. Preserve its pane in that case.
     // Across fleets, a launch slot of the same name might belong to someone else.
@@ -175,14 +176,23 @@ function invocation(p) {
       delete env.CLAUDE_FLEET_SLOT;
     }
   }
-  return { file: path.join(BIN, p.cmd), argv, env, cwd: p.opts.cwd };
+  return { file: path.join(BIN, p.cmd), argv, env: asked, cwd: p.opts.cwd };
 }
 // A command that fails is not a refusal: several here write to stderr on success, and
 // the caller wants what it said either way. Only plan() refuses, and it says so.
 const combined = (e) => `${e.stdout || ''}${e.stderr || ''}`.trim() || `error: ${e.message}`;
 
+// The one thing fleet-send says on stderr after a send that WORKED which the calling agent
+// has to read; the rest of its stderr is progress notes, dropped as before.
+const NO_REPLY_NOTE = /^fleet-send: note — no --reply-to\b/;
 function execPlan(p) {
   const { file, argv, env, cwd } = invocation(p);
+  if (p.cmd === 'fleet-send') {
+    const r = spawnSync(file, argv, { encoding: 'utf8', env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (r.error || r.status !== 0) return combined({ stdout: r.stdout, stderr: r.stderr, message: r.error?.message || `fleet-send exited ${r.status}` });
+    const note = (r.stderr || '').split('\n').filter(l => NO_REPLY_NOTE.test(l)).map(l => `${l}\n`).join('');
+    return `${r.stdout || ''}${note}` || '(no output)';
+  }
   try {
     return execFileSync(file, argv, { encoding: 'utf8', env, cwd, stdio: ['ignore', 'pipe', 'pipe'] }) || '(no output)';
   } catch (e) { return combined(e); }
@@ -569,7 +579,9 @@ export function plan(name, a = {}) {
       // `--` BEFORE THE POSITIONALS, as fleet_answer's: a session named "--owner" handed over
       // bare would parse as the flag that marks the owner's words (asOwner).
       args.push('--', String(a.session), String(a.prompt));
-      return run('fleet-send', args, t);
+      // For fleet-send's "the answer will not come back" line: from the shared server there is
+      // no --sender, so it could not tell a session is asking (bin/fleet-send, NO_REPLY).
+      return run('fleet-send', args, t, me ? { asker: `${me.sock}/${me.sess}` } : {});
     }
     case 'fleet_read': {
       // Two output modes, ONE transcript-locating implementation (see bin/fleet-read's
