@@ -1,7 +1,7 @@
 // THE OWNER'S SWITCHES NEVER TAKE LOCAL TRUST (lib/ghosts.mjs PASSKEY_ON, bin/fleet-serve.mjs
 // freshPasskey, docs/ghosts/browser.md §8): a real fleet-serve on a throwaway HOME whose local-trust
 // file is ABSENT, which is local trust on, as a fresh install has it. Use a browser, this Mac's
-// Messages, Use this computer and Use the screen each need a passkey touched for it now to turn ON,
+// Messages, Use this computer, Skip permissions and Use the screen each need a passkey touched for it now to turn ON,
 // from this machine too; turning one off needs none.
 //
 // Why it is not enough to test from a phone: local trust is any process of the owner's account that
@@ -52,6 +52,8 @@ Object.assign(env, { HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off'
 const onFor = {
   browser: () => !!json(path.join(GH, G.BROWSER_FILE))?.[OTTER],
   computer: () => !!json(path.join(GH, G.COMPUTER_FILE))?.[OTTER],
+  // After Use this computer, whose entry it is kept in and without which it is refused.
+  skip: () => !!json(path.join(GH, G.COMPUTER_FILE))?.[OTTER]?.skip,
   screen: () => !!json(path.join(GH, G.SCREEN_FILE))?.[OTTER],
   'sms-mac': () => json(path.join(CFG, 'connect', 'sms.json'))?.mac?.on === true,
 };
@@ -100,7 +102,7 @@ try {
   is('control: with no local-trust file a plain local request is local trust, and a passkey is enrolled here for localhost',
      [200, true, false, 200], [health.status, health.json?.local_trust, fs.existsSync(path.join(CFG, 'local-trust')), enrolled.status]);
 
-  // ── LOCAL TRUST ON, NO HEADER: each of the four is 428, and nothing is turned on ──────────
+  // ── LOCAL TRUST ON, NO HEADER: each of them is 428, and nothing is turned on ──────────
   const bare = {};
   for (const v of SWITCHES) bare[v] = await local('POST', `/api/ghosts/${v}`, bodyOf(v, true));
   for (const v of SWITCHES)
@@ -142,8 +144,16 @@ try {
   // ── A VALID FRESH ASSERTION: each goes through ──────────────────────────────────────────
   const good = {};
   for (const v of SWITCHES) { const a = await fresh(v); good[v] = { a, r: await local('POST', `/api/ghosts/${v}`, bodyOf(v, true), a) }; }
-  is('local trust and a fresh passkey: browser and computer on are 200, and turned on', [[200, true], [200, true]],
-     [[good.browser.r.status, onFor.browser()], [good.computer.r.status, onFor.computer()]]);
+  is('local trust and a fresh passkey: browser, computer and skip on are 200, and turned on', [[200, true], [200, true], [200, true]],
+     [[good.browser.r.status, onFor.browser()], [good.computer.r.status, onFor.computer()], [good.skip.r.status, onFor.skip()]]);
+  // One of the three that ask before a press: off is what lets more through, so off is what asks.
+  const pressOff = () => json(path.join(GH, OTTER, '.ghost.json'))?.guard?.screen?.issue === false;
+  const asks = { slug: OTTER, screen: { issue: false } };
+  const g0 = await local('POST', '/api/ghosts/guard', asks), was = pressOff();
+  const g1 = await local('POST', '/api/ghosts/guard', asks, await fresh('guard')), now = pressOff();
+  const g2 = await local('POST', '/api/ghosts/guard', { slug: OTTER, screen: { issue: true } });
+  is('local trust: a switch that asks before a press turns off with a passkey touched for it and is 428 without; on again needs none',
+     [428, 'passkey', false, 200, true, 200, false], [g0.status, g0.json?.needs, was, g1.status, now, g2.status, pressOff()]);
   is(`…sms-mac on with a fresh passkey ${MAC ? 'is 200 and read' : 'reaches the machine\'s own answer: not a Mac (409), never the passkey\'s'}`,
      MAC ? [200, true] : [409, true], [good['sms-mac'].r.status, MAC ? onFor['sms-mac']() : /not a Mac/.test(good['sms-mac'].r.json?.text || '')]);
   // Use the screen turns on only where it can work: past the passkey, a machine with no screen to
@@ -163,8 +173,8 @@ try {
   const offs = {};
   for (const v of SWITCHES) offs[v] = await local('POST', `/api/ghosts/${v}`, bodyOf(v, false));
   is('turning off needs no passkey: each is answered by the switch itself (200, or 409 off a Mac for Messages), and each is off',
-     [[200, false], [200, false], [200, false], [MAC ? 200 : 409, false]],
-     ['browser', 'computer', 'screen', 'sms-mac'].map(v => [offs[v].status, onFor[v]()]));
+     [[200, false], [200, false], [200, false], [200, false], [MAC ? 200 : 409, false]],
+     ['browser', 'computer', 'skip', 'screen', 'sms-mac'].map(v => [offs[v].status, onFor[v]()]));
   is('…and the heron\'s browser, never touched, is still on: the rows changed the otter alone', true, !!json(path.join(GH, G.BROWSER_FILE))?.[HERON]);
   await pause(200);
   const audit = read(AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return {}; } });

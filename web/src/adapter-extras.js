@@ -37,7 +37,11 @@ async function assertion(purpose) {
 // `needs: 'passkey-setup'`: the screen opens the sheet that makes one (web/ui/passkey-setup.jsx),
 // and the switch is asked again after it, for its own passkey. The 428 is the server's word, not a
 // guess from here: a server that took local trust for these would simply turn the switch on.
-const SWITCHES = new Set(['computer', 'screen', 'browser', 'sms-mac']);
+const SWITCHES = new Set(['computer', 'skip', 'screen', 'browser', 'sms-mac']);
+// Skip permissions is one of them, and so is turning OFF one of the three switches that ask before a
+// press on the screen: that is the way round in which those let more through.
+const letsMore = (verb, body) => (SWITCHES.has(verb) && body?.on === true)
+  || (verb === 'guard' && Object.values(body?.screen || {}).includes(false));
 const deskWithNone = () => api.localTrusted() && !passkey.registered() && !passkey.bypassAllowed();
 function switchPasskey(purpose) {
   if (passkey.available() && passkey.registered()) return passkey.freshReady() ? passkey.freshNow(purpose) : passkey.fresh(purpose);
@@ -114,7 +118,7 @@ export const adapterExtras = {
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {
-    if (SWITCHES.has(verb) && body?.on === true)
+    if (letsMore(verb, body))
       return deskWithNone() ? switchBare(verb, body) : api.ghostVerb(verb, body, await switchPasskey(`${verb} ghost`));
     // A key for the door texts come in by, made by this computer's own app: once a passkey is set up
     // the server takes one touched for 'sms-token' (fleet-serve gateWindow), the switches' way. A

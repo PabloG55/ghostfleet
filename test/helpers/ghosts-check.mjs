@@ -943,6 +943,19 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const stale = await heldWhy(AM, ...SCRIPT);
     fs.writeFileSync(COMP, keep);
     is('an entry made for an earlier ghost of the same name is not this one\'s: held', ['held', [['unknown']]], stale);
+    // SKIP PERMISSIONS, through the real hook: a script it cannot read is still held under Use this
+    // computer, and runs, audited as this switch's, while the owner's second one is on
+    // (test/helpers/ghost-skip-check.mjs has the rest).
+    const UNREAD = ['Bash', { command: "powershell.exe -Command 'iex $x'" }];
+    const s0 = rowsOf('ghost_skip_ran').length, asked = await heldWhy(AM, ...UNREAD);
+    const noKey = await api('POST', '/api/ghosts/skip', { slug: AM, on: true });
+    const skipOn = await withPasskey('POST', '/api/ghosts/skip', { slug: AM, on: true });
+    const went = call(AM, ...UNREAD), clicks = call(AM, 'Bash', { command: "powershell.exe -Command 'iex $x; [U]::SendInput(2, $i, 28)'" });
+    const skipOff = await api('POST', '/api/ghosts/skip', { slug: AM, on: false });
+    is('Skip permissions: a script it cannot read is held, then runs with it on and is audited as its own; one whose readable part clicks is refused; off, it is held again',
+       [['held', [['unknown']]], 428, 200, 'runs', 'own hands', 1, true, 200, ['held', [['unknown']]]],
+       [asked, noKey.status, skipOn.status, went, clicks, rowsOf('ghost_skip_ran').length - s0, /^went through under Skip permissions: /.test(rowsOf('ghost_skip_ran').at(-1)?.output || ''),
+        skipOff.status, await heldWhy(AM, ...UNREAD)]);
     // Off again, with no confirm: audited, the four switches back as they were, and asked again.
     const c1 = rowsOf('ghost_computer').length;
     const off = await api('POST', '/api/ghosts/computer', { slug: AM, on: false });
@@ -2061,7 +2074,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
     await sleep(250);
     const sws = await browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches .ghost-switch-row')].map(r => [r.querySelector('.ghost-switch-text > span')?.textContent.trim(), r.querySelector('input[type=checkbox]')?.checked]));
-    is('Edit, Ask me first: four switches in words, every one on', [['Messages to people', true], ['Changing or deleting data', true], ['Spending money', true], ['A new web address', true]], sws);
+    is('Edit, Ask me first: four switches in words, then the three asked before a press on the screen, every one on',
+       [['Messages to people', true], ['Changing or deleting data', true], ['Spending money', true], ['A new web address', true],
+         ['Issues, authorizes or sends', true], ['Deletes, voids or cancels a record', true], ["Can't be checked first", true]], sws);
     // The tabs span what is under them, each name on one line. They hugged their names: 37px short
     // of the content's edge at 393 and 284 at 1440, and at 320 "Ask me first" broke in two.
     const span = [];
@@ -2086,7 +2101,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const pane = () => browser.evaluate(() => {
         const row = document.querySelector('.ghost-pane-guard .ghost-computer');
         const four = [...document.querySelectorAll('.ghost-pane-guard .ghost-switches .ghost-switch-row')];
+        const skip = document.querySelector('#ghost-sw-skip');
         return { here: !!row, words: row?.querySelector('.ghost-switch-text > span')?.textContent.trim() ?? null, on: document.querySelector('#ghost-sw-computer')?.checked ?? null,
+                 skip: [row?.nextElementSibling?.classList.contains('ghost-skip') ?? false, skip?.checked ?? null, skip?.getAttribute('aria-disabled') === 'true'],
                  tops: four.map(r => Math.round(r.getBoundingClientRect().top)), vals: four.map(r => r.querySelector('input').checked), shut: four.map(r => r.querySelector('input').disabled),
                  lead: [...document.querySelectorAll('.ghost-pane-guard .ghost-guard-lead > span')].filter(x => getComputedStyle(x).visibility !== 'hidden').map(x => x.textContent.trim()) };
       });
@@ -2104,16 +2121,34 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: false, money: true, host: false } });
       await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].map(i => i.checked).join() === 'true,false,true,false'), 8000);
       const p0 = await pane(), h0 = await head();
+      const LIVE = Array(7).fill(false), VALS = [true, false, true, false, true, true, true], FOUR = [true, true, true, true, false, false, false];
+      const ONSCREEN = 'On the screen, Steady Heron asks you before it presses any of these.';
       await docShot('desk-1440-computer-off'); await docShot('phone-393-computer-off');
-      is('Edit, Ask me first: Use this computer is a switch of its own over the four, off, the four as the owner set them',
-         [true, 'Use this computer', false, [true, false, true, false], [false, false, false, false], null],
+      is('Edit, Ask me first: Use this computer is a switch of its own over the four, off, the four as the owner set them, the three for the screen under them',
+         [true, 'Use this computer', false, VALS, LIVE, null],
          [p0.here, p0.words, p0.on, p0.vals, p0.shut, h0.badge]);
+      // SKIP PERMISSIONS, right under it: shut while Use this computer is off, still taking a tap,
+      // which says why.
+      const box = (re) => browser.evaluate((src) => {
+        const d = [...document.querySelectorAll('.modal[role=dialog]')].find(m => new RegExp(src).test(m.getAttribute('aria-label') || ''));
+        return d ? [d.getAttribute('aria-label'), [...d.querySelectorAll('.modal-body p')].map(p => p.textContent.trim()), [...d.querySelectorAll('footer button')].map(b => b.textContent.trim())] : null;
+      }, re);
+      const listedSkip = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === SH)?.guard?.skip ?? null;
+      const tapSkip = () => browser.evaluate(() => document.querySelector('#ghost-sw-skip')?.click());
+      await tapSkip();
+      await until(async () => !!(await box('^Turn on Use this computer first$')), 5000);
+      const why = await box('^Turn on Use this computer first$'), pw = await pane();
+      await browser.evaluate(() => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(b => b.textContent.trim() === 'Close')?.click());
+      await until(async () => !(await box('^Turn on Use this computer first$')), 5000);
+      is('Edit, Ask me first: Skip permissions is a switch right under Use this computer, off, and shut while that is off; tapped, a sheet says why and no row moves',
+         [[true, false, true], ['Skip permissions works only while Use this computer is on, and goes off with it.', 'Turn that on, then this.'], ['Close'], [true, false, true], p0.tops, false],
+         [p0.skip, why?.[1], why?.[2], pw.skip, pw.tops, await listedSkip()]);
       await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
       await until(async () => !!(await sheet()), 5000);
       const asked = await sheet(), under = await pane();
       await docShot('desk-1440-computer-confirm'); await docShot('phone-393-computer-confirm');
       is('...tapped on, it asks first in a sheet over the form, saying what it hands over; under it the switch is still off and no row moved',
-         ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine. It is not asked first.', true,
+         ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine, without asking. It still asks before it sends or deletes something on the screen, and before a script that can\'t be read.', true,
           ['Cancel', 'Turn on'], false, p0.tops, false],
          [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
       // THIS BROWSER HAS NO PASSKEY YET, and local trust never stands in for one here (lib/ghosts.mjs
@@ -2152,7 +2187,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const p1 = await pane(), h1 = await head();
       await docShot('desk-1440-computer-on'); await docShot('phone-393-computer-on');
       is('...Turn on: on, the four dimmed and still with their values kept, the line above them swapped in place, nothing moved, and the header marked',
-         [true, true, [true, false, true, false], [true, true, true, true], ['While Use this computer is on, Steady Heron asks about none of these. Turn it off and they are back as you left them.'],
+         [true, true, VALS, FOUR, ['While Use this computer is on, Steady Heron asks about these only in its own browser. Turn it off and they are back as you left them.', ONSCREEN],
           p0.tops, 'Uses this computer', [h0.height, h0.name, true]],
          [await listedOn(), p1.on, p1.vals, p1.shut, p1.lead, p1.tops, h1.badge, [h1.height, h1.name, h1.fits]]);
       // The mark, on its own: beside the name, one line, inside the header, at 393 and 1440.
@@ -2171,14 +2206,54 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-tabs')), 10000);
       await browser.evaluate(() => document.querySelector('#ghost-tab-guard')?.click());
       await until(async () => (await pane()).on === true, 5000);
+      // The form reopened a moment ago is still growing into place: its rows are read once they are still.
+      await until(async () => { const t = (await pane()).tops.join(); await sleep(120); return (await pane()).tops.join() === t; }, 5000);
+      // Skip permissions, live now: asks in a sheet, takes this browser's passkey, and covers the three.
+      await tapSkip();
+      await until(async () => !!(await box('skip permissions\\?$')), 5000);
+      const k0 = await box('skip permissions\\?$'), pk = await pane();
+      await docShot('desk-1440-skip-confirm'); await docShot('phone-393-skip-confirm');
+      is('Skip permissions, tapped with Use this computer on, asks first in a sheet: what goes through, that a script nobody can read runs, and what is still asked; the switch is still off under it',
+         ['Let Steady Heron skip permissions?', [
+           "Steady Heron sends, submits, deletes and voids on the screen without asking you, and presses what can't be checked first.",
+           "A script Ghostfleet can't read also runs without asking, so nobody can promise what is inside it.",
+           "It still asks before it takes your mouse and keyboard, before it reaches the browsers' sign-ins, and for your own rules. Passwords and its own settings stay closed to it.",
+           'Everything it would have asked about is recorded. Turn it off here at any time; it also goes off with Use this computer.'], ['Cancel', 'Turn on'], [true, false, false], false],
+         [k0?.[0], k0?.[1], k0?.[2], pk.skip, await listedSkip()]);
+      await pressIn('Turn on');
+      await until(async () => !(await box('skip permissions\\?$')) && (await pane()).skip[1] === true, 10000);
+      const k1 = await pane();
+      await docShot('desk-1440-skip-on'); await docShot('phone-393-skip-on');
+      is('...Turn on: on, the three for the screen covered like the four, their values kept, the line above them swapped, nothing moved',
+         [true, [true, true, false], VALS, Array(7).fill(true), 'While Skip permissions is on, Steady Heron asks about none of these. Turn it off and they are back as you left them.', pk.tops],
+         [await listedSkip(), k1.skip, k1.vals, k1.shut, k1.lead[1], k1.tops]);
+      await tapSkip();
+      await until(async () => (await listedSkip()) === false && (await pane()).skip[1] === false, 10000);
+      const k2 = await pane();
+      is('...off: no sheet, and the three are live again', [null, false, FOUR, ONSCREEN, pk.tops], [await box('skip permissions\\?$'), await listedSkip(), k2.shut, k2.lead[1], k2.tops]);
+      // One of the three, off and on again: off is what lets more through, so it takes the passkey.
+      const issueSet = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === SH)?.guard?.screen?.issue ?? null;
+      const seen = [await issueSet()];
+      for (const want of [false, true]) {
+        await browser.evaluate(() => document.querySelector('#ghost-sw-issue')?.click());
+        await until(async () => (await issueSet()) === want && (await pane()).vals[4] === want, 10000);
+        seen.push(await issueSet(), (await pane()).vals[4]);
+      }
+      is('...and a switch asked before a press turns off and on from here, and the server has it', [true, false, false, true, true], seen);
+      // On again, so what turns it off next is Use this computer.
+      await tapSkip();
+      await until(async () => !!(await box('skip permissions\\?$')), 5000);
+      await pressIn('Turn on');
+      await until(async () => (await listedSkip()) === true && (await pane()).skip[1] === true, 10000);
       await browser.evaluate(() => document.querySelector('#ghost-sw-computer')?.click());
       await sleep(300);
       const noSheet = !(await sheet());
       await until(async () => (await head()).badge === null && (await pane()).shut.every(x => !x), 10000);
       const p2 = await pane();
       is('...off: no sheet, off at once, the four back as they were and live again, the line back, the mark gone, nothing moved',
-         [true, false, false, [true, false, true, false], [false, false, false, false], ['Steady Heron stops and asks you in its chat before it does any of these.'], p0.tops, null],
+         [true, false, false, VALS, LIVE, ['Steady Heron stops and asks you in its chat before it does any of these.', ONSCREEN], p0.tops, null],
          [noSheet, await listedOn(), p2.on, p2.vals, p2.shut, p2.lead, p2.tops, (await head()).badge]);
+      is('...and Skip permissions, which was on, went off with it and is shut again', [false, [true, false, true]], [await listedSkip(), p2.skip]);
       await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: true, money: true, host: true } });
       await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].every(i => i.checked)), 8000);
     }
@@ -2189,7 +2264,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // at any of it, since nothing is said inline. The words are written out here, not imported.
       const srow = () => browser.evaluate(() => {
         const row = document.querySelector('.ghost-pane-guard .ghost-screen'), i = document.querySelector('#ghost-sw-screen');
-        return { here: !!row, under: row?.previousElementSibling?.classList.contains('ghost-computer') ?? false,
+        return { here: !!row, under: ['ghost-skip', 'ghost-computer'].every((c, n) => (n ? row?.previousElementSibling?.previousElementSibling : row?.previousElementSibling)?.classList.contains(c)),
                  words: row?.querySelector('.ghost-switch-text > span')?.textContent.trim() ?? null,
                  on: i?.checked ?? null, shut: i?.getAttribute('aria-disabled') === 'true', dead: i?.disabled ?? null,
                  dim: row ? Number(getComputedStyle(row.querySelector('.switch')).opacity) : null,
@@ -2208,7 +2283,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await until(async () => (await srow()).here && (await compOn()) === false, 8000);
       const s0 = await srow();
       await docShot('desk-1440-screen-shut'); await docShot('phone-393-screen-shut');
-      is('Edit, Ask me first: Use the screen is a switch right under Use this computer, off, and shut while that is off: dimmed, still taking a tap',
+      is('Edit, Ask me first: Use the screen is a switch under Use this computer and Skip permissions, off, and shut while that is off: dimmed, still taking a tap',
          [true, true, 'Use the screen', false, true, false, true], [s0.here, s0.under, s0.words, s0.on, s0.shut, s0.dead, s0.dim < 1]);
       await tap();
       await until(async () => !!(await dialog(WHY)), 5000);
@@ -2556,7 +2631,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('...with it on, a tap asks first, as on Windows, in what is true on a Mac: behind your windows through each app\'s accessibility, and Esc only for your own mouse and keyboard',
          ['Let Steady Heron use the screen?',
           "Steady Heron can see the windows on this Mac and click and type in its apps, through each app's accessibility. It works behind your windows: your cursor doesn't move and no window comes to the front.",
-          'A banner says so while it does. It asks you first before anything that issues, sends, deletes or voids, before pressing something it cannot read, and before it would need your mouse and keyboard; if you let it, Esc stops it.',
+          'A banner says so while it does. It asks you first before it would need your mouse and keyboard; if you let it, Esc stops it. Unless Skip permissions is on, it also asks before anything that issues, sends, deletes or voids, and before pressing something it cannot read.',
           true, ['Cancel', 'Turn on'], false],
          [a2?.[0], a2?.[1]?.[0], a2?.[1]?.[1], /except into a password field/.test(a2?.[1]?.[2] || ''), a2?.[2], await usesScreen()]);
       await macShots('mac-confirm', ASK);
