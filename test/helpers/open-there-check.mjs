@@ -106,9 +106,57 @@ const TPL = ['attachedTemplate', 'https://example.com/t.dotm', true];
 is('a template attached from outside the file is refused', true, /a template from outside/.test(why('a.docx', office('docx', { rels: [TPL] }))));
 is('...also with its type spelled in character references', true, /a template from outside/.test(why('a.docx', office('docx', { rels: [[`${REL}/attached&#x54;empl&#97;te`, 'https://example.com/t.dotm', true]] }))));
 is('...while a link to a web page is fine', '', why('a.docx', office('docx', { rels: [['hyperlink', 'https://example.com/?a=1&amp;b=2', true]] })));
-is('an embedded OLE object is refused', true, /another file embedded/.test(why('a.docx', office('docx', { rels: [['oleObject', '../o/1.bin']] }))));
-is('...and an embedded package', true, /another file embedded/.test(why('a.pptx', office('pptx', { rels: [['package', '../o/1.xlsx']] }))));
-is('...and one found only by the folder it is in', true, /another file embedded/.test(why('a.xlsx', office('xlsx', { extra: [['xl/embeddings/oleObject1.bin', 'x']] }))));
+// SheetJS declares the macro workbook's type for .bin in every .xlsx it writes, and writes no .bin.
+const UNUSED = '<Default Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"/>';
+is('a macro type declared for an extension nothing in the file has is not a macro', '', why('a.xlsx', office('xlsx', { more: UNUSED })));
+is('...and is one as soon as something has it', true, /a macro or a control/.test(why('a.xlsx', office('xlsx', { more: UNUSED, extra: [['xl/sheets/sheet1.bin', 'x']] }))));
+
+// ── a chart keeps its numbers in a workbook inside the deck ─────────────────────────────
+// The way Office writes it: the chart is a part, and its own .rels names the workbook as a package.
+const BOOK = 'Microsoft_Excel_Sheet';
+function chart(kind, { books = [GOOD.xlsx], type = 'package', ext = 'xlsx', rels = null, to = null, more = '', extra = [] } = {}) {
+  const root = path.dirname(MAIN[kind][1]);
+  return zip([...officeParts(kind, { more: `<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>${more}` }),
+    ...books.flatMap((b, i) => [[`${root}/charts/chart${i}.xml`, '<x/>'],
+      [`${root}/charts/_rels/chart${i}.xml.rels`, rels ?? relsPart(['http://schemas.microsoft.com/office/2011/relationships/chartStyle', 'style1.xml'], [type, to ?? `../embeddings/${BOOK}${i}.${ext}`])],
+      [`${root}/embeddings/${BOOK}${i}.${ext}`, b]]), ...extra]);
+}
+const withMacro = office('xlsx', { more: VBA, extra: [['xl/notes.bin', 'x']] });
+const xlsm = zip([['[Content_Types].xml', types('xlsx').replace(/application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet\.main/, 'application/vnd.ms-excel.sheet.macroEnabled.main')], ['xl/workbook.xml', '<x/>']]);
+is('a deck with a chart may open, and so may a report with one', '|', `${why('a.pptx', chart('pptx'))}|${why('a.docx', chart('docx'))}`);
+is('...with the workbook named from the root of the file, or in character references', '|',
+   `${why('a.pptx', chart('pptx', { to: `/ppt/embeddings/${BOOK}0.xlsx` }))}|${why('a.pptx', chart('pptx', { type: `${REL}/p&#97;ckage` }))}`);
+is('...with several charts, or a document of another kind inside', '|', `${why('a.pptx', chart('pptx', { books: [GOOD.xlsx, GOOD.xlsx, GOOD.xlsx] }))}|${why('a.docx', chart('docx', { books: [GOOD.pptx], ext: 'pptx' }))}`);
+for (const [what, more, re] of [
+  ['a macro in the workbook', { books: [withMacro] }, /^a document embedded in it is refused: it carries a macro/],
+  ['...in the last of several', { books: [GOOD.xlsx, GOOD.xlsx, withMacro] }, /^a document embedded in it is refused: it carries a macro/],
+  ['a macro workbook renamed to .xlsx', { books: [xlsm] }, /^a document embedded in it is refused: it carries a macro/],
+  ['a macro workbook under its own name', { books: [xlsm], ext: 'xlsm' }, /not a Word, Excel or PowerPoint document/],
+  ['a script named .xlsx', { books: [SCRIPT] }, /^a document embedded in it is refused: its name and its contents do not agree/],
+  ['a workbook that loads a template from outside', { books: [office('xlsx', { rels: [TPL] })] }, /^a document embedded in it is refused: it loads a template/],
+  ['a document inside the one inside', { books: [chart('xlsx')] }, /^a document embedded in it is refused: it has another file embedded in it/],
+  ['a workbook reached as an OLE object', { type: 'oleObject' }, /has an OLE object in it/],
+  ['an OLE object beside a good workbook', { extra: [['word/embeddings/oleObject1.bin', 'x']] }, /that nothing in it refers to/],
+  ['an OLE object named as a package', { ext: 'bin', books: ['x'] }, /not a Word, Excel or PowerPoint document/],
+  ['a workbook that nothing refers to', { rels: relsPart(['hyperlink', 'https://example.com', true]) }, /that nothing in it refers to/],
+  ['a workbook that only a comment refers to', { rels: relsPart(['hyperlink', 'https://example.com', true]).replace('</Rel', `<!--<Relationship Type="${REL}/package" Target="../embeddings/${BOOK}0.xlsx"/>--></Rel`) }, /could not be read to check/],
+  ['a workbook outside the file', { to: 'https://example.com/b.xlsx' }, /could not be read to check/],
+  ['a workbook that is said to be outside', { rels: relsPart(['package', `../embeddings/${BOOK}0.xlsx`, true]) }, /could not be read to check/],
+  ['a workbook that only a missing part refers to', (root) => ({ rels: relsPart(['chartStyle', 'style1.xml']), extra: [[`${root}/charts/_rels/gone.xml.rels`, relsPart(['package', `../embeddings/${BOOK}0.xlsx`])]] }), /could not be read to check/],
+]) for (const kind of ['pptx', 'docx']) {
+  const said = why(`a.${kind}`, chart(kind, typeof more === 'function' ? more(path.dirname(MAIN[kind][1])) : more));
+  is(`${what} is refused (${kind})`, true, re.test(said) || said || 'opens');
+}
+is('an embedded file is held to what it is, by an extension of its own: a deck named .xlsx is refused', true, /its name and its contents do not agree/.test(why('a.pptx', chart('pptx', { books: [GOOD.pptx] }))));
+// ONE BUDGET FOR THE FILE AND ALL IT HOLDS: 3 MB of links in a workbook is fine, and three of those are not.
+const wide = office('xlsx', { extra: [['xl/_rels/wide.rels', relsPart(['hyperlink', 'x'.repeat(3 * 1024 * 1024), true])]] });
+is('a workbook that unpacks to 3 MB is checked, and three of them are too much for one deck', 'opens|it unpacks to more than can be checked', [[wide], [wide, wide, wide]].map(books => why('a.pptx', chart('pptx', { books })) || 'opens').join('|'));
+const deep = office('xlsx', { extra: [['xl/_rels/big.rels', Buffer.alloc(200 * 1024 * 1024, 0x20)]] });
+is('...and a small one inside a deck that unpacks to 200 MB is refused as that', 'it unpacks to more than can be checked, from under 1 MB', ((d) => `${why('a.pptx', d) || 'opens'}, from ${d.length < 1048576 ? 'under' : 'over'} 1 MB`)(chart('pptx', { books: [deep] })));
+is('an OLE object is refused in a file with no chart at all', true, /has an OLE object in it/.test(why('a.docx', office('docx', { rels: [['oleObject', '../o/1.bin']] }))));
+is('...by the type it declares', true, /has an OLE object in it/.test(why('a.docx', office('docx', { more: '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/>', extra: [['word/x.bin', 'x']] }))));
+is('...and by the folder it is in, when nothing names it', true, /that nothing in it refers to/.test(why('a.xlsx', office('xlsx', { extra: [['xl/embeddings/oleObject1.bin', 'x']] }))));
+
 // 200 MB of spaces packs into 200 KB. What is checked may unpack to 8 MB in all, and the inflate stops there.
 const BOMB = zip([['[Content_Types].xml', types('docx')], ['word/_rels/document.xml.rels', Buffer.alloc(200 * 1024 * 1024, 0x20)]], { lie: true });
 const rss = process.memoryUsage().arrayBuffers;

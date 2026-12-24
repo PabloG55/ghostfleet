@@ -31217,7 +31217,8 @@ fi
 
 # WHAT MAY BE OPENED HERE, AND HOW (lib/open-there.mjs): a file the paired machine sent, asked to be
 # opened on this one's screen. The type is the name and the bytes together; an Office file is read for
-# macros, an outside template and embedded files, with a cap on what it may unpack to; a Mac somebody is
+# macros, an outside template and OLE objects, and a workbook inside it (every chart has one) is held to the
+# same, one level deep, with one cap on what all of it may unpack to; a Mac somebody is
 # signed in at opens it in the background, once, and nothing else opens anything. The opener is always a
 # stand-in, and the file that names it says which machine this is, so every leg asks about all of them.
 #   Watched red, each on a copy with one thing broken: every check above, the background flag, the
@@ -31229,7 +31230,7 @@ if command -v node >/dev/null 2>&1; then
   otcrc=$?
   is "open-there-check ran"           "0" "$otcrc"
   is "...without complaining"         ""  "$(head -2 "$OTC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$OTC/out")" -ge 63 ] && echo yes || echo "no: $(wc -l < "$OTC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$OTC/out")" -ge 101 ] && echo yes || echo "no: $(wc -l < "$OTC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$OTC/out"

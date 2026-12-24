@@ -734,9 +734,10 @@ delivered either way. Both audits say which it was.
 - *What opens.* Documents: pdf, png, jpg, gif, webp, heic, txt, csv, docx, xlsx, pptx. The list is on the
   machine that opens and the asker cannot add to it. The name and the contents have to agree, so a script
   renamed to `.pdf` is refused. An Office file is refused when it carries a macro or a control, loads a
-  template from outside the file, or has another file embedded in it. That last one includes a deck or a
-  document with a chart made in Office, which keeps its data as a workbook inside; and a document made from
-  a company template has a template outside it. Those are delivered, to be opened by hand.
+  template from outside the file (as one made from a company template does), or has an OLE object in it. A
+  chart is fine: Office keeps its numbers as a workbook inside the file, and that workbook is held to the
+  same check, one level deep. A chart that is *linked* to a workbook somewhere else is refused, because
+  Office writes that link as an OLE object. What is refused is delivered, to be opened by hand.
 - *Where.* On a Mac somebody is signed in at, as the user ghostfleet runs as. It opens behind the window in
   use (`open -g`), marked as downloaded, so macOS and Office treat it as they treat a download. **On Linux,
   with a desktop or without one, and on Windows through WSL, nothing is opened**: no opener there can

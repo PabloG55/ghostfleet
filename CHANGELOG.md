@@ -9,10 +9,10 @@ the detail, and every entry here names the PR that carries the argument.
 **Send a file to your other computer and have it open there.** `fleet_send_file` could put a file on the
 paired machine; now `open: true` (or `fleet-send-file … --open`) also opens it on that machine's screen,
 behind the window you are using. Documents only, checked by the machine that opens them: a script or a
-web page is delivered and not opened, whatever it is called, and so is an Office file with macros or with
-another file inside it. It opens on a Mac somebody is signed in at. On Linux and Windows the file is
-delivered and the answer says why it was not opened. It needs the same switch as the send, and both
-machines have to be updated. See
+web page is delivered and not opened, whatever it is called, and so is an Office file with macros or
+with an OLE object inside it. A deck or a report with charts opens. It opens on a Mac somebody is signed in
+at. On Linux and Windows the file is delivered and the answer says why it was not opened. It needs the same
+switch as the send, and both machines have to be updated. See
 [The other machine](docs/ORCHESTRATION.md#the-other-machine--projectmachine).
 
 **Name a file that is on your other computer, and the session gets it.** With two machines paired, "look
