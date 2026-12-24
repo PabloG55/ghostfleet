@@ -6,6 +6,16 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost can work a web page in your own Chrome or Brave without your mouse, on a Mac.** Asked to fill
+in a site, it used to open a tab in the window you were using, ask for your keyboard to press Enter in
+the address bar, and say it could not read the page. Now it opens the address in a window of its own,
+in the browser profile you name once, and reads, fills and sends the page behind your windows. It sees
+the names of your profiles and their account's domain, nothing else of them. A window being covered is
+never a reason to ask for your mouse; a drop-down still is. A ghost with a browser of its own goes on
+using that one, and yours only when you ask for it. **This one changes the screen helper**, so
+after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
+switches off and on, once.
+
 **Several reviewed PRs through one CI run.** `fleet-batch 11 12 13` says which of them can go together,
 and `--go` tests them as one, on a throwaway branch and a draft PR, so a queue of small PRs no longer
 costs a round each and two that only break together are found before they are merged. When it is green,
@@ -92,8 +102,8 @@ Reply window.
 **A ghost on a Mac keeps Use the screen after ghostfleet updates.** macOS judges the screen helper by
 the program that began its chain, and an update restarts that program. From then on every ghost was
 refused Accessibility and Screen Recording with both switches on, and sent its owner to turn on a
-switch that was not off. The helper now starts as its own program whoever starts it, and your two
-switches stay as they are: the helper itself has not changed. A ghost that is running when you
+switch that was not off. The helper now starts as its own program whoever starts it, and that
+does not touch your two switches. A ghost that is running when you
 update keeps the old way until its session restarts: turn Use the screen off and on in its Edit
 sheet. That sheet now also says when a switch is off on the Mac under a ghost that has the screen
 on, or when macOS refused its helper though both are on.

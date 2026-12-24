@@ -108,6 +108,7 @@ func disclaimSelf() {
 typealias El = AnyObject
 struct AppRef { let pid: pid_t; let name: String; let bundle: String }
 struct Shot { let image: CGImage; let frame: CGRect }
+enum Engine { case none, app, browser }   // whether an app draws with a browser engine, and whether it is a browser
 protocol Layer: AnyObject {
   var fake: Bool { get }
   func trusted() -> Bool
@@ -139,6 +140,9 @@ protocol Layer: AnyObject {
   func tapStop()
   func say(_ text: String, alert: Bool, show: Bool)
   func interactive() -> Bool
+  func engine(_ pid: pid_t) -> Engine
+  func above(_ id: UInt32) -> [CGRect]?      // the solid windows in front of it; nil when it is not on the screen
+  func screens() -> [CGRect]
 }
 
 func rect(_ L: Layer, _ e: El) -> CGRect? {
@@ -175,6 +179,7 @@ final class RealLayer: Layer {
   func conv(_ v: CFTypeRef) -> Any? {
     let t = CFGetTypeID(v)
     if t == CFStringGetTypeID() { return v as? String }
+    if t == CFURLGetTypeID() { return (v as? NSURL)?.absoluteString }
     if t == CFBooleanGetTypeID() { return CFBooleanGetValue((v as! CFBoolean)) }
     if t == CFNumberGetTypeID() { return (v as? NSNumber)?.doubleValue }
     if t == AXUIElementGetTypeID() { return v }
@@ -209,6 +214,7 @@ final class RealLayer: Layer {
     let cf: CFTypeRef
     if let b = v as? Bool { cf = b ? kCFBooleanTrue : kCFBooleanFalse }
     else if let s = v as? String { cf = s as CFString }
+    else if var p = v as? CGPoint { cf = AXValueCreate(.cgPoint, &p)! }
     else if let r = v as? NSRange { var c = CFRange(location: r.location, length: r.length); cf = AXValueCreate(.cfRange, &c)! }
     else { return AXError.illegalArgument.rawValue }
     return AXUIElementSetAttributeValue(e as! AXUIElement, a as CFString, cf).rawValue
@@ -299,7 +305,42 @@ final class RealLayer: Layer {
   func say(_ text: String, alert: Bool, show: Bool) { Banner.say(text, alert: alert, show: show) }
   func interactive() -> Bool {
     guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-    return (d["kCGSessionOnConsoleKey"] as? Bool) ?? false
+    return (d["kCGSSessionOnConsoleKey"] as? Bool) ?? false
+  }
+  // AN APP THAT CARRIES A BROWSER ENGINE, told by what is in its bundle and not by a list of names:
+  // Chromium's renderer is a helper app of its own, "<Product> Helper (Renderer).app", in the
+  // Frameworks folder of an Electron app and in Helpers inside the framework of a browser.
+  var engines: [pid_t: Engine] = [:]
+  func engine(_ pid: pid_t) -> Engine {
+    if let e = engines[pid] { return e }
+    let fm = FileManager.default
+    func renderer(_ d: URL) -> Bool { ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).contains { $0.hasSuffix("Helper (Renderer).app") } }
+    var kind = Engine.none
+    if let b = NSRunningApplication(processIdentifier: pid)?.bundleURL {
+      let fw = b.appendingPathComponent("Contents/Frameworks")
+      if renderer(fw) { kind = .app }
+      else if ((try? fm.contentsOfDirectory(atPath: fw.path)) ?? []).contains(where: {
+        $0.hasSuffix(".framework") && renderer(fw.appendingPathComponent($0).appendingPathComponent("Versions/Current/Helpers"))
+      }) { kind = .browser }
+    }
+    engines[pid] = kind
+    return kind
+  }
+  // Only where windows are and in what order: macOS gives those without the Screen Recording switch.
+  // One that is see-through is not counted, nor the menu bar, the Dock and what sits above them.
+  func above(_ id: UInt32) -> [CGRect]? {
+    var out: [CGRect] = []
+    for w in (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? [] {
+      if (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id { return out }
+      let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0, alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+      if layer >= 0, layer < 20, alpha >= 1, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) { out.append(r) }
+    }
+    return nil
+  }
+  func screens() -> [CGRect] {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+    guard CGGetActiveDisplayList(16, &ids, &n) == .success else { return [] }
+    return ids.prefix(Int(n)).map { CGDisplayBounds($0) }
   }
 }
 @_silgen_name("_AXUIElementGetWindow") func _AXUIElementGetWindow(_ e: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -322,12 +363,17 @@ final class FNode {
   var pid: pid_t = 0
   var windowId: UInt32 = 0
   var attrs: [String: Any] = [:]
+  var under: [CGRect] = []       // a window: what is in front of it
   var app: FApp? = nil
 }
 final class FApp {
   var pid: pid_t = 0, name = "", bundle = ""
   var needs = ""                 // the attribute its web content waits for: AXManualAccessibility or AXEnhancedUserInterface
+  var missing = false            // while it waits there is no web area at all (Chrome, Brave), not an empty one
+  var engine = Engine.none
   var flags: [String: Bool] = [:]
+  var seen = Set<UInt32>()       // windows whose page has been on the screen since the switch came on
+  var late: [(UInt32, () -> Void)] = []   // what a covered page did and has not said yet
   var windows: [FNode] = []
   var focused: String = ""
   let node = FNode()
@@ -353,17 +399,32 @@ final class FakeLayer: Layer {
       let app = FApp()
       app.pid = pid_t((a["pid"] as? NSNumber)?.intValue ?? 0); app.name = (a["name"] as? String) ?? ""; app.bundle = (a["bundle"] as? String) ?? ""
       app.needs = (a["needs"] as? String) ?? ""; app.focused = (a["focused"] as? String) ?? ""
+      app.missing = (a["missing"] as? Bool) ?? false; app.engine = (a["engine"] as? String) == "browser" || app.missing ? .browser : app.needs.isEmpty ? .none : .app
       app.node.role = "AXApplication"; app.node.title = app.name; app.node.pid = app.pid; app.node.app = app
       app.node.settableAttrs = ["AXManualAccessibility", "AXEnhancedUserInterface", "AXFrontmost"]
       if app.needs == "AXEnhancedUserInterface" { app.node.settableAttrs.remove("AXManualAccessibility") }
-      for w in a["windows"] as? [[String: Any]] ?? [] {
-        let n = build(w, app: app, parent: app.node, wid: UInt32((w["id"] as? NSNumber)?.intValue ?? 0))
-        n.role = "AXWindow"; n.minimized = (w["minimized"] as? Bool) ?? false
-        n.settableAttrs.formUnion(["AXMinimized", "AXMain"]); n.actions.append("AXRaise")
-        app.windows.append(n)
-      }
+      for w in a["windows"] as? [[String: Any]] ?? [] { addWindow(w, app) }
       apps_.append(app)
     }
+  }
+  func rects(_ v: Any?) -> [CGRect] {
+    (v as? [[NSNumber]] ?? []).filter { $0.count == 4 }.map { CGRect(x: $0[0].doubleValue, y: $0[1].doubleValue, width: $0[2].doubleValue, height: $0[3].doubleValue) }
+  }
+  // What happens on the Mac while the ghost works: a browser opens a window (and may take the front
+  // with it), or other windows come to cover one.
+  func simulate(_ r: Req) {
+    if str(r, "kind") == "window", let app = apps_.first(where: { $0.pid == pid_t(int(r, "pid", 0)) }), let w = r["window"] as? [String: Any] {
+      addWindow(w, app)
+      if bool(r, "front") { front = app.pid }
+    }
+    if str(r, "kind") == "cover", let n = apps_.flatMap({ $0.windows }).first(where: { Int($0.windowId) == int(r, "handle", 0) }) { n.under = rects(r["under"]); catchUp(n) }
+  }
+  func addWindow(_ w: [String: Any], _ app: FApp) {
+    let n = build(w, app: app, parent: app.node, wid: UInt32((w["id"] as? NSNumber)?.intValue ?? 0))
+    n.role = "AXWindow"; n.minimized = (w["minimized"] as? Bool) ?? false
+    n.settableAttrs.formUnion(["AXMinimized", "AXMain", "AXPosition"]); n.actions.append("AXRaise")
+    n.under = rects(w["under"])
+    app.windows.append(n)
   }
   func build(_ j: [String: Any], app: FApp, parent: FNode?, wid: UInt32) -> FNode {
     let n = FNode()
@@ -371,6 +432,7 @@ final class FakeLayer: Layer {
     n.role = (j["role"] as? String) ?? "AXGroup"; n.subrole = (j["subrole"] as? String) ?? ""
     n.title = (j["title"] as? String) ?? ""; n.desc = (j["description"] as? String) ?? ""; n.help = (j["help"] as? String) ?? ""
     n.placeholder = (j["placeholder"] as? String) ?? ""; n.ident = (j["identifier"] as? String) ?? ""
+    if let u = j["url"] as? String { n.attrs["AXURL"] = u }
     n.value = j["value"]; n.enabled = (j["enabled"] as? Bool) ?? true; n.web = n.role == "AXWebArea"
     if let f = j["frame"] as? [NSNumber], f.count == 4 { n.frame = CGRect(x: f[0].doubleValue, y: f[1].doubleValue, width: f[2].doubleValue, height: f[3].doubleValue) }
     n.actions = (j["actions"] as? [String]) ?? []
@@ -397,10 +459,31 @@ final class FakeLayer: Layer {
   func appElement(_ pid: pid_t) -> El { apps_.first { $0.pid == pid }?.node ?? FNode() }
   let sysNode = FNode()
   func systemElement() -> El { sysNode }
-  func hidden(_ n: FNode) -> Bool { guard let a = n.app, n.web, !a.needs.isEmpty else { return false }; return a.flags[a.needs] != true }
+  // A BROWSER'S COVERED PAGE, as Chrome 159 was measured: a page that has not been on the screen since
+  // the switch came on is not there at all; one that has stays, and takes presses and text, and says
+  // nothing of what they did until some of its window shows again.
+  func dark(_ n: FNode) -> Bool {
+    guard let a = n.app, a.missing, let w = a.windows.first(where: { $0.windowId == n.windowId }), n !== w else { return false }
+    return coverOf(w.windowId, w.frame).covered
+  }
+  func hidden(_ n: FNode) -> Bool {
+    guard let a = n.app, n.web, !a.needs.isEmpty else { return false }
+    if a.flags[a.needs] != true { a.seen.removeAll(); return true }
+    if a.missing && !a.seen.contains(n.windowId) { if dark(n) { return true }; a.seen.insert(n.windowId) }
+    return false
+  }
+  func catchUp(_ w: FNode) {
+    guard let app = w.app, !coverOf(w.windowId, w.frame).covered else { return }
+    let l = app.late.filter { $0.0 == w.windowId }
+    app.late.removeAll { $0.0 == w.windowId }
+    for x in l { x.1() }
+  }
+  func above(_ id: UInt32) -> [CGRect]? { apps_.flatMap { $0.windows }.first { $0.windowId == id && !$0.minimized }?.under }
+  func screens() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1440, height: 900)] }
   func kids(_ n: FNode) -> [FNode] {
     if n.role == "AXApplication" { return n.app?.windows ?? [] }
-    return hidden(n) ? [] : n.children
+    if hidden(n) { return [] }
+    return n.children.filter { !(hidden($0) && $0.app?.missing == true) }
   }
   func get(_ e: El, _ a: String) -> Any? {
     let n = e as! FNode
@@ -484,8 +567,24 @@ final class FakeLayer: Layer {
         + ((v as? Bool).map { ["value": $0] } ?? [:]))
     guard n.settableAttrs.contains(a) else { return AXError.attributeUnsupported.rawValue }
     if n.ignores.contains(a) { return 0 }
+    if dark(n) {
+      log(["ev": "page", "node": n.id, "attr": a] + (a == "AXValue" ? ["length": ((v as? String) ?? "").count] : [:]))
+      n.app?.late.append((n.windowId, { self.take(n, a, v) }))
+      return 0
+    }
+    return take(n, a, v)
+  }
+  @discardableResult func take(_ n: FNode, _ a: String, _ v: Any) -> Int32 {
     switch a {
-    case "AXManualAccessibility", "AXEnhancedUserInterface": n.app?.flags[a] = (v as? Bool) ?? false
+    case "AXPosition":
+      guard let p = v as? CGPoint else { return AXError.illegalArgument.rawValue }
+      n.frame.origin = p
+      catchUp(n)
+    // Chrome and Brave take the switch and answer kAXErrorNotImplemented all the same (measured), so
+    // the stand-in for a browser does too: whether it was taken is read back, never the answer.
+    case "AXManualAccessibility", "AXEnhancedUserInterface":
+      n.app?.flags[a] = (v as? Bool) ?? false
+      if n.app?.missing == true { return AXError.notImplemented.rawValue }
     case "AXFrontmost": if (v as? Bool) == true { front = n.pid; log(["ev": "activate", "pid": Int(n.pid)]) }
     case "AXMinimized": n.minimized = (v as? Bool) ?? false
     case "AXValue": n.value = v; if let s = v as? String { n.sel = NSRange(location: (s as NSString).length, length: 0) }
@@ -510,6 +609,7 @@ final class FakeLayer: Layer {
     log(["ev": "perform", "node": n.id, "action": action])
     guard n.actions.contains(action) else { return AXError.actionUnsupported.rawValue }
     if action == "AXRaise" { return 0 }
+    if dark(n) { log(["ev": "page", "node": n.id, "action": action]); n.app?.late.append((n.windowId, { self.react(n, action) })); return 0 }
     if n.role == "AXCheckBox" && action == "AXPress" && !n.ignores.contains(action) { n.value = Double(sval(n.value) == "1" ? 0 : 1) }
     react(n, action)
     return 0
@@ -560,6 +660,7 @@ final class FakeLayer: Layer {
   func tapStop() { tapOn = false }
   func say(_ text: String, alert: Bool, show: Bool) { banner = show ? text : ""; bannerShown = show }
   func interactive() -> Bool { true }
+  func engine(_ pid: pid_t) -> Engine { apps_.first { $0.pid == pid }?.engine ?? .none }
 }
 func + (a: [String: Any], b: [String: Any]) -> [String: Any] { a.merging(b) { _, x in x } }
 
@@ -731,6 +832,10 @@ enum Helper {
   // Apps whose accessibility this helper turned on, to give back: AXEnhancedUserInterface changes how
   // an app animates its windows, so it is undone on release; AXManualAccessibility only when it exits.
   static var woke = Set<pid_t>()
+  static var gaveUp: [UInt32: Int64] = [:]   // windows in view whose page never came, and when that was found
+  // What was last put in a field of a page, and what the field said before: a covered page goes on
+  // saying the old text, and typing on after it would drop what was just typed.
+  static var typed: [String: (before: String, now: String)] = [:]
   static var manual = Set<pid_t>()
   static var enhanced = Set<pid_t>()
 }
@@ -752,6 +857,9 @@ func handle(_ req: Req) throws -> [String: Any] {
   case "focus": try needAX(); return try focus(req)
   case "look": try needAX(); return try look(req)
   case "tree": try needAX(); return try tree(req)
+  case "page": try needAX(); return try page(req)
+  case "handback": try needAX(); return try handBack(req)
+  case "strip": try needAX(); return try strip(req)
   case "resolve": try needAX(); return try resolve(req)
   case "focused": try needAX(); return try focused(req)
   case "bg": try needAX(); return try bg(req)
@@ -790,7 +898,7 @@ func doWatch(_ req: Req) throws -> [String: Any] {
 }
 func giveBack() {
   for p in Helper.enhanced { _ = L.set(L.appElement(p), "AXEnhancedUserInterface", false) }
-  Helper.woke.subtract(Helper.enhanced); Helper.enhanced.removeAll()
+  Helper.woke.subtract(Helper.enhanced); Helper.enhanced.removeAll(); Helper.gaveUp.removeAll(); Helper.typed.removeAll()
 }
 func release() -> [String: Any] {
   W.lock.lock(); W.mode = ""; W.lock.unlock()
@@ -893,34 +1001,169 @@ func windowArg(_ req: Req, need: Bool) throws -> El? {
   throw Problem(code: "ambiguous", text: "more than one window's title has \"\(title)\" in it", extra: ["windows": names])
 }
 // AN APP THAT DRAWS ITS WINDOW WITH A BROWSER ENGINE shows nothing inside it to accessibility until it
-// is asked to: Electron by AXManualAccessibility on its app element, Chromium (and some others) by
-// AXEnhancedUserInterface, the switch a screen reader flips. Asked once per app, and its tree is given
-// a moment to be built, since it is built after the switch and not before it answers.
+// is asked to: Electron by AXManualAccessibility on its app element, Chromium by
+// AXEnhancedUserInterface, the switch a screen reader flips. A window that already shows its page is
+// left alone, and so is an app with no engine and no web area.
+//   Measured on Chrome 159 and Brave 157, each with a profile of its own:
+//   - Not asked, their window has its toolbar and tabs and NO web area at all, not an empty one.
+//   - They answer the switch with kAXErrorNotImplemented and take it all the same, so whether it was
+//     taken is read back. Trusting the answer left it on for good: nothing was written down to undo.
+//   - The page comes 2.0 s after the switch, since Chromium waits that long for it to settle.
+//   - A window manager that moves windows turns the switch off and on around each move, and the page
+//     goes away and comes back 2 s later. So a page that is missing while the switch is on is waited
+//     for again, on every call, and is not a page that is not there.
+//   - A page that has not been on the screen since the switch came on never comes: a window that is
+//     fully covered is one macOS says cannot be seen, and the browser does no work for it. Once it has
+//     been seen for a moment its page stays when it is covered again (coverOf, strip).
+let PAGE_MS = 7000, COVERED_MS = 2600, GAVE_UP_MS: Int64 = 60000
+enum Page { case shown, empty, none }
 func wake(_ w: El) {
-  let pid = L.pid(w)
-  if Helper.woke.contains(pid) { return }
-  Helper.woke.insert(pid)
+  let pid = L.pid(w), id = L.windowId(w)
+  let at0 = pageState(w)
+  if at0 == .shown || (at0 == .none && L.engine(pid) == .none) { return }
+  if let at = Helper.gaveUp[id], nowMs() - at < GAVE_UP_MS { return }
   let app = L.appElement(pid)
   // A switch someone else turned on (a screen reader) is theirs: it is neither set again nor, later,
   // turned off.
-  if (L.get(app, "AXManualAccessibility") as? Bool) != true && L.set(app, "AXManualAccessibility", true) == 0 { Helper.manual.insert(pid) }
-  if !looksEmpty(w) { return }
-  for _ in 0..<15 { usleep(100000); if !looksEmpty(w) { return } }
-  if (L.get(app, "AXEnhancedUserInterface") as? Bool) != true && L.set(app, "AXEnhancedUserInterface", true) == 0 {
-    Helper.enhanced.insert(pid)
-    for _ in 0..<15 { usleep(100000); if !looksEmpty(w) { return } }
+  func ask(_ a: String) -> Bool {
+    if (L.get(app, a) as? Bool) == true { return false }
+    return L.set(app, a, true) == 0 || (L.get(app, a) as? Bool) == true
+  }
+  if !Helper.woke.contains(pid) {
+    Helper.woke.insert(pid)
+    if ask("AXManualAccessibility") { Helper.manual.insert(pid); if waitPage(w, 1500) { return } }
+  }
+  if ask("AXEnhancedUserInterface") { Helper.enhanced.insert(pid) }
+  // A covered window is waited for a little on every call and never given up on: it may be shown at any
+  // moment, and one behind a see-through window only looks covered (coverOf).
+  let dark = isCovered(w)
+  if !waitPage(w, dark ? COVERED_MS : PAGE_MS) && !dark { Helper.gaveUp[id] = nowMs() }
+}
+// IS ANYTHING OF A WINDOW ON THE SCREEN, and if not, the smallest move that shows a strip of it. By
+// where the windows in front of it are: the screens are cut along their edges, and what none of them
+// covers is free. A strip a few points wide is enough for a browser to go on working (measured).
+//   It can say covered of a window that shows through a see-through one, since macOS does not tell
+// which are. So it only ever makes the helper wait, move the ghost's own window, or say that a press
+// cannot be read; a page that answers is believed whatever this says.
+func coverOf(_ id: UInt32, _ f: CGRect) -> (covered: Bool, to: CGPoint?) {
+  guard f.width > 0, f.height > 0 else { return (false, nil) }
+  // Not on the screen at all: minimized, or on another Space.
+  guard let over = L.above(id) else { return (true, nil) }
+  let screens = L.screens()
+  var xs = Set<CGFloat>(), ys = Set<CGFloat>()
+  for r in over + screens { xs.formUnion([r.minX, r.maxX]); ys.formUnion([r.minY, r.maxY]) }
+  let x = xs.sorted(), y = ys.sorted()
+  var best: (CGFloat, CGPoint)? = nil
+  for i in 0..<max(0, x.count - 1) {
+    for j in 0..<max(0, y.count - 1) {
+      var c = CGRect(x: x[i], y: y[j], width: x[i + 1] - x[i], height: y[j + 1] - y[j])
+      let mid = CGPoint(x: c.midX, y: c.midY)
+      guard let s = screens.first(where: { $0.contains(mid) }), !over.contains(where: { $0.contains(mid) }) else { continue }
+      let seen = c.intersection(f)
+      if !seen.isNull && seen.width >= 2 && seen.height >= 2 { return (false, nil) }
+      // Under the menu bar is no place for a window.
+      let top = s.minY + 44
+      if c.minY < top { c = CGRect(x: c.minX, y: top, width: c.width, height: c.maxY - top) }
+      if c.height <= 0 || min(c.width, c.height) < 6 || max(c.width, c.height) < 40 { continue }
+      let w = min(c.width, 24, f.width), h = min(c.height, 200, f.height)
+      let dx = f.maxX < c.minX + w ? c.minX + w - f.maxX : f.minX > c.maxX - w ? c.maxX - w - f.minX : 0
+      let dy = f.maxY < c.minY + h ? c.minY + h - f.maxY : f.minY > c.maxY - h ? c.maxY - h - f.minY : 0
+      if f.minY + dy < top { continue }
+      let far = abs(dx) + abs(dy)
+      if best == nil || far < best!.0 { best = (far, CGPoint(x: f.minX + dx, y: f.minY + dy)) }
+    }
+  }
+  return (true, best?.1)
+}
+func isCovered(_ w: El) -> Bool { rect(L, w).map { coverOf(L.windowId(w), $0).covered } ?? false }
+// A STRIP OF THE GHOST'S OWN WINDOW IS KEPT IN VIEW, so its page goes on saying what it shows. It is
+// moved behind the person's windows and never put in front of one; the ghost's side asks this only for
+// a window `open` made. With no free place the window is left where it is.
+func strip(_ req: Req) throws -> [String: Any] {
+  guard let w = try windowArg(req, need: false) else { throw Problem(code: "bad-request", text: "say which window") }
+  guard let f = rect(L, w), (L.get(w, "AXMinimized") as? Bool) != true else { return ["covered": false, "moved": false] }
+  let c = coverOf(L.windowId(w), f)
+  guard c.covered, let to = c.to else { return ["covered": c.covered, "moved": false] }
+  if L.set(w, "AXPosition", to) != 0 { return ["covered": true, "moved": false] }
+  for _ in 0..<10 { usleep(50000); if !isCovered(w) { break } }
+  let still = isCovered(w)
+  if !still { usleep(L.fake ? 0 : 200000) }
+  return ["covered": still, "moved": true]
+}
+func waitPage(_ w: El, _ ms: Int) -> Bool {
+  let end = nowMs() + Int64(L.fake ? min(ms, 300) : ms)
+  while true {
+    if pageState(w) == .shown { return true }
+    if nowMs() >= end { return false }
+    usleep(100000)
   }
 }
-// A web view with nothing in it: the sign of an engine that has not been asked.
-func looksEmpty(_ w: El) -> Bool {
-  var queue: [(El, Int)] = [(w, 0)], seen = 0
-  while !queue.isEmpty && seen < 200 {
+// The page a window shows: its first web area with something in it. A browser keeps it behind some
+// eight groups and after its whole toolbar and tab strip, whose insides are not looked through.
+func pageArea(_ w: El) -> (El?, Page) {
+  var queue: [(El, Int)] = [(w, 0)], seen = 0, empty: El? = nil
+  while !queue.isEmpty && seen < 1500 {
     let (e, d) = queue.removeFirst(); seen += 1
-    let kids = L.children(e, 50)
-    if role(L, e) == "AXWebArea" { return kids.isEmpty }
-    if d < 8 { queue.append(contentsOf: kids.map { ($0, d + 1) }) }
+    let r = role(L, e)
+    let kids = L.children(e, 100)
+    if r == "AXWebArea" { if !kids.isEmpty { return (e, .shown) }; empty = empty ?? e; continue }
+    if d < 24 && !["AXToolbar", "AXTabGroup", "AXMenuBar"].contains(r) { queue.append(contentsOf: kids.map { ($0, d + 1) }) }
+  }
+  return (empty, empty == nil ? .none : .empty)
+}
+func pageState(_ w: El) -> Page { pageArea(w).1 }
+func webInfo(_ a: El) -> [String: Any] {
+  ["url": (L.get(a, "AXURL") as? String) ?? "", "title": (L.get(a, "AXTitle") as? String) ?? ""]
+}
+// The page an element is on: the outermost web area above it, with the address of every frame in
+// between, so a page inside a page is known by both.
+func pageOf(_ e: El) -> [String: Any]? {
+  var cur: El? = e, areas: [El] = []
+  for _ in 0..<80 {
+    guard let c = cur else { break }
+    let r = role(L, c)
+    if r == "AXWebArea" { areas.append(c) }
+    if r == "AXWindow" || r == "AXApplication" { break }
+    cur = L.get(c, "AXParent").map { $0 as El }
+  }
+  guard let top = areas.last else { return nil }
+  var d = webInfo(top)
+  d["frames"] = areas.dropLast().map { (L.get($0, "AXURL") as? String) ?? "" }
+  return d
+}
+// A browser's own address bar: a text field of its toolbar and not of the page. An address typed there
+// needs an Enter that only a keyboard has, so the ghost is sent to `open` instead.
+func inAddressBar(_ e: El, _ r: String) -> Bool {
+  guard TEXT_ROLES.contains(r) || r == "AXComboBox", L.engine(L.pid(e)) == .browser else { return false }
+  var cur: El? = e
+  for _ in 0..<12 {
+    guard let c = cur else { return false }
+    let r = role(L, c)
+    if r == "AXToolbar" { return true }
+    if r == "AXWebArea" || r == "AXWindow" { return false }
+    cur = L.get(c, "AXParent").map { $0 as El }
   }
   return false
+}
+// The page a window shows now, for the window `open` made and for a press that must be on the page
+// the ghost read.
+func page(_ req: Req) throws -> [String: Any] {
+  guard let w = try windowArg(req, need: false) else { throw Problem(code: "bad-request", text: "say which window") }
+  wake(w)
+  let (a, st) = pageArea(w)
+  var d: [String: Any] = ["window": windowInfo(w), "shown": st == .shown]
+  if let a { d["page"] = webInfo(a) }
+  return d
+}
+// THE PERSON'S OWN WINDOW GIVEN BACK TO THEM: only when `from`, the browser that was just asked to
+// open an address, took the front by itself. It can put nothing else in front.
+func handBack(_ req: Req) throws -> [String: Any] {
+  let from = pid_t(int(req, "from", 0)), to = pid_t(int(req, "pid", 0)), h = UInt32(truncatingIfNeeded: int(req, "handle", 0))
+  if from == 0 || to == 0 || L.frontPid() != from { return ["front": Int(L.frontPid()), "gaveBack": false] }
+  if h != 0, let w = allWindows().first(where: { L.windowId($0) == h && L.pid($0) == to }) { _ = L.perform(w, "AXRaise"); _ = L.set(w, "AXMain", true) }
+  if from != to { _ = L.set(L.appElement(to), "AXFrontmost", true) }
+  for _ in 0..<30 where L.frontPid() != to { usleep(10000) }
+  return ["front": Int(L.frontPid()), "gaveBack": L.frontPid() == to]
 }
 func focus(_ req: Req) throws -> [String: Any] {
   guard let w = try windowArg(req, need: false) else { throw Problem(code: "bad-request", text: "say which window") }
@@ -963,6 +1206,7 @@ func look(_ req: Req) throws -> [String: Any] {
     if m != "foreground" { throw Problem(code: "not-foreground", text: "the whole screen is what the person sees: only while their mouse and keyboard are in use") }
   }
   if !L.recording() { throw Problem(code: "no-grant", text: noRecWords) }
+  if let w { wake(w) }
   let shot: Shot
   if let w {
     // A minimized window cannot be seen, and on a Mac it cannot be opened behind the others either:
@@ -982,7 +1226,7 @@ func look(_ req: Req) throws -> [String: Any] {
   var d: [String: Any] = ["png": pngOf(out).base64EncodedString(), "width": ow, "height": oh,
                           "origin": [Double(shot.frame.minX), Double(shot.frame.minY)], "size": [Double(shot.frame.width), Double(shot.frame.height)],
                           "scale": Double(ow) / Double(Swift.max(1, shot.frame.width)), "restored": false]
-  if let w { d["window"] = windowInfo(w) }
+  if let w { d["window"] = windowInfo(w); if let a = pageArea(w).0 { d["page"] = webInfo(a); if isCovered(w) { d["covered"] = true } } }
   return d
 }
 
@@ -1097,7 +1341,14 @@ func tree(_ req: Req) throws -> [String: Any] {
     }
   }
   walk(w, 0, 0)
-  return ["window": windowInfo(w), "elements": items, "truncated": items.count >= max]
+  var d: [String: Any] = ["window": windowInfo(w), "elements": items, "truncated": items.count >= max]
+  let (a, st) = pageArea(w)
+  if let a { d["page"] = webInfo(a) }
+  if L.engine(L.pid(w)) != .none {
+    if st != .shown { d["pageMissing"] = true }
+    if isCovered(w) { d["covered"] = true }
+  }
+  return d
 }
 
 // ── resolve: what is at a point, or which element a name means, before anything is done ─────────
@@ -1163,7 +1414,17 @@ func resolve(_ req: Req) throws -> [String: Any] {
     walk(w, 0)
     if hits.isEmpty { hits = offs }
     let index = int(req, "index", -1)
-    if hits.isEmpty { throw Problem(code: "not-found", text: "nothing in that window is called that") }
+    if hits.isEmpty {
+      // Not found in a browser that shows no page is not the same as not there.
+      let away = L.engine(L.pid(w)) != .none && pageState(w) != .shown
+      throw Problem(code: "not-found", text: "nothing in that window is called that", extra: away ? ["pageMissing": true, "covered": isCovered(w)] : [:])
+    }
+    // A page prints a field's label beside the field, and both are called by it. The words are not a
+    // thing to press or type into, so when one thing that is not text is left, that is the one meant.
+    if hits.count > 1 && index < 0 {
+      let things = hits.filter { role(L, $0) != "AXStaticText" }
+      if things.count == 1 { hits = things }
+    }
     if hits.count > 1 && (index < 0 || index >= hits.count) {
       throw Problem(code: "ambiguous", text: "\(hits.count) things in that window are called that: say which with index (0 is the first)",
                     extra: ["candidates": hits.map { element($0, withValue: false) }])
@@ -1174,7 +1435,9 @@ func resolve(_ req: Req) throws -> [String: Any] {
   }
   var t = element(el, withValue: false)
   t["editable"] = editable(el, role(L, el))
+  if inAddressBar(el, role(L, el)) { t["addressBar"] = true }
   var d: [String: Any] = ["target": t, "point": [Int(x.rounded()), Int(y.rounded())]]
+  if let p = pageOf(el) { d["page"] = p; if let w = windowOf(el), isCovered(w) { d["covered"] = true } }
   if let w = windowOf(el) { d["window"] = windowInfo(w) }
   return d
 }
@@ -1194,7 +1457,9 @@ func focused(_ req: Req) throws -> [String: Any] {
   guard let e = el else { throw Problem(code: "not-found", text: "nothing has the focus") }
   var t = element(e, withValue: false)
   t["editable"] = editable(e, role(L, e))
+  if inAddressBar(e, role(L, e)) { t["addressBar"] = true }
   var d: [String: Any] = ["target": t]
+  if let p = pageOf(e) { d["page"] = p; if let w = windowOf(e), isCovered(w) { d["covered"] = true } }
   if let ew = windowOf(e) { d["window"] = windowInfo(ew) }
   return d
 }
@@ -1204,6 +1469,12 @@ func focused(_ req: Req) throws -> [String: Any] {
 //   done     the app changed (a state, a field's text, its tree, a window's title, its focus, a window
 //            of the app that opened or closed)
 //   unclear  it was taken, and nothing that can be read changed
+// IN A WEB PAGE A PRESS THAT WAS TAKEN IS NEVER `none`. The browser hands the press to the page and says
+// what the page did when it next draws it, which for a covered window is not at all: measured in
+// Chrome, text put in a field, a button and a form sent all reached the page while every element went
+// on saying what it had said before. Read as "nothing happened", the same text was put in again by the
+// next way, and then the person was asked for their keyboard to type it a third time.
+let COVERED_WHY = "its window is fully covered, and a browser does not say what a covered page shows"
 func alive(_ e: El) -> Bool { L.get(e, "AXRole") != nil }
 func bg(_ req: Req) throws -> [String: Any] {
   W.lock.lock(); let p = W.paused; W.lock.unlock()
@@ -1215,6 +1486,13 @@ func bg(_ req: Req) throws -> [String: Any] {
   guard let el = Helper.byId[expect], alive(el) else { throw Problem(code: "gone", text: "it is no longer there: look again") }
   let pid = L.pid(el)
   let top = windowOf(el)
+  // THE WINDOW AND THE PAGE TOO: a tab the person changed, or a page that went on by itself, leaves
+  // the element there to press and nobody looking at it.
+  let h = int(req, "handle", 0)
+  if h != 0, let t = top, L.windowId(t) != 0, L.windowId(t) != UInt32(truncatingIfNeeded: h) { throw Problem(code: "changed", text: "it is in another window now, so nothing was pressed: look again") }
+  let onPage = pageOf(el)
+  let dark = onPage != nil && top.map(isCovered) == true
+  if let want = req["page"] as? String, !want.isEmpty, (onPage?["url"] as? String) != want { throw Problem(code: "changed", text: "that window shows another page now, so nothing was pressed: look again") }
   if (L.get(el, "AXEnabled") as? Bool) == false { return result("none", "it is disabled", false) }
   let r = role(L, el), sub = (L.get(el, "AXSubrole") as? String) ?? ""
   let pw = isPassword(r, sub)
@@ -1227,11 +1505,22 @@ func bg(_ req: Req) throws -> [String: Any] {
   var verdict: String? = nil
   for ms in [150, 250, 400] {
     usleep(useconds_t(ms * 1000))
+    // A page that is away for a moment (wake) would read as a change the press made.
+    if onPage != nil, !dark, let t = top, alive(t), Helper.enhanced.contains(pid), pageState(t) != .shown { _ = waitPage(t, 3000) }
     verdict = effect(route, el, r, req, pw, own0, snap0, pid, top)
     if verdict != nil { break }
   }
   let moved = L.frontPid() != fg0
-  if let v = verdict { return result(v, v == "unclear" ? "it changed, but not as asked" : "", moved) }
+  // A rich text box takes the text and its page is sent no input event (measured), so an editor that
+  // keeps its own copy may not know. It is told apart from a plain field by holding its text as parts.
+  if verdict == "done" && route == "value" && onPage != nil && r == "AXTextArea" && !L.children(el, 1).isEmpty {
+    return result("unclear", "the box shows the text, but it is a rich text box, and its page is not told that it changed", moved)
+  }
+  // A covered page can still say an older press while this one is asked about: that is not this one's.
+  if let v = verdict, !(dark && v == "unclear") { return result(v, v == "unclear" ? "it changed, but not as asked" : "", moved) }
+  if dark { return result("unclear", COVERED_WHY, moved) + ["covered": true] }
+  if own0 != nil && !alive(el) { return result("unclear", "it went away as it was pressed", moved) }
+  if own0 != nil && onPage != nil && route != "seltext" { return result("unclear", "the page did not show what it changed", moved) }
   if own0 != nil { return result("none", "\(routeWords(route)) was taken, and nothing it changes changed", moved) }
   return result("unclear", "", moved)
 }
@@ -1304,6 +1593,8 @@ func deliver(_ route: String, _ e: El, _ r: String, _ req: Req, _ pw: Bool, _ ow
     let err = L.set(e, "AXDisclosing", !d)
     return err == 0 ? nil : "AXDisclosing was refused (\(err))"
   case "seltext":
+    // Chrome and Brave take this for a page's field and do nothing with it (measured).
+    if L.engine(L.pid(e)) == .browser && inWeb(e) { return "a page's field takes no text at its caret from outside" }
     // Typing at the end of what the field holds, the way a keyboard would: the caret put there (or all
     // of it chosen, to replace it) and the text put in its place. An editor that keeps its own model of
     // the text hears this as typing, which a field whose whole value is set does not always.
@@ -1319,9 +1610,14 @@ func deliver(_ route: String, _ e: El, _ r: String, _ req: Req, _ pw: Bool, _ ow
     var now = text
     if !replace {
       if pw { if own0 != "#0" { return "a password field that is not empty can only be typed into with a keyboard" } }
-      else { now = (own0 ?? "") + text }
+      else {
+        var held = own0 ?? ""
+        if let t = Helper.typed[Helper.idOf(e)], t.before == held, let w = windowOf(e), isCovered(w) { held = t.now }
+        now = held + text
+      }
     }
     let err = L.set(e, "AXValue", now)
+    if err == 0 && !pw && inWeb(e) { Helper.typed[Helper.idOf(e)] = (own0 ?? "", now) }
     return err == 0 ? nil : "AXValue was refused (\(err))"
   case "keys":
     // Only a key the element itself offers as an action: Enter as AXConfirm, Esc as AXCancel. A key
@@ -1488,6 +1784,9 @@ func simulate(_ req: Req) throws -> [String: Any] {
   case "esc": W.seen(key: true, ours: false, keycode: 53, down: true, at: L.cursor())
   case "key": W.seen(key: true, ours: false, keycode: 0, down: true, at: L.cursor())
   case "mouse": W.seen(key: false, ours: false, keycode: 0, down: false, at: CGPoint(x: dbl(req, "x") ?? 0, y: dbl(req, "y") ?? 0))
+  case "window", "cover":
+    guard let f = L as? FakeLayer else { throw Problem(code: "bad-request", text: "simulate \(str(req, "kind")) is for the stand-in") }
+    f.simulate(req)
   default: throw Problem(code: "bad-request", text: "simulate esc, key or mouse")
   }
   return state()

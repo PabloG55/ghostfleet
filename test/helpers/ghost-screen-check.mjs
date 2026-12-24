@@ -507,7 +507,9 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
     is('on Windows macLocked is not asked', [null, 0], [await s.ready(), asked]);
     s.close();
   }
-  is('the Swift is untouched: macSourceHash is the one on staging', '0662cbcce0157847', macSourceHash());
+  // PINNED ON PURPOSE. Any byte of the Swift makes the owner's app stale, and they turn both of its
+  // switches on again. A red row here asks whether that is worth it, and the pull request must say so.
+  is('the Swift is the one the owner was last asked to set up again for (macSourceHash)', '3cbc327e0232efbf', macSourceHash());
 }
 {
   // THE ORDER: patterns before messages, `none` goes on, the first that works is the last tried.
@@ -995,6 +997,16 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
     is('a refusal the answer did not need leaves the answer as it was; the server is told, and the next call starts another helper', [true, false, 'accessibility', 1], [/2 windows match "W"/.test(r), /macOS refused/.test(r), c.asked.at(-1)?.refused, h.closed]);
     s.close();
   }
+  {
+    // `open` asks the helper too: refused there, it says so, and no address went to the browser.
+    const c = refusals({ built: 'current', accessibility: false, recording: true });
+    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }), windows: () => ({ ok: false, error: 'no-grant', text: AXW }) }, c.check);
+    let started = 0;
+    s.opener = { choose: () => ({ one: { name: 'Chrome', app: 'Google Chrome', profile: 'work', domain: '' } }), start: async () => { started++; return null; }, remember: () => {} };
+    const r = words(await s.call('open', { url: 'https://acme.example/orders' }));
+    is('refused as open looks at the windows: the ghost is told which switch, the server hears of it, and nothing was opened', [true, 'accessibility', 0, 1], [/names what is off on this Mac/.test(r), c.asked.at(-1)?.refused, started, h.closed]);
+    s.close();
+  }
 }
 
 // ── the ghost's tool, end to end against a stand-in server ────────────────────────────────────
@@ -1064,8 +1076,15 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const init = await m.rpc('initialize', { protocolVersion: '2025-06-18' });
   is('the tool answers initialize as an MCP server named ghost-screen', 'ghost-screen', init.result?.serverInfo?.name);
   const list = await m.rpc('tools/list');
-  is('it offers windows, focus, look, tree, click, type and done', ['windows', 'focus', 'look', 'tree', 'click', 'type', 'done'],
+  is('it offers windows, focus, look, tree, click, type and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'done'],
      (list.result?.tools || []).map(t => t.name));
+  // WHICH BROWSER: a ghost with one of its own does the web there (its section says so), and both tools
+  // have an `open`. What the screen says of its own must not send that ghost to the owner's browser.
+  const screenSays = (browser) => { const t = M.claudeMd({ name: 'Steady Heron', computer: true, screen: true, browser }); return t.slice(t.indexOf('## The screen'), t.indexOf(browser ? '## The browser' : '## Heartbeat')).replace(/\s+/g, ' '); };
+  is('a ghost with a browser of its own is told by the screen too that the web goes there, and that open is for when the owner asks for theirs; one without is told to use open',
+     [[true, true, false], [false, false, true]], [true, false].map(b => [/The web is done in your own browser/, /Only when the owner asks for theirs, use the `open` of ghost-screen/, /To go to a web address, use `open`/].map(re => re.test(screenSays(b)))));
+  if (process.platform === 'darwin') is('… and so does the tool itself', true, /If you have a browser of your own \(the ghost-browser tools\), do the web there, and use this only when the person asks for theirs/.test((list.result?.tools || []).find(t => t.name === 'open')?.description || ''));
+  else na('… and so does the tool itself', 'open is offered on a Mac only');
   const tools = Object.fromEntries((list.result?.tools || []).map(t => [t.name, Object.keys(t.inputSchema?.properties || {})]));
   is('type takes a field by its name and a window, and click and type take nothingHappened', [true, true, true, true],
      [tools.type?.includes('name'), tools.type?.includes('window'), tools.type?.includes('nothingHappened'), tools.click?.includes('nothingHappened')]);

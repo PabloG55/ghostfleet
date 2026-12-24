@@ -557,7 +557,41 @@ keyboard or the pointer while it works in the background, and no window comes to
 An app built on Electron or Chromium shows nothing inside its window until it is told someone is
 reading it: the helper sets `AXManualAccessibility` on the app, and on a browser that ignores it,
 `AXEnhancedUserInterface`, which it gives back when the ghost is done, since it changes how a
-browser draws.
+browser draws. Chrome and Brave show no page at all until then, only their toolbar and tabs; they
+answer the switch with an error and take it all the same, so the helper reads it back; and the page
+comes about two seconds later. A window that already shows its page is left alone.
+
+**A web page in Chrome or Brave** is for a ghost with no browser of its own, or for when the owner asks
+for theirs: with **Use a browser** on, the ghost does the web in its own ([browser.md](ghosts/browser.md))
+and is told so. The page is worked like any other window: its buttons, links and fields are
+listed by name, pressed with `AXPress` and filled as their value, and a form is sent by its own
+button. What differs:
+
+- **An address is opened with `open`**, never typed in the address bar, which takes an Enter only
+  from a keyboard. It runs the browser's own command (`--profile-directory`, `--new-window`), so the
+  page comes up in the owner's browser, signed in as they are, in a window of the ghost's own and
+  never in a tab of one they are using. If the browser comes to the front as it does this, the
+  person's window is put back and the ghost says so. Only `http` and `https`; not this computer, its
+  network or ghostfleet's own page. The guard is asked first, by the address without its
+  query, as for any press: one whose words say it sends or deletes waits on the owner, Skip permissions
+  lets it through the same way, and an owner's rule (`--click "Open https://acme.example/*"`) still asks.
+- **Which profile** is the person's to say. With one it is used; with more, the ghost gets the list
+  and asks once, and the answer is kept in its own folder (`.screen/browser.json`). It sees each
+  profile's name and its account's domain, never the whole address, the cookies, the passwords or the
+  history.
+- **It is sure of the window and the page before it presses.** Two windows with the same words in
+  their titles are refused, for a click at a point too, and answered with their handles. A page the
+  ghost has not read, or one that changed since, is refused until it reads it again. It never presses
+  in ghostfleet's own page, on this computer or a paired one, where the owner answers its questions.
+- **A window with nothing of it on the screen** (all of it behind solid windows) is one the browser
+  stops reporting: a page not seen since the switch came on is not there at all, and one that was
+  takes a press and says nothing of it. So the ghost's own window is moved, behind the person's, until
+  a strip of it shows in a free place at the edge of a window or of the screen. The person's own
+  windows are never moved: the ghost asks them, in a line, to let a part of it show. A press or text
+  sent to a page that cannot answer is never sent twice, and never becomes a reason to ask for the
+  mouse and keyboard.
+- **A drop-down** (`<select>`) opens a menu, which holds the mouse, so it is asked of the owner. **A
+  rich text box** (an editor) takes the text, but its page is not told, so the ghost is told to look.
 
 **Two switches, turned on by the owner** in System Settings → Privacy & Security, each for
 **Ghostfleet Screen**: **Accessibility** (to read and press) and **Screen & System Audio Recording**

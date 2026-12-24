@@ -36,6 +36,7 @@ const mod = (f) => import(pathToFileURL(path.join(SRC, f)).href);
 const GG = await mod('lib/ghost-guard.mjs');
 const G = await mod('lib/ghosts.mjs');
 const M = await mod('lib/ghosts-model.mjs');
+const S = await mod('lib/ghost-screen.mjs');
 
 try {
   // ── a script a script host is handed, and what of it can be read ──────────────────────────────
@@ -127,6 +128,36 @@ try {
   const tool = async (command) => (await sv('guard-check', { dir: sdir, tool_name: 'Bash', tool_input: { command } })).json;
   is('Use this computer on, this one off: Emitir and an unreadable script ask, and the list says it is off', ['hold', 'hold', true, false],
      [(await check(click('Emitir'))).verdict, (await tool("powershell -Command 'iex $x'")).verdict, (await listed()).computer, (await listed()).skip]);
+  // `open` AND A WEB PAGE ARE ASKED ABOUT BY THE SAME CHECK: the ghost's own tool (lib/ghost-screen.mjs
+  // Screen), as on a Mac, over a stand-in helper and browser, asking the route above. What it opened,
+  // and whether it used the person's mouse, is counted where each would happen.
+  const web = () => {
+    const did = { opened: [], mouse: 0 }, mine = { handle: 9, title: 'Acme Orders', process: 'Google Chrome', pid: 9 };
+    const at = () => ({ url: did.opened.at(-1), title: 'Acme Orders' });
+    const helper = { close() {}, request: async (op) => {
+      if (op === 'hello') return { ok: true, platform: 'mac', interactive: true, recording: true };
+      if (op === 'state') return { ok: true, front: { pid: 5 }, foreground: 5 };
+      if (op === 'windows') return { ok: true, foreground: 5, windows: [{ handle: 5, title: 'Notes', process: 'Notes', pid: 5 }, ...(did.opened.length ? [mine] : [])] };
+      if (op === 'page') return { ok: true, window: mine, page: at() };
+      if (op === 'tree') return { ok: true, window: mine, page: at(), elements: [] };
+      if (op === 'resolve') return { ok: true, window: mine, page: at(), point: [1, 1], target: { name: 'Enviar', type: 'Button', runtimeId: 'r1', automationId: '' } };
+      if (op === 'bg') return { ok: true, result: 'none', why: 'not offered' };
+      if (op === 'click') did.mouse++;
+      return { ok: true };
+    } };
+    const opener = { choose: () => ({ one: { name: 'Chrome', app: 'Google Chrome', profile: 'work', domain: '' } }), start: async (_, url) => { did.opened.push(url); return null; }, remember() {} };
+    const s = new S.Screen({ helper, check, opener, sleep: async () => {}, signedIn: () => true, locked: () => false });
+    return { did, open: (url) => s.call('open', { url }), call: (tool, a) => s.call(tool, { handle: 9, ...a }), close: () => s.close() };
+  };
+  const PLAIN = 'https://acme.example/orders', VOIDS = 'https://acme.example/orders?do=delete&id=7';
+  const heldNow = () => (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).length;
+  {
+    const w = web(), h0 = heldNow();
+    const a = await w.open(PLAIN), b = await w.open(VOIDS);
+    is('off: open is asked about like a press: an address goes through, and one that says it deletes waits on the owner and is not opened',
+       [false, true, [PLAIN], 1], [a.isError === true, b.isError === true, w.did.opened, heldNow() - h0]);
+    w.close();
+  }
   for (const h of (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
   passkey = null;
   const bare = await sv('skip', { slug: SG, on: true });
@@ -148,6 +179,26 @@ try {
      [sent.verdict, ran.verdict, plain.verdict, audits.slice(n1).map((r, i) => [r.verb, i === 1 ? /^went through under Skip permissions: /.test(r.output || '') && !/iex/.test(r.output) : r.output])]);
   const h = await check({ ...mouse }), pw = await tool('powershell -Command \'iex $x; vaultcmd /list\'');
   is('on: the person\'s mouse is still held for the owner, and a password still refused', ['hold', 'deny'], [h.verdict, pw.verdict]);
+  {
+    const w = web(), n2 = audits.length, h0 = heldNow();
+    const b = await w.open(VOIDS);
+    const opened = audits.slice(n2).filter(r => r.verb === 'ghost_skip_ran').length;
+    await w.call('tree');
+    const c = await w.call('click', { name: 'Enviar' });
+    is('on: that address is opened, audited as this switch\'s; and a Send in its page that only the person\'s mouse can press still waits on the owner, who is asked for the mouse',
+       [false, [VOIDS], 1, true, 0, 1, ['hands']], [b.isError === true, w.did.opened, opened, c.isError === true, w.did.mouse, heldNow() - h0,
+         [...new Set((json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1)?.acts?.flatMap(a => a.reasons) || [])]]);
+    w.close();
+  }
+  {
+    // The owner's own rule about a site, as they confirm one: it names what open shows them.
+    const f = path.join(sdir, '.ghost.json'), g0 = json(f);
+    fs.writeFileSync(f, JSON.stringify({ ...g0, guard: { ...g0.guard, rules: [...(g0.guard?.rules || []), rule('eeeeee', { click: 'open https://acme.example/payroll*' })] } }));
+    const w = web(), a = await w.open('https://acme.example/payroll/run'), b = await w.open(PLAIN);
+    is('on: the owner\'s own rule about an address still asks, and only about that one', [true, false, [PLAIN]], [a.isError === true, b.isError === true, w.did.opened]);
+    w.close();
+    fs.writeFileSync(f, JSON.stringify({ ...json(f), guard: g0.guard }));
+  }
   await sv('computer', { slug: SG, on: true });
   const kept = !!file()[SG]?.skip;
   await sv('computer', { slug: SG, on: false });

@@ -46437,6 +46437,14 @@ fi
 # given back; a pop-up, a right click, a Cmd key and a minimized window are never forced; a password's
 # text is never written down; with the person's hands a probe goes first, the pointer is put back,
 # one Esc stops it, and with no event tap nothing is posted at all. #NA off a Mac.
+# And a web page in the owner's own Chrome or Brave, against test/fixtures/screen/mac-fake-browser.json,
+# which answers as the real ones were measured to: NO web area until the switch is on (not an empty
+# one), an error for a switch it takes all the same, no page for a window not seen since, and a covered
+# page that takes a press and says nothing of it. What it holds: a window with no web area is woken and
+# one that shows its page is left alone; the switch is given back; a page that changed, two windows with
+# the same words, the address bar and ghostfleet's own page are refused; what was sent to a covered page
+# is not sent twice; nobody is asked for the mouse because a window is covered; and an address is opened
+# by the browser's own command, in the profile the person said, in a window of the ghost's own.
 group "Ghosts: Use the screen on a Mac works through accessibility and never posts an event in the background"
 if command -v node >/dev/null 2>&1; then
   GM="$(mktemp -d "$TEST_RUNS.$$.gm.XXXXXX")"
@@ -47383,8 +47391,10 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # test/helpers/ghost-skip-check.mjs: decide() on scripts a script host is handed and nobody can read
 # whole (run, refused for a readable click, password or guard file, or asked for a debugging port, the
 # browsers' sign-ins or an own rule), screenDecide() on a press, and lib/ghosts.mjs route() for who
-# turns the switch, where it is kept and what each press is audited as. 22 of the 29 rows were red on
-# the tree before it. Red too with one break at a time: an own rule on a press dropped (1), the
+# turns the switch, where it is kept and what each press is audited as. Three rows drive the ghost's own
+# tool against that route: `open` and a press in a web page are asked about by the same check, off and
+# on. 22 of the other 29 rows were red on the tree before it. Red too with one break at a time: `open`
+# not asking (2), the switch not reaching a press (2), an own rule on a press dropped (1), the
 # person's mouse let through (2), the closer read gone (5), its clicks (1), passwords (2), own files
 # (1), debugging port (1), cookies (1) or own rules (1) gone, an encoded command left undecoded (1), a
 # loop's second file not read (1), the switch counted without Use this computer (2), its 409 (1), its
@@ -47392,7 +47402,7 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # computer is turned on again (1), its row under another verb (1), and `fleet-ghost skip` let run (1).
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "29" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "32" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"
