@@ -208,24 +208,17 @@ is('the fixtures include free worktrees', true, freeSeen > 0);
 // removed, evaluated over counts we choose. That way the clause order (interrupted,
 // at limit, parked) and the "only when non-zero" rule are compared against the source
 // rather than against my memory of it.
+//   The `counts` statement alone, to its own `;`: the project's name before it and what waits on the
+// owner after it are not in it, and the phone carries both elsewhere.
+const LIFT = '  const counts = ';
 const hdrStmt = (() => {
-  const i = SRC.indexOf('  const header = ');
-  const j = SRC.indexOf('\n  // Same banner', i);
-  if (i < 0 || j < 0) throw new Error('grid-parity: cannot find renderGrid\'s header statement');
-  return SRC.slice(i, j);
+  const i = SRC.indexOf(LIFT);
+  const j = SRC.indexOf(';\n', i);
+  if (i < 0 || j < 0) throw new Error('grid-parity: cannot find renderGrid\'s counts statement');
+  return SRC.slice(i + LIFT.length, j);
 })();
-const hdrExpr = hdrStmt
-  .replace(/^\s*const header = /, '')
-  .replace(/;\s*$/, '')
-  .replace(/\$\{C\.\w+\}/g, '');
-// `crumb` is the sub-grid's `› <sub-lead>` after the scope — empty on the top grid, which
-// is the header the phone's count strip is compared against.
-const tuiHeader = new Function('need', 'work', 'ready', 'cut', 'limited', 'parked', 'PROFILE', 'Z', 'crumb',
-  `return (${hdrExpr});`);
-// strip the ` ghostfleet [profile:project]   ` prefix — the phone's header carries the
-// project name elsewhere; the COUNTS are what has to match.
-const tuiCounts = (n, w, r, cut, lim, park) =>
-  tuiHeader(n, w, r, cut, lim, park, 'work', 'acme-api', '').replace(/^.*?\]\s{2,}/, '');
+const hdrExpr = hdrStmt.replace(/\$\{C\.\w+\}/g, '');
+const tuiCounts = new Function('need', 'work', 'ready', 'cut', 'limited', 'parked', `return (${hdrExpr});`);
 const CASES = [
   ['a quiet fleet', 0, 0, 0, 0, 0, 0],
   ['the doc\'s example', 0, 2, 4, 0, 0, 0],
