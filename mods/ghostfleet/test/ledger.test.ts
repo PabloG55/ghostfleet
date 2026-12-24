@@ -2,7 +2,7 @@
 // request becomes an item, one judge call per answered turn closes what the final text
 // addressed, and what is left gets ONE re-prompt, never a second, never after an Esc.
 import { test, expect, mock } from 'claude-code/testing'
-import { upgradeForYou, parseLedger, askOwner, emptyLedger, listing, answerFromView, settlePerson, requestAsks, turnQuestions } from '../hooks/ledger.js'
+import { upgradeForYou, parseLedger, askOwner, emptyLedger, listing, answerFromView, settlePerson, requestAsks, turnQuestions, ownerAnswers } from '../hooks/ledger.js'
 
 const DIR = '/fleet'
 const ID = 'sess-1'
@@ -3124,4 +3124,112 @@ test('a judge that fails leaves each question with what the turn itself says', a
   await turnOf($, clock, 't1', 'stop charging a card that failed twice', HOLD)
   expect(book(w).judge.ok).toBe(false)
   expect(aboutOf(w)).toEqual([['turn', FALLBACK], ['turn', FALLBACK]])
+})
+
+// ── A NUMBER SAYS WHICH QUESTION, NEVER THAT IT WAS ANSWERED ─────────────────────────────
+// The readings, message by message in both languages, are test/run.sh's. These are the two that were
+// reported, through the engine: a list of new work typed after a turn that asked, and "si" to it.
+const THREE_ASKS = 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Should billing-svc keep the webhook log for 30 days?\n3. Should toolbox drop node 18?'
+const NEW_WORK = '1. make the header smaller 2. add a dark theme'
+const asksTyped = (w: World) => book(w).items.filter((i: any) => i.source === 'user').map((i: any) => i.text)
+
+test('a list of new work typed after three questions closes none of them, is a request each, and is no answer on record', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  // a judge that pairs each line with the question of its number: held to the same test
+  w.judge = (prompt: string) => {
+    const words = ['make the header smaller', 'add a dark theme']
+    const qs = [...prompt.matchAll(/^Q(\d+)[^:]*: /gm)].map(m => m[1]).sort((a, b) => Number(a) - Number(b)).slice(0, 2)
+    return { isAnswered: true, text: JSON.stringify({ items: [], promises: [], answered: qs.map((id, k) => ({ id: `Q${id}`, words: words[k], option: '' })) }), usage: {} }
+  }
+  w.judged = []
+  await turnOf($, clock, 't2', NEW_WORK, 'Both are in.')
+  expect(personPart(w.judged.join('\n'))).toContain('STILL OPEN FOR THE PERSON')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
+  expect(asksTyped(w)).toEqual(['plan the acme-web release', 'make the header smaller', 'add a dark theme'])
+  expect(ownerAnswers(book(w))).toEqual([])
+  // the other direction: lines that answer close theirs, each once on record as that question's
+  await clock.advance(COOLDOWN)
+  await type($, '1. yes\n2. no, 7 days')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['done', 'done', 'open'])
+  expect(ownerAnswers(book(w)).map((a: any) => [a.how, a.answer])).toEqual([['question', '1. yes'], ['question', '2. no, 7 days']])
+})
+
+test('"si" right after three yes-or-no questions answers all three and is no item of its own', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  await clock.advance(79_000)
+  await type($, 'si')
+  expect(asksOf(w).map((i: any) => [i.state, i.answer?.text])).toEqual([['done', 'si'], ['done', 'si'], ['done', 'si']])
+  expect(asksTyped(w)).toEqual(['plan the acme-web release'])
+  expect(ownerAnswers(book(w)).map((a: any) => a.how)).toEqual(['question', 'question', 'question'])
+})
+
+test('a yes is to the last thing asked: a later turn that ends on a question of its own takes it, one that asks nothing does not', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'open')
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  await turnOf($, clock, 't2', 'push the toolbox branch', 'Pushed. Shall I tag it too?')
+  await type($, 'yes')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
+  // ...and a number still names its question
+  await type($, '2')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'done', 'open'])
+  await turnOf($, clock, 't3', 'ask me again', THREE_ASKS)
+  await turnOf($, clock, 't4', 'how is the build', 'Green on every leg.')
+  await type($, 'yes')
+  expect(asksOf(w).every((i: any) => i.state === 'done')).toBe(true)
+})
+
+test('a message after a turn that offered something is on record as the answer only when it is one', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  const OFFER = 'Shipped:\n1. the login fix\n2. the export endpoint\n\nWant me to open the PR?'
+  let n = 0
+  for (const [said, on_record] of [['all pages need a footer', 0], ['si el login falla muestra el error', 0], [NEW_WORK, 0], ['open the PR', 1], ['not yet, fix the header first', 1]] as [string, number][]) {
+    await clock.advance(COOLDOWN)
+    await turnOf($, clock, `a${++n}`, `what shipped in round ${n}?`, OFFER)
+    const was = ownerAnswers(book(w)).length
+    await type($, said)
+    expect([said, ownerAnswers(book(w)).length - was]).toEqual([said, on_record])
+  }
+})
+
+test("the owner's list of new work from their phone closes no question of the turn that asked, and is an item each", async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: NEW_WORK, kind: 'owner' }))
+  await clock.advance(5_000)
+  expect(w.submitted.map(e => e.text)).toContain(NEW_WORK)
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
+  expect(asksTyped(w).slice(-2)).toEqual(['make the header smaller', 'add a dark theme'])
+})
+
+test('an answer with a word of address in it answers as it does without, and leaves no item; the same word before a request leaves the questions open', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  await type($, 'okay bro ship all')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
+  expect(ownerAnswers(book(w))).toEqual([])
+  const was = asksTyped(w).length
+  await clock.advance(COOLDOWN)
+  await type($, 'dale bro')
+  expect(asksOf(w).map((i: any) => [i.state, i.answer?.text])).toEqual([['done', 'dale bro'], ['done', 'dale bro'], ['done', 'dale bro']])
+  expect(asksTyped(w).length).toBe(was)
 })

@@ -7843,8 +7843,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 239 ] && ok "mod: ...and all 239 tests ran" \
-      || bad "mod: ...and all 239 tests ran" ">= 239 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 245 ] && ok "mod: ...and all 245 tests ran" \
+      || bad "mod: ...and all 245 tests ran" ">= 245 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -23138,6 +23138,134 @@ else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
 fi
 
+# ── the ledger: a number says which question, never that it was answered ────────────────────
+# A turn ended on questions 1, 2 and 3, and the person typed a list of NEW work, "1. make the header
+# smaller 2. add a dark theme". Matched by number alone, questions 1 and 2 closed, and the fleet's
+# memory held a request as what the owner had decided, which no lead can take back. The other way
+# round, "si" to three yes-or-no questions closed none of them and became an item of its own. Each
+# row is a table read both ways, in English and Spanish, and prints only what came out wrong: a row
+# that says "none" had every message in it right.
+group "the ledger: a number closes a question only when its words answer it, and a yes answers what a yes can"
+if command -v node >/dev/null 2>&1; then
+  ra="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const now = 20 * 86400000, out = []
+const Q = {
+  yn: 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Should billing-svc keep the webhook log for 30 days?\n3. Should toolbox drop node 18?',
+  sn: 'Tres cosas:\n\n1. ¿Mantengo el export v1 en acme-api?\n2. ¿Guardo el log de billing-svc 30 días?\n3. ¿Quito node 18 de toolbox?',
+  mix: 'Five calls:\n\n1. Should acme-api keep the v1 export?\n2. What should we call the new CLI?\n3. Which store should billing-svc use?\n   a) sqlite\n   b) postgres\n4. Should the export be CSV or JSON?\n5. When should toolbox ship?',
+  varias: 'Cinco cosas:\n\n1. ¿Mantengo el export v1 en acme-api?\n2. ¿Cómo llamamos al nuevo CLI?\n3. ¿Qué base usa billing-svc?\n   a) sqlite\n   b) postgres\n4. ¿El export sale en CSV o JSON?\n5. ¿Cuándo sale toolbox?',
+  pick: 'Two options:\n1. acme-api staging\n2. acme-web preview\nWhich one?',
+  roll: 'Which rollout for acme-web?\n1. staging first (recommended)\n2. straight to production\n3. wait a week',
+  two: 'Two calls:\n\n1. Should acme-api keep the v1 export?\n2. Should toolbox drop node 18?',
+  trio: 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Which store should billing-svc use?\n   a) sqlite\n   b) postgres\n   c) in memory\n3. Should toolbox drop node 18?',
+}
+const held = t => L.captureForYou(L.emptyLedger(), L.turnForYou(t), { at: now - 5000, turnId: 't1' }).ledger
+// what a message closed: the number of each question (its id when it has none) and the option it took
+const shut = (l, said, more = {}) => {
+  const r = L.settleQuestions(l, said, { at: now, choiceTurn: 't1', ...more })
+  return r ? r.ids.map(id => { const i = r.ledger.items.find(x => x.id === id); return (i.n || 'c') + (i.answer.option || '') }).sort().join(',') : '-'
+}
+const table = (name, rows, of = (q, said) => shut(held(Q[q]), said)) =>
+  out.push(`${name} ` + (rows.filter(([q, said, want]) => of(q, said) !== want).map(([q, said, want]) => `${JSON.stringify(said)} on ${q}: ${of(q, said)}, not ${want}`).join(' ; ') || 'none'))
+const open = (q, ...said) => said.map(t => [q, t, '-'])
+
+table('work-en', [...open('yn', '1. make the header smaller 2. add a dark theme', '1. make the header smaller\n2. add a dark theme', '1: make the header smaller\n2: add a dark theme', '1- make the header smaller\n2- add a dark theme',
+  '1. smaller header\n2. dark theme', '1. use a dark theme\n2. drop the old login page', '1. OK button is cut off', '2. all pages need a footer', '2. no dark mode when printing', '1. make the acme-api export faster', '1. the v1 export page is broken'),
+  ...open('mix', '1. make the header smaller\n2. add a dark theme\n3. a dark mode\n4. rename the login page', '1. smaller header\n2. dark theme\n3. bigger font', '3. add postgres to the acme-web docs', '5. update the docs')])
+table('work-es', [...open('sn', '1. achica el header\n2. agrega un tema oscuro', '1. arregla el login 2. modo oscuro', '1. si el login falla muestra el error', '2. todas las páginas necesitan footer', '1.- arregla el login\n2.- modo oscuro', '1. usa un tema oscuro'),
+  ...open('varias', '2. agrega un footer', '3. agrega postgres a los docs de acme-web')])
+table('loose', open('yn', '2 tests fail in the suite', '3 workers died overnight, look at why', '2.4 is out', '2:30 works for the call', 'ok for 2 days', '2 days', 'fix question 2', 'question 2 in the survey has a typo', '2. why?', 'both'))
+table('said-en', [['yn', '1', '1'], ['yn', '1 and 3', '1,3'], ['yn', '1: yes, 2: no', '1,2'], ['yn', '2: no, use JSON', '2'], ['yn', '1. keep v1', '1'], ['yn', '2. 7 days', '2'], ['yn', '2: keep it for 7 days', '2'], ['yn', '3. drop it', '3'], ['yn', '1. not yet', '1'], ['yn', '1. next Friday', '1'], ['yn', '1. yes, but only until June', '1'],
+  ['mix', '3a', '3a'], ['mix', '3 a', '3a'], ['mix', '2. call it Toolbox', '2'], ['mix', '2. Toolbox', '2'], ['mix', '4. JSON', '4'], ['mix', '4. both', '4'], ['mix', '5. next week', '5'], ['mix', '3. neither, keep it in memory', '3']])
+table('said-es', [['sn', '2 y 4', '2'], ['sn', 'sí al 3', '3'], ['sn', 'no al 2', '2'], ['sn', '1. sí\n2. no, 7 días\n3. dale', '1,2,3'], ['sn', '2. déjalo 30 días', '2'], ['sn', '3. todavía no', '3'], ['sn', '1. hazlo', '1'], ['varias', '2. llámalo Toolbox', '2'], ['varias', '4. JSON', '4'], ['varias', '5. el viernes', '5']])
+table('named', [['mix', '3. postgres', '3b'], ['mix', '3. use postgres because it is backed up', '3b'], ['mix', '3. the second one', '3b'], ['varias', '3. la b', '3b'], ['varias', '3. postgres', '3b']])
+// what is on record is all they said: the amount after a comma is no line about question 7
+out.push('record ' + ['2. no, 7 days', '2: no, 7 días y sin backup'].map(t => L.settleQuestions(held(Q.yn), t, { at: now, choiceTurn: 't1' }).ledger.items.filter(i => i.answer).map(i => i.answer.text).join('+')).join(' | '))
+table('line', [['yn', '1 yes 2 no', '1,2'], ['yn', '1. no 2. yes 3. later', '1,2,3'], ['varias', '1. sí 2. Toolbox 3. b', '1,2,3b']])
+table('mixed', [['yn', '1. yes\n2. add a dark theme', '1'], ['yn', '1. fix the login page\n2. yes', '2'], ['mix', '2. call it Toolbox\n3. make the header smaller', '2'], ['sn', '1. sí\n2. agrega un tema oscuro', '1']])
+// a bare yes: every yes-or-no question, and never a which, an either-or, or options
+table('yes', [['yn', 'yes', '1,2,3'], ['yn', 'si', '1,2,3'], ['sn', 'sí', '1,2,3'], ['sn', 'dale', '1,2,3'], ['mix', 'yes', '1'], ['varias', 'si', '1'], ['yn', 'yes to all', '1,2,3'], ['sn', 'sí a todo', '1,2,3']])
+table('yes-not', [...open('mix', '2. yes', '3. yes', '4. yes', '3'), ...open('pick', 'yes', 'sí'), ['mix', 'yes to all', '1'], ['varias', 'sí a todo', '1']])
+table('yes-ok', open('yn', 'ok', 'okay', 'vale'))
+// ...unless the option it means is on the record as the recommended one
+const card = L.claimCards(L.askOwner(L.emptyLedger(), [
+  { question: 'Turn off the old acme-api v1 routes this Friday, or wait a month?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why: 'Two toolbox scripts still call v1.' },
+  { question: 'Which store should billing-svc use for the webhook log?', options: ['sqlite', 'postgres'], recommend: 'b', why: 'postgres is already backed up.' }], { nowMs: now - 5000 }).ledger, 't1', 0).ledger
+out.push('cards ' + ['yes', 'sí', '1. yes', '1 b', 'ok', '1'].map(t => shut(card, t)).join(' '))
+// how sure it is that the questions were the last thing asked: 'one' is a turn with one question only
+const lone = held('One call:\n\n1. Should toolbox drop node 18?')
+out.push('scope ' + ['all', 'one', ''].map(yes => `${shut(held(Q.yn), 'yes', { yes })}/${shut(lone, 'yes', { yes })}`).join(' '))
+// the one question whose options are numbers
+table('choice', [['pick', '2', 'c2'], ['pick', 'ok go with 2', 'c2'], ['pick', 'la 2', 'c2'], ['pick', '2 but only on staging', 'c2'], ['pick', '1 and 2', 'c']])
+table('choice-not', open('pick', '1. make the header smaller\n2. add a dark theme', 'add 2 more tests', '2 tests fail in the suite', 'page 2 is broken'))
+// a word of address, a please: the same answer with it and without
+table('filler', [['roll', '1 bro', 'c1'], ['roll', '2 pls', 'c2'], ['roll', 'dale bro', 'c1'], ['two', 'dale bro', '1,2'], ['two', 'yes please', '1,2'], ['two', 'sí porfa', '1,2'], ['two', 'hey man, yes', '1,2'], ['two', 'bro 2', '2'], ['trio', '1. yes bro\n2. b pls\n3. not yet man', '1,2b,3'], ['trio', '1 sí porfa, 3 no hermano', '1,3']])
+table('filler-not', [...['yn', 'two', 'trio', 'roll'].flatMap(q => open(q, 'okay bro ship all', 'instala el arreglo', 'si pero mañana', 'ya reinicie la maquina', 'yes bro fix the login', 'dale, arregla el login porfa', 'please add a dark theme', 'bro')),
+  ...['yn', 'two', 'trio'].flatMap(q => open(q, 'no bro', 'ok bro', 'vale bro', 'ok thanks man', '1. bro arregla el queue 2. el boton no sirve', '1. please make the header smaller\n2. bro add a dark theme', '2 pls fix the header', 'bro 2 tests fail'))])
+// one yes said twice, or said to all of them; and "los dos" is two, "a las dos" is a time
+table('twice', [['two', 'si dale', '1,2'], ['two', 'ya bro dale a los dos', '1,2'], ['two', 'yes do both', '1,2'], ['two', 'yes, both of them', '1,2'], ['two', 'yes to both', '1,2'], ['two', 'dale a todo', '1,2'], ['yn', 'yes to all of them', '1,2,3'], ['sn', 'sí, dale a los tres', '1,2,3'], ['trio', 'si dale', '1,3']])
+table('twice-not', [...open('two', 'dale a las dos', 'todo ok', 'all good', 'yes to all but 2', 'do both fixes', 'yes and add a dark theme', 'ya'), ...open('yn', 'yes do both', 'dale a los dos')])
+// a line that says not yet, or the same as the one before it
+table('same', [['trio', '1 si, 2 todo, 3 no todavia', '1,2,3'], ['trio', '1 sí y 3 también', '1,3'], ['trio', '1 yes, 3 too', '1,3'], ['trio', '1 no, 3 tampoco', '1,3'], ['two', '1 sí y 2 también', '1,2'], ['two', '1 no todavía 2 yes', '1,2'], ['trio', 'la 1 dale', '1']])
+table('same-not', [['trio', '2 b, 3 también', '2b'], ['trio', '3 también', '-'], ['trio', '1 sí, 3 tampoco', '1'], ['two', '1. make it blue\n2. también', '-'], ['two', '1 yes but only until June y 2 también', '1'], ['two', 'el 2 de mayo', '-'], ['two', 'la 2 no sirve', '-']])
+// the option of the one question, by its place; and "2 no" turns the second down
+table('place', [['roll', 'la primera', 'c1'], ['roll', 'the first one', 'c1'], ['roll', 'la 1 dale', 'c1'], ['roll', 'the second one pls', 'c2']])
+table('place-not', open('roll', '2 no', 'la 2 no sirve', 'wait', 'la primera pagina no carga', 'the first page is broken', 'production is down', 'primero arregla el login'))
+// what goes on record is what they wrote, filler and all, and what "también" repeats
+const kept = (q, said) => (L.settleQuestions(held(Q[q]), said, { at: now, choiceTurn: 't1' }) || { ledger: { items: [] } }).ledger.items.filter(i => i.answer).map(i => i.answer.text).join(' + ')
+out.push('kept ' + [kept('mix', '2. call it Buddy'), kept('mix', '2. Buddy'), kept('two', 'dale bro'), kept('two', '1 sí y 2 también')].join(' | '))
+// the message, kept as what it asks for
+out.push('asks ' + ['1. make the header smaller 2. add a dark theme', '1. yes\n2. add a dark theme', '1. wait 2 days'].map(t => L.requestAsks(t).join('+')).join(' | '))
+// /ledger tells them to type "2: your answer", and a list of new work typed so closed its rows
+const rows = { ...L.emptyLedger(), seq: 5, items: ['Rotate the acme-web staging key', 'Should billing-svc keep the log for 30 days?'].map((text, k) => ({ id: String(k + 2), text, at: now - 9000, turnId: `o${k}`, state: 'open', source: 'question', via: 'judge' })) }
+const seen = t => (L.answerFromView(rows, t, { at: now, view: { ids: ['2', '3'], yours: 2, chat: 'front' } }) || { ids: [] }).ids.join(',') || '-'
+out.push('view ' + ['1: make the header smaller\n2: add a dark theme', '1: agrega un tema oscuro', '2: next week', '2: fix it next week', '1: done, rotated it'].map(seen).join(' '))
+const two = t => (L.answerFromView(rows, t, { at: now, view: { ids: ['2', '3'], yours: 2, chat: 'front' } }) || { ids: [] }).ids.join(',') || '-'
+out.push('view-plain ' + ['2 bro', '1. done bro', 'dale bro a los dos', 'yes do both', '1: bro arregla el queue\n2: please add a dark theme', 'okay bro ship all'].map(two).join(' '))
+// a judge that pairs a line of new work with the question of its number is held to the same test
+const judged = (said, words) => { const r = L.settleByPerson(held(Q.mix), [{ id: '1', words }], { nowMs: now, said, shown: ['1'] }); return r.ids.join(',') || r.refused.map(x => x.why).join(';') }
+out.push('judge ' + [judged('1. make the header smaller\n2. add a dark theme', 'make the header smaller'), judged('1. keep it until June\n2. add a dark theme', 'keep it until June')].join(' | '))
+console.log(out.join('\n'))
+NODE
+)"
+  rav() { grep "^$1 " <<< "$ra" | head -1 | cut -d' ' -f2-; }
+  is "a numbered list of new work, typed after a turn that asked, closes none of its questions" "none" "$(rav work-en)"
+  is "...nor does one in Spanish" "none" "$(rav work-es)"
+  is "...nor a count, a version, a time, a question back, or \"both\" of three" "none" "$(rav loose)"
+  is "a line that answers still closes its question: the number, a yes or no, the option, a time, an amount, a name" "none" "$(rav said-en)"
+  is "...and in Spanish" "none" "$(rav said-es)"
+  is "an option named by its own word is on record as that option" "none" "$(rav named)"
+  is "an amount after a comma stays in the answer on record, and is no line about question 7" "2. no, 7 days | 2: no, 7 días y sin backup" "$(rav record)"
+  is "answers run together on one line are one each" "none" "$(rav line)"
+  is "one line answers and the next asks for something new: only the first question closes" "none" "$(rav mixed)"
+  is "a bare yes answers every yes-or-no question the turn asked, \"si\" too, and \"yes to all\" does" "none" "$(rav yes)"
+  is "...and no question that asks which, offers two things or lists options" "none" "$(rav yes-not)"
+  is "...and an \"ok\" to several is an acknowledgement" "none" "$(rav yes-ok)"
+  is "...but a card's recommended option is what a yes means; an ok and a bare number pick none" "1a,2b 1a,2b 1a 1b - -" "$(rav cards)"
+  is "a yes speaks to several only when they were the last thing asked, and to none once something else was" "1,2,3/1 -/1 -/-" "$(rav scope)"
+  is "the one question whose options are numbers takes its number as a pick; two of them is both, not the last" "none" "$(rav choice)"
+  is "...and never from a list of new work, a count or a page" "none" "$(rav choice-not)"
+  is "a word of address or a please changes no answer: bro, man, pls, porfa, before or after it" "none" "$(rav filler)"
+  is "...and makes none of a request, a report, a no to several, or itself" "none" "$(rav filler-not)"
+  is "a yes said twice, or said to both or to all, is the one yes" "none" "$(rav twice)"
+  is "...and not with work after it, to two of three, or as a time (a las dos)" "none" "$(rav twice-not)"
+  is "\"no todavía\" answers its own number, and \"también\" says the yes or no of the line before" "none" "$(rav same)"
+  is "...and nothing after an option, a condition or a request, or on its own" "none" "$(rav same-not)"
+  is "the one question's option by its place: la primera, the second one, la 1 dale" "none" "$(rav place)"
+  is "...and not by \"2 no\", which turns it down, a word that answers anything, or a sentence about it" "none" "$(rav place-not)"
+  is "what goes on record is what they wrote, and what \"también\" repeats" \
+     "2. call it Buddy | 2. Buddy | dale bro + dale bro | 1 sí + 2 también (sí)" "$(rav kept)"
+  is "the message is kept as the requests in it, each its own, less a line that only answers" \
+     "make the header smaller+add a dark theme | add a dark theme | 1. wait 2 days" "$(rav asks)"
+  is "/ledger's own colon form: new work closes no row, in either language, and words that answer still do" "- - 3 3 2" "$(rav view)"
+  is "...and the list /ledger printed reads past the same words, and takes no request for it" "3 2 2,3 2,3 - -" "$(rav view-plain)"
+  is "a judge that pairs a line of new work with question 1 is refused; one that quotes an answer is not" \
+     "its line is a request of its own | 1" "$(rav judge)"
+else
+  skip "the ledger: a number closes a question only when its words answer it, and a yes answers what a yes can" "node missing"
+fi
+
 group "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that"
 if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   SWD="$(mktemp -d)" && SWD="$(cd "${SWD:?}" && pwd -P)"
@@ -23364,7 +23492,7 @@ const open3 = '2:open,5:open,7:open/2:open,5:open,7:open'
 say('work', ['1. fix the login page\n2. add a dark mode', 'please do these:\n1. fix the login page\n2. add a dark mode', '1. fix the login page', '1- fix the login page',
   '1. use a dark theme\n2. drop the old login page', '3. a dark mode', 'row 3 is misaligned in the table'].filter(t => shut(t) !== open3).map(t => t.replace(/\n/g, ' ')).join('|') || 'none')
 say('said', ['1. yes', '3. b', '2: next week'].map(shut).join(' '))
-say('unlisted', state(L.settlePerson(l, '1', { at: now, choiceTurn: 't7', view: null })))
+say('unlisted', ['1 b', '1'].map(t => state(L.settlePerson(l, t, { at: now, choiceTurn: 't7', view: null }))).join(' '))
 let over = 0, lead = 0, named = 0
 const s = L.ledgerSummary(l, now)
 for (const x of [s, { ...s, judgeFailing: 'reply was not the JSON asked for' }]) for (let c = 2; c <= 140; c++) {
@@ -23394,7 +23522,8 @@ NODE
   is "a numbered list of new work typed after it closes none of its rows, right after or a turn later" "none" "$(ovv work)"
   is "...while \"1. yes\", \"3. b\" and \"2: next week\" answer theirs in both" \
      "2:done,5:open,7:open/2:done,5:open,7:open 2:open,5:open,7:done/2:open,5:open,7:done 2:open,5:done,7:open/2:open,5:done,7:open" "$(ovv said)"
-  is "...and with no list printed, a number is the last turn's as before" "2:open,5:open,7:done" "$(ovv unlisted)"
+  is "...and with no list printed, a number is the last turn's as before; alone, under options, it picks none" \
+     "2:open,5:open,7:done 2:open,5:open,7:open" "$(ovv unlisted)"
   is "the band: fits every width on one row, their count first, /ledger named from 24 columns" "0/0/0" "$(ovv band)"
   is "/ledger at 34 columns has no line past them, nor has its \"all\"" "0/0" "$(ovv narrow)"
   is "someone else's task, an instruction to them and a bare name are nobody's question here, nor a promise" "/0" "$(ovv others)"
