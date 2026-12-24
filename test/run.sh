@@ -6068,9 +6068,11 @@ group "every backgrounded daemon is registered for teardown"
 # pipe sweep further down: a line that backgrounds fleet-serve must be followed within
 # three lines by a SERVE_PIDS registration. Reported as the LINE NUMBERS, because "3" tells
 # you nothing about which.
+#   `n+0` because an awk subscript is a STRING, and NR > "9999" compares as text: line 10000 sorts
+# before it, so a start on 9999 read as unregistered. It took a shard whose copy put one there.
 SVSWEEP="$(awk '
   /fleet-serve\.mjs/ && /&[[:space:]]*$/ && !/^[[:space:]]*#/ { start[NR]=1 }
-  { for (n in start) if (NR > n && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
+  { for (n in start) if (NR > n+0 && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
   END { for (n in start) printf "%s ", n }' "$0" | tr -s ' ')"
 is "no unregistered daemon start" "" "$(printf '%s' "${SVSWEEP% }")"
 # ...and every one of them names this run, or a killed run leaves it where no sweep looks.
@@ -8780,6 +8782,38 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
      "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$NEW" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
   rm -f "$RTF/$RS.master.rotation.json"
 
+  # ── a full start: two automatic compactions in a row that each left it over 60% full ──
+  # Of the size it compacted AT, which the boundary row records, since the ceiling is the
+  # session's own. Rows as claude writes them: the boundary, then the first call after it.
+  #   rtight <case> '<trigger> <size it compacted at> <what the next call held>'...  -> the reason, or -
+  # Each case is a slot and a file of its own.
+  rtight() {
+    local c="$1"; shift
+    node -e '
+      const [f, now, ...cs] = process.argv.slice(1), at = k => new Date(Number(now) - 3600000 + k * 60000).toISOString();
+      const call = (t, n) => ({ parentUuid: null, isSidechain: false, type: "assistant", timestamp: t, message: { model: "claude-opus-5-6", role: "assistant", content: [], usage: { input_tokens: 4, cache_read_input_tokens: n - 1004, cache_creation_input_tokens: 1000, output_tokens: 9 } } });
+      const rows = [{ type: "user", timestamp: at(0), message: { role: "user", content: "go" } }];
+      cs.forEach((c, k) => { const [trigger, pre, left, kept] = c.split(" ");
+        rows.push({ parentUuid: null, isSidechain: false, type: "system", subtype: "compact_boundary", timestamp: at(k + 1), compactMetadata: { trigger, preTokens: Number(pre), postTokens: 3087 } });
+        if (kept) rows.push(call(at(k), Number(kept)));                 // a row the compaction kept, from before it
+        rows.push({ ...call(at(k + 1), 2000), isSidechain: true });     // a subagent call is not this context
+        if (left) rows.push(call(at(k + 1), Number(left))); });
+      require("fs").writeFileSync(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n");' "$RT/$c.jsonl" "$NOW" "$@"
+    rtsaid "$c"
+  }
+  rtsaid() { R check --no-card --dir "$RTF" --sock "$RS" --slot "$1" --id "$NEW" --transcript "$RT/$1.jsonl" | grep -o '2 compactions in a row.*full' || echo -; }
+  RTY="2 compactions in a row left it over 60% full"
+  is "full start: two in a row that left 64% and 67% are a reason" "$RTY" "$(rtight tight1 'auto 267000 171000' 'auto 267000 180000')"
+  R later --dir "$RTF" --sock "$RS" --slot tight1 >/dev/null
+  is "...which not-now puts off like any other"                     "-"    "$(rtsaid tight1)"
+  is "...one that left 58% breaks the row"                          "-"    "$(rtight tight2 'auto 267000 155000' 'auto 267000 180000')"
+  is "...one compaction is not two"                                 "-"    "$(rtight tight3 'auto 267000 180000')"
+  is "...the last two count, not an earlier one"                    "$RTY" "$(rtight tight4 'auto 267000 90000' 'auto 267000 171000' 'auto 267000 180000')"
+  is "...the share is of the session's OWN ceiling"                 "-"    "$(rtight tight5 'auto 900000 171000' 'auto 900000 180000')"
+  is "...one typed by a person was not at the ceiling"              "-"    "$(rtight tight6 'manual 267000 171000' 'auto 267000 180000')"
+  is "...a row kept from before it is not what it left"             "-"    "$(rtight tight7 'auto 267000 90000 266000' 'auto 267000 90000 266000')"
+  is "...and with no call since, nothing is known yet"              "-"    "$(rtight tight8 'auto 267000 171000' 'auto 267000')"
+
   # ── the project's setting ────────────────────────────────────────────────
   RFP() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" "$ROOT/bin/fleet-project" "$@" 2>&1; }
   RFP set acme-api rotate-at '20 turns' >/dev/null; rc=$?
@@ -8887,6 +8921,185 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "${RT:?}"
 else
   skip "rotation" "node or jq missing"
+fi
+
+# ── a conversation copied under a new id, in its own process ──
+# Claude's other-organization dialog ("Copy to <account> and continue") and /branch go on in a
+# copy with a new id, without a relaunch. SessionEnd files the OLD id as what the slot ended on, so
+# a crash resumed the conversation the slot had left; the open items stayed in a ledger nobody
+# read again; and a copy with all the original's weight was new by its own first line. Seen on a
+# Linux host: .last names the old id, the process's note names the new, and the new ledger has
+# items of its own by the time anybody looks, which is the first fixture here.
+#   EVERY CASE IS A FLEET DIR AND A PROFILE OF ITS OWN (cpstate), so nothing is ever cleared: a
+# session of a fleet exports the live CLAUDE_FLEET_DIR, and an rm through that name in a run whose
+# own export was missing would empty the live fleet.
+group "a conversation copied in its own process takes its slot's resume target, items and age along"
+CP="$(mktemp -d "$TEST_RUNS.$$.copy.XXXXXX")"
+if [ -d "$CP" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  CP="$(cd "${CP:?}" && pwd -P)"; mkdir -p "$CP/wt" "$CP/home"
+  CPS=cf-acme-api; CPC=""; CPN=0
+  CO=aaaaaaaa-1111-4111-8111-0000000000c0     # the conversation the slot was in
+  CN=bbbbbbbb-2222-4222-8222-0000000000c1     # the copy it went on in
+  CX=cccccccc-3333-4333-8333-0000000000c2     # neither
+  # As a fleet command run for this case, and never for the fleet the suite may itself run in.
+  cpenv() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$CP/home" CLAUDE_FLEET_KNOW=off \
+              CLAUDE_FLEET_DIR="$CPC/fleet" CLAUDE_CONFIG_DIR="$CPC/cfg" FLEET_PROC_ROOT="$CPC/proc" "$@"; }
+  cpres()  { cpenv "$ROOT/bin/fleet-hibernate" --resolve "$CPS" "${1:-master}" 2>/dev/null | cut -d$'\x1f' -f1; }
+  cpstat() { cpenv "$ROOT/bin/fleet-rotate" -s "$CPS" master --status 2>&1; }
+  cpid()   { jq -r .id "$CPC/fleet/$CPS.master.last" 2>/dev/null; }
+  cpown()  { cut -f1 "$CPC/fleet/$CPS.master.owner"; }
+  cplast() {   # what .last says: when it ended, the id, the agent
+    printf '{"id":"%s","ts":%s,"agent":"%s","sock":"%s","slot":"master","cwd":"%s","transcript":""}\n' \
+      "${2:-$CO}" "${1:-$(date +%s)}" "${3:-claude}" "$CPS" "$CP/wt" > "$CPC/fleet/$CPS.master.last"
+  }
+  cpnote() { cpenv LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" "$CPS" "$1" "$2" "$CP/wt" >/dev/null; }   # slot id
+  cppane() {   # slot command: a fresh pane
+    tmux -L "$CPS" kill-session -t "=$1" 2>/dev/null
+    tmux -L "$CPS" new-session -d -s "$1" -c "$CP/wt" -x 80 -y 24 "$2" 2>/dev/null
+    wait_for 5 "the $1 pane" "tmux -L '$CPS' list-panes -t '$1'"
+  }
+  cpitems() { jq -r '.items[] | "\(.id) \(.state) \(.text)"' "$CPC/fleet/$1.ledger" 2>/dev/null; }
+  cpcame()  { jq '[.items[] | select((.movedFrom.dir // "") | startswith("copied from"))] | length' "$CPC/fleet/$CN.ledger" 2>/dev/null; }
+  cpsum()   { cksum "$CPC/fleet/$CO.ledger" "$CPC/fleet/$CN.ledger" | cut -d' ' -f1,2 | paste -sd' ' -; }
+  # A new case. $1 is the stamp the copied rows carry: requestSessionId (the dialog's, on its
+  # replies), forkedFrom (/branch's, on every row) or none; $2 "gone" leaves out the original's file.
+  cpstate() {
+    CPN=$((CPN+1)); CPC="$CP/case$CPN"
+    CPD="$CPC/cfg/projects/$(printf '%s' "$CP/wt" | sed 's/[^A-Za-z0-9]/-/g')"
+    mkdir -p "$CPC/fleet" "$CPC/cfg/sessions" "$CPC/proc" "$CPD"
+    node -e '
+      const fs = require("fs"), [dir, fleet, o, n, stamp, gone] = process.argv.slice(1), D = 86400000, now = Date.now();
+      const at = d => new Date(now - d * D).toISOString(), put = (f, rows) => fs.writeFileSync(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+      if (!gone) put(`${dir}/${o}.jsonl`, [{ type: "user", timestamp: at(13.5), message: { role: "user", content: "start on acme-api" } }]);
+      const from = stamp === "forkedFrom" ? { forkedFrom: { sessionId: o, messageUuid: "u1" } } : stamp === "requestSessionId" ? { requestSessionId: o } : {};
+      // The copy opens on a line of its own, then the rows from the last compaction on. What a
+      // message SAYS is not a stamp, whatever it quotes.
+      put(`${dir}/${n}.jsonl`, [{ type: "queue-operation", timestamp: at(0) },
+        { type: "assistant", timestamp: at(2.5), ...from, message: { role: "assistant", content: [{ type: "text", text: `"requestSessionId":"${o}"` }] } }]);
+      const item = (id, text, state, more = {}) => ({ id, text, at: now - 3 * D + Number(id), state, source: "user", ...more });
+      fs.writeFileSync(`${fleet}/${o}.ledger`, JSON.stringify({ v: 1, seq: 5, items: [
+        item("1", "Draft the acme-api 1.2 release notes", "open"), item("2", "Bump billing-svc to node 24", "done"),
+        item("3", "Which region holds the toolbox backups?", "waiting", { context: "the billing-svc restore needs it", progress: { at: 1, reason: "waits on the person" } }),
+        item("4", "Check the  scratch CI.", "open"), item("5", "Move acme-web off v1", "not-done")] }));
+      fs.writeFileSync(`${fleet}/${n}.ledger`, JSON.stringify({ v: 1, seq: 2, items: [
+        { ...item("1", "check the scratch CI", "done"), at: now }, { ...item("2", "Rename the acme-web export button", "open"), at: now }] }));' \
+      "$CPD" "$CPC/fleet" "$CO" "$CN" "$1" "${2:-}"
+    cplast
+    printf '{"claude":{"id":"%s","ts":1},"codex":{"id":"x","ts":1}}\n' "$CO" > "$CPC/fleet/$CPS.master.convs.json"
+    printf '%s\t1\n' "$CO" > "$CPC/fleet/$CPS.master.owner"
+  }
+  cppane master "sleep 600"
+
+  # ── the state found on the Linux host, put right by the question that failed there ──
+  cpstate requestSessionId; cpnote master "$CN"
+  CPO="$(cpstat)"
+  is "Linux: fleet-rotate --status measures the running conversation" "fleet-rotate: master is on $CN" "$(head -1 <<< "$CPO")"
+  is "copy: ...as old as the conversation it continues"   "yes" "$(grep -q ' 13d old .*due (13 days)' <<< "$CPO" && echo yes || echo "$CPO")"
+  is "copy: the next relaunch resumes the copy"           "$CN" "$(cpid)"
+  is "...switching agents and back comes back to it"      "$CN x" "$(jq -r '"\(.claude.id) \(.codex.id)"' "$CPC/fleet/$CPS.master.convs.json" 2>/dev/null)"
+  is "...and a placement that named the old one names it" "$CN" "$(cpown)"
+  is "copy: what was open or waiting is in the new ledger after its own; not the done, the given up, or the one it has" \
+     "1 done check the scratch CI|2 open Rename the acme-web export button|3 open Draft the acme-api 1.2 release notes|4 waiting Which region holds the toolbox backups?" \
+     "$(cpitems "$CN" | paste -sd'|' -)"
+  is "...the waiting one with its context, and where it came from" "the billing-svc restore needs it|waits on the person|copied from $CO|3" \
+     "$(jq -r '.items[3] | [.context, .progress.reason, .movedFrom.dir, .movedFrom.id] | join("|")' "$CPC/fleet/$CN.ledger" 2>/dev/null)"
+  # Offered for review, not taken as plainly open: nobody closed anything in the ledger left behind.
+  cpreview() { node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.parseLedger(fs.readFileSync('$CPC/fleet/$CN.ledger', 'utf8')); $1
+    console.log(L.reviewNote(l).split('\n').slice(1).join(' ').split(',')[0] || '-');" 2>&1; }
+  is "...the session is asked to check the two that came, and not its own" "2 items (3-4) came from the earlier conversation" "$(cpreview '')"
+  is "...once: told, it is not asked again"               "-" "$(cpreview 'l = L.markReviewTold(l, 1);')"
+  is "...and never about one it has closed"               "1 item (4) came from the earlier conversation" "$(cpreview "l.items[2].state = 'done';")"
+  is "...and the old ledger owes none of them"            "1 moved|2 done|3 moved|4 moved|5 not-done" "$(cpitems "$CO" | cut -d' ' -f1,2 | paste -sd'|' -)"
+  is "...said in the log, once"                           "1" "$(grep -c "its process is in $CN, not $CO" "$CPC/fleet/slot-claim.log" || true)"
+  CPB="$(cpsum)"; cplast; cpres >/dev/null
+  is "copy: a second pass over the same state adds nothing" "$CPB $CN" "$(cpsum) $(cpid)"
+
+  # By hand, for a session restarted before its first turn on this code: the same carry.
+  cpstate requestSessionId
+  is "carry --copied: the same two, and the same question" "carried 2 item(s) 2 items (3-4) came from the earlier conversation" \
+     "$(cpenv node "$ROOT/lib/rotate.mjs" carry --dir "$CPC/fleet" --slot master --from "$CO" --to "$CN" --copied) $(cpreview '')"
+
+  # ── /branch stamps its rows another way ──
+  cpstate forkedFrom; cpnote master "$CN"; cpres >/dev/null
+  is "/branch: the target and the items follow the same"  "$CN 2" "$(cpid) $(cpcame)"
+
+  # ── the age, when the original is gone, and when nothing says there was one ──
+  cpstate requestSessionId gone; cpnote master "$CN"
+  is "age: with the original's file gone, from the oldest row copied" "2d old" "$(grep -oE '[0-9]+d old' <<< "$(cpstat)" || true)"
+  cpstate requestSessionId; cpnote master "$CN"
+  jq -n --arg id "$CN" --argjson now "$(( $(date +%s) * 1000 ))" --argjson n "$(wc -c < "$CPD/$CN.jsonl")" \
+    '{id:$id, compactions:4, offset:$n, first:$now}' > "$CPC/fleet/$CPS.master.rotation.json"
+  is "age: a measurement made before this is dated again, its count kept" "4 compactions 13d old" \
+     "$(grep -oE '4 compactions|[0-9]+d old' <<< "$(cpstat)" | paste -sd' ' -)"
+
+  # ── no stamp: the target follows the note, and nothing is guessed ──
+  cpstate none; cpnote master "$CN"; CPB="$(cpsum)"
+  is "no stamp: its age is its own"                       "m old, not due" "$(sed -nE 's/.* [0-9]+(m old) .*: (not due)$/\1, \2/p' <<< "$(cpstat)")"
+  is "...the target still follows the live conversation"  "$CN" "$(cpid)"
+  is "...and no item or placement is taken for its own"   "$CPB $CO" "$(cpsum) $(cpown)"
+
+  # ── what must not move anything ──
+  cpstate requestSessionId; cpnote master "$CN"; CPB="$(cpsum)"
+  CPP="$CPC/cfg/sessions/$(tmux -L "$CPS" list-panes -t master -F '#{pane_pid}').json"
+  jq '.procStart = "41234567"' "$CPP" > "$CP/s" && mv "$CP/s" "$CPP"
+  is "a note from another process names nothing"          "" "$(cpres)"
+  is "...and moves nothing"                               "$CO $CO $CPB" "$(cpid) $(jq -r .claude.id "$CPC/fleet/$CPS.master.convs.json") $(cpsum)"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1 "$CX" codex; cpres >/dev/null
+  is "another agent's .last is its own, and stays"        "$CX" "$(cpid)"
+
+  # ── a copy opened in ANOTHER slot leaves the original what it owes ──
+  # .last of this slot names the original (it ran here once), and the original is live next door.
+  cppane w1 "sleep 600"
+  cpstate requestSessionId; cpnote master "$CN"; cpnote w1 "$CO"; CPB="$(cpsum)"
+  is "fork: the original is live in another slot"         "$CO" "$(cpres w1)"
+  cpres >/dev/null
+  is "...so its items stay with it, and only the target moves" "$CPB $CN" "$(cpsum) $(cpid)"
+  # Not live anywhere, but this process was started AS a fork: it never ran the original.
+  printf '#!/bin/sh\nsleep 600\n' > "$CP/fakeagent"; chmod +x "$CP/fakeagent"
+  cppane master "'$CP/fakeagent' --resume $CO --fork-session"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1; CPB="$(cpsum)"; cpres >/dev/null
+  is "fork: a process started as a fork takes nothing"    "$CPB $CN" "$(cpsum) $(cpid)"
+  # THE OTHER DIRECTION: resumed on the original, copied since, and .last from before it began.
+  cppane master "'$CP/fakeagent' --resume $CO"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1; cpres >/dev/null
+  is "resumed on the original and copied since: they come" "2 $CN" "$(cpcame) $(cpid)"
+  # The command line is what it was started on, and moves nothing.
+  cpstate requestSessionId; cplast 1 "$CX"
+  touch -t 202601010000 "$CPD/$CO.jsonl" "$CPD/$CN.jsonl"
+  is "a conversation read off the command line"           "$CO" "$(cpres)"
+  is "...is not evidence of what .last should name"       "$CX" "$(cpid)"
+
+  # ── the hook asks, so a crash after the first turn resumes the copy ──
+  cphook() {   # event session
+    printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","transcript_path":"%s","prompt":"go on"}' "$1" "$2" "$CP/wt" "$CPD/$2.jsonl" \
+    | cpenv CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_SOCK="$CPS" CLAUDE_FLEET_NOTIFIER=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  for CPE in Stop UserPromptSubmit; do
+    cpstate requestSessionId; cpnote master "$CN"; cphook "$CPE" "$CN"
+    wait_for 10 "the target to follow at $CPE" '[ "$(cpid)" = "$CN" ]'
+    is "hook: a $CPE from the copy moves the target"      "$CN" "$(cpid)"
+  done
+
+  # ── a carry into a full ledger loses nothing still open, on either side ──
+  #   the trim's work (ledger.js kept), asked of the carry: it marks what it brought `moved` in the
+  #   old file, so an open item trimmed here would be in neither.
+  #   kept, how many of them open | how many the old one still has open
+  cpcap() { node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+    const many = (n, state, from, text = 'ask') => Array.from({ length: n }, (_, k) => ({ id: String(from + k), text: text + ' ' + (from + k), at: from + k, state, source: 'user' }));
+    const r = L.adoptLedger({ v: 1, seq: 200, items: $1 }, { v: 1, seq: 2, items: many(2, 'open', 1, 'carry') }, { from: 'a', to: 'b', nowMs: 1, copied: true });
+    const h = r.here ? r.here.items : $1;
+    console.log([h.length, h.filter(i => i.state === 'open').length, '|', r.old.items.filter(i => i.state === 'open').length].join(' '));" 2>&1; }
+  is "cap: full, its one open item the oldest: it and both carried ones are kept" "200 3 | 0" "$(cpcap "[...many(1, 'open', 1), ...many(199, 'done', 2)]")"
+  is "cap: ...and the same when it is the newest"                          "200 3 | 0" "$(cpcap "[...many(199, 'done', 1), ...many(1, 'open', 200)]")"
+  is "cap: ...one short of full of open ones: both come, and the file is over its size" "201 201 | 0" "$(cpcap "many(199, 'open', 1)")"
+
+  tmux_gone "$CPS"
+  rm -rf "${CP:?}"
+else
+  skip "a copied conversation" "tmux, jq, node or mktemp missing"
 fi
 
 # ── decision cards: a question for the owner arrives explained, and its answer is told ─────
@@ -35255,6 +35468,23 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     && mv "$LV/s" "$CLAUDE_CONFIG_DIR/sessions/$PID.json"
   is "live: a leftover note from a reused pid is not believed"      "yes" \
      "$(lyn has_t 'could not be established' "$(lwhy cf-acme-api billing-svc)")"
+  # THE SAME NOTE AS LINUX WRITES IT, its start time in clock ticks. Compared with `ps -o lstart`
+  # it matched no process at all, so nothing here could name a running session's conversation.
+  export FLEET_PROC_ROOT="$LV/proc"
+  lres() { "$ROOT/bin/fleet-hibernate" --resolve cf-acme-api billing-svc 2>/dev/null | cut -d$'\x1f' -f1; }
+  lnote() { jq "$1" "$CLAUDE_CONFIG_DIR/sessions/$PID.json" > "$LV/s" && mv "$LV/s" "$CLAUDE_CONFIG_DIR/sessions/$PID.json"; }
+  LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-svc "$NEW" "$LV/wt" "$LV/new.jsonl" >/dev/null
+  is "live, Linux: a note with this process's start ticks names its conversation" "$NEW" "$(lres)"
+  is "live, Linux: ...and the idle clock is that conversation's"    "1" "$(lidle cf-acme-api billing-svc | cut -d. -f1)"
+  lnote '.procStart = "41234567"'
+  is "live, Linux: a note with another process's ticks is not believed" ":yes" \
+     "$(lres):$(lyn has_t 'could not be established' "$(lwhy cf-acme-api billing-svc)")"
+  # Strict on purpose, where the mod's reload is not: what is asked here ends a process.
+  lnote 'del(.procStart)'
+  is "live: a note that names no start time is not believed"        "" "$(lres)"
+  lnote '.procStart = "70461097"'
+  is "live, Linux: nor one whose start time cannot be read"         "" "$(FLEET_PROC_ROOT="$LV/no-proc" lres)"
+  unset FLEET_PROC_ROOT
   rm -f "$CLAUDE_CONFIG_DIR/sessions/$PID.json"
   # ...and with no evidence at all the session stays up, recorded id or not: the recorded
   # id is exactly the thing that was wrong.
@@ -35458,6 +35688,70 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "$LP"
 else
   skip "a session sleeps on its threshold: a worker at 24h, a lead behind its own switch" "tmux or jq missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
+# ── what keeps a session up is its switch, and never that its id could not be read ──
+# On Linux no running session's conversation could be named, and "could not be established" kept
+# every one of them up whatever the switches said. With ids that resolve, the switches are all
+# there is: a lead and a worker idle 25h, on notes as Linux writes them, and each switch in turn.
+group "a session whose id resolves on Linux still sleeps only where its switches say so"
+export CLAUDE_FLEET_WAKE_GRACE=0
+LX="$(mktemp -d "$TEST_RUNS.$$.lxsw.XXXXXX")"
+if [ -d "$LX" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  LX="$(cd "${LX:?}" && pwd -P)"
+  export CLAUDE_FLEET_DIR="$LX/fleet" CLAUDE_CONFIG_DIR="$LX/cfg" FLEET_PROC_ROOT="$LX/proc"
+  mkdir -p "$CLAUDE_FLEET_DIR" "$CLAUDE_CONFIG_DIR" "$LX/wt" "$LX/home"
+  jq -n --arg d "$LX/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({type:"user",message:{role:"user",content:"x"},
+    timestamp:new Date(Date.now()-25*3600000).toISOString()})+"\n")' "$LX/tr.jsonl"
+  lx() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$LX/home" "$ROOT/bin/fleet-hibernate" "$@"; }
+  lxup() { for s in master billing-svc; do tmux -L cf-acme-api has-session -t "=$s" 2>/dev/null && printf '%s ' "$s"; done; }
+  # The plan's answer for both: master=<would it sleep> billing-svc=<...>
+  lxplan() { lx -s cf-acme-api --json "$@" 2>/dev/null | jq -r 'sort_by(.slot) | reverse | map("\(.slot)=\(.would_sleep)") | join(" ")'; }
+  lxwhy() { lx -s cf-acme-api --json --pressure --dry-run 2>/dev/null | jq -r --arg s "$1" '.[] | select(.slot==$s) | .why'; }
+  n=0
+  for s in master billing-svc; do
+    n=$((n+1)); id="cccccccc-$n$n$n$n-4111-8111-000000000001"
+    jq -n --arg id "$id" --arg s "$s" --arg tr "$LX/tr.jsonl" --arg cwd "$LX/wt" '{session_id:$id, sock:"cf-acme-api", slot:$s,
+      cwd:$cwd, folder:"wt", branch:"main", status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$id.json"
+    tmux -L cf-acme-api new-session -d -s "$s" -c "$LX/wt" -x 80 -y 24 "sleep 600" 2>/dev/null
+    wait_for 5 "the $s pane" "tmux -L cf-acme-api list-panes -t '$s'"
+    LIVE_TICKS=7046109$n "$ROOT/test/helpers/live-session.sh" cf-acme-api "$s" "$id" "$LX/wt" "$LX/tr.jsonl" >/dev/null
+  done
+  is "Linux: both conversations are known" "cccccccc-1111 cccccccc-2222" \
+     "$(for s in master billing-svc; do lx --resolve cf-acme-api "$s" 2>/dev/null | cut -c1-13; done | paste -sd' ' -)"
+
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1; rc=$?
+  lx -s cf-acme-api --pressure >> "$LX/out" 2>&1; rc="$rc $?"
+  is "no hibernate.enabled: --apply and --pressure refuse, and nothing sleeps" "1 1 master billing-svc " "$rc $(lxup)"
+
+  touch "$CLAUDE_FLEET_DIR/hibernate.enabled"
+  is "hibernate.enabled alone: the worker would sleep, the lead never"  "master=false billing-svc=true" "$(lxplan)"
+  is "...under --pressure too"                                         "master=false billing-svc=true" "$(lxplan --pressure --dry-run)"
+  is "...and the reason is the leads switch, not an id nobody could read" "1" "$(grep -c 'the leads switch is off' <<< "$(lxwhy master)" || true)"
+
+  # The same two sessions in a fleet dir of their own, for the end: a switch is never taken back.
+  mkdir -p "$LX/fleet-leads-off"; cp "$LX/fleet"/*.json "$LX/fleet/hibernate.enabled" "$LX/fleet-leads-off/"
+
+  touch "$LX/fleet/hibernate-leads.enabled"
+  is "hibernate-leads.enabled: now the lead would too"                  "master=true billing-svc=true"  "$(lxplan --pressure --dry-run)"
+  touch "$LX/fleet/cf-acme-api.billing-svc.stays-up"
+  is "<sock>.<slot>.stays-up wins for the session it names"             "master=true billing-svc=false" "$(lxplan --pressure --dry-run)"
+  touch "$LX/fleet/cf-acme-api.lead-stays-up"
+  is "<sock>.lead-stays-up wins over the leads switch"                  "master=false billing-svc=false" "$(lxplan --pressure --dry-run)"
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1; lx -s cf-acme-api --pressure >> "$LX/out" 2>&1
+  is "...and for real, by --apply and --pressure alike, both are still up" "master billing-svc " "$(lxup)"
+  # For real, last: it ends a pane.
+  export CLAUDE_FLEET_DIR="$LX/fleet-leads-off"
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1
+  is "for real, with the leads switch off: the worker sleeps, the lead is up" "master " "$(lxup)"
+  is "...on its own conversation" "cccccccc-2222-4111-8111-000000000001" "$(cut -f2 "$LX/fleet-leads-off/cf-acme-api.billing-svc.asleep" 2>/dev/null)"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR FLEET_PROC_ROOT
+  rm -rf "${LX:?}"
+else
+  skip "the switches on Linux" "tmux, jq or node missing"
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
@@ -35840,6 +36134,15 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   is "work: --apply by name refuses"            "1:yes" "$?:$(wpup)"
   wp "$WD" -s cf-acme-api --pressure > "$WP/out" 2>&1
   is "work: --pressure refuses"                 "1:yes" "$?:$(wpup)"
+  # The rule is about the directory, and it has to stay the thing that decides. On Linux no id
+  # ever resolved, so there a second reason held every session up and would have hidden its loss.
+  export FLEET_PROC_ROOT="$WP/proc"
+  LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-svc "$WPID" "$WP/wt" "$WP/tr.jsonl" >/dev/null
+  is "work, Linux: its conversation is known"   "$WPID" "$(wp "$WD" --resolve cf-acme-api billing-svc 2>/dev/null | cut -d$'\x1f' -f1)"
+  wp "$WD" -s cf-acme-api --pressure > "$WP/out" 2>&1
+  is "work, Linux: ...and --pressure still refuses" "1:yes" "$?:$(wpup)"
+  wp "$WD" -s cf-acme-api --apply > "$WP/out" 2>&1
+  is "work, Linux: ...and so does --apply"      "1:yes" "$?:$(wpup)"
   ln -s "$WH/.claude" "$WP/alias"
   wp "$WP/alias/fleet" -s cf-acme-api --apply > "$WP/out" 2>&1
   is "work: ...through any spelling of its dir" "1:yes" "$?:$(wpup)"
@@ -35854,7 +36157,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
      "$(wpyn grep -q 'threshold: (dry run) would: fleet-hibernate -s cf-acme-api --apply' <<< "$(wpgov "$PD")")"
 
   tmux -L cf-acme-api kill-server 2>/dev/null
-  unset CLAUDE_CONFIG_DIR
+  unset CLAUDE_CONFIG_DIR FLEET_PROC_ROOT
   rm -rf "${WP:?}"
 else
   skip "the work profile is never hibernated" "tmux, jq or node missing"
@@ -36332,6 +36635,14 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   hb_bg "Mon Jan  1 00:00:00 2024"
   is "a bg note from another process does not veto"         "no"  "$(hb_has 'background process' "$("$ROOT/bin/fleet-hibernate" -s cf-toolbox --idle-hours 0 --json 2>/dev/null | jq -r '.[0].why')")"
   hb_bg_off
+  # The same two on Linux, where the note's start time is clock ticks.
+  export FLEET_PROC_ROOT="$HB/proc"
+  hb_bg 70461097; mkdir -p "$FLEET_PROC_ROOT/$HB_BGPID"
+  printf '%s (claude) S 1 1 1 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 70461097 740\n' "$HB_BGPID" > "$FLEET_PROC_ROOT/$HB_BGPID/stat"
+  is "Linux: a live bg process's note vetoes the sleep"     "yes" "$(hb_has 'background process' "$(hb_plan why)")"
+  jq '.procStart = "41234567"' "$CLAUDE_CONFIG_DIR/sessions/$HB_BGPID.json" > "$HB/s" && mv "$HB/s" "$CLAUDE_CONFIG_DIR/sessions/$HB_BGPID.json"
+  is "Linux: ...and one with another process's ticks does not" "no" "$(hb_has 'background process' "$("$ROOT/bin/fleet-hibernate" -s cf-toolbox --idle-hours 0 --json 2>/dev/null | jq -r '.[0].why')")"
+  hb_bg_off; unset FLEET_PROC_ROOT
 
   # ── 4. a wake follows a marker written before any of this ──
   tmux -L cf-toolbox kill-server 2>/dev/null
@@ -40901,6 +41212,36 @@ fi
 # codex-here the lead resumes the intruder, the live one and the claimed one; without the
 # hook's block nothing is logged; with fleet-restart's sid_for back on `sort -rn` the reopen
 # takes the intruder.
+group "a note says which conversation a pid holds, by its start time on either platform"
+# lib/slot-claim.mjs holders(): what stops a second pane opening a conversation a running process
+# has. It read a Linux note's clock ticks against `ps -o lstart`, so there nothing was ever held.
+# What cannot be told is HELD: a wrong "free" puts two writers on one transcript.
+NH="$(mktemp -d "$TEST_RUNS.$$.held.XXXXXX")"
+if [ -d "$NH" ] && command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  mkdir -p "$NH/cfg/sessions" "$NH/proc"
+  sleep 600 & NHP=$!
+  mkdir -p "$NH/proc/$NHP"
+  printf '%s (claude) S 1 1 1 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 70461097 740\n' "$NHP" > "$NH/proc/$NHP/stat"
+  nheld() {   # procStart, or nothing for a note without one; another /proc -> held | free
+    jq -n --argjson p "$NHP" --arg st "$1" '{pid:$p, sessionId:"eeeeeeee-1111-4111-8111-000000000001", cwd:"/"} + (if $st == "" then {} else {procStart:$st} end)' \
+      > "$NH/cfg/sessions/$NHP.json"
+    FLEET_PROC_ROOT="${2:-$NH/proc}" node --input-type=module -e "
+      const { holders } = await import('$ROOT/lib/slot-claim.mjs');
+      console.log(holders({ cfgs: ['$NH/cfg'] }).has('eeeeeeee-1111-4111-8111-000000000001') ? 'held' : 'free');" 2>&1
+  }
+  is "Linux: a note with the pid's start ticks holds its conversation" "held" "$(nheld 70461097)"
+  is "Linux: ...and a reused pid's does not"                          "free" "$(nheld 41234567)"
+  is "macOS: a note with the pid's start date holds it"               "held" "$(nheld "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$NHP")")"
+  is "macOS: ...and a reused pid's does not"                          "free" "$(nheld "Mon Jan  1 00:00:00 2024")"
+  is "a note that names no start time is believed here"               "held" "$(nheld "")"
+  is "...and so is one whose start time cannot be read"               "held" "$(nheld 70461097 "$NH/no-proc")"
+  kill "$NHP" 2>/dev/null; wait "$NHP" 2>/dev/null
+  is "a note of a process that is gone holds nothing"                 "free" "$(nheld "")"
+  rm -rf "${NH:?}"
+else
+  skip "what a note holds" "node or jq missing"
+fi
+
 group "one conversation, one slot"
 if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   OC="$(cd "$(mktemp -d "$TEST_RUNS.$$.slot.XXXXXX")" && pwd -P)"

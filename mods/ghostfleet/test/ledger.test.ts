@@ -342,6 +342,38 @@ test('what a session owed under another profile is brought here and marked moved
   expect([...w.files.keys()].filter(f => f.includes('.moved.tmp'))).toEqual([])
 })
 
+// WHAT CAME WITH A COPIED CONVERSATION (ledger.js reviewNote): said on a tool result, since a turn
+// the fleet starts has no other place for a note, once however many turns follow, and closing nothing.
+test('items that came with a copied conversation are offered for review once, and none is closed', async ($, on) => {
+  const clock = mock.clock(on, { now: 9_000_000 })
+  const w = world(on)
+  on('tool.call', () => ({ result: 'read' }) as any)
+  const item = (id: string, text: string, state: string, more: object = {}) => ({ id, text, at: 8_000_000, state, source: 'user', ...more })
+  w.files.set(LEDGER, JSON.stringify({ v: 1, seq: 5, review: { at: 8_500_000, ids: ['2', '3', '5'] }, items: [
+    item('1', 'check the toolbox CI', 'open'), item('2', 'add the acme-api export endpoint', 'open'),
+    item('3', 'which branch holds the export?', 'waiting', { context: 'the acme-web release' }), item('4', 'rename the flag', 'open'),
+    item('5', 'tidy the scratch folder', 'done'),
+  ] }))
+  await start($)
+  const said = async (turnId: string) => {
+    await $.turn.start({ text: 'go on', turnId })
+    const a: any = await $.tool.call({ tool: 'Read', file_path: '/x' } as any)
+    const b: any = await $.tool.call({ tool: 'Read', file_path: '/x' } as any)
+    await $.turn.complete(done(turnId, 'Looked around.'))
+    await settle(clock)
+    return [a, b].map(r => (r.context ?? []).filter((c: string) => c.includes('from the earlier conversation')))
+  }
+  const [first, second] = await said('t1')
+  expect(first.length).toBe(1)
+  // the two still unfinished, by id: not the one closed since, nor what was this session's already
+  expect(first[0]).toContain('2 items (2-3) came from the earlier conversation')
+  expect(first[0]).toContain('fleet-ledger close <id> "<proof>"')
+  expect(second).toEqual([])
+  expect(await said('t2')).toEqual([[], []])
+  expect(book(w).items.map((i: any) => [i.id, i.state])).toEqual([['1', 'open'], ['2', 'open'], ['3', 'waiting'], ['4', 'open'], ['5', 'done']])
+  expect(book(w).review.toldAt).toBe(9_000_000)
+})
+
 test('a message queued behind the turn starts the next one first: no re-prompt over it', async ($, on) => {
   const clock = mock.clock(on)
   const w = world(on)

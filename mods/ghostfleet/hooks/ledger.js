@@ -147,6 +147,7 @@ const REMINDER = [
   /\[ghostfleet ledger: open items\][\s\S]*?(?:for an ask this list missed\.|$)/g,
   /\[ghostfleet ledger: waiting on the person\][\s\S]*?(?:into a summary line\.|$)/g,
   /\[ghostfleet ledger: answered from \/ledger\][\s\S]*?(?:by that list\.|$)/g,
+  /\[ghostfleet ledger: from the earlier conversation\][\s\S]*?(?:was closed for you\.|$)/g,
 ]
 const unquote = t => REMINDER.reduce((a, re) => a.replace(re, ' '), t)
 export function requestText(text) {
@@ -3078,17 +3079,26 @@ export function markCarried(worker, moved, { to, nowMs }) {
 // never in neither, and the next start finds it here and only marks it there.
 //   Not `carried`: the item is still this session's own, so it keeps its source, its age and
 // its proof rule, and is not handed to anybody.
+//   `copied`: the conversation was copied under a new id in the same process (lib/rotate.mjs
+// follow), and may have been going on for days before anybody looked. Its ledger is by then one
+// somebody has worked through, by hand too, so an item whose words it already holds, in any
+// state, is that item and is not brought back beside it. The words exactly, as normAsk folds
+// them: a near match taken for the same ask would lose one. Only what is open or waiting comes,
+// as it stood there, and the session is asked once to go through it (`review`, reviewNote).
 const MOVE_KEY = i => `${Number(i.at) || 0}|${i.source || ''}|${normAsk(i.text)}`
-export function adoptLedger(here, old, { from, to, nowMs }) {
-  const owed = old.items.filter(i => CARRIED.has(i.state))
+const TEXT_KEY = i => normAsk(i.text) || MOVE_KEY(i)
+export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
+  const keyOf = copied ? TEXT_KEY : MOVE_KEY
+  const owed = old.items.filter(i => CARRIED.has(i.state) && !(copied && i.state === 'not-done'))
   if (!owed.length) return null
-  const mine = new Map(here.items.map(i => [MOVE_KEY(i), i]))
+  const mine = new Map(here.items.map(i => [keyOf(i), i]))
   let next = here
   const moved = new Map()
+  const came = []
   let added = 0
   let back = 0
   for (const i of owed) {
-    const h = mine.get(MOVE_KEY(i))
+    const h = mine.get(keyOf(i))
     if (h) {
       if (h.state === 'moved') {
         const { closedAt, closedBy, reason, movedTo, ...rest } = h
@@ -3105,8 +3115,11 @@ export function adoptLedger(here, old, { from, to, nowMs }) {
     const it = next.items[next.items.length - 1]
     next = { ...next, items: next.items.map(x => (x === it ? { ...rest, id: it.id, movedFrom: { dir: from, id } } : x)) }
     moved.set(i.id, it.id)
+    if (copied) mine.set(keyOf(i), it)          // the same words twice over there are one here too
+    came.push(it.id)
     added++
   }
+  if (copied && added) next = { ...next, review: { at: nowMs, ids: [...(next.review && !next.review.toldAt ? next.review.ids : []), ...came] } }
   const left = {
     ...old,
     items: old.items.map(i => (moved.has(i.id) && CARRIED.has(i.state)
@@ -3115,6 +3128,29 @@ export function adoptLedger(here, old, { from, to, nowMs }) {
   }
   return { here: added || back ? next : null, old: left, added, back, moved: moved.size }
 }
+
+// WHAT CAME WITH A COPY IS OFFERED FOR REVIEW, ONCE. Nobody closed anything in the ledger left
+// behind while the work went on in the copy, so what it still lists is what was open THEN: of the
+// 31 items of one real case, 9 were still owed and 22 were done, overtaken or tracked elsewhere.
+// Only the session can tell which. So the items come as they were, none is closed here, and the
+// session is told how many came and asked to check each: once, `toldAt`, however many turns follow.
+const idRanges = ids => {
+  const out = []
+  for (const n of ids.map(Number).sort((a, b) => a - b)) {
+    const last = out[out.length - 1]
+    if (last && n === last[1] + 1) last[1] = n
+    else out.push([n, n])
+  }
+  return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ')
+}
+export function reviewNote(ledger) {
+  const r = ledger.review
+  if (!r || r.toldAt || !Array.isArray(r.ids)) return ''
+  const left = ledger.items.filter(i => r.ids.includes(i.id) && CARRIED.has(i.state)).map(i => i.id)
+  if (!left.length) return ''
+  return `[ghostfleet ledger: from the earlier conversation]\n${left.length} item${left.length === 1 ? '' : 's'} (${idRanges(left)}) came from the earlier conversation, which this one is a copy of, as they stood there. Some may be done, overtaken or tracked elsewhere by now. Check each one once (fleet-ledger list shows them): ${CLI.close} for what is done, ${CLI.drop} for what is over, and leave the rest. Nothing was closed for you.`
+}
+export const markReviewTold = (ledger, nowMs) => (ledger.review && !ledger.review.toldAt ? { ...ledger, review: { ...ledger.review, toldAt: nowMs } } : null)
 
 // A WORKER WHOSE PR MERGED OWES NOTHING. Carried, its items were the lead's to prove all over
 // again: measured, 23 carried items sat open in one lead's ledger, many for work already

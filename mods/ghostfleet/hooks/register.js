@@ -55,6 +55,7 @@ import {
   turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
   claimCards, answerItem, replyFor, excerpt, personView, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
+import { reviewNote, markReviewTold } from './ledger.js'
 import { inferFacts, INFER_MODEL, INFER_TOKENS, INFER_MS } from './know-shape.js'
 import {
   pastesIn, sameIds, sessionDirs, storedImage, EXT, pairPastes, pastesFromApi, fromBase64, sniff, decodePng, thumb,
@@ -315,7 +316,24 @@ async function onToolCheck($, e, next) {
 async function onToolCall($, e, next) {
   const done = await next(e)
   if (state === 'need-you') await setState($, 'working')
-  return ledgerNoteOnTool($, done)
+  return reviewOnTool($, await ledgerNoteOnTool($, done))
+}
+
+// What came with a copied conversation, for the session to go through (ledger.js reviewNote): on
+// the first tool result of a turn, whoever started it, since a prompt this mod delivers can carry
+// no note. Looked for once a turn, and marked as told in the file, so a reload does not repeat it.
+let reviewLookedAt = ''
+async function reviewOnTool($, done) {
+  if (!currentTurn || reviewLookedAt === currentTurn || !done || done.deny !== undefined || done.isError) return done
+  reviewLookedAt = currentTurn
+  if (!(await ledgerConfigOf($)).on) return done
+  const file = await ledgerPath($)
+  const l = file ? await readLedger($, file) : null
+  const note = l ? reviewNote(l) : ''
+  if (!note) return done
+  const at = await $.clock.now()
+  await changeLedger($, x => markReviewTold(x, at))
+  return { ...done, context: [...(done.context || []), note] }
 }
 
 // Inside SessionEnd's one short bound (1.5s for every hook together). No state is

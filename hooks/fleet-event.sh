@@ -1253,6 +1253,26 @@ CF_UNDIM="$(cd "$(dirname "$_cf_src")" 2>/dev/null && pwd)/../lib/undim.awk"; ex
 _cf_lib="$(cd "$(dirname "$_cf_src")/../lib" 2>/dev/null && pwd)"
 _cf_bin="$(cd "$(dirname "$_cf_src")/../bin" 2>/dev/null && pwd)"
 
+# A CONVERSATION THAT CHANGED ITS ID IN PLACE TAKES ITS SLOT'S RESUME TARGET WITH IT. Copied under
+# a new id inside its process, it left <sock>.<slot>.last (written above, at the old id's
+# SessionEnd) naming the conversation it had just left, and a crash resumed that one. When .last
+# names another conversation than the one this event is from, fleet-hibernate --resolve is asked,
+# which reads the process's own note and moves it. This event's word alone is not enough. Asked as
+# a prompt goes in, so a crash in the copy's first turn is covered, and at the Stop, when a
+# conversation that had no transcript yet has one. In the background, and nothing is started for a
+# slot whose .last is right, which is every slot but one that has just changed.
+case "$EVENT" in UserPromptSubmit|Stop)
+  if [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -z "${CLAUDE_FLEET_EVENT_AGENT:-}" ] && [ -f "$FLEET_DIR/$SOCK.$SLOT.last" ]; then
+    IFS= read -r _lt < "$FLEET_DIR/$SOCK.$SLOT.last"
+    # Another agent's is the conversation a switch comes back to, and is not this one's to move.
+    case "$_lt" in *'"agent":"claude"'*) ;; *'"agent":'*) _lt="\"$SESSION\"" ;; esac
+    case "$_lt" in *"\"$SESSION\""*) ;; *)
+      ( cd / 2>/dev/null
+        CLAUDE_FLEET_DIR="$FLEET_DIR" nohup "$_cf_bin/fleet-hibernate" --resolve "$SOCK" "$SLOT" </dev/null >/dev/null 2>&1 & ) ;;
+    esac
+  fi ;;
+esac
+
 # The memory's event for this one (see _know): after the record, so it names the branch and
 # the status the record does. A Notification is news only when it is a need-you.
 case "$EVENT" in

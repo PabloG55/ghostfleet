@@ -295,6 +295,10 @@ and `--pressure --dry-run` is what the pressure pass would take.
 plan is empty and `--apply` and `--pressure` refuse, whatever switch files are there. A wake is
 still allowed there, so a session slept before this rule can come back.
 
+**On Linux it did nothing until now.** No running session's conversation could be named there, and
+one that cannot be named is never slept, so these switches were on without effect. They take
+effect now: look at which of the files above exist before you update a Linux machine.
+
 **What is typed comes back.** A draft in the box no longer keeps a session up. Through the
 ghostfleet mod it is read exactly, saved as `<sock>.<slot>.draft` (only its owner can read it),
 and put back in the box on wake, unsent. The session stays up and says why when the draft
