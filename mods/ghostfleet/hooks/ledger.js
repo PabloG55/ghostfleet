@@ -785,6 +785,7 @@ const OTHERS_RULE = [
   'Something for SOMEONE ELSE is neither: a task whose doer is a named third person ("Sam to call Lee today", "Lee fills in section 2", "Que Sam revise el anexo"), a bare name out of a list (a worker, a branch, a file), or an instruction the agent wrote for another reader (a worker\'s brief, a message to a third person). Mark those "by":"other".',
   'A line that asks the PERSON to do something about someone else ("ask Sam for the signed form", "tell me what Lee said") is "by":"person", and so is one that calls them "the owner", "the user" or by their own name. When you cannot tell who has to act, it is "by":"person".',
   'One thing asked of the PERSON is one line: "I need your approval to go on", under a list that names what to approve, is that line again and not a second one. Keep the line that says what.',
+  'A "by":"person" line is one they can ANSWER or a step only THEY can do. A report is neither, so leave it out: how work stands ("CI is running on #12"), what the agent or a worker leans toward ("leans toward not building the export; waits on the docs review"), a name or a title out of a list ("2. Header fix"). A report that ends in a question for them ("leaning toward sqlite, unless you object") is that question.',
 ]
 
 // The one judge call: which open items the turn addressed, and what it promised. Inputs are
@@ -793,7 +794,7 @@ const OTHERS_RULE = [
 export const ANSWER_CHARS = 6000
 export const EARLIER_CHARS = 1500
 // `forPerson`: what is already open for the person, so a line the turn asks of them again is named
-// (`same`) rather than added twice. `relist`: a waiting-on-you list held for pairing (captureForYou),
+// (`same`) rather than added twice. `relist`: lines asked this turn, for pairing (captureForYou),
 // { items: [{ text }], old: [{ id, text }] }. `person`: on a turn the person's own message started,
 // that message and what is still open for them (personView), to say which it answers. `context`: on a
 // turn that asks the person something, what to say each ask is about (contextWanted).
@@ -837,7 +838,8 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
         ...(forPerson.length
           ? ['ALREADY WAITING ON THE PERSON (one thing asked of them is one item, however it is worded):',
             ...forPerson.map(i => `${i.id}: ${excerpt(i.text, 120)}`),
-            'A "by":"person" line that asks one of these again is that item: give its id as "same".']
+            'A "by":"person" line that asks one of these again is that item: give its id as "same". So is what an item you judged "in-progress" waits on the person for: give that id as the item\'s "same".',
+            'Another PR, project, environment or date is another ask, however alike the words. When unsure, "same" is "".']
           : []),
         'Waiting is never a promise: "I\'ll wait for your reply", "awaiting your answer", "once you decide I\'ll proceed" are the agent waiting on the person. Nor is the follow-through of an item you judged "in-progress" ("I\'ll ship it when the worker lands" for that item): give that item\'s id as "same".',
         ...(openPromises.length
@@ -855,16 +857,16 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
         ...relist.items.map((a, k) => `N${k + 1}: ${excerpt(a.text, 160)}`),
         'Still open from its earlier lists:',
         ...relist.old.map(i => `${i.id}: ${excerpt(i.text, 160)}`),
-        'Pair each N line with the earlier item it restates (the same thing asked of the person, in other words) in "relisted". A line that asks something different is left unpaired; [] if none.']
+        'Pair each N line with the earlier item it restates (the same thing asked of the person, in other words) in "relisted". A line that asks something different, or the same of another PR, project or environment, is left unpaired; [] if none. The N lines are on their list already: none of them is a promise.']
       : []),
-    ...(context ? ['', ...contextSection(context, { promises, relist: Boolean(relist && relist.items.length && relist.old.length) })] : []),
+    ...(context ? ['', ...contextSection(context, { promises, held: relist && relist.old.length ? relist.held || 0 : 0 })] : []),
     ...(person && person.items.length ? ['', ...personSection(person)] : []),
     '',
     'Reply with ONLY this JSON, no prose, no code fence:',
-    `{"items":[{"id":"<id>","status":"done|in-progress|not-done|open","reason":"<at most 12 words>"${context ? ',"context":"<only when it waits on the person>"' : ''}}],"waitingOnPerson":false,"promises":[${promises === 'off' ? '' : `{"text":"<at most 12 words>","by":"agent|person|other","same":"<open promise, in-progress item or waiting-on-the-person id, or empty>"${context ? ',"context":"<only when by is person>"' : ''}}`}]${
+    `{"items":[{"id":"<id>","status":"done|in-progress|not-done|open","reason":"<at most 12 words>"${promises !== 'off' && forPerson.length ? ',"same":"<the waiting-on-the-person id it waits on, or empty>"' : ''}${context ? ',"context":"<only when it waits on the person>"' : ''}}],"waitingOnPerson":false,"promises":[${promises === 'off' ? '' : `{"text":"<at most 12 words>","by":"agent|person|other","same":"<open promise, in-progress item or waiting-on-the-person id, or empty>"${context ? ',"context":"<only when by is person>"' : ''}}`}]${
       relist && relist.items.length && relist.old.length ? ',"relisted":[{"new":"N1","old":"<id>"}]' : ''}${
       person && person.items.length ? ',"answered":[{"id":"Q<id>","words":"<the part of the person\'s message that answers it, copied exactly>","option":"<the key of the option those words pick, or empty>"}]' : ''}${
-      context && (context.items.length || (relist && relist.items.length && relist.old.length)) ? ',"contexts":[{"id":"<C or N id>","text":"<its context, or empty>"}]' : ''}}`,
+      context && (context.items.length || (relist && relist.held && relist.old.length)) ? ',"contexts":[{"id":"<C or N id>","text":"<its context, or empty>"}]' : ''}}`,
   ].join('\n')
 }
 
@@ -872,12 +874,12 @@ export function judgePrompt(items, turn, { promises, earlier = [], openPromises 
 // asked are `C<id>`, so none reads as an item to judge. Only the turn's words count, and "" is an
 // answer: an ask nobody explained falls back to what stands over it and what the person had asked.
 export const CONTEXT_WORDS = 45
-function contextSection({ items, lang }, { promises, relist }) {
+function contextSection({ items, lang }, { promises, held }) {
   return [
     `CONTEXT. The person reads each thing asked of them on its own, later, without this turn in front of them. For each one listed here write, in ${lang === 'es' ? 'SPANISH' : 'ENGLISH'} and in plain words, at most ${CONTEXT_WORDS} words saying what work it comes from, what is being decided, and what each answer causes:`,
     ...(items.length ? ['- each of these lines, which this turn asked them, in "contexts" by its id:',
       ...items.map(i => `  C${i.id}: ${excerpt(i.text, 200)}${i.options && i.options.length ? ` [options: ${i.options.map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')}]` : ''}`)] : []),
-    ...(relist ? ['- each N line above, in "contexts" by its N id'] : []),
+    ...(held ? [`- each line N1${held > 1 ? ` to N${held}` : ''} above, in "contexts" by its N id`] : []),
     ...(promises === 'off' ? [] : ['- each "by":"person" line you put in "promises", as its "context"']),
     '- each item you judge as waiting on the person, as its "context"',
     'Take it ONLY from what THIS TURN says. Never add a reason, an effect, a name or a number it does not state, and never guess one: give only the parts it states, and "" for a line it says nothing about beyond the line itself. Do not repeat the question, and name no commit.',
@@ -922,6 +924,37 @@ function personSection(person) {
 // kept, `partial` says the reply was cut, and an item it never reached is simply not judged.
 const ITEM_OBJ = /\{[^{}]*"id"[^{}]*\}/g
 const STATUSES = ['done', 'in-progress', 'not-done', 'open']
+// THE JUDGE'S "by":"person" LINES, HELD TO ASKING SOMETHING. It filed reports as asks: "leans toward
+// not building the export; waits on the docs review", and "2. Header fix", the title of a line that
+// said it was running. No answer closes either, so they stayed on the person's list for good. Two
+// shapes ask nothing, and only those two are dropped: an ask lost costs more than a line too many.
+//   a report   no question, nobody addressed, and every part of it opens by saying how work stands,
+//              at least one of them that it is done, going on or leaning. "Blocked: rotate the staging
+//              key" asks in its second part, and "waits on the approval" alone may be theirs to give
+//   a title    word for word the start of a list line of the turn, before the dash or colon that
+//              says how that work stands, when the whole line neither asks nor speaks to them
+const TO_THEM = /[?？¿]|\b(?:you|your|yours|the (?:owner|person|user)|t[uú]s?|te|ti|usted|tuy[oa]s?)\b/i
+const THEIR_ACT = /\b(?:approv\w+|ok|go-ahead|sign-?off|decisions?|decid\w+|pick|choice|answers?|repl(?:y|ies)|confirm\w*|permission|aprob\w+|aprueb\w+|decisi[oó]n|respuesta|visto bueno|permiso)\b/i
+const SUBJECT = String.raw`(?:(?!(?:and|or|if|to|y|o|si|que)\s)[\w#.\x60/'’áéíóúñ-]+\s+){0,6}?`
+const STILL = String.raw`(?:(?:still|now|already|currently|todav[ií]a|a[uú]n|ya)\s+)?`
+const LEANS = new RegExp(String.raw`^${SUBJECT}${STILL}(?:(?:is|are|was)\s+)?${STILL}(?:leans?|leaning|(?:se\s+)?inclina(?:do|da|n)?)(?![\w-])`, 'i')
+const STATE = 'running|in progress|under way|ongoing|building|passing|green|merged|deployed|shipped|landed|finished|done|live|idle|corriendo|en curso|en marcha|en verde|mergead[oa]|desplegad[oa]|terminad[oa]|hech[oa]'
+// "live on staging" says how it stands, and "live demo for acme-web" is a thing
+const STANDS = new RegExp(String.raw`^(?:${SUBJECT}(?:is|are|was|were|has been|est[aá]n?|qued[oó]|sigue)\s+${STILL}(?:${STATE}|list[oa])(?![\w-])|(?:#\d+\s+)?${STILL}(?:${STATE})(?=\s*$|\s+(?:#?\d+|and|y|on|in|at|by|since|with|now|en|por|desde|con)(?!\w)))`, 'i')
+const TO_CHECK = /\b(?:review\w*|revis\w+|merge|mergear|test|try|prob\w+)\b/i
+const HOLDS = /^(?:(?:still|and|y)\s+)?(?:waits?|waiting|awaits?|awaiting|blocked|pending|depends?|on hold|paused|espera(?:ndo)?|bloquead[oa]|pendiente|en pausa)(?![\w-])/i
+const LIST_HEAD = /^\s*(?:[-*•+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(\S.*)$/
+export function asksNothing(text, turn = '') {
+  const t = oneLine(text).replace(/\*\*|__/g, '').replace(/^\(?\d{1,3}[.)]\s+/, '')
+  if (!t || TO_THEM.test(t)) return false
+  if (NAMES_ONLY.test(t)) return true
+  const parts = t.split(/[;:,.]\s+|\s+[–—-]\s+|\s+(?:and|y)\s+(?=(?:waits?|waiting|espera))/i).map(p => p.trim()).filter(Boolean)
+  const says = p => LEANS.test(p) || (STANDS.test(p) && !TO_CHECK.test(p))
+  if (parts.some(says) && parts.every(p => says(p) || (HOLDS.test(p) && !THEIR_ACT.test(p)))) return true
+  const same = x => normAsk(x) === normAsk(t)
+  const lines = String(turn || '').split('\n').map(l => LIST_HEAD.exec(l.replace(/\*\*|__/g, ''))).filter(Boolean).map(m => /^(.*?)(?:\s+[–—-]+\s+|:\s+)(\S.*)$/.exec(m[1])).filter(m => m && same(m[1]))
+  return lines.length > 0 && !RULE.test(t) && !ownWork({ text: '' }, t) && lines.every(([line, , rest]) => !TO_THEM.test(line) && !THEIR_ACT.test(line) && (STANDS.test(rest) || LEANS.test(rest) || HOLDS.test(rest)))
+}
 // `asked`: the ids the person section showed (`Q<id>` there). A cut-off reply answers none of
 // them: what the judge never finished saying closes nothing of the person's.
 // `turn`: the text the judge read. A context holding a figure that is not in it is dropped (grounded).
@@ -955,7 +988,7 @@ export function parseVerdict(text, ids, asked = [], turn = null) {
     if (!it || !known.has(String(it.id))) continue
     const status = String(it.status || '')
     if (!STATUSES.includes(status)) continue
-    items.push({ id: String(it.id), status, reason: excerpt(it.reason, 120), ...about(it.context) })
+    items.push({ id: String(it.id), status, reason: excerpt(it.reason, 120), ...(it.same ? { same: String(it.same) } : {}), ...about(it.context) })
   }
   if (partial && !items.length) return null
   // Each promise as { text, same? }: a plain string (the shape before `same`) is a new one, and
@@ -970,7 +1003,7 @@ export function parseVerdict(text, ids, asked = [], turn = null) {
     .filter(p => p.text && !addressedToPerson(p.text) && !waitsOnPerson(p.text)).slice(0, 3)
   const forPerson = said.filter(theirs)
     .map(p => ({ text: excerpt(p.text, 160), ...(p.same ? { same: String(p.same) } : {}), ...about(p.context) }))
-    .filter(p => p.text && !waitsOnPerson(p.text)).slice(0, 8)
+    .filter(p => p.text && !waitsOnPerson(p.text) && !asksNothing(p.text, turn)).slice(0, 8)
   const contexts = (Array.isArray(v.contexts) ? v.contexts : []).filter(p => p && /^[CN]\d+$/i.test(String(p.id ?? '').trim()))
     .map(p => ({ id: String(p.id).trim().toUpperCase(), ...about(p.text) })).filter(p => p.context)
   const relisted = (Array.isArray(v.relisted) ? v.relisted : []).filter(p => p && typeof p === 'object')
@@ -1246,7 +1279,7 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, pr
   if (forPerson) next = giveContexts(next, verdict.contexts, { at: nowMs, turnId })
   if (relist && next.relist && next.relist.turnId === turnId) next = resolveRelist(next, verdict.relisted, { at: nowMs })
   if (forPerson && promises !== 'off') next = personAsks(next, verdict.forPerson, { at: nowMs, turnId })
-  next = linkSteps(next, turnId, nowMs, new Map(verdict.items.filter(i => i.context).map(i => [i.id, i.context])))
+  next = linkSteps(next, turnId, nowMs, new Map(verdict.items.filter(i => i.context).map(i => [i.id, i.context])), new Map(verdict.items.filter(i => i.same).map(i => [i.id, i.same])))
   const openP = () => next.items.filter(i => i.source === 'promise' && i.state === 'open')
   const close = (ids, reason) => {
     next = { ...next, items: next.items.map(i => (ids.includes(i.id) ? { ...i, state: 'stale', closedAt: nowMs, closedBy: 'judge', reason } : i)) }
@@ -1421,8 +1454,7 @@ function heldForPerson(i, v, nowMs, turnId) {
 // request back (wakeAwaiting). A file from before reads the same way; nothing is deleted.
 // A for-you item never expires, is never handed to the judge as work the agent owes, and leaves
 // when the person answers it (settleQuestions, answerItem), when the agent closes it with their
-// answer, when it is dropped, or when the agent's newest waiting-on-you list no longer carries it
-// (captureForYou). NOT A `fleet` ITEM: a prompt one session sent another is owed to the sender,
+// answer, or when it is dropped with a reason. NOT A `fleet` ITEM: a prompt one session sent another is owed to the sender,
 // and it is the sender's to answer, never the owner's. NOR A PROMISE: that is the agent's own word.
 export const QUESTION = 'question'
 export function forYou(i) {
@@ -1455,23 +1487,27 @@ function awaitsHeld(items) {
   })
 }
 // WHAT THE PERSON MUST DO, ITS OWN ITEM. Each owed request the judge held waiting on the person in
-// turn `turnId` awaits the for-you items that say what it waits on: the open ones it names (sameAsk,
-// against its text and the judge's note), else every one that turn asked (a turn that ends on its
+// turn `turnId` awaits the for-you items that say what it waits on: the open one the judge names or
+// the words do (sameAsk, against its text and the judge's note), else every one that turn asked (a turn that ends on its
 // questions about the request is one decision for the person, not two), else a STEP made from the
 // judge's note, so the person sees what to do and never the request itself. A lead's brief is not
 // held on the owner (see FOR YOU), and a promise is the agent's own word: neither gets one.
 const owes = i => i.source !== 'fleet' && i.source !== 'promise' && i.source !== QUESTION
-export function linkSteps(ledger, turnId, nowMs, contexts = new Map()) {
+export function linkSteps(ledger, turnId, nowMs, contexts = new Map(), sames = new Map()) {
   if (!turnId) return ledger
   const held = ledger.items.filter(i => i.state === 'waiting' && owes(i) && i.progress && i.progress.turnId === turnId && !awaiting(i))
   let next = ledger
-  for (const h of held) next = stepFor(next, h, { turnId, at: nowMs, context: contexts.get(h.id) })
+  for (const h of held) next = stepFor(next, h, { turnId, at: nowMs, context: contexts.get(h.id), same: sames.get(h.id) })
   return next
 }
-function stepFor(ledger, h, { turnId, at, context = '' }) {
+function stepFor(ledger, h, { turnId, at, context = '', same = '' }) {
   const open = ledger.items.filter(forYou)
   const note = personNote(h.progress && h.progress.reason)
-  const named = open.filter(q => sameAsk(q.text, `${h.text} ${note}`) || (note && sameAsk(q.text, note)))
+  // `same`: the judge names the item already asked for this. The note is its own twelve words, and
+  // matched by words alone it became a step beside the question it was about.
+  const told = same && standsFor(ledger, same)
+  const named = forYou(told) && !apart(told.text, note) ? [told]
+    : open.filter(q => itemScore(q, `${h.text} ${note}`) > 0 || (note && itemScore(q, note) > 0))
   const mine = turnId ? open.filter(q => q.turnId === turnId) : []
   let ids = (named.length ? named : mine).map(q => q.id)
   let next = ledger
@@ -1768,10 +1804,8 @@ export function addQuestions(ledger, questions, { at, turnId }) {
 //   the judge's "by":"person" lines (personAsks), matched against what is already open
 // ONCE. One thing asked of the person is one item per session. Two sources that find it are one
 // item (turnAsks); a later turn that lists it again in other words is that item, its words
-// updated and its id kept (matchAsks, askScore); a turn with a list REPLACES the list before it,
-// and what the new list no longer carries is closed as NOT_LISTED, never deleted. A turn with no
-// list leaves the open ones alone. Rewordings past what shared words can tell are put to the
-// judge (`relist`), which pairs them by id.
+// updated and its id kept (matchAsks, askScore). Rewordings past what shared words can tell are put
+// to the judge (`relist`), which pairs them by id. No turn closes one by leaving it out.
 const LIST_LINE = /^(\s*)(?:[-*•+]|(\d{1,3})[.)])\s+(?:\[[ xX]\]\s+)?(\S.*)$/
 const HEAD_KEY = new RegExp(String.raw`^(?:(?:still|also|todav[ií]a|a[uú]n)\s+)?(?:` + [
   String.raw`waiting\s+(?:on|for)\s+(?:you|the\s+(?:person|owner|user))`,
@@ -1909,8 +1943,7 @@ export function turnForYou(answer) {
 
 // Two phrasings of one thing asked of the person. Content words (stemmed, in English and Spanish,
 // accents folded) and ANCHORS, the parts a rewording keeps: a PR's #number, a code span, a path, a
-// hyphenated name, a number. Two different #numbers are two different things, whatever else they
-// share. Otherwise: two shared words, and half the shorter's words, or a third with an anchor.
+// hyphenated name, a number.
 const FY_STOP = new Set(('you your yours please pls need needs needed still also now here there what which whether should would '
   + 'could can do does tu tus te ti tuyo tuya tuyos tuyas usted de la el los las y o u que en un una unos unas con por para del al '
   + 'lo se es son esta este esto ese esa eso si no ya mas muy pero como cuando donde sobre entre hay').split(' '))
@@ -1921,24 +1954,72 @@ const askWords = t => new Set(fold(t).replace(/[’']/g, '').split(/[^a-z0-9.\-/
   .map(w => w.replace(/^[.\-/]+|[.\-/]+$/g, ''))
   .filter(w => w && !STOP.has(w) && !FY_STOP.has(w))
   .map(w => (LOOK.has(w) ? 'check' : stem(w))).filter(w => w.length >= 2))
+//   ONE WORD CAN BE THE WHOLE DIFFERENCE. "Approve the staging deploy of acme-web" and "Approve the
+// production deploy of acme-web" share three words of four, so the second took the first's place and
+// the first was never asked again. A question lost costs more than one asked twice, so the words
+// alone make two asks one only when nothing in them points at two things:
+//   apart     they name different things, whoever says otherwise (the judge's pair too): two
+//             #numbers, two sides of one choice (RIVALS), one sentence with a word swapped inside it,
+//             or the same thing done to acme-web and to acme-api
+//   not sure  only the opening word is swapped ("send", "sign"), or too much of the shorter is not in the longer.
+//             Both stay, and the judge, which reads this turn anyway, may still pair them (resolveRelist)
+const RIVALS = [
+  ['staging', 'production', 'prod', 'produccion', 'preview', 'local', 'dev'], ['on', 'off'], ['enable', 'disable', 'activar', 'desactivar'],
+  ['start', 'stop', 'restart', 'pause', 'resume'], ['keep', 'drop', 'remove', 'delete', 'mantener', 'quitar', 'borrar'],
+  ['merge', 'revert', 'close', 'mergear', 'revertir', 'cerrar'], ['before', 'after', 'antes', 'despues'],
+].map(g => new Set(g))
+// The verbs that only say what kind of answer is wanted: "choose the store" is "pick the store".
+const SAME_VERB = new Map(Object.entries({
+  pick: 'choose select decide elige elegir escoge escoger decidir', approve: 'ok okay authorize aprueba aprobar autoriza autorizar',
+}).flatMap(([verb, words]) => words.split(' ').map(w => [w, verb])))
+const askTokens = t => fold(t).split(/[^a-z0-9#.\-/]+/).map(w => w.replace(/^[.\-/]+|[.\-/]+$/g, '')).filter(Boolean).map(w => SAME_VERB.get(w) || w)
+const TARGETS = /^(?:on|off|\d+|[a-z])$/
+const tells = words => words.some(w => TARGETS.test(w) || askWords(w).size > 0)
+// Where the two texts stop being one sentence: { at, tells } when at most two words of it were
+// swapped for others that say something, null when they differ in more, or in nothing that counts.
+function swapped(a, b) {
+  const x = askTokens(a), y = askTokens(b)
+  let p = 0, s = 0
+  while (p < x.length && p < y.length && x[p] === y[p]) p++
+  while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++
+  const u = x.slice(p, x.length - s), v = y.slice(p, y.length - s)
+  return p + s >= 2 && u.length && v.length && u.length <= 2 && v.length <= 2 && tells(u) && tells(v) ? { at: p } : null
+}
+// Each names something (a project, a branch, an amount) that the other does not.
+const rivalNames = (a, b) => { const A = anchorsOf(a), B = anchorsOf(b); return [...A].some(w => !B.has(w)) && [...B].some(w => !A.has(w)) }
+const contentOf = t => askWords(askTokens(t).join(' '))
+const sharedWords = (a, b) => { const y = contentOf(b); return [...contentOf(a)].filter(w => y.has(w)).length }
+const numbersOf = t => [...anchorsOf(t)].filter(x => x.startsWith('#'))
+export function apart(a, b) {
+  const na = numbersOf(a), nb = numbersOf(b)
+  if (na.length && nb.length && !na.some(x => nb.includes(x))) return true
+  const x = new Set(askTokens(a)), y = new Set(askTokens(b))
+  if (RIVALS.some(g => { const u = [...x].filter(w => g.has(w)), v = [...y].filter(w => g.has(w)); return u.length && v.length && !u.some(w => v.includes(w)) })) return true
+  const s = swapped(a, b)
+  if (s && s.at > 0) return true
+  // the same thing to be done to acme-web, and to acme-api
+  return !na.some(x => nb.includes(x)) && rivalNames(a, b) && sharedWords(a, b) > 1
+}
 export function askScore(a, b) {
   if (normAsk(a) === normAsk(b)) return 1000
-  const A = anchorsOf(a), B = anchorsOf(b)
-  const na = [...A].filter(x => x.startsWith('#')), nb = [...B].filter(x => x.startsWith('#'))
-  if (na.length && nb.length && !na.some(x => nb.includes(x))) return 0
-  const x = askWords(a), y = askWords(b)
-  if (!x.size || !y.size) return 0
-  const shared = [...x].filter(w => y.has(w)).length
+  if (apart(a, b) || swapped(a, b)) return 0
+  const x = contentOf(a), y = contentOf(b), shared = sharedWords(a, b)
   if (shared < 2) return 0
+  const A = anchorsOf(a), B = anchorsOf(b)
   const anchored = [...A].filter(w => B.has(w)).length
   const share = shared / Math.min(x.size, y.size)
-  return share >= 0.5 || (anchored && share >= 0.3) ? Math.round(share * 100) + anchored * 20 + shared : 0
+  const numbered = numbersOf(a).some(n => B.has(n))      // one PR, one ask, however it is worded
+  const enough = shared > 2 || shared >= 0.6 * Math.max(x.size, y.size)      // "the webhook log" is in many asks
+  return (numbered ? share >= 0.3 : enough && share >= 0.75) ? Math.round(share * 100) + anchored * 20 + shared : 0
 }
 export const sameAsk = (a, b) => askScore(a, b) > 0
+// An item against a line, by its text or by any wording it was asked in before (`said`).
+const itemScore = (i, t) => Math.max(...[i.text, ...(i.said || [])].map(w => askScore(w, t)))
+const askLike = (items, t) => items.map(i => ({ i, s: itemScore(i, t) })).filter(c => c.s > 0).sort((x, y) => y.s - x.s || Number(y.i.id) - Number(x.i.id)).map(c => c.i)[0]
 // Each found item to the one open item it restates, best pairs first, each used once.
 function matchAsks(asks, pool) {
   const cand = []
-  asks.forEach((a, k) => { for (const i of pool) { const s = askScore(a.text, i.text); if (s > 0) cand.push({ k, i, s }) } })
+  asks.forEach((a, k) => { for (const i of pool) { const s = itemScore(i, a.text); if (s > 0) cand.push({ k, i, s }) } })
   cand.sort((x, y) => y.s - x.s || Number(y.i.id) - Number(x.i.id))
   const out = new Map(), used = new Set()
   for (const c of cand) if (!out.has(c.k) && !used.has(c.i.id)) { out.set(c.k, c.i); used.add(c.i.id) }
@@ -1967,28 +2048,70 @@ function addAsk(ledger, a, { at, turnId }, ids) {
 // (via `ask`) keeps its own: its options are what its recommendation and explanation name, and a
 // chat line that repeats the question loosely would leave the recommendation pointing at an
 // option that is no longer there. What it is about stays too (WHAT AN ITEM IS ABOUT).
+//   A REPEAT NEVER ASKS LESS. "Should billing-svc use sqlite or postgres?", listed later as "The store
+// for billing-svc", lost its two answers and read as nothing "postgres" could answer. So a question
+// keeps its own words, and its options, over a line that has none, and so does one that names a PR
+// the line leaves out. Every wording is kept (`said`): the next repeat may be nearer to any of them.
+const asksIt = a => Boolean(a.options && a.options.length) || ASKS.test(a.text)
+const asksLess = (a, i) => (asksIt(i) && !asksIt(a)) || numbersOf(i.text).some(n => !numbersOf(a.text).includes(n))
+const wordings = (i, text, more) => {
+  const said = [...new Set([...(i.said || []), i.text, ...more])].filter(t => normAsk(t) !== normAsk(text)).slice(-SAID_KEPT)
+  return said.length ? { said } : {}
+}
 function relisted(i, a, { at, turnId }) {
-  if (i.via === 'ask') return { ...i, askedAgain: at }
-  const { n: _n, options: _o, ...rest } = i
+  if (i.via === 'ask') return { ...i, ...wordings(i, i.text, [a.text]), askedAgain: at }
+  const { n: _n, options, said: _s, ...rest } = i
+  const text = asksLess(a, i) ? i.text : a.text
   return {
-    ...rest, text: a.text, ...(turnId ? { turnId } : {}), ...(a.n ? { n: a.n } : {}), ...(a.options ? { options: a.options } : {}),
-    ...(a.via === 'section' || !i.via ? { via: a.via } : {}), ...(betters(a.plain, i) ? { plain: a.plain } : {}), askedAgain: at,
+    ...rest, text, ...wordings(i, text, [a.text]), ...(turnId ? { turnId } : {}), ...(a.n ? { n: a.n } : {}), ...(a.options || options ? { options: a.options || options } : {}),
+    ...(!i.via || (a.via === 'section' && FROM_LIST.has(i.via)) ? { via: a.via } : {}), ...(betters(a.plain, i) ? { plain: a.plain } : {}), askedAgain: at,
   }
 }
-export const NOT_LISTED = 'no longer listed'
-const unlist = (ledger, ids, at) => ({
-  ...ledger, items: ledger.items.map(i => (ids.includes(i.id) && forYou(i) ? { ...i, state: 'dropped', closedAt: at, closedBy: 'ledger', reason: NOT_LISTED } : i)),
-})
-// What only a list replaces: its own lines, the judge's reading of earlier ones, and the steps.
-// A numbered question is answered or asked again, never retired by a list that left it out.
-const REPLACED = new Set(['section', 'judge', 'step'])
+// Asked again in words only the judge read (personAsks): its number and its turn stay, since "2"
+// still means the list it was on, and so do its words, which are the agent's own.
+const askedOnce = (i, text, { at, plain }) => ({ ...i, ...wordings(i, i.text, [text]), ...(betters(plain, i) ? { plain } : {}), askedAgain: at })
+// The earlier items a line of a turn may be repeating: the newest ASKED_SHOWN, and up to as many
+// older ones the turn's text speaks of. With nothing but the newest, an ask from the week before
+// was never shown to the judge, so its repeat could only be a second item.
+export const ASKED_SHOWN = 12
+export function askedBefore(ledger, text, { but = [] } = {}) {
+  const open = ledger.items.filter(i => forYou(i) && !but.includes(i.id))
+  const newest = open.slice(-ASKED_SHOWN)
+  return [...open.slice(0, -ASKED_SHOWN).filter(i => mentions(i.text, text)).slice(-ASKED_SHOWN), ...newest]
+}
+// The item an id stands for now: a copy folded into the one it repeats (foldAsk) stands for that one,
+// so an answer given to it, from a card drawn before they were made one, is not lost.
+export function standsFor(ledger, id) {
+  let i = ledger.items.find(x => x.id === String(id ?? '').trim())
+  for (let k = 0; k < 5 && i && i.into; k++) i = ledger.items.find(x => x.id === i.into)
+  return i
+}
+// The judge says `copy`, asked this turn, is the earlier `old`: one item from here, the earlier one,
+// with this turn's number so "2" still answers it. The copy closes saying which one it is; the one
+// kept waits exactly as before. Only while both are open: an answer to either is the person's.
+function foldAsk(ledger, old, copy, at) {
+  return {
+    ...ledger, items: ledger.items.map(i => {
+      if (i.id === old.id) return relisted(i, copy, { at: Number(copy.at) || at, turnId: copy.turnId })
+      if (i.id === copy.id) return { ...i, state: 'dropped', closedAt: at, closedBy: 'ledger', reason: `the same as ${old.id}`, into: old.id }
+      return Array.isArray(i.awaits) && i.awaits.includes(copy.id) ? { ...i, awaits: [...new Set(i.awaits.map(id => (id === copy.id ? old.id : id)))] } : i
+    }),
+  }
+}
+// Where a waiting-on-you list's lines come back from: an earlier list, the judge's reading, a step.
+const FROM_LIST = new Set(['section', 'judge', 'step'])
 // The stamp: a ledger whose turns this code has read (captureForYou) or whose last turn it has
 // read on its first start (upgradeForYou). A file without it is read once, never twice.
 export const FOR_YOU_V = 2
 export const BEFORE_UPGRADE = 'before-upgrade'
-// `found` is turnForYou's. `hold`: a judge will read this turn, so a list whose new lines match
-// nothing while lines of the list before are left over is held for it (`relist`) rather than read
-// as new items beside retired ones; the judge's pairs, or none, settle it (resolveRelist).
+// `found` is turnForYou's. `hold`: a judge will read this turn, so what the words cannot tell is
+// left to it (`relist`, settled by its pairs or by none: resolveRelist). A line of a waiting-on-you
+// list, while a line of an earlier one is unmatched, is held until then (`items`), so a list said in
+// other words does not ring the phone. Anything else new is added now, since "1 yes" may be typed
+// before the judge is back, and named there (`added`) with what was open before it (`old`).
+//   WHAT A LATER LIST LEAVES OUT STAYS. It used to close as "no longer listed", which closed a
+// question nobody had answered because one message was shorter than the last. It is the person's until
+// they answer it, or the agent closes or drops it and says why.
 // `backfill`: the turn is one read before (upgradeForYou), so whatever matches an item already
 // asked, answered or not, was asked then, and nothing is retired.
 export function captureForYou(ledger, found, { at, turnId, hold = false, backfill = false }) {
@@ -2009,51 +2132,65 @@ export function captureForYou(ledger, found, { at, turnId, hold = false, backfil
     next = { ...next, items: next.items.map(i => (i.id === old.id ? relisted(i, a, { at, turnId }) : i)) }
   })
   const matched = new Set([...pair.values()].map(i => i.id))
-  const gone = found.list && !backfill ? next.items.filter(i => forYou(i) && REPLACED.has(i.via) && !matched.has(i.id)) : []
-  const loose = fresh.filter(a => a.via === 'section')
-  if (hold && gone.length && loose.length) {
-    for (const a of fresh.filter(a => a.via !== 'section')) next = addAsk(next, a, { at, turnId }, ids)
-    return { ledger: { ...next, forYouV: FOR_YOU_V, relist: { turnId, at, items: loose, old: gone.map(i => i.id) } }, ids, held: true }
+  const old = hold && !backfill ? next.items.filter(i => forYou(i) && !matched.has(i.id)) : []
+  const held = old.some(i => FROM_LIST.has(i.via)) ? fresh.filter(a => a.via === 'section') : []
+  const added = []
+  for (const a of fresh.filter(a => !held.includes(a))) {
+    next = addAsk(next, a, { at, turnId }, ids)
+    added.push({ id: ids[ids.length - 1], text: a.text })
   }
-  for (const a of fresh) next = addAsk(next, a, { at, turnId }, ids)
-  if (gone.length) next = unlist(next, gone.map(i => i.id), at)
+  if (old.length && fresh.length) {
+    const relist = { turnId, at, items: held, ...(added.length ? { added } : {}), old: old.map(i => i.id) }
+    return { ledger: { ...next, forYouV: FOR_YOU_V, relist }, ids, ...(held.length ? { held: true } : {}) }
+  }
   if (next === ledger && ledger.forYouV === FOR_YOU_V) return null
   return { ledger: { ...next, forYouV: FOR_YOU_V }, ids }
 }
-// The held list, settled: each pair (`new` is the list line's number in the judge's prompt, from
-// 1; `old` an id still open) keeps the old id with the new words; a line left unpaired is a new
-// item, and an old one left unpaired is no longer listed.
+// What was left to the judge, settled: each pair (`new` is the line's number in its prompt, from 1,
+// the held lines and then the added ones; `old` an id still open) is one item, the earlier one. A
+// line left unpaired is an item of its own, and so is one paired with what it cannot be (apart).
+export const relistLines = r => [...(r.items || []), ...(r.added || [])]
 export function resolveRelist(ledger, pairs, { at }) {
   const r = ledger.relist
   if (!r) return ledger
   const { relist: _r, ...rest } = ledger
+  const lines = relistLines(r)
   let next = rest
   const by = new Map(), used = new Set()
   for (const p of pairs || []) {
     const k = Number(String(p.new ?? '').replace(/^n/i, '')) - 1, id = String(p.old ?? '')
-    if (!r.items[k] || by.has(k) || used.has(id) || !r.old.includes(id)) continue
-    if (!next.items.some(i => i.id === id && forYou(i))) continue
+    if (!lines[k] || by.has(k) || used.has(id) || !r.old.includes(id)) continue
+    const old = next.items.find(i => i.id === id)
+    if (!forYou(old) || apart(old.text, lines[k].text)) continue
     by.set(k, id)
     used.add(id)
   }
-  r.items.forEach((a, k) => {
-    const id = by.get(k)
-    if (id) next = { ...next, items: next.items.map(i => (i.id === id ? relisted(i, a, { at: r.at, turnId: r.turnId }) : i)) }
+  lines.forEach((a, k) => {
+    const old = next.items.find(i => i.id === by.get(k)), copy = a.id && next.items.find(i => i.id === a.id)
+    if (a.id) { if (old && forYou(copy)) next = foldAsk(next, old, copy, at) }
+    else if (old) next = { ...next, items: next.items.map(i => (i === old ? relisted(i, a, { at: r.at, turnId: r.turnId }) : i)) }
     else next = addAsk(next, a, { at: r.at, turnId: r.turnId }, [])
   })
-  const gone = r.old.filter(id => !used.has(id))
-  return gone.length ? unlist(next, gone, at) : next
+  return next
 }
 // What the judge read as asked of the person (parseVerdict's forPerson): an item only when nothing
-// open already is it. `same` is the judge naming the open item; failing that, the words decide.
+// open already is it. `same` is the judge naming the open item; failing that, the words decide. One
+// that is there already was asked again, and says so (askedOnce): skipped in silence, an item asked
+// about five times in a week looked as if it had been asked once and left.
 // The open item's text stays the agent's own: the judge's words are its reading, not the ask.
 // A line that is nothing but names asks nothing whoever read it (NAMES_ONLY): kept out of a
 // waiting-on-you section, it came in here instead, a numbered list's `suite-hang` read by the judge.
 export function personAsks(ledger, asks, { at, turnId }) {
   let next = ledger
   for (const p of asks || []) {
+    if (NAMES_ONLY.test(tidy(p.text))) continue
     const open = next.items.filter(forYou)
-    if ((p.same && open.some(i => i.id === p.same)) || open.some(i => sameAsk(i.text, p.text)) || NAMES_ONLY.test(tidy(p.text))) continue
+    const named = p.same && standsFor(next, p.same)
+    const it = forYou(named) && !apart(named.text, p.text) ? named : askLike(open, p.text)
+    if (it) {
+      if (it.turnId !== turnId) next = { ...next, items: next.items.map(i => (i === it ? askedOnce(i, excerpt(p.text), { at, plain: judged(p.context, at) }) : i)) }
+      continue
+    }
     next = addAsk(next, { text: excerpt(p.text), via: 'judge', plain: judged(p.context, at) || turnPlain(next, p, { at, turnId }) }, { at, turnId }, [])
   }
   return next
@@ -2133,6 +2270,13 @@ function yesSaid(said) {
 // "3 también", "3 too": the yes or no of the line before it. "tampoco" only ever follows a no.
 const ECHO = /^(?:tambi[eé]n|(tampoco)|too|also|as well|(?:the )?same|lo mismo|igual)$/i
 const NOT = /^(?:no|nope|nah|not yet|no yet|no todav[ií]a|todav[ií]a no|no a[uú]n|a[uú]n no|not now|never|nunca)[.!]*$/i
+// A line's own words, or the ones it repeats: { echo, own, last }. `last` is what the next line may
+// repeat: a yes or a no and nothing `more` (words that ran on after a comma).
+function echoed(words, last, more) {
+  const echo = ECHO.exec(words), own = echo ? (echo[1] && !NOT.test(last) ? '' : last) : words
+  const yes = yesSaid(words)
+  return { echo: Boolean(echo), own, last: echo || (!more && (NOT.test(words) || (yes && !yes.all))) ? own : '' }
+}
 // "2:30", "2.4 is out", "2-3 days": a mark with a digit against it is a figure, not a number of a list
 const isFigure = m => Boolean(m[3].trim()) && /^\d/.test(m[4]) && !/\s$/.test(m[3])
 // { n, opt, own, all, said, mark }: `opt` a letter against the number ("3a"), `own` the line's own words
@@ -2269,6 +2413,49 @@ function answerTo(q, said, opt = '') {
   if (!extra(c).length && (amount || words.some(w => WHEN.has(w)) || (kind || !ASKS.test(q.text) ? same.length > 0 : own.length > 1) || same.some(w => /\d/.test(w)))) return { key: '' }
   return kind === 'which' && !ownWork(q, c) && c.split(/\s+/).length <= 3 ? { key: '', weak: true } : null
 }
+// DOES A MESSAGE THAT NUMBERS NOTHING ANSWER THAT ITEM? (fleet-ledger sweep, over messages from weeks
+// ago.) answerTo is told which question by the number; here nothing says it, and "ya está" answers
+// any step. So one sentence of it has to read as an answer (answerTo, and not a weak one) and name
+// the item too: two of its own words, or one option by that option's word. A question that offers two
+// things takes one of them, and one that asks which takes a day or an amount: "keep the webhook log"
+// names both and answers neither. And no other item asked of the person before it (`asked`) may be
+// named as well by the same sentence. No model: the same words and the same items read the same.
+//   { words, option, pick } or null; `pick` is what they chose, to tell a change of mind.
+const sentencesOf = t => String(t || '').split(/\n+|(?<=[.!;])\s+/).map(oneLine).filter(Boolean)
+const lastWord = t => [...askWords(t)].pop(), firstWord = t => [...askWords(t)][0]
+function sidesOf(text) {
+  const m = /^(.*?)[\s,]+(?:or|o|u)\s+(.*)$/.exec(fold((oneLine(text).match(/[^.?!？]*[?？]/g) || []).pop() || ''))
+  return m ? [lastWord(m[1]), firstWord(m[2])] : []
+}
+function speaksTo(q, sentence) {
+  if (ASKS.test(sentence) || REF_HEAD.test(sentence) || ownWork(q, sentence)) return null
+  const a = answerTo(q, sentence)
+  if (!a || a.weak) return null
+  const said = askWords(sentence), asked = askWords(q.text), names = anchorsOf(q.text)
+  if (names.size && [...anchorsOf(sentence)].some(w => !names.has(w) && !/^\d+$/.test(w))) return null      // about something else's
+  const named = [...said].filter(w => asked.has(w) && !saidWith(w)).length
+  const no = NOT.test(clause(sentence)) || /^(?:no|nope|not|don'?t|do not|never|nunca|todav[ií]a no|a[uú]n no)(?![\wáéíóúñ])/i.test(sentence)
+  if (q.options && q.options.length) {
+    const own = optionsNamed(q, sentence)
+    return a.key && own.length === 1 && own[0] === a.key ? { named: named + 1, option: a.key, pick: a.key } : null
+  }
+  if (named < 2) return null
+  const kind = asksFor(q.text)
+  if (kind === 'which') return quantities(sentence).size || [...said].some(w => WHEN.has(w)) ? { named, option: '', pick: foldWords(sentence) } : null
+  if (kind !== 'either') return { named, option: '', pick: no ? 'no' : 'yes' }
+  const side = sidesOf(q.text).filter(w => w && said.has(w))
+  return side.length === 1 ? { named, option: '', pick: side[0] } : null
+}
+export function answersItem(q, message, asked = []) {
+  const text = requestText(message)
+  if (!text || ackOnly(text) || pasteOnly(text) || replyOf(message)) return null
+  for (const s of sentencesOf(text)) {
+    const mine = speaksTo(q, s)
+    if (!mine || asked.some(o => o.id !== q.id && !sameAsk(o.text, q.text) && (speaksTo(o, s) || { named: 0 }).named >= mine.named)) continue
+    return { words: s.replace(/[.!;,]+$/, ''), option: mine.option, pick: mine.pick }
+  }
+  return null
+}
 // The numbers a short message picks: "vamos con la 2", "ok, 1 then", "2 but only on staging". A number
 // that counts something ("add 2 more tests", "2 tests fail"), names a page or a version, or marks a
 // line of the message's own list is none of them.
@@ -2305,8 +2492,8 @@ function optionPicked(q, said) {
 export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
   const reply = replyOf(text)
   if (reply) {
-    const q = ledger.items.find(i => i.id === reply.id && i.source === QUESTION && i.state === 'open')
-    if (!q || !reply.said) return null
+    const q = standsFor(ledger, reply.id)
+    if (!forYou(q) || !reply.said) return null
     const key = optionPicked(q, reply.said), o = key ? optionText(q, key) : ''
     const a = { text: excerpt(o && !reply.said.includes(o) ? `${reply.said} (${o})` : reply.said, 200), ...(key ? { option: key } : {}) }
     return { ledger: wakeAwaiting({ ...ledger, items: ledger.items.map(i => (i === q ? answered(i, a, at) : i)) }, [q.id], reply.said, at), ids: [q.id] }
@@ -2342,8 +2529,8 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
     let not = 0             // lines that name a question and do not answer it
     let last = ''           // the line before, when it was a yes or a no and nothing else
     for (const r of refs) {
-      const echo = ECHO.exec(r.own), own = echo ? (echo[1] && !NOT.test(last) ? '' : last) : r.own
-      last = echo || (!r.said.includes(',') && (NOT.test(r.own) || (yesSaid(r.own) && !yesSaid(r.own).all))) ? own : ''
+      const line = echoed(r.own, last, r.said.includes(',')), { echo, own } = line
+      last = line.last
       if (echo && !own) { not++; continue }
       const key = String(r.n)
       if (choice && optionText(choice, key)) {
@@ -2390,7 +2577,7 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
 // no words) is said as the option's line, "b) hold it for the next release", the line the phone's
 // option button sends, so the record and the message are the same words.
 export function answerItem(ledger, id, text, { nowMs, option = '' }) {
-  const it = ledger.items.find(i => i.id === String(id ?? '').trim())
+  const it = standsFor(ledger, id)
   if (!it) return { ledger: null, said: `ledger: no item ${id}` }
   if (it.source === QUESTION && it.state === 'done' && it.closedBy === 'person' && it.answer) {
     return { ledger, item: it, already: true, words: it.answer.text, said: `ledger: ${it.id} was already answered: ${excerpt(it.answer.text, 80)}` }
@@ -2480,7 +2667,7 @@ function viewRefs(text) {
   const body = unquote(String(text || '').replace(PASTE, ' '))
   if (!oneLine(body) || oneLine(body).length > ANSWER_MAX) return []
   const refs = []
-  for (const line of body.split('\n')) {
+  for (const line of numberedLines(body)) {
     for (const part of line.split(REF_SPLIT)) {
       const seg = oneLine(part)
       if (!seg) continue
@@ -2536,22 +2723,31 @@ export function answerFromView(ledger, text, { at, view }) {
   let next = ledger
   const ids = [], lines = [], about = [], seen = new Set()
   let own = 0   // lines that read as the message's own, and not as an answer
+  let last = '' // the line before, when it was a yes or a no and nothing else
   for (const p of picks) {
+    const line = echoed(p.said, last, p.rest.includes(','))
+    last = line.last
     if (seen.has(p.n)) continue
     seen.add(p.n)
-    const id = rows[p.n - 1], it = next.items.find(i => i.id === id)
+    const it = standsFor(next, rows[p.n - 1]), id = it ? it.id : rows[p.n - 1]
     const name = `${p.n} = ledger item ${id}${it ? `, "${excerpt(it.text, 160)}"` : ''}`
-    const key = it ? viewOption(it, p.key, p.rest) : ''
+    // What the chat takes for an answer to that question (answerTo), this list takes: "2 not yet", "1
+    // yes, 2 también". Only when it is sure (`weak`: "2. Toolbox" is as often a line of new work), and
+    // never for a number that was itself the option: "2 not yet" turns that one down.
+    const read = forYou(it) && !p.sure && !p.byKey && line.own ? answerTo(it, line.own, p.key) : null
+    const taken = Boolean(read && !read.weak)
+    const rest = taken && line.echo ? `${p.rest} (${line.own})` : p.rest
+    const key = (it && viewOption(it, p.key, p.rest)) || (taken ? read.key : '')
     // "3b" is the option by its letter; a number that is itself the option has words to pass still.
     // "2: next week" is an answer because the list says to type it so. "1: make the header smaller" is
     // the same shape and a request (ownWork), and two of them closed rows 1 and 2.
-    const answers = (p.sure && !(p.told && it && ownWork(it, p.said))) || (key && ((p.key === key && !p.byKey) || saysOption(it, key, p.said)))
+    const answers = taken || (p.sure && !(p.told && it && ownWork(it, p.said))) || (key && ((p.key === key && !p.byKey) || saysOption(it, key, p.said)))
     if (!forYou(it) && !answers) continue
     if (!forYou(it)) { lines.push(`${name}: no longer open${it && it.answer ? `, answered "${excerpt(it.answer.text, 80)}"` : ''}. Nothing changed.`); continue }
     const opts = (it.options || []).map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')
     // Which row, and not what they chose: said to the session, and nothing recorded.
     const choice = !key && opts && (!p.rest || (yes && yes.all))
-    const r = choice || !answers ? null : answerItem(next, id, p.rest || (key ? '' : String(p.n)), { nowMs: at, option: key })
+    const r = choice || !answers ? null : answerItem(next, id, rest || (key ? '' : String(p.n)), { nowMs: at, option: key })
     if (!r || !r.ledger) {
       if (!choice) own++
       lines.push(`${name}: STILL OPEN${choice ? `, they named the question and none of its options (${opts}). Ask which.` : `. What they wrote as ${p.byKey ? p.key : p.n} does not read as an answer to it: it is a request of its own, to be done as written. If it may be the answer, ask.`}`)
@@ -2775,7 +2971,7 @@ export function explainPrompt(item, { lang = 'en' } = {}) {
   ].join('\n')
 }
 export function markExplainAsked(ledger, id, { nowMs, lang }) {
-  const it = ledger.items.find(i => i.id === String(id ?? '').trim())
+  const it = standsFor(ledger, id)
   if (!it) return { ledger: null, said: `ledger: no item ${id}` }
   if (!forYou(it)) return { ledger: null, said: `ledger: item ${it.id} is not waiting on the person (${it.state})` }
   const explain = { askedAt: nowMs, lang: lang || 'en' }
@@ -2858,9 +3054,9 @@ export function askOwner(ledger, questions, { nowMs, turnId = '' }) {
   const ids = []
   cards.forEach((c, k) => {
     const fields = { via: 'ask', n: k + 1, options: c.options, recommended: c.recommended, plain: c.plain, ...(turnId ? { turnId } : {}) }
-    const again = next.items.find(i => i.source === QUESTION && i.state === 'open' && normAsk(i.text) === normAsk(c.text))
+    const again = askLike(next.items.filter(i => forYou(i) && !ids.includes(i.id)), c.text)
     if (again) {
-      next = { ...next, items: next.items.map(i => (i === again ? { ...i, ...fields, askedAgain: nowMs } : i)) }
+      next = { ...next, items: next.items.map(i => (i === again ? { ...i, ...wordings(i, c.text, []), text: c.text, ...fields, askedAgain: nowMs } : i)) }
       ids.push(again.id)
       return
     }
@@ -3080,15 +3276,37 @@ export function dropByAgent(ledger, id, reason, ctx) {
   if (!oneLine(reason)) return { ledger: null, said: `ledger: ${id} not dropped: a reason is required` }
   return closeAs(ledger, id, 'dropped', 'reason', reason, ctx)
 }
+const contextWords = context => {
+  const words = oneLine(context).split(' ')
+  return words.length > PLAIN_WORDS ? `${words.slice(0, PLAIN_WORDS).join(' ')}…` : words.join(' ')
+}
 // An ask the split missed joins the latest prompt's window, so the gate covers it too. `context`:
 // what it is about, in the agent's words, kept on it and given to its step if it ends up waiting on
 // the person. Cut, never refused, past PLAIN_WORDS: the ask matters more than its explanation.
+//   THE REQUEST ITSELF, SAID AGAIN, IS NO MISSED ASK. The person's message is an item the moment it
+// lands, and the agent's own line for it stood beside it as a second one, so closing either left the
+// other owed. One that says the same (restates) refreshes the item there. One part of a message
+// that asks for several is not the same: tracked inside it, it would close with the rest.
+const SEVERAL = /[.;!?\n]\s*\S|,|\s(?:and|plus|then|also|y|e|luego|tambi[eé]n|adem[aá]s)\s|\s\d+[.)]\s/i
+function restates(i, t) {
+  if (!askScore(i.text, t)) return false
+  const x = askWords(i.text), y = askWords(t), shared = [...x].filter(w => y.has(w)).length
+  return shared === Math.max(x.size, y.size) || !SEVERAL.test(x.size > y.size ? i.text : t)
+}
 export function addByAgent(ledger, text, { nowMs, turnId, context = '' }) {
   const t = excerpt(text)
   if (!t) return { ledger: null, said: 'ledger: nothing added: the text was empty' }
+  const there = ledger.items.filter(i => i.source === 'user' && (i.state === 'open' || i.state === 'waiting') && restates(i, t)).pop()
+  if (there) {
+    const { inTurn, ...rest } = there      // asked for by name, it is owed past its own turn
+    const plain = oneLine(context) && !saysAbout(there) ? { plain: { text: contextWords(context), at: nowMs } } : {}
+    return {
+      ledger: { ...ledger, items: ledger.items.map(i => (i === there ? { ...rest, ...plain, askedAgain: nowMs, prompt: Number(ledger.prompt) || 0 } : i)) },
+      said: `ledger: already tracking it as ${there.id}`,
+    }
+  }
   const next = addItem(ledger, { text: t, at: nowMs, turnId, source: 'user', prompt: Number(ledger.prompt) || 0, by: 'agent', asIs: true })
-  const words = oneLine(context).split(' ')
-  const about = words.length > PLAIN_WORDS ? `${words.slice(0, PLAIN_WORDS).join(' ')}…` : words.join(' ')
+  const about = contextWords(context)
   const said = `ledger: tracking ${next.seq}`
   return about ? { ledger: { ...next, items: next.items.map(i => (i.id === String(next.seq) ? { ...i, plain: { text: about, at: nowMs } } : i)) }, said } : { ledger: next, said }
 }

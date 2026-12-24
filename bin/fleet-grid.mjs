@@ -50,6 +50,10 @@ try { ({ lostSessions, serverStart, profileDirs } = await import(new URL('../lib
 // ../lib draws no card and everything else as before.
 let SYL = null;
 try { SYL = await import(new URL('../lib/since-you-left.mjs', import.meta.url)); } catch {}
+// WHAT WAITS ON THE OWNER, read by the mod's own ledger.js, as fleet-serve reads it for the phone.
+// Loaded for the same reason: without it the header says what it always said.
+let LEDGER = null;
+try { LEDGER = await import(new URL('../mods/ghostfleet/hooks/ledger.js', import.meta.url)); } catch {}
 // HOW MANY CELLS A STRING TAKES, from the table the phone's pane view draws by, so there is one
 // answer to it. Loaded for the same reason too: a copy with no ../web counts characters, which is
 // what this file did for everything.
@@ -1178,6 +1182,28 @@ function gather(opts) {
   once = { names: [] };
   try { return gatherRows(opts); } finally { once = null; }
 }
+// ── HOW MANY THINGS WAIT ON THE OWNER in this project: its lead's ledger ─────────────────────
+// The phone's Queue and /ledger list them, and this screen said nothing: a project with nine
+// questions open drew "0 need you", which counts sessions stopped on a prompt. The same items by
+// the same reader (forYouItems), so the three cannot disagree. The lead's only, as on the phone: a
+// worker's questions are its lead's to answer. Re-read when the file moves, not at every frame.
+let leadId = '', heldSeen = { key: '', n: 0 };
+function forYouCount() {
+  if (!LEDGER || SUB || !/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(leadId)) return 0;
+  const file = LEDGER.ledgerFile(FLEET_DIR, leadId);
+  try {
+    const st = fs.statSync(file), key = `${file} ${st.mtimeMs} ${st.size}`;
+    if (heldSeen.key !== key) heldSeen = { key, n: LEDGER.forYouItems(LEDGER.parseLedger(fs.readFileSync(file, 'utf8')), Date.now()).length };
+    return heldSeen.n;
+  } catch { return 0; }
+}
+// The count, and the command that lists them where it works (typed to the lead: this grid opens
+// from there). In `room` columns the words give way before the number does; '' when nothing waits.
+function forYouText(n, room = Infinity) {
+  if (!n) return '';
+  const forms = [`${n} for you: /ledger in ${LEAD}`, `${n} for you: /ledger`, `${n} for you`];
+  return forms.find(f => f.length <= room) || '';
+}
 function gatherRows({ lead = false, sub = '' } = {}) {
   const live = tmuxList();
   const liveNames = new Set(live.map(s => s.name));
@@ -1191,6 +1217,7 @@ function gatherRows({ lead = false, sub = '' } = {}) {
   ];
   once.names = sessions.filter(s => !s.asleepAt && !s.lostAt).map(s => s.name);
   const fleet = fleetBySlot();
+  leadId = (fleet.get(LEAD) || {}).session_id || '';
   const nowS = Math.floor(Date.now() / 1000);
   // Once, here, and not inside the map: see prNumbers() for why nine calls is the wrong
   // shape and for why this one cannot reach the network.
@@ -2634,17 +2661,24 @@ function renderGrid() {
   const { need_you: need, working: work, ready, parked, limit: limited, interrupted: cut }
     = statusCounts(cards);
   const crumb = SUB ? ` ${C.bold}› ${SUB}${C.reset}${C.dim} (sub-lead)${C.reset}` : '';
-  const header = ` ${C.bold}ghostfleet${C.reset} ${C.dim}[${PROFILE}:${Z}]${C.reset}${crumb}   ` +
-    `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
+  const whose = ` ${C.bold}ghostfleet${C.reset} ${C.dim}[${PROFILE}:${Z}]${C.reset}${crumb}   `;
+  const counts = `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
     (cut ? ` · ${C.yellow}${cut} interrupted${C.reset}` : '') +
     (limited ? ` · ${C.yellow}${limited} at limit${C.reset}` : '') +
     (parked ? ` · ${C.grey}${parked} parked${C.reset}` : '');
+  // After the counts where it fits with its command, and before them where it does not: a line cut at
+  // the edge of the window would lose exactly this.
+  const waiting = forYouCount(), room = W() - 5 - visSgr(whose);
+  const fits = forYouText(waiting, room - visSgr(counts)), after = fits.includes('/ledger') ? fits : '';
+  const first = forYouText(waiting, Math.min(room, `${waiting} for you: /ledger`.length)) || `${waiting} for you`;
+  const line = whose + (!waiting ? counts : after ? `${counts} · ${C.yellow}${after}${C.reset}` : `${C.yellow}${first}${C.reset} · ${counts}`);
   // Same banner as the Projects screen, with the live counts beside the ship. Falls
   // back to the one-line header on a window too small to spend the rows on.
   const beside = [
     `${C.bold}ghostfleet${C.reset} ${C.dim}[${PROFILE}:${Z}]${C.reset}${crumb}`,
     `${C.red}${need} need you${C.reset} · ${C.cyan}${work} working${C.reset} · ${C.green}${ready} ready${C.reset}` +
       (parked ? ` · ${C.grey}${parked} parked${C.reset}` : ''),
+    ...(waiting ? [`${C.yellow}${forYouText(waiting)}${C.reset}`] : []),
   ];
   let msg = [''];
   const killW = confirmKill ? cards.find(c => c.name === confirmKill)?.workers : null;
@@ -2706,7 +2740,7 @@ function renderGrid() {
     [0, SUB ? 'q/` up to the top grid' : 'q/` back'],
   ];
   gTop = drawCards({
-    line: header, beside, note: sinceLines, msg, count: items.length, sel, top: gTop, keys, at: 1,
+    line, beside, note: sinceLines, msg, count: items.length, sel, top: gTop, keys, at: 1,
     card: (idx) => {
       const it = items[idx];
       return it.newCard ? newCardLines(idx === sel)
@@ -3819,7 +3853,8 @@ if (process.argv.includes('--wt-remove-gate')) {
 if (PLAIN) {
   const rows = gather();
   const { need_you: need, working: work, ready } = statusCounts(rows);
-  console.log(`${need} need you · ${work} working · ${ready} ready`);
+  const held = forYouText(forYouCount());
+  console.log(`${need} need you · ${work} working · ${ready} ready${held ? ` · ${held}` : ''}`);
   // AGENT is in the plain table because this is the path used to verify the fleet
   // without drawing the TUI — a status you can't attribute to an agent is not
   // checkable, and "is this session even using the detector I think it is" is the

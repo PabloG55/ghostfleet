@@ -52,7 +52,7 @@ import {
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
   deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
-  turnForYou, captureForYou, resolveRelist, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
+  turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
   claimCards, answerItem, replyFor, excerpt, personView, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
 import { reviewNote, markReviewTold } from './ledger.js'
@@ -2200,7 +2200,8 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   const person = !leadTurn && personSaid.has(e.turnId)
     ? personView(cur, { said: personSaid.get(e.turnId), before: prior ? prior.blocks[prior.blocks.length - 1] || '' : '', turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, nowMs })
     : null
-  if (!open.length && !back.length && (closedOwn || !promises) && !relist && !asksPerson && !person) return  // nothing to judge: no call
+  // One that holds back no line (ledger.js captureForYou `added`) is paired only if a call is made anyway.
+  if (!open.length && !back.length && (closedOwn || !promises) && !(relist && relist.items.length) && !asksPerson && !person) return  // nothing to judge: no call
   // The turns since the oldest open item was made, this one last: a request answered one
   // turn ago and only referred to now ("I ended my previous reply with it") is still
   // answered.
@@ -2215,17 +2216,18 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   // phrase restates, whichever batch that promise is judged in.
   const openPromises = judgeBatches(open.filter(i => i.source === 'promise'))[0] || []
   // The first call is also shown what is already waiting on the person, to name a line it reads
-  // as asked of them again, and the held list to pair (ledger.js judgePrompt).
-  const forPerson = leadTurn ? [] : cur.items.filter(forYou).slice(-12)
+  // as asked of them again, and the held list to pair (ledger.js judgePrompt). A line of this turn's
+  // list that is to be paired is not among them: shown in both, the judge paired it with itself.
+  const said = blocks.join('\n')
+  const forPerson = leadTurn ? [] : askedBefore(cur, said, { but: ((relist && relist.added) || []).map(a => a.id) })
   const relistView = relist ? {
-    items: relist.items,
-    old: relist.old.map(id => cur.items.find(i => i.id === id)).filter(i => i && forYou(i)).map(i => ({ id: i.id, text: i.text })),
+    items: relistLines(relist), held: relist.items.length,
+    old: forPerson.filter(i => relist.old.includes(i.id)).map(i => ({ id: i.id, text: i.text })),
   } : null
   // On a turn that asked the person something, the first call also says what each ask is about
   // (ledger.js contextWanted). It never makes a call of its own: a turn with nothing to judge
   // keeps what captureForYou took from the turn itself.
-  const context = leadTurn ? null : contextWanted(cur, e.turnId, { asks: asksPerson || Boolean(relist) })
-  const said = blocks.join('\n')
+  const context = leadTurn ? null : contextWanted(cur, e.turnId, { asks: asksPerson || Boolean(relist && relist.items.length) })
   let after = null
   const failed = []
   let answered = 0
