@@ -7896,8 +7896,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 252 ] && ok "mod: ...and all 252 tests ran" \
-      || bad "mod: ...and all 252 tests ran" ">= 252 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 258 ] && ok "mod: ...and all 258 tests ran" \
+      || bad "mod: ...and all 258 tests ran" ">= 258 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -31183,6 +31183,35 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   rm -rf "$PTC"
 else
   skip "a session's tools on the paired machine" "node or tmux missing"
+fi
+
+# A FILE THE PERSON NAMES THAT IS ON THE PAIRED MACHINE (lib/named-files.mjs asks, lib/hand-over.mjs
+# decides). Two paired fleet-serves; the real fleet-send, fleet-schedule, fleet-answer and
+# UserPromptSubmit hook on real panes, and a real attached terminal for the keys. Fetched both ways and
+# compared byte for byte. Then who does NOT fetch, counted on the other machine as questions it was never
+# asked: a sent message, two queued together, one whose mark had no disk to be written to, one that
+# arrives trimmed, re-wrapped, collapsed or joined to the person's own words, one submitted after a
+# rename or a wake. What is refused is asked for twice, there and not there, and the answers compared.
+#   Watched red, each on a copy of the tree with one thing broken: the refusal made after looking (9
+# rows), links not judged (5), a link answered as refused (5), the file opened without a second look (2),
+# an unaccounted paste let by (4), no key asked for and any sender's mark taken as the owner's (3),
+# fleet-send pasting unmarked (18), one mark for every send (29), a pasted block closed by any tag and
+# old marks kept (2), no claim (2), the switch and the kept-back projects ignored (6), the long wait and
+# the phone's proxy let in (4), the other three senders unmarked (8), no phone half.
+group "a file the person names comes from the paired machine, and only for the person's own words"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  NFC="$(mktemp -d "$TEST_RUNS.$$.named.XXXXXX")"
+  node "$ROOT/test/helpers/named-file-check.mjs" > "$NFC/out" 2> "$NFC/err"
+  nfcrc=$?
+  is "named-file-check ran"           "0" "$nfcrc"
+  is "...without complaining"         ""  "$(head -2 "$NFC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$NFC/out")" -ge 106 ] && echo yes || echo "no: $(wc -l < "$NFC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$NFC/out"
+  rm -rf "$NFC"
+else
+  skip "a file named to a session" "node or tmux missing"
 fi
 
 # AN ANSWER THAT COMES BACK FROM THE PAIRED MACHINE (lib/reply-tickets.mjs). A lead on the laptop

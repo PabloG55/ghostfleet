@@ -703,7 +703,8 @@ on|off [<machine>]`, run on that machine, names the pairing whose sessions may a
 machine can be left out when there is only one pairing). It is one switch per direction: the vm
 letting the laptop's sessions act says nothing about the laptop letting the vm's. `fleet-serve
 pairs` shows it as `act` or `read`. Reads never need it. A refusal names the switch, the machine
-and the command, never a bare 403. The same switch also lets the laptop's Settings turn on a
+and the command, never a bare 403. The same switch lets the laptop's sessions have a
+file that is on the vm when the person names it to them (below), and the laptop's Settings turn on a
 connected app's sign-in switch on the vm, with a passkey touched for it on the laptop
 (docs/CONNECT.md §11); no session's tools can reach that one.
 
@@ -723,6 +724,44 @@ as a send. If the file lands and the send that names it is refused, the error gi
 the file is not lost: a `fleet_send` naming it is all that is left. Both machines audit it: this
 one the `fleet_send_file` and the send, the vm an `attach` naming the session that asked. For a
 session on this machine there is nothing to copy, and the tool says to `fleet_send` it the path.
+
+**A file you name comes over by itself.** Type "look at ~/Downloads/quote.pdf" to a session, in its
+terminal or from the phone, and if that file is not on the session's machine but is on the paired one,
+it is copied over before the turn starts and the session is told where the copy is. Both ways round,
+with nothing to turn on beyond the switch above (`pair --agents on`, on the machine that has the file).
+Nothing is said when the file is already here, and nothing when neither machine has it.
+
+- *What counts as naming it.* A whole path or one from `~`, which is the home of the machine that has
+  the file: plain, quoted, with escaped spaces as a dragged-in file has, or a `file://` link. Exactly
+  that file: no patterns, no folders, nothing similar. Three to a message; the rest are named as not
+  looked for. A copy is held to the same 6 MB and kept in the same place as a file sent over, and both
+  machines audit it.
+- *Only your own words.* A message from a lead, a worker, a schedule, Telegram or a connected app
+  fetches nothing, and neither does a slash command or text inside a long paste (the part Claude Code
+  folds away; a short paste reads as typing). A send and a person's typing land in the same box, so
+  "nothing says it was sent" is not enough: a key has to have come from a terminal attached to that
+  session as the message went in, and everything the fleet pasted there has to be accounted for. When
+  that cannot be shown, nothing is fetched. So the terminal view in the web client, whose keys do not
+  come from a terminal, a message typed in the grid's send box, and a draft put back after a sleep do
+  not fetch; nor does a terminal session on codex or opencode, or a Claude session without the
+  ghostfleet mod. A message from the phone does reach a codex session.
+- *What it cannot tell apart.* Text put in the pane by a bare `tmux send-keys`, with no `fleet-send`,
+  leaves no mark. If somebody is pressing keys in that same session within the same two seconds, it
+  reads as theirs, and a file it names is fetched under the rules below.
+- *What is never handed over*, whoever asks, decided on the machine that has the file: a dotfile or
+  anything in a dot-folder, keys and credentials by name or type, browser profiles, a Mac's
+  `~/Library` folders where apps keep their sign-ins, and Claude's and the fleet's own folders. That is
+  decided from the path alone, before the disk is looked at, so the answer is the same whether or not
+  there is such a file. A link that leads to one is answered as a file that is not there. Names are read
+  strictly, so a Keynote file (`.key`) is refused as the key it could be: send that one with
+  `fleet_send_file`. A file of a project kept from paired machines is not there either.
+- *When it cannot be had*, the session is told which: the other machine did not answer (given up on
+  after 3 seconds, and after 10 in all if the file is slow to cross), it is over the limit, it is a
+  folder, or that machine's system does not let fleet-serve read the folder. On a Mac that last one is
+  Desktop, Documents and Downloads until they are allowed in System Settings > Privacy & Security >
+  Files and Folders, and it is not the same as the file not being there.
+- *Once.* The same message again in the same conversation, after a resume or a resend, is given the
+  first copy and fetches nothing. Name the file in a new message to have it as it is now.
 
 **What does not cross, by name.** Every other tool given an address is refused before anything is
 signed, and the other machine refuses it again if something else asks: stopping, renaming,

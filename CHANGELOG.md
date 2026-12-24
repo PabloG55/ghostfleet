@@ -6,6 +6,16 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Name a file that is on your other computer, and the session gets it.** With two machines paired, "look
+at ~/Downloads/quote.pdf" used to end in "there is no such file" when the file was on the other one. Now
+it is copied over before the turn starts, up to 6 MB, and the session is told where the copy is and where
+it came from. It works from the terminal and from the phone, in both directions, for a message you typed
+yourself and never for one a worker, a lead or a schedule sent. The machine that has the file decides:
+hidden files, keys, browser profiles and app folders are never handed over, and it does not say whether
+one exists. It needs the switch that lets the other machine's sessions act here
+(`fleet-serve pair --agents on`), and both machines have to be updated. See
+[The other machine](docs/ORCHESTRATION.md#the-other-machine--projectmachine).
+
 **A ghost can work a web page in your own Chrome or Brave without your mouse, on a Mac.** Asked to fill
 in a site, it used to open a tab in the window you were using, ask for your keyboard to press Enter in
 the address bar, and say it could not read the page. Now it opens the address in a window of its own,

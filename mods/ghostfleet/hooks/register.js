@@ -7,7 +7,7 @@
 // fleet-inbox through Bash. From in here there is nothing to guess: a turn starts, a turn
 // completes, a dialog is about to be drawn, the engine measures the account.
 //
-// Eight things, each a section below, all sharing the record I/O at the top:
+// Nine things, each a section below, all sharing the record I/O at the top:
 //   STATE     written into the session's status record as it changes
 //   BUDGET    the account's rate-limit windows, from the engine's own measurement
 //   COMMANDS  /fleet and /inbox, answered without a turn
@@ -15,6 +15,7 @@
 //   GUARDS    the fleet's refusals in front of Bash and the MCP tools, failing CLOSED
 //   BAND      a lead's team above its prompt
 //   LEDGER    every request made of the session, held open until a final message answers it
+//   FILES     a file the person names that is on the paired machine, brought over for that turn
 //   PEEK      a pasted [Image #N] previewed on hover, while writing and after (experimental: `peek`)
 // What is written is shaped by ./shape.js, ./handoff.js, ./guard-shape.js, ./band-shape.js,
 // ./ledger.js and ./peek-shape.js, plain functions the suite can run with node (./peek-window.js
@@ -1798,10 +1799,38 @@ async function adoptMoved($, file) {
 // turn they belong to is stamped after, once `next` has started it. A slash command is the
 // harness's, and carries nothing.
 async function onPromptSubmit($, e, next) {
+  const note = await namedFiles($, e)
   await peekPrompt($, e)
-  const r = await ledgerPromptSubmit($, e, next)
+  const r = await ledgerPromptSubmit($, note ? { ...e, context: [...(e.context || []), note] } : e, next)
   await peekSubmitted($, e)
   return r
+}
+
+// ── FILES ───────────────────────────────────────────────────────────────────
+//
+// "Look at ~/Downloads/quote.pdf", typed here about a file on the paired machine. lib/named-files.mjs
+// finds the path, proves the person typed it, asks the other machine and says where the copy is; this
+// is the one place that can say a prompt came from the box at all, because the shell hook's payload
+// carries no origin. `composer` is not proof of a person (the fleet pastes into the same box): the
+// command has the proof. The phone's message is the shell hook's (hooks/fleet-event.sh): delivered as
+// a prompt of the mod's own, it does not pass through here.
+//   Nothing runs for a message with no path in it, or on a machine paired with none. A failure or a
+// slow answer is no note, and the prompt goes on: the command gives up by itself at ALL_MS, and time
+// inside $.process.run is not this hook's.
+const FILES_MS = 13_000
+async function namedFiles($, e) {
+  const text = String(e.text || '')
+  if (!e.origin || e.origin.kind !== 'composer' || e.command || !/[/~]/.test(text)) return ''
+  const at = await $.clock.now()
+  try {
+    const conf = (await $.env.get('GHOSTFLEET_SERVE_CONFIG')) || `${await $.env.get('HOME')}/.config/ghostfleet/serve.json`
+    if ((await bounded($, $.fs.exists(`${conf.slice(0, conf.lastIndexOf('/'))}/serve-peers.json`), IO_MS, false)) !== true) return ''
+    const { sock, slot } = await identity($, await ownRecord($))
+    if (!sock || !slot) return ''
+    const out = await $.process.run(['node', lib($, 'named-files.mjs'), 'terminal', `fleet=${await fleetDir($)}`,
+      `sock=${sock}`, `slot=${slot}`, `session=${await $.session.id()}`, `at=${at}`], { stdin: text, timeoutMs: FILES_MS })
+    return out && out.exitCode === 0 ? String(out.stdout || '').trim() : ''
+  } catch { return '' }
 }
 
 async function ledgerPromptSubmit($, e, next) {

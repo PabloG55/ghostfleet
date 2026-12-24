@@ -1028,6 +1028,26 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
       *) [ "${_mid:-0}" = 0 ] && [ -f "$_apm" ] && _app_end "a new turn began before it answered" ;;
     esac
   fi
+  # ── A FILE THE PERSON NAMES THAT IS ON THE PAIRED MACHINE (lib/named-files.mjs) ──
+  # This half is for the PHONE's message, which arrives the way any send does and is told from the rest
+  # by its own mark, `owner` with these exact words. A prompt typed at the terminal is the mod's half
+  # (register.js FILES): this hook is given no word on where a prompt came from. The command takes the
+  # marks this prompt used up either way. Decided here first, so a prompt that could name no path, or a
+  # machine paired with none, costs a string match and a stat.
+  case "$_prompt" in */*|*'~'*)
+    _pfile="${GHOSTFLEET_SERVE_CONFIG:-$HOME/.config/ghostfleet/serve.json}"; _pfile="$(dirname "$_pfile")/serve-peers.json"
+    case "${CLAUDE_FLEET_EVENT_AGENT:-}" in ""|claude|codex)
+      if [ -z "$NESTED" ] && [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -s "$_pfile" ] && command -v node >/dev/null 2>&1; then
+        _hsrc="${BASH_SOURCE[0]}"
+        while [ -L "$_hsrc" ]; do _hl="$(readlink "$_hsrc")"; case "$_hl" in /*) _hsrc="$_hl" ;; *) _hsrc="$(dirname "$_hsrc")/$_hl" ;; esac; done
+        _nf="$(printf '%s' "$_prompt" | node "$(cd "$(dirname "$_hsrc")/../lib" 2>/dev/null && pwd)/named-files.mjs" phone \
+          "fleet=$FLEET_DIR" "sock=$SOCK" "slot=$SLOT" "session=$SESSION" "at=$(($(date +%s) * 1000))" 2>/dev/null)"
+        [ -n "$_nf" ] && _ctx="${_ctx:+$_ctx
+
+}$_nf"
+      fi ;;
+    esac ;;
+  esac
   if [ -n "$_prompt" ] && _recall_lead; then
     _rc="$(_know_recall "$_prompt")"
     [ -n "$_rc" ] && _ctx="${_ctx:+$_ctx

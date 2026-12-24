@@ -63,7 +63,8 @@ import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
-import { pairScope, fleetDirFor } from '../lib/projects.mjs';
+import { pairScope, pairSees, fleetDirFor, projects as registered } from '../lib/projects.mjs';
+import { handOver } from '../lib/hand-over.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
 import { createAutomations } from '../lib/automations.mjs';
@@ -3488,7 +3489,16 @@ function switchedOff(what, peer) {
   const cmd = `fleet-serve pair --agents on${peer ? ` ${peer.key}` : ''}`;
   return { needs: 'agents', cmd, machine: here,
            text: `${what} from a session on ${peer ? `'${peer.label}'` : 'a paired machine'} is switched off on '${here}': its sessions may read here, not act. `
-             + `To let them send, hand over files, interrupt and spawn, type this on '${here}', the machine being acted on${peer ? ` (not on '${peer.label}', where the session is)` : ''}: ${cmd}` };
+             + `To let them send, hand over files and ask for one here, interrupt and spawn, type this on '${here}', the machine being acted on${peer ? ` (not on '${peer.label}', where the session is)` : ''}: ${cmd}` };
+}
+// The folders Claude and the fleet keep on this machine, wherever its settings put them, by the name
+// they are given and by where a link takes it: nothing in them is ever handed over. Never one that
+// HOLDS the home folder, which would refuse every file there is.
+function ownFolders(all) {
+  const at = [CFG_HOME, path.dirname(CONFIG), path.dirname(AUDIT), defaultFleetDir(), process.env.CLAUDE_CONFIG_DIR, ...all.map(t => t.cfg)].filter(Boolean);
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
+  const home = [HOME, real(HOME)];
+  return [...new Set(at.flatMap(d => [path.resolve(d), real(d)]))].filter(d => !home.some(h => h === d || h.startsWith(d.endsWith('/') ? d : `${d}/`)));
 }
 // null when a session's tools may make this request, or why not: the words, or {text, needs,
 // cmd, machine} when what is missing is this machine's switch.
@@ -3498,6 +3508,9 @@ export function agentRefuses(method, p, body, peer) {
     if (body?.kind !== 'file') return `a photo is the phone's to send — a session's tools hand over a file (fleet_send_file), which crosses as kind 'file'`;
     return peer && peer.agents === true ? null : switchedOff('a file', peer);
   }
+  // A file the person named there that is here (lib/named-files.mjs): the same thing the other way round,
+  // so the same switch.
+  if (method === 'POST' && p === '/api/hand-over') return peer && peer.agents === true ? null : switchedOff('a request for a file', peer);
   const tool = method === 'POST' && p === '/api/verb' ? String(body?.tool || '') : '';
   if (!tool) return `${method} ${p} does not cross for a session's tools — they cross with ${AGENT_WORDS}`;
   if (AGENT_READS.has(tool)) return null;
@@ -3822,8 +3835,8 @@ async function pairAuth(req, res, p, url, ip) {
       const named = body && body.args && typeof body.args.project === 'string' ? body.args.project.slice(0, 80)
         : p === '/api/attach' && typeof body?.project === 'string' ? body.project.slice(0, 80) : null;
       // A refused file is an `attach`, the verb its stored twin is audited under, so one filter finds both.
-      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : req.method === 'POST' && p === '/api/attach' ? 'attach' : `${req.method} ${p}`,
-                    project: named, subject: named || '-', result: 'refused', output: why.text });
+      auditAppend({ ts: now(), ...whoAmI, ip, verb: req.method === 'POST' && p === '/api/verb' ? String(body.tool || '-').slice(0, 40) : req.method === 'POST' && p === '/api/attach' ? 'attach' : req.method === 'POST' && p === '/api/hand-over' ? 'hand-over' : `${req.method} ${p}`,
+                    project: named, subject: named || (p === '/api/hand-over' && typeof body?.path === 'string' ? body.path.slice(0, 300) : '-'), result: 'refused', output: why.text });
       log(`pair: refused ${r.peer.label}'s session ${agent.sock}/${agent.sess}: ${String(body.tool || p)}`);
       send(res, 403, { ok: false, ...why });
       return null;
@@ -6027,6 +6040,25 @@ async function api(req, res, url, ip) {
       converted: path.extname(out) === '.jpg' && kind !== 'jpg', dropped });
   }
 
+  // ── a file on this machine that the person named to a session on the paired one ──
+  // One path in, that file or a reason out, decided by lib/hand-over.mjs on what it finds here. Only a
+  // paired machine's SESSION may ask (agentRefuses, behind its switch): the phone's proxy has no such
+  // route (pairAllows), and this machine's own clients are refused here.
+  if (p === '/api/hand-over') {
+    if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'POST only' });
+    if (!req.client.pair || !req.client.agent) return send(res, 403, { ok: false, text: "only a paired machine's session asks for a file" });
+    const all = registered();
+    const r = await handOver(body.path, { home: HOME, max: PAIR_FILE_MAX_BYTES, state: ownFolders(all),
+                                          hidden: all.filter(t => !pairSees(t, req.client.pair)).map(t => t.path) });
+    try {
+      auditAppend({ ts: now(), client: req.client.id, ip, verb: 'hand-over', project: null, via: 'pair', origin_host: req.client.pair.label,
+        origin_client: req.client.onBehalf, origin_session: `${req.client.agent.sock}/${req.client.agent.sess}`,
+        subject: String(body.path || '-').slice(0, 300), result: r.ok ? 'ran' : 'refused',
+        output: r.ok ? `${r.buf.length} bytes, from ${r.real}` : `${r.why}${r.seen ? ` (${r.seen})` : ''}` });
+    } catch {}
+    return send(res, 200, r.ok ? { ok: true, name: r.name, bytes: r.buf.length, data: r.buf.toString('base64') } : { ok: false, why: r.why });
+  }
+
   // ── the Mac's ears: every session's `talk` (docs/mobile.md) ──────────────────
   // NOT JARVIS'S, and so not behind its switch. These used to live only under /api/jarvis/*,
   // which made switching Jarvis off — to be rid of its session — also take the talk button
@@ -7907,7 +7939,8 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
                                            then shows the other's projects in its web client
   fleet-serve pair --agents on|off [<host>]
                                            let a paired machine's sessions send, interrupt and
-                                           spawn HERE through their fleet tools, and its Settings
+                                           spawn HERE through their fleet tools, ask for a file
+                                           here that the person there names, and its Settings
                                            turn on a connected app's sign-in switch here (off by
                                            default; their reads, and turning a switch off, need
                                            none). <host> may be left out when there is only one
@@ -8193,7 +8226,7 @@ async function main() {
     auditAppend({ ts: now(), client: 'cli', ip: 'cli', verb: 'pair_agents', subject: peer.key, args: { agents: val }, result: 'ran',
                   output: `${said}${was === (val === 'on') ? ' (it already was)' : ''}` });
     console.log(`fleet-serve: ${said}${was === (val === 'on') ? ' (it already was)' : ''}.`);
-    if (val === 'on') console.log(`  Its Settings may also turn on a connected app's sign-in switch here, with a passkey touched for it there (docs/CONNECT.md §11).\n  Every such call is in this machine's audit log (fleet-serve audit) with the session or client that made it. Turn it off: fleet-serve pair --agents off ${peer.key}`);
+    if (val === 'on') console.log(`  They may also ask for a file here by its path, up to 6 MB, when the person there names one. Never a hidden file, a key, a browser profile or an app's own folder (docs/ORCHESTRATION.md, "A file you name").\n  Its Settings may also turn on a connected app's sign-in switch here, with a passkey touched for it there (docs/CONNECT.md §11).\n  Every such call is in this machine's audit log (fleet-serve audit) with the session or client that made it. Turn it off: fleet-serve pair --agents off ${peer.key}`);
     return;
   }
 
