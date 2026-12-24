@@ -50,7 +50,7 @@ is('… and an amount a hundredth of the one typed is not it, digit for digit th
   const g = { name: 'Steady Heron', slug: 'steady-heron', role: 'Runs my day.', about: 'Runs my day' };
   const flat = (s) => s.replace(/\s+/g, ' ');
   const SAID = ['Anything on the web is done in this browser', 'only for when they ask for theirs',
-    '`fleet-ghost ask --browser "Sign in to …"`, then end your turn', 'read the page with `tree` and go on in it',
+    '`fleet-ghost ask --browser "Sign in to …"`, start a `watch` on that page, then end your turn', 'read the page with `tree` and go on in it',
     'A captcha, "access denied", or a site that says you are blocked: stop there'];
   const on = flat(M.ghostBlock({ ...g, browser: true })), off = flat(M.ghostBlock(g));
   is('told, with Use a browser on: the web is this browser\'s, who signs in where it has no sign-in, and when to stop', SAID.map(() => true), SAID.map(x => on.includes(x)));

@@ -210,6 +210,11 @@ try {
   is('a ghost that is up is left alone', [], await keep(60));
 
   // ── STOPPED BY THE OWNER: never undone ──
+  {
+    const f = path.join(GH, 'steady-heron', '.ghost.json'), at = Date.now();
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), watch: { id: 'abcdef012345', tool: 'screen', reason: 'the owner accepts the terms', handle: 4242, at, until: at + 1800000, pid: 1 } }));
+  }
+  const watched = !!meta('steady-heron')?.watch;
   const stop = spawnSync(path.join(RT, 'bin/fleet-stop'), ['-s', SOCK, 'steady-heron'], { encoding: 'utf8', timeout: 60000,
     env: { ...process.env, CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } });
   is('fleet-stop stops it', [0, []], [stop.status, sessions()]);
@@ -217,6 +222,7 @@ try {
   is('the keeper reads an owner\'s stop as a stop, not a crash', [{ slug: 'steady-heron', kept: 'stopped' }], await keep(10));
   is('...and never brings it back', [[], []], [await keep(600), sessions()]);
   is('...with its record turned off', { want: false, by: 'stop' }, { want: meta('steady-heron')?.run?.want, by: meta('steady-heron')?.run?.by });
+  is('...and a watch it had on a page over, so nothing goes on with it when it is started again', [true, null], [watched, meta('steady-heron')?.watch ?? null]);
 
   // ── the owner starts it again: the record is on, the mark is gone ──
   const ok = (r) => ({ status: r.status, ok: r.json.ok });
@@ -795,6 +801,15 @@ try {
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
   fs.writeFileSync(MD, newMd);
+  {
+    // And one made before a ghost could take its question back or watch a page: the same way.
+    fs.writeFileSync(MD, newMd.split('\n').filter(l => !/ask --withdraw/.test(l)).join('\n'));
+    const did = ofCrane(await keep3(5));
+    is('a ghost told nothing of taking a question back is told, and asked to restart for it, which loads the tool too',
+       [[{ slug: 'sage-crane', steps: true }], true, ['steps']], [did, /fleet-ghost ask --withdraw/.test(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]);
+    await craneRestarted('steps');
+    is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
+  }
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
   // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
   // After a screen hold resumes its turn, the latest input is the note below, in English. The

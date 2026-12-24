@@ -35,7 +35,7 @@ import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { settleHeight } from './motion.js';
 import { t, locale } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, PLUGIN_PROMPT, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
@@ -173,7 +173,6 @@ const wanted = { picker: false };
 // nothing to do, with its HEARTBEAT_OK. So is a prompt a plugin submits between turns, which Claude
 // Code frames as `The <plugin> plugin sent a message: …`: live, the ledger's reminder to close an
 // item was drawn as the owner's own message, with its ids and its fleet-ledger commands.
-const PLUGIN_PROMPT = /^The [\w .-]+ plugin sent a message:/;
 const RELAY = /^\[fleet\] This request comes from another agent \(([^)\s]+)\)/;
 const ANSWERED = /^\[fleet\] ([^\s/]+\/[^\s/]+) [^:\n]{1,40} your request:/;
 const WHY = /\n\nWhy: ([^\n]+)\s*$/;
@@ -748,7 +747,8 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   // ITS QUESTIONS, answered here the moment the server says so, before the roster's next read.
   const [answers, setAnswers] = useState({});
   const asks = (g.asks || []).map(x => (!x.answered && answers[x.id] ? answers[x.id] : x));
-  const cards = asks.map(x => ({ key: x.id, row: `ask-${x.id}`, at: x.at, rev: x.answered ? x.answered.kind : '',
+  // One it took back ended no turn, so what it said after is drawn, as it is after a held call.
+  const cards = asks.map(x => ({ key: x.id, row: `ask-${x.id}`, at: x.at, goesOn: x.answered?.kind === 'withdrawn', rev: x.answered ? x.answered.kind : '',
     node: <AskCard key={x.id} g={g} x={x} display={display} onAnswered={(a) => { setAnswers(m => ({ ...m, [a.id]: a })); onChanged(); }} /> }));
   // ITS HELD CALLS, the same way: answered here at once, the roster catching up after.
   const [held, setHeld] = useState({});
@@ -778,6 +778,12 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     cards.push({ key: k, at: r.at, event: true, node: (
       <p data-k={k} class="start event muted center ghost-reload">
         {RELOAD_LINES.map(w => <span key={w} aria-hidden={w === reloads.get(r.at) ? undefined : 'true'}>{t(w, { what: what(r.why) })}</span>)}</p>) });
+  }
+  // A WATCH ON A PAGE THE OWNER HAS A STEP IN (lib/ghost-watch.mjs) is one line while it lasts, the same
+  // kind, where the ghost began it: it goes on by itself, so nobody is left thinking it waits for a word.
+  if (g.watch) {
+    const k = `watch-${g.watch.at}`;
+    cards.push({ key: k, at: g.watch.at, event: true, node: <p data-k={k} class="start event muted center">{t('ghosts.event.watching')}</p> });
   }
   // The owner's message that carried an answer is the answer the box already shows.
   // So is what it was asked to help with, which is also its first message (lib/ghosts.mjs setup):
@@ -1064,7 +1070,8 @@ function AskCard({ g, x, display = true, onAnswered, enter = null }) {
           <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'skip' ? 'true' : undefined} onClick={() => answer(true)}>{t('ghosts.ask.browser.later')}</button>
         </div>
       ) : null}
-      {browser ? (a ? <Answered text={t(a.kind === 'skip' ? 'ghosts.ask.browser.later' : 'ghosts.ask.browser.show')} /> : null)
+      {a && a.kind === 'withdrawn' ? <Answered withdrawn />
+      : browser ? (a ? <Answered text={t(a.kind === 'skip' ? 'ghosts.ask.browser.later' : 'ghosts.ask.browser.show')} /> : null)
       : !a ? (
         <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
                    max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
@@ -1115,9 +1122,10 @@ function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), li
 }
 
 // An answer, under its question, in the owner's own words: what they typed or the choice they
-// picked, plainly, and not a ticked row that reads like a checklist. A skip says so, quietly.
-function Answered({ text = '', skipped = false }) {
-  return skipped ? <p class="ghost-ask-done muted"><span>{t('ghosts.ask.skipped')}</span></p>
+// picked, plainly, and not a ticked row that reads like a checklist. A skip says so, quietly, and so
+// does a question the ghost took back (lib/ghosts.mjs withdrawAsk), which nobody answered.
+function Answered({ text = '', skipped = false, withdrawn = false }) {
+  return skipped || withdrawn ? <p class="ghost-ask-done muted"><span>{t(withdrawn ? 'ghosts.ask.withdrawn' : 'ghosts.ask.skipped')}</span></p>
     : <p class="ghost-answer"><span class="ghost-answer-who">{t('sess.you')}</span><span class="ghost-answer-text">{text}</span></p>;
 }
 

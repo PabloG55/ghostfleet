@@ -178,6 +178,7 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 | `signins`  |                                                | this ghost's sign-ins: id, label, site, code method. Never a value |
 | `password` | `signin`, `ref`, `username_ref?`               | fill the sign-in's password (and its username) into the page. Answers `filled` |
 | `code`     | `signin`, `ref`                                | get the sign-in's one-time code and fill it. Answers `filled` |
+| `watch`    | `reason`, `gone?`, `appears?`, `minutes?`      | answer at once, and wake the ghost when the owner has done their step on this page ([A step that is the owner's](../ghosts.md#a-step-that-is-the-owners)) |
 | `done`     |                                                | close the browser                                    |
 
 Refs come from the last `tree`, and a ref that is gone answers "read the page again". A page that
@@ -605,8 +606,14 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
   for the relaunch only (or, when the owner closed the window, until the next launch). What a page keeps for the tab alone (`sessionStorage`) and what was typed
   into it and not sent do not carry over. The live view relaunches nothing, so all of it stays.
 - **A sign-in the ghost has none for** goes this way: it opens the sign-in page, asks with
-  `fleet-ghost ask --browser "Sign in to …"` and ends its turn. The owner signs in, in the window or
-  the live view, and hides the browser; the ghost is then signed in, on the page the owner left.
+  `fleet-ghost ask --browser "Sign in to …"`, starts a `watch` on it and ends its turn. The owner signs
+  in, in the window or the live view, and hides the browser; the ghost is then signed in, on the page
+  the owner left.
+- **A watch holds across it.** `watch` is the one tool that works while the owner has the browser, and
+  it follows its tab over a relaunch. A step seen done while they have it wakes the ghost once they give
+  it back, since before that no other tool would work. The page is looked at once more as they press
+  Hide, because loading it again can take a page back to its first step. A browser given back with
+  nothing done says nothing.
 - **The owner closing the window** gives it back: the tool is headless again, and its next call
   starts the browser, still signed in and on the tabs the owner left. The browser is gone by the
   time the tool knows, and the cookies it kept only in memory with it, so while it is shown the tool
@@ -619,7 +626,7 @@ the tool: password/code → its form is not a GET one (sendsGet), or nothing is 
   pairing, so it works from the phone.
 - **Hide** puts it back to headless.
 - **While it is shown, the owner has it.** Their input is theirs and is never held. The audit
-  says when the owner took over and when they gave it back, and the ghost's tools answer "the
+  says when the owner took over and when they gave it back, and the ghost's tools, all but `watch`, answer "the
   owner has the browser" until then.
 - **Control** is a unix socket, `<state folder>/control.sock` (0600, in the 0700 state folder of
   §1), owned by the MCP process. fleet-serve is its only client, for itself and the live view (§10).

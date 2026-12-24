@@ -11,6 +11,7 @@
 //   fleet-ghost start <ghost>
 //   fleet-ghost remove <ghost>
 //   fleet-ghost ask [--key "friendly name" | --choice "…" … | --browser] "question"   (from a ghost: a box in its chat)
+//   fleet-ghost ask --withdraw                      (from a ghost: takes its own open question back; the box closes with no answer)
 //   fleet-ghost rule <id> (--method M --host HOST:PORT [--path /p/*] | --program NAME | --tool NAME | --click NAME)   (a rule's exact form)
 //   fleet-ghost screen <ghost> on|off                (the owner only: lets it use this computer's screen; on takes the passkey, on the Ghosts screen)
 //   fleet-ghost browser <ghost> on|off               (the owner only: lets it use a browser of its own; on takes the passkey, on the Ghosts screen)
@@ -42,13 +43,13 @@ import path from 'node:path';
 import http from 'node:http';
 
 const ME = 'fleet-ghost';
-const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 23).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+const USAGE = fs.readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(2, 24).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
 const die = (msg, code = 1) => { process.stderr.write(`${ME}: ${msg}\n`); process.exit(code); };
 const DAYS = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
 // argv → positionals and --flags. A flag's value is the next word, so a prompt can start with "--"
-// only when written --prompt=…; --principal, --none, --json and --browser take none.
-const BARE = new Set(['principal', 'none', 'json', 'help', 'browser']);
+// only when written --prompt=…; --principal, --none, --json, --browser and --withdraw take none.
+const BARE = new Set(['principal', 'none', 'json', 'help', 'browser', 'withdraw']);
 function parse(argv) {
   const pos = [], opt = {};
   for (let i = 0; i < argv.length; i++) {
@@ -235,7 +236,13 @@ async function main() {
     case 'remove': case 'rm': say((await post('remove', { slug: await slugOf(a1) })).text); return;
     case 'ask': {
       const question = pos.slice(1).join(' ').trim();
-      if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…" | --browser] "the question"', 2);
+      if (opt.withdraw) {
+        if (question || opt.key !== undefined || opt.choice || opt.browser) die('--withdraw takes back the question that is open, and goes alone: fleet-ghost ask --withdraw', 2);
+        if (!by()) die('only the ghost that asked takes its question back, from its own session; you can skip it in its chat', 2);
+        say((await post('ask-withdraw', {})).text);
+        return;
+      }
+      if (!question) die('fleet-ghost ask [--key "friendly name" | --choice "…" --choice "…" | --browser] "the question"  (or fleet-ghost ask --withdraw)', 2);
       if (!by() && !opt.ghost) die('which ghost asks? Run it from the ghost\'s own session, or add --ghost <ghost>', 2);
       if (opt.browser && (opt.key !== undefined || opt.choice)) die('a --browser ask has its own two answers, Show the browser and Not now: no --key, no --choice', 2);
       const j = await post('ask', { question, ...(opt.browser ? { browser: true } : {}), ...(opt.key !== undefined ? { key: opt.key } : {}), ...(opt.choice ? { choices: opt.choice } : {}), ...(by() ? {} : { slug: await slugOf(opt.ghost) }) });

@@ -6,6 +6,7 @@
 //   type      text into a ref                 key      a key, in a ref or where the focus is
 //   wait      for text or an address          tabs     the open tabs     focus   another tab
 //   signins   what the owner keeps for you    password / code   fill one in, unseen
+//   watch     the page the owner has a step on: be woken when it moves on
 //   done      close the browser
 //
 // One stdio MCP server per ghost session, wired by lib/ghosts.mjs into the ghost's own .mcp.json
@@ -27,6 +28,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import { GhostBrowser, serveControl } from '../lib/ghost-browser.mjs';
+import { Watcher, WATCH_INPUT, WATCH_WHAT } from '../lib/ghost-watch.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
 const DIR = arg('--dir');
@@ -59,6 +61,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { signin: SIGNIN, ref: REF, username_ref: { type: 'string', description: 'The ref of the username field, to fill the username too.' } }, required: ['signin', 'ref'] } },
   { name: 'code', description: 'Fill the code a sign-in needs (from an authenticator, an email or a text message) into a code field by its ref. You never see it: the answer is "filled".',
     inputSchema: { type: 'object', properties: { signin: SIGNIN, ref: REF }, required: ['signin', 'ref'] } },
+  { name: 'watch', description: `${WATCH_WHAT} It watches the page you are on, and works while the owner has your browser: then you are woken once they have given it back.`, inputSchema: { type: 'object', properties: WATCH_INPUT, required: ['reason'] } },
   { name: 'done', description: 'Close the browser when you have finished. What it is signed in to stays for next time.', inputSchema: { type: 'object', properties: {} } },
 ];
 
@@ -111,6 +114,13 @@ async function signins() {
 // listener shares it); the server's answers may name more.
 const gb = DIR ? new GhostBrowser({ dir: DIR, check, fill, signins, ports: [servePort()].filter(Boolean) }) : null;
 let control = null;
+// The watch on a page the owner has a step on. This browser ends with its session, so one in the record
+// when a session starts is of a browser that is gone: the ghost is told, and never left waiting.
+if (gb) {
+  const tell = async (op, body) => { const port = servePort(); return port ? post(port, 'watch', { op, ...body, dir: DIR, by: by() }) : { status: 0, json: null }; };
+  gb.watcher = new Watcher({ tool: 'browser', dir: DIR, tell, look: (w, o) => gb.watchLook(w, o), serial: (fn) => gb.serial(fn), held: () => gb.mode !== 'headless' || gb.handover });
+  gb.watcher.resume(async () => false);
+}
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
 let queue = Promise.resolve();
