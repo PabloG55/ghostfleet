@@ -321,7 +321,7 @@ fleet-batch 11 12 13 --go       push batch/<id>, open a DRAFT PR for the CI, ret
 gh pr checks <draft> --watch    in the background: one wake when it ends
 fleet-batch step <id>           the next move: merge, re-run, split, or "still running"
 fleet-batch status [<id>]       read the checks once and say where it is; changes nothing
-fleet-batch stop <id>           give it up: close what it opened, delete what it pushed
+fleet-batch stop <id>           give it up for good: close what it opened, delete what it pushed
 ```
 
 **Use it** when two or more reviewed PRs wait for the same branch, above all when they touch the
@@ -355,6 +355,9 @@ that has to go in now: a red batch takes several rounds to name who broke it.
   which. A base that is red on the same check is said instead, and nobody is blamed. Nothing of a
   red batch is merged by itself: a half that came out green has its own
   `fleet-batch step <id>-a`, which checks everything again.
+- **Over is for good.** After `stop`, or after a head that moved refused the whole batch, no `step`
+  merges any of it: not the batch, not a half that was green, not with `--admin`, and not if the head
+  is put back. It says what had gone in before and how to start a new one.
 - **What it leaves.** Nothing: the draft PRs are closed and their branches deleted, only those named
   `batch/<id>` and only while they are at what it pushed.
 

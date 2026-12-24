@@ -6,7 +6,8 @@
 #   fleet-batch <pr> <pr> … --go         start it: push batch/<id>, open a draft PR for the CI, return
 #   fleet-batch status [<id>]            read the checks once and say where it is
 #   fleet-batch step <id> [--admin]      make the next move, if there is one: merge, re-run, split
-#   fleet-batch stop <id>                give it up: close its draft PRs, delete its branches
+#   fleet-batch stop <id>                give it up for good: no later step merges any of it. Closes
+#                                        its draft PRs and deletes its branches
 #
 # WHY. Every PR waited for a round of its own and was then merged alone, so two PRs that were green
 # apart could still break the base together, and nothing had run the two of them. Here the base's

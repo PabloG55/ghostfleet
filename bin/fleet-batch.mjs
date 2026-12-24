@@ -273,11 +273,25 @@ function sweep(st) {
     } catch (e) { if (!(e instanceof Stop)) throw e; say(`  not cleaned up yet, the next step tries again: ${e.message}`); }
   }
 }
+// OVER IS FOR GOOD: given up by hand, or refused whole. A part of it can be green and stay on file as
+// green, so it is this, and not a run's own result, that every later step looks at first. A red
+// batch that ended by naming somebody is not over: its green halves still go in by their own names.
 function end(st, why) {
-  st.over = why;
+  st.over = why; st.ended = new Date().toISOString();
   for (const r of leaves(st)) r.result = 'dropped';
   for (const m of st.made) m.drop = true;
   save(st); sweep(st);
+}
+const inOf = (st) => [...st.done, ...Object.values(st.runs).flatMap(r => r.merged)].map(m => m.n);
+function overWords(st) {
+  const yes = inOf(st), no = Object.keys(st.prs).map(Number).filter(n => !yes.includes(n));
+  return `${st.id}: over since ${st.ended.slice(0, 16).replace('T', ' ')} UTC, ${st.over}. ${yes.length ? `Merged before that: ${list(yes)}` : 'Nothing of it was merged'}${yes.length && no.length ? `. Not merged: ${list(no)}` : ''}.`
+    + (no.length ? `\n  No step merges any of it now, with --admin either. When you want ${list(no)} in after all, ${no.length > 1 ? `start a new batch: fleet-batch ${no.join(' ')}` : 'merge it by itself'}` : '');
+}
+// One part of a batch that is not over: the others are left as they are.
+function dropPart(st, r, why) {
+  r.result = 'dropped'; r.why = why; process.exitCode = 1;
+  note(st, `${runId(st, r)}: ${why}`); drop(st, r.branch); sweep(st);
 }
 
 // ── reading one CI run ──────────────────────────────────────────────────────
@@ -413,6 +427,12 @@ function look(st, nums) {
   }
   return { views, moved };
 }
+// What a step that died after a merge did not write down.
+function already(st, r, views) {
+  for (const n of r.prs) if (!r.merged.some(m => m.n === n) && views[n]?.state === 'MERGED' && views[n].headRefOid === st.prs[n].head && views[n].mergeCommit) {
+    r.merged.push({ n, commit: views[n].mergeCommit.oid }); note(st, `#${n} is already merged, as ${short(views[n].mergeCommit.oid)}`);
+  }
+}
 function allowed(st, nums) {
   const by = refusals(st.repo, prsOf(st, nums));
   if (by.size) throw new Stop(`refused, and nothing more was done.\n${guardWords(by)}`);
@@ -432,12 +452,10 @@ function mergeAll(st, r, admin) {
   const left = () => r.prs.filter(n => !r.merged.some(m => m.n === n));
   const inOut = () => `merged: ${r.merged.length ? r.merged.map(m => `#${m.n} (${short(m.commit)})`).join(' ') : 'none'}. Not merged: ${list(left())}`;
   const { views, moved } = look(st, left());
-  for (const n of left()) if (views[n].state === 'MERGED' && views[n].headRefOid === st.prs[n].head && views[n].mergeCommit) {
-    r.merged.push({ n, commit: views[n].mergeCommit.oid }); note(st, `#${n} is already merged, as ${short(views[n].mergeCommit.oid)}`);
-  }
+  already(st, r, views);
   if (moved.length) {
-    const why = `refused: ${moved.join('; ')}. ${r.merged.length ? `It stopped halfway. ${inOut()}` : 'Nothing of this batch was merged'}. Start a new batch`;
-    if (r.key) { r.result = 'dropped'; r.why = why; note(st, `${runId(st, r)}: ${why}`); } else end(st, why);
+    if (r.key) dropPart(st, r, `refused: ${moved.join('; ')}. ${inOut()}. Start a new batch`);
+    else end(st, `refused: ${moved.join('; ')}`);
     return;
   }
   const again = () => {
@@ -519,14 +537,14 @@ function mergeAll(st, r, admin) {
 
 // ── saying where it is ──────────────────────────────────────────────────────
 function outcome(st) {
-  if (st.over) { say(`${st.id}: over. ${st.over}`); return; }
+  if (st.over) { say(overWords(st)); return; }
   const root = st.runs[''];
-  const done = [...st.done, ...Object.values(st.runs).flatMap(r => r.merged)];
+  const done = inOf(st);
   const all = Object.values(st.runs);
-  if (root.result === 'merged') { say(`${st.id}: done. Merged ${list(done.map(m => m.n))} into ${st.base}`); return; }
+  if (root.result === 'merged') { say(`${st.id}: done. Merged ${list(done)} into ${st.base}`); return; }
   if (!root.result) return;
   const said = all.filter(r => r.why && ['red', 'clash', 'base-red', 'dropped', 'empty'].includes(r.result));
-  say(`${st.id}: ${root.result === 'empty' ? 'nothing is left to test' : 'the batch was red'}${done.length ? `. Merged: ${list(done.map(m => m.n))}` : ', and nothing was merged'}.`);
+  say(`${st.id}: ${root.result === 'empty' ? 'nothing is left to test' : 'the batch was red'}${done.length ? `. Merged: ${list(done)}` : ', and nothing was merged'}.`);
   for (const r of said) {
     say(`  ${r.why}`);
     for (const u of r.logs || []) say(`    ${u}`);
@@ -619,19 +637,23 @@ function step(id, admin) {
   locked(rid, () => {
     const st = load(rid);
     if (st.repo !== repo) throw new Stop(`${rid} is a batch of ${st.repo}: run this from a checkout of it`);
+    sweep(st);
+    if (st.over) throw new Stop(overWords(st));
     const want = st.runs[key];
     if (!want) throw new Stop(`${rid} has no part ${key}`);
-    sweep(st);
+    if (want.result === 'dropped') throw new Stop(`${runId(st, want)}: ${want.why}`);
     // A half goes in only when it is asked for by its own name.
     if (want.result === 'green') mergeAll(st, want, admin);
     let whys = [];
     // Bounded: a red run splits, its halves are pushed, and then there is only CI to wait for.
     for (let i = 0; i < 20 && !st.over && leaves(st).length; i++) {
       if (i === 0) {
-        const nums = [...new Set(leaves(st).flatMap(r => r.prs))];
-        const { views, moved } = look(st, nums);
-        if (moved.length) { end(st, `refused: ${moved.join('; ')}. Nothing of this batch was merged. Start a new one`); break; }
-        allowed(st, nums.filter(n => views[n].state === 'OPEN'));
+        const at = leaves(st).map(r => [r, look(st, r.prs)]), moved = at.flatMap(([, l]) => l.moved);
+        // While the batch is being tested it is refused whole. Once it has ended, what is still running
+        // is a half somebody asked for by name, and the other halves have nothing to do with it.
+        if (moved.length && !st.runs[''].result) { end(st, `refused: ${moved.join('; ')}`); break; }
+        for (const [r, l] of at) if (l.moved.length) dropPart(st, r, `refused: ${l.moved.join('; ')}. Start a new batch`);
+        allowed(st, at.filter(([r]) => !r.result).flatMap(([r, l]) => r.prs.filter(n => l.views[n].state === 'OPEN')));
       }
       whys = leaves(st).map(r => [r, advance(st, r)]);
       settle(st);
@@ -642,7 +664,7 @@ function step(id, admin) {
     const still = whys.filter(([r, w]) => w && !r.result && !r.kids);
     if (!st.over && leaves(st).length) waits(st, leaves(st).map(r => [r, (still.find(([x]) => x === r) || [])[1] || 'its CI has just been asked for']));
     outcome(st);
-    if (st.over && /^refused/.test(st.over)) process.exitCode = 1;
+    if (st.over) process.exitCode = 1;
   });
 }
 
@@ -679,9 +701,15 @@ function stop([rid]) {
   locked(rid, () => {
     const st = load(rid);
     if (st.repo !== repo) throw new Stop(`${rid} is a batch of ${st.repo}: run this from a checkout of it`);
-    const merged = [...st.done, ...Object.values(st.runs).flatMap(r => r.merged)].map(m => m.n);
-    if (!st.over && st.runs[''].result !== 'merged') end(st, `given up by hand. ${merged.length ? `Merged before that: ${list(merged)}` : 'Nothing was merged'}`);
+    if (!st.over && st.runs[''].result !== 'merged') end(st, 'given up by hand');
     else sweep(st);
+    // Given up first and asked after, so that a GitHub that does not answer keeps nobody from giving up.
+    for (const r of Object.values(st.runs).filter(x => x.result === 'green')) {
+      try { already(st, r, look(st, r.prs).views); } catch (e) {
+        if (!(e instanceof Stop)) throw e;
+        say(`  GitHub could not be asked whether more of ${list(r.prs)} went in than is written here: ${e.message}`);
+      }
+    }
     outcome(st);
   });
 }

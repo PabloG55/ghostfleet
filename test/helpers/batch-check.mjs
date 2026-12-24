@@ -252,8 +252,12 @@ const scenarios = {
     const g = m.go(11, 12, 13);
     m.steps(g.id);
     m.git('fetch', '-q', 'origin'); m.push('feat/12', 'more');
+    const was = m.hub('rev-parse', 'feat/12~1');
     says('a green half whose PR moved since is refused too', m.run(['step', `${g.id}-a`]).all, '#12 moved from');
     row('...and nothing is merged', NOTHING, nothing(m));
+    m.hub('update-ref', 'refs/heads/feat/12', was);
+    const s = m.run(['step', `${g.id}-a`]);
+    row('...nor when its head is put back, and the exit code says so', `1|${NOTHING}|yes`, `${s.rc}|${nothing(m)}|${s.all.includes('#12 moved from') ? 'yes' : s.all}`);
   },
   clash() {
     const m = world({ 11: { 'left.txt': '1' }, 12: { 'right.txt': '1' } }, { gh: { phase: 'done' } });
@@ -335,6 +339,65 @@ const scenarios = {
     fs.rmSync(`${m.w}/holds.json`);
     m.run(['step', g.id, '--admin']);
     row('--admin, typed by the caller, reaches each merge', '11 12|2', `${m.landed()}|${m.calls('pr', 'merge').filter(c => c.args.includes('--admin')).length}`);
+  },
+
+  // "stop" is how somebody says do not merge this. The batch may be green, and stays so on file.
+  over() {
+    const blocked = { gh: { phase: 'done' }, pr: { 11: { status: 'BLOCKED' } } };
+    const free = (w) => w.set(x => { delete x.prs[11].status; x.refuse = {}; });
+    const m = world({ 11: { a: '1' }, 12: { b: '1' } }, blocked);
+    const g = m.go(11, 12);
+    // Green, and GitHub would not have it yet; given up there, and then GitHub would.
+    m.run(['step', g.id]); m.run(['stop', g.id]); free(m);
+    let s = m.run(['step', g.id]);
+    row('a green batch that was stopped: step merges nothing', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`);
+    says('...saying it was given up, when, and how to start a new one', s.all, 'over since 20', ' UTC, given up by hand', 'Nothing of it was merged', 'start a new batch: fleet-batch 11 12');
+    s = m.run(['step', g.id, '--admin']);
+    row('...nor with --admin', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`);
+    // A base that moved is when a step would push again, to test on the new tip.
+    const b = world({ 11: { a: '1' }, 12: { b: '1' } }, blocked), e = b.go(11, 12);
+    b.run(['step', e.id]); b.run(['stop', e.id]); free(b); b.push('staging', 'later'); b.run(['step', e.id]);
+    row('...and with the base moved it pushes and opens nothing', '|1', `${b.branches()}|${b.drafts().length}`);
+
+    const h = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { 'bad-13': '1' } }, { gh: { phase: 'done' } });
+    const k = h.go(11, 12, 13); h.steps(k.id); h.run(['stop', k.id]);
+    s = h.run(['step', `${k.id}-a`]);
+    const t = h.run(['step', `${k.id}-a`, '--admin']);
+    row('a green half of a batch that was stopped: not by its own name either, nor with --admin', `1 1|${NOTHING}`, `${s.rc} ${t.rc}|${nothing(h)}`);
+    says('...saying it was given up', s.all, 'over since 20', 'given up by hand', 'fleet-batch 11 12 13');
+
+    const v = world({ 11: { a: '1' }, 12: { b: '1' } }, blocked);
+    const q = v.go(11, 12), was = v.hub('rev-parse', 'feat/12');
+    v.run(['step', q.id]);
+    v.git('fetch', '-q', 'origin'); v.push('feat/12', 'more');
+    s = v.run(['step', q.id]);
+    row('a green batch whose head moved is refused', `1|${NOTHING}|yes`, `${s.rc}|${nothing(v)}|${s.all.includes('refused: #12 moved from') ? 'yes' : s.all}`);
+    v.hub('update-ref', 'refs/heads/feat/12', was); free(v);
+    s = v.run(['step', q.id, '--admin']);
+    row('...and stays refused with the head put back', `1|${NOTHING}`, `${s.rc}|${nothing(v)}`);
+    says('...saying why, and how to start a new one', s.all, '#12 moved from', 'start a new batch: fleet-batch 11 12');
+
+    const w = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, { gh: { phase: 'done', refuse: { 12: 'GraphQL: At least 1 approving review is required.' } } });
+    const p = w.go(11, 12, 13); w.run(['step', p.id]);
+    says('stopped halfway: which are in is said, and which are not', w.run(['stop', p.id]).all, 'Merged before that: #11. Not merged: #12 #13');
+    free(w); s = w.run(['step', p.id]);
+    row('...and the rest stay out', '1|11', `${s.rc}|${w.landed()}`);
+
+    const c = world({ 11: { a: '1' }, 12: { b: '1' } }, { gh: { phase: 'done', kill: 'merge 11' } });
+    const d = c.go(11, 12); c.run(['step', d.id]);
+    says('stopped after a crash between two merges: the one nobody wrote down is said to be in', c.run(['stop', d.id]).all, 'Merged before that: #11. Not merged: #12');
+  },
+  // A red batch that ended by naming somebody is NOT over. Each green half is on its own from there.
+  halves() {
+    const m = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { 'bad-13': '1' }, 14: { d: '1' } }, { gh: { phase: 'done' } });
+    const g = m.go(11, 12, 13, 14); m.steps(g.id);
+    m.push('staging', 'later'); m.git('fetch', '-q', 'origin');
+    m.phase('half'); m.run(['step', `${g.id}-b-b`]); m.push('feat/14', 'more');
+    const s = m.run(['step', g.id]);
+    row('a half tested again, whose PR moves meanwhile, is refused by itself', `1|yes|${NOTHING}`, `${s.rc}|${s.all.includes('#14 moved from') ? 'yes' : s.all}|${nothing(m)}`);
+    m.phase('done'); m.run(['step', `${g.id}-a`]); m.steps(g.id); m.run(['step', `${g.id}-a`]);
+    row('...and the other half still goes in by its own name', '11 12', m.landed());
+    row('...with nothing of the two left behind', '', m.branches());
   },
 
   // The batch's CI reads the draft's text and never the PR's own, so a PR's own red is looked for by name.
