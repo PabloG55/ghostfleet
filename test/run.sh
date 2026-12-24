@@ -6068,9 +6068,11 @@ group "every backgrounded daemon is registered for teardown"
 # pipe sweep further down: a line that backgrounds fleet-serve must be followed within
 # three lines by a SERVE_PIDS registration. Reported as the LINE NUMBERS, because "3" tells
 # you nothing about which.
+#   `n+0` because an awk subscript is a STRING, and NR > "9999" compares as text: line 10000 sorts
+# before it, so a start on 9999 read as unregistered. It took a shard whose copy put one there.
 SVSWEEP="$(awk '
   /fleet-serve\.mjs/ && /&[[:space:]]*$/ && !/^[[:space:]]*#/ { start[NR]=1 }
-  { for (n in start) if (NR > n && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
+  { for (n in start) if (NR > n+0 && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
   END { for (n in start) printf "%s ", n }' "$0" | tr -s ' ')"
 is "no unregistered daemon start" "" "$(printf '%s' "${SVSWEEP% }")"
 # ...and every one of them names this run, or a killed run leaves it where no sweep looks.
