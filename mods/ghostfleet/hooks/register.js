@@ -1559,6 +1559,7 @@ let personSaid = new Map() // turnId -> the person's message that started it (le
 let askTurn = null       // the turn whose numbered questions a "1" answers (ledger.js settleQuestions);
                          // '' once a later turn put another numbered list in front of the person,
                          // null when not known (a reload): then the newest open question's turn
+let askedSince = false    // a turn after that one ended by asking something in prose (yesOf)
 let viewTexts = []       // messages the /ledger list took (viewed), not yet started as a turn
 let pastedTexts = []     // prompts a paste marker accounted for (pastedBy), not yet started as a turn
 let turnKinds = new Map() // turnId -> { kind, reply, explain } for a turn the fleet started, not the person
@@ -1827,7 +1828,7 @@ async function ledgerPromptSubmit($, e, next) {
   let cur = source ? await changeLedger($, l => {
     window = Number(l.window) || 0
     // The person's answer by number settles the question of that number (ledger.js FOR YOU).
-    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view }) : null
+    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
     const base = answered ? answered.ledger : l
     seen = answered && answered.note ? answered : null
     // An answer to that list is one message about other turns' questions: one item, saying what it
@@ -1926,6 +1927,12 @@ function askTurnOf(l) {
   return q.length ? q[q.length - 1].turnId : ''
 }
 
+// What a "yes" and nothing else may answer (ledger.js settleQuestions `yes`): every question of that
+// turn while its questions are the last thing asked; none once a later turn ended on a question of its
+// own, which a yes is as likely to mean ("Pushed. Shall I tag it too?"); and after a reload, when what
+// came between is not known, only a turn's one question.
+const yesOf = () => (askTurn === null ? 'one' : askedSince ? '' : 'all')
+
 // THE SENDER'S MARK ON A PASTE (bin/fleet-send _paste_marker, bin/fleet-schedule): lines of
 // `<epoch ms>\t<kind>\t<reply>\t<length>` in <sock>.<slot>.pasted under this fleet dir. The
 // oldest line under PASTE_MS old whose length is this submit's, near enough, is the account of
@@ -2004,7 +2011,7 @@ async function ledgerDelivery($, p) {
   // its numbers there too. The note on which is which waits for a tool result, as all of it does.
   const view = source === 'user' ? await ledgerView($) : null
   if (source) await changeLedger($, l => {
-    const answered = source === 'user' ? settlePerson(l, p.text, { at, choiceTurn: askTurnOf(l), view }) : null
+    const answered = source === 'user' ? settlePerson(l, p.text, { at, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
     const base = answered ? answered.ledger : l
     p.viewNote = (answered && answered.note) || ''
     if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: answered.ids.length > 0, about: answered.about, readOnly: p.readOnly }, ids, made) || base
@@ -2112,6 +2119,8 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   }
   if (asks) askTurn = e.turnId
   else if (e.reason === 'answer' && endsOnChoice(last)) askTurn = ''
+  if (asks) askedSince = false
+  else if (e.reason === 'answer' && /[?？]/.test(last.slice(-300))) askedSince = true
   if (e.reason === 'answer') await ledgerViewMoved($, asks || endsOnChoice(last) || ownNumbers(last) ? '' : 'later')
   choiceTurn = e.reason === 'answer' && (asks || endsOnChoice(last)) ? e.turnId : ''
   const choice = found.asks.find(a => a.via === 'choice')
@@ -2242,7 +2251,7 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   }
   // What the judge added for the person (a step, a "by":"person" line) is answered by number or
   // a yes as the turn's own questions are, unless a turn has started since.
-  if (after && !leadTurn && turnsStarted === generation && askTurn !== e.turnId && after.items.some(i => forYou(i) && i.turnId === e.turnId)) askTurn = e.turnId
+  if (after && !leadTurn && turnsStarted === generation && askTurn !== e.turnId && after.items.some(i => forYou(i) && i.turnId === e.turnId)) { askTurn = e.turnId; askedSince = false }
   const judge = failed.length
     ? { at: nowMs, ok: false, why: failed[0], items: answered, calls: batches.length, failedCalls: failed.length }
     : { at: nowMs, ok: true, items: answered, calls: batches.length }

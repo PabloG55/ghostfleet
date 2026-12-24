@@ -2152,9 +2152,17 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   them); a turn's list replaces the one before, and a line the new list no longer carries
   closes `dropped`, "no longer listed", never deleted. A turn with no list leaves them alone. An
   answer in the chat settles the question it names ("1", "sí al 3", "5: no, use JSON"; a lone
-  number picks that option of the one question that has it, or of the turn's closing choice),
-  and the judge can never close a for-you item as `done`, because what it lacks is the person's
-  answer, not the agent's work. **An answer in their own words closes what it answers**: on a
+  number picks that option of the one question that has it, or of the turn's closing choice).
+  **The number says which question, and the words have to answer it**: a yes or no, one of its
+  options, a time or an amount, or words that fit what it asked ("2. call it Toolbox"). A list of
+  new work ("1. make the header smaller 2. add a dark theme") closes nothing and is kept as the
+  requests in it, and in a mixed message only the line that answers closes its question. In doubt
+  the question stays open. **A bare yes** ("yes", "sí", "dale") answers every yes-or-no question
+  of the turn, while those are the last thing asked. A question with options, or one that asks
+  which, takes no bare yes, unless the option it recommends is on record; "ok" to several
+  questions is an acknowledgement. And the judge can never close a for-you item as `done`,
+  because what it lacks is the person's answer, not the agent's work. **An answer in their own
+  words closes what it answers**: on a
   turn the person's own message started, the same judge call is also shown that session's
   for-you items asked before the message (newest first, ten at most) and says which ones the
   message answers, decides or reports done ("use postgres", "ya está"). Each closes as answered,

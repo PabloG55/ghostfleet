@@ -1136,9 +1136,12 @@ and the question it answered, and the page and the briefing print it as such:
 - kb52e4ecb1dfaf259 [owner] The owner already answered "2" (Parquet) to: Which format? 1. CSV 2. Parquet
 ```
 
-Three shapes count, each read off the ledger (`ownerAnswers` in the mod's `hooks/ledger.js`), live as the
+Four shapes count, each read off the ledger (`ownerAnswers` in the mod's `hooks/ledger.js`), live as the
 ledger is written and again by a backfill:
 
+- **A question of the ledger's own that an answer closed,** by its number, by a yes, or by the words the
+  judge quoted (docs/OPERATIONS.md says when each does). Where a turn's questions are items like this, that
+  is the only record: a message that closed none of them is not kept as an answer to the list.
 - **A reply the owner sent to a turn that asked,** which folds into the ledger item as a `replies` row
   saying who sent it (`source`) and what it answered (`asked`, the numbered list off the end of the turn).
   A row from before those fields existed is not an answer to anything on record: "1" says nothing
@@ -1149,6 +1152,14 @@ ledger is written and again by a backfill:
 - **A lead's question that a message of the owner's woke.** Only one with a question mark in it. Measured
   on one machine: of 57 wakes, 34 were by a person, and only 1 of those 34 woke an item that asked a
   question at all, so a wake alone proves nothing.
+
+The last three also have to READ as an answer to that question (`answersQuestion`): a bare number or yes,
+an answer in the first clause ("do it", "no, neither"), one of the options by its number or its word. Coming
+next is not enough, and neither is opening with an answer's word. Both were, and "all pages need a footer",
+"si el login falla muestra el error" and "3 tests fail in the suite" each went on record as the owner's
+decision on whatever list came before, which never decays and which no lead can supersede. In doubt nothing
+is written, and the message is the request it reads as. A decision already stored stays as it is; one the
+ledger still holds from the looser reading is not written out again.
 
 A lead's reply to a worker is not the owner's, whatever it says, and neither is anything a worker writes:
 an `ack` stays `worker` even when its text claims otherwise. Authority follows the writer and the source,

@@ -2422,8 +2422,12 @@ await section('the owner\'s answers', async () => {
   const asked2 = 'Your gap-list question is still open. Which do you want next? 1. Ship the migration 2. Fix the exporter';
   const answerCount = (text) => L.ledgerChanges(base0, L.addPrompt(base0, { text, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked: asked2 }, [], [])).filter(c => c.op === 'answer').length;
   row('a new question on another subject after a lead\'s question is not an answer', '0', answerCount('hey what is open? are the fixes already merged? what about the other one'));
-  row('...while "2", "yes" and "do it" still are', '1 1 1', `${answerCount('2')} ${answerCount('yes')} ${answerCount('do it')}`);
-  row('...and so is one that shares the question\'s words, even with a question in it', '1 1', `${answerCount('ship the migration first')} ${answerCount('yes, and why is the exporter broken?')}`);
+  // A yes answers what a yes can. To "Which next? 1. … 2. …" it says nothing of which, and as the
+  // owner's decision it would be a pick nobody made; to an offer it is the whole answer.
+  const offer = 'Shipped: 1. the login fix 2. the export endpoint Want me to open the PR?';
+  const offerCount = (text) => L.ledgerChanges(base0, L.addPrompt(base0, { text, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked: offer }, [], [])).filter(c => c.op === 'answer').length;
+  row('...while "2" still is, and "yes" and "do it" are to a question a yes answers, and not to a which', '1 0 0 | 1 1 1', `${answerCount('2')} ${answerCount('yes')} ${answerCount('do it')} | ${offerCount('yes')} ${offerCount('do it')} ${offerCount('hazlo')}`);
+  row('...and so is one that shares the question\'s words, even with a question in it', '1 1', `${answerCount('ship the migration first')} ${offerCount('yes, and why is the exporter broken?')}`);
   // PICKS IN THE OWNER'S OWN WORDS. Each was a real answer the rule above turned away: the option's
   // number inside a sentence, an option named by a word only it has (written the owner's way), and
   // a who, which or how long answered with what the question offered.
@@ -2436,6 +2440,29 @@ await section('the owner\'s answers', async () => {
   row('...a how long answered with a quantity in its unit', '1', pickCount('How long should the demo slot be, 15 or 30 minutes?', 'I think 20 minutes, do a normal half split'));
   row('...but not a number past the options, a number in a question back, or a name it never offered', '0 0 0',
     `${answerCount('lo 7 primero')} ${answerCount('what does 2 change?')} ${pickCount('Which repos get the new CI: Acme, Toolbox or Billing?', 'ask Scratch first')}`);
+  // OPENING WITH AN ANSWER'S WORD IS NOT ANSWERING. Each of these was on record as the owner's decision
+  // on the list before it: the word also opens requests and reports, "si" is also "if", two words are
+  // shared with nearly anything, and a list of new work opens with a number.
+  const wrong = ['all pages need a footer', 'no the header is still too big, fix it', 'ok now add a dark theme', 'ok, now add a dark theme', '3 tests fail in the suite',
+    'si el login falla muestra el error', 'the exporter page is slow, look at it', 'page 2 is broken', '1. make the header smaller 2. add a dark theme', '1. achica el header\n2. agrega un tema oscuro'];
+  row('a request or a report that opens like an answer, in English or Spanish, is not one', 'none', wrong.filter(t => answerCount(t)).join(' | ') || 'none');
+  const right = ['the exporter', 'fix the exporter', 'ok, 2 then', 'the second one', 'no, neither', 'not yet', 'dale con la 2'];
+  row('...while each of these still is', 'none', right.filter(t => answerCount(t) !== 1).join(' | ') || 'none');
+  // A turn whose questions are items of their own has its answers on record there, one per question
+  // it closed. A message that closed none of them is not the owner's answer to the whole list.
+  const THREE = 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Should billing-svc keep the webhook log for 30 days?\n3. Should toolbox drop node 18?';
+  const withQs = L.captureForYou(base0, L.turnForYou(THREE), { at: BF_T, turnId: 't1' }).ledger;
+  const typed = (text) => { const s = L.settlePerson(withQs, text, { at: BF_T + HOUR, choiceTurn: 't1', view: null }); return L.addPrompt(s ? s.ledger : withQs, { text, at: BF_T + HOUR, source: 'user', choiceTurn: 't1', asked: s ? '' : L.askedIn(THREE) }, [], []); };
+  const told = (text) => L.ledgerChanges(withQs, typed(text)).filter(c => c.op === 'answer').map(c => `${c.how}:${c.answer}`).join(' ') || 'none';
+  row('a message that closes none of a turn\'s questions is no decision; one that answers is each question\'s own',
+    'none none none | question:1. yes question:2. no', `${told('all the acme-web tests are failing')} ${told('the billing-svc webhook page is slow')} ${told('1. make the header smaller 2. add a dark theme')} | ${told('1. yes\n2. no')}`);
+  // A lead's question to a worker, woken by two shared words: read by the same test.
+  const asks = { ...L.emptyLedger(), seq: 1, items: [{ id: '1', text: 'Should billing-svc rotate the webhook log weekly or monthly?', at: BF_T, state: 'waiting', source: 'fleet', progress: { at: BF_T, reason: 'waits' } }] };
+  const wokeBy = (text) => { const l = L.addPrompt(asks, { text, at: BF_T + HOUR, source: 'user' }, [], []); return `${l.items[0].state}:${L.ownerAnswers(l).length}`; };
+  row('a lead\'s question the owner\'s message woke is answered only by an answer', 'open:0 open:1', `${wokeBy('the billing-svc webhook page is slow, look at it')} ${wokeBy('rotate the webhook log monthly')}`);
+  // What an older ledger holds by the looser reading stays in it, and is not written out again.
+  const older = { ...L.emptyLedger(), seq: 2, items: [{ id: '1', text: 'all pages need a footer', at: BF_T, state: 'done', source: 'user', asked: asked2 }, { id: '2', text: 'the exporter', at: BF_T + 1, state: 'done', source: 'user', asked: asked2 }] };
+  row('an answer an older ledger recorded loosely is left there and not written as a decision', '2 the exporter', `${L.parseLedger(JSON.stringify(older)).items.filter(i => i.asked).length} ${L.ownerAnswers(older).map(a => a.answer).join(' ')}`);
   const W = bfRig('bf-live-answer', { live: false });
   fs.writeFileSync(path.join(W.fl, 's-live2.json'), JSON.stringify({ session_id: 's-live2', sock: 'cf-acme-api', slot: 'api-fix' }));
   run(WRITER, ['ledger', 'session=s-live2', `fleet=${W.fl}`, 'via=mod'], { home: W.h, input: JSON.stringify(ch) });

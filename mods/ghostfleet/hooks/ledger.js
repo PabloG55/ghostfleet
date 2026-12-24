@@ -243,6 +243,26 @@ const STILL_ASKS = /^(do not|don'?t|never) forget\b/i
 const LISTED = /^\s*(\d+[.)]|[-*•])\s+/
 const SPLIT_MAX = 4000
 const ASKS_MAX = 8
+// "1. make the header smaller 2. add a dark theme" typed on ONE line is two lines. Cut only where
+// the numbers count up from the one the line opens with, and the next one carries a mark ("2.") or
+// goes straight into an answer ("1 yes 2 no"): "1. wait 2 days" is one line. Read here and by
+// answerRefs, so the message is the same lines to both.
+const RUN_ON = /(?<=\s)\(?(\d{1,3})(?:[.):=]{1,2}(?=\s+\S)|(?=\s+(\S+)))/g
+function numberedLines(text) {
+  return String(text || '').split('\n').flatMap(line => {
+    const head = /^\s*(?:q|#)?\(?(\d{1,3})(?!\d)/i.exec(line)
+    if (!head) return [line]
+    let n = Number(head[1]), from = 0
+    const out = []
+    for (const m of line.matchAll(RUN_ON)) {
+      if (Number(m[1]) !== n + 1 || (m[2] && !ANSWER_WORD.test(m[2]) && !/^[a-h][.,;)]?$/i.test(m[2]))) continue
+      out.push(line.slice(from, m.index))
+      from = m.index
+      n++
+    }
+    return [...out, line.slice(from)]
+  })
+}
 export function requestAsks(text) {
   const raw = String(text || '')
   const whole = requestItem(raw)
@@ -250,8 +270,10 @@ export function requestAsks(text) {
   if (PASTE.test(raw) || raw.length > SPLIT_MAX) { PASTE.lastIndex = 0; return [whole] }
   PASTE.lastIndex = 0
   const own = REMINDER.reduce((a, re) => a.replace(re, ' '), raw)
-  const parts = own.split(/\n+/).flatMap(line => {
+  let short = 0          // list lines that are an answer and nothing else ("1. yes"): never an ask
+  const parts = numberedLines(own).flatMap(line => {
     const listed = LISTED.test(line)
+    if (listed && saysAnswer(oneLine(line.replace(LISTED, ''))) && oneLine(line.replace(LISTED, '')).length < 6) short++
     return line.replace(LISTED, '').split(/(?<=[.?!])\s+/).map((t, k) => ({ t: oneLine(t), listed: listed && k === 0 }))
   }).filter(x => x.t)
   const asks = []
@@ -262,7 +284,7 @@ export function requestAsks(text) {
     if (listed || t.endsWith('?') || STILL_ASKS.test(bare) || ASK_VERB.test(bare) || ASK_ANYWHERE.test(t)) asks.push(excerpt(t))
     if (asks.length >= ASKS_MAX) break
   }
-  return asks.length >= 2 ? asks : [whole]
+  return asks.length >= 2 || (asks.length && short) ? asks : [whole]
 }
 
 // A message, as items: one per ask (requestAsks), all carrying the message's prompt number.
@@ -282,12 +304,18 @@ export function requestAsks(text) {
 // one that was there before, and undoing the prompt must not delete it).
 export function addPrompt(ledger, { text, at, turnId, source, queued, whole = false, choiceTurn = '', asked = '', about = '', readOnly }, ids = [], made = []) {
   if (isNudge(text) || isAppTurn(text) || isGhostNote(text)) return null
+  // A turn whose questions are items of their own (QUESTION) has its answers on record THERE, by the
+  // question each one closes (settleQuestions, settleByPerson). The whole list quoted beside a message
+  // that closed none of them was an answer nobody gave: "all the acme-web tests are failing", typed
+  // next, went to the fleet's memory as the owner's decision on three questions still open.
+  if (asked && ledger.items.some(i => i.source === QUESTION && i.turnId === choiceTurn)) asked = ''
   const folded = !queued && choiceTurn ? foldReply(ledger, text, { at, choiceTurn, source, asked }) : null
   if (folded) { ids.push(folded.id); return folded.ledger }
   // A message that is not bare but still the next thing the person said after a numbered question
-  // answers it too. Once, on the first of its asks: the rest of the message is more asks. Past a
-  // paragraph it is a new brief that happens to come next, and an owner's decision never decays.
-  let answers = !queued && choiceTurn && source === 'user' && requestText(text).length <= ANSWER_MAX && answersQuestion(text, asked) ? asked : ''
+  // answers it too. Once, on the first of its asks that reads as the answer: the rest of the message
+  // is more asks. Past a paragraph it is a new brief that happens to come next, and an owner's
+  // decision never decays.
+  let answers = !queued && choiceTurn && source === 'user' && requestText(text).length <= ANSWER_MAX ? asked : ''
   const asks = whole ? [requestItem(text)].filter(Boolean) : requestAsks(text)
   if (!asks.length) return null
   const prompt = (Number(ledger.prompt) || 0) + 1
@@ -332,8 +360,9 @@ export function addPrompt(ledger, { text, at, turnId, source, queued, whole = fa
       ids.push(same.id)
       continue
     }
-    next = addItem(next, { text: ask, at, turnId, source, queued, prompt, asIs: true, inTurn, asked: answers, about, readOnly: ro })
-    answers = ''
+    const answer = answers && answersQuestion(ask, answers) ? answers : ''
+    next = addItem(next, { text: ask, at, turnId, source, queued, prompt, asIs: true, inTurn, asked: answer, about, readOnly: ro })
+    if (answer) answers = ''
     ids.push(next.items[next.items.length - 1].id)
     made.push(next.items[next.items.length - 1].id)
   }
@@ -399,8 +428,8 @@ export function sameWords(a, b) {
 // which the judge is shown), and a waiting item is the agent's again. Only when the asking
 // turn ended on a numbered choice (endsOnChoice, read where the turn is known) and only into
 // an item that is still owed: one already closed leaves the reply to be an ask of its own.
-const CHOICE_WORD = new Set('yes yeah yep y no n ok okay sure go do pick option opt the with both all none first second third one that this'.split(' '))
-const CHOICE = /^(?:[#(]?\d+(?:\.\d+)*[).,]?|[a-e][).]?|both|all|none|first|second|third|yes|yeah|yep|y|no|n)$/
+const CHOICE_WORD = new Set('yes yeah yep y si sí dale no n ok okay sure go do pick option opt the with both all none first second third one that this'.split(' '))
+const CHOICE = /^(?:[#(]?\d+(?:\.\d+)*[).,]?|[a-e][).]?|both|all|none|first|second|third|yes|yeah|yep|y|s[ií]|dale|no|n)$/
 export function isBareChoice(text) {
   if (PASTE.test(String(text || ''))) { PASTE.lastIndex = 0; return false }
   PASTE.lastIndex = 0
@@ -415,27 +444,33 @@ export function endsOnChoice(answer) {
 }
 const OWED = new Set(['open', 'waiting', 'stale'])
 const ANSWER_MAX = 500
-// Is this message plausibly the answer to the question the turn before it ended on? Only then is
-// it recorded as the owner's answer, which never decays and rides every briefing. The one before
-// recorded any message of a paragraph or less that came next, so "what is open? is the fix merged?"
-// typed after a lead's closing question became "the owner already answered" it. It counts when it:
-//   - is a bare choice: a number, yes, no, both (isBareChoice), or opens with one ("2, but later");
-//   - shares the question's words (two content words, mentions), which is how "the second, the
-//     cheaper one" and "ship the migration first" pick an option without naming its number.
-// A message that OPENS with an answer word counts even when it goes on to ask something ("yes, and
-// why is it off?"). A message with a question mark in it and no such opening is a question of its
-// own, and counts only on the stricter reading of shared words (half the question's words, or a
-// number): a new question on another subject shares a word or none, and one about the same thing
-// is asking back, not deciding.
-const ANSWER_OPEN = /^(?:#?\d+\b|yes\b|yeah\b|yep\b|no\b|nope\b|s[ií]\b|dale\b|both\b|all\b|none\b|todos\b|todas\b|ambos\b|ambas\b|ninguno\b|ninguna\b|do it\b|go ahead\b|go for it\b|let'?s do\b|hazlo\b|adelante\b)/i
-const ANSWER_WEAK = /^(?:ok\b|okay\b|sure\b|fine\b|vale\b|listo\b)/i
+// Is this message the answer to the question the turn before it ended on? Only then is it recorded as
+// the owner's, which never decays, rides every briefing, and which no lead can take back. For a turn
+// whose question is no item of its own (addPrompt). It counts when:
+//   - it is a bare choice: a number, no, both (isBareChoice), or a yes to what a yes answers (yesTo):
+//     "Want me to open the PR?", and never "Which next? 1. … 2. …", which says nothing of which;
+//   - its first clause reads as an answer (answerTo): "do it", "yes, and why is it off?", "keep v1";
+//   - it picks what the question offered (picksFrom): "ship the migration first", "vamos con la 2".
+// OPENING with an answer's word is not enough, and neither is sharing two words with the question.
+// Both were, and each of these went on record as the owner's decision on whatever list came before
+// it: "all pages need a footer", "si el login falla muestra el error", "ok now add a dark theme", "3
+// tests fail in the suite", "no the header is still too big". "ok," before something else is an
+// acknowledgement, and a message that does not say which it is stays what it is: a request.
 export function answersQuestion(text, asked) {
-  const said = requestText(text)
+  const said = requestText(text).replace(/\s*\[\+ pasted text\]$/, '')
   if (!said || !asked) return false
-  if (isBareChoice(text) || ANSWER_OPEN.test(said.trim())) return true
+  // the sentences that ask, not the list over them; a list UNDER the last one is what it offers
+  const all = oneLine(asked), end = Math.max(all.lastIndexOf('?'), all.lastIndexOf('？'))
+  const q = { text: (all.match(/[^.?!]*[?？]/g) || [all]).join(' '), options: end < 0 ? [] : optionsIn(all.slice(end + 1)).map(o => ({ key: String(o.n), text: o.text })) }
+  const onlyYes = t => { while (YES_WORD.test(t)) t = t.replace(YES_WORD, ''); return !t.replace(/^[.!\s]+/, '') }
+  if (onlyYes(said)) return Boolean(yesTo(q))
+  if (isBareChoice(text) || YES_ALL.test(said)) return true
   if (picksFrom(said, asked)) return true
-  if (said.includes('?')) return mentions(asked, said)
-  return ANSWER_WEAK.test(said.trim()) || mentions(asked, said, { loose: true })
+  const first = said.split(/[,;](?:\s|$)/).find(c => !ackOnly(c))     // "ok, open it" is its "open it"
+  if (!first) return false
+  // picksFrom read the numbers: one it turned down ("lo 7 primero", a list's own "1.") names no option
+  const a = (!/(?<![\w.])\d{1,2}(?!\w)/.test(first) && answerTo(q, first)) || (!onlyYes(first) && answerTo({ text: q.text }, first))
+  return Boolean(a && !a.weak)
 }
 
 // A PICK THAT DOES NOT OPEN THE MESSAGE. The rule above missed every real pick in a sample of an
@@ -445,11 +480,12 @@ export function answersQuestion(text, asked) {
 // minutes). Each is read off the question itself, so a message about something else has nothing
 // to match. Three readings, and only what comes before the message's first question mark, since a
 // pick that is followed by a question of its own is still a pick:
-//   - an option NUMBER anywhere in a short message with no question in it, when the question
-//     lists that option or a later one (a question quoted from its tail can lose its first
-//     options, and "3." still says there was a 2);
+//   - an option NUMBER in a short message with no question in it, standing as a pick and not as a
+//     count or a list's own mark (pickedNumbers), when the question lists that option or a later one
+//     (a question quoted from its tail can lose its first options, and "3." still says there was a 2);
 //   - an option NAMED by a word only that option's title uses, spelled loosely: a typo
-//     ("rerport"), a Spanish ending ("prendelo" for "Prenderlo"), a dropped space ("ToolBox");
+//     ("rerport"), a Spanish ending ("prendelo" for "Prenderlo"), a dropped space ("ToolBox"), in a
+//     clause with nothing else in it: "the exporter page is slow" names one and picks none;
 //   - for a who / which / how-long question, a NAME the question offered, or a QUANTITY in the
 //     unit it asked in.
 // Measured on the owner answers a lead had already sorted by hand: ten of the twelve real
@@ -502,20 +538,27 @@ export function picksFrom(said, asked) {
   // the number: short, asking nothing back, within the options the question listed
   if (opts.length && own.length <= PICK_SHORT && !own.includes('?')) {
     const last = Math.max(...opts.map(o => o.n))
-    const nums = [...own.matchAll(/(?<![\w.,:/+#$-])(\d{1,2})(?![\w,:/%$]|\.\d)/g)].map(m => Number(m[1]))
-    if (nums.some(n => n >= 1 && n <= last)) return 'number'
+    if (pickedNumbers(own).some(n => n >= 1 && n <= last)) return 'number'
   }
   // the option's own word
   if (opts.length >= 2) {
     const titles = opts.map(o => optionTitle(o.text))
     const tw = titles.map(t => pickWords(t).filter(w => w.length >= 4 && !/^\d+$/.test(w) && !PICK_STOP.has(w)))
-    const joined = new Set(words.map(w => w.replace(/[^a-z0-9]/g, '')))
+    const known = pickWords(asked)
+    // The clause with the name in it says nothing else: every other word is the question's, or one a
+    // pick is made with. "change it to ToolBox" is about the thing asked ("it"), whatever its verb.
+    const clauses = head.split(/[,;.!:](?:\s|$)|\s(?:and|but|y|pero)\s/i).map(c => c.replace(IT_VERB, ' '))
+    const only = (c, hit) => pickWords(c).every(w => hit(w) || PICK_STOP.has(w) || saidWith(w) || known.some(d => sameWord(w, d)))
     for (let k = 0; k < tw.length; k++) {
       const own = tw[k].filter(d => !tw.some((other, j) => j !== k && other.some(o => sameWord(o, d))))
-      const hit = own.find(d => words.some(w => sameWord(w, d)))
-      if (hit) return `option ${opts[k].n}: ${hit}`
       const whole = pickWords(titles[k]).join('')
-      if (pickWords(titles[k]).length >= 2 && whole.length >= 6 && joined.has(whole)) return `option ${opts[k].n}: ${whole}`
+      const run = pickWords(titles[k]).length >= 2 && whole.length >= 6
+      for (const c of clauses) {
+        const cw = pickWords(c)
+        const hit = own.find(d => cw.some(w => sameWord(w, d)))
+        if (hit && only(c, w => sameWord(w, hit))) return `option ${opts[k].n}: ${hit}`
+        if (run && cw.includes(whole) && only(c, w => w === whole)) return `option ${opts[k].n}: ${whole}`
+      }
     }
   }
   // who / which: a name it offered; how long / how much: a quantity in its unit
@@ -2040,39 +2083,161 @@ export function lastTurnText(messages) {
 // THE PERSON'S ANSWER BY NUMBER: "1", "3a", "1 a", "sí al 3", "1: yes, 2: no", "2 y 4", one line
 // per answer. Each answers the question of that number from the turn that asked (choiceTurn) and
 // nothing older, since "1" means the list in front of them. A list that was ONE question with
-// numbered choices takes the number as its choice. A bare "yes" answers the turn's question when
-// it asked one; "all yes", "sí a todo" answers every one. A loose mention never answers one:
-// that is two shared words (mentions), and a decision from the owner never decays.
+// numbered choices takes the number as its choice. "all yes", "sí a todo" answers every one.
+//   THE NUMBER SAYS WHICH QUESTION, AND NEVER THAT IT WAS ANSWERED. Matched by number alone, "1. make
+// the header smaller 2. add a dark theme", typed after a turn that asked three things, closed
+// questions 1 and 2 with a new request on record as what the owner had decided. So the line has to
+// read as an answer to THAT question (answerTo). One that does not leaves it open, and the message is
+// kept as what it is, a request: a question left open costs a glance, a wrong close is a decision
+// nobody made, and the owner's word outranks every lead's.
 // A number that only starts a sentence ("3 more things: …", "2 tests fail") is not an answer:
 // after a bare space the rest must read as one (ANSWER_WORD), or be three words at most.
 const REF_HEAD = /^\s*(?:q|#)?\(?(\d{1,3})([a-h])?\)?(?![\d%])(\s*[.):=\-–—]\s*|\s+|$)(.*)$/i
 const ANSWER_WORD = /^(?:yes|yeah|yep|no|nope|s[ií]|ok|okay|dale|go|sure|claro|skip|later|wait|drop|keep|use|both|none|neither|ninguno|ninguna|todos|todas|all|mejor|después|despues|primero|nah|correct|right|agreed|de acuerdo|vale|perfecto|perfect|fine|good|bien|mal)\b/i
-const REF_SAID = /(?:^|\s)(?:(?:s[ií]|yes|no|ok|okay|dale)\s+(?:al|a la|a|to|for|on|en|para el|para la)\s+|(?:punto|pregunta|question|item|option|opci[oó]n|n[uú]mero|number|#)\s*)(\d{1,3})([a-h])?\b/i
+const REF_SAID = /(?:^|\s)(?:(s[ií]|yes|no|ok|okay|dale)\s+(?:al|a la|a|to|for|on|en|para el|para la)\s+|(?:punto|pregunta|question|item|option|opci[oó]n|n[uú]mero|number|#)\s*)(\d{1,3})([a-h])?\b/i
 const REF_SPLIT = /\n|[;,]|\s+(?:y|e|and|&)\s+(?=(?:q|#)?\(?\d)/i
 const YES_ALL = /^(?:(?:yes|s[ií]|ok|dale|go)\s+(?:to\s+|a\s+)?(?:all|todo|todos|todas)|(?:all|todos|todas)\s+(?:yes|s[ií]|ok)|both|ambos|ambas)[.!]*$/i
 const YES = /^(?:yes|yeah|yep|y|s[ií]|ok|okay|dale|sure|claro|go ahead|de una)[.!]*$/i
+// "2:30", "2.4 is out", "2-3 days": a mark with a digit against it is a figure, not a number of a list
+const isFigure = m => Boolean(m[3].trim()) && /^\d/.test(m[4]) && !/\s$/.test(m[3])
+// { n, opt, own, said, mark }: `opt` a letter against the number ("3a"), `own` the line's own words,
+// `said` those and the number and what ran on after a comma, `mark` that it was typed as a list line.
 export function answerRefs(text) {
   const body = unquote(String(text || '').replace(PASTE, ' '))
   if (!oneLine(body) || oneLine(body).length > ANSWER_MAX) return []
   const refs = []
-  for (const part of body.split(REF_SPLIT)) {
-    const seg = oneLine(part)
-    if (!seg) continue
-    const m = REF_HEAD.exec(seg)
-    const bare = m && !m[3].trim() && m[4]
-    if (m && (!bare || ANSWER_WORD.test(m[4]) || /^\(?[a-h]\)?[.)]?(?:\s|$)/i.test(m[4]) || m[4].split(/\s+/).length <= 3)) {
-      let opt = (m[2] || '').toLowerCase(), rest = oneLine(m[4])
-      const lone = /^\(?([a-h])\)?[.)]?(?:\s+(.*))?$/i.exec(rest)
-      if (!opt && lone) { opt = lone[1].toLowerCase(); rest = oneLine(lone[2]) }
-      refs.push({ n: Number(m[1]), opt, said: seg, rest })
-      continue
+  for (const line of numberedLines(body)) {
+    for (const [k, part] of line.split(REF_SPLIT).entries()) {
+      const seg = oneLine(part)
+      if (!seg) continue
+      const m = REF_HEAD.exec(seg)
+      const mark = Boolean(m) && (Boolean(m[3].trim()) || /^\(?\d+[a-h]?\)/i.test(seg))
+      // "7 days" is an amount and no question 7: "2. no, 7 days" was on record as "2. no"
+      const amount = Boolean(m) && !mark && !m[2] && quantities(`${m[1]} ${m[4]}`).size > 0
+      if (m && !isFigure(m) && !amount && (mark || !m[4] || ANSWER_WORD.test(m[4]) || /^\(?[a-h]\)?[.)]?(?:\s|$)/i.test(m[4]) || m[4].split(/\s+/).length <= 3)) {
+        refs.push({ n: Number(m[1]), opt: (m[2] || '').toLowerCase(), own: oneLine(m[4]).replace(/^[-–—]\s+/, ''), said: seg, mark })
+        continue
+      }
+      // "sí al 3" says yes to it. "question 3" only names it: the words after it are the answer, and
+      // the words before it are none, or a pick's ("go with option 2"). "ok for 2 days", "question 2
+      // in the survey has a typo" and "fix question 2" are read whole, and read as no answer.
+      const s = REF_SAID.exec(seg)
+      if (s) {
+        const before = oneLine(seg.slice(0, s.index)), after = oneLine(seg.slice(s.index + s[0].length)).replace(/^[.):=,\-–—]+\s*/, '')
+        const own = s[1] ? `${s[1]} ${after}`.trim() : [...askWords(before)].every(saidWith) ? after : seg
+        refs.push({ n: Number(s[2]), opt: (s[3] || '').toLowerCase(), own, said: seg, mark: false })
+        continue
+      }
+      // words that run on after a comma belong to the answer before them: "5: no, use JSON". A line
+      // of its own does too, unless it asks for work: "1. yes" and under it "add a dark theme"
+      if (refs.length && (k || !ownWork({ text: '' }, seg))) refs[refs.length - 1].said = `${refs[refs.length - 1].said}, ${seg}`
     }
-    const s = REF_SAID.exec(seg)
-    if (s) { refs.push({ n: Number(s[1]), opt: (s[2] || '').toLowerCase(), said: seg, rest: seg }); continue }
-    // words that run on after a comma belong to the answer before them: "5: no, use JSON"
-    if (refs.length) { const r = refs[refs.length - 1]; r.rest = oneLine(`${r.rest} ${seg}`); r.said = `${r.said}, ${seg}` }
   }
   return refs
+}
+
+// ── DOES IT READ AS AN ANSWER TO THAT QUESTION? ───────────────────────────────────
+// One reader, for a numbered line (settleQuestions) and for a message after a question that is no
+// item (answersQuestion). `q` is { text, options?, recommended? } and `said` the words, their number
+// off. { key } when they answer it (`key` the option they pick, or ''), null when they do not or it is
+// not clear. What does:
+//   an answer and nothing else (saysAnswer, PHRASE): "yes", "no, use JSON", "drop it", "not yet". A
+//     YES only to what a yes can answer (yesTo), and the number alone to less: it picks no option
+//   one of its options, by key or by its words (viewOption, saysOption): "b", "postgres"
+//   words that fit what it asked: nothing in them but the question's own words ("keep v1", "sqlite" to
+//     "sqlite or postgres?"), a time ("next Friday"), the amount it asked for ("7 days"), or its
+//     subject as "it" ("keep it until June", and "call it Toolbox" when it asked what)
+//   `weak`: up to three words, to a question that asks what, which, where… ("2. Toolbox"). So is a
+//     line of a list of new work ("2. dark theme"), and nothing in the words tells the two apart, so
+//     it counts only on its own or beside lines that do answer (settleQuestions).
+// Only the words up to the first stop, or to a "but", "until", "because", are read: what comes after
+// them is why, or when, and the record keeps all of it.
+const YES_WORD = /^(?:yes|yeah|yep|y|s[ií]|ok|okay|dale|sure|claro|go ahead|go for it|do it|do(?!\s+not)|hazlo|adelante|de una|correct|right|agreed|de acuerdo|vale|perfecto?|fine|good|bien|of course|por supuesto|definitely|absolutely)(?![\wáéíóúñ])\s*/i
+const PHRASE = /^(?:(?:do|do it|do that|do so|go for it|let'?s do (?:it|that)|hazlo|adelante|do not|don'?t(?: do it)?|no lo hagas|not (?:yet|now|needed)|(?:already |i )?did(?: it)?|already done|ya lo hice|never|nunca|todav[ií]a no|a[uú]n no|definitely|absolutely|of course|por supuesto|ya est[aá])(?: (?:please|por favor|now|ya))?)$/i
+const CLAUSE_END = /[.!;,:](?:\s|$).*$|\s[-–—]\s.*$/
+const RUN_OFF = /\s+(?:but|pero|if|si|only|solo|s[oó]lo|for|para|after|before|until|hasta|once|when|cuando|because|porque|since|unless|so|luego)(?![\wáéíóúñ]).*$/i
+const ONLY_IF = /^(?:but|pero|unless|only (?:on|in|for|if|after|with)|s[oó]lo (?:en|si|para|con))(?![\wáéíóúñ])/i
+const upToStop = said => oneLine(said).replace(/^(?:please|pls|por favor)[, ]+(?=\S)/i, '').replace(CLAUSE_END, '')
+const clause = said => {
+  const c = upToStop(said)
+  return ONLY_IF.test(c) ? '' : oneLine(c.replace(RUN_OFF, '').replace(/^(yes|yeah|yep|nope?|nah|s[ií]|ok|okay|sure|claro|dale|vale)\s+(?:and|y)\s.*$/i, '$1'))
+}
+// Work of its own: it opens with a verb that asks for work, and not the question's own verb ("merge
+// #12" to "Should I merge #12 now?"), nor one done to what was asked about ("fix it next week").
+const ASK_VERB_ES = /^(?:agrega|a[ñn]ade|arregla|corrige|haz|crea|cambia|actualiza|quita|borra|elimina|revisa|prueba|corre|sube|baja|mueve|renombra|escribe|reescribe|muestra|mu[eé]strame|manda|m[aá]ndame|env[ií]a|busca|lee|explica|expl[ií]came|dime|investiga|limpia|instala|despliega|publica|mergea|abre|cierra|termina|mejora|pon|saca|mete|necesito que|quiero que|puedes|podr[ií]as)(?![\wáéíóúñ])/i
+function ownWork(q, said) {
+  const t = oneLine(said).replace(LEAD_IN, '').replace(/^(?:please|pls|por favor)[, ]+(?=\S)/i, '')
+  const m = ASK_VERB.exec(t) || ASK_VERB_ES.exec(t)
+  if (!m || /^\s+(?:it|them|this|that)(?!\w)/i.test(t.slice(m[0].length))) return false
+  const verb = [...askWords(m[0])]
+  return !verb.length || !askWords(q.text).has(verb[0])
+}
+// What a question asks for: `which`, a thing (what, which, where, when, who…); `either`, one of the
+// things it names ("sqlite or postgres?"); '' a yes or a no, or a step with no question in it.
+// "When the hold is live, should I ship it?" opens with "when" and asks for a yes.
+const WH = /(?:^|[,;:.(!?-]\s*|\s(?:and|so|but|y|e|entonces|pero)\s)(?:(?:on|in|at|to|for|from|with|by|about|en|a|de|con|por|para|desde|hasta)\s+)?(?:what|which|who|whom|whose|when|where|why|how|que|cual|cuales|quien|quienes|cuando|donde|como|cuanto|cuanta|cuantos|cuantas)\s/
+const THEN_ASKS = /,\s*(?:and\s+|then\s+)?(?:should|shall|can|could|may|do|does|did|is|are|will|would|want|ok to|okay to)\s/
+function asksFor(text) {
+  const asks = (oneLine(text).match(/[^.?!？]*[?？]/g) || []).map(s => fold(s.slice(s.lastIndexOf('¿') + 1)).trim())
+  if (asks.some(s => WH.test(s) && !THEN_ASKS.test(s))) return 'which'
+  return asks.some(s => /\s(?:or|o|u)\s+(?!not?\b)/.test(s)) ? 'either' : ''
+}
+// What a yes answers: a yes-or-no question, a step ("1" is done, or will do), or the option the record
+// says is recommended. Never which of several things: that would be a pick nobody made.
+const RECOMMENDS = /\b(?:recommend(?:ed)?|i suggest|recomiendo|recomendad[oa]|sugiero)\b/i
+function yesTo(q) {
+  const opts = q.options || []
+  if (!opts.length) return !asksFor(q.text) || RECOMMENDS.test(q.text) ? { key: '' } : null
+  const said = opts.filter(o => RECOMMENDS.test(o.text))
+  const key = q.recommended || (said.length === 1 ? said[0].key : '')
+  return key && optionText(q, String(key)) ? { key: String(key) } : null
+}
+const WHEN = askWords('today tomorrow tonight soon monday tuesday wednesday thursday friday saturday sunday weekend week month morning afternoon evening noon january february april june july august september october november december hoy mañana pronto lunes martes miercoles jueves viernes sabado domingo semana mes finde tarde noche enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre')
+const UNITS = askWords('min mins minute minutes minuto minutos hr hrs hour hours hora horas day days dia dias week weeks semana semanas slide slides diapositiva diapositivas')
+// Words a pick or an answer is made with, beside PICKS: they say nothing of what was picked.
+const SAID_WITH = askWords('call name set leave put stay only just instead except menos excepto think guess creo better best sounds looks around about max next proximo proxima siguiente version deja ponlo llamalo solo mejor thing already')
+const saidWith = w => PICKS.has(w) || SAID_WITH.has(w) || AFTER_ANSWER.has(w) || ANSWER_WORD.test(w)
+// The question's subject, as "it": the verb and the pronoun, in English, or a Spanish verb's ending.
+const IT_VERB = /^\s*(?:(?:just|let'?s)\s+)?([a-z]+)\s+(?:it|them)(?!\w)\s*|^\s*(?:ll[aá]ma|n[oó]mbra|pon|d[eé]ja|[uú]sa|mant[eé]n|gu[aá]rda|haz|s[uú]be|c[oó]rre|m[aá]nda|qu[ií]ta|b[oó]rra|c[aá]mbia|m[uú]eve)(?:lo|la|los|las|le|les)(?![\wáéíóúñ])\s*/i
+const ASKS_NAME = /\b(?:names?|named|rename|call|called|title|label|nombre|titulo|llam\w+)\b/
+function answerTo(q, said, opt = '') {
+  if (opt) return optionText(q, opt) && !ownWork(q, said) ? { key: opt } : null
+  const c = clause(said), options = Boolean(q.options && q.options.length)
+  // the number alone, or with only a condition ("2 but only on staging"): a yes to what a yes answers.
+  // Under options, or "sqlite or postgres?", it says which question and not what they chose.
+  if (!c) return options || asksFor(q.text) ? null : { key: '' }
+  if (ASKS.test(c)) return null
+  if (options) { const key = viewOption(q, '', c); if (key && saysOption(q, key, c)) return { key } }
+  const yes = YES_WORD.exec(c)
+  if (PHRASE.test(c) || (saysAnswer(c) && !/^use$/i.test(c))) {
+    return !yes ? { key: '' } : yesTo(q) || (c.length > yes[0].length ? answerTo(q, c.slice(yes[0].length)) : null)
+  }
+  if (options) return null
+  const kind = asksFor(q.text), asked = askWords(q.text)
+  const extra = t => [...askWords(t)].filter(w => !asked.has(w) && !saidWith(w) && !WHEN.has(w) && !UNITS.has(w) && !/^\d+$/.test(w))
+  const it = IT_VERB.exec(c)
+  if (it) {
+    const verb = !it[1] || !ASK_VERB.test(it[1]) || asked.has([...askWords(it[1])][0])
+    // "fix it" answers. "fix it so the header sticks" goes on as work, so past a verb that asks for
+    // work the whole clause is read
+    if (!extra((verb ? c : upToStop(said)).slice(it[0].length)).length && (kind !== 'which' || verb)) return { key: '' }
+    if (verb && (kind === 'which' || (/^(?:call|name|title|label|ll|n[oó])/i.test(c) && ASKS_NAME.test(fold(q.text))))) return { key: '' }
+  }
+  const words = [...askWords(c)], same = words.filter(w => asked.has(w) && !saidWith(w)), own = words.filter(w => asked.has(w))
+  const how = /\b(?:how (?:long|much|many)|cuant[oa]s?)\b/.test(fold(q.text)), units = quantities(q.text)
+  const amount = [...quantities(c)].some(u => how || units.has(u)) || (how && /^\D{0,12}\d+\D{0,3}$/.test(c))
+  if (!extra(c).length && (amount || words.some(w => WHEN.has(w)) || (kind || !ASKS.test(q.text) ? same.length > 0 : own.length > 1) || same.some(w => /\d/.test(w)))) return { key: '' }
+  return kind === 'which' && !ownWork(q, c) && c.split(/\s+/).length <= 3 ? { key: '', weak: true } : null
+}
+// The numbers a short message picks: "vamos con la 2", "ok, 1 then", "2 but only on staging". A number
+// that counts something ("add 2 more tests", "2 tests fail"), names a page or a version, or marks a
+// line of the message's own list is none of them.
+const NUM_BEFORE = /(?:^|[,;.!]\s*|(?:^|\s)(?:the|la|el|las|los|option|opcion|number|numero|with|con|go|do|pick|choose|take|use|prefer|want|usa|vamos|dale|yes|si|ok|okay|and|y|or|for|por|to|a|al|both|mejor|quiero|elijo|then|just|only|solo|say)\s+|#)$/
+const NUM_AFTER = /^\)?(?:\s*(?:$|[,;!]|\.(?:\s*$))|\s+(?:then|first|please|pls|but|pero|and|y|or|if|si|only|solo|with|con|for|para|after|until|hasta|now|ya|because|porque|since|primero|mejor|instead|thanks|gracias|sounds|suena|looks|(?:is|es|esta) (?:fine|good|better|best|ok|mejor|bien))(?!\w))/
+function pickedNumbers(said) {
+  const t = fold(said)
+  return [...t.matchAll(/(?<![\w.:/+$-])(\d{1,2})(?![\w:/%$])/g)]
+    .filter(m => NUM_BEFORE.test(t.slice(0, m.index)) && NUM_AFTER.test(t.slice(m.index + m[0].length))).map(m => Number(m[1]))
 }
 const optionText = (q, key) => ((q.options || []).find(o => o.key === key) || {}).text || ''
 const answered = (i, a, at) => ({ ...i, state: 'done', closedAt: at, closedBy: 'person', answer: { ...a, at } })
@@ -2092,7 +2257,12 @@ function optionPicked(q, said) {
   const o = (q.options || []).find(x => oneLine(x.text).toLowerCase() === said.toLowerCase())
   return o ? String(o.key) : ''
 }
-export function settleQuestions(ledger, text, { at, choiceTurn }) {
+// `yes`: what a yes and nothing else speaks to. 'all', when the turn's questions are the last thing
+// said to the person (register.js yesOf): every one of them that a yes answers (yesTo). 'one', when
+// that is not known: the turn's only question. '', when something else has been asked of them since: a
+// yes is as likely to that, and the judge reads it beside what was said. An "ok" is a yes to one
+// question, and to several it is as often an acknowledgement (ackOnly), so it answers none.
+export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
   const reply = replyOf(text)
   if (reply) {
     const q = ledger.items.find(i => i.id === reply.id && i.source === QUESTION && i.state === 'open')
@@ -2117,20 +2287,39 @@ export function settleQuestions(ledger, text, { at, choiceTurn }) {
     const o = key ? optionText(q, key) : ''
     picks.set(q.id, { text: excerpt(o ? `${words} (${o})` : words, 200), ...(o ? { option: key } : {}) })
   }
-  if (YES_ALL.test(said)) for (const q of asked) pick(q, '', said)
-  else {
-    for (const r of answerRefs(text)) {
-      if (choice && optionText(choice, String(r.n))) { pick(choice, String(r.n), r.said); continue }
+  const sayYes = qs => { for (const q of qs) { const a = yesTo(q); if (a) pick(q, a.key, said) } }
+  if (YES_ALL.test(said)) {
+    // "both" is both questions, or both things the one question offers
+    if (!/^(?:both|ambos|ambas)\b/i.test(said) || asked.length === 2) sayYes(asked)
+    else if (one) pick(one, '', said)
+  } else if (YES.test(said)) {
+    if (one) { if (yes) sayYes([one]) }
+    else if (yes === 'all' && !ackOnly(said)) sayYes(asked.filter(q => ASKS.test(q.text)))
+  } else {
+    const refs = answerRefs(text), weak = []
+    let not = 0             // lines that name a question and do not answer it
+    for (const r of refs) {
+      const key = String(r.n)
+      if (choice && optionText(choice, key)) {
+        if (r.own && clause(r.own) && !saysAnswer(clause(r.own)) && !saysOption(choice, key, clause(r.own))) { not++; continue }
+        // "1 and 2" to one choice is both, and not the last one named
+        pick(choice, picks.has(choice.id) ? '' : key, picks.has(choice.id) ? said : r.said)
+        continue
+      }
       const q = asked.find(i => Number(i.n) === r.n)
-      if (q) pick(q, r.opt && optionText(q, r.opt) ? r.opt : '', r.said)
+      const a = q && answerTo(q, r.own, r.opt)
+      if (!a) not++
+      else if (a.weak) weak.push([q, r])
+      else pick(q, a.key, r.said)
     }
+    // "2. Toolbox": alone, or beside lines that answer. Nobody numbers one request.
+    if (!not && weak.every(([, r]) => r.mark) && (picks.size || (refs.length === 1 && REF_HEAD.test(said)))) for (const [q, r] of weak) pick(q, '', r.said)
     const letter = /^\(?([a-h])\)?[.)]?$/i.exec(said)
     // "ok go with 2" to the one question whose options are numbered: the one number it names,
     // when that number is one of the options. Short replies only: past a line it is a new ask.
-    const nums = choice && said.length <= 60 ? [...new Set(said.match(/(?<![\w.#$])\d{1,2}(?![\w.%:])/g) || [])] : []
+    const nums = choice && !refs.length && said.length <= 60 ? [...new Set(pickedNumbers(said))] : []
     if (!picks.size && one && letter && optionText(one, letter[1].toLowerCase())) pick(one, letter[1].toLowerCase(), said)
-    else if (!picks.size && nums.length === 1 && optionText(choice, nums[0])) pick(choice, nums[0], said)
-    else if (!picks.size && one && YES.test(said)) pick(one, '', said)
+    else if (!picks.size && nums.length === 1 && optionText(choice, String(nums[0]))) pick(choice, String(nums[0]), said)
   }
   if (!picks.size) return null
   return { ledger: wakeAwaiting({ ...ledger, items: ledger.items.map(i => (picks.has(i.id) ? answered(i, picks.get(i.id), at) : i)) }, [...picks.keys()], said, at), ids: [...picks.keys()] }
@@ -2200,7 +2389,8 @@ export const replyFor = (item, words) => `Re your ledger item ${item.id}: "${one
 // page", "2. add a dark mode", typed right after /ledger, closed rows 1 and 2 as answered. A row
 // closes only when the person answers it, so a number is never enough with words after it. What is:
 //   the row alone ("2"), its option ("2 b", "2. postgres"), an answer and nothing else ("2. yes",
-//   "2. drop it"), or any words after the colon the list itself tells them to type ("2: next week").
+//   "2. drop it"), or any words after the colon the list itself tells them to type ("2: next week"),
+//   unless those open as work of their own ("1: make the header smaller", ownWork).
 // "1. drop the old login page" opens with an answer's word and is a request, and so is "3. a dark
 // mode" on a row with an option a: the words have to BE the answer (saysAnswer, saysOption), in
 // every state of the list. Anything else leaves the row open, and the session asks.
@@ -2244,11 +2434,9 @@ function viewRefs(text) {
       const seg = oneLine(part)
       if (!seg) continue
       const m = REF_HEAD.exec(seg), mark = m ? m[3].trim() : ''
-      // "2:30", "2.4 is out", "2-3 days": a mark with a digit against it is a figure, not a row
-      const figure = m && mark && /^\d/.test(m[4]) && !/\s$/.test(m[3])
-      if (m && !figure) {
+      if (m && !isFigure(m)) {
         const rest = oneLine(m[4]).replace(/^[-–—]\s+/, ''), key = (m[2] || '').toLowerCase()
-        refs.push({ n: Number(m[1]), key, rest, said: rest, sure: rest ? /[:=]/.test(mark) || saysAnswer(rest) : !key })
+        refs.push({ n: Number(m[1]), key, rest, said: rest, sure: rest ? /[:=]/.test(mark) || saysAnswer(rest) : !key, told: !saysAnswer(rest) })
         continue
       }
       const s = m ? null : VIEW_SAID.exec(seg)
@@ -2303,7 +2491,9 @@ export function answerFromView(ledger, text, { at, view }) {
     const name = `${p.n} = ledger item ${id}${it ? `, "${excerpt(it.text, 160)}"` : ''}`
     const key = it ? viewOption(it, p.key, p.rest) : ''
     // "3b" is the option by its letter; a number that is itself the option has words to pass still.
-    const answers = p.sure || (key && ((p.key === key && !p.byKey) || saysOption(it, key, p.said)))
+    // "2: next week" is an answer because the list says to type it so. "1: make the header smaller" is
+    // the same shape and a request (ownWork), and two of them closed rows 1 and 2.
+    const answers = (p.sure && !(p.told && it && ownWork(it, p.said))) || (key && ((p.key === key && !p.byKey) || saysOption(it, key, p.said)))
     if (!forYou(it) && !answers) continue
     if (!forYou(it)) { lines.push(`${name}: no longer open${it && it.answer ? `, answered "${excerpt(it.answer.text, 80)}"` : ''}. Nothing changed.`); continue }
     const opts = (it.options || []).map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')
@@ -2342,13 +2532,15 @@ export function answerFromView(ledger, text, { at, view }) {
 // The person's message against what is in front of them: the item it quotes (replyOf), the list
 // /ledger printed, then the last turn's own questions, by number only when no list stands before
 // them. { ledger, ids, note?, about? } or null, as settleQuestions answers.
-export function settlePerson(ledger, text, { at, choiceTurn, view }) {
+export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }) {
   if (view && view.chat && view.yours && !replyOf(text)) {
     const seen = answerFromView(ledger, text, { at, view })
     if (seen) return seen
     if (/\d/.test(requestText(text))) return null
+    // the list is what is in front of them now, and it holds more than that turn's questions
+    if (view.chat === 'front' && yes === 'all') yes = 'one'
   }
-  return settleQuestions(ledger, text, { at, choiceTurn })
+  return settleQuestions(ledger, text, { at, choiceTurn, yes })
 }
 
 // ── ANSWERED IN THE PERSON'S OWN WORDS (judgePrompt's person section) ─────────────
@@ -2415,7 +2607,9 @@ function optionsNamed(q, words) {
   return [...named]
 }
 // The judge's `answered`, held to what the person wrote. Each one closes only when: it was shown
-// (`shown`) and is still open for the person; the words it quotes are in the message (a quote
+// (`shown`) and is still open for the person; the words it quotes are not one line of a numbered list
+// of new work (ownWork: a judge can pair "1. …" with question 1 as easily as the numbers did); they
+// are in the message (a quote
 // the message does not contain is the judge's reading, not their answer, and the item stays; so
 // is a pick that quotes nothing, which would close it on the whole message, held to no words);
 // and the message is more than an acknowledgement. Closed as answerItem closes one, the person's
@@ -2428,6 +2622,7 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
   if (!msg || ackOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'the message only acknowledges' })) }
   if (pasteOnly(msg)) return { ...out, refused: picks.map(p => ({ id: String(p.id), why: 'only pasted text, none of their words' })) }
   const hay = ` ${foldWords(msg)} `
+  const listed = numberedLines(msg).map(l => REF_HEAD.exec(oneLine(l))).filter(m => m && !isFigure(m)).map(m => ({ own: oneLine(m[4]) }))
   let next = ledger
   for (const p of picks) {
     const id = String(p.id)
@@ -2438,6 +2633,8 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
     const q = foldWords(quote)
     if (!q) { out.refused.push({ id, why: 'no words quoted' }); continue }
     if (!hay.includes(` ${q} `)) { out.refused.push({ id, why: 'its words are not in the message' }); continue }
+    const line = listed.length > 1 && listed.find(r => ` ${foldWords(r.own)} `.includes(` ${q} `))
+    if (line && ownWork(it, line.own)) { out.refused.push({ id, why: 'its line is a request of its own' }); continue }
     const words = quote
     const named = optionsNamed(it, words)
     const key = named.includes(String(p.option || '').toLowerCase()) ? String(p.option).toLowerCase() : named.length === 1 ? named[0] : ''
@@ -3432,8 +3629,10 @@ export function ledgerRuns(s, nowMs, columns) {
 //     ask, not a question put to them. Measured on one machine: every such reply was a bare digit,
 //     and printed against that text they would have read as the owner's decisions on every
 //     briefing and meant nothing. They are counted (unaskedReplies), not guessed at
-//   a whole message, the next thing the person said after a numbered question (addPrompt)
-//   a lead's QUESTION that waited on the person, woken by a message of theirs
+//   a whole message, the next thing the person said after a numbered question (addPrompt), when it
+//     reads as an answer to it (answersQuestion). Asked again here, of what an older ledger holds: an
+//     `asked` stored by the looser reading is left where it is, and is not written out as a decision
+//   a lead's QUESTION that waited on the person, woken by a message of theirs that reads as its answer
 //   a question the agent asked them (QUESTION), answered by its number, by their message, by the
 //     phone's option button or by `fleet-ledger answer` (settleQuestions, answerItem). NOT one the
 //     agent closed: a ledger written before closeAs stopped setting `answer` still holds the
@@ -3457,13 +3656,13 @@ export function ownerAnswers(ledger) {
   const out = []
   for (const i of items) {
     for (const r of i.replies || []) {
-      if (r.source === 'user' && r.asked) out.push({ id: String(i.id), t: Number(r.at) || 0, answer: r.text, question: r.asked, how: 'reply' })
+      if (r.source === 'user' && r.asked && answersQuestion(r.text, r.asked)) out.push({ id: String(i.id), t: Number(r.at) || 0, answer: r.text, question: r.asked, how: 'reply' })
     }
-    if (i.asked && i.source === 'user') out.push({ id: String(i.id), t: Number(i.at) || 0, answer: i.text, question: i.asked, how: 'reply' })
+    if (i.asked && i.source === 'user' && answersQuestion(i.text, i.asked)) out.push({ id: String(i.id), t: Number(i.at) || 0, answer: i.text, question: i.asked, how: 'reply' })
     if (i.source === QUESTION && i.answer && i.answer.text && i.closedBy !== 'agent') out.push({ id: String(i.id), t: Number(i.answer.at) || Number(i.closedAt) || 0, answer: i.answer.text, question: i.text, how: 'question' })
     if (i.woke && i.source === 'fleet' && String(i.text || '').includes('?')) {
       const by = items.find(x => x !== i && x.source === 'user' && Number(x.at) === Number(i.woke))
-      if (by) out.push({ id: String(i.id), t: Number(i.woke) || 0, answer: by.text, question: i.text, how: 'woke' })
+      if (by && answersQuestion(by.text, i.text)) out.push({ id: String(i.id), t: Number(i.woke) || 0, answer: by.text, question: i.text, how: 'woke' })
     }
   }
   return out.filter(a => a.t && a.answer && a.question)
