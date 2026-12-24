@@ -360,11 +360,33 @@ try {
     const t2 = (await openView()).json?.ticket;
     const noOrigin = await ws(t2, { origin: '' });
     const foreign = await ws(t2, { origin: 'https://evil.example' });
+    // THIS ONE CLOSES BEFORE ITS VIEW OPENS, which the audit row near the end is about: a view that
+    // never opened writes neither of its two rows. A view opens when the engine answers its request
+    // for frames, so a close sent as soon as the socket was up was a race, and a slow runner lost it:
+    // all seven sockets opened, and the row had nothing left to be about ([false,7,7]). The server
+    // reaches the engine by this path alone, so a gate stands on it for this one view and keeps that
+    // request until the server has logged the close.
+    const engineSock = GS.SOCK_OF(heronState), behind = `${engineSock}.e`;
+    let letGo = null;
+    fs.renameSync(engineSock, behind);
+    const gate = net.createServer((c) => {
+      const e = net.connect(behind);
+      for (const x of [c, e]) { x.on('error', () => {}); x.on('close', () => { c.destroy(); e.destroy(); }); }
+      e.pipe(c);
+      c.on('data', (d) => { if (!letGo && /"op":"frames","on":true/.test(String(d))) letGo = () => e.write(d); else e.write(d); });
+    });
+    await new Promise(r => gate.listen(engineSock, r));
     const sameTicket = await ws(t2);
     is('a socket with no Origin is refused, and one from an origin not configured; the same ticket with the configured Origin opens', [403, 403, 101],
        [noOrigin.status, foreign.status, sameTicket.status]);
+    await until(() => letGo, 10000);
+    const nEarly = read(SLOG).split('\n').filter(l => /live view closed:/.test(l)).length;
     sameTicket.close();
-    await sleep(200);
+    const closedEarly = await until(() => read(SLOG).split('\n').filter(l => /live view closed:/.test(l)).length > nEarly, 10000);
+    if (letGo) letGo();
+    gate.close(); try { fs.unlinkSync(engineSock); } catch {}
+    fs.renameSync(behind, engineSock);
+    is('a view closed while the engine had yet to send it a frame: it had asked for them, and it is closed', [true, true], [!!letGo, closedEarly]);
     const reused = await ws(t2);
     is('… and a ticket opens one socket: the second try with it is refused', 401, reused.status);
     const ghostCaller = await local('POST', '/api/ghosts/browser-view', { slug: HERON, by: { sock: 'cf-ghosts', slot: HERON } });

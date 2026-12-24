@@ -46755,6 +46755,10 @@ fi
 #         bound on its queue);
 #       - the bridge logging its inputs (the canary row);
 #       - no closed audit row;
+#       - a closed audit row for a view that never opened (6 opened, 7 closed). The one socket that
+#         closes first is made to, by a gate on the engine's socket: left to a race, a slow runner
+#         opened all seven and the row read [false,7,7]. Watched both ways, the close held back until
+#         a frame came: red on the race, green on the gate;
 #       - the take left out (the older of two views kept its last picture and said live);
 #       - the engine starting a cast that is already running (refused by Chrome, which left neither
 #         view with a frame);
