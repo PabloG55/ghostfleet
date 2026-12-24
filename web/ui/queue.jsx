@@ -26,7 +26,7 @@ import { PendingSignIns, useSignIns } from './sign-ins.jsx';
 import { HeldCard } from './held.jsx';
 import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
 import { ghostWaits, awayHosts } from './ghost-waits.js';
-import { ALL, GHOSTS, projectKey, projectChips, projectShare, countedSignIns, stoppedIn, stoppedChips, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
+import { ALL, GHOSTS, projectKey, itemProject, projectChips, projectShare, countedSignIns, stoppedIn, stoppedChips, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, ScreenRead, joinMeta } from './phone-screen.jsx';
@@ -92,14 +92,14 @@ export function useQueue(live = true) {
     sendingIn(store).set(key, r.text); keep(r, { error: '' });
     toast(t('phone.answerSending'));
     const done = () => { sendingIn(store).delete(key); changed(); };
-    try { await fleet.act('fleet_send', { project: r.project, session, prompt: replyText(r, said) }); }
+    try { await fleet.act('fleet_send', { project: itemProject(r), session, prompt: replyText(r, said) }); }
     catch (e) {
       const error = t(e.unconfirmed ? 'phone.answerUnconfirmed' : 'phone.answerFailed', { why: e.message });
       keep(r, { error }); toast(error, 'bad'); done(); return false;
     }
     let marked = true;
     if (yours(r)) {
-      try { await fleet.act('fleet_ledger', { project: r.project, session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said }); }
+      try { await fleet.act('fleet_ledger', { project: itemProject(r), session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said }); }
       // Sent and not marked: words stay, to be read again. An option's button would only say it twice.
       catch (e) { toast(t('phone.answerNotMarked', { why: e.message }), 'bad'); marked = !!option; }
       if (marked) answeredIn(store).set(key, { text: r.text, at: Date.now() });
@@ -206,7 +206,7 @@ function QueueList({ q, rows, waits, logins, stopped, disk = [], children }) {
     const live = r.explain || {};
     if (live.text || (live.askedAt && !live.failed)) return;
     try {
-      const out = await fleet.act('fleet_ledger', { project: r.project, session: r.session || 'master', verb: 'explain', id: String(r.id) });
+      const out = await fleet.act('fleet_ledger', { project: itemProject(r), session: r.session || 'master', verb: 'explain', id: String(r.id) });
       setAsked(a => ({ ...a, [keyOf(r)]: { at: Date.now(), queued: !!(out && out.queued) } }));
       reload();
     } catch (e) { setAsked(a => ({ ...a, [keyOf(r)]: { at: Date.now(), failed: e.message } })); }

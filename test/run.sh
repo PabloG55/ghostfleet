@@ -32268,6 +32268,28 @@ else
   skip "held wake on the phone" "node missing"
 fi
 
+# ── an answer goes back to the profile whose item it is ─────────────────────
+# Two profiles can each have a project of one name, and each lead an item of one number. The Queue
+# sent the name alone, and the server took the first project of that name, so the second profile's
+# answer was told to the first lead and marked on its item, while the one answered stayed open.
+#   The screen's own calls through real servers and the real fleet-ledger, up to the fleet each one
+# reaches (test/helpers/queue-profile-check.mjs), here and on a paired machine, one with an older
+# server included; a project hidden from the pairing stays unknown by its name and by its socket.
+# No browser. Watched red on the code before it: 10 of the 31 rows, each the other lead told and
+# marked, or a hidden project of the same name answered.
+group "phone: a queue answer goes to the profile it came from"
+if command -v node >/dev/null 2>&1; then
+  QPR="$(mktemp -d "$TEST_RUNS.$$.queue-profile.XXXXXX")"
+  node "$ROOT/test/helpers/queue-profile-check.mjs" > "$QPR/rows" 2> "$QPR/err"
+  is "queue-profile helper exits cleanly" "0" "$?"
+  is "queue-profile helper emits every row" "31" "$(wc -l < "$QPR/rows" | tr -d ' ')"
+  is "queue-profile helper ran with no errors" "" "$(cat "$QPR/err")"
+  while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$QPR/rows"
+  rm -rf "$QPR"
+else
+  skip "a queue answer goes to the profile it came from" "node missing"
+fi
+
 # ── what a master holds for the owner reaches the phone ──────────────────────
 # Each master's ledger (mods/ghostfleet/hooks/ledger.js) keeps its asks of the owner as open
 # `question` items (forYou); fleet-serve reads them (heldScan) for /api/waiting and rings once

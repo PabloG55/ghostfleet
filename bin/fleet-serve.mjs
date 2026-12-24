@@ -1022,7 +1022,10 @@ function buildArgs(tool, rawArgs, scope = null) {
     const rp = resolveProject(a.project, scope);
     if (rp.error) return { error: `${tool}: ${rp.error}` };
     t = rp.t;
-    args.project = t.name;
+    // THE TOOL LOOKS ITS PROJECT UP AGAIN (mcp/fleet-dispatch.mjs target), by name first and with no
+    // scope. Two profiles can each have a project of one name, so the name alone would run in the
+    // first of them, whichever was resolved here. Its socket is handed on when the name is not enough.
+    args.project = projects().find(x => x.name === t.name)?.sock === t.sock ? t.name : t.sock;
   }
   return { args, t, v };
 }
@@ -5815,7 +5818,9 @@ async function api(req, res, url, ip) {
     const shown = shownTo(req);
     const { rows } = heldScan(shown);
     return send(res, 200, mergeWaiting({ ok: true, at: now(), items: [...heldWakes(shown), ...rows.map(r => ({
-      project: r.project, profile: r.profile, session: r.session, key: r.key, id: r.id,
+      // `sock` is the project's one address: two profiles can each have a project of this name, and
+      // an answer that carried the name alone went to the first (web/ui/queue-filter.js itemProject)
+      project: r.project, profile: r.profile, sock: r.sock, session: r.session, key: r.key, id: r.id,
       text: r.text, state: r.state, reason: r.reason, at: Math.floor(r.at / 1000), since: Math.floor(r.since / 1000),
       ...(r.n ? { n: r.n } : {}), ...(r.options ? { options: r.options } : {}), ...(r.explain ? { explain: r.explain } : {}),
       // what the item is about (ledger.js WHAT AN ITEM IS ABOUT) and the option a decision card's
