@@ -337,6 +337,49 @@ const scenarios = {
     row('--admin, typed by the caller, reaches each merge', '11 12|2', `${m.landed()}|${m.calls('pr', 'merge').filter(c => c.args.includes('--admin')).length}`);
   },
 
+  // The batch's CI reads the draft's text and never the PR's own, so a PR's own red is looked for by name.
+  ownChecks() {
+    const red = [{ name: 'pr-text', run: 8001, says: 'FAILURE' }], blocked = { status: 'BLOCKED' };
+    const m = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, { gh: { phase: 'done' }, pr: { 11: { ...blocked, own: red }, 12: blocked, 13: blocked } });
+    const d = m.run([11, 12, 13]);
+    says('a PR with a failed check of its own is left out of the dry run, and named', d.all, '✗ #11', 'has a failed check of its own: pr-text', 'together: #12 #13 merge cleanly');
+    m.go(11, 12, 13);
+    row('...and of --go', 'no yes yes', [11, 12, 13].map(n => ((m.drafts()[0] || { body: '' }).body.includes(`- #${n} at`) ? 'yes' : 'no')).join(' '));
+
+    const set = (w, n, own) => w.set(x => { x.prs[n].own = own; });
+    set(m, 11, []);
+    const g = m.go(11, 12, 13);
+    set(m, 12, red);
+    let s = m.run(['step', g.id, '--admin']);
+    row('a check of its own that failed since: --admin merges nothing', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`);
+    says('...naming the PR, the check and the way on', s.all, '#12 has a failed check of its own: pr-text', 'merged: none. Not merged: #11 #12 #13', 'Fix it, or re-run it');
+    s = m.run(['step', g.id]);
+    says('...and without --admin it says that, and does not send the caller to --admin', s.all, '#12 has a failed check of its own: pr-text');
+    silent('...by no word of it', s.all, `step ${g.id} --admin`);
+    // Re-run and passed (12), and one re-run that is still queued behind its failure (13).
+    set(m, 12, [{ name: 'pr-text', run: 8002, says: 'SUCCESS' }, ...red, { name: 'test', run: 8003, says: 'SUCCESS' }]);
+    set(m, 13, [{ name: 'pr-text', run: 8004, says: '' }, ...red]);
+    s = m.run(['step', g.id, '--admin']);
+    row('a re-run that passed after the failure does not refuse, nor do checks with no answer yet', '0|11 12 13', `${s.rc}|${m.landed()}`);
+    says('...and what --admin went past is said, for each PR', s.all, '#11: --admin goes past its own test (no result)', '#13: --admin goes past its own pr-text (still going), test (no result)');
+    silent('...and not for the one whose checks all passed', s.all, '#12: --admin');
+
+    const h = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, { gh: { phase: 'done', turns: { 11: { 12: red } } } });
+    const k = h.go(11, 12, 13);
+    s = h.run(['step', k.id, '--admin']);
+    row('a check of its own that fails between two merges stops at that PR', '1|11|11', `${s.rc}|${h.landed()}|${h.merged()}`);
+    says('...saying which are in and which are not', s.all, '#12 has a failed check of its own: pr-text', 'merged: #11 (', 'Not merged: #12 #13');
+    says('...and status says it later', h.run(['status', k.id]).all, 'stopped: #12 has a failed check of its own');
+    set(h, 12, [{ name: 'pr-text', run: 8002, says: 'SUCCESS' }]);
+    h.run(['step', k.id, '--admin']);
+    row('...and once it is mended, step goes on from there', '11 12 13|11 12 13', `${h.landed()}|${h.merged()}`);
+
+    const v = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, { gh: { phase: 'done', moves: { 11: ['refs/heads/feat/12', 'refs/heads/feat/13'] } } });
+    s = v.run(['step', v.go(11, 12).id, '--admin']);
+    row('a head that moves between two merges: its checks are not those of what was tested, so it is not merged', '1|11|11', `${s.rc}|${v.landed()}|${v.merged()}`);
+    says('...and that is said', s.all, '#12 moved from');
+  },
+
   // ── what the merge guard refuses, this refuses, before anything is pushed ──
   guard() {
     const m = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } });
@@ -505,6 +548,7 @@ const scenarios = {
     row('judge: a check that is not required does not decide', 'green', j([cr('a', 'SUCCESS'), cr('extra', 'FAILURE')], done, ['a']));
     row('judge: a failure whose run is still going waits, since no job of it can be re-run yet', 'wait', j([cr('a', 'FAILURE')], going, ['a']));
     row('judge: the newer of two answers of one workflow stands', 'green', j([cr('a', 'FAILURE', 1), cr('a', 'SUCCESS', 1, '2026-01-01T00:00:09Z')], done));
+    row('judge: a newer run still queued, with no start time yet, stands over the failure it re-runs', 'wait', j([{ ...cr('a', '', 2), startedAt: '0001-01-01T00:00:00Z' }, cr('a', 'FAILURE', 1)], [...done, { databaseId: 2, status: 'queued', event: 'pull_request' }]));
     const two = [{ databaseId: 1, status: 'completed', event: 'push' }, { databaseId: 2, status: 'completed', event: 'pull_request' }];
     row('judge: a push run that failed is not hidden by a newer pull_request run', 'red', j([cr('a', 'FAILURE', 1), cr('a', 'SUCCESS', 2, '2026-01-01T00:00:09Z')], two));
     row('judge: a status from another service counts', 'red', j([{ context: 'ext', state: 'ERROR' }], done));

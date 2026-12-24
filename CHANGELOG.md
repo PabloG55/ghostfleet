@@ -12,7 +12,8 @@ costs a round each and two that only break together are found before they are me
 `fleet-batch step <id>` merges each at the head that was tested; when it is red, it re-runs the failed
 jobs once, then splits until it can name the PR, or the two that clash. It merges nothing the merge
 guard would refuse you: holds, the review gate and "workers can merge" all count. Where the branch
-requires checks on each PR itself, a batch replaces them only with `--admin`, which you type. See
+requires checks on each PR itself, a batch replaces them only with `--admin`, which you type; it goes
+past a check that is still running or never ran, and never past one that failed on the PR itself. See
 [Batched PRs](docs/ORCHESTRATION.md#batched-prs--several-reviewed-prs-through-one-ci-run).
 
 **Desktop popups for the leads only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a

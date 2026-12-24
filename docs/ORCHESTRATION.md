@@ -328,7 +328,8 @@ fleet-batch stop <id>           give it up: close what it opened, delete what it
 same area. **Not** for one PR (it has a CI run of its own, and the command says so), nor for one
 that has to go in now: a red batch takes several rounds to name who broke it.
 
-- **Who qualifies.** Open, not a draft, the same base as the first, no conflict, not held, and,
+- **Who qualifies.** Open, not a draft, the same base as the first, no conflict, no failed check of
+  its own, not held, and,
   where the [review gate](#the-review-gate--no-merge-without-an-independent-review) is on, a PASS
   at its present head. The rest are left out and named, and so is one that conflicts with an
   earlier one, with the files. It works in a temporary worktree, never in your checkout.
@@ -363,8 +364,13 @@ that has to go in now: a red batch takes several rounds to name who broke it.
   own head, so a PR whose own checks are red or still going reads `BLOCKED`, and `step` says so before
   the first merge instead of halfway. The batch saves those rounds only where your rights let you
   pass them: `fleet-batch step <id> --admin`, typed by you and never added by itself. It lifts
-  GitHub's block and none of the checks above. Where a branch must also be up to date before it
-  merges, only the first goes in without it.
+  GitHub's block and none of the checks above, **nor a check of the PR's own that has failed**: the
+  batch proves the merged code, not the PR's title and body, which become the message on the base.
+  Such a PR is left out at the start and refused before its merge, by name, until the check is mended
+  or re-run. What `--admin` does go past is a check still going or never reported, and `step` says
+  which, for each PR. A cancelled check counts as failed, so do not cancel a PR's own run to make
+  room for the batch. Where a branch must also be up to date before it merges, only the first goes in
+  without `--admin`.
 - It needs a CI that runs on **draft** pull requests. One that skips them never reports, and
   `step` says that too.
 - It does not review, and it does not tell you that nobody did where the gate is off, beyond one line.

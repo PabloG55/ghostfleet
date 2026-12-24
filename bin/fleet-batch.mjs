@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BRANCH, ID, baseSays, checksOf, halves, judge, names, requiredOf, splitId } from '../lib/batch.mjs';
+import { BRANCH, ID, baseSays, checksOf, halves, judge, names, ownSays, requiredOf, splitId } from '../lib/batch.mjs';
 import { slugOf } from '../lib/hold.mjs';
 import { mainCheckout, repoSlug, resolveProject } from '../lib/know.mjs';
 import { cfgFor } from '../lib/projects.mjs';
@@ -292,12 +292,27 @@ function requiredChecks(st) {
   if (r.ok) { try { rules = JSON.parse(r.out); } catch {} } else if (!/HTTP 40[34]/.test(r.err)) throw new Stop(`could not ask which checks ${st.base} requires: ${r.err}`);
   return (needed = requiredOf(branch, rules));
 }
+// Checks belong to a commit, so they are read for one: -> { at, checks, runs }, `at` being the head
+// GitHub shows. Just after a push that is still the old one, with the old one's checks.
+function checksAt(repo, n, sha) {
+  const v = ghJson(['pr', 'view', String(n), '-R', repo, '--json', 'headRefOid,statusCheckRollup'], `could not read the checks of PR #${n}`);
+  if (v.headRefOid !== sha) return { at: v.headRefOid, checks: [], runs: [] };
+  const runs = ghJson(['run', 'list', '-R', repo, '--commit', sha, '--limit', '100', '--json', 'databaseId,attempt,status,conclusion,event,name,workflowName'], 'could not list the workflow runs');
+  return { at: sha, checks: checksOf(v.statusCheckRollup, runs), runs };
+}
 function read(st, r) {
-  const v = ghJson(['pr', 'view', String(r.draft), '-R', st.repo, '--json', 'headRefOid,statusCheckRollup'], `could not read the draft PR #${r.draft}`);
-  // Checks belong to a commit. Just after a push GitHub still shows the old one, green.
-  if (v.headRefOid !== r.sha) return { state: 'wait', failed: [], runs: [], why: `GitHub shows PR #${r.draft} at ${short(v.headRefOid)}, not yet at ${short(r.sha)}` };
-  const runs = ghJson(['run', 'list', '-R', st.repo, '--commit', r.sha, '--limit', '100', '--json', 'databaseId,attempt,status,conclusion,event,name,workflowName'], 'could not list the workflow runs');
-  return { ...judge({ checks: checksOf(v.statusCheckRollup, runs), runs, required: requiredChecks(st) }), runs };
+  const { at, checks, runs } = checksAt(st.repo, r.draft, r.sha);
+  if (at !== r.sha) return { state: 'wait', failed: [], runs, why: `GitHub shows PR #${r.draft} at ${short(at)}, not yet at ${short(r.sha)}` };
+  return { ...judge({ checks, runs, required: requiredChecks(st) }), runs };
+}
+// THE PR'S OWN CHECKS, BESIDE THE BATCH'S. The batch's CI proves the merged code. It says nothing of a
+// PR's own title and body, which become the message on the base: a check that reads the text read the
+// draft's. GitHub answers BLOCKED for a check that failed and for one that never ran alike, and
+// --admin goes past both, so which of the two it is has to be asked here.
+function ownChecks(repo, n, head, required) {
+  const { at, checks } = checksAt(repo, n, head);
+  if (at !== head) throw new Stop(`#${n} moved from ${short(head)} to ${short(at)} while its checks were being read. Run it again`);
+  return ownSays(checks, required);
 }
 function baseRows(st, sha) {
   const ask = (p, q) => lines(must(gh('api', '--paginate', `repos/${st.repo}/commits/${sha}/${p}?per_page=100`, '--jq', q), `could not read ${st.base}'s own checks`)).map(l => JSON.parse(l));
@@ -436,6 +451,18 @@ function mergeAll(st, r, admin) {
   };
   if (again()) return;
   if (left().length) allowed(st, left());
+  // Before BLOCKED is looked at, which would send the caller to --admin for a check --admin does not lift.
+  const own = (nums) => {
+    const says = nums.map(n => [n, ownChecks(st.repo, n, st.prs[n].head, requiredChecks(st))]);
+    const red = says.filter(([, o]) => o.failed.length);
+    if (!red.length) return says;
+    const why = red.map(([n, o]) => `#${n} has a failed check of its own: ${names(o.failed)}`).join('; ');
+    if (r.merged.length) note(st, `stopped: ${why}`);
+    throw new Stop(`the batch is green, and ${why}. ${inOut()}.\n`
+      + `  The batch proved the merged code, not what a PR's own checks say of it, its title and body among them, so --admin does not go past this.\n`
+      + `  Fix it, or re-run it, and step again. A fix that moves the PR's head needs a new batch`);
+  };
+  own(left());
   // GitHub's own refusals that can be seen coming, looked for before the first merge and not after.
   const blocked = left().map(n => [n, until(() => prView(st.repo, n), v => v.mergeStateStatus !== 'UNKNOWN').mergeStateStatus])
     .filter(([, s]) => s === 'DIRTY' || (!admin && (s === 'BLOCKED' || s === 'BEHIND')));
@@ -452,6 +479,10 @@ function mergeAll(st, r, admin) {
     first = false;
     // The message is the PR's own words and nothing GitHub would compose around them.
     const v = until(() => prView(st.repo, n), x => x.mergeable !== 'UNKNOWN');
+    // After the words were read, so that what the checks said is said of these words or of newer ones.
+    const [[, o]] = own([n]);
+    const past = [...o.open.map(c => `${c} (still going)`), ...o.missing.map(c => `${c} (no result)`)];
+    if (admin && past.length) note(st, `#${n}: --admin goes past its own ${past.join(', ')}`);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-batch-body-')), body = path.join(dir, 'body.md');
     fs.writeFileSync(body, v.body || '');
     let c, after;
@@ -541,6 +572,8 @@ function plan(repo, nums) {
     if (word) { by.set(word, [...(by.get(word) || []), n]); why.push('is refused by the merge guard, below'); }
     // The guard has said this too. Asked of the record as well, because "on" must never pass unread.
     else if (g.gate === 'on' && !g.passed) why.push(`has no review PASS at ${short(v.headRefOid)}`);
+    const { failed } = ownChecks(repo, n, v.headRefOid);
+    if (failed.length) why.push(`has a failed check of its own: ${names(failed)}. Fix it, or re-run it`);
     rows.push({ n, v, why, g });
     if (!why.length) ok.push({ n, head: v.headRefOid, title: v.title, url: v.url, status: v.mergeStateStatus });
   }
@@ -553,7 +586,7 @@ function plan(repo, nums) {
   if (gates.off.length) say(`  review gate: off${gates.on.length ? ` for ${list(gates.off)}` : ''}, so no PASS is asked for`);
   if (gates.unread.length) say(`  review gate: could not be read for ${list(gates.unread)}`);
   const slow = ok.filter(p => p.status === 'BLOCKED' || p.status === 'BEHIND');
-  if (slow.length) say(`  GitHub would refuse ${slow.map(p => `#${p.n} (${p.status})`).join(', ')} today: a check, an approval or an update missing on the PR itself. A green batch does not replace that; --admin on step does, where your rights allow it`);
+  if (slow.length) say(`  GitHub would refuse ${slow.map(p => `#${p.n} (${p.status})`).join(', ')} today: a check, an approval or an update missing on the PR itself. A green batch does not replace that; --admin on step goes past it, where your rights allow it, unless a check of the PR's own has failed`);
   return { ok, base };
 }
 

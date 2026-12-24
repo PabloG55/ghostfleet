@@ -66,6 +66,14 @@ function rollup(sha) {
     ...(r.done ? [job('test', 'COMPLETED', r.ok ? 'SUCCESS' : 'FAILURE'), job('docs', 'COMPLETED', 'SKIPPED')] : []),
   ];
 }
+// A PR's OWN checks, at its own head: `own` on the PR, [{ name, run, says }], `says` a conclusion or ''
+// for one that is queued, which has no start time yet.
+const ownRows = (p) => (p.own || []).map(o => ({ __typename: 'CheckRun', name: o.name, workflowName: o.name, status: o.says ? 'COMPLETED' : 'QUEUED', conclusion: o.says,
+  detailsUrl: `https://github.com/${W.repo}/actions/runs/${o.run}/job/1`, startedAt: o.says ? at(o.run % 50) : '0001-01-01T00:00:00Z', completedAt: o.says ? at(o.run % 50 + 1) : '0001-01-01T00:00:00Z' }));
+function runsOf(sha) {
+  const p = Object.values(W.prs).find(x => x.last === sha && !x.draft);
+  return p ? (p.own || []).map(o => ({ databaseId: o.run, attempt: 1, event: 'pull_request', headSha: sha, name: o.name, workflowName: o.name, status: o.says ? 'completed' : 'queued', conclusion: o.says.toLowerCase() })) : W.phase === 'queued' ? [] : [runRow(sha)];
+}
 function runRow(sha) {
   const r = runOf(sha);
   return { databaseId: r.id, attempt: r.attempt, event: 'pull_request', headSha: sha, name: 'ci', workflowName: 'ci',
@@ -82,7 +90,7 @@ function view(p) {
     baseRefName: p.base, headRefName: p.head, headRefOid: head, isCrossRepository: false,
     mergeable: can === null ? 'UNKNOWN' : can ? 'MERGEABLE' : 'CONFLICTING',
     mergeStateStatus: can === null ? 'UNKNOWN' : !can ? 'DIRTY' : p.status || 'CLEAN',
-    mergeCommit: p.merged ? { oid: p.merged } : null, statusCheckRollup: p.draft ? rollup(head) : [] };
+    mergeCommit: p.merged ? { oid: p.merged } : null, statusCheckRollup: p.draft ? rollup(head) : ownRows(p) };
 }
 const pick = (o) => Object.fromEntries(flag['--json'].split(',').map(k => { if (!(k in o)) die(`Unknown JSON field: "${k}"`); return [k, o[k]]; }));
 const find = (s) => W.prs[String(s).replace(/^.*\/pull\//, '')] || die(`GraphQL: Could not resolve to a PullRequest with the number of ${s}. (repository.pullRequest)`);
@@ -120,10 +128,13 @@ else if (noun === 'pr' && verb === 'list') {
   const base = tip(`refs/heads/${p.base}`);
   p.merged = git(['commit-tree', squashed(p, v.headRefOid).out.split('\n')[0], '-p', base, '-F', '-'], `${flag['--subject']}\n\n${body}`).out;
   git(['update-ref', `refs/heads/${p.base}`, p.merged]);
-  p.state = 'MERGED'; save();
+  p.state = 'MERGED';
+  for (const [n, own] of Object.entries(W.turns?.[p.number] || {})) W.prs[n].own = own;
+  save();
+  if (W.moves?.[p.number]) git(['update-ref', ...W.moves[p.number]]);
   if (W.stranger === p.number) stranger(p.base);
   dies(`merge ${p.number}`);
-} else if (noun === 'run' && verb === 'list') answer(W.phase === 'queued' ? [] : [pick(runRow(flag['--commit']))]);
+} else if (noun === 'run' && verb === 'list') answer(runsOf(flag['--commit']).map(pick));
 else if (noun === 'run') {
   const [sha, r] = Object.entries(W.runs).find(([, x]) => x.id === Number(sel)) || die('HTTP 404: Not Found');
   if (verb === 'view') answer(pick(runRow(sha)));
