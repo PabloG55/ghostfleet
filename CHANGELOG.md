@@ -6,6 +6,15 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Several reviewed PRs through one CI run.** `fleet-batch 11 12 13` says which of them can go together,
+and `--go` tests them as one, on a throwaway branch and a draft PR, so a queue of small PRs no longer
+costs a round each and two that only break together are found before they are merged. When it is green,
+`fleet-batch step <id>` merges each at the head that was tested; when it is red, it re-runs the failed
+jobs once, then splits until it can name the PR, or the two that clash. It merges nothing the merge
+guard would refuse you: holds, the review gate and "workers can merge" all count. Where the branch
+requires checks on each PR itself, a batch replaces them only with `--admin`, which you type. See
+[Batched PRs](docs/ORCHESTRATION.md#batched-prs--several-reviewed-prs-through-one-ci-run).
+
 **Desktop popups for the leads only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a
 worker raises when it finishes or needs something; its lead is still told, and the lead's own popups
 still reach you. Off unless you create the file. See

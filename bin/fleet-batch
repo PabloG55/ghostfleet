@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# fleet-batch — test several reviewed PRs together in ONE CI run, and merge them all when it is green.
+#
+#   fleet-batch <pr> <pr> …              DRY RUN: who qualifies, who does not and why, and whether
+#                                        they merge cleanly together. Pushes nothing.
+#   fleet-batch <pr> <pr> … --go         start it: push batch/<id>, open a draft PR for the CI, return
+#   fleet-batch status [<id>]            read the checks once and say where it is
+#   fleet-batch step <id> [--admin]      make the next move, if there is one: merge, re-run, split
+#   fleet-batch stop <id>                give it up: close its draft PRs, delete its branches
+#
+# WHY. Every PR waited for a round of its own and was then merged alone, so two PRs that were green
+# apart could still break the base together, and nothing had run the two of them. Here the base's
+# tip and every PR are merged on a throwaway branch, the project's own CI runs once on that, and
+# what is merged is what was tested.
+#
+# NOTHING WAITS. --go writes its state to <fleet dir>/batches/<id>.json and returns; `step` is what
+# moves it on, and is safe to run twice or after a crash. Watch the draft PR's checks in the
+# background and run `step` when they end.
+#
+# WHO MAY, AND WHAT IS REFUSED. For every PR, before anything is pushed and again before it is
+# merged, hooks/fleet-guard.sh is asked about the very `gh pr merge` this would run, with this
+# session's own identity. So a hold, a missing or old review PASS, and a worker are refused here by
+# the rule that refuses them there. The guard also stops a worker's --go and step from in front.
+#
+# GREEN: every head and the base's tip are asked again. A PR whose head moved was not tested, so the
+# whole batch is refused. A base that moved means a new run. Otherwise each PR is squash-merged at
+# its tested head, with its own title and body. RED: the failed jobs are re-run once, then the base
+# is asked whether it is red on the same check, then the set is split in halves until one PR, or a
+# pair that only fails together, is named. A half that came out green is never merged on its own
+# account: `step <id>-a` puts that half through the green path above.
+#
+# --admin goes to `gh pr merge` only when the caller types it, on `step`, and lifts no check here.
+#
+# A launcher, like bin/fleet-hold: the work is node, and this puts it on PATH.
+set -uo pipefail
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac
+done
+case "${1:-}" in -h|--help|'') sed -n '2,/^# WHY/p' "$src" | sed '$d; s/^# \{0,1\}//'; [ -n "${1:-}" ]; exit $(( $? * 2 )) ;; esac
+command -v node >/dev/null 2>&1 || { echo "fleet-batch: node is required (>=18)" >&2; exit 1; }
+exec node --no-warnings "$(cd "$(dirname "$src")" && pwd)/fleet-batch.mjs" "$@"

@@ -124,7 +124,7 @@ case "$input" in
         *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
       esac ;;
     esac
-    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*|*.rules*|*.role*) ;; *) exit 0 ;; esac ;;
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*fleet-batch*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*|*.rules*|*.role*) ;; *) exit 0 ;; esac ;;
   *) [ -e "$HOLDS" ] && HOLD=1 ;;
 esac
 MERGE=0
@@ -388,6 +388,16 @@ merges_a_pr() {                        # the Bash command on stdin merges a pull
     -e '(^|[^[:alnum:]_.-])gh[[:space:]]([^|;&]*[[:space:]])?api[[:space:]][^|;&]*pulls/[^[:space:]/]+/merge' \
     -e 'mergePullRequest|enablePullRequestAutoMerge'
 }
+# A BATCH MERGES TOO (bin/fleet-batch --go and step), PR by PR and from inside a process this hook
+# never sees. It hands this same guard the merge of each PR, before it pushes and before it merges,
+# so the holds and the review gate are answered there, by number. What only this side can tell is
+# where the session was STARTED: a worker that runs `cd <main checkout> && fleet-batch 5 6 --go`
+# looks like the lead from inside. So a worker's is refused here, in front of the tool. The dry run,
+# status and stop merge nothing and pass.
+runs_a_batch() {                       # the Bash command on stdin starts or steps a batch
+  what_runs | tr '\n\t' '  ' | grep -Eq \
+    -e '(^|[^[:alnum:]_.-])fleet-batch([.]mjs)?["'"'"']?[[:space:]]([^|;&]*[^[:alnum:]_-])?(--go|step)([^[:alnum:]_-]|$)'
+}
 # A SETTING, NOT A HARD BLOCK: "workers can merge" (lib/boundary.sh), off by default, on per
 # project or for one sub-master session. And a worker may not flip it — for itself or a
 # sibling — because a boundary the bounded session can lift is the brief again.
@@ -572,6 +582,7 @@ if [ "$MERGE" = 1 ]; then
   _kind=""
   if [ "$TOOL" = Bash ] && lifts_review_gate <<< "$_cmd"; then _kind=lift
   elif [ "$TOOL" != Bash ] || merges_a_pr <<< "$_cmd"; then _kind=merge
+  elif runs_a_batch <<< "$_cmd"; then _kind=batch
   elif changes_a_boundary <<< "$_cmd"; then _kind=setting
   else exit 0; fi
   # Which fleet, session and settings: the session's own override first, then its project.
@@ -613,7 +624,8 @@ if [ "$MERGE" = 1 ]; then
     exit 2
   fi
   if command -v boundary_on >/dev/null 2>&1 && boundary_on workers-merge "$_bdir" "$_bsock" "$_bsess"; then
-    review_gate_check; exit 0
+    [ "$_kind" = batch ] || review_gate_check
+    exit 0
   fi
   # ── A SUB-LEAD MERGES ITS CHILDREN'S PRs INTO ITS OWN BRANCH ────────────────
   # Linked sub-leads (bin/fleet-spawn): a worker's children branch from its branch and PR into
@@ -631,6 +643,8 @@ if [ "$MERGE" = 1 ]; then
       [ -f "$_pt" ] && [ "$(head -1 "$_pt" 2>/dev/null)" = "$_bsess" ] || continue
       _k="${_pt#"$_bdir/$_bsock."}"; _kids="$_kids ${_k%.parent}"
     done
+    # Which PRs a batch holds is not in the command (a step names only its id): it asks about each.
+    [ -n "$_kids" ] && [ "$_kind" = batch ] && exit 0
     if [ -n "$_kids" ]; then
       _kbr=""                                  # the children's branches: manifest, then pane
       for _k in $_kids; do

@@ -37156,7 +37156,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs fleet-reap.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-batch.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs fleet-reap.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -47053,6 +47053,41 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v
   rm -rf "$HD"
 else
   skip "a held PR does not go in" "git, jq or node missing"
+fi
+
+# ── several PRs through one CI run (bin/fleet-batch) ─────────────────────────
+# test/helpers/batch-check.mjs is a GitHub on disk: a bare origin whose pull requests are real
+# branches, and a `gh` (test/helpers/batch-gh.mjs) that answers in the shapes the real one was read
+# to have and derives the CI's verdict from the tree that was pushed. The real command runs against
+# it. Asserted is what the base's history holds and what `gh` was called with. Two groups, because
+# one of them is about what must NOT get through: the command merges from inside a process the merge
+# guard never sees, so each refusal is asked for BEFORE anything is pushed.
+group "fleet-batch: several PRs through one CI run, merged when it is green, and the right one named when it is not"
+if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" table plan green anyCheck ruleset headMoved baseMoved baseMovedConflict baseMovedHalfway \
+    lastTree red redHalfMoved clash clashHalves clashOnNewBase flaky baseRed > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 95 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "fleet-batch, a batch from start to end" "git, jq or node missing"
+fi
+group "fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none"
+if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" guard guardGone front crash halfway admin leftovers hooks > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 59 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "fleet-batch, refusals and crashes" "tmux, git, jq or node missing"
 fi
 
 # ── the ledger keeps no pasted secret ────────────────────────────────────────
