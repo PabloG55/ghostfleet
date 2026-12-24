@@ -266,6 +266,9 @@ session there means nothing about the other machine, so do not give up on it.
   toolbox@vm w1 ./report.xlsx what to do with it`). It lands in that session's file store on
   the vm and the session is sent its path. Up to 6 MB; bigger goes through git or compressed.
   Never scp, and never "give me a link": the pairing is the way across.
+- **"...and open it on my Mac"**: add `open: true` (shell: `--open`). Only when the person asked to see
+  it there. Documents only, on a Mac somebody is signed in at. The answer says stored and opened apart:
+  tell the person both, and never say it is open when it says `NO`.
 - **Refused as switched off**: sends, files, interrupts and spawns need that machine to allow
   this one's sessions to act. The refusal names the command and the machine it is typed ON,
   which is the other one, not yours. Tell the owner that line exactly; you cannot run it.

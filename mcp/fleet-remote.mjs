@@ -68,7 +68,7 @@ const CROSS = {
   // reply_to crosses as a TICKET (runRemote): the peer is handed an id, never this session's address.
   fleet_send:      { carry: ['session', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
   // `path` is a file on THIS machine: read here, never sent as a path (sendFile).
-  fleet_send_file: { carry: ['session', 'path', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to'], write: true },
+  fleet_send_file: { carry: ['session', 'path', 'prompt', 'why', 'anyway', 'after_turn', 'reply_to', 'open'], write: true },
   fleet_inbox:     { carry: ['all'] },
   fleet_interrupt: { carry: ['session'], write: true },
   fleet_spawn:     { carry: ['name', 'branch', 'from', 'prompt', 'why', 'model', 'kind', 'role', 'at', 'force_new', 'ignore_disk'], write: true, slow: true,
@@ -108,7 +108,7 @@ export function remotePlan(name, a, addr) {
   // The peer's own validation is strict about types (fleet-serve buildArgs): `n` is an integer, a
   // flag is a boolean. Said here in the caller's terms rather than as the peer's 400.
   if (args.n !== undefined) { const n = Number(args.n); if (!Number.isInteger(n) || n < 1 || n > 500) return { kind: 'fail', ...fail(`${name}: 'n' must be an integer 1-500`) }; args.n = n; }
-  for (const k of ['anyway', 'after_turn', 'all', 'force_new', 'ignore_disk', 'reply_to']) {
+  for (const k of ['anyway', 'after_turn', 'all', 'force_new', 'ignore_disk', 'reply_to', 'open']) {
     if (args[k] === undefined) continue;
     if (typeof args[k] !== 'boolean') return { kind: 'fail', ...fail(`${name}: '${k}' must be true or false`) };
     if (args[k] === false) delete args[k];
@@ -194,6 +194,14 @@ const mb = (n) => `${Math.round(n / 1048576 * 10) / 10} MB`;
 // The name the sender gave is DATA for the prompt, never a path on either side: the peer stores the
 // bytes under a name it generates (lib/attach.mjs storeFile), keeping at most a safe extension.
 const shownName = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, '?').slice(0, 120);
+// OPENED THERE, OR WHY NOT (`open`, lib/open-there.mjs on the other machine). A fact of its own, never
+// folded into "sent": the file is there whatever this says. A machine from before the option stores
+// the file and answers without a word about opening, and that silence is said as what it is.
+function openSaid(o, label) {
+  if (!o || typeof o.opened !== 'boolean')
+    return { opened: false, why: `${label}'s ghostfleet is too old to open a file sent to it — update it there (fleet-update)` };
+  return o.opened ? { opened: true } : { opened: false, why: String(o.why || 'it gave no reason').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 400) };
+}
 export async function sendFile(p, me, env, peer, selfLabel) {
   const who = P.agentId(me);
   const src = String(p.args.path || '');
@@ -211,11 +219,13 @@ export async function sendFile(p, me, env, peer, selfLabel) {
   const name = path.basename(src);
   // The photo's budget, as the phone's proxy gives a forwarded photo: half a minute plus 256 KB/s
   // of what goes over the wire.
-  const timeout = 30e3 + Math.ceil(buf.length * 4 / 3 / (256 * 1024)) * 1000;
+  // Opening it there is waited for, and has its own limit there.
+  const asked = p.args.open === true;
+  const timeout = (asked ? 45e3 : 30e3) + Math.ceil(buf.length * 4 / 3 / (256 * 1024)) * 1000;
   let r;
   try {
     r = await P.peerRequest(peer, { method: 'POST', pathq: '/api/attach', onBehalf: who, timeout,
-      body: { project: p.addr.project, session: String(p.args.session), kind: 'file', name, data: buf.toString('base64') } });
+      body: { project: p.addr.project, session: String(p.args.session), kind: 'file', name, data: buf.toString('base64'), ...(asked ? { open: true } : {}) } });
   } catch (e) { r = { status: 0, error: e.message }; }
   const stored = r.status === 201 && r.json && r.json.ok === true && typeof r.json.path === 'string' ? r.json.path : '';
   // A peer from before files crossed answers a session's attach with "does not cross": said as
@@ -223,24 +233,30 @@ export async function sendFile(p, me, env, peer, selfLabel) {
   const why = stored ? '' : r.status === 403 && /does not cross for a session's tools/.test(said(r))
     ? `${peer.label}'s fleet-serve is older than files across machines — update ghostfleet there (fleet-update), then send it again. Nothing was sent`
     : refusal(peer, 'fleet_send_file', r, true);
+  const open = stored && asked ? openSaid(r.json.open, peer.label) : null;
   audit({ client: who, verb: 'fleet_send_file', project: p.address, subject: String(p.args.session), host: peer.label,
-          args: clip({ name, bytes: buf.length, project: p.address }), result: !r.status ? 'unreachable' : stored ? 'ran' : 'refused',
-          output: (stored ? `stored at ${stored}` : why).slice(0, 500) }, env);
+          args: clip({ name, bytes: buf.length, project: p.address, ...(asked ? { open: true } : {}) }), result: !r.status ? 'unreachable' : stored ? 'ran' : 'refused',
+          output: (stored ? `stored at ${stored}${!open ? '' : open.opened ? ', opened' : `, not opened: ${open.why}`}` : why).slice(0, 500) }, env);
   if (!stored) return fail(why);
   // What the session is told. Its own prompt first, when there is one, so the file reads as what
   // that prompt is about; then the path, on a line of its own, never first (a message that begins
   // with `/` is a slash command to the session that reads it).
   const ask = String(p.args.prompt || '').trim();
-  const line = `file from ${selfLabel} (${me ? `${me.sock}/${me.sess}` : 'a session'}): ${stored} — '${shownName(name)}', ${buf.length} bytes. It is a copy; the original stays on ${selfLabel}.`;
+  // ...and that it is already on that machine's screen, or a prompt that says "open it" opens it twice.
+  const line = `file from ${selfLabel} (${me ? `${me.sock}/${me.sess}` : 'a session'}): ${stored} — '${shownName(name)}', ${buf.length} bytes. It is a copy; the original stays on ${selfLabel}.${open?.opened ? ' It has already been opened on this machine\'s screen, as asked: do not open it again.' : ''}`;
   const sendArgs = { session: p.args.session, prompt: ask ? `${ask}\n\n${line}` : line };
   for (const k of ['why', 'anyway', 'after_turn', 'reply_to']) if (p.args[k] !== undefined) sendArgs[k] = p.args[k];
   const sp = remotePlan('fleet_send', { project: p.address, ...sendArgs }, p.addr);
-  if (sp.kind === 'fail') return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} was refused here: ${sp.text.replace(/^error: /, '')}`);
+  // "Opened" is the word of that machine's opener and is said as that: nobody here saw a window.
+  const openLine = !open ? '' : open.opened
+    ? `\nopened on ${peer.label}: yes. Its system's opener took the file and was told to stay in the background; nobody checked the screen`
+    : `\nopened on ${peer.label}: NO. ${open.why}`;
+  if (sp.kind === 'fail') return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} was refused here: ${sp.text.replace(/^error: /, '')}${openLine}`);
   const sent = await runRemote(sp, me, env);
   if (sent && sent.isError)
     return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} failed: ${sent.text.replace(/^error: /, '')}. `
-      + `Send that path with fleet_send on ${p.address} once it can be told`);
-  return `${sent}\nthe file: ${stored} on ${peer.label} (${buf.length} bytes, from ${src})`;
+      + `Send that path with fleet_send on ${p.address} once it can be told${openLine}`);
+  return `${sent}\nthe file: ${stored} on ${peer.label} (${buf.length} bytes, from ${src})${openLine}`;
 }
 
 // fleet_projects, MERGED: this machine's rows, then each paired machine's under its address, every

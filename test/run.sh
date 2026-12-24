@@ -31192,7 +31192,10 @@ fi
 # same project. Both chains audit and verify. A FILE crosses too (fleet_send_file and the
 # fleet-send-file CLI): stored on the vm byte for byte, its path sent to the vm session, refused
 # while the switch is off and over 6 MB on both sides, and a session not on this machine is
-# answered with the way to the other one. Watched red: 45 of its rows against staging's tree,
+# answered with the way to the other one. Asked to OPEN it there, the vm hands a stand-in opener (never
+# a real one) the copy it stored, once, and the answer says stored and opened apart: refused by type, on
+# a machine with no screen, on a hang and on a peer too old to know the word, the file is still there.
+# Watched red: 45 of its rows against staging's tree,
 # and each of 25 deliberate breaks (switch check gone, no peek, owner mark kept, nonce table
 # dropped, on-behalf unsigned, the MCP server exiting before its answer is written, ...) turns at
 # least one row red for its own reason.
@@ -31203,13 +31206,37 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   ptcrc=$?
   is "pair-tools-check ran"           "0" "$ptcrc"
   is "...without complaining"         ""  "$(head -2 "$PTC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 134 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PTC/out"
   rm -rf "$PTC"
 else
   skip "a session's tools on the paired machine" "node or tmux missing"
+fi
+
+# WHAT MAY BE OPENED HERE, AND HOW (lib/open-there.mjs): a file the paired machine sent, asked to be
+# opened on this one's screen. The type is the name and the bytes together; an Office file is read for
+# macros, an outside template and OLE objects, and a workbook inside it (every chart has one) is held to the
+# same, one level deep, with one cap on what all of it may unpack to; a Mac somebody is
+# signed in at opens it in the background, once, and nothing else opens anything. The opener is always a
+# stand-in, and the file that names it says which machine this is, so every leg asks about all of them.
+#   Watched red, each on a copy with one thing broken: every check above, the background flag, the
+# quarantine mark, a failed open remembered as a good one, two at once, the daemon's environment.
+group "a file from the paired machine is opened here only when it is a document, once, and never over the screen"
+if command -v node >/dev/null 2>&1; then
+  OTC="$(mktemp -d "$TEST_RUNS.$$.openthere.XXXXXX")"
+  node "$ROOT/test/helpers/open-there-check.mjs" > "$OTC/out" 2> "$OTC/err"
+  otcrc=$?
+  is "open-there-check ran"           "0" "$otcrc"
+  is "...without complaining"         ""  "$(head -2 "$OTC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$OTC/out")" -ge 101 ] && echo yes || echo "no: $(wc -l < "$OTC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$OTC/out"
+  rm -rf "$OTC"
+else
+  skip "opening a file from the paired machine" "node missing"
 fi
 
 # A FILE THE PERSON NAMES THAT IS ON THE PAIRED MACHINE (lib/named-files.mjs asks, lib/hand-over.mjs

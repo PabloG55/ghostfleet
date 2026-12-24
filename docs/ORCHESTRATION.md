@@ -672,7 +672,7 @@ machine is paired.
 | `fleet_list`, `fleet_read` | that machine's fleet and conversations | no |
 | `fleet_inbox` | that machine's new items, **read without marking them seen**, so its own lead still gets them | no |
 | `fleet_send`, `fleet_interrupt` | to a session there; with `reply_to`, its answer comes back to the session that asked | yes |
-| `fleet_send_file` | a file from this machine, stored there, and the session told its path (below) | yes |
+| `fleet_send_file` | a file from this machine, stored there, and the session told its path; with `open`, also opened on that machine's screen (below) | yes |
 | `fleet_spawn` | a new worker in a project that machine registers and shares, in a new worktree of its own checkout | yes |
 
 A worked example. A lead in `acme-api` on the laptop needs the `toolbox` fleet on the vm:
@@ -724,6 +724,31 @@ as a send. If the file lands and the send that names it is refused, the error gi
 the file is not lost: a `fleet_send` naming it is all that is left. Both machines audit it: this
 one the `fleet_send_file` and the send, the vm an `attach` naming the session that asked. For a
 session on this machine there is nothing to copy, and the tool says to `fleet_send` it the path.
+
+**Open it there.** "Send me that PDF and open it on my Mac": `open: true` on `fleet_send_file`, `--open` on
+`fleet-send-file`. Once the file is stored, the machine it landed on opens that copy on its own screen, in
+the app its owner uses for that kind of file. It is off unless asked for, and the answer says the two
+things apart: where the file is, then `opened on <machine>: yes` or `NO` with the reason. The file is
+delivered either way. Both audits say which it was.
+
+- *What opens.* Documents: pdf, png, jpg, gif, webp, heic, txt, csv, docx, xlsx, pptx. The list is on the
+  machine that opens and the asker cannot add to it. The name and the contents have to agree, so a script
+  renamed to `.pdf` is refused. An Office file is refused when it carries a macro or a control, loads a
+  template from outside the file (as one made from a company template does), or has an OLE object in it. A
+  chart is fine: Office keeps its numbers as a workbook inside the file, and that workbook is held to the
+  same check, one level deep. A chart that is *linked* to a workbook somewhere else is refused, because
+  Office writes that link as an OLE object. What is refused is delivered, to be opened by hand.
+- *Where.* On a Mac somebody is signed in at, as the user ghostfleet runs as. It opens behind the window in
+  use (`open -g`), marked as downloaded, so macOS and Office treat it as they treat a download. **On Linux,
+  with a desktop or without one, and on Windows through WSL, nothing is opened**: no opener there can
+  promise to leave the screen alone. The answer says so.
+- *What "yes" means.* The system's opener took the file. Nobody looked at the screen, and an app that brings
+  itself to the front when it is handed a file still can.
+- *Once.* The same file from the same session within ten minutes of an open that worked is stored again and
+  not opened again. One that did not open is tried again on the next send.
+- *The switch* is the send's own: `pair --agents on` on a machine now also lets the other one's sessions open
+  documents on its screen.
+- *An older ghostfleet* there stores the file and does not know the word; the answer says it is too old.
 
 **A file you name comes over by itself.** Type "look at ~/Downloads/quote.pdf" to a session, in its
 terminal or from the phone, and if that file is not on the session's machine but is on the paired one,
