@@ -26,7 +26,8 @@
 # prompt, instead of as a lead's brief that is done only with proof. It also gets past the
 # refusal of a send to a worker whose task has shipped ("a new task is a new session"
 # below), and past that one check only. A worker or a lead dispatching work never passes
-# it. It rides the handoff and the queue record like --nudge.
+# it, and to a ghost it is not believed from one (see "a send to a ghost" below). It rides the
+# handoff and the queue record like --nudge.
 #
 # --why "<one line>" says what the work is FOR. It is appended to the prompt the session
 # receives, and the fleet's memory keeps it beside the worker's task, where the lead's briefing
@@ -385,12 +386,82 @@ _sent_flush() {                    # $1 = the exit status, taken before anything
 NO_REPLY=""
 _asker="$SELF_SOCK"
 [ -n "$_asker" ] || case "${CLAUDE_FLEET_ASKER:-}" in cf-*/?*) _asker="${CLAUDE_FLEET_ASKER%%/*}" ;; esac
+ASKER="${CLAUDE_FLEET_ASKER:-}"
 unset CLAUDE_FLEET_ASKER          # this call's, not for anything it starts
 if { [ "$MODE" = send ] || [ "$MODE" = now ]; } && [ -z "$KIND" ] && [ -z "$REPLY_TO" ] \
    && [ -n "$_asker" ] && [ "$_asker" != "$SOCK" ] && [ "$SESSION" = master ]; then
   case "${MSG#"${MSG%%[![:space:]]*}"}" in /*|'[fleet]'*) ;; *) NO_REPLY=1 ;; esac
 fi
 trap '_sent_flush $?' EXIT
+
+# ── A SEND TO A GHOST SAYS WHO SENT IT, UNLESS IT IS THE OWNER ────────────────────
+# A ghost can use the owner's screen. Their next message lifts the Esc that took it back, and
+# ends a watch on a page they had a step in; the ghost's own hook reads whose message it is from
+# the text, because a transcript keeps no sender (hooks/fleet-ghost-owner.mjs, lib/ghosts-model.mjs
+# ownerTyped). Only a send from one ghost to another of its home was labelled, so a plain send
+# from any other session read as typed by the owner: an agent could hand the screen back over
+# their Esc. Now every send to a ghost is labelled but the owner's own.
+#   THE OWNER'S IS PROVED, NEVER ASSUMED (_from_owner). Two proofs: --owner, from a sender that
+# authenticated them; or a person at a terminal, which is a stdin that is one, in no session's
+# shell and with nothing an agent leaves in the environment. An agent's shell and an MCP server
+# both run this with no terminal on stdin. What proves neither (a script, a daemon, a session on
+# the paired machine) is labelled `unknown`: a message of theirs taken for an agent's costs them
+# one more, and the other way round an agent takes the screen.
+#   --owner is a claim, and to a ghost it is not taken from inside a session: its real senders
+# clear $TMUX. One does not, and is the exception: the mod, telling its OWN session what the
+# person answered in its pane (register.js answerFromPane).
+#   A GHOST IS A SESSION IN A GHOST'S FOLDER, asked of the target the paste will go to, so a
+# prefix tmux completes is the same session here. Asleep, its folder is in its marker; between
+# the two sessions of a reload there is none, and only a ghost is ever reloaded.
+_to_ghost() {
+  local d
+  d="$(tmux -u -L "$SOCK" display-message -p -t "$SESSION" '#{session_path}' 2>/dev/null)"
+  [ -n "$d" ] || [ ! -f "$FLEET_DIR/$SOCK.$SESSION.asleep" ] \
+    || d="$(awk -F'\t' 'NR == 1 { print $3 }' "$FLEET_DIR/$SOCK.$SESSION.asleep" 2>/dev/null)"
+  if [ -n "$d" ]; then [ -f "$d/.ghost.json" ]; else _reloading; fi
+}
+_from_owner() {
+  local me="$SELF_SESS"                      # the session this runs in; a tab is a person's shell
+  [ -n "$SELF_SOCK" ] && [ -z "$me" ] && me='?'
+  case "$me" in _term-*|_edit-*) me="" ;; esac
+  # $TMUX alone says a claim comes from inside a session: a daemon started from one keeps its
+  # $CLAUDE_FLEET_SLOT for good, and the phone's words come through it.
+  if [ "$KIND" = owner ]; then [ -z "$SELF_SOCK" ] || [ -z "$me" ] || [ "$SELF_SOCK/$me" = "$SOCK/$SESSION" ]; return; fi
+  [ -z "$KIND$me$ASKER${CLAUDECODE:-}${CODEX_THREAD_ID:-}" ] && [ -t 0 ]
+}
+# Rewrites $MSG. The label is the one a ghost's request to another always carried, which the chat
+# (web/ui/ghosts.jsx eventOf), the hook's task line and the ledger already read; "of your team" is
+# said only where it is true: both folders side by side in one home, on one fleet.
+_label_for_ghost() {
+  local from="" team="" g
+  # Already said to be the machine's, and by what reads its first characters: left alone. So is a
+  # question that takes a --reply-to preamble below; one from Telegram takes none.
+  case "$MSG" in '[fleet] '*|'[ghostfleet:'*|'[ghostfleet ledger'*|'[app:'*|'[app-auth:'*) return 0 ;; esac
+  [ -z "$REPLY_TO" ] || [ "${REPLY_TO%%/*}" = telegram ] || return 0
+  # Claude Code's own commands start no turn and reach no prompt hook (measured on 2.1.354), and
+  # labelled they would be words. A skill's does reach it, so that one is labelled.
+  case "${MSG%%[[:space:]]*}" in /model|/reload-plugins|/compact|/clear) return 0 ;; esac
+  _to_ghost || return 0
+  _from_owner && return 0
+  if [ -n "$SELF_SOCK" ] && [ -n "$SELF_SESS" ]; then
+    from="$SELF_SOCK/$SELF_SESS"
+    if [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" != "$SESSION" ]; then
+      g="$(tmux -u -L "$SOCK" display-message -p -t "=$SELF_SESS:" '#{session_path}' 2>/dev/null)"
+      [ -n "$g" ] && [ "$(basename "$g")" = "$SELF_SESS" ] && [ -f "$g/.ghost.json" ] \
+        && [ -f "$(dirname "$g")/$SESSION/.ghost.json" ] && team=": a ghost of your team"
+    fi
+  else
+    case "$ASKER" in *[!A-Za-z0-9._~/-]*) ;; cf-*/?*) from="$ASKER" ;; esac
+  fi
+  from="${from#cf-}"
+  if [ "$KIND" = owner ]; then
+    KIND=""; WIRE_KIND="$RO"
+    echo "fleet-send: note — --owner is the owner's own words, and this runs in a session: sent to '$SESSION' as a request from ${from:-unknown}" >&2
+  fi
+  MSG="[fleet] This request comes from another agent (${from:-unknown}), not a human$team. Nobody waits on a reply; do what it asks, and your answer stays in your own chat, where the owner reads it.
+
+$MSG"
+}
 
 # mkdir is the lock because it is atomic everywhere this runs (flock is not on macOS).
 # The holder's pid goes inside, so one that died holding it is taken over rather than
@@ -642,6 +713,8 @@ if [ "$ASLEEP" = 1 ]; then
     _why="$(printf '%s' "$_wout" | tr '\n' ' ' | sed -E "s/fleet-hibernate: //g; s/FAILED — '[^']*' (was not woken: )?//; s/  */ /g; s/ \$//; s/\.? It is still asleep\.?\$//; s/\.\$//")"
     _kept=""
     if [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && [ -n "$MSG" ]; then
+      # Kept as it would have been delivered: whoever re-queues it is not who sent it.
+      case "$MODE" in send|now) _label_for_ghost ;; esac
       _kept="$(date +%s)-$$-$RANDOM.unwoken"
       printf '%s\x1f\x1f\x1f\x1f%s\x1f%s\n' "$(date +%s)" "$(_b64 "$MSG")" "$WIRE_KIND" > "$QUEUE.$_kept" 2>/dev/null || _kept=""
     fi
@@ -1222,28 +1295,10 @@ if [ "$MODE" = send ] || [ "$MODE" = now ]; then
     echo "fleet-send: no --why — '$SESSION' is told what to do but not what it is for. Add one line (fleet-send --why \"<reason>\" <session> \"<prompt>\", or why on fleet_send): it rides under the brief and beside the task in your briefing."
   fi
 fi
-# ── ONE GHOST TO ANOTHER: SAY WHO ASKED ────────────────────────────────────────────
-# A transcript keeps no sender for a prompt, so who sent one travels in its text, and the only
-# mark that said "another agent" was the --reply-to preamble below. A principal that made a
-# helper and asked it for a test sent no --reply-to, and the helper's chat drew the request,
-# flags and all, as the owner's own message. The sender is known here ($TMUX, above), so a
-# prompt from one ghost to another of the same home, on the same fleet, carries the mark the
-# chat reads (web/ui/ghosts.jsx eventOf), whatever flags were passed. Only there: a session in
-# a ghost's folder is a ghost, and both folders must sit side by side in one home. Into the
-# body before the queue keeps it, so a queued send is marked as surely as one delivered now,
-# and a send already marked (the drain's own delivery, a reply) is left as it is.
-if { [ "$MODE" = send ] || [ "$MODE" = now ]; } && [ -z "$REPLY_TO" ] && [ -n "$SELF_SESS" ] \
-   && [ "$SELF_SOCK" = "$SOCK" ] && [ "$SELF_SESS" != "$SESSION" ]; then
-  case "$MSG" in '[fleet] '*) ;; *)
-    _gdir="$(tmux -u -L "$SOCK" display-message -p -t "=$SELF_SESS:" '#{session_path}' 2>/dev/null)"
-    if [ -n "$_gdir" ] && [ "$(basename "$_gdir")" = "$SELF_SESS" ] && [ -f "$_gdir/.ghost.json" ] \
-       && [ -f "$(dirname "$_gdir")/$SESSION/.ghost.json" ]; then
-      MSG="[fleet] This request comes from another agent (${SOCK#cf-}/$SELF_SESS), not a human: a ghost of your team. Nobody waits on a reply; do what it asks, and your answer stays in your own chat, where the owner reads it.
-
-$MSG"
-    fi ;;
-  esac
-fi
+# Who sent it, for a ghost (_label_for_ghost, above). Into the body before the queue keeps it, so
+# a queued send is labelled as surely as one delivered now; the drain's own delivery (--queued)
+# knows no sender, and has what was decided here.
+case "$MODE" in send|now) _label_for_ghost ;; esac
 RAW_MSG="$MSG"
 
 # ── INTO THE RUNNING TURN, OR HELD: WHICH, AND WHY ────────────────────────────
