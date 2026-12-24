@@ -244,10 +244,25 @@ unset FORCE_COLOR CLICOLOR_FORCE
 # would otherwise read them, and go red over a PR somebody is really holding.
 export FLEET_HOLDS_FILE=/nonexistent/ghostfleet-test/holds.json
 
+# A CHROME THAT NEVER ANSWERED ITS FIRST PAGE, started again once by lib/browser.mjs launch(). Every
+# group keeps its helper's stderr to itself and most throw it away, so the library writes the line to
+# this file and it is printed here, under the group it happened in, whatever that group did with its
+# output. Never a pass or a failure, and never silent: counted at the end of the run, and on a CI
+# runner a warning on the run's own page, because nobody reads the log of a green run.
+FRESH=0
+fresh_starts() {
+  local row
+  [ -s "${CF_BROWSER_LOG:-/dev/null}" ] || return 0
+  while IFS= read -r row; do
+    FRESH=$((FRESH+1)); printf '  %s↻%s %s\n' "$Y" "$N" "$row"
+    [ -z "${GITHUB_ACTIONS:-}" ] || printf '::warning title=Chrome was started again::%s: %s\n' "$GROUP" "$row"
+  done < "$CF_BROWSER_LOG"
+  : > "$CF_BROWSER_LOG"
+}
 # $CF_RAN: where this run records the groups it reached, `<seconds>\t<name>`, then `#end` from
 # the epilogue. That is what CI's coverage check reads — the groups that RAN, not the plan —
 # and the gaps between the stamps are the timing table's next refresh.
-group() { GROUP="$1"; case "$GROUP" in *"$FILTER"*) printf '\n%s%s%s\n' "$D" "$GROUP" "$N" ;; esac
+group() { fresh_starts; GROUP="$1"; case "$GROUP" in *"$FILTER"*) printf '\n%s%s%s\n' "$D" "$GROUP" "$N" ;; esac
           [ -z "${CF_RAN:-}" ] || printf '%s\t%s\n' "$SECONDS" "$GROUP" >> "$CF_RAN"; }
 # ── a skip may only blame the ENVIRONMENT ────────────────────────────────────
 # A skip exits 0, so a group that skips has tested nothing and said nothing about it.
@@ -794,6 +809,7 @@ run_children() {                   # $1 = a pid; prints every descendant of it
 trap 'rc=$?; reap $(run_children $$); reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_run_servers; rm -rf "$TMUX_TMPDIR"; exit $rc' EXIT
 trap 'exit 130' INT
 NA_LOG="$TMUX_TMPDIR/na.rows"
+export CF_BROWSER_LOG="$TMUX_TMPDIR/browser.starts"      # fresh_starts, above
 sweep_dead_runs "$TEST_RUNS"
 sweep_orphan_serves "$ROOT"
 # What was already running before this run touched anything: the baseline the last group
@@ -14767,6 +14783,12 @@ fi
 # exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
 # GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
 # Chrome processes on its profile, and the profile still there.
+# A CHROME THAT NEVER ANSWERS ITS FIRST PAGE is started again, once, and said (lib/browser.mjs
+# launch(), which has the numbers: eight macOS shards red over it in two weeks). A stand-in Chrome that
+# goes silent at a named call makes the state on demand. WATCHED GOING RED: on the library without
+# it, the row that a new one answers, its count, the line, the stack in it, and the "no third" row; with
+# no limit on the starts, the "no third" row; with any failure given a second start, the error row; with
+# a browser that goes silent LATER given one, that row; with the line not written, the rows that read it.
 group "a browser that stops answering is a red row, not a hung job"
 if command -v node >/dev/null 2>&1; then
   BST="$(mktemp -d "$TEST_RUNS.$$.bst.XXXXXX")"
@@ -14775,9 +14797,14 @@ if command -v node >/dev/null 2>&1; then
     skip "a stalled browser" "no chrome"
   else
     is "browser-stall ran"              "0" "$bstrc"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 4 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 23 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$BST/out"
   fi
+  # ...and the suite prints it: every group that swallows its helper's stderr would swallow this too.
+  printf 'a-check.mjs: Chrome never answered its first page\n' > "$BST/starts"
+  BSTP="$(CF_BROWSER_LOG="$BST/starts"; GITHUB_ACTIONS=true; fresh_starts; fresh_starts; printf 'counted %s\n' "$FRESH")"
+  is "a browser started again is printed once under its group, counted, and a warning on CI's page" "1 1 1" \
+     "$(grep -c '↻.* a-check.mjs: Chrome never' <<< "$BSTP") $(grep -c "^::warning .*::$GROUP: a-check.mjs: Chrome never" <<< "$BSTP") $((  $(sed -n 's/^counted //p' <<< "$BSTP") - FRESH ))"
   rm -rf "$BST"
 else
   skip "a stalled browser" "node missing"
@@ -48157,6 +48184,7 @@ fi
 # a filtered run without that group counted its n/a rows and never named them. A group
 # written below this line is not a group: cf_only and shard-plan.mjs both stop here.
 [ -n "${CF_RAN:-}" ] && printf '%s\t#end\n' "$SECONDS" >> "$CF_RAN"
+fresh_starts      # the last group's
 # NOTHING IS LEFT RUNNING. After every group, filtered, sharded or whole: the teardown the EXIT
 # trap would do, done now, and then whatever of this run's is still alive and no longer its child
 # is named, one row. These are what nothing would ever have stopped: a tmux server whose socket
@@ -48215,5 +48243,6 @@ if [ "$NA" -gt 0 ] && [ -s "${NA_LOG:-/dev/null}" ]; then
   printf '\n%snot applicable here:%s\n' "$D" "$N"
   while IFS= read -r nrow; do printf '  %s–%s %s\n' "$Y" "$N" "$nrow"; done < "$NA_LOG"
 fi
+[ "$FRESH" -eq 0 ] || printf '\n%s↻ Chrome was started again %s time(s): it never answered its first page (the lines marked ↻ above)%s\n' "$Y" "$FRESH" "$N"
 printf '\n%s passed  %s%s failed%s  %s skipped  %s n/a\n' "$PASS" "$([ "$FAIL" -gt 0 ] && printf '%s' "$R")" "$FAIL" "$N" "$SKIP" "$NA"
 [ "$FAIL" -eq 0 ]

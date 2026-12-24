@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { launch, serveDir, findChrome } from '../../lib/browser.mjs';
 
 const US = '\x1f';
@@ -22,11 +23,30 @@ const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US 
 const done = (code = 0) => { console.log(rows.join('\n')); process.exit(code); };
 // The helper bounds ITSELF as well, so a regression in the very thing it tests cannot turn
 // it into the hang it is here to rule out.
-setTimeout(() => { is('a stalled browser is let go', 'yes', 'no: browser-stall itself ran past 120s'); done(1); }, 120000).unref();
+setTimeout(() => { is('a stalled browser is let go', 'yes', 'no: browser-stall itself ran past 180s'); done(1); }, 180000).unref();
 
 const CALL_MS = 2000;
-let b = null, r = null, srv = null, webdir = '', firstTmp = '', tmpTmp = '', shimDir = '';
+let b = null, r = null, srv = null, webdir = '', firstTmp = '', tmpTmp = '', shimDir = '', againDir = '';
+const realChrome = findChrome();
+// EVERY START COUNTED, and each made what the row needs. $CHROME becomes a wrapper that writes down
+// that it was started and then runs, start by start, what `plan` says: the real browser, or
+// quiet-chrome.mjs, which goes silent (or refuses) at a named call. A plan that runs out is the real
+// one, so a start nobody asked for shows as a count and never as a missing browser. What the library
+// says about a start of its own goes to a file of this helper's, never the suite's: these are on purpose.
+const plan = (...starts) => {
+  againDir ||= fs.mkdtempSync(path.join(os.tmpdir(), 'gf-stall-again-'));
+  const at = (n) => path.join(againDir, n), quote = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
+  const quiet = fileURLToPath(new URL('./quiet-chrome.mjs', import.meta.url));
+  const cases = starts.map((how, i) => how === 'real' ? '' : `  ${i + 1}) exec ${quote(process.execPath)} ${quote(quiet)} ${how} "$@" ;;\n`).join('');
+  for (const n of ['starts', 'said']) fs.writeFileSync(at(n), '');
+  fs.writeFileSync(at('chrome'), `#!/bin/sh\necho "$$" >> ${quote(at('starts'))}\ncase "$(wc -l < ${quote(at('starts'))} | tr -d ' ')" in\n${cases}  *) exec ${quote(realChrome)} "$@" ;;\nesac\n`, { mode: 0o755 });
+  process.env.CHROME = at('chrome'); process.env.CF_BROWSER_LOG = at('said');
+  const lines = (n) => fs.readFileSync(at(n), 'utf8').split('\n').filter(Boolean);
+  return { starts: () => lines('starts').length, said: () => lines('said'),
+           alive: () => lines('starts').filter((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } }).length };
+};
 try {
+  const later = realChrome ? plan('real') : null;
   try { b = await launch({ width: 400, height: 300, callMs: CALL_MS }); }
   catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { rows.push('#SKIP' + US + 'a stalled browser' + US + 'no chrome'); done(0); }
@@ -45,6 +65,7 @@ try {
   let alive = 'gone';
   try { process.kill(b.pid, 0); alive = 'still running'; } catch {}
   is('...and close() still ends it', 'gone', alive);
+  is('...and a browser that goes silent after its launch is not started again', '1 start, 0 said', `${later.starts()} start, ${later.said().length} said`);
 
   // ── a PAGE that stops answering while its browser still does ────────────────────────
   // lib/browser.mjs `replaceStuckPage`: an evaluate nobody answered runs ONCE more on a
@@ -82,6 +103,35 @@ try {
   try { await r.evaluate(() => { for (;;) {} }); plain = 'it answered'; } catch (e) { plain = String(e.message); }
   is('a launch that did not ask for a retry gets none', 'Runtime.evaluate: no answer from Chrome in 2s|0', plain + '|' + (r.retries || []).length);
   await r.close(); r = null;
+
+  // ── a Chrome that never answers its first page ─────────────────────────────────────
+  // lib/browser.mjs launch(): the state a macOS runner left eight launches in. One new browser, once,
+  // and said. The danger is the same as above, a second chance that hides a failure, so the rows
+  // after the first are the ways it must not have one: silent twice, and answered with an error.
+  const again = plan('silent Page.enable', 'real');
+  const t2 = Date.now();
+  r = await launch({ width: 400, height: 300, callMs: CALL_MS }).catch((e) => ({ close() {}, evaluate: async () => `threw: ${e.message}` }));
+  is('a Chrome that never answers its first page is started again, and the new one answers', 'answered', await r.evaluate(() => 'answered'));
+  is('...once, with the silent one ended', '2 starts, 1 alive', `${again.starts()} starts, ${again.alive()} alive`);
+  is('...and it is said in one line: which check, which call, and that the browser itself was silent', 'yes',
+     again.said().length === 1 && /^browser-stall\.mjs: Chrome never answered its first page \(Page\.enable: no answer from Chrome in 2s\); the browser itself is silent too.*Started a new one, once\.$/.test(again.said()[0]) ? 'yes' : 'no: ' + JSON.stringify(again.said()));
+  // macOS alone has `sample`. The stand-in is node, so the row asks for a named frame, not for which.
+  if (process.platform === 'darwin')
+    is('...with what its main thread was in', 'yes', /, its main thread in \S.* \(\S.*\) < /.test(again.said()[0] || '') ? 'yes' : 'no: ' + (again.said()[0] || 'nothing said'));
+  is('...within a bound', 'yes', Date.now() - t2 < 45000 ? 'yes' : 'no: ' + (Date.now() - t2) + 'ms');
+  await r.close(); r = null;
+  const launched = () => launch({ width: 400, height: 300, callMs: CALL_MS }).then(async (x) => { await x.close(); return 'it launched'; }, (e) => String(e.message));
+  // The other call macOS runners stopped at, and then a second silence, which stays the red it was.
+  const twiceQuiet = plan('silent Runtime.enable', 'silent Page.enable', 'real');
+  is('a second Chrome that is silent too is the failure it always was, and there is no third', 'Page.enable: no answer from Chrome in 2s|2 starts|1 said|0 alive',
+     `${await launched()}|${twiceQuiet.starts()} starts|${twiceQuiet.said().length} said|${twiceQuiet.alive()} alive`);
+  const refused = plan('error Page.enable', 'real');
+  is('a first call answered with an error is not a silence: no second start', 'refused by the stand-in|1 starts|0 said',
+     `${((await launched()).match(/refused by the stand-in/) || ['it launched'])[0]}|${refused.starts()} starts|${refused.said().length} said`);
+  if (realChrome) process.env.CHROME = realChrome;
+  // The two launches below are stopped on purpose as well. With no file named, what the library says
+  // goes to their stderr, which nobody reads.
+  delete process.env.CF_BROWSER_LOG;
 
   // ── a launch whose FIRST TAB never opens ───────────────────────────────────────────
   // launch() starts Chrome and then opens a tab in it. A call of that opening left unanswered
@@ -139,6 +189,6 @@ try {
   if (srv) srv.close();
   if (webdir) { try { fs.rmSync(webdir, { recursive: true, force: true }); } catch {} }
   if (firstTmp) { try { fs.rmSync(firstTmp, { recursive: true, force: true }); } catch {} }
-  for (const d of [tmpTmp, shimDir]) if (d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
+  for (const d of [tmpTmp, shimDir, againDir]) if (d) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
 }
 done(0);
