@@ -11,7 +11,10 @@ import { launch, sleep, findChrome } from '../../lib/browser.mjs';
 
 const labels = ['desktop raises a masked modal with session, name and why', 'phone raises a bottom sheet without moving the screen', 'browser Save reaches the waiter without chat or storage', 'Settings deletes a saved name', 'desktop help and footer have no empty feedback spacer', 'a failed list says it could not load and will retry, never pending, and the next good poll clears it', 'neither a failed list nor a failed Delete moves a saved row', 'a failed Delete says the secret could not be deleted, never pending'];
 const results = new Map(labels.map(l => [l, false]));
-if (!findChrome()) { for (const l of labels) console.log(`#SKIP\x1f${l}\x1fno chrome on this machine`); process.exit(0); }
+// lib/browser.mjs writes this row itself when a process that launched a browser exits. With no
+// browser nothing writes it, so it is skipped here by the same name and the row count holds.
+const cspLabel = 'the run had no Content-Security-Policy violation';
+if (!findChrome()) { for (const l of [...labels, cspLabel]) console.log(`#SKIP\x1f${l}\x1fno chrome on this machine`); process.exit(0); }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-secret-screen-'));
 const fleet = path.join(dir, '.claude-personal/fleet'); fs.mkdirSync(fleet, { recursive: true });
