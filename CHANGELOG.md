@@ -16,6 +16,32 @@ using that one, and yours only when you ask for it. **This one changes the scree
 after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
 switches off and on, once.
 
+**Several reviewed PRs through one CI run.** `fleet-batch 11 12 13` says which of them can go together,
+and `--go` tests them as one, on a throwaway branch and a draft PR, so a queue of small PRs no longer
+costs a round each and two that only break together are found before they are merged. When it is green,
+`fleet-batch step <id>` merges each at the head that was tested; when it is red, it re-runs the failed
+jobs once, then splits until it can name the PR, or the two that clash. It merges nothing the merge
+guard would refuse you: holds, the review gate and "workers can merge" all count. Where the branch
+requires checks on each PR itself, a batch replaces them only with `--admin`, which you type; it goes
+past a check that is still running or never ran, and never past one that failed on the PR itself. See
+[Batched PRs](docs/ORCHESTRATION.md#batched-prs--several-reviewed-prs-through-one-ci-run).
+
+**Desktop popups for the leads only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a
+worker raises when it finishes or needs something; its lead is still told, and the lead's own popups
+still reach you. Off unless you create the file. See
+[Notifications](docs/OPERATIONS.md#notifications).
+
+**On Linux, a running session's conversation is found, so its lead can be given a fresh start.**
+`fleet-rotate <lead> --status` said "has no conversation to measure" about every lead that was running,
+so none could be rotated; `fleet-restart` refused with "its live conversation could not be
+established", and nothing ever slept. Check `hibernate.enabled` and `hibernate-leads.enabled` before
+you update a Linux machine: one that was already on starts to take effect. On every platform, when a
+conversation goes on as a copy inside its session ("Copy to <account> and continue", or `/branch`),
+a crash now resumes the copy and not the conversation it left, and its age is the original's. Its
+unfinished items come along as they were, and the session is asked once to check each and close the
+ones already done. And a lead is offered a fresh start after two automatic compactions in a row
+that each left it over 60% full, however new it is (#470).
+
 **A ghost's own browser fills real forms.** It used to report how many characters it had sent, so a
 masked date, an amount or a date picker that had taken nothing was "Typed 10 characters". Now it
 reads the field back and says what it holds, types digits as real keys where a field takes only
@@ -36,6 +62,24 @@ number of requests can now wait on you: a fourth used to be refused, and an old 
 answered could disappear. And a ghost answers in the language of the last message you typed, where an
 app whose language was only guessed could hold it to English. Each ghost restarts once after the
 update to learn that, on the same chat, when its turn is over.
+
+**Don't on your mouse and keyboard no longer stops the whole job.** A ghost that asked for them for one
+step, and was told Don't, was also told not to try another way, so it dropped everything, even when you
+had since written "try again". Now it leaves your mouse alone, does not ask for it again for that step,
+and goes on in the background where its rules leave a way. If there is none it says so in one line.
+Don't still stops every way of doing it when the step was to send, pay, delete or issue something, or is
+under a rule of yours. What a ghost may do without asking is unchanged.
+
+**One command retires every finished worker.** `fleet-clean --finished` lists the workers of your
+fleet whose work is over, with what each one frees, and then the others with the reason each one
+stays; `--go` retires the finished ones, one at a time. A worker is finished when its PR merged, or
+was closed with every commit still on the remote, or all of its work is in the main branch, and
+nothing in it is unsaved, running or waiting. It is never finished for being idle, and locking its
+worktree keeps it. Its containers go with it. A volume goes only when it has no name or compose made
+it for that folder alone: any other may be the data of a stack that is stopped, so it is left and
+listed, with the command that removes it. The plain `fleet-clean` also keeps three it used to offer:
+a worktree with a commit made after its PR merged that is only on this machine, one that a sleeping
+session of any profile wakes in, and a locked one (#465).
 
 **The disk filling up is said before it is full.** Under 10 GB free, one lead gets one row in its
 inbox, the owner gets one push, and the Queue shows a card, once for the machine however many

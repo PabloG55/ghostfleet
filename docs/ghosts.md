@@ -261,7 +261,9 @@ Spends money · A new web address"), and three answers of the same size:
 - **Always**: that method on that host and path, that program or that app tool runs from then on
   without asking. Edit lists it under **Always allowed**, where it can be taken back, and the
   ghost asks again.
-- **Don't**: the ghost is told the owner said no, and not to try another way.
+- **Don't**: the ghost is told the owner said no, and not to try another way. A Don't to the
+  person's mouse and keyboard alone is a no to them, not to the job
+  ([Use the screen](#use-the-screen)).
 
 The answer takes the buttons' place. The hold is kept by the server, so a reload, another device
 or the next day finds it still asking.
@@ -482,8 +484,16 @@ in the ghost's chat: "Steady Heron needs your mouse and keyboard for a few secon
 click “Save”" ("… necesita tu mouse y teclado unos segundos en …"), with why: it could not do it
 in the background. **Allow once** is for this request: until the ghost says it is done, or 20
 seconds without a call. **Always** is for that program, and Edit lists it under **Always allowed**
-as "Use your mouse and keyboard in <program>". **Don't**: the ghost says in one line what it could
-not do, and stops. No switch turns this box off.
+as "Use your mouse and keyboard in <program>". No switch turns this box off.
+
+**Don't refuses the mouse and keyboard, not the job.** The ghost does not use them for that press or
+ask for them again for it. It goes on in the background where its usual rules leave a way, and says in
+one line what could not be done if there is none. A later message from the owner is a new request.
+When the press is one to refuse for itself, Don't stops every way of doing it, as for any held call:
+one whose words say it issues, sends, pays, deletes or voids, a Delete on something that is not a
+field, something with no name, or one of the owner's own rules. The switches do not change that. For
+any other press the ghost is told the same in words: if it was to send, pay, delete or issue
+something, the no is to that too.
 
 **While it has them, the person can stop it with one Esc.** The banner turns to "Steady Heron is
 using your mouse and keyboard in <window> — Esc stops it" ("… está usando tu mouse y teclado … —

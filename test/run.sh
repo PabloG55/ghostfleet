@@ -41,6 +41,12 @@ FILTER="${1:-}"
 # the same extract a filter does, so it gets the same refusals: an unmet need, an extract that
 # does not parse. Mixing in a substring would make "the union of the shards is the suite" a
 # statement about the filter instead of the file.
+# CF_IDX IS THIS SCRIPT'S, NOT A WAY IN. It carries --shard's and --affected's picks to the
+# extract, and `CF_IDX=12 ./test/run.sh` reads as choosing group 12: the line below emptied it
+# and the whole suite ran, 90 minutes on a Mac. Only the extract (CF_ONLY) inherits it.
+if [ -n "${CF_IDX:-}" ] && [ -z "${CF_ONLY:-}" ]; then
+  printf 'CF_IDX does not select groups: name them (./test/run.sh <name>...), or use --affected or --shard <i>/<N>\n' >&2; exit 2
+fi
 CF_IDX=""
 if [ "$FILTER" = "--shard" ]; then
   FILTER=""
@@ -1162,6 +1168,19 @@ if command -v node >/dev/null 2>&1; then
   is "--shard refuses a slice past the end"  "2" "$(shr --shard 5/4)"
   is "--shard refuses a filter beside it"     "2" "$(shr --shard 1/4 agent)"
   is "--shard refuses what is not i/N"        "2" "$(shr --shard four)"
+  # CF_IDX from the caller is refused. A group is named beside it, so that a suite which
+  # takes the variable again runs that one group and goes red, not the whole suite in here.
+  shv() { env -u CF_ONLY -u CF_F -u CF_RAN -u CF_PLAN -u CF_IDX SUITE_NESTED=1 "$@" 2>&1; }
+  shone="a mod record on another tmux server is not this session's mod"
+  shref="$(shv env CF_IDX=12 "$ROOT/test/run.sh" "$shone")"; shrc=$?
+  is "CF_IDX from the caller is refused"      "2" "$shrc"
+  is "...in one line"                         "1" "$(grep -c . <<< "$shref")"
+  is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
+  # ...and the two selections that go through the extract, which inherits it, still run.
+  shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
+  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)"
+  shnone="$(shv "$ROOT/test/run.sh" --shard 5000/5000)"; shrc=$?
+  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)"
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
@@ -3780,6 +3799,9 @@ else
   is "another session gets its own, never the first's"     "yes" "$([ -n "$pb" ] && [ "$pb" != "$pa" ] && echo yes || echo no)"
   for _ in $(seq 1 60); do [ "$(grep -c '^exit' "$SM/fake.log" 2>/dev/null)" -ge 2 ] && break; sleep 0.1; done
   is "both are gone after the idle timeout"                "yes yes" "$(grep -qx "exit $pa" "$SM/fake.log" && echo yes || echo no) $(grep -qx "exit $pb" "$SM/fake.log" && echo yes || echo no)"
+  # The fake writes `exit` from inside its exit handler, so while it is still a process: read at
+  # once, a slow runner answered `gone alive`. Waited for, five seconds at most.
+  for _ in $(seq 1 50); do [ "$(gone "$pa") $(gone "$pb")" = "gone gone" ] && break; sleep 0.1; done
   is "...and not only from the log"                        "gone gone" "$(gone "$pa") $(gone "$pb")"
   pa2="$(who "$SA")"
   is "the next call starts it again"                       "yes" "$([ -n "$pa2" ] && [ "$pa2" != "$pa" ] && kill -0 "$pa2" 2>/dev/null && echo yes || echo no)"
@@ -6046,9 +6068,11 @@ group "every backgrounded daemon is registered for teardown"
 # pipe sweep further down: a line that backgrounds fleet-serve must be followed within
 # three lines by a SERVE_PIDS registration. Reported as the LINE NUMBERS, because "3" tells
 # you nothing about which.
+#   `n+0` because an awk subscript is a STRING, and NR > "9999" compares as text: line 10000 sorts
+# before it, so a start on 9999 read as unregistered. It took a shard whose copy put one there.
 SVSWEEP="$(awk '
   /fleet-serve\.mjs/ && /&[[:space:]]*$/ && !/^[[:space:]]*#/ { start[NR]=1 }
-  { for (n in start) if (NR > n && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
+  { for (n in start) if (NR > n+0 && NR <= n+3 && /SERVE_PIDS/) delete start[n] }
   END { for (n in start) printf "%s ", n }' "$0" | tr -s ' ')"
 is "no unregistered daemon start" "" "$(printf '%s' "${SVSWEEP% }")"
 # ...and every one of them names this run, or a killed run leaves it where no sweep looks.
@@ -7819,8 +7843,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 237 ] && ok "mod: ...and all 237 tests ran" \
-      || bad "mod: ...and all 237 tests ran" ">= 237 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 245 ] && ok "mod: ...and all 245 tests ran" \
+      || bad "mod: ...and all 245 tests ran" ">= 245 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -8225,6 +8249,32 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
       L.ledgerFile('/d', 'abc').endsWith('.json'), wide].join(' | '))" 2>&1)"
   is "ledger: prose closes nothing; unknown ids dropped; the verdict applied; gated never again; who asks; every width; not *.json" \
      "true | 2 | 1:done:user,2:not-done:user,3:open:user,4:open:user,5:open:promise | 3 | - | 5 | user,user,-,-,- | 0 | 1/1 | false | /ledger · 1 open · oldest 1m “add a changelog line” · promise: merge when green" "$lj"
+
+  # The person's language is read from the person's words only. An item a session added itself
+  # is a `user` item too (`addedBy`) and is English, so a dozen of them outvoted a Spanish
+  # writer and `ask` refused their language. So is the header of a reply to a ledger item,
+  # which quotes that item.
+  ll="$(node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'
+    const now = 10 * 86400000
+    const lead = (l, t) => { for (let k = 0; k < 14; k++) l = L.addByAgent(l, t + ' ' + k, { nowMs: now }).ledger; return l }
+    const said = (l, text) => L.addPrompt(l, { text, at: now, source: 'user' })
+    const EN = 'check that the export of the report is done and make the tests pass'
+    const ES = 'revisa que la exportacion del reporte este lista y arregla las pruebas porque fallan'
+    const card = why => [{ question: 'Ship acme-api now?', why, options: ['yes', 'no'], recommend: 'a' }]
+    const asked = (l, why) => (L.askOwner(l, card(why), { nowMs: now }).ledger ? 'asked' : 'refused')
+    const es = lead(said(L.emptyLedger(), ES), EN)
+    const en = lead(said(L.emptyLedger(), EN), ES)
+    const none = lead(L.emptyLedger(), EN)
+    // answered from a card: a bare key says no language, words after the quote are theirs
+    const item = lead(L.emptyLedger(), EN).items[0]
+    const bare = said(said(L.emptyLedger(), ES), L.replyFor(item, 'a'))
+    const only = said(L.emptyLedger(), L.replyFor(item, 'a'))
+    const words = said(L.emptyLedger(), L.replyFor(item, 'dale, hazlo porque ya esta listo'))
+    console.log([L.personLang(es), asked(es, ES), asked(es, EN), L.personLang(en), asked(en, EN), asked(en, ES),
+      L.personLang(none), L.personLang(none, ES), asked(none, ES), L.personLang(bare), asked(only, ES), L.personLang(words)].join(' | '))" 2>&1)"
+  is "ledger: the person's language is their own words; not a lead's added items, not a reply's quoted header" \
+     "es | asked | refused | en | asked | refused | en | es | asked | es | asked | es" "$ll"
 
   # A brief from the lead counts as done only with proof. Measured on one fleet: 40% of closed
   # items were closed by the judge with no proof, and in one weekend all 33 "done" items across
@@ -8732,6 +8782,38 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
      "$(R measure --dir "$RTF" --sock "$RS" --slot master --id "$NEW" --transcript "$RTR" | grep -o '^[0-9]* compactions')"
   rm -f "$RTF/$RS.master.rotation.json"
 
+  # ── a full start: two automatic compactions in a row that each left it over 60% full ──
+  # Of the size it compacted AT, which the boundary row records, since the ceiling is the
+  # session's own. Rows as claude writes them: the boundary, then the first call after it.
+  #   rtight <case> '<trigger> <size it compacted at> <what the next call held>'...  -> the reason, or -
+  # Each case is a slot and a file of its own.
+  rtight() {
+    local c="$1"; shift
+    node -e '
+      const [f, now, ...cs] = process.argv.slice(1), at = k => new Date(Number(now) - 3600000 + k * 60000).toISOString();
+      const call = (t, n) => ({ parentUuid: null, isSidechain: false, type: "assistant", timestamp: t, message: { model: "claude-opus-5-6", role: "assistant", content: [], usage: { input_tokens: 4, cache_read_input_tokens: n - 1004, cache_creation_input_tokens: 1000, output_tokens: 9 } } });
+      const rows = [{ type: "user", timestamp: at(0), message: { role: "user", content: "go" } }];
+      cs.forEach((c, k) => { const [trigger, pre, left, kept] = c.split(" ");
+        rows.push({ parentUuid: null, isSidechain: false, type: "system", subtype: "compact_boundary", timestamp: at(k + 1), compactMetadata: { trigger, preTokens: Number(pre), postTokens: 3087 } });
+        if (kept) rows.push(call(at(k), Number(kept)));                 // a row the compaction kept, from before it
+        rows.push({ ...call(at(k + 1), 2000), isSidechain: true });     // a subagent call is not this context
+        if (left) rows.push(call(at(k + 1), Number(left))); });
+      require("fs").writeFileSync(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n");' "$RT/$c.jsonl" "$NOW" "$@"
+    rtsaid "$c"
+  }
+  rtsaid() { R check --no-card --dir "$RTF" --sock "$RS" --slot "$1" --id "$NEW" --transcript "$RT/$1.jsonl" | grep -o '2 compactions in a row.*full' || echo -; }
+  RTY="2 compactions in a row left it over 60% full"
+  is "full start: two in a row that left 64% and 67% are a reason" "$RTY" "$(rtight tight1 'auto 267000 171000' 'auto 267000 180000')"
+  R later --dir "$RTF" --sock "$RS" --slot tight1 >/dev/null
+  is "...which not-now puts off like any other"                     "-"    "$(rtsaid tight1)"
+  is "...one that left 58% breaks the row"                          "-"    "$(rtight tight2 'auto 267000 155000' 'auto 267000 180000')"
+  is "...one compaction is not two"                                 "-"    "$(rtight tight3 'auto 267000 180000')"
+  is "...the last two count, not an earlier one"                    "$RTY" "$(rtight tight4 'auto 267000 90000' 'auto 267000 171000' 'auto 267000 180000')"
+  is "...the share is of the session's OWN ceiling"                 "-"    "$(rtight tight5 'auto 900000 171000' 'auto 900000 180000')"
+  is "...one typed by a person was not at the ceiling"              "-"    "$(rtight tight6 'manual 267000 171000' 'auto 267000 180000')"
+  is "...a row kept from before it is not what it left"             "-"    "$(rtight tight7 'auto 267000 90000 266000' 'auto 267000 90000 266000')"
+  is "...and with no call since, nothing is known yet"              "-"    "$(rtight tight8 'auto 267000 171000' 'auto 267000')"
+
   # ── the project's setting ────────────────────────────────────────────────
   RFP() { env HOME="$RT/home" CLAUDE_FLEET_DIR="$RTF" "$ROOT/bin/fleet-project" "$@" 2>&1; }
   RFP set acme-api rotate-at '20 turns' >/dev/null; rc=$?
@@ -8839,6 +8921,185 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "${RT:?}"
 else
   skip "rotation" "node or jq missing"
+fi
+
+# ── a conversation copied under a new id, in its own process ──
+# Claude's other-organization dialog ("Copy to <account> and continue") and /branch go on in a
+# copy with a new id, without a relaunch. SessionEnd files the OLD id as what the slot ended on, so
+# a crash resumed the conversation the slot had left; the open items stayed in a ledger nobody
+# read again; and a copy with all the original's weight was new by its own first line. Seen on a
+# Linux host: .last names the old id, the process's note names the new, and the new ledger has
+# items of its own by the time anybody looks, which is the first fixture here.
+#   EVERY CASE IS A FLEET DIR AND A PROFILE OF ITS OWN (cpstate), so nothing is ever cleared: a
+# session of a fleet exports the live CLAUDE_FLEET_DIR, and an rm through that name in a run whose
+# own export was missing would empty the live fleet.
+group "a conversation copied in its own process takes its slot's resume target, items and age along"
+CP="$(mktemp -d "$TEST_RUNS.$$.copy.XXXXXX")"
+if [ -d "$CP" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  CP="$(cd "${CP:?}" && pwd -P)"; mkdir -p "$CP/wt" "$CP/home"
+  CPS=cf-acme-api; CPC=""; CPN=0
+  CO=aaaaaaaa-1111-4111-8111-0000000000c0     # the conversation the slot was in
+  CN=bbbbbbbb-2222-4222-8222-0000000000c1     # the copy it went on in
+  CX=cccccccc-3333-4333-8333-0000000000c2     # neither
+  # As a fleet command run for this case, and never for the fleet the suite may itself run in.
+  cpenv() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$CP/home" CLAUDE_FLEET_KNOW=off \
+              CLAUDE_FLEET_DIR="$CPC/fleet" CLAUDE_CONFIG_DIR="$CPC/cfg" FLEET_PROC_ROOT="$CPC/proc" "$@"; }
+  cpres()  { cpenv "$ROOT/bin/fleet-hibernate" --resolve "$CPS" "${1:-master}" 2>/dev/null | cut -d$'\x1f' -f1; }
+  cpstat() { cpenv "$ROOT/bin/fleet-rotate" -s "$CPS" master --status 2>&1; }
+  cpid()   { jq -r .id "$CPC/fleet/$CPS.master.last" 2>/dev/null; }
+  cpown()  { cut -f1 "$CPC/fleet/$CPS.master.owner"; }
+  cplast() {   # what .last says: when it ended, the id, the agent
+    printf '{"id":"%s","ts":%s,"agent":"%s","sock":"%s","slot":"master","cwd":"%s","transcript":""}\n' \
+      "${2:-$CO}" "${1:-$(date +%s)}" "${3:-claude}" "$CPS" "$CP/wt" > "$CPC/fleet/$CPS.master.last"
+  }
+  cpnote() { cpenv LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" "$CPS" "$1" "$2" "$CP/wt" >/dev/null; }   # slot id
+  cppane() {   # slot command: a fresh pane
+    tmux -L "$CPS" kill-session -t "=$1" 2>/dev/null
+    tmux -L "$CPS" new-session -d -s "$1" -c "$CP/wt" -x 80 -y 24 "$2" 2>/dev/null
+    wait_for 5 "the $1 pane" "tmux -L '$CPS' list-panes -t '$1'"
+  }
+  cpitems() { jq -r '.items[] | "\(.id) \(.state) \(.text)"' "$CPC/fleet/$1.ledger" 2>/dev/null; }
+  cpcame()  { jq '[.items[] | select((.movedFrom.dir // "") | startswith("copied from"))] | length' "$CPC/fleet/$CN.ledger" 2>/dev/null; }
+  cpsum()   { cksum "$CPC/fleet/$CO.ledger" "$CPC/fleet/$CN.ledger" | cut -d' ' -f1,2 | paste -sd' ' -; }
+  # A new case. $1 is the stamp the copied rows carry: requestSessionId (the dialog's, on its
+  # replies), forkedFrom (/branch's, on every row) or none; $2 "gone" leaves out the original's file.
+  cpstate() {
+    CPN=$((CPN+1)); CPC="$CP/case$CPN"
+    CPD="$CPC/cfg/projects/$(printf '%s' "$CP/wt" | sed 's/[^A-Za-z0-9]/-/g')"
+    mkdir -p "$CPC/fleet" "$CPC/cfg/sessions" "$CPC/proc" "$CPD"
+    node -e '
+      const fs = require("fs"), [dir, fleet, o, n, stamp, gone] = process.argv.slice(1), D = 86400000, now = Date.now();
+      const at = d => new Date(now - d * D).toISOString(), put = (f, rows) => fs.writeFileSync(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+      if (!gone) put(`${dir}/${o}.jsonl`, [{ type: "user", timestamp: at(13.5), message: { role: "user", content: "start on acme-api" } }]);
+      const from = stamp === "forkedFrom" ? { forkedFrom: { sessionId: o, messageUuid: "u1" } } : stamp === "requestSessionId" ? { requestSessionId: o } : {};
+      // The copy opens on a line of its own, then the rows from the last compaction on. What a
+      // message SAYS is not a stamp, whatever it quotes.
+      put(`${dir}/${n}.jsonl`, [{ type: "queue-operation", timestamp: at(0) },
+        { type: "assistant", timestamp: at(2.5), ...from, message: { role: "assistant", content: [{ type: "text", text: `"requestSessionId":"${o}"` }] } }]);
+      const item = (id, text, state, more = {}) => ({ id, text, at: now - 3 * D + Number(id), state, source: "user", ...more });
+      fs.writeFileSync(`${fleet}/${o}.ledger`, JSON.stringify({ v: 1, seq: 5, items: [
+        item("1", "Draft the acme-api 1.2 release notes", "open"), item("2", "Bump billing-svc to node 24", "done"),
+        item("3", "Which region holds the toolbox backups?", "waiting", { context: "the billing-svc restore needs it", progress: { at: 1, reason: "waits on the person" } }),
+        item("4", "Check the  scratch CI.", "open"), item("5", "Move acme-web off v1", "not-done")] }));
+      fs.writeFileSync(`${fleet}/${n}.ledger`, JSON.stringify({ v: 1, seq: 2, items: [
+        { ...item("1", "check the scratch CI", "done"), at: now }, { ...item("2", "Rename the acme-web export button", "open"), at: now }] }));' \
+      "$CPD" "$CPC/fleet" "$CO" "$CN" "$1" "${2:-}"
+    cplast
+    printf '{"claude":{"id":"%s","ts":1},"codex":{"id":"x","ts":1}}\n' "$CO" > "$CPC/fleet/$CPS.master.convs.json"
+    printf '%s\t1\n' "$CO" > "$CPC/fleet/$CPS.master.owner"
+  }
+  cppane master "sleep 600"
+
+  # ── the state found on the Linux host, put right by the question that failed there ──
+  cpstate requestSessionId; cpnote master "$CN"
+  CPO="$(cpstat)"
+  is "Linux: fleet-rotate --status measures the running conversation" "fleet-rotate: master is on $CN" "$(head -1 <<< "$CPO")"
+  is "copy: ...as old as the conversation it continues"   "yes" "$(grep -q ' 13d old .*due (13 days)' <<< "$CPO" && echo yes || echo "$CPO")"
+  is "copy: the next relaunch resumes the copy"           "$CN" "$(cpid)"
+  is "...switching agents and back comes back to it"      "$CN x" "$(jq -r '"\(.claude.id) \(.codex.id)"' "$CPC/fleet/$CPS.master.convs.json" 2>/dev/null)"
+  is "...and a placement that named the old one names it" "$CN" "$(cpown)"
+  is "copy: what was open or waiting is in the new ledger after its own; not the done, the given up, or the one it has" \
+     "1 done check the scratch CI|2 open Rename the acme-web export button|3 open Draft the acme-api 1.2 release notes|4 waiting Which region holds the toolbox backups?" \
+     "$(cpitems "$CN" | paste -sd'|' -)"
+  is "...the waiting one with its context, and where it came from" "the billing-svc restore needs it|waits on the person|copied from $CO|3" \
+     "$(jq -r '.items[3] | [.context, .progress.reason, .movedFrom.dir, .movedFrom.id] | join("|")' "$CPC/fleet/$CN.ledger" 2>/dev/null)"
+  # Offered for review, not taken as plainly open: nobody closed anything in the ledger left behind.
+  cpreview() { node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js'); const fs = await import('node:fs');
+    let l = L.parseLedger(fs.readFileSync('$CPC/fleet/$CN.ledger', 'utf8')); $1
+    console.log(L.reviewNote(l).split('\n').slice(1).join(' ').split(',')[0] || '-');" 2>&1; }
+  is "...the session is asked to check the two that came, and not its own" "2 items (3-4) came from the earlier conversation" "$(cpreview '')"
+  is "...once: told, it is not asked again"               "-" "$(cpreview 'l = L.markReviewTold(l, 1);')"
+  is "...and never about one it has closed"               "1 item (4) came from the earlier conversation" "$(cpreview "l.items[2].state = 'done';")"
+  is "...and the old ledger owes none of them"            "1 moved|2 done|3 moved|4 moved|5 not-done" "$(cpitems "$CO" | cut -d' ' -f1,2 | paste -sd'|' -)"
+  is "...said in the log, once"                           "1" "$(grep -c "its process is in $CN, not $CO" "$CPC/fleet/slot-claim.log" || true)"
+  CPB="$(cpsum)"; cplast; cpres >/dev/null
+  is "copy: a second pass over the same state adds nothing" "$CPB $CN" "$(cpsum) $(cpid)"
+
+  # By hand, for a session restarted before its first turn on this code: the same carry.
+  cpstate requestSessionId
+  is "carry --copied: the same two, and the same question" "carried 2 item(s) 2 items (3-4) came from the earlier conversation" \
+     "$(cpenv node "$ROOT/lib/rotate.mjs" carry --dir "$CPC/fleet" --slot master --from "$CO" --to "$CN" --copied) $(cpreview '')"
+
+  # ── /branch stamps its rows another way ──
+  cpstate forkedFrom; cpnote master "$CN"; cpres >/dev/null
+  is "/branch: the target and the items follow the same"  "$CN 2" "$(cpid) $(cpcame)"
+
+  # ── the age, when the original is gone, and when nothing says there was one ──
+  cpstate requestSessionId gone; cpnote master "$CN"
+  is "age: with the original's file gone, from the oldest row copied" "2d old" "$(grep -oE '[0-9]+d old' <<< "$(cpstat)" || true)"
+  cpstate requestSessionId; cpnote master "$CN"
+  jq -n --arg id "$CN" --argjson now "$(( $(date +%s) * 1000 ))" --argjson n "$(wc -c < "$CPD/$CN.jsonl")" \
+    '{id:$id, compactions:4, offset:$n, first:$now}' > "$CPC/fleet/$CPS.master.rotation.json"
+  is "age: a measurement made before this is dated again, its count kept" "4 compactions 13d old" \
+     "$(grep -oE '4 compactions|[0-9]+d old' <<< "$(cpstat)" | paste -sd' ' -)"
+
+  # ── no stamp: the target follows the note, and nothing is guessed ──
+  cpstate none; cpnote master "$CN"; CPB="$(cpsum)"
+  is "no stamp: its age is its own"                       "m old, not due" "$(sed -nE 's/.* [0-9]+(m old) .*: (not due)$/\1, \2/p' <<< "$(cpstat)")"
+  is "...the target still follows the live conversation"  "$CN" "$(cpid)"
+  is "...and no item or placement is taken for its own"   "$CPB $CO" "$(cpsum) $(cpown)"
+
+  # ── what must not move anything ──
+  cpstate requestSessionId; cpnote master "$CN"; CPB="$(cpsum)"
+  CPP="$CPC/cfg/sessions/$(tmux -L "$CPS" list-panes -t master -F '#{pane_pid}').json"
+  jq '.procStart = "41234567"' "$CPP" > "$CP/s" && mv "$CP/s" "$CPP"
+  is "a note from another process names nothing"          "" "$(cpres)"
+  is "...and moves nothing"                               "$CO $CO $CPB" "$(cpid) $(jq -r .claude.id "$CPC/fleet/$CPS.master.convs.json") $(cpsum)"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1 "$CX" codex; cpres >/dev/null
+  is "another agent's .last is its own, and stays"        "$CX" "$(cpid)"
+
+  # ── a copy opened in ANOTHER slot leaves the original what it owes ──
+  # .last of this slot names the original (it ran here once), and the original is live next door.
+  cppane w1 "sleep 600"
+  cpstate requestSessionId; cpnote master "$CN"; cpnote w1 "$CO"; CPB="$(cpsum)"
+  is "fork: the original is live in another slot"         "$CO" "$(cpres w1)"
+  cpres >/dev/null
+  is "...so its items stay with it, and only the target moves" "$CPB $CN" "$(cpsum) $(cpid)"
+  # Not live anywhere, but this process was started AS a fork: it never ran the original.
+  printf '#!/bin/sh\nsleep 600\n' > "$CP/fakeagent"; chmod +x "$CP/fakeagent"
+  cppane master "'$CP/fakeagent' --resume $CO --fork-session"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1; CPB="$(cpsum)"; cpres >/dev/null
+  is "fork: a process started as a fork takes nothing"    "$CPB $CN" "$(cpsum) $(cpid)"
+  # THE OTHER DIRECTION: resumed on the original, copied since, and .last from before it began.
+  cppane master "'$CP/fakeagent' --resume $CO"
+  cpstate requestSessionId; cpnote master "$CN"; cplast 1; cpres >/dev/null
+  is "resumed on the original and copied since: they come" "2 $CN" "$(cpcame) $(cpid)"
+  # The command line is what it was started on, and moves nothing.
+  cpstate requestSessionId; cplast 1 "$CX"
+  touch -t 202601010000 "$CPD/$CO.jsonl" "$CPD/$CN.jsonl"
+  is "a conversation read off the command line"           "$CO" "$(cpres)"
+  is "...is not evidence of what .last should name"       "$CX" "$(cpid)"
+
+  # ── the hook asks, so a crash after the first turn resumes the copy ──
+  cphook() {   # event session
+    printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","transcript_path":"%s","prompt":"go on"}' "$1" "$2" "$CP/wt" "$CPD/$2.jsonl" \
+    | cpenv CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_SOCK="$CPS" CLAUDE_FLEET_NOTIFIER=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  for CPE in Stop UserPromptSubmit; do
+    cpstate requestSessionId; cpnote master "$CN"; cphook "$CPE" "$CN"
+    wait_for 10 "the target to follow at $CPE" '[ "$(cpid)" = "$CN" ]'
+    is "hook: a $CPE from the copy moves the target"      "$CN" "$(cpid)"
+  done
+
+  # ── a carry into a full ledger loses nothing still open, on either side ──
+  #   the trim's work (ledger.js kept), asked of the carry: it marks what it brought `moved` in the
+  #   old file, so an open item trimmed here would be in neither.
+  #   kept, how many of them open | how many the old one still has open
+  cpcap() { node --no-warnings --input-type=module -e "
+    const L = await import('$ROOT/mods/ghostfleet/hooks/ledger.js');
+    const many = (n, state, from, text = 'ask') => Array.from({ length: n }, (_, k) => ({ id: String(from + k), text: text + ' ' + (from + k), at: from + k, state, source: 'user' }));
+    const r = L.adoptLedger({ v: 1, seq: 200, items: $1 }, { v: 1, seq: 2, items: many(2, 'open', 1, 'carry') }, { from: 'a', to: 'b', nowMs: 1, copied: true });
+    const h = r.here ? r.here.items : $1;
+    console.log([h.length, h.filter(i => i.state === 'open').length, '|', r.old.items.filter(i => i.state === 'open').length].join(' '));" 2>&1; }
+  is "cap: full, its one open item the oldest: it and both carried ones are kept" "200 3 | 0" "$(cpcap "[...many(1, 'open', 1), ...many(199, 'done', 2)]")"
+  is "cap: ...and the same when it is the newest"                          "200 3 | 0" "$(cpcap "[...many(199, 'done', 1), ...many(1, 'open', 200)]")"
+  is "cap: ...one short of full of open ones: both come, and the file is over its size" "201 201 | 0" "$(cpcap "many(199, 'open', 1)")"
+
+  tmux_gone "$CPS"
+  rm -rf "${CP:?}"
+else
+  skip "a copied conversation" "tmux, jq, node or mktemp missing"
 fi
 
 # ── decision cards: a question for the owner arrives explained, and its answer is told ─────
@@ -11908,6 +12169,12 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...from a worker that cd'd to the main checkout" "2" "$MRC"
   mt "$WM/wt-a" mcp__github__merge_pull_request CLAUDE_FLEET_SOCK=cf-x
   is "the GitHub MCP merge tool is refused"     "2" "$MRC"
+  # Who is a worker is lib/boundary.sh's answer, shared with fleet-clean --finished. An install
+  # whose copy of it is missing must refuse, not read every worktree as the main checkout.
+  mkdir -p "$WM/half/hooks" "$WM/half/lib"; cp "$ROOT/hooks/fleet-guard.sh" "$WM/half/hooks/"
+  cp "$ROOT"/lib/*.sh "$ROOT"/lib/*.mjs "$WM/half/lib/"; rm -f "$WM/half/lib/boundary.sh"
+  is "...and with lib/boundary.sh missing a worker's merge is still refused" "2" \
+     "$(ROOT="$WM/half"; mg "$WM/wt-a" 'gh pr merge 12' CLAUDE_FLEET_SOCK=cf-x; echo "$MRC")"
 
   # ── the directions that prove it is not "refuse gh" ──
   mg "$WM/repo" 'gh pr merge 12 --squash' CLAUDE_FLEET_SOCK=cf-x CLAUDE_PROJECT_DIR="$WM/repo"
@@ -14629,6 +14896,10 @@ if command -v git >/dev/null 2>&1; then
   is "--agents plans to remove it"       "1" "$(printf '%s' "$a" | grep -c "remove aw" || true)"
   is "...with the -f -f a lock requires" "1" "$(printf '%s' "$a" | grep -c "remove --force --force" || true)"
   is "...and is still a DRY RUN"         "1" "$([ -d "$FC/repo/.claude/worktrees/aw" ] && echo 1 || echo 0)"
+  # One a person locked is not Claude's to break, and git refuses to remove it: listing it was a lie.
+  git -C "$FC/repo" worktree add -q "$FC/held" -b held 2>/dev/null; git -C "$FC/repo" worktree lock --reason 'kept for the demo' "$FC/held" 2>/dev/null
+  is "one that somebody locked is kept, with the reason they gave" "1 0" "$(d="$(clean_out)"; printf '%s %s' "$(grep -c 'keep held — its worktree is locked: kept for the demo$' <<< "$d" || true)" "$(grep -c 'remove held' <<< "$d" || true)")"
+  is "...and goes once it is unlocked"   "1" "$(git -C "$FC/repo" worktree unlock "$FC/held" 2>/dev/null; grep -c 'remove held (held)' <<< "$(clean_out)" || true)"
   rm -rf "$FC"
 else
   skip "fleet-clean locked worktrees" "git missing"
@@ -14743,6 +15014,450 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command 
   rm -rf "$OC"
 else
   skip "removal across fleets" "git, tmux or node missing"
+fi
+
+# ── 4a10b2. what a sweep must not take: work that is only here, and a sleeper's folder ──
+# Two ways the sweep called a worktree finished when it was not, each reproduced before it was
+# fixed. A MERGED PULL REQUEST WAS ENOUGH ON ITS OWN, so a commit made after the merge, and
+# pushed nowhere, went with the folder: the branch name was looked up in the merged list and
+# nothing compared the commits. And A SESSION PUT TO SLEEP has no pane and no process, so the
+# occupancy check above cannot see it: the folder it will wake in read as empty, whichever
+# fleet it belonged to, and the manifests cover only the fleets of the sweeping profile.
+#   A squash merge is why git cannot settle the first one alone: the branch's own commits are in
+# no remote branch once the merge deletes it, so "is it on a remote" says no for finished work
+# too. The commit the pull request ended on is the only thing that tells the two apart, and the
+# `finished` tree here is the row that keeps a check from passing by keeping everything.
+group "fleet-clean keeps a commit made after the merge, and the folder a sleeping session wakes in"
+if command -v git >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  S0="$(cd "$(mktemp -d)" && pwd -P)"; S0H="$S0/home"
+  mkdir -p "$S0/bin" "$S0H/.config/ghostfleet" "$S0H/.claude-personal/fleet" "$S0H/.claude/fleet"
+  printf 'acme-api\t%s\tpersonal\n' "$S0/repo" > "$S0H/.config/ghostfleet/projects.personal"
+  printf 'acme-web\t%s\twork\n' "$S0/elsewhere" > "$S0H/.config/ghostfleet/projects"
+  git init -q --bare -b main "$S0/origin.git" 2>/dev/null; git init -q -b main "$S0/repo" 2>/dev/null
+  git -C "$S0/repo" config user.email t@t; git -C "$S0/repo" config user.name t
+  git -C "$S0/repo" config remote.origin.url https://github.com/acme/acme-api.git
+  git -C "$S0/repo" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git -C "$S0/repo" config "url.$S0/origin.git.insteadOf" https://github.com/acme/acme-api.git
+  : > "$S0/repo/f"; git -C "$S0/repo" add f; git -C "$S0/repo" commit -qm init 2>/dev/null
+  git -C "$S0/repo" push -q -u origin main 2>/dev/null
+  s0_wt() {                        # <name>: a worktree with one commit, pushed
+    git -C "$S0/repo" worktree add -q "$S0/$1" -b "feat/$1" 2>/dev/null
+    echo "$1" > "$S0/$1/$1"; git -C "$S0/$1" add "$1"; git -C "$S0/$1" commit -qm "$1" 2>/dev/null
+    git -C "$S0/$1" push -q -u origin "feat/$1" 2>/dev/null
+  }
+  s0_more() { echo "$2" > "$S0/$1/$2"; git -C "$S0/$1" add "$2"; git -C "$S0/$1" commit -qm "$2" 2>/dev/null; }
+  s0_merge() {                     # <name> <pr>: what GitHub does: one new commit on main, and the branch deleted
+    printf '%s %s %s\n' "feat/$1" "$2" "$(git -C "$S0/$1" rev-parse HEAD)" >> "$S0/merged"
+    git -C "$S0/repo" push -q origin --delete "feat/$1" 2>/dev/null
+  }
+  # gh, for the three ways it is asked: fleet-merged's list (already through its --jq), the pull
+  # requests with the commit each one ended on, and the commits of one whose last is not in this clone.
+  cat > "$S0/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$S0/gh.log"
+[ -e "$S0/gh.down" ] && exit 1
+case "\$*" in
+  *"pr list"*"--state merged"*"--jq"*) awk '{printf "%s\\037%s\\037MERGED\\037\\n", \$1, \$2}' "$S0/merged" ;;
+  *"pr list"*headRefOid*) awk 'BEGIN{printf "["} {printf "%s{\\"headRefName\\":\\"%s\\",\\"number\\":%s,\\"state\\":\\"MERGED\\",\\"headRefOid\\":\\"%s\\"}", (NR>1?",":""), \$1, \$2, \$3} END{print "]"}' "$S0/merged" ;;
+  *"pr view"*"--json commits"*) cat "$S0/commits.\$3" ;;
+esac
+STUB
+  chmod +x "$S0/bin/gh"; : > "$S0/merged"
+  s0_wt acme-done; s0_merge acme-done 71
+  s0_wt acme-later; s0_merge acme-later 72; s0_more acme-later one; s0_more acme-later two
+  s0_wt billing-svc; s0_wt toolbox; s0_wt scratch-pad
+  # ...and one whose pull request ended on a commit somebody else pushed, which never came here.
+  s0_wt acme-web; git clone -q -b feat/acme-web "$S0/origin.git" "$S0/other" 2>/dev/null
+  git -C "$S0/other" -c user.email=t@t -c user.name=t commit -q --allow-empty -m theirs 2>/dev/null
+  git -C "$S0/other" push -q origin feat/acme-web 2>/dev/null
+  printf 'feat/acme-web 73 %s\n' "$(git -C "$S0/other" rev-parse HEAD)" >> "$S0/merged"
+  printf '{"commits":[{"oid":"%s"},{"oid":"%s"}]}\n' "$(git -C "$S0/acme-web" rev-parse HEAD)" "$(git -C "$S0/other" rev-parse HEAD)" > "$S0/commits.73"
+  git -C "$S0/repo" push -q origin --delete feat/acme-web 2>/dev/null
+  git -C "$S0/repo" fetch -q --prune origin 2>/dev/null
+  s0_clean() { ( cd "$S0/repo" && env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SLOT HOME="$S0H" CLAUDE_CONFIG_DIR="$S0H/.claude-personal" \
+                 CLAUDE_FLEET_MERGED_TTL="${S0TTL:-0}" PATH="$S0/bin:$PATH" "$ROOT/bin/fleet-clean" -s cf-personal-acme-api "$@" 2>&1 ); }
+  s0_says() { grep -cF -- "$1" <<< "$s0out" || true; }
+  is "fixture: the merged branches are on no remote, as after a squash merge" "1 3" \
+     "$(git -C "$S0/acme-done" rev-list --count HEAD --not --remotes) $(git -C "$S0/acme-later" rev-list --count HEAD --not --remotes)"
+
+  s0out="$(s0_clean)"
+  is "merged, and nothing after it: removable" "1" "$(s0_says 'remove acme-done (feat/acme-done) — PR merged')"
+  is "merged, with 2 commits made after it that are only here: kept, with the count" "1|0" \
+     "$(s0_says 'keep acme-later — PR #72 merged, but 2 commits made after it exist only on this machine')|$(s0_says 'remove acme-later')"
+  is "merged, and it ended on a commit this clone never had: its own commits were in it, so removable" "absent 1" \
+     "$(git -C "$S0/repo" cat-file -e "$(git -C "$S0/other" rev-parse HEAD)" 2>/dev/null && echo here || echo absent) $(s0_says 'remove acme-web (feat/acme-web) — PR merged')"
+  is "...and a program that asks for the list is not given it" "acme-done acme-web billing-svc scratch-pad toolbox" \
+     "$(s0_clean --list | cut -f1 | sed 's#.*/##' | sort | paste -sd' ' -)"
+  is "...nor does naming it remove it, which is what fleet-stop --reclaim does" "1|1" \
+     "$(s0out="$(s0_clean --only "$S0/acme-later" --go)"; s0_says '2 commits made after it exist only on this machine')|$([ -d "$S0/acme-later" ] && echo 1 || echo 0)"
+  # GitHub answers the merged list from a cache for ten minutes, and the commit from nowhere: with
+  # the commit unknown, "merged" is not proof that these commits were in it.
+  : > "$S0/gh.down"
+  s0out="$(S0TTL=600 s0_clean)"
+  is "GitHub cannot say which commit the pull request ended on: kept, and it says so" "1" \
+     "$(s0_says 'keep acme-done — its PR merged, but GitHub could not say which commit it ended on')"
+  rm -f "$S0/gh.down"
+
+  # ASLEEP: in this fleet, and in a fleet of another profile. Columns as fleet-hibernate writes them.
+  s0_sleep() { printf '1760000000\ts-1\t%s\t9.0\tclaude\t\n' "$2" > "$1"; }
+  s0_sleep "$S0H/.claude-personal/fleet/cf-personal-acme-api.api-fix.asleep" "$S0/billing-svc"
+  s0_sleep "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep" "$S0/toolbox"
+  s0out="$(s0_clean)"
+  is "a session of this fleet is asleep there: kept, naming it" "1" \
+     "$(s0_says "keep billing-svc — session 'api-fix' of fleet cf-personal-acme-api is asleep and wakes here")"
+  is "a session of ANOTHER profile's fleet is asleep there: kept, naming it" "1" \
+     "$(s0_says "keep toolbox — session 'chat-reply' of fleet cf-acme-web is asleep and wakes here")"
+  is "...and a folder nobody sleeps in still goes" "1" "$(s0_says 'remove scratch-pad')"
+  s0_clean --only "$S0/toolbox" --go --force >/dev/null
+  is "...even named and forced: a sleeper is somebody, not unfinished work" "1" "$([ -d "$S0/toolbox" ] && echo 1 || echo 0)"
+  rm -f "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  s0out="$(s0_clean)"
+  is "...and once that session is gone, so is the reason" "1" "$(s0_says 'remove toolbox')"
+  # Records that cannot be read are not "nobody asleep". A directory in the marker's place cannot be
+  # read by anyone, root in a container included, where a chmod would prove nothing.
+  mkdir "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  s0out="$(s0_clean)"
+  is "another profile's sleep record cannot be read: every tree is kept, and it says which record" "1|0" \
+     "$(s0_says "keep toolbox — could not read who is asleep: $S0H/.claude/fleet/cf-acme-web.chat-reply.asleep")|$(s0_says 'remove ')"
+  rmdir "$S0H/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  mv "$S0H/.claude/fleet" "$S0H/.claude/fleet.was"; : > "$S0H/.claude/fleet"
+  s0out="$(s0_clean)"
+  is "...the same when the whole folder of records cannot be listed" "1|0" \
+     "$(s0_says "keep toolbox — could not read who is asleep: $S0H/.claude/fleet")|$(s0_says 'remove ')"
+  rm -f "$S0H/.claude/fleet"
+  s0out="$(s0_clean)"
+  is "...while a profile that has no such folder has nobody asleep" "1" "$(s0_says 'remove toolbox')"
+  rm -rf "${S0:?}"
+else
+  skip "work that is only here, and a sleeper's folder" "git or node missing"
+fi
+
+# ── 4a10b2. every finished worker, in one command ─────────────────────────────
+# A lead retired finished workers one at a time, so they piled up: worktrees, node_modules,
+# containers and volumes, until two machines ran low on space. `fleet-clean --finished` takes all of
+# them, and what it must never do is take one that somebody still needs. So the fixture is one fleet
+# with a worker for EVERY reason to keep one, each finished in every other way, and each row names
+# the reason: take a check out and its worker moves to the finished list, which the first row reads.
+#   docker and gh are stand-ins that write down what they were asked. No real one is reached.
+group "fleet-clean --finished retires every finished worker, and says why each other one stays"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v perl >/dev/null 2>&1; then
+  RF="$(cd "$(mktemp -d)" && pwd -P)"; RFH="$RF/home"; RFD="$RFH/.claude-personal/fleet"; RFS=cf-personal-acme-api
+  mkdir -p "$RF/bin" "$RFH/.config/ghostfleet" "$RFD" "$RFH/.claude/fleet" "$RF/dk/c" "$RF/dk/v"
+  printf 'acme-api\t%s\tpersonal\n' "$RF/repo" > "$RFH/.config/ghostfleet/projects.personal"
+  printf 'acme-web\t%s\twork\n' "$RF/elsewhere" > "$RFH/.config/ghostfleet/projects"
+  git init -q --bare -b main "$RF/origin.git" 2>/dev/null; git init -q -b main "$RF/repo" 2>/dev/null
+  git -C "$RF/repo" config user.email t@t; git -C "$RF/repo" config user.name t
+  git -C "$RF/repo" config remote.origin.url https://github.com/acme/acme-api.git
+  git -C "$RF/repo" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git -C "$RF/repo" config "url.$RF/origin.git.insteadOf" https://github.com/acme/acme-api.git
+  printf '/nested/\n/.env\n' > "$RF/repo/.gitignore"; mkdir -p "$RF/repo/services/helper"
+  printf 'services:\n  db:\n    image: postgres\nvolumes:\n  db:\n' | tee "$RF/repo/compose.yaml" > "$RF/repo/services/helper/stack.yml"
+  git -C "$RF/repo" add .gitignore compose.yaml services; git -C "$RF/repo" commit -qm init 2>/dev/null
+  git -C "$RF/repo" push -q -u origin main 2>/dev/null
+  # The remote's default branch is main, and this clone's own note of it is out of date.
+  git -C "$RF/repo" push -q origin main:release 2>/dev/null; git -C "$RF/repo" fetch -q origin 2>/dev/null
+  git -C "$RF/repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/release
+  : > "$RF/prs"; RFN=100
+  rf_commit() { echo "$2" > "$RF/$1/$2"; git -C "$RF/$1" add "$2"; git -C "$RF/$1" commit -qm "$2" 2>/dev/null; }
+  rf_wt() {                        # <name> [session]: a worktree with one pushed commit, on the manifest
+    git -C "$RF/repo" worktree add -q "$RF/$1" -b "feat/$1" main 2>/dev/null
+    rf_commit "$1" "$1"; git -C "$RF/$1" push -q -u origin "feat/$1" 2>/dev/null
+    [ "${2:-}" = - ] || printf '%s\t%s\tfeat/%s\ta task\t\t\tcode\n' "$RF/$1" "${2:-$1}" "$1" >> "$RFD/$RFS.manifest.tsv"
+  }
+  rf_pr() { RFN=$((RFN + 1)); printf '%s %s %s %s\n' "feat/$1" "$RFN" "$2" "$(git -C "$RF/$1" rev-parse HEAD)" >> "$RF/prs"; }   # <name> <state>
+  rf_gone() { git -C "$RF/repo" push -q origin --delete "feat/$1" 2>/dev/null; }
+  rf_done() { rf_wt "$@"; rf_pr "$1" MERGED; rf_gone "$1"; }     # squash merged: its commit is on no branch of the remote
+  rf_pane() {                      # <session> <folder> <capture> [then]: a live one, showing that capture
+    tmux -L "$RFS" new-session -d -s "$1" -x "${RFW:-86}" -y 60 -c "$2" "cat '$FIX/$3'; ${4:-exec sleep 600}" 2>/dev/null
+  }
+  rf_job() {                       # <name> <pid file> <command>: a live one running that as an agent does, in a session with no terminal
+    printf '#!/bin/sh\ncd "%s"; echo $$ > "%s"\nexport HOME="%s" CLAUDE_FLEET_DIR="%s" CLAUDE_FLEET_LEASE_READING="%s"\nexec %s\n' \
+      "$RF/$1" "$RF/$2" "$RFH" "$RFD" "$RF/reading" "$3" > "$RF/bin/job-$1"; chmod +x "$RF/bin/job-$1"
+    rf_pane "$1" "$RF/$1" claude-titled-empty-86col-sgr.txt \
+      "perl -e 'use POSIX (); if (!fork) { POSIX::setsid(); open STDIN, \"/dev/null\"; open STDOUT, \">/dev/null\"; open STDERR, \">/dev/null\"; exec \"$RF/bin/job-$1\" } exec \"sleep\", \"600\"'"
+  }
+  rf_rec() { printf '{"session_id":"%s","sock":"%s","slot":"%s","status":"%s","cwd":"%s","ts":%s}' "id-$1-0000" "$RFS" "$1" "$2" "$RF/$1" "$(date +%s)" > "$RFD/id-$1-0000.json"; }
+  rf_box() {                       # <id letter> <name> <running> <compose folder> <workdir> <mounts, JSON> [compose project]
+    local id p="${7:-${4##*/}}"; id="$(printf "%064d" 0 | tr 0 "$1")"
+    printf '{"Id":"%s","Name":"/%s","State":{"Running":%s},"Config":{"WorkingDir":"%s","Labels":{%s}},"Mounts":[%s]}' "$id" "$2" "$3" "$5" \
+      "${4:+\"com.docker.compose.project\":\"$p\",\"com.docker.compose.project.working_dir\":\"$4\",\"com.docker.compose.project.config_files\":\"$4/compose.yaml\"}" "$6" > "$RF/dk/c/$id"
+  }
+  # <name> [labels] [created] [options]: makes a volume, by default just now and with no label, and prints a mount of it
+  rf_vol() {
+    printf '{"Name":"%s","Driver":"local","CreatedAt":"%s","Labels":%s,"Options":%s}' "$1" "${3:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" "${2:-null}" "${4:-null}" > "$RF/dk/v/$1"
+    printf '{"Type":"volume","Name":"%s"}' "$1"
+  }
+  rf_by() { printf '{"com.docker.compose.project":"%s","com.docker.compose.volume":"%s"}' "$1" "$2"; }      # what compose writes on one it makes: <project> <key>
+  rf_bind() { printf '{"Type":"bind","Source":"%s"}' "$1"; }
+  cat > "$RF/bin/gh" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$RF/gh.log"
+[ -e "$RF/gh.down" ] && exit 1
+want=; prev=; for a in "\$@"; do [ "\$prev" = --head ] && want="\$a"; prev="\$a"; done
+case "\$*" in
+  *"pr list"*"--state merged"*"--jq"*) awk '\$3 == "MERGED" {printf "%s\\037%s\\037MERGED\\037\\n", \$1, \$2}' "$RF/prs" ;;
+  *"pr list"*headRefOid*) awk -v h="\$want" 'BEGIN{printf "["} h == "" || h == \$1 {printf "%s{\\"headRefName\\":\\"%s\\",\\"number\\":%s,\\"state\\":\\"%s\\",\\"headRefOid\\":\\"%s\\"}", (n++?",":""), \$1, \$2, \$3, \$4} END{print "]"}' "$RF/prs" ;;
+esac
+STUB
+  # docker, as far as this asks it: what it holds is one file each, and it refuses what docker refuses.
+  cat > "$RF/bin/docker" <<STUB
+#!/usr/bin/env bash
+D="$RF/dk"; echo "\$*" >> "\$D/log"
+[ "\$1 \$2" = "context inspect" ] && { echo unix:///var/run/docker.sock; exit 0; }
+[ -e "\$D/down" ] && { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
+rc=0
+case "\$1 \$2" in
+  "ps -aq") ls "\$D/c" ;;
+  "system df") cat "\$D/df" ;;
+  "volume rm") grep -qF "\"Name\":\"\$3\"" "\$D"/c/* 2>/dev/null && { echo "Error response from daemon: remove \$3: volume is in use" >&2; exit 1; }
+               rm "\$D/v/\$3" ;;
+  "volume inspect") shift 2; s='['; for i in "\$@"; do [ -e "\$D/v/\$i" ] && [ ! -e "\$D/blind.\$i" ] || { echo "Error response from daemon: get \$i: no such volume" >&2; rc=1; continue; }; printf '%s' "\$s"; cat "\$D/v/\$i"; s=,; done
+                    [ "\$s" = , ] || printf '['; echo ']' ;;
+  "inspect "*) shift; s='['; for i in "\$@"; do [ -e "\$D/c/\$i" ] || { rc=1; continue; }; printf '%s' "\$s"; cat "\$D/c/\$i"; s=,; done; echo ']' ;;
+  "stop "*) shift; for i in "\$@"; do [ -e "\$D/stuck.\$i" ] && { echo "Error response from daemon: cannot stop container" >&2; rc=1; continue; }
+              sed 's/"Running":true/"Running":false/' "\$D/c/\$i" > "\$D/tmp" && mv "\$D/tmp" "\$D/c/\$i"; done ;;
+  "rm "*) grep -q '"Running":true' "\$D/c/\$2" && { echo "Error response from daemon: container is running" >&2; exit 1; }; rm "\$D/c/\$2" ;;
+esac
+exit \$rc
+STUB
+  chmod +x "$RF/bin/gh" "$RF/bin/docker"
+  rf_run() {                       # <folder to stand in> <command...>
+    ( cd "$1" && shift && env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_FLEET_SLOT -u CLAUDE_PROJECT_DIR HOME="$RFH" CLAUDE_CONFIG_DIR="$RFH/.claude-personal" \
+        CLAUDE_FLEET_MERGED_TTL=0 CLAUDE_FLEET_RETIRE_GAP_MS=50 CLAUDE_FLEET_LEASE_READING="$RF/reading" CLAUDE_FLEET_REAP_GRACE=1 PATH="$RF/bin:$PATH" "$@" 2>&1 )
+  }
+  rf_all() { rf_run "$RF/repo" "$ROOT/bin/fleet-clean" -s "$RFS" --finished "$@"; }
+  rf_part() { awk -v p="$1" '/^[a-z].*:/ { on = index($0, p) == 1 } on && /^  [^ ]/ && $1 != "total:" { print $1 }' <<< "$rfout" | sort | paste -sd' ' -; }  # who is on a list
+  rf_why() { sed -n "s/^  $1\( ([^)]*)\)\{0,1\} — //p" <<< "$rfout" | head -1; }                                                        # what is said of one
+  rf_in() { grep -cF -- "$1" <<< "$rfout" || true; }
+  rf_left() { sed -n "s/^ *left  *volume $1 · [^:]*: \(.*\); by hand: docker volume rm $1\$/\1/p" <<< "$rfout" | paste -sd'|' -; }           # why a volume is left
+
+  # ── the finished ones ──
+  rf_done merged; rf_wt closed; rf_pr closed CLOSED; rf_done asleep; rf_done nobody -
+  rf_wt landed; git -C "$RF/repo" merge -q --ff-only feat/landed 2>/dev/null; git -C "$RF/repo" push -q origin main 2>/dev/null; rf_gone landed
+  # merged: live, with a job of its own under a lease, and containers.
+  : > "$RF/reading"
+  rf_job merged lease.pid "'$ROOT/bin/fleet-lease' check --max 9 --no-gate --no-watch -- sleep 600"
+  printf '1760000000\tid-asleep-0000\t%s\t9.0\tclaude\t\n' "$RF/asleep" > "$RFD/$RFS.asleep.asleep"
+  # Its volumes. Two are its own: the one compose made for this folder's own project, and one with
+  # no name. NOTHING ELSE MOUNTS ANY OF THE OTHERS EITHER, bar the first: the stack in the main
+  # checkout is down, which takes its containers and leaves its data.
+  RFA="$(printf '%064d' 0 | tr 0 9)"; : > "$RF/dk/blind.merged_blind"; echo 'DB_VOLUME=merged_named' > "$RF/merged/.env"
+  rf_box a merged-db-1 true "$RF/merged" "" "$(rf_vol merged_db "$(rf_by merged db)"),$(rf_vol "$RFA" '{"com.docker.volume.anonymous":""}'),$(rf_vol shared_cache "$(rf_by merged cache)"),$(
+    rf_vol acme_external),$(rf_vol acme-fixed "$(rf_by merged pgdata)"),$(rf_vol merged_blind "$(rf_by merged blind)"),$(rf_vol merged_named "$(rf_by merged named)"),$(
+    rf_vol merged_old "$(rf_by merged old)" 2020-01-01T00:00:00Z),$(rf_vol merged_nfs "$(rf_by merged nfs)" '' '{"type":"nfs","device":":/srv/acme"}')"
+  rf_box g asleep-db-1 false "$RF/asleep" "" "$(rf_vol acme_pgdata "$(rf_by acme pgdata)")" acme                 # COMPOSE_PROJECT_NAME=acme, in every checkout
+  rf_box h nobody-db-1 false "$RF/nobody/infra" "" "$(rf_vol infra_pgdata "$(rf_by infra pgdata)")"              # every checkout has an infra/
+  rf_box i landed-db-1 false "$RF/landed" "" "$(rf_vol landed_pgdata "$(rf_by landed pgdata)")"
+  git -C "$RF/repo" worktree add -q "$RF/land.ed" -b feat/twin main 2>/dev/null; git -C "$RF/repo" worktree lock "$RF/land.ed"      # to compose, the same name
+  rf_box f closed-db-1 true "$RF/closed" "" "$(rf_vol closed_pgdata "$(rf_by closed pgdata)")"
+  rf_box l closed-old-1 false "$RF/elsewhere/closed" "" ""
+  rf_box b merged-api-1 false "" "" "$(rf_bind "$RF/merged/src")"
+  rf_box c other-1 false "$RF/elsewhere" "" "$(rf_vol shared_cache)"
+  rf_box d merged-pgtest true "" "" "$(rf_vol pgtest_data)"
+  rf_box e proxy-1 true "" "" "$(rf_bind "$RF/merged/conf"),$(rf_bind "$RF/elsewhere/conf")"
+  printf '{"Containers":[{"ID":"aaaaaaaaaaaa","Size":"12MB (virtual 1GB)"},{"ID":"bbbbbbbbbbbb","Size":"3MB"}],"Volumes":[{"Name":"merged_db","Size":"345MB"},{"Name":"shared_cache","Size":"7GB"}]}\n' > "$RF/dk/df"
+  # ── nothing to show ──
+  git -C "$RF/repo" worktree add -q "$RF/fresh" -b feat/fresh main 2>/dev/null
+  rf_pane fresh "$RF/fresh" claude-titled-empty-86col-sgr.txt
+  rf_done reused -; git -C "$RF/reused" reset -q --hard main 2>/dev/null       # its branch, pointed at something new since
+  # ── the work is not over ──
+  rf_wt open; rf_pr open OPEN
+  rf_done later; rf_commit later one; rf_commit later two
+  rf_wt closed-lost; rf_pr closed-lost CLOSED; rf_gone closed-lost
+  rf_wt unmerged
+  rf_done untracked; echo x > "$RF/untracked/notes.txt"
+  # ── somebody still needs it ──
+  rf_done pinned; git -C "$RF/repo" worktree lock --reason 'kept for the demo' "$RF/pinned"
+  rf_done asked; rf_rec asked need-you
+  rf_done cut; rf_rec cut interrupted
+  rf_done spent; rf_rec spent limit
+  rf_done midturn; rf_rec midturn working
+  rf_done queued; echo 'a prompt' > "$RFD/$RFS.queued.queue"
+  rf_done scheduled; echo 'a prompt' > "$RFD/$RFS.scheduled.sched"
+  rf_done parked; : > "$RFD/$RFS.parked.parked"
+  rf_done drafted; echo 'half a thought' > "$RFD/$RFS.drafted.draft"
+  rf_done question; rf_rec question done
+  node --no-warnings --input-type=module -e "
+    import * as L from '$ROOT/mods/ghostfleet/hooks/ledger.js'; import fs from 'node:fs'
+    fs.writeFileSync(L.ledgerFile('$RFD', 'id-question-0000'), JSON.stringify({ ...L.emptyLedger(), seq: 1, items: [{ id: '1', text: 'Which of the two?', source: 'question', state: 'open', at: 1760000000000 }] }))"
+  rf_done waiting; rf_rec waiting done; : > "$RFD/id-waiting-0000.wait"
+  rf_done lead; rf_done helper; rf_box j helper-db-1 false "$RF/helper" "" "$(rf_vol helper_pgdata "$(rf_by helper pgdata)")"; printf 'lead\n' > "$RFD/$RFS.helper.parent"; rf_pane helper "$RF/helper" claude-titled-empty-86col-sgr.txt
+  # ── somebody else is in it ──
+  rf_done theirs -; printf '1760000000\ts-1\t%s\t9.0\tclaude\t\n' "$RF/theirs" > "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rf_done shared; rf_pane second "$RF/shared" claude-titled-empty-86col-sgr.txt
+  rf_done tabbed; rf_pane _term-tabbed "$RF/tabbed" claude-titled-empty-86col-sgr.txt
+  rf_done away; rf_pane away "$RF/repo" claude-titled-empty-86col-sgr.txt
+  rf_done outer; mkdir "$RF/outer/nested"; git -C "$RF/repo" worktree add -q "$RF/outer/nested/inner" -b feat/inner main 2>/dev/null
+  rf_done visited; ( cd "$RF/visited" && exec sleep 600 ) >/dev/null 2>&1 & RFV=$!
+  rf_done foreign -; tmux -L cf-acme-web new-session -d -s api -c "$RF/foreign" 'exec sleep 600' 2>/dev/null
+  rf_done listed -; printf '%s\tdocs\tfeat/listed\ta task\t\t\tcode\n' "$RF/listed" > "$RFH/.claude/fleet/cf-acme-web.manifest.tsv"
+  rf_done guest -; rf_pane roamer "$RF/guest" claude-titled-empty-86col-sgr.txt; printf '%s\troamer\tmain\ta task\t\t\tcode\n' "$RF/repo" >> "$RFD/$RFS.manifest.tsv"
+  rf_done led master
+  git -C "$RF/repo" worktree add -q "$RF/.claude/worktrees/agent-1" -b worktree-agent-1 main 2>/dev/null
+  # ── what cannot be told ──
+  rf_done torn; rf_rec torn done; printf '{"v":1,"items":[' > "$RFD/id-torn-0000.ledger"
+  rf_done detached; git -C "$RF/detached" checkout -q --detach 2>/dev/null
+  # ── what only its pane or its processes say ──
+  rf_done typing; rf_pane typing "$RF/typing" claude-titled-draft-86col-sgr.txt
+  rf_done dialog; rf_pane dialog "$RF/dialog" claude-titled-permission-86col-sgr.txt
+  rf_done busy; rf_pane busy "$RF/busy" claude-busy.txt
+  rf_done working; rf_job working job.pid 'sleep 600'
+  # A browser that a server of the agent's started is no job of the worker's: it goes when they do.
+  rf_done browser; echo 'COMPOSE_PROJECT_NAME=browser' > "$RF/browser/.env"
+  rf_box k browser-db-1 false "$RF/browser" "" "$(rf_vol browser_pgdata "$(rf_by browser pgdata)")"
+  printf '#!/usr/bin/env perl\nuse POSIX ();\nopen F, ">", "%s"; print F $$; close F;\nif (!fork) { if (!fork) { POSIX::setsid(); open F, ">", "%s"; print F $$; close F; exec "sleep", "600" } exec "sleep", "600" }\nexec "sleep", "600";\n' \
+    "$RF/agent.pid" "$RF/browser.pid" > "$RF/bin/agent"; chmod +x "$RF/bin/agent"
+  rf_pane browser "$RF/browser" claude-titled-empty-86col-sgr.txt "'$RF/bin/agent'"
+  wait_for 10 "the agent and its server's browser are up" '[ -s "$RF/agent.pid" ] && [ -s "$RF/browser.pid" ]'
+  printf '{"session_id":"id-browser-0000","sock":"%s","slot":"browser","status":"done","cwd":"%s","ts":1,"mod":{"pid":%s}}' "$RFS" "$RF/browser" "$(cat "$RF/agent.pid")" > "$RFD/id-browser-0000.json"
+  git -C "$RF/repo" fetch -q --prune origin 2>/dev/null
+  wait_for 10 "the leased job and the unleased one are up" '[ -s "$RF/job.pid" ] && grep -qF "\"worktree\":\"$RF/merged\"" "$RFH"/.config/ghostfleet/leases/*/slot.*.json 2>/dev/null'
+
+  # ── THE DRY RUN ──
+  rf_state() { printf '%s %s %s' "$(git -C "$RF/repo" worktree list | cksum)" "$(tmux -L "$RFS" list-sessions -F x 2>/dev/null | grep -c .)" "$(cat "$RF"/dk/c/* | cksum)"; }
+  rfwas="$(rf_state)"; rfout="$(rf_all)"
+  is "the finished ones, and only they" "asleep browser closed helper landed merged nobody" "$(rf_part finished)"
+  is "...why: its PR merged"                               "PR #101 merged" "$(rf_why merged)"
+  is "...closed, with its commits still on the remote"     "PR #102 was closed without merging, and every commit is still on the remote" "$(rf_why closed)"
+  is "...no PR, and all of it already in the main branch"  "all of its work is in main" "$(rf_why landed)"
+  is "no commits and no PR is a list of its own, with the command that takes it by hand" "fresh inner reused|1" \
+     "$(rf_part 'nothing to show')|$(grep -cF "fleet-stop -s $RFS --reclaim fresh" <<< "$rfout" || true)"
+  is "...and a merged PR of the same branch name is not taken for its own" "1" "$(grep -c '^no commits of its own, and PR #105 of that branch name ended on another commit' <<< "$(rf_why reused)" || true)"
+  is "kept: its PR is open"                    "PR #106 is open" "$(rf_why open)"
+  is "kept: commits made after the merge"      "PR #107 merged, but 2 commits made after it exist only on this machine" "$(rf_why later)"
+  is "kept: closed, and a commit is on no branch of the remote" "PR #108 was closed without merging, and 1 commit is on no branch of the remote" "$(rf_why closed-lost)"
+  is "kept: its work is in no PR and not in the main branch" "1 commit not in main, and no PR" "$(rf_why unmerged)"
+  is "kept: an untracked file"                 "1 uncommitted or untracked file" "$(rf_why untracked)"
+  is "kept: a lock is the pin, with its reason" 'pinned: its worktree is locked, "kept for the demo"' "$(rf_why pinned)"
+  is "kept: waiting on a question"             "it is waiting on a question or a permission" "$(rf_why asked)"
+  is "kept: its last turn was interrupted"     "its last turn was interrupted" "$(rf_why cut)"
+  is "kept: stopped on a usage limit"          "it stopped on a usage limit" "$(rf_why spent)"
+  is "kept: stopped in the middle of a turn"   "it is working, or stopped in the middle of a turn" "$(rf_why midturn)"
+  is "kept: a queued prompt"                   "a prompt is queued for it, or was never delivered" "$(rf_why queued)"
+  is "kept: a scheduled prompt"                "a prompt is scheduled for it" "$(rf_why scheduled)"
+  is "kept: parked"                            "it is parked (fleet-resume starts it again)" "$(rf_why parked)"
+  is "kept: a draft saved when it went to sleep" "it has an unsent draft, saved when it went to sleep" "$(rf_why drafted)"
+  is "kept: a question open in its ledger"     "its ledger has a question open for a person" "$(rf_why question)"
+  is "kept: waiting for its own background job" "it is waiting for a background job of its own" "$(rf_why waiting)"
+  is "kept: a sub-lead with a worker still up" "it leads 1 worker of its own: helper" "$(rf_why lead)"
+  is "kept: a session of another profile's fleet sleeps there" "session 'chat-reply' of fleet cf-acme-web is asleep and wakes here" "$(rf_why theirs)"
+  is "kept: two sessions have the folder"      "more than one session has this folder: second, shared" "$(rf_why shared)"
+  is "kept: a terminal tab is open in it"      "a terminal tab is open in it (_term-tabbed)" "$(rf_why tabbed)"
+  is "kept: its session is standing somewhere else" "its session 'away' is standing in $RF/repo" "$(rf_why away)"
+  is "kept: another worktree is inside it, which git status does not say" "another worktree is inside it: $RF/outer/nested/inner" "$(rf_why outer)"
+  is "kept: a process that is not its own stands in it" "a process (pid $RFV, sleep) has its cwd here" "$(rf_why visited)"
+  is "kept: a live session of another fleet"   "session 'api' of fleet cf-acme-web is in it" "$(rf_why foreign)"
+  is "kept: another profile's fleet has it on its manifest" "it belongs to fleet cf-acme-web (session 'docs')" "$(rf_why listed)"
+  is "kept: the session in it belongs to another folder" "session 'roamer' is in it, and belongs to $RF/repo" "$(rf_why guest)"
+  is "kept: the lead's"                        "it is the lead" "$(rf_why led)"
+  is "kept: one that Claude made for itself"   "Claude's own worktree" "$(rf_why agent-1)"
+  is "kept: its ledger cannot be read"         "its ledger could not be read" "$(rf_why torn)"
+  is "kept: on no branch, so no PR says what became of it" "it is on no branch, so nothing says what its work became" "$(rf_why detached)"
+  is "kept: something typed and not sent"      "something is typed in its box and not sent" "$(rf_why typing)"
+  is "kept: a permission dialog on its screen" "its input box could not be read, so a draft or a dialog may be on it" "$(rf_why dialog)"
+  is "kept: its pane says it is working"       "it is working" "$(rf_why busy)"
+  is "kept: it runs a job that is not a lease" "it still runs a job of its own that is not a lease: pid $(cat "$RF/job.pid") (sleep)" "$(rf_why working)"
+  is "...while one under a lease goes with it" "1" "$(grep -c 'stops  *check lease .*sleep 600' <<< "$rfout" || true)"
+  # What goes with it, by what proves it. A name is not proof, and neither is evidence that points two ways.
+  is "containers: by their compose folder and by a mount, each with its size" "1 1" \
+     "$(rf_in 'merged-db-1, running: its compose folder is in the worktree · 12') $(rf_in 'merged-api-1: a bind mount is in the worktree · 3')"
+  is "its volumes: the one compose made for this folder's own project, and one with no name" "1 1" "$(rf_in 'volume     merged_db · ') $(rf_in "volume     $RFA · ")"
+  is "a volume is left: a stopped container of somebody else's mounts it" "another container uses it" "$(rf_left shared_cache)"
+  is "...compose did not make it (external)"   "nothing says it was made for this worktree" "$(rf_left acme_external)"
+  is "...its name is fixed in the compose file" "its name is a fixed one (compose would have called it merged_pgdata), so any checkout's stack can be using it" "$(rf_left acme-fixed)"
+  is "...the project's name is fixed, and the main checkout has it too" "its compose project is called acme and not after this folder, so any checkout's stack can be using it" "$(rf_left acme_pgdata)"
+  is "...every checkout has that folder, and the project is called after it" "its compose project (infra) is called after a folder every checkout has" "$(rf_left infra_pgdata)"
+  is "...another checkout's folder gives the same project name" "$RF/land.ed gives the same compose project name (landed)" "$(rf_left landed_pgdata)"
+  is "...a folder inside another checkout does" "1" "$(grep -c "/services/helper gives the same compose project name (helper)\$" <<< "$(rf_left helper_pgdata)" || true)"
+  is "...a stack in another folder has the same project name" "a container of another folder has the same compose project name (closed)" "$(rf_left closed_pgdata)"
+  is "...the project's name is set by hand, to what this folder is called" "$RF/browser/.env sets the names compose uses, so another folder's stack can be using it" "$(rf_left browser_pgdata)"
+  is "...its own name is"                      "$RF/merged/.env sets the names compose uses, so another folder's stack can be using it" "$(rf_left merged_named)"
+  is "...it was there before the worktree"     "it is older than this worktree" "$(rf_left merged_old)"
+  is "...its data is not in it"                "its data is somewhere else (driver local, device :/srv/acme)" "$(rf_left merged_nfs)"
+  is "...docker does not describe it"          "docker did not describe it" "$(rf_left merged_blind)"
+  is "...one that only its name ties to it is reported, and left" "1" "$(rf_in 'left       container merged-pgtest: only its name says so')"
+  is "...and so is one that also mounts a folder elsewhere" "1" "$(rf_in "left       container proxy-1: a bind mount is here, and a bind mount is $RF/elsewhere/conf")"
+  is "there is a total"  "1" "$(grep -c '^  total: ' <<< "$rfout" || true)"
+  is "databases in a shared server are named as not checked" "1" "$(rf_in 'databases inside a shared server were not checked')"
+  is "and nothing changed: the trees, the sessions, the containers, and docker was asked to do nothing" "$rfwas 0" \
+     "$(rf_state) $(grep -cE '^(stop|rm|volume rm)' "$RF/dk/log" || true)"
+
+  # ── WHO MAY ── "workers can merge" is on for all of it: it lets a worker merge, and not retire others.
+  : > "$RFD/$RFS.workers-merge"
+  is "from a linked worktree --go is refused, by the merge guard's own check" "1 there" \
+     "$(rfout="$(rf_run "$RF/unmerged" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in 'a worker does not retire workers') $([ -d "$RF/merged" ] && echo there || echo gone)"
+  is "...and from a worker that stands in the main checkout" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env CLAUDE_PROJECT_DIR="$RF/unmerged" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in 'a worker does not retire workers')"
+  is "...and from one whose session was started in its worktree, wherever it stands now" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env TMUX="$(tmux -u -L "$RFS" display-message -p -t helper '#{socket_path}'),1,0" TMUX_PANE="$(tmux -u -L "$RFS" display-message -p -t helper '#{pane_id}')" "$ROOT/bin/fleet-clean" -s "$RFS" --finished --go)"; rf_in "a worker does not retire workers: $RF/helper is")"
+  is "another fleet than the one it is typed in is refused" "1" \
+     "$(rfout="$(rf_run "$RF/repo" env CLAUDE_FLEET_SOCK="$RFS" "$ROOT/bin/fleet-clean" -s cf-acme-web --finished)"; rf_in "covers the fleet it is run in ($RFS), not cf-acme-web")"
+  is "...and so is another profile's" "1" \
+     "$(rfout="$(rf_run "$RF/repo" "$ROOT/bin/fleet-clean" -s cf-acme-web --finished)"; rf_in 'cf-acme-web is a fleet of another profile')"
+  is "it takes no other mode with it" "1" "$(rfout="$(rf_all --agents)"; rf_in 'takes nothing but --go')"
+
+  # The rest needs only the finished ones, and one that is not. The others have said what they had to.
+  for w in helper second _term-tabbed away typing dialog busy working fresh roamer browser; do tmux -L "$RFS" kill-session -t "$w" 2>/dev/null; done
+  tmux -L cf-acme-web kill-server 2>/dev/null
+  kill "$RFV" "$(cat "$RF/job.pid")" "$(cat "$RF/browser.pid")" 2>/dev/null; wait "$RFV" 2>/dev/null
+  rm -f "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" "$RFH/.claude/fleet/cf-acme-web.manifest.tsv" "$RF"/dk/c/jjjj* "$RF"/dk/c/kkkk*
+  for w in fresh open closed-lost unmerged untracked asked cut spent midturn queued scheduled parked drafted question waiting lead helper theirs shared tabbed away outer/nested/inner outer visited typing dialog busy working foreign listed guest led .claude/worktrees/agent-1 torn detached browser reused; do
+    git -C "$RF/repo" worktree remove --force "$RF/$w" 2>/dev/null
+  done
+
+  # ── WHAT CANNOT BE ASKED ──
+  : > "$RF/gh.down"; : > "$RF/dk/down"; : > "$RF/gh.log"
+  rfout="$(rf_all)"
+  is "GitHub silent: only what git itself can show is finished, and it says so" "landed|1" "$(rf_part finished)|$(rf_in 'GitHub could not be asked: what is above was judged by git alone')"
+  is "...a merged one is kept, not guessed"  "1 commit not in main, only on this machine, and no PR (GitHub could not be asked; this is git alone)" "$(rf_why merged)"
+  is "...and it is not waited for once per worker" "2" "$(grep -c -- '--head' "$RF/gh.log" || true)"
+  rm -f "$RF/gh.down"
+  mv "$RF/origin.git" "$RF/origin.away"
+  rfout="$(rf_all)"
+  is "the remote cannot be reached: one closed without merging is kept, and the rest goes on" \
+     "PR #102 was closed without merging, and whether its commits are still on the remote could not be checked|asleep merged nobody" "$(rf_why closed)|$(rf_part finished)"
+  is "...and with nobody to say which branch is the main one, the clone's own note is used" "1 commit not in release, and no PR" "$(rf_why landed)"
+  mv "$RF/origin.away" "$RF/origin.git"
+  mkdir "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rfout="$(rf_all)"
+  is "another profile's sleep record cannot be read: nothing is finished, and it says which record" "none:|1" \
+     "$(sed -n '/^finished/,/^[a-z]/s/^  none$/none:/p' <<< "$rfout")|$(grep -c "^  merged — could not read who is asleep: $RFH/.claude/fleet/cf-acme-web.chat-reply.asleep" <<< "$rfout" || true)"
+  rmdir "$RFH/.claude/fleet/cf-acme-web.chat-reply.asleep"
+  rfout="$(rf_run "$RF/repo" env CLAUDE_FLEET_SOCK="$RFS" CLAUDE_FLEET_SLOT=merged "$ROOT/bin/fleet-clean" --finished)"
+  is "the session it is typed in is kept" "this command is running in it" "$(rf_why merged)"
+  rfout="$(rf_all)"
+  is "docker down: said, and the rest goes on" "1|asleep closed landed merged nobody" "$(rf_in 'containers were not checked: docker is not running')|$(rf_part finished)"
+  rm -f "$RF/dk/down"
+
+  # ── --go ── One of them fails: its container will not stop.
+  : > "$RF/dk/stuck.$(printf '%064d' 0 | tr 0 f)"
+  : > "$RF/dk/log"; rfout="$(rf_all --go)"; rfrc=$?
+  is "one that could not be retired is a failure of the command, and of that one alone" "1|1" "$rfrc|$(rf_in 'retired 4 of 5 finished workers')"
+  is "...and what remains of it is named" "1 there" "$(grep -c 'REMAINS: .*closed-db-1 did not stop' <<< "$rfout" || true) $([ -d "$RF/closed" ] && echo there || echo gone)"
+  is "the finished ones are gone: folder, session, sleep record" "gone gone gone gone down none" \
+     "$(for w in merged asleep landed nobody; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done)$(tmux -L "$RFS" has-session -t '=merged' 2>/dev/null && echo up || echo down) $([ -e "$RFD/$RFS.asleep.asleep" ] && echo record || echo none)"
+  is "...and the ones that are not finished are where they were" "there there" "$(for w in later pinned; do [ -d "$RF/$w" ] && printf 'there ' || printf 'gone '; done | sed 's/ $//')"
+  is "its own containers went, and nobody else's: the shared, the named, the mixed" "other-1 merged-pgtest proxy-1 closed-db-1 closed-old-1" \
+     "$(for f in "$RF"/dk/c/*; do sed 's/.*"Name":"\/\([^"]*\)","State.*/\1/' "$f"; echo; done | grep . | paste -sd' ' -)"
+  is "...and its own two volumes: every one that may be somebody else's data is still there" \
+     "acme-fixed acme_external acme_pgdata browser_pgdata closed_pgdata helper_pgdata infra_pgdata landed_pgdata merged_blind merged_named merged_nfs merged_old pgtest_data shared_cache" \
+     "$(ls "$RF/dk/v" | LC_ALL=C sort | paste -sd' ' -)"
+  is "...said again once its containers are gone, with the command" "1" "$(rf_in '      left: volume acme_pgdata (its compose project is called acme and not after this folder, so any checkout'"'"'s stack can be using it; docker volume rm acme_pgdata)')"
+  is "docker was never asked to prune, to force, or to take volumes along" "0" "$(grep -cE 'prune|(^| )(-f|--force|-v)( |$)' <<< "$(grep -v '^system df' "$RF/dk/log")" || true)"
+  is "it says what was removed and how much that freed" "1 1" "$(grep -c 'removed: session merged, worktree .*container merged-db-1 .*volume merged_db' <<< "$rfout" || true) $(grep -c 'fleet-clean: retired 4 of 5 .*freed ' <<< "$rfout" || true)"
+
+  # Judged again right before each one goes: this one was finished on the list, and a prompt has
+  # been queued for it by the time its turn comes (docker is asked in between, and queues it here).
+  rm -f "$RF"/dk/stuck.*; mv "$RF/bin/docker" "$RF/bin/docker.real"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" = "system df" ] && echo late > "%s"\nexec "%s" "$@"\n' "$RFD/$RFS.closed.queue" "$RF/bin/docker.real" > "$RF/bin/docker"; chmod +x "$RF/bin/docker"
+  rfout="$(rf_all --go)"
+  is "one that changed since the list was made is kept" "1 there 0" \
+     "$(rf_in 'closed — kept: a prompt is queued for it') $([ -d "$RF/closed" ] && echo there || echo gone) $(grep -c REMAINS <<< "$rfout" || true)"
+  # The leased job went with its worker. If it did not, a row above is red, and it must not outlive this.
+  [ ! -d "$RF/merged" ] || kill "$(cat "$RF/lease.pid")" 2>/dev/null
+  tmux -L "$RFS" kill-server 2>/dev/null; rm -rf "${RF:?}"
+else
+  skip "every finished worker, in one command" "git, tmux, node or perl missing"
 fi
 
 # ── 4a10c. a retired worktree's own jobs are stopped, and nobody else's ───────
@@ -22138,6 +22853,125 @@ else
   skip "the ledger: the owner's words, a day of waiting, a one-line rule, carried work that landed" "node missing"
 fi
 
+# ── the ledger: unfinished work never leaves without a trace ────────────────────
+# Two ways it did. The trim that keeps a ledger at KEEP_ITEMS took the oldest whatever their
+# state, so an ask still open went out of the file with no state change and no reason: on one busy
+# ledger 63 ids in a row were gone, at least one of them still owed, and how many others were
+# cannot be known. And the sixth open promise closed the oldest on the spot: 3 of one ledger's 14
+# stale items went that way, one still owed. Now the trim takes only what is over, in an order, and
+# goes over KEEP_ITEMS sooner than take anything else; and a promise over the cap is named to the
+# agent once, in the note its prompt carries, before a turn that says nothing of it closes it.
+group "the ledger: a trim never takes unfinished work, and a promise over the cap is raised first"
+if command -v node >/dev/null 2>&1; then
+  lk="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const h = 3600000, now = 20 * 86400000
+const item = (id, state, more = {}) => ({ id: String(id), text: `ask ${id}`, at: now - h, state, source: 'user', ...more })
+const run = (n, state, from) => Array.from({ length: n }, (_, k) => item(from + k, state))
+const book = items => ({ ...L.emptyLedger(), seq: 1000, items })
+const add = l => L.addItem(l, { text: 'one more ask', at: now, source: 'user', asIs: true })
+const has = (l, ...ids) => ids.map(id => `${id}:${l.items.some(i => i.id === String(id)) ? 'kept' : 'gone'}`).join(' ')
+// 1 is the oldest of 206, and the 205 after it are finished: seven must go
+const fin = add(book([item(1, 'open'), ...run(205, 'done', 2)]))
+out.push(`open ${has(fin, 1, 2, 8, 9, 206, 1001)} ${fin.items.length}`)
+// ...waiting, and on nobody the ledger calls the person: a brief from the lead, and a promise
+const wai = add(book([item(1, 'waiting', { source: 'fleet' }), item(2, 'waiting', { source: 'promise' }), ...run(205, 'done', 3)]))
+out.push(`waiting ${has(wai, 1, 2, 3, 10, 11)} ${wai.items.length}`)
+// one of every state, the most owed oldest, in a full file: which one each new ask pushes out
+let l = book([item(1, 'open'), item(2, 'not-done'), item(3, 'stale'), item(4, 'done'), item(5, 'dropped'), item(6, 'expired'), item(7, 'carried'),
+  item(8, 'moved'), item(9, 'some-later-state'), item(10, 'waiting'), item(11, 'stale'), ...run(L.KEEP_ITEMS - 11, 'open', 12)])
+const went = []
+for (let k = 0; k < 11; k++) { const n = add(l); went.push(l.items.filter(i => !n.items.includes(i)).map(i => i.id).join('+') || '-'); l = n }
+out.push(`order ${went.join(' ')} ${l.items.length}`)
+const all = book(run(205, 'open', 1)), more = add(all)
+out.push(`all-open ${all.items.every(i => more.items.includes(i)) ? 'none lost' : 'lost some'} ${more.items.length}`)
+// what reads a file over KEEP_ITEMS: the calls to the judge, the note and the status note stop where they did
+const big = book(run(405, 'open', 1).map((i, k) => ({ ...i, at: now - 5 * h + k })))
+const calls = L.judgeBatches(big.items)
+out.push(`bounded ${calls.length} ${calls[0][0].id} ${calls.at(-1).at(-1).id} ${L.contextNote(big, now).length <= L.NOTE_MAX ? 'note' : 'long'} ${L.statusNote(big, now).split('\n').filter(x => /^\d+ \(/.test(x)).length}`)
+console.log(out.join('\n'))
+NODE
+)"
+  lkv() { grep "^$1 " <<< "$lk" | head -1 | cut -d' ' -f2-; }
+  is "a full file: the oldest ask, still open, stays; the oldest finished ones go" "1:kept 2:gone 8:gone 9:kept 206:kept 1001:kept 200" "$(lkv open)"
+  is "...and so does one waiting on somebody the ledger does not call the person" "1:kept 2:kept 3:gone 10:gone 11:kept 200" "$(lkv waiting)"
+  is "what goes, in order: finished (done, dropped, expired, carried, moved), then stale, then not-done; never open, waiting or a state it does not know" \
+     "4 5 6 7 8 3 11 2 - - - 203" "$(lkv order)"
+  is "205 open: one more loses none, and the file is over its size" "none lost 206" "$(lkv all-open)"
+  is "405 open: the judge is asked about the newest 200, and the notes keep their size" "20 405 206 note 12" "$(lkv bounded)"
+  lp="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const out = []
+const m = 60000, T = 20 * 86400000
+const WORDS = ['merge the login fix', 'tag the release', 'publish to npm', 'update the docs site', 'rotate the deploy key', 'bump acme-web', 'archive toolbox']
+// A turn that started at `from` and ended at `to`: `st` is what the judge read of each item.
+const end = (l, turnId, from, to, st = {}, promises = []) => L.applyVerdict(l, { items: Object.entries(st).map(([id, status]) => ({ id, status, reason: 'r' })), promises },
+  { nowMs: to, startedAt: from, turnId, promises: 'show' })
+const promise = text => ({ text, same: '' })
+const state = (l, id = '1') => { const i = l.items.find(x => x.id === id); return i.state }
+const why = l => l.items[0].reason || ''
+const names = (l, at) => (L.contextNote(l, at).match(/^More than .*$/m) || [''])[0]
+// the note a prompt at `at` carries, and the mark of it, as register.js makes them
+const tell = (l, at, turnId = '') => L.markRaised(l, L.raiseTargets(l, at).map(i => i.id), { at, turnId }) || l
+let six = L.emptyLedger()
+for (const [k, w] of WORDS.slice(0, 6).entries()) six = end(six, `t${k}`, T + k * m, T + k * m + 1, {}, [promise(w)])
+const A = T + 10 * m
+out.push(`sixth ${state(six)} ${six.items.filter(i => i.state === 'open').length} ${/^More than 5 open promises, .*: 1\. /.test(names(six, A)) ? 'named' : 'silent'} ${/^1 \(you said you would\): merge the login fix$/m.test(L.contextNote(six, A)) ? 'listed' : 'unlisted'}`)
+const told = tell(six, A)
+out.push(`once ${names(told, A + m) || 'silent'} ${state(told)} ${tell(told, A + m) === told ? 'same' : 'marked-again'}`)
+// a turn that ignores it; the same with the file written and read again in between
+const open = { 1: 'open' }
+const left = end(told, 't7', A + 1, A + 2 * m, open)
+const back = L.parseLedger(JSON.stringify(told))
+out.push(`leaves ${state(left)} ${state(end(back, 't7', A + 1, A + 2 * m, open))} ${names(back, A + m) || 'silent'} | ${why(left)}`)
+// not by a turn that began before it was told, nor by one it was never told in, nor by a judge that never read it
+out.push(`stays ${state(end(told, 't6', A - m, A + m, open))} ${state(end(six, 't7', A + 1, A + 2 * m, open))} ${state(end(told, 't7', A + 1, A + 2 * m, { 2: 'open' }))}`)
+// ...but by the turn it was told in the middle of (the first tool result of a delivered prompt)
+out.push(`midturn ${state(end(tell(six, A, 't6'), 't6', A - m, A + m, open))}`)
+// answered: finished, closed by the agent, reported on, or said again; and a report is not asked for twice
+const done = end(told, 't7', A + 1, A + 2 * m, { 1: 'done' })
+const hand = L.closeByAgent(told, '1', 'PR #7', { nowMs: A + m, turnId: 't7' }).ledger
+const rep = end(told, 't7', A + 1, A + 2 * m, { 1: 'in-progress' })
+const said = end(told, 't7', A + 1, A + 2 * m, open, [{ text: 'merge the login fix when green', same: '1' }])
+const next = l => end(l, 't8', A + 3 * m, A + 4 * m, open)
+out.push(`answered ${state(done)} ${state(hand)} ${[rep, said].map(l => `${state(l)}>${state(next(l))}:${names(l, A + 3 * m) || 'silent'}`).join(' ')}`)
+// another promise finished in that turn: five are left, and none has to go
+out.push(`room ${state(end(told, 't7', A + 1, A + 2 * m, { 1: 'open', 3: 'done' }))}`)
+// an Esc may have taken the message back, and the note with it: told again
+const cut = L.markInterrupted(tell(six, A, 't7'), 't7', A + m)
+out.push(`esc ${names(cut, A + m) ? 'named' : 'silent'}`)
+// a long list: five promises at most in the note, the told ones among them, and the rest a count
+let many = { ...L.emptyLedger(), seq: 1000 }
+for (let k = 0; k < 9; k++) many = L.addItem(many, { text: `ask ${k} ` + 'x'.repeat(120), at: A, source: 'user', asIs: true })
+const few = many
+for (let k = 0; k < 12; k++) many = L.addItem(many, { text: `promise ${k} ` + 'y'.repeat(120), at: A, source: 'promise', asIs: true })
+const rows = l => { const n = L.contextNote(l, A), p = n.match(/^\d+ \(you said/gm) || [], q = n.match(/^\d+ \(asked/gm) || []
+  return `${p.length}+${q.length}+${(n.match(/^\+(\d+) more/m) || [, 0])[1]} ${n.length <= L.NOTE_MAX ? 'fits' : `over:${n.length}`}` }
+const only = { ...many, items: many.items.filter(i => i.source === 'promise') }
+out.push(`note ${rows(many)} ${L.raiseTargets(many, A).map(i => i.id).join(',')} | ${rows(only)} | ${rows(L.markRaised(only, only.items.map(i => i.id), { at: A }))} | ${rows(few)}`)
+out.push(`strip ${JSON.stringify(L.requestText(`${L.contextNote(many, A)}\nand bump the version`))}`)
+console.log(out.join('\n'))
+NODE
+)"
+  lpv() { grep "^$1 " <<< "$lp" | head -1 | cut -d' ' -f2-; }
+  is "a sixth promise: the oldest is still open, listed in the note and named as the one that goes" "open 6 named listed" "$(lpv sixth)"
+  is "...named once: the next note says nothing of it, and it is still open" "silent open same" "$(lpv once)"
+  is "...and a turn that ends without a word of it closes it, saying it was raised; written and read again in between, the same, and not raised twice" \
+     "stale stale silent | over the cap of 5 open promises: raised to the agent, and a turn ended without an answer" "$(lpv leaves)"
+  is "...not a turn that began before it was raised, nor one it was never raised in, nor a judge that did not read it" "open open open" "$(lpv stays)"
+  is "...while the turn it was raised in the middle of does" "stale" "$(lpv midturn)"
+  is "answered, it closes as answered, or stays when the turn reports on it or says it again, and is not raised a second time" \
+     "done done open>open:silent open>open:silent" "$(lpv answered)"
+  is "...and stays when another promise made room" "open" "$(lpv room)"
+  is "an interrupted turn may never have shown it: raised again" "named" "$(lpv esc)"
+  is "the note keeps its size: five promises at most, the raised among them, the rest a count" \
+     "3+3+15 fits 1010,1011,1012 | 5+0+7 fits | 5+0+7 fits | 0+8+1 fits" "$(lpv note)"
+  is "...and quoted back, all of it is stripped from the request" '"and bump the version"' "$(lpv strip)"
+else
+  skip "the ledger: a trim never takes unfinished work, and a promise over the cap is raised first" "node missing"
+fi
+
 # ── an answer in the person's own words closes what it answers, and nothing else does ──────
 # Measured: questions the person had answered in a sentence ("use postgres", "ya está, la
 # rotamos") sat in their queue for weeks, because only a number, the queue's buttons or
@@ -22302,6 +23136,134 @@ NODE
   is "...and none when the words name none: their words are the answer" "done:-:neither, keep the log in memory for now" "$(pwv opt-none)"
 else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
+fi
+
+# ── the ledger: a number says which question, never that it was answered ────────────────────
+# A turn ended on questions 1, 2 and 3, and the person typed a list of NEW work, "1. make the header
+# smaller 2. add a dark theme". Matched by number alone, questions 1 and 2 closed, and the fleet's
+# memory held a request as what the owner had decided, which no lead can take back. The other way
+# round, "si" to three yes-or-no questions closed none of them and became an item of its own. Each
+# row is a table read both ways, in English and Spanish, and prints only what came out wrong: a row
+# that says "none" had every message in it right.
+group "the ledger: a number closes a question only when its words answer it, and a yes answers what a yes can"
+if command -v node >/dev/null 2>&1; then
+  ra="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const now = 20 * 86400000, out = []
+const Q = {
+  yn: 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Should billing-svc keep the webhook log for 30 days?\n3. Should toolbox drop node 18?',
+  sn: 'Tres cosas:\n\n1. ¿Mantengo el export v1 en acme-api?\n2. ¿Guardo el log de billing-svc 30 días?\n3. ¿Quito node 18 de toolbox?',
+  mix: 'Five calls:\n\n1. Should acme-api keep the v1 export?\n2. What should we call the new CLI?\n3. Which store should billing-svc use?\n   a) sqlite\n   b) postgres\n4. Should the export be CSV or JSON?\n5. When should toolbox ship?',
+  varias: 'Cinco cosas:\n\n1. ¿Mantengo el export v1 en acme-api?\n2. ¿Cómo llamamos al nuevo CLI?\n3. ¿Qué base usa billing-svc?\n   a) sqlite\n   b) postgres\n4. ¿El export sale en CSV o JSON?\n5. ¿Cuándo sale toolbox?',
+  pick: 'Two options:\n1. acme-api staging\n2. acme-web preview\nWhich one?',
+  roll: 'Which rollout for acme-web?\n1. staging first (recommended)\n2. straight to production\n3. wait a week',
+  two: 'Two calls:\n\n1. Should acme-api keep the v1 export?\n2. Should toolbox drop node 18?',
+  trio: 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Which store should billing-svc use?\n   a) sqlite\n   b) postgres\n   c) in memory\n3. Should toolbox drop node 18?',
+}
+const held = t => L.captureForYou(L.emptyLedger(), L.turnForYou(t), { at: now - 5000, turnId: 't1' }).ledger
+// what a message closed: the number of each question (its id when it has none) and the option it took
+const shut = (l, said, more = {}) => {
+  const r = L.settleQuestions(l, said, { at: now, choiceTurn: 't1', ...more })
+  return r ? r.ids.map(id => { const i = r.ledger.items.find(x => x.id === id); return (i.n || 'c') + (i.answer.option || '') }).sort().join(',') : '-'
+}
+const table = (name, rows, of = (q, said) => shut(held(Q[q]), said)) =>
+  out.push(`${name} ` + (rows.filter(([q, said, want]) => of(q, said) !== want).map(([q, said, want]) => `${JSON.stringify(said)} on ${q}: ${of(q, said)}, not ${want}`).join(' ; ') || 'none'))
+const open = (q, ...said) => said.map(t => [q, t, '-'])
+
+table('work-en', [...open('yn', '1. make the header smaller 2. add a dark theme', '1. make the header smaller\n2. add a dark theme', '1: make the header smaller\n2: add a dark theme', '1- make the header smaller\n2- add a dark theme',
+  '1. smaller header\n2. dark theme', '1. use a dark theme\n2. drop the old login page', '1. OK button is cut off', '2. all pages need a footer', '2. no dark mode when printing', '1. make the acme-api export faster', '1. the v1 export page is broken'),
+  ...open('mix', '1. make the header smaller\n2. add a dark theme\n3. a dark mode\n4. rename the login page', '1. smaller header\n2. dark theme\n3. bigger font', '3. add postgres to the acme-web docs', '5. update the docs')])
+table('work-es', [...open('sn', '1. achica el header\n2. agrega un tema oscuro', '1. arregla el login 2. modo oscuro', '1. si el login falla muestra el error', '2. todas las páginas necesitan footer', '1.- arregla el login\n2.- modo oscuro', '1. usa un tema oscuro'),
+  ...open('varias', '2. agrega un footer', '3. agrega postgres a los docs de acme-web')])
+table('loose', open('yn', '2 tests fail in the suite', '3 workers died overnight, look at why', '2.4 is out', '2:30 works for the call', 'ok for 2 days', '2 days', 'fix question 2', 'question 2 in the survey has a typo', '2. why?', 'both'))
+table('said-en', [['yn', '1', '1'], ['yn', '1 and 3', '1,3'], ['yn', '1: yes, 2: no', '1,2'], ['yn', '2: no, use JSON', '2'], ['yn', '1. keep v1', '1'], ['yn', '2. 7 days', '2'], ['yn', '2: keep it for 7 days', '2'], ['yn', '3. drop it', '3'], ['yn', '1. not yet', '1'], ['yn', '1. next Friday', '1'], ['yn', '1. yes, but only until June', '1'],
+  ['mix', '3a', '3a'], ['mix', '3 a', '3a'], ['mix', '2. call it Toolbox', '2'], ['mix', '2. Toolbox', '2'], ['mix', '4. JSON', '4'], ['mix', '4. both', '4'], ['mix', '5. next week', '5'], ['mix', '3. neither, keep it in memory', '3']])
+table('said-es', [['sn', '2 y 4', '2'], ['sn', 'sí al 3', '3'], ['sn', 'no al 2', '2'], ['sn', '1. sí\n2. no, 7 días\n3. dale', '1,2,3'], ['sn', '2. déjalo 30 días', '2'], ['sn', '3. todavía no', '3'], ['sn', '1. hazlo', '1'], ['varias', '2. llámalo Toolbox', '2'], ['varias', '4. JSON', '4'], ['varias', '5. el viernes', '5']])
+table('named', [['mix', '3. postgres', '3b'], ['mix', '3. use postgres because it is backed up', '3b'], ['mix', '3. the second one', '3b'], ['varias', '3. la b', '3b'], ['varias', '3. postgres', '3b']])
+// what is on record is all they said: the amount after a comma is no line about question 7
+out.push('record ' + ['2. no, 7 days', '2: no, 7 días y sin backup'].map(t => L.settleQuestions(held(Q.yn), t, { at: now, choiceTurn: 't1' }).ledger.items.filter(i => i.answer).map(i => i.answer.text).join('+')).join(' | '))
+table('line', [['yn', '1 yes 2 no', '1,2'], ['yn', '1. no 2. yes 3. later', '1,2,3'], ['varias', '1. sí 2. Toolbox 3. b', '1,2,3b']])
+table('mixed', [['yn', '1. yes\n2. add a dark theme', '1'], ['yn', '1. fix the login page\n2. yes', '2'], ['mix', '2. call it Toolbox\n3. make the header smaller', '2'], ['sn', '1. sí\n2. agrega un tema oscuro', '1']])
+// a bare yes: every yes-or-no question, and never a which, an either-or, or options
+table('yes', [['yn', 'yes', '1,2,3'], ['yn', 'si', '1,2,3'], ['sn', 'sí', '1,2,3'], ['sn', 'dale', '1,2,3'], ['mix', 'yes', '1'], ['varias', 'si', '1'], ['yn', 'yes to all', '1,2,3'], ['sn', 'sí a todo', '1,2,3']])
+table('yes-not', [...open('mix', '2. yes', '3. yes', '4. yes', '3'), ...open('pick', 'yes', 'sí'), ['mix', 'yes to all', '1'], ['varias', 'sí a todo', '1']])
+table('yes-ok', open('yn', 'ok', 'okay', 'vale'))
+// ...unless the option it means is on the record as the recommended one
+const card = L.claimCards(L.askOwner(L.emptyLedger(), [
+  { question: 'Turn off the old acme-api v1 routes this Friday, or wait a month?', options: { a: 'this Friday', b: 'wait a month' }, recommend: 'a', why: 'Two toolbox scripts still call v1.' },
+  { question: 'Which store should billing-svc use for the webhook log?', options: ['sqlite', 'postgres'], recommend: 'b', why: 'postgres is already backed up.' }], { nowMs: now - 5000 }).ledger, 't1', 0).ledger
+out.push('cards ' + ['yes', 'sí', '1. yes', '1 b', 'ok', '1'].map(t => shut(card, t)).join(' '))
+// how sure it is that the questions were the last thing asked: 'one' is a turn with one question only
+const lone = held('One call:\n\n1. Should toolbox drop node 18?')
+out.push('scope ' + ['all', 'one', ''].map(yes => `${shut(held(Q.yn), 'yes', { yes })}/${shut(lone, 'yes', { yes })}`).join(' '))
+// the one question whose options are numbers
+table('choice', [['pick', '2', 'c2'], ['pick', 'ok go with 2', 'c2'], ['pick', 'la 2', 'c2'], ['pick', '2 but only on staging', 'c2'], ['pick', '1 and 2', 'c']])
+table('choice-not', open('pick', '1. make the header smaller\n2. add a dark theme', 'add 2 more tests', '2 tests fail in the suite', 'page 2 is broken'))
+// a word of address, a please: the same answer with it and without
+table('filler', [['roll', '1 bro', 'c1'], ['roll', '2 pls', 'c2'], ['roll', 'dale bro', 'c1'], ['two', 'dale bro', '1,2'], ['two', 'yes please', '1,2'], ['two', 'sí porfa', '1,2'], ['two', 'hey man, yes', '1,2'], ['two', 'bro 2', '2'], ['trio', '1. yes bro\n2. b pls\n3. not yet man', '1,2b,3'], ['trio', '1 sí porfa, 3 no hermano', '1,3']])
+table('filler-not', [...['yn', 'two', 'trio', 'roll'].flatMap(q => open(q, 'okay bro ship all', 'instala el arreglo', 'si pero mañana', 'ya reinicie la maquina', 'yes bro fix the login', 'dale, arregla el login porfa', 'please add a dark theme', 'bro')),
+  ...['yn', 'two', 'trio'].flatMap(q => open(q, 'no bro', 'ok bro', 'vale bro', 'ok thanks man', '1. bro arregla el queue 2. el boton no sirve', '1. please make the header smaller\n2. bro add a dark theme', '2 pls fix the header', 'bro 2 tests fail'))])
+// one yes said twice, or said to all of them; and "los dos" is two, "a las dos" is a time
+table('twice', [['two', 'si dale', '1,2'], ['two', 'ya bro dale a los dos', '1,2'], ['two', 'yes do both', '1,2'], ['two', 'yes, both of them', '1,2'], ['two', 'yes to both', '1,2'], ['two', 'dale a todo', '1,2'], ['yn', 'yes to all of them', '1,2,3'], ['sn', 'sí, dale a los tres', '1,2,3'], ['trio', 'si dale', '1,3']])
+table('twice-not', [...open('two', 'dale a las dos', 'todo ok', 'all good', 'yes to all but 2', 'do both fixes', 'yes and add a dark theme', 'ya'), ...open('yn', 'yes do both', 'dale a los dos')])
+// a line that says not yet, or the same as the one before it
+table('same', [['trio', '1 si, 2 todo, 3 no todavia', '1,2,3'], ['trio', '1 sí y 3 también', '1,3'], ['trio', '1 yes, 3 too', '1,3'], ['trio', '1 no, 3 tampoco', '1,3'], ['two', '1 sí y 2 también', '1,2'], ['two', '1 no todavía 2 yes', '1,2'], ['trio', 'la 1 dale', '1']])
+table('same-not', [['trio', '2 b, 3 también', '2b'], ['trio', '3 también', '-'], ['trio', '1 sí, 3 tampoco', '1'], ['two', '1. make it blue\n2. también', '-'], ['two', '1 yes but only until June y 2 también', '1'], ['two', 'el 2 de mayo', '-'], ['two', 'la 2 no sirve', '-']])
+// the option of the one question, by its place; and "2 no" turns the second down
+table('place', [['roll', 'la primera', 'c1'], ['roll', 'the first one', 'c1'], ['roll', 'la 1 dale', 'c1'], ['roll', 'the second one pls', 'c2']])
+table('place-not', open('roll', '2 no', 'la 2 no sirve', 'wait', 'la primera pagina no carga', 'the first page is broken', 'production is down', 'primero arregla el login'))
+// what goes on record is what they wrote, filler and all, and what "también" repeats
+const kept = (q, said) => (L.settleQuestions(held(Q[q]), said, { at: now, choiceTurn: 't1' }) || { ledger: { items: [] } }).ledger.items.filter(i => i.answer).map(i => i.answer.text).join(' + ')
+out.push('kept ' + [kept('mix', '2. call it Buddy'), kept('mix', '2. Buddy'), kept('two', 'dale bro'), kept('two', '1 sí y 2 también')].join(' | '))
+// the message, kept as what it asks for
+out.push('asks ' + ['1. make the header smaller 2. add a dark theme', '1. yes\n2. add a dark theme', '1. wait 2 days'].map(t => L.requestAsks(t).join('+')).join(' | '))
+// /ledger tells them to type "2: your answer", and a list of new work typed so closed its rows
+const rows = { ...L.emptyLedger(), seq: 5, items: ['Rotate the acme-web staging key', 'Should billing-svc keep the log for 30 days?'].map((text, k) => ({ id: String(k + 2), text, at: now - 9000, turnId: `o${k}`, state: 'open', source: 'question', via: 'judge' })) }
+const seen = t => (L.answerFromView(rows, t, { at: now, view: { ids: ['2', '3'], yours: 2, chat: 'front' } }) || { ids: [] }).ids.join(',') || '-'
+out.push('view ' + ['1: make the header smaller\n2: add a dark theme', '1: agrega un tema oscuro', '2: next week', '2: fix it next week', '1: done, rotated it'].map(seen).join(' '))
+const two = t => (L.answerFromView(rows, t, { at: now, view: { ids: ['2', '3'], yours: 2, chat: 'front' } }) || { ids: [] }).ids.join(',') || '-'
+out.push('view-plain ' + ['2 bro', '1. done bro', 'dale bro a los dos', 'yes do both', '1: bro arregla el queue\n2: please add a dark theme', 'okay bro ship all'].map(two).join(' '))
+// a judge that pairs a line of new work with the question of its number is held to the same test
+const judged = (said, words) => { const r = L.settleByPerson(held(Q.mix), [{ id: '1', words }], { nowMs: now, said, shown: ['1'] }); return r.ids.join(',') || r.refused.map(x => x.why).join(';') }
+out.push('judge ' + [judged('1. make the header smaller\n2. add a dark theme', 'make the header smaller'), judged('1. keep it until June\n2. add a dark theme', 'keep it until June')].join(' | '))
+console.log(out.join('\n'))
+NODE
+)"
+  rav() { grep "^$1 " <<< "$ra" | head -1 | cut -d' ' -f2-; }
+  is "a numbered list of new work, typed after a turn that asked, closes none of its questions" "none" "$(rav work-en)"
+  is "...nor does one in Spanish" "none" "$(rav work-es)"
+  is "...nor a count, a version, a time, a question back, or \"both\" of three" "none" "$(rav loose)"
+  is "a line that answers still closes its question: the number, a yes or no, the option, a time, an amount, a name" "none" "$(rav said-en)"
+  is "...and in Spanish" "none" "$(rav said-es)"
+  is "an option named by its own word is on record as that option" "none" "$(rav named)"
+  is "an amount after a comma stays in the answer on record, and is no line about question 7" "2. no, 7 days | 2: no, 7 días y sin backup" "$(rav record)"
+  is "answers run together on one line are one each" "none" "$(rav line)"
+  is "one line answers and the next asks for something new: only the first question closes" "none" "$(rav mixed)"
+  is "a bare yes answers every yes-or-no question the turn asked, \"si\" too, and \"yes to all\" does" "none" "$(rav yes)"
+  is "...and no question that asks which, offers two things or lists options" "none" "$(rav yes-not)"
+  is "...and an \"ok\" to several is an acknowledgement" "none" "$(rav yes-ok)"
+  is "...but a card's recommended option is what a yes means; an ok and a bare number pick none" "1a,2b 1a,2b 1a 1b - -" "$(rav cards)"
+  is "a yes speaks to several only when they were the last thing asked, and to none once something else was" "1,2,3/1 -/1 -/-" "$(rav scope)"
+  is "the one question whose options are numbers takes its number as a pick; two of them is both, not the last" "none" "$(rav choice)"
+  is "...and never from a list of new work, a count or a page" "none" "$(rav choice-not)"
+  is "a word of address or a please changes no answer: bro, man, pls, porfa, before or after it" "none" "$(rav filler)"
+  is "...and makes none of a request, a report, a no to several, or itself" "none" "$(rav filler-not)"
+  is "a yes said twice, or said to both or to all, is the one yes" "none" "$(rav twice)"
+  is "...and not with work after it, to two of three, or as a time (a las dos)" "none" "$(rav twice-not)"
+  is "\"no todavía\" answers its own number, and \"también\" says the yes or no of the line before" "none" "$(rav same)"
+  is "...and nothing after an option, a condition or a request, or on its own" "none" "$(rav same-not)"
+  is "the one question's option by its place: la primera, the second one, la 1 dale" "none" "$(rav place)"
+  is "...and not by \"2 no\", which turns it down, a word that answers anything, or a sentence about it" "none" "$(rav place-not)"
+  is "what goes on record is what they wrote, and what \"también\" repeats" \
+     "2. call it Buddy | 2. Buddy | dale bro + dale bro | 1 sí + 2 también (sí)" "$(rav kept)"
+  is "the message is kept as the requests in it, each its own, less a line that only answers" \
+     "make the header smaller+add a dark theme | add a dark theme | 1. wait 2 days" "$(rav asks)"
+  is "/ledger's own colon form: new work closes no row, in either language, and words that answer still do" "- - 3 3 2" "$(rav view)"
+  is "...and the list /ledger printed reads past the same words, and takes no request for it" "3 2 2,3 2,3 - -" "$(rav view-plain)"
+  is "a judge that pairs a line of new work with question 1 is refused; one that quotes an answer is not" \
+     "its line is a request of its own | 1" "$(rav judge)"
+else
+  skip "the ledger: a number closes a question only when its words answer it, and a yes answers what a yes can" "node missing"
 fi
 
 group "fleet-ledger sweep: a dry run says what the person already answered in the chat, and --apply closes exactly that"
@@ -22530,7 +23492,7 @@ const open3 = '2:open,5:open,7:open/2:open,5:open,7:open'
 say('work', ['1. fix the login page\n2. add a dark mode', 'please do these:\n1. fix the login page\n2. add a dark mode', '1. fix the login page', '1- fix the login page',
   '1. use a dark theme\n2. drop the old login page', '3. a dark mode', 'row 3 is misaligned in the table'].filter(t => shut(t) !== open3).map(t => t.replace(/\n/g, ' ')).join('|') || 'none')
 say('said', ['1. yes', '3. b', '2: next week'].map(shut).join(' '))
-say('unlisted', state(L.settlePerson(l, '1', { at: now, choiceTurn: 't7', view: null })))
+say('unlisted', ['1 b', '1'].map(t => state(L.settlePerson(l, t, { at: now, choiceTurn: 't7', view: null }))).join(' '))
 let over = 0, lead = 0, named = 0
 const s = L.ledgerSummary(l, now)
 for (const x of [s, { ...s, judgeFailing: 'reply was not the JSON asked for' }]) for (let c = 2; c <= 140; c++) {
@@ -22560,7 +23522,8 @@ NODE
   is "a numbered list of new work typed after it closes none of its rows, right after or a turn later" "none" "$(ovv work)"
   is "...while \"1. yes\", \"3. b\" and \"2: next week\" answer theirs in both" \
      "2:done,5:open,7:open/2:done,5:open,7:open 2:open,5:open,7:done/2:open,5:open,7:done 2:open,5:done,7:open/2:open,5:done,7:open" "$(ovv said)"
-  is "...and with no list printed, a number is the last turn's as before" "2:open,5:open,7:done" "$(ovv unlisted)"
+  is "...and with no list printed, a number is the last turn's as before; alone, under options, it picks none" \
+     "2:open,5:open,7:done 2:open,5:open,7:open" "$(ovv unlisted)"
   is "the band: fits every width on one row, their count first, /ledger named from 24 columns" "0/0/0" "$(ovv band)"
   is "/ledger at 34 columns has no line past them, nor has its \"all\"" "0/0" "$(ovv narrow)"
   is "someone else's task, an instruction to them and a bare name are nobody's question here, nor a promise" "/0" "$(ovv others)"
@@ -23010,16 +23973,21 @@ fi
 # killed the session and dropped its manifest row, so the second run could not find out
 # where it had been — "could not tell which worktree it was in — nothing removed", with
 # the worktree still on disk. The escalation the tool itself recommends has to work.
-#   `gh` is a stub here: `pr view` answers per branch and `pr list` answers NOTHING,
-# which is exactly the stale-cache moment (fleet-merged prints nothing, "I can't tell").
+#   `gh` is a stub here: asked about ONE branch (`pr view`, `pr list --head`) it answers, and
+# the list of merged ones is NOTHING, which is exactly the stale-cache moment (fleet-merged
+# prints nothing, "I can't tell").
 group "fleet-stop --reclaim after a squash merge"
 if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   SQ="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$SQ/fleet" "$SQ/stub"
   cat > "$SQ/stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  *"pr view feat/squashed"*|*"pr view feat/messy"*) echo MERGED ;;
+  *"pr view feat/squashed"*|*"pr view feat/messy"*) echo "MERGED 1" ;;
   *"pr view"*) echo OPEN ;;
+  *"pr list --head"*headRefOid*)
+    b="$(sed -E 's/.*--head ([^ ]+).*/\1/' <<< "$*")"
+    case "$b" in feat/squashed|feat/messy) st=MERGED ;; *) st=OPEN ;; esac
+    printf '[{"headRefName":"%s","number":1,"state":"%s","headRefOid":"%s"}]\n' "$b" "$st" "$(git rev-parse HEAD)" ;;
 esac
 exit 0
 STUB
@@ -34629,6 +35597,23 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     && mv "$LV/s" "$CLAUDE_CONFIG_DIR/sessions/$PID.json"
   is "live: a leftover note from a reused pid is not believed"      "yes" \
      "$(lyn has_t 'could not be established' "$(lwhy cf-acme-api billing-svc)")"
+  # THE SAME NOTE AS LINUX WRITES IT, its start time in clock ticks. Compared with `ps -o lstart`
+  # it matched no process at all, so nothing here could name a running session's conversation.
+  export FLEET_PROC_ROOT="$LV/proc"
+  lres() { "$ROOT/bin/fleet-hibernate" --resolve cf-acme-api billing-svc 2>/dev/null | cut -d$'\x1f' -f1; }
+  lnote() { jq "$1" "$CLAUDE_CONFIG_DIR/sessions/$PID.json" > "$LV/s" && mv "$LV/s" "$CLAUDE_CONFIG_DIR/sessions/$PID.json"; }
+  LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-svc "$NEW" "$LV/wt" "$LV/new.jsonl" >/dev/null
+  is "live, Linux: a note with this process's start ticks names its conversation" "$NEW" "$(lres)"
+  is "live, Linux: ...and the idle clock is that conversation's"    "1" "$(lidle cf-acme-api billing-svc | cut -d. -f1)"
+  lnote '.procStart = "41234567"'
+  is "live, Linux: a note with another process's ticks is not believed" ":yes" \
+     "$(lres):$(lyn has_t 'could not be established' "$(lwhy cf-acme-api billing-svc)")"
+  # Strict on purpose, where the mod's reload is not: what is asked here ends a process.
+  lnote 'del(.procStart)'
+  is "live: a note that names no start time is not believed"        "" "$(lres)"
+  lnote '.procStart = "70461097"'
+  is "live, Linux: nor one whose start time cannot be read"         "" "$(FLEET_PROC_ROOT="$LV/no-proc" lres)"
+  unset FLEET_PROC_ROOT
   rm -f "$CLAUDE_CONFIG_DIR/sessions/$PID.json"
   # ...and with no evidence at all the session stays up, recorded id or not: the recorded
   # id is exactly the thing that was wrong.
@@ -34832,6 +35817,70 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   rm -rf "$LP"
 else
   skip "a session sleeps on its threshold: a worker at 24h, a lead behind its own switch" "tmux or jq missing"
+fi
+unset CLAUDE_FLEET_WAKE_GRACE
+
+# ── what keeps a session up is its switch, and never that its id could not be read ──
+# On Linux no running session's conversation could be named, and "could not be established" kept
+# every one of them up whatever the switches said. With ids that resolve, the switches are all
+# there is: a lead and a worker idle 25h, on notes as Linux writes them, and each switch in turn.
+group "a session whose id resolves on Linux still sleeps only where its switches say so"
+export CLAUDE_FLEET_WAKE_GRACE=0
+LX="$(mktemp -d "$TEST_RUNS.$$.lxsw.XXXXXX")"
+if [ -d "$LX" ] && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  LX="$(cd "${LX:?}" && pwd -P)"
+  export CLAUDE_FLEET_DIR="$LX/fleet" CLAUDE_CONFIG_DIR="$LX/cfg" FLEET_PROC_ROOT="$LX/proc"
+  mkdir -p "$CLAUDE_FLEET_DIR" "$CLAUDE_CONFIG_DIR" "$LX/wt" "$LX/home"
+  jq -n --arg d "$LX/wt" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({type:"user",message:{role:"user",content:"x"},
+    timestamp:new Date(Date.now()-25*3600000).toISOString()})+"\n")' "$LX/tr.jsonl"
+  lx() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK HOME="$LX/home" "$ROOT/bin/fleet-hibernate" "$@"; }
+  lxup() { for s in master billing-svc; do tmux -L cf-acme-api has-session -t "=$s" 2>/dev/null && printf '%s ' "$s"; done; }
+  # The plan's answer for both: master=<would it sleep> billing-svc=<...>
+  lxplan() { lx -s cf-acme-api --json "$@" 2>/dev/null | jq -r 'sort_by(.slot) | reverse | map("\(.slot)=\(.would_sleep)") | join(" ")'; }
+  lxwhy() { lx -s cf-acme-api --json --pressure --dry-run 2>/dev/null | jq -r --arg s "$1" '.[] | select(.slot==$s) | .why'; }
+  n=0
+  for s in master billing-svc; do
+    n=$((n+1)); id="cccccccc-$n$n$n$n-4111-8111-000000000001"
+    jq -n --arg id "$id" --arg s "$s" --arg tr "$LX/tr.jsonl" --arg cwd "$LX/wt" '{session_id:$id, sock:"cf-acme-api", slot:$s,
+      cwd:$cwd, folder:"wt", branch:"main", status:"ready", transcript:$tr, ts:0}' > "$CLAUDE_FLEET_DIR/$id.json"
+    tmux -L cf-acme-api new-session -d -s "$s" -c "$LX/wt" -x 80 -y 24 "sleep 600" 2>/dev/null
+    wait_for 5 "the $s pane" "tmux -L cf-acme-api list-panes -t '$s'"
+    LIVE_TICKS=7046109$n "$ROOT/test/helpers/live-session.sh" cf-acme-api "$s" "$id" "$LX/wt" "$LX/tr.jsonl" >/dev/null
+  done
+  is "Linux: both conversations are known" "cccccccc-1111 cccccccc-2222" \
+     "$(for s in master billing-svc; do lx --resolve cf-acme-api "$s" 2>/dev/null | cut -c1-13; done | paste -sd' ' -)"
+
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1; rc=$?
+  lx -s cf-acme-api --pressure >> "$LX/out" 2>&1; rc="$rc $?"
+  is "no hibernate.enabled: --apply and --pressure refuse, and nothing sleeps" "1 1 master billing-svc " "$rc $(lxup)"
+
+  touch "$CLAUDE_FLEET_DIR/hibernate.enabled"
+  is "hibernate.enabled alone: the worker would sleep, the lead never"  "master=false billing-svc=true" "$(lxplan)"
+  is "...under --pressure too"                                         "master=false billing-svc=true" "$(lxplan --pressure --dry-run)"
+  is "...and the reason is the leads switch, not an id nobody could read" "1" "$(grep -c 'the leads switch is off' <<< "$(lxwhy master)" || true)"
+
+  # The same two sessions in a fleet dir of their own, for the end: a switch is never taken back.
+  mkdir -p "$LX/fleet-leads-off"; cp "$LX/fleet"/*.json "$LX/fleet/hibernate.enabled" "$LX/fleet-leads-off/"
+
+  touch "$LX/fleet/hibernate-leads.enabled"
+  is "hibernate-leads.enabled: now the lead would too"                  "master=true billing-svc=true"  "$(lxplan --pressure --dry-run)"
+  touch "$LX/fleet/cf-acme-api.billing-svc.stays-up"
+  is "<sock>.<slot>.stays-up wins for the session it names"             "master=true billing-svc=false" "$(lxplan --pressure --dry-run)"
+  touch "$LX/fleet/cf-acme-api.lead-stays-up"
+  is "<sock>.lead-stays-up wins over the leads switch"                  "master=false billing-svc=false" "$(lxplan --pressure --dry-run)"
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1; lx -s cf-acme-api --pressure >> "$LX/out" 2>&1
+  is "...and for real, by --apply and --pressure alike, both are still up" "master billing-svc " "$(lxup)"
+  # For real, last: it ends a pane.
+  export CLAUDE_FLEET_DIR="$LX/fleet-leads-off"
+  lx -s cf-acme-api --apply > "$LX/out" 2>&1
+  is "for real, with the leads switch off: the worker sleeps, the lead is up" "master " "$(lxup)"
+  is "...on its own conversation" "cccccccc-2222-4111-8111-000000000001" "$(cut -f2 "$LX/fleet-leads-off/cf-acme-api.billing-svc.asleep" 2>/dev/null)"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+  unset CLAUDE_FLEET_DIR CLAUDE_CONFIG_DIR FLEET_PROC_ROOT
+  rm -rf "${LX:?}"
+else
+  skip "the switches on Linux" "tmux, jq or node missing"
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
@@ -35214,6 +36263,15 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   is "work: --apply by name refuses"            "1:yes" "$?:$(wpup)"
   wp "$WD" -s cf-acme-api --pressure > "$WP/out" 2>&1
   is "work: --pressure refuses"                 "1:yes" "$?:$(wpup)"
+  # The rule is about the directory, and it has to stay the thing that decides. On Linux no id
+  # ever resolved, so there a second reason held every session up and would have hidden its loss.
+  export FLEET_PROC_ROOT="$WP/proc"
+  LIVE_TICKS=70461097 "$ROOT/test/helpers/live-session.sh" cf-acme-api billing-svc "$WPID" "$WP/wt" "$WP/tr.jsonl" >/dev/null
+  is "work, Linux: its conversation is known"   "$WPID" "$(wp "$WD" --resolve cf-acme-api billing-svc 2>/dev/null | cut -d$'\x1f' -f1)"
+  wp "$WD" -s cf-acme-api --pressure > "$WP/out" 2>&1
+  is "work, Linux: ...and --pressure still refuses" "1:yes" "$?:$(wpup)"
+  wp "$WD" -s cf-acme-api --apply > "$WP/out" 2>&1
+  is "work, Linux: ...and so does --apply"      "1:yes" "$?:$(wpup)"
   ln -s "$WH/.claude" "$WP/alias"
   wp "$WP/alias/fleet" -s cf-acme-api --apply > "$WP/out" 2>&1
   is "work: ...through any spelling of its dir" "1:yes" "$?:$(wpup)"
@@ -35228,7 +36286,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
      "$(wpyn grep -q 'threshold: (dry run) would: fleet-hibernate -s cf-acme-api --apply' <<< "$(wpgov "$PD")")"
 
   tmux -L cf-acme-api kill-server 2>/dev/null
-  unset CLAUDE_CONFIG_DIR
+  unset CLAUDE_CONFIG_DIR FLEET_PROC_ROOT
   rm -rf "${WP:?}"
 else
   skip "the work profile is never hibernated" "tmux, jq or node missing"
@@ -35706,6 +36764,14 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   hb_bg "Mon Jan  1 00:00:00 2024"
   is "a bg note from another process does not veto"         "no"  "$(hb_has 'background process' "$("$ROOT/bin/fleet-hibernate" -s cf-toolbox --idle-hours 0 --json 2>/dev/null | jq -r '.[0].why')")"
   hb_bg_off
+  # The same two on Linux, where the note's start time is clock ticks.
+  export FLEET_PROC_ROOT="$HB/proc"
+  hb_bg 70461097; mkdir -p "$FLEET_PROC_ROOT/$HB_BGPID"
+  printf '%s (claude) S 1 1 1 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 70461097 740\n' "$HB_BGPID" > "$FLEET_PROC_ROOT/$HB_BGPID/stat"
+  is "Linux: a live bg process's note vetoes the sleep"     "yes" "$(hb_has 'background process' "$(hb_plan why)")"
+  jq '.procStart = "41234567"' "$CLAUDE_CONFIG_DIR/sessions/$HB_BGPID.json" > "$HB/s" && mv "$HB/s" "$CLAUDE_CONFIG_DIR/sessions/$HB_BGPID.json"
+  is "Linux: ...and one with another process's ticks does not" "no" "$(hb_has 'background process' "$("$ROOT/bin/fleet-hibernate" -s cf-toolbox --idle-hours 0 --json 2>/dev/null | jq -r '.[0].why')")"
+  hb_bg_off; unset FLEET_PROC_ROOT
 
   # ── 4. a wake follows a marker written before any of this ──
   tmux -L cf-toolbox kill-server 2>/dev/null
@@ -36530,7 +37596,7 @@ fi
 # The summary is derived now; this keeps the LIST honest.
 group "install list covers every command"
 # deliberately not linked: invoked by their parent, not by a user on PATH
-NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs fleet-reap.mjs"
+NOT_LINKED="fleet-secret.mjs fleet-connect.mjs fleet-grid.mjs fleet-serve.mjs npx-install.mjs fleet-digest.mjs fleet-jarvis.mjs fleet-experimental.mjs fleet-accounts.mjs fleet-know.mjs fleet-know-event.mjs fleet-know-lookfirst.mjs fleet-find.mjs fleet-seq.mjs fleet-ghost.mjs fleet-telegram.mjs fleet-voice.mjs fleet-transcribe.mjs fleet-hold.mjs fleet-batch.mjs fleet-send-file.mjs fleet-relay-answer fleet-paired-reply.mjs fleet-attach.mjs fleet-occupants.mjs fleet-reap.mjs"
 for f in "$ROOT"/bin/*; do
   b="$(basename "$f")"
   case " $NOT_LINKED " in *" $b "*) continue ;; esac
@@ -40275,6 +41341,36 @@ fi
 # codex-here the lead resumes the intruder, the live one and the claimed one; without the
 # hook's block nothing is logged; with fleet-restart's sid_for back on `sort -rn` the reopen
 # takes the intruder.
+group "a note says which conversation a pid holds, by its start time on either platform"
+# lib/slot-claim.mjs holders(): what stops a second pane opening a conversation a running process
+# has. It read a Linux note's clock ticks against `ps -o lstart`, so there nothing was ever held.
+# What cannot be told is HELD: a wrong "free" puts two writers on one transcript.
+NH="$(mktemp -d "$TEST_RUNS.$$.held.XXXXXX")"
+if [ -d "$NH" ] && command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  mkdir -p "$NH/cfg/sessions" "$NH/proc"
+  sleep 600 & NHP=$!
+  mkdir -p "$NH/proc/$NHP"
+  printf '%s (claude) S 1 1 1 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 70461097 740\n' "$NHP" > "$NH/proc/$NHP/stat"
+  nheld() {   # procStart, or nothing for a note without one; another /proc -> held | free
+    jq -n --argjson p "$NHP" --arg st "$1" '{pid:$p, sessionId:"eeeeeeee-1111-4111-8111-000000000001", cwd:"/"} + (if $st == "" then {} else {procStart:$st} end)' \
+      > "$NH/cfg/sessions/$NHP.json"
+    FLEET_PROC_ROOT="${2:-$NH/proc}" node --input-type=module -e "
+      const { holders } = await import('$ROOT/lib/slot-claim.mjs');
+      console.log(holders({ cfgs: ['$NH/cfg'] }).has('eeeeeeee-1111-4111-8111-000000000001') ? 'held' : 'free');" 2>&1
+  }
+  is "Linux: a note with the pid's start ticks holds its conversation" "held" "$(nheld 70461097)"
+  is "Linux: ...and a reused pid's does not"                          "free" "$(nheld 41234567)"
+  is "macOS: a note with the pid's start date holds it"               "held" "$(nheld "$(LC_ALL=C TZ=UTC ps -o lstart= -p "$NHP")")"
+  is "macOS: ...and a reused pid's does not"                          "free" "$(nheld "Mon Jan  1 00:00:00 2024")"
+  is "a note that names no start time is believed here"               "held" "$(nheld "")"
+  is "...and so is one whose start time cannot be read"               "held" "$(nheld 70461097 "$NH/no-proc")"
+  kill "$NHP" 2>/dev/null; wait "$NHP" 2>/dev/null
+  is "a note of a process that is gone holds nothing"                 "free" "$(nheld "")"
+  rm -rf "${NH:?}"
+else
+  skip "what a note holds" "node or jq missing"
+fi
+
 group "one conversation, one slot"
 if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   OC="$(cd "$(mktemp -d "$TEST_RUNS.$$.slot.XXXXXX")" && pwd -P)"
@@ -45110,6 +46206,10 @@ fi
 # break at a time, on the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the
 # command line, a server's hold being ignored, a password's text being sent, and each rule of the
 # order, the ask, the fight, the Esc and the typing wait.
+# A no to the person's mouse alone is told as that, and a no to anything else as it always was
+# (lib/ghost-guard.mjs mouseOnly). Red with every no strict, with every no the mouse's, with one act
+# enough instead of all, with the act told by its words, and with each reason to stay strict taken out
+# (the press's words, paying, no name, Delete, a key after the first, the owner's rule).
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -46114,9 +47214,12 @@ group "Ghosts: any number of requests wait on the owner, and one goes only when 
 # ANSWERED that goes. 11 of the 13 rows were red on the tree before it. Red too with the list cut to
 # its newest forty (10), cut by place instead of by answer (1), a second card for the same call (4),
 # the unspent Allow once cut to forty (1), a cap of three (9), and a day-old one dropped (4).
+# And a no to the person's mouse, hours after it was asked: 1 of its 3 rows was red before it, one with
+# the owner's rules left out of the answer or every no the mouse's, and one with an answered box taken
+# for one that still waits.
 GWT="$(mktemp -d "$TEST_RUNS.$$.waiting.XXXXXX")"
 node "$ROOT/test/helpers/ghost-waiting-check.mjs" > "$GWT/rows" 2> "$GWT/err"
-is "waiting helper emits every row" "13" "$(wc -l < "$GWT/rows" | tr -d ' ')"
+is "waiting helper emits every row" "16" "$(wc -l < "$GWT/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GWT/rows"
@@ -46430,6 +47533,41 @@ if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v
   rm -rf "$HD"
 else
   skip "a held PR does not go in" "git, jq or node missing"
+fi
+
+# ── several PRs through one CI run (bin/fleet-batch) ─────────────────────────
+# test/helpers/batch-check.mjs is a GitHub on disk: a bare origin whose pull requests are real
+# branches, and a `gh` (test/helpers/batch-gh.mjs) that answers in the shapes the real one was read
+# to have and derives the CI's verdict from the tree that was pushed. The real command runs against
+# it. Asserted is what the base's history holds and what `gh` was called with. Two groups, because
+# one of them is about what must NOT get through: the command merges from inside a process the merge
+# guard never sees, so each refusal is asked for BEFORE anything is pushed.
+group "fleet-batch: several PRs through one CI run, merged when it is green, and the right one named when it is not"
+if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" table plan green anyCheck ruleset headMoved baseMoved baseMovedConflict baseMovedHalfway \
+    lastTree red redHalfMoved clash clashHalves clashOnNewBase flaky baseRed > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 97 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "fleet-batch, a batch from start to end" "git, jq or node missing"
+fi
+group "fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none"
+if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" guard guardGone front crash halfway admin ownChecks over halves leftovers hooks > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 89 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "fleet-batch, refusals and crashes" "tmux, git, jq or node missing"
 fi
 
 # ── the ledger keeps no pasted secret ────────────────────────────────────────
@@ -46758,6 +47896,25 @@ if command -v jq >/dev/null 2>&1; then
   is "WSL, fleet worker, done -> the Windows toast"       "powershell.exe" "$(gpfire w1 Stop '' wsl)"
   is "WSL, ghost, done -> no toast"                       ""          "$(gpfire gw Stop '' wsl)"
   is "WSL, ghost, needs you -> no toast"                  ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash' wsl)"
+  # WORKERS SILENCED, LEADS NOT (popup-workers-off). The rows above are the other half: without
+  # the file the same w1 pops. A session with no socket is outside every fleet and still pops.
+  mkdir -p "$GP/home/.config/ghostfleet"; : > "$GP/home/.config/ghostfleet/popup-workers-off"
+  printf 'sublead\n' > "$GP/fleet/cf-gp.kid.parent"
+  printf 'w1\n' > "$GP/fleet/cf-other.kid.parent"       # a sub-lead on ANOTHER socket is not one here
+  is "workers off: a worker, done -> no popup"            ""          "$(gpfire w1 Stop '')"
+  is "workers off: a worker, needs you -> no popup"       ""          "$(gpfire w1 Notification 'Claude needs your permission to use Bash')"
+  is "workers off: ...and its status is still recorded"   "need-you"  "$(jq -r .status "$GP/fleet/s-w1.json" 2>/dev/null)"
+  is "workers off: a sub-lead's child -> no popup"        ""          "$(gpfire kid Stop '')"
+  is "workers off: WSL, a worker, done -> no toast"       ""          "$(gpfire w1 Stop '' wsl)"
+  is "workers off: the master, done -> the popup"         "osascript" "$(gpfire master Stop '')"
+  is "workers off: the master, needs you -> the popup"    "osascript" "$(gpfire master Notification 'Claude needs your permission to use Bash')"
+  is "workers off: a sub-lead, done -> the popup"         "osascript" "$(gpfire sublead Stop '')"
+  : > "$GP/calls"
+  printf '{"hook_event_name":"Stop","session_id":"s-solo","cwd":"%s","message":""}' "$GP/home" \
+    | env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT HOME="$GP/home" PATH="$GP/stub:$PATH" \
+          CLAUDE_FLEET_DIR="$GP/fleet" CLAUDE_FLEET_KNOW=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  sleep 1
+  is "workers off: a claude outside any fleet -> the popup" "osascript" "$(sed 's/ .*//' "$GP/calls" | tr '\n' ' ' | sed 's/ $//')"
   is "the ghost still records its status (the last turn needed it)" "need-you"     "$(jq -r .status "$GP/fleet/s-gw.json" 2>/dev/null)"
   rm -rf "${GP:?}"
 else

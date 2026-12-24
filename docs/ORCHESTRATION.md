@@ -61,6 +61,7 @@ which is what keeps a long-running or restarted lead from getting lost:
 | **stop one thing** a session left | `fleet-ports stop :5173` · `fleet-ports stop <pid>` · `fleet-ports stop <container>` · `fleet-ports stop <simulator UDID or name>` — one item, never a pattern: TERM to the pid the scan captured after re-reading its start time and command, `docker stop <id>`, or `xcrun simctl shutdown <udid>`. Exit 0 stopped, 1 still running, 3 refused. `fleet-ports stop --kill <pid>` only after a TERM from here left that same process running. Refused: another profile's, the work profile's, an agent's own socket, and anything not tied to a session or project of this profile. Nothing is restarted. Details on the desktop at localhost offers the same per row, behind a modal; the phone and a paired host never can |
 | run a **heavy job** (a suite, a gate, a dev server) without overloading the machine | `fleet-lease suite -- ./test/run.sh` · kinds `suite` (or `gate`), `dev`, `port`, `db` — waits its turn and says why on stderr; [details](#leases--a-heavy-job-waits-its-turn) |
 | who **holds** a lease, who **waits**, and the machine's load | `fleet-lease list` |
+| test **several reviewed PRs in one CI run** and merge them when it is green | `fleet-batch <pr> <pr> …` (a dry run) · `--go` · `fleet-batch step <id>`; [details](#batched-prs--several-reviewed-prs-through-one-ci-run) |
 
 ### Nested leads — a worker can run its own workers
 
@@ -307,6 +308,76 @@ fleet-review round <PR> --findings <f>
   before a merge, and the guard is what holds it.
 - **What it is not:** a sandbox. A merge from the GitHub web UI, a script outside a fleet
   session, or a token used by hand is not seen. Branch protection is the server's half.
+
+### Batched PRs — several reviewed PRs through one CI run
+
+Merging a queue of small PRs one at a time costs a CI round each, and two PRs that are green
+apart can still break the base together. `fleet-batch` tests them as one: it merges them on a
+throwaway branch, lets the project's own CI run on that, and merges each PR when it is green.
+
+```
+fleet-batch 11 12 13            a dry run: who qualifies, who does not and why, do they merge together
+fleet-batch 11 12 13 --go       push batch/<id>, open a DRAFT PR for the CI, return
+gh pr checks <draft> --watch    in the background: one wake when it ends
+fleet-batch step <id>           the next move: merge, re-run, split, or "still running"
+fleet-batch status [<id>]       read the checks once and say where it is; changes nothing
+fleet-batch stop <id>           give it up for good: close what it opened, delete what it pushed
+```
+
+**Use it** when two or more reviewed PRs wait for the same branch, above all when they touch the
+same area. **Not** for one PR (it has a CI run of its own, and the command says so), nor for one
+that has to go in now: a red batch takes several rounds to name who broke it.
+
+- **Who qualifies.** Open, not a draft, the same base as the first, no conflict, no failed check of
+  its own, not held, and,
+  where the [review gate](#the-review-gate--no-merge-without-an-independent-review) is on, a PASS
+  at its present head. The rest are left out and named, and so is one that conflicts with an
+  earlier one, with the files. It works in a temporary worktree, never in your checkout.
+- **Who may run it.** Whoever may merge those PRs, by asking the same guard and not by a copy of
+  its rules: for each PR, `hooks/fleet-guard.sh` is given the merge it would have judged, before
+  anything is pushed and again before each merge. So a worker is refused unless "workers can
+  merge" is on for it, a sub-lead gets its own children's PRs into its own branch, and a hold
+  placed while the CI ran stops it. No answer from the guard is a refusal. A person at their own
+  terminal is no worker; holds and the review gate count for them too.
+- **`step`** does one thing and returns. It is safe to run twice, and after a crash: what is about
+  to happen is written down first, in `<fleet dir>/batches/<id>.json`, and GitHub is asked whether
+  it did.
+- **Green** is every check the base requires, found by name, since a job that waits for others is
+  not on GitHub until they end; where none is required, every check, with every workflow run
+  ended. Then every head and the base are asked for again. A PR whose head moved was not tested:
+  the whole batch is refused and nothing merged. A base that moved: the batch is tested again on
+  the new tip. Otherwise each PR is squashed at the head that was tested, with its own title and
+  body as the message. A refusal halfway stops there and says which are in; `step` goes on from
+  it. At the end the base's tree is compared with the one that was tested.
+- **Red**: the failed jobs are re-run once, and one that then passes is said to be flaky and blames
+  nobody. Still red, the batch is split in halves until one PR is named. Two halves that are green
+  apart are named as a clash: the pair, or both halves when they are bigger, without a guess at
+  which. A base that is red on the same check is said instead, and nobody is blamed. Nothing of a
+  red batch is merged by itself: a half that came out green has its own
+  `fleet-batch step <id>-a`, which checks everything again.
+- **Over is for good.** After `stop`, or after a head that moved refused the whole batch, no `step`
+  merges any of it: not the batch, not a half that was green, not with `--admin`, and not if the head
+  is put back. It says what had gone in before and how to start a new one.
+- **What it leaves.** Nothing: the draft PRs are closed and their branches deleted, only those named
+  `batch/<id>` and only while they are at what it pushed.
+
+**What it does not do.**
+
+- **It does not replace a check your branch protection wants on each PR.** GitHub looks at the PR's
+  own head, so a PR whose own checks are red or still going reads `BLOCKED`, and `step` says so before
+  the first merge instead of halfway. The batch saves those rounds only where your rights let you
+  pass them: `fleet-batch step <id> --admin`, typed by you and never added by itself. It lifts
+  GitHub's block and none of the checks above, **nor a check of the PR's own that has failed**: the
+  batch proves the merged code, not the PR's title and body, which become the message on the base.
+  Such a PR is left out at the start and refused before its merge, by name, until the check is mended
+  or re-run. What `--admin` does go past is a check still going or never reported, and `step` says
+  which, for each PR. A cancelled check counts as failed, so do not cancel a PR's own run to make
+  room for the batch. Where a branch must also be up to date before it merges, only the first goes in
+  without `--admin`.
+- It needs a CI that runs on **draft** pull requests. One that skips them never reports, and
+  `step` says that too.
+- It does not review, and it does not tell you that nobody did where the gate is off, beyond one line.
+- It does not see a clash the CI has no test for.
 
 ### Dev-stack slots — one integer per checkout
 

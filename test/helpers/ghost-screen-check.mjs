@@ -183,12 +183,48 @@ is('… and for typing, without the text', 'Use the mouse and keyboard for a few
 is('… and for a shortcut a field takes as editing, which holds nothing on its own: the keys, not typing',
    'Use the mouse and keyboard for a few seconds in "Stand-in invoices" to press Ctrl+A in "Cliente"',
    M.actPlain(firstAct(G.screenDecide(hands({ action: 'type', target: field('Cliente'), window: W, keys: ['ctrl+a'], length: 0 }), {}))));
-is('told no, the ghost says in one line what it could not do and does not try another way', true,
-   /said no to: Use the mouse and keyboard.*Do not do it, and do not try another way to do the same thing\. Say in one short line, in the owner's language, what you could not do\./.test(M.holdNote({ id: 'h2', acts: [firstAct(handsHeld)] }, 'no', [])));
+// DON'T, SAID TO THE PERSON'S MOUSE, is a no to the mouse. A ghost told not to try another way either
+// dropped a whole job over one step. The note is made as lib/ghosts.mjs answerHold makes it, from the
+// acts as the hold keeps them. `mouse`: only the mouse is refused; `strict`: the thing is.
+const STRICT = /Do not do it, and do not try another way to do the same thing\. Say in one short line, in the owner's language, what you could not do\.$/;
+const MOUSE = /That no is to their mouse and keyboard, not to the job\./;
+const noTo = (acts, rules = []) => { const kept = acts.map(G.actOf); return M.holdNote({ id: 'h2', acts: kept }, 'no', rules, { mouse: G.mouseOnly(kept, rules) }); };
+const kindOf = (n) => (STRICT.test(n) && !MOUSE.test(n) ? 'strict' : MOUSE.test(n) && !/do not try another way/.test(n) ? 'mouse' : `neither: ${n}`);
+const refused = (press, rules) => kindOf(noTo(G.screenDecide(hands(press), {}).acts, rules));
+const onKeys = (name, kind, keys) => ({ action: 'type', target: { name, type: kind, editable: kind === 'Edit' }, window: W, keys, text: '' });
+const mouseNote = noTo(handsHeld.acts);
+is('told no to the person\'s mouse, the ghost leaves it, does not ask again, goes on in the background within its rules, and says in one line what could not be done',
+   [true, true, true, true, true, true, true],
+   [/said no to: Use the mouse and keyboard .* to click "Guardar"\. That no is to their mouse and keyboard, not to the job\./, /Do not use them for it, and do not ask for them again for it: the same press made again would ask/,
+    /Carry on with the job, as the owner's latest message leaves it, in the background/, /another way is fine here, where your usual rules allow it/,
+    /if that press was itself to send, pay, delete or issue something, the no is to that too, whichever way/,
+    /If no way is left, say in one short line, in the owner's language, what could not be done/, /A later message from the owner is a new request\.$/].map(re => re.test(mouseNote)));
+is('… for a click, for typing into a field, and for Enter in an address bar alike', ['mouse', 'mouse', 'mouse', 'mouse'],
+   [refused(click('Guardar')), refused(type(field('Cliente'), 'secret words')), refused(type(field('Email'), 'heron')), refused(onKeys('Address and search bar', 'Edit', ['enter']))]);
+is('… but told no to one for a press that sends, issues, deletes, voids or pays, the thing itself is refused, whichever way', Array(8).fill('strict'),
+   ['Enviar al cliente', 'Send', 'Emitir', 'Eliminar', 'Delete', 'Cancel order', 'Pagar', 'Pay now'].map(n => refused(click(n))));
+is('… and for one with no name, one named so only by its tooltip, and Enter in a field to send with', ['strict', 'strict', 'strict'],
+   [refused(click('')), refused(click('', { help: 'Enviar' })), refused(onKeys('Message', 'Edit', ['enter']))]);
+is('… and for Delete on a list, after another key too, where the hold keeps only the first; in a field it deletes a letter', ['strict', 'strict', 'strict', 'mouse', 'mouse'],
+   [refused(onList(['delete'])), refused(onList(['ctrl+a', 'delete'])), refused(onList(['cmd+backspace'])), refused(onKeys('Cliente', 'Edit', ['ctrl+a', 'delete'])), refused(onKeys('Cliente', 'Edit', ['delete', 'enter']))]);
+is('… and for one under a click rule of the person\'s own, once they confirmed it', ['strict', 'mouse', 'mouse'],
+   [refused(click('Imprimir factura'), ruleOn.rules), refused(click('Imprimir factura'), ruleOn.rules.map(r => ({ ...r, state: 'proposed' }))), refused(click('Guardar'), ruleOn.rules)]);
+const plainHands = firstAct(handsHeld);
+is('a no to anything else says what it always did: a press in the background, a command, a request, a browser press, a sign-in', Array(6).fill('strict'),
+   [firstAct(held), { ...firstAct(held), name: 'Guardar' }, { kind: 'program', program: 'mail', reasons: ['message'] }, { kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/orders', reasons: ['data'] },
+    { kind: 'browser', action: 'click', origin: 'https://acme.example', name: 'Save', role: 'button', reasons: ['submit'] },
+    { kind: 'browser', action: 'click', origin: 'https://acme.example', name: 'Continue', role: 'button', signin: 's1', login: '/login', page: 'acme.example/login', reasons: ['login'] }].map(x => kindOf(noTo([x]))));
+is('… and so does one that mixes the mouse with any other act, or holds nothing', ['strict', 'strict', 'mouse', false],
+   [kindOf(noTo([plainHands, { kind: 'program', program: 'mail', reasons: ['message'] }])), kindOf(noTo([firstAct(held), plainHands])), kindOf(noTo([plainHands, plainHands])), G.mouseOnly([])]);
+is('… and the words of an act decide nothing: one named like the mouse, or with its reason, is not it', ['strict', 'strict'],
+   [kindOf(noTo([{ ...firstAct(held), name: 'Use the mouse and keyboard' }])), kindOf(noTo([{ kind: 'program', program: 'mail', reasons: ['hands'] }]))]);
+is('… and a yes to the mouse is told as before', [true, true], ['once', 'always'].map(k => M.holdNote({ id: 'h2', acts: [plainHands] }, k, [], { mouse: true }) === M.holdNote({ id: 'h2', acts: [plainHands] }, k, [])));
 const md = M.claudeMd({ name: 'Steady Heron', screen: true });
 is('the ghost\'s CLAUDE.md says the screen works in the background, how to retry, and what an Esc means', [true, true, true, true, false],
    [/Everything is done in the background first/.test(md), /nothingHappened: true/.test(md), /"paused: the person pressed Esc"/.test(md), /asks? the owner for their mouse and keyboard/.test(md),
     /When they move the mouse/.test(md)]);
+is('… and that a no to the mouse alone leaves the job to go on without it', true,
+   /When the answer says only the mouse and keyboard were refused, go on with the job in the background without them\./.test(md.replace(/\s+/g, ' ')));
 
 // ── the hop: WSL to powershell.exe ────────────────────────────────────────────────────────────
 is('off Windows, off WSL and off a Mac there is no screen, and it says so', true, /no screen to use/.test(helperCommand({ platform: 'linux', wsl: false }).error || ''));

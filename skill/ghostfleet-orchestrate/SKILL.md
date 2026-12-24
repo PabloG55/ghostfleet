@@ -367,6 +367,7 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | see live sessions + status | `fleet-list` |
 | check who needs you / what finished | `fleet-inbox` — its footer also names worktrees whose PR merged and are safe to reclaim |
 | a worker is done for good | `fleet-stop --reclaim <session>` — stops it AND removes its worktree when safe, or keeps it and says why. One call, not stop-then-remove: the worktree path is read from the live session, and a two-step teardown leaves a window for the session to come back |
+| retire every finished worker at once | `fleet-clean --finished` — who is finished, what each frees, and why each other one stays; add `--go` to retire them one at a time. From the main checkout. A locked worktree stays, with its reason |
 | a NEW task | `fleet-spawn <name> [--reuse <free worktree>] --kind <verify\|ci\|docs\|video\|build> [--role verifier\|gate] [--at <sha\|ref\|pr:N>] --prompt "<self-contained brief>"` — always a new session |
 | the project's standing rules (added to every brief) | `fleet-project rules <project>` to read them; the owner changes them (`add`, `rm <n>`, `edit`). Never re-type them into a brief |
 | a follow-up on the SAME PR (red CI, a review note) | `fleet-send <session> "<follow-up>"` — refused for a worker whose task already shipped; `--anyway` only for same-work follow-ups |
@@ -378,6 +379,7 @@ Help it: don't over-fan-out, and **park idle/expensive workers yourself**:
 | **look at what was built** | `fleet-look.mjs <url \| file.html \| file.pdf>` — renders it and prints a PNG path; `Read` that path to actually see it. `--tree` for the accessibility tree |
 | **have another model read your diff** | `fleet-review` — runs the reviewing CLI's own non-interactive review. Defaults to uncommitted changes, else this branch against the integration branch, and to an agent OTHER than yours. Exactly one of the three ships a review; the rest say so rather than faking one |
 | **see a PR's review-gate record** | `fleet-review status <PR>` — every round, and whether a pass stands at the current head (exit 0) or not (exit 1). `fleet-review round <PR> --findings <file>` / `pass <PR>` / `stuck <PR> "<why>"` are the worker's half |
+| **merge several reviewed PRs through ONE CI run** (you are the lead) | `fleet-batch <pr> <pr> …` — a dry run: who qualifies and why not. `--go` starts it and returns; watch its draft PR in the background, then `fleet-batch step <id>` merges, re-runs or splits. Holds and the review gate count as for any merge. Add `--admin` to a step only when the human said so |
 | **photograph a flow for a human to approve** *(experimental — off unless `fleet-experimental enable shots`)* | `fleet-shots --flow <f.json>` — walks the steps, shoots each one, records the REQUESTS it made, and writes a folder whose `index.html` opens with no server. A 404 behind a page that looks right is the thing this catches and a screenshot cannot |
 | reuse a free worktree | `fleet-spawn <name> --reuse <worktree> [--prompt "…"]` |
 | recycle a worktree onto a new branch | `fleet-spawn <name> --reuse <wt> --branch <new> --from <base>` |

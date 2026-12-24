@@ -295,6 +295,10 @@ and `--pressure --dry-run` is what the pressure pass would take.
 plan is empty and `--apply` and `--pressure` refuse, whatever switch files are there. A wake is
 still allowed there, so a session slept before this rule can come back.
 
+**On Linux it did nothing until now.** No running session's conversation could be named there, and
+one that cannot be named is never slept, so these switches were on without effect. They take
+effect now: look at which of the files above exist before you update a Linux machine.
+
 **What is typed comes back.** A draft in the box no longer keeps a session up. Through the
 ghostfleet mod it is read exactly, saved as `<sock>.<slot>.draft` (only its owner can read it),
 and put back in the box on wake, unsent. The session stays up and says why when the draft
@@ -492,6 +496,13 @@ also a script container.
 Notifications post via **`osascript`** by default — reliable on modern macOS since it goes through a
 system app that's already authorized to post. When a session needs you or finishes, you get a
 named notification (checkout · branch).
+
+**Only the leads.** `touch ~/.config/ghostfleet/popup-workers-off` and a worker's popups stop, in
+every project on this machine. The master, a sub-lead (any session another one reports to) and a
+claude you run outside a fleet still pop, and nothing else changes: a worker's status, the inboxes
+and its lead's wake all work as before. It applies from the next event, with nothing to restart;
+delete the file to get them back. `CLAUDE_FLEET_NOTIFIER=off` silences every popup, leads included.
+The phone has its own switch, per device: Settings → Notifications → *Notify me about workers too*.
 
 **Optional click-to-jump.** Set `CLAUDE_FLEET_NOTIFIER=terminal-notifier` to use
 [terminal-notifier](https://github.com/julienXX/terminal-notifier) instead, which makes notifications
@@ -1103,6 +1114,68 @@ worktree still on disk. A kept reclaim now leaves the path in
 `<fleet dir>/<socket>.<session>.reclaim-kept`, and the manifest row is read before it is
 deleted.
 
+### All of them at once
+
+```bash
+fleet-clean --finished         # who is finished and what each one frees, then who stays and why
+fleet-clean --finished --go    # retire the finished ones
+```
+
+This is `fleet-stop --reclaim` for every finished worker of the fleet you are in, plus the
+containers and volumes that are provably its own (what proves it is below). Without `--go` it changes nothing. With it, they
+go one at a time, each judged again right before. One that fails does not stop the rest: the
+output names what remains of it and the command exits 1.
+
+**Finished** means all of this:
+
+- its PR merged; or its PR was closed and every commit is still on the remote; or all of its work
+  is in the integration branch already;
+- nothing uncommitted or untracked, and no commit made after the PR ended;
+- it is not working, not waiting on a question or a permission, has nothing typed, queued or
+  scheduled, and runs no job of its own that is not a [lease](ORCHESTRATION.md);
+- nobody else is in the folder, awake or asleep, in any fleet of any profile.
+
+Whatever cannot be told keeps the worker, with the reason. If GitHub does not answer, only work
+that git itself can see in the integration branch counts, and the output says so.
+
+**It never takes a worker for being idle.** One with no commits and no PR may be waiting for your
+answer, and nothing on disk says so. Those are listed apart as *nothing to show*, each with its
+size and the command that takes it by hand.
+
+**To keep a worker, lock its worktree.** That is the only pin, and the reason you give is printed:
+
+```bash
+git worktree lock --reason "kept for the demo" ../acme-api-demo
+git worktree unlock ../acme-api-demo
+```
+
+If every worktree of a fleet is locked, nothing is retired, and each line says why. The plain
+`fleet-clean` keeps a locked one too.
+
+**Containers.** A container goes when its compose folder, a bind mount or its working
+dir is inside the worktree and none of them points anywhere else. A running one is stopped first. A
+container that only has the worktree's *name* is listed and left. Nothing is ever pruned.
+
+**Volumes.** That no other container mounts a volume does not make it the worktree's:
+`docker compose down` in the main checkout removes that stack's containers and leaves its data. So
+one goes only when no other container, running or stopped, mounts it **and** it is one of these:
+
+- it has no name (docker labels those itself);
+- compose made it for this worktree alone: its project is the one compose names after the
+  worktree's own folder, its name is the `<project>_<volume>` compose gives by default, and no other
+  checkout, stack or compose file it can see gives or sets the same names.
+
+Every other volume is left and listed, with the reason and the `docker volume rm` that takes it by
+hand. That covers one that is `external`, has a fixed `name:`, belongs to a project named with
+`COMPOSE_PROJECT_NAME` or a top-level `name:`, comes from a compose file in a subfolder, is older
+than the worktree, keeps its data on another driver or device, or that docker will not describe.
+Look before you run the command: it may be the main checkout's database.
+
+A database inside a shared server is never dropped: no lease records which worktree it belongs to.
+
+**Who may run it.** The lead, or you, from the main checkout, on that fleet only. A session in a
+linked worktree can run the dry run and is refused `--go`, even where workers can merge.
+
 ## When the disk is filling up
 
 Worktrees and their containers are what fills a machine that runs a fleet, and a full disk is
@@ -1136,8 +1209,9 @@ again, or after it has fallen to half of what the last warning said. The state i
 and like every run without `--go` it removes nothing), less anything that could lose work: a tree
 with uncommitted or unpushed changes, one with a live or asleep session, a locked one, one whose
 branch got commits after its PR merged. One that is taken up while the warning is open goes off
-the list. Containers and volumes are named only when a compose label or a mount ties them to one
-of those worktrees. Sizes are measured only when a warning is about to be sent, one at a time at
+the list. Containers and volumes are named only when they are provably one of those worktrees' own,
+by the same rules as [`fleet-clean --finished`](#all-of-them-at-once), so one that would be left is
+not counted. Sizes are measured only when a warning is about to be sent, one at a time at
 low priority, 20 seconds each at most; one that took longer says *not measured*. **The warning
 removes nothing**, and neither does the card.
 
@@ -1927,8 +2001,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   turn-scoped.
 - **The note.** Each prompt carries a note to the model, never shown the person: the open
   items it owes (never the message it rides on, see above) with their ids, requests first and
-  newest first, then promises, **eight at most** (each cut to 100 characters, so the note
-  stays under 1,250 characters), `+N more open (/ledger lists them)` past that, and the rule
+  newest first, then promises (five at most), **eight at most** in all (each cut to 100
+  characters, so the note stays under 1,250 characters), `+N more open (/ledger lists them)` past that, and the rule
   in one line, in the form every session can run: `fleet-ledger close <id> "<proof>"` (proof
   required), `fleet-ledger drop <id> "<reason>"`, `fleet-ledger add "<ask>" --context
   "<about>"`. Measured over
@@ -1977,7 +2051,8 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   Measured on haiku, one call for 46 items needed 1,737 tokens of reply and was cut off at
   700 before its closing brace; a call of ten takes at most ~600, and each may now use
   1,500. A reply cut off anyway still applies every item it finished. The judge still reads
-  older open items too, and may close them; it is only the gate that ignores them.
+  older open items too, and may close them; it is only the gate that ignores them. It is asked
+  about the newest 200, twenty calls at most, however many are open.
 - **Promises.** The same call lists commitments from the final message ("next I'll add the
   tests"), firm ones only: not offers that wait on the person, not "I'll keep doing X". Each
   becomes an item with `source: promise`, drawn separately on the band, and closed the same
@@ -1990,8 +2065,12 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   promise (or any earlier phrasing of it) is that promise too. What the agent asks the
   person to do ("still waiting on you: run X") is never a promise, nor is waiting on them
   ("I'll wait for your reply", "once they decide"), nor the follow-through of an item judged
-  `in-progress` ("I'll ship it when the worker lands"). At most five are open;
-  a sixth closes the oldest as `stale`.
+  `in-progress` ("I'll ship it when the worker lands"). Past five open, the
+  oldest goes, but not unseen: the next note names it ("More than 5 open promises, so the oldest
+  go stale when this turn ends: 12"), once ever, and it stays open until a turn that carried that
+  note ends without a word of it. Then it closes as `stale`, and its reason says it was raised. A
+  turn that reports on it or says it again keeps it, out of the count. The mark is `raised` on
+  the item, in the file, so a reload neither forgets it nor raises it twice.
 - **The gate.** Items **from the latest prompt** still open after the judge get **one**
   framed re-prompt ("the ghostfleet plugin sent a message") naming them and asking the agent
   to finish and close each with proof, or say why not. The latest prompt is the last message
@@ -2073,9 +2152,19 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   them); a turn's list replaces the one before, and a line the new list no longer carries
   closes `dropped`, "no longer listed", never deleted. A turn with no list leaves them alone. An
   answer in the chat settles the question it names ("1", "sí al 3", "5: no, use JSON"; a lone
-  number picks that option of the one question that has it, or of the turn's closing choice),
-  and the judge can never close a for-you item as `done`, because what it lacks is the person's
-  answer, not the agent's work. **An answer in their own words closes what it answers**: on a
+  number picks that option of the one question that has it, or of the turn's closing choice).
+  **The number says which question, and the words have to answer it**: a yes or no, one of its
+  options, a time or an amount, or words that fit what it asked ("2. call it Toolbox"). A list of
+  new work ("1. make the header smaller 2. add a dark theme") closes nothing and is kept as the
+  requests in it, and in a mixed message only the line that answers closes its question. In doubt
+  the question stays open. **A bare yes** ("yes", "sí", "dale") answers every yes-or-no question
+  of the turn, while those are the last thing asked. A question with options, or one that asks
+  which, takes no bare yes, unless the option it recommends is on record; "ok" to several
+  questions is an acknowledgement. "si dale" and "yes do both" are that same yes, a word of
+  address or a please ("dale bro", "2 pls") changes no reading, and "3 también" repeats the yes or
+  no of the line before it. And the judge can never close a for-you item as `done`,
+  because what it lacks is the person's answer, not the agent's work. **An answer in their own
+  words closes what it answers**: on a
   turn the person's own message started, the same judge call is also shown that session's
   for-you items asked before the message (newest first, ten at most) and says which ones the
   message answers, decides or reports done ("use postgres", "ya está"). Each closes as answered,
@@ -2199,8 +2288,11 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
   asked again or reworded since. The judge is a model, so read the plan first. `clear` closes every open item and keeps the history; `all` shows
   who closed each and the proof or reason. Items the agent owes drop off the band and the gate
-  after 7 days; what is for the person stays until they answer it. The file keeps the newest
-  200, and a for-you item is never what the trim takes.
+  after 7 days; what is for the person stays until they answer it. Past 200 items the
+  file drops what is over: the oldest finished first (`done`, `dropped`, `expired`, and what
+  moved to another ledger), then `stale`, then `not-done`, which a stop still hands to the lead.
+  What is `open` or `waiting` is never dropped, so a session that owes more than 200 has a file
+  of more than 200, the ones older than 7 days included, until somebody closes them.
 - **A stopped worker's unfinished items go to its lead.** `fleet-stop` (with or without
   `--reclaim`, and the MCP `fleet_stop`, which runs it) hands each item still `open`,
   `waiting` or `not-done` to the lead's ledger: its sub-lead's when it has one, else

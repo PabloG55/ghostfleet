@@ -10,6 +10,10 @@
 # With a transcript, a copy lands where the agent would keep that conversation's — the
 # project directory for <cwd> — with its mtime preserved, so the idle clock reads it.
 #
+# LIVE_TICKS=<n> writes the note as Linux does: its start time in clock ticks, with the
+# /proc/<pid>/stat it is checked against under $FLEET_PROC_ROOT, which must be set (macOS has no
+# /proc, and the Linux rows have to be able to go red there).
+#
 # Only ever against a pane on a socket under the suite's own TMUX_TMPDIR, and only into a
 # CLAUDE_CONFIG_DIR the caller made: it refuses to write under the real one.
 set -uo pipefail
@@ -19,6 +23,12 @@ cfg="${CLAUDE_CONFIG_DIR:?live-session: set CLAUDE_CONFIG_DIR to a test director
 pid="$(tmux -L "$sock" list-panes -t "$slot" -F '#{pane_pid}' 2>/dev/null | head -1)"
 [ -n "$pid" ] || { echo "live-session: no pane $sock/$slot" >&2; exit 1; }
 start="$(LC_ALL=C TZ=UTC ps -o lstart= -p "$pid" | sed 's/ *$//')"
+if [ -n "${LIVE_TICKS:-}" ]; then
+  root="${FLEET_PROC_ROOT:?live-session: LIVE_TICKS needs FLEET_PROC_ROOT}"
+  mkdir -p "$root/$pid"; start="$LIVE_TICKS"
+  printf '%s (claude) S 1 %s %s 0 -1 4194560 81234 0 12 0 4501 912 0 0 20 0 23 0 %s 74002432000 61234\n' \
+    "$pid" "$pid" "$pid" "$LIVE_TICKS" > "$root/$pid/stat"
+fi
 mkdir -p "$cfg/sessions"
 jq -n --argjson pid "$pid" --arg id "$id" --arg cwd "$cwd" --arg st "$start" \
   '{pid:$pid, sessionId:$id, cwd:$cwd, procStart:$st, kind:"interactive"}' > "$cfg/sessions/$pid.json"

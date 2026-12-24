@@ -124,7 +124,7 @@ case "$input" in
         *push*|*cf-sync*|*install.sh*|*[Mm]erge*) [ -e "$HOLDS" ] && HOLD=1 ;;
       esac ;;
     esac
-    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*|*.rules*|*.role*) ;; *) exit 0 ;; esac ;;
+    [ "$HOLD" = 1 ] || case "$input" in *[Mm]erge*|*fleet-batch*|*agents-approve*|*fleet-project*|*review*|*approve-signin*|*signin-switch*|*tokens.json*|*.rules*|*.role*) ;; *) exit 0 ;; esac ;;
   *) [ -e "$HOLDS" ] && HOLD=1 ;;
 esac
 MERGE=0
@@ -305,13 +305,8 @@ if [ -z "${CLAUDE_FLEET_SOCK:-}" ]; then
 fi
 
 # ── a worker does not merge its own PR ──────────────────────────────────────
-is_linked() {                          # $1 = a directory -> 0 when it is a LINKED worktree
-  [ -n "$1" ] && [ -d "$1" ] || return 1
-  local gd gcd
-  gd="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
-  gcd="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  [ -n "$gd" ] && [ "$gd" != "$gcd" ]
-}
+# Whether a session is a worker is is_linked's answer (lib/boundary.sh), which is also what
+# refuses a worker `fleet-clean --finished --go`.
 # WHAT THE COMMAND RUNS, not what it says. A worker's acknowledgement of a brief about
 # merging restates the brief — "I push, the lead runs gh pr merge" — and the patterns below
 # read that quoted sentence as a merge: the fleet-ack the contract requires was refused twice
@@ -392,6 +387,16 @@ merges_a_pr() {                        # the Bash command on stdin merges a pull
     -e '(^|[^[:alnum:]_.-])gh[[:space:]]([^|;&]*[[:space:]])?pr[[:space:]]+merge([[:space:]]|$)' \
     -e '(^|[^[:alnum:]_.-])gh[[:space:]]([^|;&]*[[:space:]])?api[[:space:]][^|;&]*pulls/[^[:space:]/]+/merge' \
     -e 'mergePullRequest|enablePullRequestAutoMerge'
+}
+# A BATCH MERGES TOO (bin/fleet-batch --go and step), PR by PR and from inside a process this hook
+# never sees. It hands this same guard the merge of each PR, before it pushes and before it merges,
+# so the holds and the review gate are answered there, by number. What only this side can tell is
+# where the session was STARTED: a worker that runs `cd <main checkout> && fleet-batch 5 6 --go`
+# looks like the lead from inside. So a worker's is refused here, in front of the tool. The dry run,
+# status and stop merge nothing and pass.
+runs_a_batch() {                       # the Bash command on stdin starts or steps a batch
+  what_runs | tr '\n\t' '  ' | grep -Eq \
+    -e '(^|[^[:alnum:]_.-])fleet-batch([.]mjs)?["'"'"']?[[:space:]]([^|;&]*[^[:alnum:]_-])?(--go|step)([^[:alnum:]_-]|$)'
 }
 # A SETTING, NOT A HARD BLOCK: "workers can merge" (lib/boundary.sh), off by default, on per
 # project or for one sub-master session. And a worker may not flip it — for itself or a
@@ -577,6 +582,7 @@ if [ "$MERGE" = 1 ]; then
   _kind=""
   if [ "$TOOL" = Bash ] && lifts_review_gate <<< "$_cmd"; then _kind=lift
   elif [ "$TOOL" != Bash ] || merges_a_pr <<< "$_cmd"; then _kind=merge
+  elif runs_a_batch <<< "$_cmd"; then _kind=batch
   elif changes_a_boundary <<< "$_cmd"; then _kind=setting
   else exit 0; fi
   # Which fleet, session and settings: the session's own override first, then its project.
@@ -588,6 +594,8 @@ if [ "$MERGE" = 1 ]; then
   . "$_blib/boundary.sh" 2>/dev/null; . "$_blib/review-gate.sh" 2>/dev/null
   # No `command -v` fallback that lets it through: a lib that did not load must not turn
   # the gate into nothing, so its absence is treated as "on, unchecked" and refused.
+  # is_linked the same way: without it every folder reads as a worker's.
+  command -v is_linked >/dev/null 2>&1 || is_linked() { [ -n "$1" ] && [ -d "$1" ]; }
   command -v review_gate_anywhere >/dev/null 2>&1 || review_gate_anywhere() { [ -n "$(ls "$1/$2".review-gate "$1/$2".*.review-gate 2>/dev/null)" ]; }
   if [ "$_kind" = lift ]; then
     { echo "ghostfleet: no session turns the review gate off, or writes a review record by hand."
@@ -616,7 +624,8 @@ if [ "$MERGE" = 1 ]; then
     exit 2
   fi
   if command -v boundary_on >/dev/null 2>&1 && boundary_on workers-merge "$_bdir" "$_bsock" "$_bsess"; then
-    review_gate_check; exit 0
+    [ "$_kind" = batch ] || review_gate_check
+    exit 0
   fi
   # ── A SUB-LEAD MERGES ITS CHILDREN'S PRs INTO ITS OWN BRANCH ────────────────
   # Linked sub-leads (bin/fleet-spawn): a worker's children branch from its branch and PR into
@@ -634,6 +643,8 @@ if [ "$MERGE" = 1 ]; then
       [ -f "$_pt" ] && [ "$(head -1 "$_pt" 2>/dev/null)" = "$_bsess" ] || continue
       _k="${_pt#"$_bdir/$_bsock."}"; _kids="$_kids ${_k%.parent}"
     done
+    # Which PRs a batch holds is not in the command (a step names only its id): it asks about each.
+    [ -n "$_kids" ] && [ "$_kind" = batch ] && exit 0
     if [ -n "$_kids" ]; then
       _kbr=""                                  # the children's branches: manifest, then pane
       for _k in $_kids; do

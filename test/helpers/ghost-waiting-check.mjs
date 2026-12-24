@@ -91,6 +91,37 @@ try {
      [(await post('guard-check', { dir: sdir, tool_name: 'Bash', tool_input: { command: 'mail -s hi heron@acme-api.example' } })).verdict, waiting().some(h => h.id === first.id)]);
   is('the words for one asked again and for the first differ, and both name it', [true, true, true],
      [M.heldReason(first, []) !== M.heldReason(first, [], { again: true }), ...[{}, { again: true }].map(o => /orders\/1 /.test(M.heldReason(first, [], o)))]);
+
+  // AN OLD BOX, ANSWERED AFTER THE OWNER WROTE AGAIN. The server never hears of that message, so what the
+  // ghost is told has to leave room for it. Its switches are kept by hand: turning Use the screen on
+  // needs a machine with a screen, and what is asked here is the answer's way to the ghost.
+  const created = JSON.parse(fs.readFileSync(file, 'utf8')).created;
+  for (const f of ['.ghostfleet-computer.json', '.ghostfleet-screen.json']) fs.writeFileSync(path.join(GH, f), JSON.stringify({ [SG]: { created, at: 1, by: 'local' } }));
+  const hands = (name) => post('screen-check', { dir: sdir, action: 'hands', window: { title: 'Stand-in invoices', process: 'notepad' }, press: { action: 'click', target: { name, type: 'Button' } } });
+  const aged = async (name) => {
+    const h = (await hands(name)).hold;
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    j.holds.find(x => x.id === h).at -= 14 * 3600;
+    fs.writeFileSync(file, JSON.stringify(j));
+    notes.length = 0;
+    await answer(h, 'no');
+    return { state: kept().find(x => x.id === h)?.state, note: notes.join('|') };
+  };
+  const saved = await aged('Save');
+  is('a no to the mouse, hours later: kept, and told as a no to the mouse, with the job left as the latest message has it', ['no', true, true, false],
+     [saved.state, /That no is to their mouse and keyboard, not to the job/.test(saved.note), /as the owner's latest message leaves it/.test(saved.note), /do not try another way/.test(saved.note)]);
+  const again2 = await hands('Save');
+  is('...and the same press again asks again, as the note says it would', ['hold', true], [again2.verdict, !!again2.hold && !/You already asked/.test(again2.reason || '')]);
+  const sent = await aged('Send');
+  is('...while a no to the mouse for a Send, or for a button under a rule made since, refuses the thing itself', [true, true, true],
+     [sent.state === 'no', /do not try another way to do the same thing/.test(sent.note), await (async () => {
+       const h = (await hands('Print')).hold, j = JSON.parse(fs.readFileSync(file, 'utf8'));
+       j.guard = { ...(j.guard || {}), rules: [{ id: 'aaaaaa', words: 'ask before printing', at: 1, state: 'on', rule: { click: 'print*' } }] };
+       fs.writeFileSync(file, JSON.stringify(j));
+       notes.length = 0;
+       await answer(h, 'no');
+       return /do not try another way to do the same thing/.test(notes.join('|'));
+     })()]);
 } catch (e) {
   is('the waiting check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 }
