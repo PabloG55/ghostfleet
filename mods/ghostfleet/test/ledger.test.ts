@@ -2582,6 +2582,17 @@ test('the commands take the numbers the list shows; "#7" is the item\'s own id, 
   expect(stateOf(w)).toBe('2:done 5:done 7:done')
 })
 
+test('after /ledger, "2 not yet" answers row 2, and "también" says the yes of the line before; new work and a lone "también" answer nothing', async ($, on) => {
+  const { w } = await mixed($, on)
+  await led($)
+  await type($, '2 también')
+  await type($, '2 add a dark mode')
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  await type($, '1 sí, 2 también')
+  expect(stateOf(w)).toBe('2:done 5:done 7:open')
+  expect(book(w).items.find((i: any) => i.id === '5').answer.text).toBe('también (sí)')
+})
+
 test('the owner\'s "2" from their phone answers the same row of the list', async ($, on) => {
   const { clock, w } = await mixed($, on)
   await led($)
@@ -2714,7 +2725,7 @@ const turnOf = async ($: any, clock: any, turnId: string, prompt: string, answer
   await settle(clock)
 }
 
-test('a waiting-on-you section mid-turn is one item per line, listed again in other words the same items, and a line it drops closes as no longer listed', async ($, on) => {
+test('a waiting-on-you section mid-turn is one item per line, listed again in other words the same items, and a line a later list leaves out stays open', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const w = world(on)
   await start($)
@@ -2736,18 +2747,17 @@ test('a waiting-on-you section mid-turn is one item per line, listed again in ot
   expect(openAsks(w).map((i: any) => i.id)).toEqual(first.map((i: any) => i.id))
   expect(openAsks(w)[0].text).toContain('ready for your review and merge')
   expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 4 }))
-  // a third list without the key rotation: three open, and that one closed, never deleted
+  // a third list without the key rotation: nobody answered it, so it still waits
   await turnOf($, clock, 't3', 'and now?', THIRD)
-  expect(openAsks(w).map((i: any) => i.id)).toEqual([first[0].id, first[1].id, first[3].id])
-  expect(asksOf(w).find((i: any) => i.id === first[2].id)).toEqual(expect.objectContaining({ state: 'dropped', closedBy: 'ledger', reason: 'no longer listed' }))
-  expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 3 }))
+  expect(openAsks(w).map((i: any) => i.id)).toEqual(first.map((i: any) => i.id))
+  expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 4 }))
   // a turn with no list leaves them alone
   await turnOf($, clock, 't4', 'merge the docs PR', 'Merged the docs PR.')
-  expect(openAsks(w).length).toBe(3)
+  expect(openAsks(w).length).toBe(4)
   expect(asksOf(w).length).toBe(4)
 })
 
-test('a relisted line the words cannot pair is put to the judge: paired, it keeps its id; unpaired, the old one closes and the new one is added', async ($, on) => {
+test('a relisted line the words cannot pair is put to the judge: paired, it keeps its id; unpaired, both are open', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const w = world(on)
   await start($)
@@ -2765,12 +2775,115 @@ test('a relisted line the words cannot pair is put to the judge: paired, it keep
   expect(w.judged[w.judged.length - 1]).toContain('THE AGENT LISTED AGAIN WHAT WAITS ON THE PERSON')
   expect(openAsks(w).map((i: any) => [i.id, i.text])).toEqual([[one.id, 'Say yes or no to Tuesday night for shipping.']])
   expect(asksOf(w).length).toBe(1)
-  // the other direction: the judge pairs nothing, so they were two things
+  // the other direction: the judge pairs nothing, so they are two things, and neither was answered
   pair = false
   await turnOf($, clock, 't3', 'and now?', 'Waiting on you:\n- Send me the billing-svc vendor contract.')
-  expect(asksOf(w).find((i: any) => i.id === one.id)).toEqual(expect.objectContaining({ state: 'dropped', reason: 'no longer listed' }))
-  expect(openAsks(w).map((i: any) => i.text)).toEqual(['Send me the billing-svc vendor contract.'])
+  expect(openAsks(w).map((i: any) => i.text)).toEqual(['Say yes or no to Tuesday night for shipping.', 'Send me the billing-svc vendor contract.'])
   expect(book(w).relist).toBeUndefined()
+})
+
+// ── ONE ASK, ONE ITEM: the same thing asked again, wherever it is asked ──────────────────────
+// Measured on a real lead: one pending thing open two or three times, once from its numbered
+// question, once from a line of a later list, once more from the judge's reading of a third turn.
+const STORE = 'Two calls before I go on:\n\n1. Should billing-svc use sqlite or postgres for the webhook log?\n2. Can I turn off the acme-api v1 routes on Friday?'
+// a judge that pairs line N<k> with the earlier item whose text holds `old`, and adds what `extra` says
+const pairing = (pairs: [string, string][], extra: (prompt: string) => object = () => ({})) => (prompt: string) => {
+  const ids = [...prompt.matchAll(/^(\d+) \[/gm)].map(m => m[1])
+  const lines = [...prompt.matchAll(/^(N\d+): (.*)$/gm)], k = prompt.indexOf('Still open from its earlier lists:')
+  const olds = k < 0 ? [] : [...prompt.slice(k).matchAll(/^(\d+): (.*)$/gm)]
+  const relisted = pairs.map(([line, old]) => ({ new: (lines.find(m => m[2].includes(line)) || [])[1], old: (olds.find(m => m[2].includes(old)) || [])[1] })).filter(p => p.new && p.old)
+  return { isAnswered: true, text: JSON.stringify({ items: ids.map(id => ({ id, status: 'done', reason: 'r' })), promises: [], relisted, ...extra(prompt) }), usage: {} }
+}
+
+test('a numbered question said again in a list is that one item: its id, its question and its answers kept, asked again, and one call to the judge', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'wire the webhook log', STORE)
+  const [store, routes] = openAsks(w)
+  w.judge = pairing([['store', 'sqlite or postgres'], ['retire', 'v1 routes']])
+  const calls = w.judged.length
+  await turnOf($, clock, 't2', 'and now?', 'Status.\n\n**Waiting on you**\n- The webhook events store.\n- Your go-ahead to retire v1.')
+  expect(w.judged.length).toBe(calls + 1)
+  // the new line is shown once, as the line to pair: listed as open too, a real judge paired it with itself
+  expect(w.judged[calls].split('\n').filter(l => l.includes('The webhook events store.') && /^(N?\d+): /.test(l))).toEqual(['N1: The webhook events store.'])
+  expect(openAsks(w).map((i: any) => [i.id, i.text])).toEqual([[store.id, store.text], [routes.id, routes.text]])
+  expect(openAsks(w).every((i: any) => i.askedAgain > i.at)).toBe(true)
+  // nothing is deleted: the copy says which item it is
+  const copies = asksOf(w).filter((i: any) => i.state !== 'open')
+  expect(copies.map((i: any) => [i.state, i.reason])).toEqual([['dropped', `the same as ${store.id}`], ['dropped', `the same as ${routes.id}`]])
+  expect(rec(w).ledger).toEqual(expect.objectContaining({ for_you: 2 }))
+  // the number in front of them now is the list's, and its words still answer the question
+  await type($, '1. postgres')
+  expect(asksOf(w)[0]).toEqual(expect.objectContaining({ state: 'done', answer: expect.objectContaining({ text: '1. postgres' }) }))
+  expect(openAsks(w).map((i: any) => i.id)).toEqual([routes.id])
+})
+
+test('two different asks stay two: whatever the judge pairs, staging is not production, and with no judge both are kept', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'ship acme-web', 'Waiting on you:\n- Approve the staging deploy of acme-web.\n- Rotate the acme-web key.')
+  w.judge = pairing([['production', 'staging'], ['acme-api', 'acme-web key']])
+  await turnOf($, clock, 't2', 'and now?', 'Waiting on you:\n- Approve the production deploy of acme-web.\n- Rotate the acme-api key.')
+  expect(w.judged[w.judged.length - 1]).toContain('N1: Approve the production deploy of acme-web.')
+  expect(openAsks(w).map((i: any) => i.text)).toEqual(['Approve the staging deploy of acme-web.', 'Rotate the acme-web key.', 'Approve the production deploy of acme-web.', 'Rotate the acme-api key.'])
+  // the same target in other words is one, with no judge at all
+  w.judge = () => ({ isAnswered: false, reason: 'timeout', usage: {} })
+  await turnOf($, clock, 't3', 'and now?', 'Waiting on you:\n- Your approval for the production deploy of acme-web.\n- Pick a colour for the export button.')
+  expect(openAsks(w).length).toBe(5)
+  expect(openAsks(w)[2]).toEqual(expect.objectContaining({ text: 'Your approval for the production deploy of acme-web.', askedAgain: expect.any(Number) }))
+})
+
+test('asked again in prose, the item says so; a report the judge calls theirs is no item; a request held on an open question gets no second one', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'wire the webhook log', STORE)
+  const [store] = openAsks(w)
+  // the judge is shown what is open, names it, and files a report beside it
+  w.judge = (prompt: string) => {
+    const ids = [...prompt.matchAll(/^(\d+) \[/gm)].map(m => m[1])
+    return { isAnswered: true, usage: {}, text: JSON.stringify({
+      items: ids.map(id => ({ id, status: 'in-progress', reason: 'waits on the person: where webhook events live', same: store.id })), waitingOnPerson: true,
+      promises: [{ text: 'Choose where webhook events live', by: 'person', same: store.id }, { text: 'Leans toward not building the export; waits on the docs review', by: 'person' }, { text: 'Header fix', by: 'person' }],
+    }) }
+  }
+  await turnOf($, clock, 't2', 'ship the webhook log', 'I still need your pick of where webhook events live.\n\n1. Header fix — running in a worker')
+  expect(openAsks(w).map((i: any) => i.id)).toEqual([store.id, openAsks(w)[1].id])
+  expect(asksOf(w).length).toBe(2)
+  expect(openAsks(w)[0]).toEqual(expect.objectContaining({ text: store.text, n: 1, askedAgain: expect.any(Number) }))
+  expect(book(w).items.find((i: any) => i.text === 'ship the webhook log')).toEqual(expect.objectContaining({ state: 'waiting', awaits: [store.id] }))
+})
+
+test('a new question beside open ones makes no call of its own', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await turnOf($, clock, 't1', 'wire the webhook log', STORE)
+  await clock.advance(COOLDOWN)
+  await $.turn.start({ text: '', turnId: 't2' })
+  const calls = w.judged.length
+  await $.turn.complete(done('t2', 'One more:\n\n1. Which colour for the export button?'))
+  await settle(clock)
+  expect(w.judged.length).toBe(calls)
+  expect(openAsks(w).length).toBe(3)
+  expect(book(w).relist).toBeUndefined()
+})
+
+test('ledger_add of the request itself is that request; of one part of it, or of anything else, an item of its own', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  await type($, 'fix the login redirect on acme-web')
+  await $.turn.start({ text: 'fix the login redirect on acme-web', turnId: 't1' })
+  expect(await tool($, ADD, { text: 'Fix acme-web login redirect', context: 'The redirect sends people to the old login page.' })).toBe('ledger: already tracking it as 1')
+  expect(book(w).items.map((i: any) => [i.text, i.askedAgain > 0, i.plain && i.plain.text])).toEqual([['fix the login redirect on acme-web', true, 'The redirect sends people to the old login page.']])
+  expect(await tool($, ADD, { text: 'Fix the login redirect on acme-api' })).toBe('ledger: tracking 2')
 })
 
 test('a Spanish "Pendiente tuyo" list is two items and its closing inline choice is one, which "2" answers alone', async ($, on) => {

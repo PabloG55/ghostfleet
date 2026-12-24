@@ -2146,11 +2146,18 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   band read `3 open`, and those three were the agent's own work. Measured before the lists: a
   status turn's "Waiting on you" over four bullets, mid-turn, read as nothing at all, and the
   queue showed the agent's own requests because they were held on the owner. **Once:** one item
-  per thing per session. Two sources that find it are one item; a later list that says it in
-  other words is that item, its words updated and its id kept (by shared words and anchors such
-  as `#212`, a code span or a hyphenated name; past what the words can tell, the judge pairs
-  them); a turn's list replaces the one before, and a line the new list no longer carries
-  closes `dropped`, "no longer listed", never deleted. A turn with no list leaves them alone. An
+  per thing per session. Two sources that find it are one item, and so is the same ask said again,
+  in a later list, a numbered question or prose: its id is kept, `askedAgain` says when, and its
+  words change only for ones that ask as much. Shared words and anchors such as `#212`, a code span
+  or a hyphenated name tell; past them the judge pairs, in the call the turn already makes, and the
+  copy closes `dropped`, "the same as 4", with an answer given to it going to 4. **Two asks are never
+  one**: one different word that changes the target (staging and production, `acme-web` and
+  `acme-api`, 30 days and 90, on and off) keeps them apart, whoever pairs them, and in doubt both
+  stay. **A line a later list leaves out stays open.** It used to close as "no longer listed", which
+  closed a question nobody had answered; now only their answer closes it, or the agent, with proof or
+  a reason to drop it. A report ("leans toward sqlite; waits on the docs review") and a title out of
+  a list are not asks, and are not filed. An agent's `ledger_add` that restates the request it was
+  sent is that request. An
   answer in the chat settles the question it names ("1", "sí al 3", "5: no, use JSON"; a lone
   number picks that option of the one question that has it, or of the turn's closing choice).
   **The number says which question, and the words have to answer it**: a yes or no, one of its
@@ -2189,14 +2196,18 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   `18 more the session is working on: /ledger all`. `/ledger all` adds that rest under it, and
   `/ledger history` is every item, closed ones too, by id. Agents, the hooks and `sweep` read
   `fleet-ledger list`, which did not change. The band leads with the same count and names the
-  command: `3 for you · /ledger · 18 open · …`. It printed the agents' list before, 18 rows of the
+  command: `3 for you · /ledger · 18 open · …`, from 24 columns up. The project's grid says it in its
+  header, `3 for you: /ledger in master`, from the lead's ledger (beside the ship on a tall window,
+  before the counts where the line would lose its end), and `fleet-grid.mjs --plain` on its first
+  line; with nothing waiting neither says anything. It printed the agents' list before, 18 rows of the
   session's work above the 3 that were the person's.
   **The numbers are the ones an answer resolves to.** `2`, `2 b` or `2: next week`, typed there or
   sent from the phone, answers row 2 of the list as it was printed: a row answered since keeps its
   number. This holds until a later turn asks something or ends on numbered lines of its own; then a
   number means that turn's again. Words after a number answer only when they are an answer: its
-  option (`2. postgres`), an answer word (`2. yes`, `2. drop it`), or anything after the colon the
-  list tells you to type. `1. fix the login page` is a request of its own, in every state of the
+  option (`2. postgres`), an answer word (`2. yes`, `2. drop it`), what the chat takes for an answer
+  to that question (`2 not yet`, `2 no todavía`, `1 yes, 2 también`), or anything after the colon the
+  list tells you to type. `2 también` with no yes or no before it says nothing, and the row stays. `1. fix the login page` is a request of its own, in every state of the
   list: the row stays open, the request is recorded as one, and the session is told it answered
   nothing and to ask if in doubt. `2 - next week` is read that way too. While nothing has come between, "yes" or a lone letter answers a
   list of one, and "yes to all" the whole list. A number alone on a row that has options picks none
@@ -2283,10 +2294,14 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   `fleet-ledger [session] sweep` is for what was answered in the chat before the judge read
   the person's words: it reads their messages after each item still for them, from the
   session's transcript (their typed and phone messages only, never a relay of them or a
-  brief the ledger recorded as a delivery), asks the judge in batches, and prints what it
-  would close with their words and what stays with why. A dry run: it writes only its plan;
-  `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
-  asked again or reworded since. The judge is a model, so read the plan first. `clear` closes every open item and keeps the history; `all` shows
+  brief the ledger recorded as a delivery), and prints what it would close with their words, what
+  they may have answered, and what stays with why. What it would close is read without a model, by
+  the rules that read an answer in the chat: the sentence names that item and no other, and answers
+  it. So the same transcript and ledger give the same plan; two dry runs a day apart did not, when
+  the judge picked the words. The judge is asked about the rest, in batches, and what it proposes is
+  a **maybe**, printed with their words and never closed by `--apply`. A dry run: it writes only its
+  plan; `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
+  asked again or reworded since. Read the plan first. `clear` closes every open item and keeps the history; `all` shows
   who closed each and the proof or reason. Items the agent owes drop off the band and the gate
   after 7 days; what is for the person stays until they answer it. Past 200 items the
   file drops what is over: the oldest finished first (`done`, `dropped`, `expired`, and what
