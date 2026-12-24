@@ -3217,3 +3217,19 @@ test("the owner's list of new work from their phone closes no question of the tu
   expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
   expect(asksTyped(w).slice(-2)).toEqual(['make the header smaller', 'add a dark theme'])
 })
+
+test('an answer with a word of address in it answers as it does without, and leaves no item; the same word before a request leaves the questions open', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const w = world(on)
+  await start($)
+  w.judge = verdictOf(() => 'in-progress', { waitingOnPerson: true })
+  await turnOf($, clock, 't1', 'plan the acme-web release', THREE_ASKS)
+  await type($, 'okay bro ship all')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open', 'open', 'open'])
+  expect(ownerAnswers(book(w))).toEqual([])
+  const was = asksTyped(w).length
+  await clock.advance(COOLDOWN)
+  await type($, 'dale bro')
+  expect(asksOf(w).map((i: any) => [i.state, i.answer?.text])).toEqual([['done', 'dale bro'], ['done', 'dale bro'], ['done', 'dale bro']])
+  expect(asksTyped(w).length).toBe(was)
+})

@@ -2160,7 +2160,9 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   the question stays open. **A bare yes** ("yes", "sí", "dale") answers every yes-or-no question
   of the turn, while those are the last thing asked. A question with options, or one that asks
   which, takes no bare yes, unless the option it recommends is on record; "ok" to several
-  questions is an acknowledgement. And the judge can never close a for-you item as `done`,
+  questions is an acknowledgement. "si dale" and "yes do both" are that same yes, a word of
+  address or a please ("dale bro", "2 pls") changes no reading, and "3 también" repeats the yes or
+  no of the line before it. And the judge can never close a for-you item as `done`,
   because what it lacks is the person's answer, not the agent's work. **An answer in their own
   words closes what it answers**: on a
   turn the person's own message started, the same judge call is also shown that session's

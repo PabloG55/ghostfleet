@@ -2448,6 +2448,8 @@ await section('the owner\'s answers', async () => {
   row('a request or a report that opens like an answer, in English or Spanish, is not one', 'none', wrong.filter(t => answerCount(t)).join(' | ') || 'none');
   const right = ['the exporter', 'fix the exporter', 'ok, 2 then', 'the second one', 'no, neither', 'not yet', 'dale con la 2'];
   row('...while each of these still is', 'none', right.filter(t => answerCount(t) !== 1).join(' | ') || 'none');
+  row('a word of address changes neither: "dale bro" is the yes, and "ok bro add a footer" is a request', '1 1 1 | 0 0 0',
+    `${offerCount('dale bro')} ${offerCount('si dale')} ${answerCount('2 pls')} | ${offerCount('ok bro add a footer')} ${offerCount('bro the login is slow')} ${answerCount('dale bro')}`);
   // A turn whose questions are items of their own has its answers on record there, one per question
   // it closed. A message that closed none of them is not the owner's answer to the whole list.
   const THREE = 'Three calls:\n\n1. Should acme-api keep the v1 export?\n2. Should billing-svc keep the webhook log for 30 days?\n3. Should toolbox drop node 18?';

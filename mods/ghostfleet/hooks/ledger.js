@@ -150,6 +150,12 @@ const REMINDER = [
   /\[ghostfleet ledger: from the earlier conversation\][\s\S]*?(?:was closed for you\.|$)/g,
 ]
 const unquote = t => REMINDER.reduce((a, re) => a.replace(re, ' '), t)
+// WORDS THAT SAY NOTHING OF THE ANSWER: whom they talk to, a please, a laugh. "1 bro", "dale bro" and
+// "yes please" were read as no answer while "1", "dale" and "yes" were. Every reading of an answer
+// starts here and nowhere else drops one; what is RECORDED is always their own words, filler and all,
+// since "2. call it Buddy" is a name. "thanks" is not here: "ok thanks" only acknowledges.
+const FILLER = /(?:,\s*)?(?<![\wáéíóúñ./-])(?:bro|bruh|brother|man(?!\s+pages?\b)|dude|buddy|mate|boss|hermano|amig[oa]|parce|pana|compa|loco|ñaño|mijo|jefe|please|pls|plz|plis|porfa|porfis|por\s?favor|pues|oye|hey|lol|(?:ja){2,}|(?:ha){2,})(?![\wáéíóúñ-]|[./]\w)/gi
+const plain = text => String(text || '').replace(FILLER, ' ').replace(/[ \t]+/g, ' ').replace(/^[\s,]+/, '').trim()
 export function requestText(text) {
   const pastes = []
   const own = oneLine(unquote(String(text || '').replace(PASTE, m => { pastes.push(m.replace(PASTE_TAG, ' ')); return ' ' })))
@@ -255,8 +261,8 @@ function numberedLines(text) {
     let n = Number(head[1]), from = 0
     const out = []
     for (const m of line.matchAll(RUN_ON)) {
-      if (Number(m[1]) !== n + 1 || (m[2] && !ANSWER_WORD.test(m[2]) && !/^[a-h][.,;)]?$/i.test(m[2]))) continue
-      out.push(line.slice(from, m.index))
+      if (Number(m[1]) !== n + 1 || (m[2] && !ANSWER_WORD.test(m[2]) && !/^(?:[a-h]|tambi[eé]n|tampoco|too|never|nunca)[.,;)]?$/i.test(m[2]))) continue
+      out.push(line.slice(from, m.index).replace(/\s+(?:y|e|and|&)\s*$/i, ''))
       from = m.index
       n++
     }
@@ -273,7 +279,8 @@ export function requestAsks(text) {
   let short = 0          // list lines that are an answer and nothing else ("1. yes"): never an ask
   const parts = numberedLines(own).flatMap(line => {
     const listed = LISTED.test(line)
-    if (listed && saysAnswer(oneLine(line.replace(LISTED, ''))) && oneLine(line.replace(LISTED, '')).length < 6) short++
+    const answer = listed ? plain(line.replace(LISTED, '')) : ''
+    if (answer && answer.length < 6 && saysAnswer(answer)) { short++; return [] }
     return line.replace(LISTED, '').split(/(?<=[.?!])\s+/).map((t, k) => ({ t: oneLine(t), listed: listed && k === 0 }))
   }).filter(x => x.t)
   const asks = []
@@ -433,7 +440,7 @@ const CHOICE = /^(?:[#(]?\d+(?:\.\d+)*[).,]?|[a-e][).]?|both|all|none|first|seco
 export function isBareChoice(text) {
   if (PASTE.test(String(text || ''))) { PASTE.lastIndex = 0; return false }
   PASTE.lastIndex = 0
-  const t = requestText(text).toLowerCase().replace(/[.!]+$/, '')
+  const t = plain(requestText(text)).toLowerCase().replace(/[.!]+$/, '')
   if (!t || t.length > 24) return false
   const words = t.split(/[\s,]+/).filter(Boolean)
   return words.length <= 4 && words.some(w => CHOICE.test(w)) && words.every(w => CHOICE.test(w) || CHOICE_WORD.has(w))
@@ -457,14 +464,15 @@ const ANSWER_MAX = 500
 // tests fail in the suite", "no the header is still too big". "ok," before something else is an
 // acknowledgement, and a message that does not say which it is stays what it is: a request.
 export function answersQuestion(text, asked) {
-  const said = requestText(text).replace(/\s*\[\+ pasted text\]$/, '')
+  const said = plain(requestText(text).replace(/\s*\[\+ pasted text\]$/, ''))
   if (!said || !asked) return false
   // the sentences that ask, not the list over them; a list UNDER the last one is what it offers
   const all = oneLine(asked), end = Math.max(all.lastIndexOf('?'), all.lastIndexOf('？'))
   const q = { text: (all.match(/[^.?!]*[?？]/g) || [all]).join(' '), options: end < 0 ? [] : optionsIn(all.slice(end + 1)).map(o => ({ key: String(o.n), text: o.text })) }
   const onlyYes = t => { while (YES_WORD.test(t)) t = t.replace(YES_WORD, ''); return !t.replace(/^[.!\s]+/, '') }
-  if (onlyYes(said)) return Boolean(yesTo(q))
-  if (isBareChoice(text) || YES_ALL.test(said)) return true
+  const yes = yesSaid(said)
+  if ((yes && !yes.all) || onlyYes(said)) return Boolean(yesTo(q))
+  if (isBareChoice(text) || yes) return true
   if (picksFrom(said, asked)) return true
   const first = said.split(/[,;](?:\s|$)/).find(c => !ackOnly(c))     // "ok, open it" is its "open it"
   if (!first) return false
@@ -2096,26 +2104,58 @@ const REF_HEAD = /^\s*(?:q|#)?\(?(\d{1,3})([a-h])?\)?(?![\d%])(\s*[.):=\-–—]
 const ANSWER_WORD = /^(?:yes|yeah|yep|no|nope|s[ií]|ok|okay|dale|go|sure|claro|skip|later|wait|drop|keep|use|both|none|neither|ninguno|ninguna|todos|todas|all|mejor|después|despues|primero|nah|correct|right|agreed|de acuerdo|vale|perfecto|perfect|fine|good|bien|mal)\b/i
 const REF_SAID = /(?:^|\s)(?:(s[ií]|yes|no|ok|okay|dale)\s+(?:al|a la|a|to|for|on|en|para el|para la)\s+|(?:punto|pregunta|question|item|option|opci[oó]n|n[uú]mero|number|#)\s*)(\d{1,3})([a-h])?\b/i
 const REF_SPLIT = /\n|[;,]|\s+(?:y|e|and|&)\s+(?=(?:q|#)?\(?\d)/i
-const YES_ALL = /^(?:(?:yes|s[ií]|ok|dale|go)\s+(?:to\s+|a\s+)?(?:all|todo|todos|todas)|(?:all|todos|todas)\s+(?:yes|s[ií]|ok)|both|ambos|ambas)[.!]*$/i
 const YES = /^(?:yes|yeah|yep|y|s[ií]|ok|okay|dale|sure|claro|go ahead|de una)[.!]*$/i
+// A YES AND NOTHING ELSE, however often it is said ("si dale", "yes do it") and whether or not it says
+// to what: { all, of }, `all` when it names every one ("sí a todo", "yes do both", "dale a los dos"),
+// `of` how many that says there are (0, not said). null for anything more: "okay ship all", "si pero
+// mañana", "yes and add a dark theme". "todo ok" is a report, "ok thanks" an acknowledgement, and "a
+// las dos" as often two o'clock.
+const ALL_OF = /^(?!(?:a|para)\s+las\s)(?:(?:to|for|with|a|con|para)\s+)?(?:(?:all(?:\s+of)?(?:\s+the)?|the|los|las)\s+(two|dos|three|tres)|(both(?:\s+of\s+(?:them|those))?|ambos|ambas)|all(?:\s+of\s+(?:them|those|it))?|everything|todo|todos|todas)(?![\wáéíóúñ])[\s,.!]*/i
+const ACT = /^(?:do|do it|go|go for it|hazlo|adelante)$/i
+const TRAILS = /^(?:ya|now|thanks|thank you|gracias)[.!]*$/i
+function yesSaid(said) {
+  if (ackOnly(said) && !YES.test(said)) return null
+  let t = oneLine(said).replace(/^ya[\s,]+/i, ''), yes = false, act = false, of = -1
+  while (t) {
+    const all = of < 0 && ALL_OF.exec(t), m = all || YES_WORD.exec(t)
+    if (!m) break
+    const w = m[0].replace(/[\s,.!]+$/, '')
+    if (all) {
+      if (!yes && !act && /^(?:todo|everything)$/i.test(w)) return null
+      of = all[1] ? (/^(?:two|dos)$/i.test(all[1]) ? 2 : 3) : all[2] ? 2 : 0
+    } else if (ACT.test(w)) act = true
+    else yes = yes || (YES.test(w) && (w.toLowerCase() !== 'y' || w === t))
+    t = t.slice(m[0].length).replace(/^[\s,.!]+/, '')
+  }
+  if (t && !TRAILS.test(t)) return null
+  return yes || of >= 2 || (act && of === 0) ? { all: of >= 0, of: Math.max(of, 0) } : null
+}
+// "3 también", "3 too": the yes or no of the line before it. "tampoco" only ever follows a no.
+const ECHO = /^(?:tambi[eé]n|(tampoco)|too|also|as well|(?:the )?same|lo mismo|igual)$/i
+const NOT = /^(?:no|nope|nah|not yet|no yet|no todav[ií]a|todav[ií]a no|no a[uú]n|a[uú]n no|not now|never|nunca)[.!]*$/i
 // "2:30", "2.4 is out", "2-3 days": a mark with a digit against it is a figure, not a number of a list
 const isFigure = m => Boolean(m[3].trim()) && /^\d/.test(m[4]) && !/\s$/.test(m[3])
-// { n, opt, own, said, mark }: `opt` a letter against the number ("3a"), `own` the line's own words,
+// { n, opt, own, all, said, mark }: `opt` a letter against the number ("3a"), `own` the line's own words
+// read plain, `all` when that leaves none of them ("1 bro", or "2. Buddy" to a question of names),
 // `said` those and the number and what ran on after a comma, `mark` that it was typed as a list line.
+const MONTH = /^(?:de |of )?(?:january|february|march|april|may|june|july|august|september|october|november|december|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)[.!]*$/
 export function answerRefs(text) {
   const body = unquote(String(text || '').replace(PASTE, ' '))
   if (!oneLine(body) || oneLine(body).length > ANSWER_MAX) return []
   const refs = []
   for (const line of numberedLines(body)) {
     for (const [k, part] of line.split(REF_SPLIT).entries()) {
-      const seg = oneLine(part)
+      const words = oneLine(part)
+      // read without its filler, and with "la 1" as "1"; `said` keeps their words
+      const seg = plain(words).replace(/^(?:la|el|the)\s+(?=\d)/i, '')
       if (!seg) continue
       const m = REF_HEAD.exec(seg)
       const mark = Boolean(m) && (Boolean(m[3].trim()) || /^\(?\d+[a-h]?\)/i.test(seg))
       // "7 days" is an amount and no question 7: "2. no, 7 days" was on record as "2. no"
-      const amount = Boolean(m) && !mark && !m[2] && quantities(`${m[1]} ${m[4]}`).size > 0
+      // and so is "el 2 de mayo", a day
+      const amount = Boolean(m) && !mark && !m[2] && (quantities(`${m[1]} ${m[4]}`).size > 0 || MONTH.test(fold(m[4])))
       if (m && !isFigure(m) && !amount && (mark || !m[4] || ANSWER_WORD.test(m[4]) || /^\(?[a-h]\)?[.)]?(?:\s|$)/i.test(m[4]) || m[4].split(/\s+/).length <= 3)) {
-        refs.push({ n: Number(m[1]), opt: (m[2] || '').toLowerCase(), own: oneLine(m[4]).replace(/^[-–—]\s+/, ''), said: seg, mark })
+        refs.push({ n: Number(m[1]), opt: (m[2] || '').toLowerCase(), own: oneLine(m[4]).replace(/^[-–—]\s+/, ''), all: m[4] ? '' : oneLine((REF_HEAD.exec(words) || [])[4]), said: words, mark })
         continue
       }
       // "sí al 3" says yes to it. "question 3" only names it: the words after it are the answer, and
@@ -2125,12 +2165,12 @@ export function answerRefs(text) {
       if (s) {
         const before = oneLine(seg.slice(0, s.index)), after = oneLine(seg.slice(s.index + s[0].length)).replace(/^[.):=,\-–—]+\s*/, '')
         const own = s[1] ? `${s[1]} ${after}`.trim() : [...askWords(before)].every(saidWith) ? after : seg
-        refs.push({ n: Number(s[2]), opt: (s[3] || '').toLowerCase(), own, said: seg, mark: false })
+        refs.push({ n: Number(s[2]), opt: (s[3] || '').toLowerCase(), own, said: words, mark: false })
         continue
       }
       // words that run on after a comma belong to the answer before them: "5: no, use JSON". A line
       // of its own does too, unless it asks for work: "1. yes" and under it "add a dark theme"
-      if (refs.length && (k || !ownWork({ text: '' }, seg))) refs[refs.length - 1].said = `${refs[refs.length - 1].said}, ${seg}`
+      if (refs.length && (k || !ownWork({ text: '' }, seg))) refs[refs.length - 1].said = `${refs[refs.length - 1].said}, ${words}`
     }
   }
   return refs
@@ -2153,11 +2193,11 @@ export function answerRefs(text) {
 // Only the words up to the first stop, or to a "but", "until", "because", are read: what comes after
 // them is why, or when, and the record keeps all of it.
 const YES_WORD = /^(?:yes|yeah|yep|y|s[ií]|ok|okay|dale|sure|claro|go ahead|go for it|do it|do(?!\s+not)|hazlo|adelante|de una|correct|right|agreed|de acuerdo|vale|perfecto?|fine|good|bien|of course|por supuesto|definitely|absolutely)(?![\wáéíóúñ])\s*/i
-const PHRASE = /^(?:(?:do|do it|do that|do so|go for it|let'?s do (?:it|that)|hazlo|adelante|do not|don'?t(?: do it)?|no lo hagas|not (?:yet|now|needed)|(?:already |i )?did(?: it)?|already done|ya lo hice|never|nunca|todav[ií]a no|a[uú]n no|definitely|absolutely|of course|por supuesto|ya est[aá])(?: (?:please|por favor|now|ya))?)$/i
+const PHRASE = /^(?:(?:do|do it|do that|do so|go for it|let'?s do (?:it|that)|hazlo|adelante|do not|don'?t(?: do it)?|no lo hagas|not (?:yet|now|needed)|no (?:todav[ií]a|a[uú]n|yet)|(?:already |i )?did(?: it)?|already done|ya lo hice|never|nunca|todav[ií]a no|a[uú]n no|definitely|absolutely|of course|por supuesto|ya est[aá])(?: (?:please|por favor|now|ya))?)$/i
 const CLAUSE_END = /[.!;,:](?:\s|$).*$|\s[-–—]\s.*$/
 const RUN_OFF = /\s+(?:but|pero|if|si|only|solo|s[oó]lo|for|para|after|before|until|hasta|once|when|cuando|because|porque|since|unless|so|luego)(?![\wáéíóúñ]).*$/i
 const ONLY_IF = /^(?:but|pero|unless|only (?:on|in|for|if|after|with)|s[oó]lo (?:en|si|para|con))(?![\wáéíóúñ])/i
-const upToStop = said => oneLine(said).replace(/^(?:please|pls|por favor)[, ]+(?=\S)/i, '').replace(CLAUSE_END, '')
+const upToStop = said => oneLine(said).replace(CLAUSE_END, '').replace(/\s+(?:tambi[eé]n|tampoco|too|as well)$/i, '')
 const clause = said => {
   const c = upToStop(said)
   return ONLY_IF.test(c) ? '' : oneLine(c.replace(RUN_OFF, '').replace(/^(yes|yeah|yep|nope?|nah|s[ií]|ok|okay|sure|claro|dale|vale)\s+(?:and|y)\s.*$/i, '$1'))
@@ -2166,7 +2206,7 @@ const clause = said => {
 // #12" to "Should I merge #12 now?"), nor one done to what was asked about ("fix it next week").
 const ASK_VERB_ES = /^(?:agrega|a[ñn]ade|arregla|corrige|haz|crea|cambia|actualiza|quita|borra|elimina|revisa|prueba|corre|sube|baja|mueve|renombra|escribe|reescribe|muestra|mu[eé]strame|manda|m[aá]ndame|env[ií]a|busca|lee|explica|expl[ií]came|dime|investiga|limpia|instala|despliega|publica|mergea|abre|cierra|termina|mejora|pon|saca|mete|necesito que|quiero que|puedes|podr[ií]as)(?![\wáéíóúñ])/i
 function ownWork(q, said) {
-  const t = oneLine(said).replace(LEAD_IN, '').replace(/^(?:please|pls|por favor)[, ]+(?=\S)/i, '')
+  const t = plain(oneLine(said)).replace(LEAD_IN, '')
   const m = ASK_VERB.exec(t) || ASK_VERB_ES.exec(t)
   if (!m || /^\s+(?:it|them|this|that)(?!\w)/i.test(t.slice(m[0].length))) return false
   const verb = [...askWords(m[0])]
@@ -2209,7 +2249,7 @@ function answerTo(q, said, opt = '') {
   if (ASKS.test(c)) return null
   if (options) { const key = viewOption(q, '', c); if (key && saysOption(q, key, c)) return { key } }
   const yes = YES_WORD.exec(c)
-  if (PHRASE.test(c) || (saysAnswer(c) && !/^use$/i.test(c))) {
+  if (PHRASE.test(c) || ALL_OF.exec(c)?.[0] === c || (saysAnswer(c) && !/^use$/i.test(c))) {
     return !yes ? { key: '' } : yesTo(q) || (c.length > yes[0].length ? answerTo(q, c.slice(yes[0].length)) : null)
   }
   if (options) return null
@@ -2274,8 +2314,8 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
   if (!choiceTurn) return null
   const asked = ledger.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId === choiceTurn)
   if (!asked.length) return null
-  const said = requestText(text)
-  if (!said || said.length > ANSWER_MAX) return null
+  const whole = requestText(text), said = plain(whole)      // what is recorded, and what is read
+  if (!said || whole.length > ANSWER_MAX) return null
   const one = asked.length === 1 ? asked[0] : null
   // The question whose options are numbers: the turn's only one, or its closing choice (a turn
   // can list what waits on the person and then ask "1 (…), 2 (…) or 3 (…)?"; "2" is the pick,
@@ -2287,30 +2327,38 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
     const o = key ? optionText(q, key) : ''
     picks.set(q.id, { text: excerpt(o ? `${words} (${o})` : words, 200), ...(o ? { option: key } : {}) })
   }
-  const sayYes = qs => { for (const q of qs) { const a = yesTo(q); if (a) pick(q, a.key, said) } }
-  if (YES_ALL.test(said)) {
-    // "both" is both questions, or both things the one question offers
-    if (!/^(?:both|ambos|ambas)\b/i.test(said) || asked.length === 2) sayYes(asked)
-    else if (one) pick(one, '', said)
-  } else if (YES.test(said)) {
+  const sayYes = qs => { for (const q of qs) { const a = yesTo(q); if (a) pick(q, a.key, whole) } }
+  const spoken = yesSaid(said)
+  if (spoken && spoken.all) {
+    // "both" is both questions, or both things the one question offers, and "all" its every option
+    if (one && one.options && one.options.length) pick(one, '', whole)
+    else if (!spoken.of || spoken.of === asked.length) sayYes(asked)
+    else if (one) pick(one, '', whole)
+  } else if (spoken) {
     if (one) { if (yes) sayYes([one]) }
     else if (yes === 'all' && !ackOnly(said)) sayYes(asked.filter(q => ASKS.test(q.text)))
   } else {
     const refs = answerRefs(text), weak = []
     let not = 0             // lines that name a question and do not answer it
+    let last = ''           // the line before, when it was a yes or a no and nothing else
     for (const r of refs) {
+      const echo = ECHO.exec(r.own), own = echo ? (echo[1] && !NOT.test(last) ? '' : last) : r.own
+      last = echo || (!r.said.includes(',') && (NOT.test(r.own) || (yesSaid(r.own) && !yesSaid(r.own).all))) ? own : ''
+      if (echo && !own) { not++; continue }
       const key = String(r.n)
       if (choice && optionText(choice, key)) {
-        if (r.own && clause(r.own) && !saysAnswer(clause(r.own)) && !saysOption(choice, key, clause(r.own))) { not++; continue }
+        // "2 no" turns that option down, and says nothing of which they want
+        const c = own && clause(own)
+        if (c && (NOT.test(c) || (!saysAnswer(c) && !saysOption(choice, key, c)))) { not++; continue }
         // "1 and 2" to one choice is both, and not the last one named
-        pick(choice, picks.has(choice.id) ? '' : key, picks.has(choice.id) ? said : r.said)
+        pick(choice, picks.has(choice.id) ? '' : key, picks.has(choice.id) ? whole : r.said)
         continue
       }
       const q = asked.find(i => Number(i.n) === r.n)
-      const a = q && answerTo(q, r.own, r.opt)
+      const a = q && (answerTo(q, own, r.opt) || (r.all && answerTo(q, r.all)))
       if (!a) not++
       else if (a.weak) weak.push([q, r])
-      else pick(q, a.key, r.said)
+      else pick(q, a.key, echo ? `${r.said} (${own})` : r.said)     // "3 también" alone says nothing of what
     }
     // "2. Toolbox": alone, or beside lines that answer. Nobody numbers one request.
     if (!not && weak.every(([, r]) => r.mark) && (picks.size || (refs.length === 1 && REF_HEAD.test(said)))) for (const [q, r] of weak) pick(q, '', r.said)
@@ -2318,8 +2366,11 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
     // "ok go with 2" to the one question whose options are numbered: the one number it names,
     // when that number is one of the options. Short replies only: past a line it is a new ask.
     const nums = choice && !refs.length && said.length <= 60 ? [...new Set(pickedNumbers(said))] : []
-    if (!picks.size && one && letter && optionText(one, letter[1].toLowerCase())) pick(one, letter[1].toLowerCase(), said)
-    else if (!picks.size && nums.length === 1 && optionText(choice, String(nums[0]))) pick(choice, String(nums[0]), said)
+    if (!picks.size && one && letter && optionText(one, letter[1].toLowerCase())) pick(one, letter[1].toLowerCase(), whole)
+    else if (!picks.size && nums.length === 1 && optionText(choice, String(nums[0]))) pick(choice, String(nums[0]), whole)
+    // "la primera", "the second one": the option it names and nothing else, read as a line's words are.
+    // A word that answers anything ("wait") names none, though "wait a week" is one of them
+    else if (!picks.size && !refs.length && one && !saysAnswer(said)) { const k = viewOption(one, '', said); if (k && saysOption(one, k, said)) pick(one, k, whole) }
   }
   if (!picks.size) return null
   return { ledger: wakeAwaiting({ ...ledger, items: ledger.items.map(i => (picks.has(i.id) ? answered(i, picks.get(i.id), at) : i)) }, [...picks.keys()], said, at), ids: [...picks.keys()] }
@@ -2433,10 +2484,12 @@ function viewRefs(text) {
     for (const part of line.split(REF_SPLIT)) {
       const seg = oneLine(part)
       if (!seg) continue
-      const m = REF_HEAD.exec(seg), mark = m ? m[3].trim() : ''
+      const m = REF_HEAD.exec(seg) || REF_HEAD.exec(plain(seg)), mark = m ? m[3].trim() : ''
       if (m && !isFigure(m)) {
-        const rest = oneLine(m[4]).replace(/^[-–—]\s+/, ''), key = (m[2] || '').toLowerCase()
-        refs.push({ n: Number(m[1]), key, rest, said: rest, sure: rest ? /[:=]/.test(mark) || saysAnswer(rest) : !key, told: !saysAnswer(rest) })
+        // "2 bro" is the row alone. After the colon they were told to type, "2: Buddy" is words
+        const typed = oneLine(m[4]).replace(/^[-–—]\s+/, ''), said = plain(typed), key = (m[2] || '').toLowerCase()
+        const rest = said || /[:=]/.test(mark) ? typed : ''
+        refs.push({ n: Number(m[1]), key, rest, said: said || rest, sure: rest ? /[:=]/.test(mark) || saysAnswer(said) : !key, told: !saysAnswer(said) })
         continue
       }
       const s = m ? null : VIEW_SAID.exec(seg)
@@ -2468,17 +2521,16 @@ function viewOption(q, key, rest) {
 export function answerFromView(ledger, text, { at, view }) {
   const rows = view && view.chat ? (view.ids || []).slice(0, Number(view.yours) || 0) : []
   if (!rows.length) return null
-  const front = view.chat === 'front', said = requestText(text)
+  const front = view.chat === 'front', whole = requestText(text), said = plain(whole), yes = yesSaid(said)
   const open = rows.map((id, k) => ({ row: k + 1, it: ledger.items.find(i => i.id === id) })).filter(r => forYou(r.it))
   const sole = open.length === 1 && rows.length === 1 ? open[0].it : null
   let picks = viewRefs(text).filter(r => r.n >= 1 && r.n <= rows.length || (sole && optionText(sole, String(r.n))))
   if (sole) picks = picks.map(r => (r.n === 1 && viewOption(sole, r.key, r.rest) ? r : optionText(sole, String(r.n)) ? { ...r, n: 1, key: String(r.n), byKey: true } : r))
-  if (!picks.length && front && said && said.length <= ANSWER_MAX) {
-    const both = /^(?:both|ambos|ambas)\b/i.test(said)
+  if (!picks.length && front && said && whole.length <= ANSWER_MAX) {
     const letter = /^\(?([a-h])\)?[.)]?$/i.exec(said)
-    if (YES_ALL.test(said) && (!both || open.length === 2)) picks = open.map(r => ({ n: r.row, key: '', rest: said, said, sure: true }))
+    if (yes && yes.all && (!yes.of || open.length === yes.of)) picks = open.map(r => ({ n: r.row, key: '', rest: whole, said, sure: true }))
     else if (sole && letter && optionText(sole, letter[1].toLowerCase())) picks = [{ n: 1, key: letter[1].toLowerCase(), rest: '', said: '', sure: true }]
-    else if (sole && YES.test(said)) picks = [{ n: 1, key: '', rest: said, said, sure: true }]
+    else if (sole && yes && !yes.all) picks = [{ n: 1, key: '', rest: whole, said, sure: true }]
   }
   if (!picks.length) return null
   let next = ledger
@@ -2498,7 +2550,7 @@ export function answerFromView(ledger, text, { at, view }) {
     if (!forYou(it)) { lines.push(`${name}: no longer open${it && it.answer ? `, answered "${excerpt(it.answer.text, 80)}"` : ''}. Nothing changed.`); continue }
     const opts = (it.options || []).map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')
     // Which row, and not what they chose: said to the session, and nothing recorded.
-    const choice = !key && opts && (!p.rest || YES_ALL.test(said))
+    const choice = !key && opts && (!p.rest || (yes && yes.all))
     const r = choice || !answers ? null : answerItem(next, id, p.rest || (key ? '' : String(p.n)), { nowMs: at, option: key })
     if (!r || !r.ledger) {
       if (!choice) own++
@@ -2555,7 +2607,7 @@ export const BEFORE_CHARS = 1200
 // "ok", "thanks", "got it": an acknowledgement answers nothing, whatever a judge reads into it.
 // A yes to the one question just asked is settled by number (settleQuestions), not here.
 const ACK = /^(?:(?:ok(?:ay|ey|i)?|k+|thanks?|thank\s+you|thx|ty|gracias|got\s+it|entendido|cool|nice|great|genial|perfecto|bueno|vale|👍|🙏|👌)[\s,.!]*)+$/iu
-export const ackOnly = text => ACK.test(oneLine(text))
+export const ackOnly = text => ACK.test(plain(oneLine(text)))
 const sinceOf = i => Math.max(Number(i.askedAgain) || 0, Number(i.at) || 0)
 // A message that is nothing but a marked paste (requestText's `[pasted] ` form) holds no words of
 // theirs. Another agent's report reaches a lead as a user turn whose whole body is one paste, and
