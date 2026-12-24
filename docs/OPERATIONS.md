@@ -1437,8 +1437,11 @@ itself **or** a container of checkouts, and three places have to work out which:
 They used to *contradict* each other. `route_to_owner` only ever matched the parent, so
 pointing the path at the repo — which is what `mainRepo()` wants — meant owner-routing
 found nothing and the worker kept whatever socket was ambient. Satisfying one broke the
-other. It now tries the parent first (every previous routing decision is unchanged) and
-then the repo itself, so both conventions route.
+other. It now looks for both, the parent and the repo itself, so both conventions route.
+
+**One repo can have two owners**, registered under two profiles or as a repo inside another
+fleet's container. A caller whose own fleet is one of them keeps the worker. Only a caller
+that owns neither path is moved, to the first owner found, parent before repo.
 
 **Point it at the repo** when the project *is* one repo. Every step above is then exact,
 and nothing has to guess.

@@ -405,8 +405,8 @@ CFG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 # their status/nudges report to the wrong project. A worktree's project ROOT is the
 # parent of its repo (siblings live under it); match that against the projects
 # configs and switch to the owner's socket + config dir. No match → keep ambient.
-project_at() {                     # <path> -> "<name>\t<profile>" of the project registered there
-  local root="$1" cfg="" got=""
+project_at() {                     # <path> -> "<name>\t<profile>" per project registered there, first file first
+  local root="$1" cfg=""
   [ -n "$root" ] || return 0
   for cfg in "$HOME/.config/ghostfleet/projects" "$HOME"/.config/ghostfleet/projects.*; do
     [ -f "$cfg" ] || continue
@@ -418,10 +418,9 @@ project_at() {                     # <path> -> "<name>\t<profile>" of the projec
     if [ "$cfg" != "$HOME/.config/ghostfleet/projects" ]; then
       case "${cfg##*/projects.}" in *[!A-Za-z0-9_-]*) continue ;; esac
     fi
-    got="$(awk -F'\t' -v r="$root" -v home="$HOME" '
+    awk -F'\t' -v r="$root" -v home="$HOME" '
       /^[[:space:]]*#/ || NF<2 { next }
-      { p=$2; sub(/^~/, home, p); if (p==r) { print $1 "\t" ($3==""?"work":$3); exit } }' "$cfg")"
-    [ -n "$got" ] && { printf '%s\n' "$got"; return 0; }
+      { p=$2; sub(/^~/, home, p); if (p==r) { print $1 "\t" ($3==""?"work":$3) } }' "$cfg"
   done
   return 0
 }
@@ -434,23 +433,31 @@ project_at() {                     # <path> -> "<name>\t<profile>" of the projec
 #                    wants. That matched nothing here, so pointing the path at the repo
 #                    silently kept the ambient socket: one convention's fix was the
 #                    other's bug, and you could not satisfy both.
-# Parent first keeps every existing routing decision byte-for-byte — the repo-itself
-# probe only ever answers where there was NO answer before. A repo registered as its own
-# project INSIDE a registered container still routes to the container, which is the
-# pre-existing behaviour and not something to change under anyone by accident.
+# THE CALLER'S OWN FLEET COMES BEFORE BOTH. One repo can be registered under two profiles,
+# and taking the first registration found moved every spawn from the second profile's fleet
+# onto the first's: the worker ran on another login and reported to a master that had not
+# asked for it, although the fleet that did ask owns the repo too. Routing exists to get a
+# worker OFF a fleet that does not own its repo, so a caller that does own it, by either
+# path and in any profile file, stays where it is. Both paths are searched before anything
+# is chosen: a caller that registered the repo itself must not lose to another fleet that
+# registered its container.
+# Only a caller that owns neither path is moved, and for it parent first still decides. A
+# repo registered as its own project INSIDE a registered container goes to the container
+# when asked from a third fleet, and stays when asked from its own.
 route_to_owner() {
-  local got="" name="" prof="" osock="" ocfg=""
+  local line="" name="" prof="" sock="" cfg="" oname="" osock="" ocfg=""
   # -s said which fleet. Re-routing it would make "I mean it" advice.
   [ -z "$SOCK_FORCE" ] || return 0
-  got="$(project_at "$(dirname "$GITROOT")")"                 # the container convention
-  [ -n "$got" ] || got="$(project_at "$GITROOT")"             # ...else the repo-itself one
-  [ -n "$got" ] || return 0                                   # unknown repo → keep ambient (safe)
-  name="${got%%	*}"; prof="${got##*	}"
-  case "$prof" in work|default) osock="cf-$name"; ocfg="$HOME/.claude" ;; *) osock="cf-$prof-$name"; ocfg="$HOME/.claude-$prof" ;; esac
-  if [ "$osock" != "$SOCK" ]; then
-    echo "fleet-spawn: this repo belongs to '$name' (fleet $osock) — routing the worker there, not the ambient $SOCK" >&2
-    SOCK="$osock"; CFG_DIR="$ocfg"
-  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name="${line%%	*}"; prof="${line##*	}"
+    case "$prof" in work|default) sock="cf-$name"; cfg="$HOME/.claude" ;; *) sock="cf-$prof-$name"; cfg="$HOME/.claude-$prof" ;; esac
+    [ "$sock" != "$SOCK" ] || return 0                        # the caller owns it → stay
+    [ -n "$osock" ] || { oname="$name"; osock="$sock"; ocfg="$cfg"; }
+  done <<< "$(project_at "$(dirname "$GITROOT")"; project_at "$GITROOT")"   # container, then repo-itself
+  [ -n "$osock" ] || return 0                                 # unknown repo → keep ambient (safe)
+  echo "fleet-spawn: this repo belongs to '$oname' (fleet $osock) — routing the worker there, not the ambient $SOCK" >&2
+  SOCK="$osock"; CFG_DIR="$ocfg"
 }
 route_to_owner
 

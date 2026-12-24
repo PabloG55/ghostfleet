@@ -11881,6 +11881,65 @@ else
   skip "explicit spawn socket" "git or tmux missing"
 fi
 
+# ── 4a10a1b. a repo two fleets own ───────────────────────────────────────────
+# One repo registered under two profiles has two owners, and the owner lookup used to stop
+# at the first registration it found. Every spawn from the second profile's fleet was moved
+# to the first's: another login, another master, and the session that asked saw no worker.
+# Each row prints "<which fleet dir> <socket>", so a worker on the right socket whose
+# manifest went to the wrong profile's directory is red too.
+#
+# BOTH DIRECTIONS: a caller that owns nothing here must still be routed to the first owner,
+# or "stay on the caller's fleet" could pass by never routing at all.
+group "a spawn stays on the caller's fleet when it also owns the repo"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  TO="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$TO/home/.config/ghostfleet" "$TO/stub" "$TO/code"
+  printf '#!/usr/bin/env bash\nsleep 60\n' > "$TO/stub/agent-here"; chmod +x "$TO/stub/agent-here"
+  TOREG="$TO/home/.config/ghostfleet"
+  toreg() {                      # $1 = path in the default file, $2 = path in the personal one
+    printf 'acme-api\t%s\twork\n' "$1" > "$TOREG/projects"
+    printf 'acme-api\t%s\tpersonal\n' "$2" > "$TOREG/projects.personal"
+  }
+  landed() {                     # $1 = the caller's socket, rest = extra spawn args
+    local from="$1" s="" d="" f=""; shift
+    rm -rf "$TO/code" "$TO/fleet" "$TO/home/.claude" "$TO/home/.claude-personal"
+    mkdir -p "$TO/code" "$TO/fleet"
+    git init -q -b main "$TO/code/repo" 2>/dev/null
+    git -C "$TO/code/repo" config user.email t@t; git -C "$TO/code/repo" config user.name t
+    : > "$TO/code/repo/f"; git -C "$TO/code/repo" add -A; git -C "$TO/code/repo" commit -qm init 2>/dev/null
+    ( cd "$TO/code/repo" && env -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK_FORCE -u CLAUDE_CONFIG_DIR \
+      HOME="$TO/home" TMUX="$TMUX_TMPDIR/$from,1,0" CLAUDE_FLEET_SOCK="$from" \
+      CLAUDE_FLEET_DIR="$TO/fleet" PATH="$TO/stub:$ROOT/bin:$PATH" \
+      "$ROOT/bin/fleet-spawn" wt --new "$@" ) >/dev/null 2>&1
+    for s in cf-acme-api cf-personal-acme-api cf-billing-svc cf-toolbox; do
+      tmux -L "$s" kill-server 2>/dev/null
+    done
+    for d in fleet home/.claude/fleet home/.claude-personal/fleet; do
+      for f in "$TO/$d"/*.manifest.tsv; do
+        [ -f "$f" ] || continue
+        f="${f##*/}"; printf '%s %s\n' "$d" "${f%.manifest.tsv}"
+      done
+    done
+  }
+  TOWORK="home/.claude/fleet cf-acme-api"; TOPERS="home/.claude-personal/fleet cf-personal-acme-api"
+  for form in "the repo itself" "its container"; do
+    case "$form" in "its container") tp="$TO/code" ;; *) tp="$TO/code/repo" ;; esac
+    toreg "$tp" "$tp"
+    is "$form: the personal fleet keeps its spawn"    "$TOPERS" "$(landed cf-personal-acme-api)"
+    is "$form: the default fleet keeps its spawn"     "$TOWORK" "$(landed cf-acme-api)"
+    is "$form: a fleet owning neither is still routed" "$TOWORK" "$(landed cf-billing-svc)"
+    is "$form: -s to the other owner wins"            "$TOWORK" "$(landed cf-personal-acme-api -s cf-acme-api)"
+    is "$form: ...and the other way round"            "$TOPERS" "$(landed cf-acme-api -s cf-personal-acme-api)"
+    is "$form: -s to a fleet owning neither wins"     "fleet cf-toolbox" "$(landed cf-personal-acme-api -s cf-toolbox)"
+  done
+  # Another fleet's container is found first, and must not outrank the caller's own repo.
+  toreg "$TO/code" "$TO/code/repo"
+  is "mixed: the repo's own fleet beats another's container" "$TOPERS" "$(landed cf-personal-acme-api)"
+  is "mixed: ...while a third fleet still goes to the container" "$TOWORK" "$(landed cf-billing-svc)"
+  rm -rf "$TO"
+else
+  skip "a spawn from a repo two fleets own" "git, tmux or node missing"
+fi
+
 # The grid is the caller that was actually bitten, and reproducing it needs no props: a
 # tmux server whose socket happens to start with "cf-" is all $TMUX has to say for
 # fleet-spawn to prefer it, and the grid runs in a pane. So run the real TUI on a pane of
