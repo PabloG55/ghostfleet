@@ -326,6 +326,40 @@ const handsAsked = (asked) => asked.filter(a => a.action === 'hands' && !a.did).
   s.close(); helper.close?.();
 }
 {
+  // A FIELD THAT CANNOT BE SET, by the real helper's own answers, on a clock of this check's: looked at again
+  // for a while and then the owner is asked, once; and when the page draws itself again meanwhile, found by
+  // the helper's own tree and resolve. The stand-in goes on answering for an element that was taken out of
+  // its window, which a real app does not, so that one answer (`gone`) is given here in its place.
+  const j = JSON.parse(fs.readFileSync(WEB, 'utf8'));
+  const field = (id, settable) => ({ id, role: 'AXTextField', title: 'Reference', identifier: 'reference', value: '', settable, frame: [230, 420, 300, 24] });
+  j.apps[1].windows[0].children[1].children.push(field('ref', []), { id: 'redraw', role: 'AXButton', title: 'Redraw', actions: ['AXPress'], frame: [230, 460, 140, 30],
+    on: { AXPress: [{ op: 'remove', id: 'ref' }, { op: 'add', parent: 'intake', node: field('ref-new', ['AXValue']) }] } });
+  const file = path.join(tmp, 'redraw.json');
+  fs.writeFileSync(file, JSON.stringify(j));
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: file });
+  let t = 0, waits = 0, then = async () => {};
+  s.now = () => t; s.sleep = async (ms) => { waits++; t += ms; await then(); };
+  const type = () => s.call('type', { name: 'Reference', window: 'Acme Intake', text: 'A-1' });
+  await s.call('tree', { window: 'Acme Intake' });
+  asked.splice(0);
+  const r = await type();
+  is('a page\'s field that is only read: nothing is set in it, and the owner is asked once, after the wait', [true, ['type', 'hands'], 0, true],
+     [/^It could not be done in the background: AXSelectedText \(a page's field takes no text at its caret from outside\), AXValue \(its text cannot be set\)\. HELD/.test(words(r)),
+      asked.map(a => a.action), did('set').filter(e => e.node === 'ref').length, t >= 1500 && t <= 2000 && waits > 3]);
+
+  s.memo.clear(); asked.splice(0); t = 0; waits = 0;
+  const ask = helper.request.bind(helper);
+  const at = await ask('resolve', { name: 'Redraw', window: 'Acme Intake' }), old = await ask('resolve', { name: 'Reference', window: 'Acme Intake' });
+  helper.request = async (op, a = {}) => (op === 'bg' && waits > 1 && a.expect === old.target.runtimeId ? { ok: false, error: 'gone', text: 'it is no longer there: look again' } : ask(op, a));
+  then = async () => { if (waits === 2) await ask('bg', { route: 'press', expect: at.target.runtimeId, handle: at.window.handle }); };
+  const q = await type();
+  is('… and one the page replaces during the wait: the text goes into the new one, once, after the guard was asked again, and nobody for the keyboard',
+     [false, ['type', 'type'], [['ref-new', 3]], 'AXValue'],
+     [q.isError === true, asked.filter(a => !a.did).map(a => a.action), did('set').filter(e => /^ref/.test(e.node)).map(e => [e.node, e.length]), lastDid(asked)?.how]);
+  is('… without one key, click or window brought forward', [], posted(ev()));
+  s.close(); helper.close?.();
+}
+{
   // A COVERED WINDOW, which is the person's: never moved, never a reason for their mouse.
   const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: WEB });
   const t = await s.call('tree', { window: 'Acme Billing' });

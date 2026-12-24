@@ -25,7 +25,7 @@ import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
 import { markOwner } from '../../lib/ghost-watch.mjs';
 import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
-         macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START } from '../../lib/ghost-screen.mjs';
+         macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START, MAC_UNSET, MAC_UNSENT } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
@@ -406,7 +406,7 @@ function scripted(plan = {}) {
     esc() { if (watching && mode === 'foreground') paused = true; },
     async request(op, a = {}) {
       sent.push(op === 'bg' ? `bg:${a.route}` : op === 'watch' ? `watch:${a.mode}` : op); args.push({ op, ...a });
-      if (plan[op]) { const r = plan[op](a); if (r) return r; }
+      if (plan[op]) { const r = plan[op](a, paused); if (r) return r; }
       if (op === 'hello') return { ok: true, interactive: true };
       if (op === 'state') return { ok: true, watching, paused, pausedBy: paused ? 'escape' : '', mode, fought: h.fought };
       if (op === 'watch') { watching = true; paused = false; mode = a.mode; return { ok: true, mode }; }
@@ -655,6 +655,194 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   s = new Screen({ helper: h, check: once().check });
   is('… while a press their Esc stopped says only that', PAUSED, words(await s.call('type', { name: 'Cliente', keys: ['enter'] })));
   s.close();
+}
+{
+  // A FIELD ON A MAC THAT CANNOT BE SET NOW, AND CAN A MOMENT LATER (LOOK_AGAIN_MS). The form's clock is its
+  // own and nothing here sleeps: a wait moves it, and `then` is what the page does meanwhile. Every element
+  // answers in the helper's own words, which the first row reads out of its source.
+  const swift = fs.readFileSync(path.join(root, 'lib/screen/GhostScreenMac.swift'), 'utf8');
+  const deliver = swift.slice(swift.indexOf('func deliver('), swift.indexOf('func snapshot('));
+  is('the refusals a field is looked at again after are the helper\'s own words, from before it sends anything', [4, []],
+     [MAC_UNSENT.size, [...MAC_UNSENT].filter(x => !deliver.includes(`{ return "${x}" }`))]);
+  const CARET = 'a page\'s field takes no text at its caret from outside', TAKEN = 'AXValue was taken, and nothing it changes changed';
+  const none = (why) => ({ ok: true, result: 'none', why });
+  const READ = 'HELD: hands. Ask the owner.';
+  // els: { id, name, type, aid, pw, opens: from when its text can be set, says(route, m): an answer of its own }
+  const form = (els, { hands, judge = () => null, then = () => {}, ...over } = {}) => {
+    const m = { t: 0, els, typed: [], waits: 0, url: 'https://acme.example/intake', asked: [] };
+    const win = { title: 'Intake', process: 'Browser', handle: 7 };
+    const el = (e) => ({ name: e.name ?? 'Last name', type: e.type || 'Edit', automationId: e.aid || '', password: e.pw === true, enabled: e.off !== true, editable: m.t >= (e.opens || 0), runtimeId: e.id });
+    const page = () => ({ url: m.url, frames: [] });
+    m.h = scripted({
+      hello: () => ({ ok: true, platform: 'mac' }),
+      tree: () => {
+        if (m.escOnTree && m.waits) m.h.esc();
+        return { ok: true, window: win, page: page(), truncated: m.long === true, elements: [{ depth: 0, name: 'Intake', type: 'Window' }, ...m.els.map(e => ({ depth: 1, ...el(e) }))] };
+      },
+      // As the helper finds one: past what is out of sight, when something in sight has the name.
+      resolve: (a) => {
+        const all = m.els.filter(e => (a.automationId ? el(e).automationId === a.automationId : el(e).name === a.name)), seen = all.filter(e => !e.away), hit = seen.length ? seen : all;
+        return hit.length === 1 ? { ok: true, target: el(hit[0]), point: [5, 5], window: win, page: page() }
+          : hit.length ? { ok: false, error: 'ambiguous', text: `${hit.length} things`, candidates: hit.map(el) } : { ok: false, error: 'not-found', text: 'nothing in that window is called that' };
+      },
+      bg: (a, paused) => {
+        if (paused) return null;
+        m.t += 20;
+        const e = m.els.find(x => x.id === a.expect);
+        if (!e) return { ok: false, error: 'gone', text: 'it is no longer there: look again' };
+        const own = e.says && e.says(a.route, m);
+        if (own) { if (own.sent) m.typed.push([e.id, a.text]); return own; }
+        if (a.route === 'seltext') return none(CARET);
+        if (m.t < (e.opens || 0)) return none(MAC_UNSET);
+        m.typed.push([e.id, a.text]);
+        return { ok: true, result: 'done' };
+      },
+      ...over,
+    });
+    const c = checker(hands);
+    m.asked = c.asked;
+    m.s = new Screen({ helper: m.h, signedIn: () => true, locked: () => false, now: () => m.t,
+      check: async (q) => { const no = !q.did && q.action === 'type' && judge(q, m); const r = await c.check(q); return no || r; },
+      sleep: async (ms) => { m.waits++; m.t += ms; await then(m); } });
+    m.type = async (more = {}) => { if (!m.read) { await m.s.call('tree', { window: 'Intake' }); m.read = true; m.h.sent.splice(0); m.h.args.splice(0); m.asked.splice(0); } return m.s.call('type', { name: 'Last name', window: 'Intake', text: 'Heron', ...more }); };
+    m.guard = () => m.asked.filter(x => !x.did).map(x => x.action);
+    m.values = () => bgs(m.h.sent).filter(x => x === 'value').length;
+    return m;
+  };
+  const GONE = 'it is no longer there: look again';
+
+  let m = form([{ id: 'f1', opens: 500 }]);
+  let r = await m.type();
+  is('a field whose text cannot be set for half a second, and then can: it is typed into in the background, once, and nobody is asked for the keyboard',
+     [undefined, [['f1', 'Heron']], ['type']], [r.isError, m.typed, m.guard()]);
+  is('… as soon as it can be, and said as any other, in the answer and in the audit',
+     [true, 'Typed 5 characters into "Last name" in "Intake" in the background, by accessibility AXValue.', [{ way: 'background', route: 'accessibility', how: 'AXValue', effect: 'done' }]],
+     [m.t >= 500 && m.t < 800, words(r), m.asked.filter(x => x.did).map(x => x.did)]);
+  is('… the same element of the same page each time', [['f1', 7, 'https://acme.example/intake', 'Heron']],
+     [...new Set(m.h.args.filter(x => x.op === 'bg').map(x => JSON.stringify([x.expect, x.handle, x.page, x.text])))].map(x => JSON.parse(x)));
+  m.s.close();
+  m = form([{ id: 'f1', opens: 500, says: (route, x) => (route !== 'seltext' ? null : x.t < 500 ? none('it takes no text at its caret') : { ok: true, result: 'done', sent: true }) }]);
+  await m.type();
+  is('… and an app that is no browser takes it at its caret then, the way it is tried first', [[['f1', 'Heron']], 'AXSelectedText'], [m.typed, m.asked.at(-1)?.did?.how]);
+  m.s.close();
+
+  let answer = { verdict: 'hold', reason: READ };
+  m = form([{ id: 'f1', opens: Infinity }], { hands: () => answer });
+  r = await m.type();
+  is('a field that is only ever read: the owner is asked for the keyboard, once, after a wait of 1.5 to 2 seconds', [['type', 'hands'], true, []], [m.guard(), m.t >= 1500 && m.t <= 2000, m.typed]);
+  is('… in the words it always was, each way named once', `It could not be done in the background: AXSelectedText (${CARET}), AXValue (${MAC_UNSET}). ${READ}`, words(r));
+  answer = { verdict: 'allow', by: 'once' };
+  const at0 = m.t, w0 = m.waits;
+  m.h.sent.splice(0);
+  r = await m.type();
+  is('… and once they allow it, it goes straight to the keyboard: no look and no wait again', [0, 0, 0, true, true],
+     [bgs(m.h.sent).length, m.t - at0, m.waits - w0, m.h.sent.includes('type'), /with the person's mouse and keyboard/.test(words(r))]);
+  m.s.close();
+
+  // NEVER TWICE: any answer after which the text may be in the field ends the looking, first or later.
+  const after = async (says, more) => { const x = form([{ id: 'f1', says }]); const q = await x.type(more); x.s.close(); return [x.values(), x.waits, x.guard().includes('hands'), /nothingHappened/.test(words(q))]; };
+  const unclear = { ok: true, result: 'unclear', why: 'it changed, but not as asked' };
+  const value = (f) => (route, x) => (route === 'value' ? f(x) : null);
+  is('text that went and could not be read back is not sent again: the ghost is told to look, and nothing waits', [1, 0, false, true], await after(value(() => unclear)));
+  is('… nor is text that was taken and changed nothing: the owner is asked at once', [1, 0, true, false], await after(value(() => none(TAKEN))));
+  is('… nor after a refusal with an error, which may have come after it was taken', [1, 0, true, false], await after(value(() => none('AXValue was refused (-25204)'))));
+  const sends = async (then) => { let n = 0; const got = await after(value((x) => { if (x.t < 300) return none(MAC_UNSET); n++; return then; })); return [n, ...got.slice(2)]; };
+  is('… and the same when that is the answer of a later look: one send', [[1, false, true], [1, true, false]], [await sends(unclear), await sends(none(TAKEN))]);
+  is('… and when it was the caret that took it: a value that cannot be set after that is not looked at again', [1, 0, true, false],
+     await after((route) => (route === 'seltext' ? none('AXSelectedText was taken, and nothing it changes changed') : none(MAC_UNSET))));
+  {
+    const x = form([{ id: 'f1', says: (route) => (route === 'seltext' ? unclear : none(MAC_UNSET)) }]);
+    await x.type(); x.h.sent.splice(0);
+    await x.type({ nothingHappened: true });
+    is('… nor when the ghost says an unclear one did nothing: the next way, once, and then the owner', [['value'], 0, 'hands'], [bgs(x.h.sent), x.waits, x.guard().at(-1)]);
+    x.s.close();
+  }
+
+  // ONE ESC. A Mac hears it while the ghost has the person's keyboard, allowed for an earlier press.
+  m = form([{ id: 'f1', opens: 700 }, { id: 'b1', name: 'Menu', type: 'Button', says: () => none('it offers no AXPress') }],
+    { hands: () => ({ verdict: 'allow', by: 'once' }), then: (x) => { if (x.waits === 2) { x.escAt = x.t; x.h.esc(); } } });
+  await m.type({ name: 'Menu', text: '', keys: ['enter'] });
+  m.asked.splice(0); m.h.sent.splice(0);
+  r = await m.type();
+  is('an Esc during the wait stops it at the next look, in the same words, with nothing typed and nobody asked', [PAUSED, [], ['type'], 2, 0],
+     [words(r), m.typed, m.guard(), m.waits, m.t - m.escAt]);
+  is('… and it is not gone on with before the person\'s next message', [PAUSED, []], [words(await m.type()), m.typed]);
+  m.s.close();
+  // … in the same moment as the field is replaced: heard before the guard is asked about the new one.
+  m = form([{ id: 'f1', opens: Infinity }, { id: 'b1', name: 'Menu', type: 'Button', says: () => none('it offers no AXPress') }],
+    { hands: () => ({ verdict: 'allow', by: 'once' }), then: (x) => { x.els = [{ id: 'f2' }]; } });
+  m.escOnTree = true;
+  await m.type({ name: 'Menu', text: '', keys: ['enter'] });
+  m.asked.splice(0);
+  r = await m.type();
+  is('… and one that comes as the field is replaced is heard before the guard is asked again', [PAUSED, [], ['type']], [words(r), m.typed, m.guard()]);
+  m.s.close();
+
+  // REPLACED WHILE IT WAITS: another element, so it is found by what it is, and the guard is asked again.
+  const swap = (els, at = 300) => (x) => { if (x.t >= at && !x.swapped) { x.swapped = true; x.els = els; } };
+  const replaced = async (els, { first = {}, more = {}, before = () => {}, ...o } = {}) => {
+    const x = form([{ id: 'f1', opens: Infinity, ...first }], { then: swap(els), ...o });
+    before(x);
+    const q = await x.type(more); x.s.close();
+    return { x, got: [x.typed, x.guard(), words(q)] };
+  };
+  const refused = [[], ['type'], GONE];
+  let e = await replaced([{ id: 'n1', name: 'First name' }, { id: 'f2' }]);
+  is('a field replaced during the wait by one with its name, type and id: typed into there, once, after the guard was asked again',
+     [[['f2', 'Heron']], ['type', 'type'], 'Typed 5 characters into "Last name" in "Intake" in the background, by accessibility AXValue.'], e.got);
+  is('… and two of them: neither is typed into, and the ghost is told to look again, as before', refused, (await replaced([{ id: 'f2' }, { id: 'f3' }])).got);
+  is('… the second one out of sight, which finding it by its name passes over', refused, (await replaced([{ id: 'f2' }, { id: 'f3', away: true }])).got);
+  is('… one of another type, or with another id: not it', [refused, refused],
+     [(await replaced([{ id: 'f2', type: 'ComboBox' }])).got, (await replaced([{ id: 'f2', aid: 'other' }], { first: { aid: 'last' } })).got]);
+  is('… on another page: not it', refused, (await replaced([{ id: 'f2' }], { then: (x) => { swap([{ id: 'f2' }])(x); if (x.swapped) x.url = 'https://acme.example/other'; } })).got);
+  is('… in a window too long to be read whole: it cannot be told', refused, (await replaced([{ id: 'f2' }], { before: (x) => { x.long = true; } })).got);
+  is('… with no name and no id: it cannot be told', refused,
+     (await replaced([{ id: 'f2', name: '' }], { first: { name: '' }, more: { name: undefined }, focused: () => ({ ok: true, target: { name: '', type: 'Edit', automationId: '', enabled: true, editable: false, runtimeId: 'f1' }, window: { title: 'Intake', process: 'Browser', handle: 7 }, page: { url: 'https://acme.example/intake', frames: [] } }) })).got);
+  e = await replaced([], { then: (x) => { if (x.t >= 300) x.els = x.t < 900 ? [] : [{ id: 'f2' }]; } });
+  is('… and not there yet: it is waited for as long as the rest', [[['f2', 'Heron']], ['type', 'type'], true], [...e.got.slice(0, 2), e.x.t < 2000]);
+  e = await replaced([]);
+  is('… and never there: told to look again, in the same time', [...refused, true], [...e.got, e.x.t <= 2000]);
+  e = await replaced([{ id: 'f2' }], { judge: (q, x) => (x.swapped ? { verdict: 'hold', reason: 'HELD: a rule of the owner\'s.' } : null) });
+  is('… and what the guard holds then is not typed', [[], ['type', 'type'], 'HELD: a rule of the owner\'s.'], e.got);
+  e = await replaced([{ id: 'f2', opens: Infinity }], { hands: () => ({ verdict: 'allow', by: 'once' }) });
+  is('… and one that is only read, too: the owner is asked once, and the keyboard goes to the new one', [['type', 'type', 'hands'], ['f2'], true],
+     [e.x.guard(), e.x.h.args.filter(x => x.op === 'type').map(x => x.expect), e.x.t <= 2100]);
+  e = await replaced([{ id: 'f2' }], { first: { says: (route, x) => (route === 'seltext' && x.t >= 200 ? (x.t = 300, swap([{ id: 'f2' }])(x), none('AXSelectedText was taken, and nothing it changes changed')) : null) } });
+  is('… and one that may have taken the text before it went is not followed: the text would go in twice', refused, e.got);
+  e = await replaced([{ id: 'f2' }], { more: { keys: ['enter'] } });
+  is('… and the keys after the text go to the new one', [['seltext', 'f2'], ['value', 'f2'], ['keys', 'f2']], e.x.h.args.filter(x => x.op === 'bg' && x.expect !== 'f1').map(x => [x.route, x.expect]));
+  e = await replaced([{ id: 'f3' }], { then: (x) => { if (x.t >= 300) x.els = x.asked.filter(q => q.action === 'type').length < 2 ? [{ id: 'f2', opens: Infinity }] : [{ id: 'f3' }]; } });
+  is('… and it is found again once, not each time the page draws itself', refused.with(1, ['type', 'type']), e.got);
+  // A password field: found again only as one, and its text is still never in what the guard is asked.
+  is('a password field is not taken for one that shows its text, nor the other way', [refused, refused],
+     [(await replaced([{ id: 'f2' }], { first: { pw: true } })).got, (await replaced([{ id: 'f2', pw: true }])).got]);
+  e = await replaced([{ id: 'f2', pw: true }], { first: { pw: true } });
+  is('… and one replaced by another is asked again as one, by its length alone', [[['f2', 'Heron']], [[true, 5, false], [true, 5, false]]],
+     [e.x.typed, e.x.asked.filter(q => !q.did).map(q => [q.target?.password, q.length, JSON.stringify(q).includes('Heron')])]);
+  // Gone at the first look, with no wait begun: as it always was.
+  {
+    const x = form([{ id: 'f1' }], { focused: () => null });
+    x.h.request = ((ask) => async (op, a) => { const q = await ask(op, a); if (op === 'resolve') x.els = [{ id: 'f2' }]; return q; })(x.h.request);
+    r = await x.type(); x.s.close();
+    is('a field gone at the first look is not searched for', [GONE, ['state', 'resolve', 'bg:seltext'], 0], [words(r), x.h.sent, x.waits]);
+  }
+
+  // A CLICK on a Mac waits for nothing, and WINDOWS does what it did: one round of its two ways, whatever
+  // its helper answers, and then the owner.
+  {
+    let waits = 0;
+    const cannot = () => ({ ok: true, result: 'none', why: MAC_UNSET });
+    const run = async (tool, a, hello) => {
+      const h = scripted({ bg: cannot, ...(hello ? { hello } : {}) }), c = checker();
+      const s = new Screen({ helper: h, check: c.check, signedIn: () => true, locked: () => false, sleep: async () => { waits++; } });
+      await s.call(tool, a); s.close();
+      return [h.sent, c.asked.map(x => x.action)];
+    };
+    is('on Windows a field that cannot be set is tried by each way once and the owner asked at once: the same calls as before', [['hello', 'state', 'watch:background', 'resolve', 'bg:settext', 'bg:value'], ['type', 'hands'], 0],
+       [...await run('type', { name: 'Cliente', text: 'Heron' }), waits]);
+    is('… and a click on a Mac is not looked at again', [['hello', 'state', 'watch:background', 'resolve', 'bg:press', 'bg:pick'], ['click', 'hands'], 0],
+       [...await run('click', { name: 'Guardar' }, () => ({ ok: true, platform: 'mac' })), waits]);
+  }
 }
 {
   // WINDOWS THAT SHARE A TITLE. A Store app's frame and its content once read as two windows with one

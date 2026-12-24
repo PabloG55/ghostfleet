@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
+answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
+when the same field took text in the background at another moment. Now the ghost looks at it again for about
+two seconds first, and asks only if it still cannot be set. It never sends a text twice: it looks again only
+when nothing was sent. If the page replaces the field meanwhile, it goes on only when there is exactly one
+like it, after the same check as any press. Nothing changes on Windows, and the screen helper is the same, so
+your Mac's two switches stay as they are. See [On a Mac](docs/ghosts.md#on-a-mac).
+
 **A computer that is busy is no longer shown as gone.** With two computers paired, one that was slow to
 answer a single read was marked as not answering for ten seconds, and one under load went red and came back
 about once a minute while it was working all the time. Now one slow answer is followed at once by a small

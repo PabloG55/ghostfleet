@@ -603,6 +603,14 @@ app's own accessibility: `AXPress` on a button, `AXSelected` on a row, text in a
 A window is pictured on its own with ScreenCaptureKit, covered or not. Nothing is posted to the
 keyboard or the pointer while it works in the background, and no window comes to the front.
 
+**A field that cannot be set is looked at again before anyone is asked.** A field can answer that its text
+cannot be set and take it a moment later, so the ghost goes on looking for about two seconds, and only then
+asks for the keyboard. It looks again only while nothing was sent: text that was taken, or may have been, is
+never sent a second time. If the field is replaced by another meanwhile, the ghost goes on with the new one
+only when that window and page have exactly one with the same name, type and id, and the guard is asked about
+it again. With two of them it types nothing and is told to look again. An Esc that stops the ghost stops this
+wait too.
+
 An app built on Electron or Chromium shows nothing inside its window until it is told someone is
 reading it: the helper sets `AXManualAccessibility` on the app, and on a browser that ignores it,
 `AXEnhancedUserInterface`, which it gives back when the ghost is done, since it changes how a

@@ -46520,6 +46520,10 @@ fi
 # asked for again on the next call, and its words follow what the Mac's switches say: never to a switch
 # that is on. Watched red with the helper started directly, with it a child of the launcher, with no
 # disclaim, with the launcher's own check gone, and with the helper's words passed on as they were.
+# On a Mac a field whose text cannot be set is looked at again for LOOK_AGAIN_MS, on a clock of the
+# check's own, before the owner is asked; never after an answer that may mean the text went; and one
+# replaced meanwhile is found again only when it is the only one, with the guard asked again. Watched red
+# on the code before it and with each of those rules taken out, one at a time.
 # Windows itself is the windows-latest job's (.github/workflows/screen-windows.yml). Watched red, one
 # break at a time, on the issue words, the bare-Cancel exception, the resume, the ASCII escaping, the
 # command line, a server's hold being ignored, a password's text being sent, and each rule of the
