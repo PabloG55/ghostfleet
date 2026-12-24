@@ -179,6 +179,10 @@ test('the code is good once: a second phone with the same link is refused', asyn
 // A phone that proved the code and lost its session before its passkey. Nothing here waits for a
 // clock: the session ends because the phone goes, and the window's end is moved in relay.json.
 const half = (name) => relayJson().devices.find((x) => x.name === name);
+// UNDOING A PAIRING IS TWO WRITES: the device goes from relay.json, and then its client from
+// serve.json. Seeing the first says nothing about the second, so a test that has waited for the
+// device waits for the client too. Asserted at once, it failed on a runner slow enough to be
+// caught between the two.
 const hasClient = (id) => readJson(env.GHOSTFLEET_SERVE_CONFIG).clients.some((x) => x.id === `relay-${id}`);
 const editRelay = (fn) => {
   const file = path.join(RELAY, 'relay.json'), cur = relayJson();
@@ -259,7 +263,7 @@ test('a half pairing ends with its window: the device and its client go, and its
   assert.ok(hasClient(p.device), 'kept until then');
   editRelay((cur) => { cur.devices.find((x) => x.id === p.device).exp = Math.floor(Date.now() / 1000) - 1; });
   await until('the half-paired device to be undone', () => !half('halfway'));
-  assert.ok(!hasClient(p.device), 'and its client with it');
+  await until('its client to go with it', () => !hasClient(p.device));
   const again = await connect(a);
   assert.equal((await again.next((h) => h.t === 'bye')).header.reason, 'unknown_device');
 });
@@ -290,7 +294,7 @@ test('three refused passkeys end a pairing, whichever sessions they came in', as
   await assert.rejects(t.register('not-the-challenge'), (e) => e.code === 'closed', 'the third ends the session it came in');
   assert.equal((await t.next((h) => h.t === 'bye')).header.reason, 'pair_closed');
   await until('the pairing to be undone', () => !half('halfway'));
-  assert.ok(!hasClient(p.device));
+  await until('its client to go with it', () => !hasClient(p.device));
 });
 
 test('a phone that made its passkey and never heard the answer is told it is done, and signs in with it', async () => {

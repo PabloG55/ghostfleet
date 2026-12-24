@@ -11881,6 +11881,65 @@ else
   skip "explicit spawn socket" "git or tmux missing"
 fi
 
+# ── 4a10a1b. a repo two fleets own ───────────────────────────────────────────
+# One repo registered under two profiles has two owners, and the owner lookup used to stop
+# at the first registration it found. Every spawn from the second profile's fleet was moved
+# to the first's: another login, another master, and the session that asked saw no worker.
+# Each row prints "<which fleet dir> <socket>", so a worker on the right socket whose
+# manifest went to the wrong profile's directory is red too.
+#
+# BOTH DIRECTIONS: a caller that owns nothing here must still be routed to the first owner,
+# or "stay on the caller's fleet" could pass by never routing at all.
+group "a spawn stays on the caller's fleet when it also owns the repo"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  TO="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$TO/home/.config/ghostfleet" "$TO/stub" "$TO/code"
+  printf '#!/usr/bin/env bash\nsleep 60\n' > "$TO/stub/agent-here"; chmod +x "$TO/stub/agent-here"
+  TOREG="$TO/home/.config/ghostfleet"
+  toreg() {                      # $1 = path in the default file, $2 = path in the personal one
+    printf 'acme-api\t%s\twork\n' "$1" > "$TOREG/projects"
+    printf 'acme-api\t%s\tpersonal\n' "$2" > "$TOREG/projects.personal"
+  }
+  landed() {                     # $1 = the caller's socket, rest = extra spawn args
+    local from="$1" s="" d="" f=""; shift
+    rm -rf "$TO/code" "$TO/fleet" "$TO/home/.claude" "$TO/home/.claude-personal"
+    mkdir -p "$TO/code" "$TO/fleet"
+    git init -q -b main "$TO/code/repo" 2>/dev/null
+    git -C "$TO/code/repo" config user.email t@t; git -C "$TO/code/repo" config user.name t
+    : > "$TO/code/repo/f"; git -C "$TO/code/repo" add -A; git -C "$TO/code/repo" commit -qm init 2>/dev/null
+    ( cd "$TO/code/repo" && env -u TMUX_PANE -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_SOCK_FORCE -u CLAUDE_CONFIG_DIR \
+      HOME="$TO/home" TMUX="$TMUX_TMPDIR/$from,1,0" CLAUDE_FLEET_SOCK="$from" \
+      CLAUDE_FLEET_DIR="$TO/fleet" PATH="$TO/stub:$ROOT/bin:$PATH" \
+      "$ROOT/bin/fleet-spawn" wt --new "$@" ) >/dev/null 2>&1
+    for s in cf-acme-api cf-personal-acme-api cf-billing-svc cf-toolbox; do
+      tmux -L "$s" kill-server 2>/dev/null
+    done
+    for d in fleet home/.claude/fleet home/.claude-personal/fleet; do
+      for f in "$TO/$d"/*.manifest.tsv; do
+        [ -f "$f" ] || continue
+        f="${f##*/}"; printf '%s %s\n' "$d" "${f%.manifest.tsv}"
+      done
+    done
+  }
+  TOWORK="home/.claude/fleet cf-acme-api"; TOPERS="home/.claude-personal/fleet cf-personal-acme-api"
+  for form in "the repo itself" "its container"; do
+    case "$form" in "its container") tp="$TO/code" ;; *) tp="$TO/code/repo" ;; esac
+    toreg "$tp" "$tp"
+    is "$form: the personal fleet keeps its spawn"    "$TOPERS" "$(landed cf-personal-acme-api)"
+    is "$form: the default fleet keeps its spawn"     "$TOWORK" "$(landed cf-acme-api)"
+    is "$form: a fleet owning neither is still routed" "$TOWORK" "$(landed cf-billing-svc)"
+    is "$form: -s to the other owner wins"            "$TOWORK" "$(landed cf-personal-acme-api -s cf-acme-api)"
+    is "$form: ...and the other way round"            "$TOPERS" "$(landed cf-acme-api -s cf-personal-acme-api)"
+    is "$form: -s to a fleet owning neither wins"     "fleet cf-toolbox" "$(landed cf-personal-acme-api -s cf-toolbox)"
+  done
+  # Another fleet's container is found first, and must not outrank the caller's own repo.
+  toreg "$TO/code" "$TO/code/repo"
+  is "mixed: the repo's own fleet beats another's container" "$TOPERS" "$(landed cf-personal-acme-api)"
+  is "mixed: ...while a third fleet still goes to the container" "$TOWORK" "$(landed cf-billing-svc)"
+  rm -rf "$TO"
+else
+  skip "a spawn from a repo two fleets own" "git, tmux or node missing"
+fi
+
 # The grid is the caller that was actually bitten, and reproducing it needs no props: a
 # tmux server whose socket happens to start with "cf-" is all $TMUX has to say for
 # fleet-spawn to prefer it, and the grid runs in a pane. So run the real TUI on a pane of
@@ -34189,6 +34248,61 @@ else
   skip "phone client" "web/ not present"
 fi
 
+# ── 6a1a. a failing node test says why ────────────────────────────────────────
+# The groups that run `node --test` kept only the `not ok` line, which is a name. One went red
+# twice on a CI runner, on a different test each time, and the log could not say what either had
+# read; one of the two was never made to fail again anywhere else. test/helpers/tap-why.mjs
+# prints the reason under the row, and these rows hold it to that: a run that failed is shown with
+# its reason and within bounds, one that passed prints nothing, and no group that captures TAP
+# leaves it out.
+#   Watched red, one at a time: the error, the expected value and the stack dropped, a dead file's
+# own words not read, the cap on tests and the cap on lines lifted, a failing todo counted, a
+# cut-short run read as a pass, and one group's call removed.
+group "a failing node test says why"
+if command -v node >/dev/null 2>&1; then
+  TWD="$(mktemp -d "$TMUX_TMPDIR/tapwhy.XXXXXX")"
+  tapwhy() { local tap; tap="$(node --test --test-reporter=tap "$TWD/$1.test.mjs" 2>&1)"; node "$ROOT/test/helpers/tap-why.mjs" <<< "$tap"; }
+  tapwhy_lacks() { local out="$1" w; shift; for w in "$@"; do grep -qE -- "$w" <<< "$out" || printf 'no /%s/ in: %s\n' "$w" "$out"; done; }
+  cat > "$TWD/one.test.mjs" <<'EOF'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('the device goes', () => {});
+test('the client goes', () => { assert.equal(41, 42, 'and its client with it'); });
+EOF
+  TWY="$(tapwhy one)"
+  is "a failed assertion is shown with its error, both values and its place" "" \
+    "$(tapwhy_lacks "$TWY" 'not ok 2 - the client goes' 'error: .*and its client with it' 'expected: +42' 'actual: +41' 'location: .*one\.test\.mjs:4:1' 'stack: .*one\.test\.mjs:4:')"
+  printf "import './not-there.mjs';\n" > "$TWD/dead.test.mjs"
+  TWY="$(tapwhy dead)"
+  is "a file that dies before its tests is shown with what it died of" "" "$(tapwhy_lacks "$TWY" 'error: .*Cannot find module')"
+  cat > "$TWD/many.test.mjs" <<'EOF'
+import test from 'node:test';
+for (let i = 1; i <= 5; i++) test(`row ${i}`, () => { throw new Error('a long one\n'.repeat(40)); });
+EOF
+  TWY="$(tapwhy many)"
+  is "many failures are cut to three tests, and say how many are left" "3 yes" \
+    "$(grep -c 'not ok' <<< "$TWY") $(grep -q 'and 2 more that failed' <<< "$TWY" && echo yes || echo no)"
+  is "...and to a few lines each" "yes" "$(n="$(grep -c . <<< "$TWY")"; [ "$n" -le 45 ] && echo yes || echo "no: $n lines")"
+  cat > "$TWD/fine.test.mjs" <<'EOF'
+import test from 'node:test';
+test('holds', () => {});
+test('later', { todo: true }, () => { throw new Error('not yet'); });
+EOF
+  is "a run that passed prints nothing, a failing todo included" "" "$(tapwhy fine)"
+  printf 'TAP version 13\nok 1 - holds\nKilled: 9\n' > "$TWD/cut.tap"
+  TWY="$(node "$ROOT/test/helpers/tap-why.mjs" < "$TWD/cut.tap")"
+  is "a run cut short is not read as a pass" "" "$(tapwhy_lacks "$TWY" 'ended before its summary' 'Killed: 9')"
+  # Every variable a group captures TAP in, and the ones no call reads. [t] keeps this line out of it.
+  TWV="$(sed -n 's/^ *\([A-Z][A-Z0-9_]*\)="$(.*node --tes[t] --test-reporter=tap .*/\1/p' "$ROOT/test/run.sh")"
+  TWM=""
+  for v in $TWV; do grep -qF "tap-why.mjs\" <<< \"\$$v\"" "$ROOT/test/run.sh" || TWM="$TWM $v"; done
+  is "every group that captures a node test run says why it failed" "" "$TWM"
+  is "...and the sweep found them" "yes" "$(n="$(grep -c . <<< "$TWV")"; [ "$n" -ge 6 ] && echo yes || echo "no: $n")"
+  rm -rf "${TWD:?}"
+else
+  skip "a failing node test says why" "node missing"
+fi
+
 # ── 6a1b. the brand: the ship, the logo files and the manual agree ────────────
 # THE BRAND IS THREE COPIES OF ONE THING: the grid's ship (bin/fleet-grid.mjs), the SVGs
 # brand/make-logo.mjs draws from it, and the manual, which is published as a single page and
@@ -34206,6 +34320,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/brand/brand.test.mjs" ]; then
   is "brand/brand.test.mjs passes"        "0" "$?"
   is "...and ran its checks"              "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$BRT")"; [ "$n" -ge 5 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"            "" "$(grep '^not ok' <<< "$BRT" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$BRT"
 else
   skip "the brand" "node or brand/ not present"
 fi
@@ -45176,6 +45291,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/license.test.mjs"
   is "ee/team/test/license.test.mjs passes" "0" "$?"
   is "...and ran its checks"               "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TLIC")"; [ "$n" -ge 15 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TLIC" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TLIC"
 else
   skip "Team seat limit" "node or ee/team not present"
 fi
@@ -45202,6 +45318,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/install/test" ]; then
   is "ee/install/test/*.test.mjs pass"     "0" "$?"
   is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 40 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TGFI" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TGFI"
   is "...and every certificate row ran"    "" "$(grep -m1 'SKIP openssl' <<< "$TGFI")"
   rm -rf "${GFI:?}"
 else
@@ -45234,6 +45351,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   is "the relay's tests pass"              "0" "$?"
   is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 136 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else
   skip "the phone relay" "node or ee/relay not present"
 fi
@@ -45412,6 +45530,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" 
   is "the spaces-mode rows pass"            "0" "$?"
   is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 52 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then
     is "...and the tmux rows ran, not skipped" "" "$(grep -E '^ok [0-9]+ .*# SKIP' <<< "$TSPC" | head -3)"
   fi
@@ -45457,6 +45576,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d
   is "ee/ghosts-team/test passes"  "0" "$?"
   is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 63 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else
   skip "Ghosts for teams" "node or ee/ghosts-team not present"
 fi
