@@ -33,7 +33,7 @@ if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
 const W = await import('../../lib/ghost-watch.mjs');
 const M = await import('../../lib/ghosts-model.mjs');
 const { Screen } = await import('../../lib/ghost-screen.mjs');
-const { GhostBrowser, findBrowser } = await import('../../lib/ghost-browser.mjs');
+const { GhostBrowser, findBrowser, OWNER_HAS } = await import('../../lib/ghost-browser.mjs');
 
 const rows = [];
 const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join('\x1f'));
@@ -343,6 +343,14 @@ else {
     await does('go.click(); 1');
     const heldBack = (await r.pass(2 * MIN)); gb.mode = 'headless';
     is('the owner has it: every tool waits but this one, and the step they do is told once they give it back', [true, undefined, [], ['fire address']], [theirs.isError, mine.isError, heldBack, await r.pass(MIN)]);
+
+    // A watch whose time runs out wakes the ghost while the owner still has it, and that gives nothing back:
+    // only the owner's own hands do (GhostBrowser hide), whatever message comes.
+    r = await on(); gb.mode = 'view';
+    const ran = await r.pass(31 * MIN);
+    const out = []; for (const [tool, a] of [['tree', {}], ['open', { url: `${at}/terms` }], ['click', { ref: 'e1' }]]) out.push(text(await gb.call(tool, a)) === OWNER_HAS);
+    is('...and a wake while they have it gives the ghost nothing back: every tool still says it is theirs', [['fire time'], [true, true, true], 'view'], [ran, out, gb.mode]);
+    gb.mode = 'headless';
 
     r = await on();
     const tabs = await gb.call('open', { url: `${at}/details`, tab: 'new' });

@@ -26,7 +26,7 @@
 // it. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
 import fs from 'node:fs';
 import http from 'node:http';
-import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
+import { Helper, Screen, helperCommand, ghostName, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
 import { Watcher, WATCH_INPUT, WATCH_WHAT } from '../lib/ghost-watch.mjs';
 import { Opener } from '../lib/screen-open.mjs';
 import { loadPeers, peersFile } from '../lib/peers.mjs';
@@ -108,7 +108,7 @@ function command() {
 }
 
 const cmd = command();
-const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), turnFile: TURN_FILE(DIR), shots: SHOTS_DIR(DIR),
+const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), dir: DIR, shots: SHOTS_DIR(DIR),
   opener: process.platform === 'darwin' ? new Opener({ keep: BROWSER_KEPT(DIR) }) : null, fleet });
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }

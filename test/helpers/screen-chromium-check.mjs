@@ -195,7 +195,7 @@ async function one(T, helper, ops, mv) {
   };
   // A Screen per layout: a grant of the person's hands lasts until the ghost is done.
   const slug = T.label.replace(/\W+/g, '-');
-  let screen = new S.Screen({ helper, check, name: 'Steady Heron', turnFile: path.join(tmp, `turn-${slug}-part`) });
+  let screen = new S.Screen({ helper, check, name: 'Steady Heron', dir: path.join(tmp, `heron-${slug}-part`) });
   const call = (tool, args) => screen.call(tool, args);
   const opsSince = (n, ...names) => ops.slice(n).filter(o => names.includes(o.op));
   const handsAsked = (from) => asked.slice(from).filter(x => x.req.action === 'hands').length;
@@ -362,7 +362,7 @@ async function one(T, helper, ops, mv) {
   // The box has the page's focus while the page is drawn, so the tree says so; then the app goes wholly
   // under the person's window, and only then does the page move its focus to Send. A tree that stopped
   // with the page still says the box has it.
-  screen = new S.Screen({ helper, check, name: 'Steady Heron', turnFile: path.join(tmp, `turn-${slug}-whole`) });
+  screen = new S.Screen({ helper, check, name: 'Steady Heron', dir: path.join(tmp, `heron-${slug}-whole`) });
   guard = { screen: { unknown: false } };
   owner = null;
   if (!await setUp(true)) return 'the page did not reset';

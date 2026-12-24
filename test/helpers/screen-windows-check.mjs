@@ -34,6 +34,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const S = await import(pathToFileURL(path.join(ROOT, 'lib/ghost-screen.mjs')).href);
 const GG = await import(pathToFileURL(path.join(ROOT, 'lib/ghost-guard.mjs')).href);
+const { markOwner } = await import(pathToFileURL(path.join(ROOT, 'lib/ghost-watch.mjs')).href);
 
 const R = {
   hello: 'the helper compiles from Windows\' own parts and starts, in its self-test mode, speaking the background protocol',
@@ -92,7 +93,7 @@ const OUT = path.join(tmp, 'app');
 fs.mkdirSync(OUT);
 const SHOTS = process.env.SCREEN_ARTIFACTS || path.join(tmp, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
-const TURN = path.join(tmp, 'ghost-turn');
+const HERON = path.join(tmp, 'steady-heron');
 const TITLE = 'Stand-in invoices', COVER = 'Stand-in cover';
 const SAVED = 'cliente=Compañía Acme Norte;monto=120.50;clave=7';
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -155,7 +156,7 @@ async function main() {
     if (req.action === 'hands' && owner) { const by = owner; owner = null; return { verdict: 'allow', by }; }
     return { verdict: 'hold', reason: `held (${reasons.join(', ')}): nothing was done` };
   };
-  const screen = new S.Screen({ helper, check, name: 'Steady Heron', turnFile: TURN, shots: SHOTS });
+  const screen = new S.Screen({ helper, check, name: 'Steady Heron', dir: HERON, shots: SHOTS });
   const call = (tool, args) => screen.call(tool, args);
   const opsSince = (n, ...names) => ops.slice(n).filter(o => names.includes(o.op));
   const state = () => helper.request('state');
@@ -314,7 +315,7 @@ async function main() {
   is(R.pausedHelper, [false, 'paused', false, 'paused', null], [direct.ok, direct.error, directBg.ok, directBg.error, file('saved.txt')]);
   const pz2 = await call('click', { name: 'Guardar', window: TITLE });
   await wait(50);
-  fs.writeFileSync(TURN, '');
+  markOwner(HERON);
   const back = await call('click', { name: 'Guardar', window: TITLE });
   const st3 = await state();
   is(R.resume, [S.PAUSED, false, SAVED, 'background', false],

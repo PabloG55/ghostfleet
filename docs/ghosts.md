@@ -431,8 +431,9 @@ it, or a locked screen is waited out. The ghost is also woken, and told which, w
 was closed, when the page could not be read five times over two minutes, and when its time ran out.
 
 **The message is Ghostfleet's, and no yes to anything**: not to the step, not to a box that waits, not to
-a question. It is fixed words and the ghost's own reason for the watch, never a word of the page,
-which is written by whoever owns it.
+a question. Nor does it end a pause: after an Esc the ghost is still paused when it wakes, and a browser
+the owner has taken stays theirs until they give it back. It is fixed words and the ghost's own reason for
+the watch, never a word of the page, which is written by whoever owns it.
 
 **It only looks.** It takes no mouse, no focus, no banner and no picture, and never reads what a field
 holds. What it keeps of the page is digests of its address, heading and tab, made with the watch's own
@@ -549,6 +550,13 @@ Esc lo detiene").
   The banner says "Stopped — the screen is yours" ("Detenido — la pantalla es tuya"). From then on
   every call answers "paused: the person pressed Esc", the ghost says in one line what it was
   doing, and it does not go on until the person's next message.
+- **Only the owner's own word ends that pause**: a message they write to the ghost, or their answer to
+  one of its boxes (a question, a key, Show the browser, Allow once, Always, Don't, or Skip). A message
+  that wakes the ghost and is not theirs does not: the one that ends a watch, a check-in, a routine,
+  another ghost's request. So a routine that needs the screen waits too, until they have written. The
+  pause outlives the session: a ghost that restarts is still paused. While paused it can start a watch,
+  which only reads and gives the screen back, and the message that ends the watch tells it that it is
+  still paused.
 - **When the person types, the ghost waits.** It stops typing until 1.5 seconds after their last
   key, reads the field again, and carries on from where it was.
 - **Before every press it proves the hook is listening** (Windows drops a slow one without a word),

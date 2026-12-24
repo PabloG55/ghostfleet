@@ -46573,6 +46573,32 @@ else
   skip "Ghosts: a step that is the owner's" "node missing"
 fi
 
+# ── Ghosts: whose word ends an Esc ──
+# test/helpers/ghost-esc-check.mjs: one Esc on the screen pauses the ghost until the owner's own next word
+# (lib/ghost-screen.mjs held). Any prompt at all lifted it once, so the note that a page moved on, a
+# check-in or another ghost gave the screen back over the person's Esc. A prompt here goes through the
+# hooks in the ghost's own settings, and the watch, its note and the answers to boxes through
+# lib/ghosts.mjs, so a second hook or a mark dated by the wrong thing is seen. Both ways: a note, a
+# check-in, a routine, another agent, a plugin, a connected app and an answer from before the Esc leave it
+# paused; the owner's message and each kind of answer to a box lift it, and an answer ends no watch. And: a
+# paused ghost may watch and is told it is still paused, a session that starts again is still paused, and a
+# ghost made before loses the hook that dated every prompt.
+group "Ghosts: an Esc on the screen holds until the owner's own next word, whatever else wakes the ghost"
+if command -v node >/dev/null 2>&1; then
+  GX="$(mktemp -d "$TEST_RUNS.$$.gx.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-esc-check.mjs" "$GX" > "$GX/rows" 2> "$GX/err"
+  is "esc helper exits cleanly" "0" "$?"
+  is "esc helper: no errors" "" "$(cat "$GX/err")"
+  is "esc helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GX/rows")" -ge 20 ] && echo yes || echo "no: $(wc -l < "$GX/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GX/rows"
+  rm -rf "$GX"
+else
+  skip "Ghosts: whose word ends an Esc" "node missing"
+fi
+
 # ── Ghosts: a browser of its own ──
 # test/helpers/ghost-browser-check.mjs: lib/ghost-browser.mjs and mcp/ghost-browser.mjs driven over
 # stdio the way a session drives them, asking a stand-in server, on a stand-in site

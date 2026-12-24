@@ -17,6 +17,11 @@ question it no longer needs, and one you answered in the chat instead of in its 
 asking the next. Each ghost restarts once, when idle, to learn this, and keeps its chat. See
 [A step that is the owner's](docs/ghosts.md#a-step-that-is-the-owners).
 
+**Your Esc on a ghost's screen work holds until you say so.** One Esc takes your mouse back from a ghost
+using the screen until your next message. Any message that woke the ghost used to count as yours: a
+check-in, a routine, another ghost's request. Now only what you write to it does, or your answer to one of
+its boxes, and the pause also survives the ghost restarting. A routine that needs the screen waits with it.
+
 **Send a file to your other computer and have it open there.** `fleet_send_file` could put a file on the
 paired machine; now `open: true` (or `fleet-send-file … --open`) also opens it on that machine's screen,
 behind the window you are using. Documents only, checked by the machine that opens them: a script or a

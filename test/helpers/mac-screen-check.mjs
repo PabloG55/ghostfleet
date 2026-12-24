@@ -24,7 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { Opener } from '../../lib/screen-open.mjs';
-import { Watcher } from '../../lib/ghost-watch.mjs';
+import { markOwner, Watcher } from '../../lib/ghost-watch.mjs';
 import { watchOf } from '../../lib/ghosts-model.mjs';
 import { Helper, Screen, macBuild, macBuilt, macCommand, refusedWords, macTools, macStatus, macClickRoutes, macKeyable, MAC_ID, PAUSED } from '../../lib/ghost-screen.mjs';
 
@@ -227,6 +227,24 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   const r2 = await s.call('click', { name: 'Model', window: 'Acme Chat' });
   is('one Esc from the person stops it: the next press is not made, and the ghost is told to stop', [true, before],
      [words(r2).includes(PAUSED.slice(0, 20)) || /paused/.test(words(r2)), posted(ev()).length]);
+  s.close(); helper.close?.();
+}
+{
+  // AN ESC, AND A WATCH BEFORE ANY OTHER CALL: the helper still reads the window, hands the Esc over as the
+  // screen goes back, and only the owner's word ends it (ghost-esc-check.mjs has who that is).
+  const { s, helper, setHands } = start();
+  s.dir = path.join(tmp, 'esc-heron');
+  s.watcher = { w: null, start: async (a, x) => { const r = await s.watchLook({ id: 'abcdefabcdef', gone: '', appears: '', ...x }, { sure: true, first: true }); return r.fail || r.closed ? { ok: false, text: String(r.fail || 'closed') } : { ok: true, minutes: 30, replaced: false }; }, drop: async () => {} };
+  setHands({ verdict: 'allow', by: 'once' });
+  await s.call('click', { name: 'Model', window: 'Acme Chat' });
+  await helper.request('simulate', { kind: 'esc' });
+  const w = await s.call('watch', { window: 'Acme Chat', reason: 'the owner accepts the terms' });
+  await new Promise(r => setTimeout(r, 15));
+  const n = posted(ev()).length, still = words(await s.call('click', { name: 'Model', window: 'Acme Chat' })) === PAUSED;
+  markOwner(s.dir);
+  const on = await s.call('click', { name: 'Model', window: 'Acme Chat' });
+  is('a watch started right after an Esc: the real helper reads the window, the ghost is told it is still paused, and one word of the owner\'s is enough', [undefined, true, true, true, true],
+     [w.isError, /You are still paused/.test(words(w)), still, on.isError !== true, posted(ev()).length > n]);
   s.close(); helper.close?.();
 }
 {

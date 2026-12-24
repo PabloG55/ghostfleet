@@ -3321,7 +3321,8 @@ try {
     const mcpj = () => json(path.join(sdir, '.mcp.json')) || {};
     const sset = () => json(path.join(sdir, '.claude/settings.json')) || {};
     const smeta = () => json(path.join(sdir, '.ghost.json')) || {};
-    const turnHook = () => (sset().hooks?.UserPromptSubmit || []).flatMap(e => e?.hooks || []).map(h => h?.command).find(c => /ghost-turn/.test(c || '')) || null;
+    // What dates the owner's messages, once, and never the hook that dated every prompt (ghost-esc-check.mjs).
+    const marks = () => { const c = (sset().hooks?.UserPromptSubmit || []).flatMap(e => e?.hooks || []).map(h => h?.command || ''); return [c.filter(x => /fleet-ghost-owner/.test(x)).length, c.some(x => /ghost-turn/.test(x))]; };
     const enabled = () => (sset().enabledMcpjsonServers || []).includes('ghost-screen');
     const ghostCaller = { sock: G.ghostsProject()?.sock, slot: SG };
     // A server of the ghost's own beside it, which turning the screen on and off must leave alone.
@@ -3351,7 +3352,7 @@ try {
        [403, 0, 200, 'recording', ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], 409, op1 + 1],
        [gSetup.status, op1 - op0, oSetup.status, oSetup.json.opened, op2, lSetup.status, op3]);
     is('Use the screen: off, a ghost has no screen tool, nothing enabled and no message marker',
-       [false, false, null], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook()]);
+       [false, false, [1, false]], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), marks()]);
     // Where the screen path cannot work, on is refused in words before anything is written, by the
     // owner with a passkey too: a switch kept on there would say a ghost can do what it cannot.
     const hereIs = async () => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.screen_here;
@@ -3372,9 +3373,9 @@ try {
     // This ghost is a stub with no session behind it, so there is nothing to restart: its next start
     // reads the switch, and the words say only what else it needs (ghost-keeper-check has the
     // restart of one that is up, on a real session).
-    is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, the person\'s messages marked',
-       [200, [false, true], smeta().created, true, ['--dir', sdir], true, true, true],
-       [on.status, [on.json.restarting, /^Use the screen: on\. Its tools work once Use this computer is on too$/.test(on.json.text || '')], sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), !!turnHook()]);
+    is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, and only the owner\'s own messages marked',
+       [200, [false, true], smeta().created, true, ['--dir', sdir], true, true, [1, false]],
+       [on.status, [on.json.restarting, /^Use the screen: on\. Its tools work once Use this computer is on too$/.test(on.json.text || '')], sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), marks()]);
     is('Use the screen: its CLAUDE.md says how to use the screen, and the guard hook stays',
        [true, true], [(read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen'), JSON.stringify(sset().hooks?.PreToolUse || []).includes('fleet-ghost-guard')]);
     // The real start (fleet-companion is this check's stand-in), under a profile of its own.
@@ -3502,9 +3503,9 @@ try {
     is('... and turning Use the screen off ends it', ['accessibility', undefined], [before?.what, smeta().screenRefused?.what]);
     setScreenHere('wsl');
     const offCheck = await chk(press('Guardar'));
-    is('Use the screen: off needs no passkey and is taken anywhere; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
-       [200, false, false, null, true, 'deny', true, false],
-       [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
+    is('Use the screen: off needs no passkey and is taken anywhere; the tool and its enabling go, the ghost\'s own server stays, and every call is refused',
+       [200, false, false, [1, false], true, 'deny', true, false],
+       [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), marks(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
         /has not let you use the screen/.test(offCheck.json.reason || ''), (read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen')]);
     passkey = { ok: true };
     fs.writeFileSync(path.join(shome, GG.SCREEN_FILE), JSON.stringify({ [SG]: { created: smeta().created - 1, at: 1, by: 'local' } }));
