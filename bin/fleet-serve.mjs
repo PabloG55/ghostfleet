@@ -1081,6 +1081,7 @@ export function unslashPhotoPrompt(prompt, t = null) {
 }
 
 async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
+  const began = new Date();
   // A SESSION ON THE PAIRED MACHINE (client.agent, set by pairAuth from the signed on-behalf
   // name). pairAuth already held it to AGENT_READS/AGENT_ACTS and the pairing's switch; asked
   // again here because this is where a verb actually runs, and a second caller of runVerb that
@@ -1194,7 +1195,7 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
   // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the
   // other machine wrote the words, and nobody is holding a phone. Its send arrives as a brief.
-  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent, peerReply,
+  const out = decided || await callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent && !client.app, peerReply,
                                                status: ['fleet_send', 'fleet_wake', 'fleet_ledger', 'fleet_reopen', 'fleet_lead_start', 'fleet_spawn'].includes(tool) });
   let text = typeof out === 'string' ? out : String(out.text);
   // A SEND THAT RAN AND DID NOT ARRIVE is a failure, not a quiet success. fleet-send exits
@@ -1242,6 +1243,10 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // words, because one word is what an open microphone hears in noise.
   // An automation's send is the owner's words written in advance, not said now: it is not
   // recorded as something he told Jarvis.
+  // THE OWNER WROTE TO A GHOST, which ends a watch it has on a page and frees the question it has open
+  // (lib/ghosts.mjs ownerWrote says which words are theirs).
+  if (!refused && tool === 'fleet_send' && t && t.name === ghosts.projectName() && !client.automation && !client.agent && !client.app)
+    ghosts.ownerWrote(args.session, String(args.prompt || ''), began);
   if (!refused && tool === 'fleet_send' && args.session === 'master' && !client.automation && !client.agent) {
     try {
       const jm = jarvis.readMarker();
@@ -1278,8 +1283,8 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
     // audit log above keeps it, so the record is whole. A heartbeat that did not arrive still gets
     // its row, and a heartbeat that finds work is a turn that ends with something to say, which
     // the hook files as a turn.
-    const quietBeat = !!client.automation && !refused && tool === 'fleet_send'
-      && String(args.prompt ?? '').trim() === HEARTBEAT_PROMPT;
+    const quietBeat = !refused && tool === 'fleet_send' && (!!client.app
+      || !!client.automation && String(args.prompt ?? '').trim() === HEARTBEAT_PROMPT);
     if (v.write && !quietBeat) inboxRow(t, subject, `${summary}${refused ? ' — REFUSED' : ''} · from ${client.id}@${ip}`, client.agent ? 'remote' : 'mobile');
   }
 
@@ -6350,6 +6355,8 @@ const GHOST_SETTING = {
   // Whether a ghost has a browser of its own, and what it may press there, are its machine's; only
   // the owner's hands on it (browser-show, browser-hide, the answer to its ask) cross.
   browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
+  // Its own tools' and its own questions': asked by its session on the machine it runs on.
+  watch: 'what a ghost watches', 'ask-withdraw': 'a ghost\'s own questions',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -6365,7 +6372,10 @@ function ghostDeps(req, c, ip, caller, gated = null) {
     // An answer in a ghost's question box goes to the ghost the way the composer's message does:
     // this request's own fleet_send, audited as one.
     send: async (t, slug, prompt, more = {}) => {
-      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt, ...(more.after_turn ? { after_turn: true } : {}) }, client: req.client, ip, session: req.session, assertion: null });
+      // `app`: the machine's own words, asked for by a ghost's tool and not by anyone's tap (a watch that
+      // ended, lib/ghosts.mjs watchPage). Not marked as the owner speaking, as an automation is not; and it
+      // starts no new task, so a ghost whose last one shipped still gets it.
+      const v = await runVerb({ tool: 'fleet_send', rawArgs: { project: t.name, session: slug, prompt, ...(more.after_turn ? { after_turn: true } : {}), ...(more.app ? { anyway: true } : {}) }, client: more.app ? { ...req.client, app: true } : req.client, ip, session: req.session, assertion: null });
       return { ok: v.status < 400 && v.json?.ok !== false, text: v.json?.text };
     },
     // ...and its Stop is the session's, the same way.

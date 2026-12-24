@@ -767,6 +767,12 @@ namespace GhostScreen
             d["runtimeId"] = RuntimeId(e);
             System.Windows.Rect b = c.BoundingRectangle;
             if (!b.IsEmpty) d["rect"] = new object[] { (int)b.Left, (int)b.Top, (int)b.Width, (int)b.Height };
+            // What a watch tells a page by (lib/ghost-watch.mjs): a browser gives a heading as text of a
+            // kind of its own, in the PC's language, and says of a tab whether it is the one in front.
+            if (withValue && c.ControlType == ControlType.Text) d["kind"] = c.LocalizedControlType ?? "";
+            object si;
+            if (withValue && c.ControlType == ControlType.TabItem && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out si))
+                d["selected"] = ((SelectionItemPattern)si).Current.IsSelected;
             if (withValue && !c.IsPassword)
             {
                 object vp;
@@ -997,7 +1003,10 @@ namespace GhostScreen
             if (h != 0)
             {
                 foreach (KeyValuePair<IntPtr, string> w in UsableWindows()) if (w.Key.ToInt64() == h) return w.Key;
-                throw new Problem("gone", "no window open now has the handle " + h + ": list the windows again");
+                // A window on another of the person's desktops is not listed either, and is still there.
+                Dictionary<string, object> still = new Dictionary<string, object>();
+                still["there"] = Native.IsWindow(new IntPtr(h));
+                throw new Problem("gone", "no window open now has the handle " + h + ": list the windows again", still);
             }
             string title = Str(req, "window");
             if (title.Length == 0) return need ? Native.GetForegroundWindow() : IntPtr.Zero;

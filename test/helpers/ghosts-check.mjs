@@ -523,6 +523,82 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
      [plain.status, sentTo('quiet-tern'), asksOf('quiet-tern')[0]?.answered?.kind, asksOf('quiet-tern')[0]?.answered?.text]);
   const skip = await api('POST', '/api/ghosts/ask-answer', { slug: 'amber-otter', id: asksOf('amber-otter')[0].id, skip: true });
   is('Skip: the ghost is told "Skipped."', [200, ['Skipped.'], 'skip'], [skip.status, sentTo('amber-otter'), asksOf('amber-otter')[0]?.answered?.kind]);
+  {
+    // A QUESTION TAKEN BACK, and one the owner answered in the chat (lib/ghosts.mjs withdrawAsk, ask). On
+    // the principal, so the ghosts the rows after this read keep the questions they have.
+    const G1 = 'steady-heron', by = { sock: 'cf-ghosts', slot: G1 }, last = () => asksOf(G1).at(-1);
+    const wasMeta = read(path.join(GH, G1, '.ghost.json')), gdir = path.join(GH, G1);
+    const RTM = await import(pathToFileURL(path.join(RT, 'lib/ghosts-model.mjs')).href);
+    const requests = () => { try { return fs.readdirSync(path.join(FLEET, 'secret-requests')).sort(); } catch { return []; } };
+    const chat = (text) => api('POST', '/api/verb', { tool: 'fleet_send', args: { project: 'ghosts', session: G1, prompt: text } });
+    ghostCli(['ask', 'Which address do you use?'], G1);
+    const open = last().id, sent0 = (read(SENT) || '').split('\n').length;
+    const notHers = ghostCli(['ask', '--withdraw'], 'amber-otter'), noGhost = ghostCli(['ask', '--withdraw']);
+    const owner = await api('POST', '/api/ghosts/ask-withdraw', { slug: G1 });
+    is('a question is taken back by the ghost that asked it and nobody else: not another ghost, not a terminal, not a request with no session',
+       [true, true, 403, null], [notHers.code !== 0 && /no question open/.test(notHers.err), noGhost.code !== 0, owner.status, last().answered]);
+    const back = ghostCli(['ask', '--withdraw'], G1);
+    const press = await api('POST', '/api/ghosts/ask-answer', { slug: G1, id: open, text: 'Yes' });
+    is('...by that one: the box closes as taken back, never as answered, and a press on it sends nothing', [0, 'withdrawn', null, 409, true, true, 0],
+       [back.code, last().answered?.kind, last().said ?? null, press.status, /took that question back/.test(press.json?.text), /retiró esa pregunta/.test(press.json?.text_es), (read(SENT) || '').split('\n').length - sent0]);
+    is('...and with nothing open, it says so', true, /no question open/.test(ghostCli(['ask', '--withdraw'], G1).err));
+    is('...nor beside a question of its own words', true, /goes alone/.test(ghostCli(['ask', '--withdraw', 'Another?'], G1).err));
+
+    const reqs = requests();
+    {
+      const k = await api('POST', '/api/ghosts/ask', { slug: G1, question: 'What is the key?', key: 'Weather key', by });
+      const w = await ghostTool({ action: 'ask_withdraw' }, G1);
+      const typed = await api('POST', '/api/ghosts/ask-answer', { slug: G1, id: k.json?.ask?.id, value: 'wk_live_0xTAKENBACK' });
+      is('a key\'s box taken back, with the fleet_ghost tool: no secret request is left, and a value typed as it closed is not kept',
+         [200, true, 'withdrawn', 409, reqs, false], [k.status, /taken back/.test(w), last().answered?.kind, typed.status, requests(), (read(path.join(gdir, '.ghost.json')) || '').includes('TAKENBACK')]);
+    }
+
+    ghostCli(['ask', 'Shall I use the usual address?'], G1);
+    const stale = last().id;
+    // Whole seconds are what a question keeps, so the owner's message is a second later at least.
+    await sleep(1100);
+    fs.appendFileSync(SENT, '');
+    const held = await api('POST', '/api/ghosts/guard-check', { dir: gdir, tool_name: 'Bash', tool_input: { command: 'curl -X DELETE https://api.acme-api.example/v1/things/1' }, by });
+    const blocked = ghostCli(['ask', 'And the date?'], G1);
+    const told = await chat('Yes, the usual one, go on');
+    const after = ghostCli(['ask', 'And the date?'], G1);
+    is('a question the owner answered in the chat does not hold the next one: refused until they wrote, and then the old box closes as taken back',
+       [true, true, 200, 0, 'withdrawn', 'And the date?', null], [blocked.code !== 0, /--withdraw/.test(blocked.err), told.status, after.code, asksOf(G1).find(x => x.id === stale)?.answered?.kind, last().q, last().answered]);
+    ghostCli(['ask', '--withdraw'], G1);
+    is('...and a permission box of the guard\'s is not touched by any of it', ['hold', true], [held.json?.verdict, (meta(G1)?.holds || []).some(h => !h.state)]);
+
+    // A WATCH ON A PAGE (lib/ghosts.mjs watchPage): asked by the ghost's own tool, about itself.
+    const rec = { tool: 'browser', id: 'abcdef012345', reason: 'the owner accepts the terms', gone: 'Continue-named', address: '0123456789abcdef', minutes: 30, pid: 4242 };
+    const watch = (o, who = by) => api('POST', '/api/ghosts/watch', { dir: gdir, by: who, ...o });
+    const offYet = await watch({ op: 'start', ...rec });
+    const on = await withPasskey('POST', '/api/ghosts/browser', { slug: G1, on: true });
+    const other = await watch({ op: 'start', ...rec }, { sock: 'cf-ghosts', slot: 'amber-otter' }), nobody = await watch({ op: 'start', ...rec }, null);
+    is('a watch: refused with the switch off, for another ghost, and with no session', [409, 200, 403, 403, null], [offYet.status, on.status, other.status, nobody.status, meta(G1)?.watch ?? null]);
+    const one = await watch({ op: 'start', ...rec }), two = await watch({ op: 'start', ...rec, id: 'abcdef012346', reason: 'the owner signs in' });
+    const roster = async () => (await api('GET', '/api/ghosts')).json?.ghosts?.find(x => x.slug === G1);
+    is('...one at a time: a new one takes the place of the last, and the chat is told of one', [200, false, true, 'abcdef012346', 'browser'],
+       [one.status, one.json?.replaced, two.json?.replaced, meta(G1)?.watch?.id, (await roster())?.watch?.tool]);
+    const n0 = sentNow().length, stray = await watch({ op: 'fire', id: rec.id, kind: 'address' });
+    is('...the one it replaced wakes nobody', [200, false, 0], [stray.status, stray.json?.sent, sentNow().length - n0]);
+    const fire = await watch({ op: 'fire', id: 'abcdef012346', kind: 'address' }), twice = await watch({ op: 'fire', id: 'abcdef012346', kind: 'address' });
+    const woke = sentNow().slice(n0);
+    is('...the page moved on: one message, a note of ghostfleet\'s, not marked as the owner\'s, with the ghost\'s own reason and no name it looked for',
+       [true, false, 1, false, true, true, true, false, null],
+       [fire.json?.sent, twice.json?.sent, woke.length, /--owner/.test(woke[0] || ''), (woke[0] || '').includes('[ghostfleet:note] Your watch ended'), /the owner signs in/.test(woke[0] || ''), /not a yes to anything/.test(woke[0] || ''),
+        /Continue-named/.test(woke[0] || ''), meta(G1)?.watch ?? null]);
+    is('...and the audit has it by its reason, never by what it looked for', [true, false], [/signs in/.test(read(path.join(tmp, 'audit.jsonl'))), /Continue-named/.test(read(path.join(tmp, 'audit.jsonl')))]);
+    await watch({ op: 'start', ...rec, id: 'abcdef012347' });
+    await sleep(20); await chat('I did it');
+    const n1 = sentNow().length, late = await watch({ op: 'fire', id: 'abcdef012347', kind: 'address' });
+    is('the owner wrote first: nothing more is sent, and the chat no longer says it is watching', [false, 0, null], [late.json?.sent, sentNow().length - n1, (await roster())?.watch ?? null]);
+    await watch({ op: 'start', ...rec, id: 'abcdef012348' });
+    await api('POST', '/api/ghosts/browser', { slug: G1, on: false });
+    is('Use a browser turned off ends it', null, meta(G1)?.watch ?? null);
+    is('every ghost\'s session marks when the owner writes, and an old block is known by what it does not say', [true, false, true],
+       [/fleet-ghost-owner\.mjs/.test(read(path.join(GH, 'quiet-tern', '.claude/settings.json')) || ''), RTM.oldSteps(read(path.join(gdir, 'CLAUDE.md'))), RTM.oldSteps((read(path.join(gdir, 'CLAUDE.md')) || '').replace(/fleet-ghost ask --withdraw/g, ''))]);
+    // Put back as it was for the rows after.
+    fs.writeFileSync(path.join(gdir, '.ghost.json'), wasMeta); fs.rmSync(path.join(gdir, '.claude', 'ghost-owner'), { force: true }); fs.writeFileSync(SENT, sentNow().filter(l => !l.includes(` -- ${G1} `)).map(l => `${l}\n`).join(''));
+  }
   // The key the rows below ask for and save, here and in Settings further on.
   const VALUE = 'wk_live_0xGHOSTSCHECK_4f1d9b';
   const KEYQ = { slug: 'quiet-tern', question: 'What is the key for the weather service?', key: 'Weather key' };
@@ -1654,6 +1730,37 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('...answered in it: sent as the owner\'s message, and the box gives way to the answer in the owner\'s own words, not a ticked row',
      [['The support one.'], 'The support one.', 0], [sentTo('steady-heron'), await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-answer-text')?.textContent.trim()),
        await browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-answer svg, .ghost-chat .ghost-answer + .ghost-ask-done').length)]);
+  {
+    // TAKEN BACK, AND WATCHING, as the owner sees them: the quiet line a skip has, and the one centred line
+    // a restart has. The record is put in the ghost's folder as the server keeps it.
+    const F = path.join(GH, 'steady-heron', '.ghost.json'), keep = read(F);
+    const lines = () => browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .event')].map(e => e.textContent.trim()).filter(s => /Watching the page|Mirando la página/.test(s)));
+    await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'Is the date on the form right?' });
+    await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-ask input')), 8000);
+    ghostCli(['ask', '--withdraw'], 'steady-heron');
+    await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-ask input')), 8000);
+    is('a question it took back: one quiet line under it, and nothing left to press or to type in', [en['ghosts.ask.withdrawn'], 0, 'Is the date on the form right?'],
+       await browser.evaluate(() => { const m = [...document.querySelectorAll('.ghost-chat .msg')].filter(x => x.querySelector('.ghost-ask-done')).pop();
+         return [m?.querySelector('.ghost-ask-done')?.textContent.trim(), m ? m.querySelectorAll('.ghost-ask-done ~ button, .ghost-ask, .ghost-choice, input').length : -1, m?.querySelector('p.plain')?.textContent]; }));
+    const at = Date.now();
+    fs.writeFileSync(F, JSON.stringify({ ...json(F), watch: { id: 'abcdef012349', tool: 'browser', reason: 'the owner accepts the terms', gone: 'Continue', address: '0123456789abcdef', at, until: at + 1800000, pid: 1 } }));
+    await until(async () => (await lines()).length === 1, 8000);
+    is('it is watching a page for a step of the owner\'s: one line says so, with nothing it looks for in it', [en['ghosts.event.watching']], await lines());
+    if (process.env.GHOSTS_SHOTS) {
+      for (const [lang, w, h] of [['en', 1280, 800], ['en', 393, 852], ['es', 393, 852]]) {
+        await browser.viewport(w, h);
+        await browser.evaluate((l) => { localStorage.setItem('gfw.lang', l); }, lang); await browser.evaluate(() => { location.reload(); }); await sleep(1200);
+        await until(async () => (await lines()).length === 1, 8000); await atRest(); await shot(`watching-${lang}-${w}`);
+      }
+      await browser.viewport(1280, 800); await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); location.reload(); }); await sleep(1200);
+      await until(async () => (await lines()).length === 1, 8000);
+    }
+    fs.writeFileSync(path.join(GH, 'steady-heron', '.claude', 'ghost-owner'), '');
+    await until(async () => (await lines()).length === 0, 8000);
+    is('...gone the moment they write', [], await lines());
+    fs.rmSync(path.join(GH, 'steady-heron', '.claude', 'ghost-owner'), { force: true }); fs.writeFileSync(F, keep);
+    await until(() => browser.evaluate(() => !document.querySelector('.ghost-chat .ghost-ask-done')), 8000);
+  }
   await withGhostsProfile('acme', async () => {
     const kq = await api('POST', '/api/ghosts/ask', { slug: 'steady-heron', question: 'What is the inbox password?', key: 'Inbox password' });
     await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask input').length === 1), 8000);
@@ -3214,7 +3321,8 @@ try {
     const mcpj = () => json(path.join(sdir, '.mcp.json')) || {};
     const sset = () => json(path.join(sdir, '.claude/settings.json')) || {};
     const smeta = () => json(path.join(sdir, '.ghost.json')) || {};
-    const turnHook = () => (sset().hooks?.UserPromptSubmit || []).flatMap(e => e?.hooks || []).map(h => h?.command).find(c => /ghost-turn/.test(c || '')) || null;
+    // What dates the owner's messages, once, and never the hook that dated every prompt (ghost-esc-check.mjs).
+    const marks = () => { const c = (sset().hooks?.UserPromptSubmit || []).flatMap(e => e?.hooks || []).map(h => h?.command || ''); return [c.filter(x => /fleet-ghost-owner/.test(x)).length, c.some(x => /ghost-turn/.test(x))]; };
     const enabled = () => (sset().enabledMcpjsonServers || []).includes('ghost-screen');
     const ghostCaller = { sock: G.ghostsProject()?.sock, slot: SG };
     // A server of the ghost's own beside it, which turning the screen on and off must leave alone.
@@ -3244,7 +3352,7 @@ try {
        [403, 0, 200, 'recording', ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], 409, op1 + 1],
        [gSetup.status, op1 - op0, oSetup.status, oSetup.json.opened, op2, lSetup.status, op3]);
     is('Use the screen: off, a ghost has no screen tool, nothing enabled and no message marker',
-       [false, false, null], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook()]);
+       [false, false, [1, false]], ['ghost-screen' in (mcpj().mcpServers || {}), enabled(), marks()]);
     // Where the screen path cannot work, on is refused in words before anything is written, by the
     // owner with a passkey too: a switch kept on there would say a ghost can do what it cannot.
     const hereIs = async () => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps })).json?.screen_here;
@@ -3265,9 +3373,9 @@ try {
     // This ghost is a stub with no session behind it, so there is nothing to restart: its next start
     // reads the switch, and the words say only what else it needs (ghost-keeper-check has the
     // restart of one that is up, on a real session).
-    is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, the person\'s messages marked',
-       [200, [false, true], smeta().created, true, ['--dir', sdir], true, true, true],
-       [on.status, [on.json.restarting, /^Use the screen: on\. Its tools work once Use this computer is on too$/.test(on.json.text || '')], sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), !!turnHook()]);
+    is('Use the screen: the owner turns it on, kept for that ghost as it was made, its tool wired beside its own server, and only the owner\'s own messages marked',
+       [200, [false, true], smeta().created, true, ['--dir', sdir], true, true, [1, false]],
+       [on.status, [on.json.restarting, /^Use the screen: on\. Its tools work once Use this computer is on too$/.test(on.json.text || '')], sfile()[SG]?.created, /mcp\/ghost-screen\.mjs$/.test(srv?.args?.[0] || ''), srv?.args?.slice(1, 3), 'notes' in (mcpj().mcpServers || {}), enabled(), marks()]);
     is('Use the screen: its CLAUDE.md says how to use the screen, and the guard hook stays',
        [true, true], [(read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen'), JSON.stringify(sset().hooks?.PreToolUse || []).includes('fleet-ghost-guard')]);
     // The real start (fleet-companion is this check's stand-in), under a profile of its own.
@@ -3395,9 +3503,9 @@ try {
     is('... and turning Use the screen off ends it', ['accessibility', undefined], [before?.what, smeta().screenRefused?.what]);
     setScreenHere('wsl');
     const offCheck = await chk(press('Guardar'));
-    is('Use the screen: off needs no passkey and is taken anywhere; the tool, its enabling and the marker go, the ghost\'s own server stays, and every call is refused',
-       [200, false, false, null, true, 'deny', true, false],
-       [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), turnHook(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
+    is('Use the screen: off needs no passkey and is taken anywhere; the tool and its enabling go, the ghost\'s own server stays, and every call is refused',
+       [200, false, false, [1, false], true, 'deny', true, false],
+       [off.status, 'ghost-screen' in (mcpj().mcpServers || {}), enabled(), marks(), 'notes' in (mcpj().mcpServers || {}), offCheck.json.verdict,
         /has not let you use the screen/.test(offCheck.json.reason || ''), (read(path.join(sdir, 'CLAUDE.md')) || '').includes('## The screen')]);
     passkey = { ok: true };
     fs.writeFileSync(path.join(shome, GG.SCREEN_FILE), JSON.stringify({ [SG]: { created: smeta().created - 1, at: 1, by: 'local' } }));

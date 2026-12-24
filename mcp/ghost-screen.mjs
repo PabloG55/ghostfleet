@@ -6,6 +6,7 @@
 //   look      a picture of one window, covered or not      tree    what a window holds, by name
 //   click     a thing by its name, or at a point  type    text and keys into a field by its name
 //   open      an address, in a window of the ghost's own in the owner's browser (a Mac)
+//   watch     a window the owner has a step in: be woken when its page moves on
 //   done      give the screen back
 //
 // One stdio MCP server per ghost session, wired by lib/ghosts.mjs into the ghost's own .mcp.json
@@ -25,7 +26,8 @@
 // it. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
 import fs from 'node:fs';
 import http from 'node:http';
-import { Helper, Screen, helperCommand, ghostName, TURN_FILE, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
+import { Helper, Screen, helperCommand, ghostName, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
+import { Watcher, WATCH_INPUT, WATCH_WHAT } from '../lib/ghost-watch.mjs';
 import { Opener } from '../lib/screen-open.mjs';
 import { loadPeers, peersFile } from '../lib/peers.mjs';
 
@@ -55,6 +57,7 @@ const TOOLS = [
   ...(process.platform === 'darwin' ? [{ name: 'open', description: 'Open a web address in the owner\'s own Chrome or Brave, in a new window of yours, behind theirs. If you have a browser of your own (the ghost-browser tools), do the web there, and use this only when the person asks for theirs. The only way to go to an address in their browser: never type one in a browser\'s address bar, and never use a tab of a window the person has open. With more than one browser profile it answers with the list: ask the person once which one. The answer gives your window\'s handle.',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The whole address, with https://.' }, browser: { type: 'string', enum: ['chrome', 'brave'] },
       profile: { type: 'string', description: 'The profile\'s name as the list gives it, once the person has said which.' } }, required: ['url'] } }] : []),
+  { name: 'watch', description: `${WATCH_WHAT} It gives the screen back to the person too.`, inputSchema: { type: 'object', properties: { ...WATCH_INPUT, window: WHERE, handle: HANDLE }, required: ['reason'] } },
   { name: 'done', description: 'Give the screen back to the person when you have finished with it.', inputSchema: { type: 'object', properties: {} } },
 ];
 
@@ -62,10 +65,10 @@ function servePort() {
   try { const c = JSON.parse(fs.readFileSync(SERVE, 'utf8')); const p = Number(c.port || 8787); return Number.isInteger(p) && p > 0 ? p : null; }
   catch { return null; }
 }
-function post(port, body) {
+function post(port, route, body) {
   const data = JSON.stringify(body);
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/ghosts/screen-check', timeout: WAIT_MS,
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/ghosts/${route}`, timeout: WAIT_MS,
       headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}`, Accept: 'application/json', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, (res) => {
       const parts = [];
       res.on('data', d => parts.push(d));
@@ -76,11 +79,11 @@ function post(port, body) {
     req.end(data);
   });
 }
+const by = () => (process.env.CLAUDE_FLEET_SOCK && process.env.CLAUDE_FLEET_SLOT ? { sock: process.env.CLAUDE_FLEET_SOCK, slot: process.env.CLAUDE_FLEET_SLOT } : undefined);
 async function check(req) {
   const port = servePort();
   if (!port) return { verdict: 'error', text: 'fleet-serve is not set up here' };
-  const by = process.env.CLAUDE_FLEET_SOCK && process.env.CLAUDE_FLEET_SLOT ? { sock: process.env.CLAUDE_FLEET_SOCK, slot: process.env.CLAUDE_FLEET_SLOT } : undefined;
-  const r = await post(port, { ...req, dir: DIR, by });
+  const r = await post(port, 'screen-check', { ...req, dir: DIR, by: by() });
   if (r.status === 200 && r.json && typeof r.json.verdict === 'string') return r.json;
   return { verdict: 'error', text: r.status ? `HTTP ${r.status}${r.json?.text ? `: ${r.json.text}` : ''}` : 'fleet-serve did not answer' };
 }
@@ -105,11 +108,19 @@ function command() {
 }
 
 const cmd = command();
-const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), turnFile: TURN_FILE(DIR), shots: SHOTS_DIR(DIR),
+const screen = cmd.error || !DIR ? null : new Screen({ helper: new Helper(cmd), check, name: ghostName(DIR), dir: DIR, shots: SHOTS_DIR(DIR),
   opener: process.platform === 'darwin' ? new Opener({ keep: BROWSER_KEPT(DIR) }) : null, fleet });
 
 function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
 let queue = Promise.resolve();
+// The watch on a window the owner has a step in. Its looks go in the same line as the calls: the helper
+// does one thing at a time.
+if (screen) {
+  const tell = async (op, body) => { const port = servePort(); return port ? post(port, 'watch', { op, ...body, dir: DIR, by: by() }) : { status: 0, json: null }; };
+  screen.watcher = new Watcher({ tool: 'screen', dir: DIR, tell, look: (w, o) => screen.watchLook(w, o), ended: () => screen.watchEnded(),
+    serial: (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; } });
+  screen.watcher.resume();
+}
 async function toolCall(id, name, args) {
   let out;
   if (!TOOLS.some(t => t.name === name)) out = { isError: true, content: [{ type: 'text', text: `no such tool: ${name}` }] };

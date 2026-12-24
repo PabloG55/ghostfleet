@@ -24,6 +24,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { Opener } from '../../lib/screen-open.mjs';
+import { markOwner, Watcher } from '../../lib/ghost-watch.mjs';
+import { watchOf } from '../../lib/ghosts-model.mjs';
 import { Helper, Screen, macBuild, macBuilt, macCommand, refusedWords, macTools, macStatus, macClickRoutes, macKeyable, MAC_ID, PAUSED } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -228,6 +230,24 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   s.close(); helper.close?.();
 }
 {
+  // AN ESC, AND A WATCH BEFORE ANY OTHER CALL: the helper still reads the window, hands the Esc over as the
+  // screen goes back, and only the owner's word ends it (ghost-esc-check.mjs has who that is).
+  const { s, helper, setHands } = start();
+  s.dir = path.join(tmp, 'esc-heron');
+  s.watcher = { w: null, start: async (a, x) => { const r = await s.watchLook({ id: 'abcdefabcdef', gone: '', appears: '', ...x }, { sure: true, first: true }); return r.fail || r.closed ? { ok: false, text: String(r.fail || 'closed') } : { ok: true, minutes: 30, replaced: false }; }, drop: async () => {} };
+  setHands({ verdict: 'allow', by: 'once' });
+  await s.call('click', { name: 'Model', window: 'Acme Chat' });
+  await helper.request('simulate', { kind: 'esc' });
+  const w = await s.call('watch', { window: 'Acme Chat', reason: 'the owner accepts the terms' });
+  await new Promise(r => setTimeout(r, 15));
+  const n = posted(ev()).length, still = words(await s.call('click', { name: 'Model', window: 'Acme Chat' })) === PAUSED;
+  markOwner(s.dir);
+  const on = await s.call('click', { name: 'Model', window: 'Acme Chat' });
+  is('a watch started right after an Esc: the real helper reads the window, the ghost is told it is still paused, and one word of the owner\'s is enough', [undefined, true, true, true, true],
+     [w.isError, /You are still paused/.test(words(w)), still, on.isError !== true, posted(ev()).length > n]);
+  s.close(); helper.close?.();
+}
+{
   // NO EVENT TAP (Accessibility taken away while a ghost had the screen): nothing is posted blind.
   const { s, helper, setHands } = start({ GHOSTFLEET_SCREEN_FAKE_NOTAP: '1' });
   setHands({ verdict: 'allow', by: 'once' });
@@ -327,6 +347,44 @@ const handsAsked = (asked) => asked.filter(a => a.action === 'hands' && !a.did).
   await helper.request('simulate', { kind: 'cover', handle: 9100, under: [] });
   is('… and once a part of it shows, all of it is there as typed, once', true, /"two lines"/.test(words(await s.call('tree', { window: 'Acme Intake' }))));
   is('the person\'s own window is never moved to be seen', 0, did('set').filter(e => e.attr === 'AXPosition').length);
+  s.close(); helper.close?.();
+}
+{
+  // A PAGE WATCHED FOR A STEP OF THE OWNER'S (lib/ghost-watch.mjs), read by the real helper. The clock is
+  // this file's, and what the owner does is asked of the helper itself, past the ghost's tools.
+  const { s, helper } = start({ GHOSTFLEET_SCREEN_FAKE: WEB });
+  const dir = path.join(tmp, 'watch-heron'), told = [], file = path.join(dir, '.ghost.json');
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{}');
+  let t = Date.now(), next = null, there = false;
+  const keep = (w) => fs.writeFileSync(file, JSON.stringify(w ? { watch: w } : {}));
+  s.now = () => t; s.there = () => there;
+  s.watcher = new Watcher({ tool: 'screen', dir, look: (w, o) => s.watchLook(w, o), ended: () => s.watchEnded(), now: () => t,
+    timers: { setTimeout: (fn, ms) => (next = { fn, ms }), clearTimeout: () => { next = null; } },
+    tell: async (op, b) => { told.push(op === 'fire' ? b.kind : op); if (op !== 'start') { keep(null); return { status: 200, json: {} }; }
+      const w = watchOf({ ...b, at: t, until: t + b.minutes * 60000 }); keep(w); return { status: 200, json: { watch: w } }; } });
+  const pass = async (ms) => { const end = t + ms; told.length = 0; while (next && t + next.ms <= end) { const n = next; next = null; t += n.ms; await n.fn(); } return [...told]; };
+  const theirs = async (name, route, more = {}) => { const at = await helper.request('resolve', { name, handle: 9100 }); return helper.request('bg', { route, expect: at.target?.runtimeId, handle: 9100, ...more }); };
+  await s.call('tree', { handle: 9100 });
+  const on = await s.call('watch', { handle: 9100, reason: 'the owner sends the form', gone: 'Submit intake' });
+  is('a page in a window is watched: answered at once, and the screen is the person\'s again', [false, true, false], [on.isError === true, /end your turn/.test(words(on)), s.taken]);
+  const marks = ev().length;
+  await theirs('Notes', 'value', { text: 'two lines' });
+  await theirs('Submit intake', 'press');
+  is('… a filled field and a line of its text that changed: nothing', [], await pass(120000));
+  await helper.request('simulate', { kind: 'cover', handle: 9100, under: [ALL] });
+  // Covered, a browser goes on saying what the page last said, a step done under the cover included.
+  await theirs('Next step', 'press');
+  is('… covered whole, and its step done there: nothing for as long as it cannot be seen, and no word that it cannot be read', [], await pass(300000));
+  await helper.request('simulate', { kind: 'cover', handle: 9100, under: [] });
+  is('… a part of it shows, and it is at its next step: told', ['address'], await pass(60000));
+  is('… and not one event was posted, no window moved and no app came forward for it', [], posted(ev().slice(marks)).concat(ev().slice(marks).filter(e => e.ev === 'set' && e.attr === 'AXPosition')));
+  // THE PRICE OF IT, the helper's own part: its processor time over many looks at a page.
+  await s.call('watch', { handle: 9100, reason: 'the owner sends the form' });
+  const cpu = () => execFileSync('ps', ['-o', 'time=', '-p', String(helper.proc.pid)], { encoding: 'utf8' }).trim().split(':').reduce((a, x) => a * 60 + Number(x), 0) * 1000;
+  const c0 = cpu(), t0 = Date.now(), N = 200;
+  for (let i = 0; i < N; i++) await s.watchLook(s.watcher.w, { sure: true });
+  if (process.env.GF_PRICE) process.stderr.write(`one whole look: ${((Date.now() - t0) / N).toFixed(2)} ms, ${((cpu() - c0) / N).toFixed(2)} ms of the helper's CPU (stand-in layer)\n`);
+  is('… and one look is cheap: under a tenth of a second', true, (Date.now() - t0) / N < 100);
   s.close(); helper.close?.();
 }
 {

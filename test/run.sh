@@ -10626,9 +10626,10 @@ if command -v node >/dev/null 2>&1; then
      "$(for i in 1-a 1-b 1-c 1-d 1-e 1-f; do node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('$MO/spool/$i.json','utf8')).kind || '-'))"; printf ' '; done | sed 's/ $//')"
   # the phone's daemon is the door that passes it, for every verb it runs; an automation goes
   # through the same function with nobody there, and so does a lead session on a paired machine
-  # (client.agent): neither is the owner typing, so those two are the callers that do not pass it
+  # (client.agent), and so does the machine's own message to a ghost whose watch on a page ended
+  # (client.app): none is the owner typing, so those three are the callers that do not pass it
   # (pair-tools-check shows the mark absent from a send that crossed)
-  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation or another machine's session" "yes" "$(grep -qF 'callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
+  is "fleet-serve runs the phone's verbs as the human, unless the caller is an automation, another machine's session or the machine itself" "yes" "$(grep -qF 'callToolAsync(tool, sendArgs, { timeout: 15 * 60 * 1000, human: !client.automation && !client.agent && !client.app,' "$ROOT/bin/fleet-serve.mjs" && echo yes || echo no)"
   rm -rf "${MO:?}"
 else
   skip "fleet_send owner mark" "node missing"
@@ -46542,6 +46543,60 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GM"
 else
   skip "Ghosts: Use the screen on a Mac" "node missing"
+fi
+
+# ── Ghosts: a step that is the owner's ──
+# test/helpers/ghost-watch-check.mjs: lib/ghost-watch.mjs, which looks at a page while the owner does a
+# step on it and has the ghost woken when it moves on, in both tool sets: a window through
+# lib/ghost-screen.mjs with a scripted helper (a Mac's and a PC's answers), and the ghost's own browser with
+# a real headless one. Its clock is its own, so half an hour takes none. Every sign is asked both ways: an
+# address, a heading, a button gone and words come are told, once; a ticked box, a filled field, a scroll,
+# a clock, a spinner, an advert, a redirect that comes back, a covered or minimized window, a locked
+# screen, another tab and another desktop are not. And: the owner writing first, the ghost at work there
+# and a record gone end it with nothing said; a server that does not answer is asked again; a window's
+# watch goes on in the next session and a browser's is said to be over; nothing read off the page is kept
+# or sent; no look takes the mouse, the focus or a picture. The server's half (who may ask, one message,
+# not the owner's) is in ghosts-check.mjs, the real Mac helper's in mac-screen-check.mjs.
+group "Ghosts: a page the owner has a step in is watched, and wakes the ghost when it moves on and not before"
+if command -v node >/dev/null 2>&1; then
+  GW="$(mktemp -d "$TEST_RUNS.$$.gw.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-watch-check.mjs" "$GW" > "$GW/rows" 2> "$GW/err"
+  is "watch helper exits cleanly" "0" "$?"
+  is "watch helper: no errors" "" "$(cat "$GW/err")"
+  is "watch helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GW/rows")" -ge 45 ] && echo yes || echo "no: $(wc -l < "$GW/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GW/rows"
+  rm -rf "$GW"
+else
+  skip "Ghosts: a step that is the owner's" "node missing"
+fi
+
+# ── Ghosts: whose word ends an Esc ──
+# test/helpers/ghost-esc-check.mjs: one Esc on the screen pauses the ghost until the owner's own next word
+# (lib/ghost-screen.mjs held). Any prompt at all lifted it once, so the note that a page moved on, a
+# check-in or another ghost gave the screen back over the person's Esc. A prompt here goes through the
+# hooks in the ghost's own settings, and the watch, its note and the answers to boxes through
+# lib/ghosts.mjs, so a second hook or a mark dated by the wrong thing is seen. Both ways: a note, a
+# check-in, a routine, another agent, a plugin, a connected app and an answer from before the Esc leave it
+# paused; the owner's message and each kind of answer to a box lift it, and an answer ends no watch. And: a
+# paused ghost may watch and is told it is still paused, a session that starts again is still paused, and a
+# ghost made before loses the hook that dated every prompt.
+group "Ghosts: an Esc on the screen holds until the owner's own next word, whatever else wakes the ghost"
+if command -v node >/dev/null 2>&1; then
+  GX="$(mktemp -d "$TEST_RUNS.$$.gx.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-esc-check.mjs" "$GX" > "$GX/rows" 2> "$GX/err"
+  is "esc helper exits cleanly" "0" "$?"
+  is "esc helper: no errors" "" "$(cat "$GX/err")"
+  is "esc helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GX/rows")" -ge 20 ] && echo yes || echo "no: $(wc -l < "$GX/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GX/rows"
+  rm -rf "$GX"
+else
+  skip "Ghosts: whose word ends an Esc" "node missing"
 fi
 
 # ── Ghosts: a browser of its own ──

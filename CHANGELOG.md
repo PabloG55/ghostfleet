@@ -6,6 +6,22 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
+you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.
+If you did the step and wrote nothing, it sat there. Now it watches that page, in your own browser or in
+its own, and carries on when the page moves to its next step. You can still write to it, and that ends the
+watch. Ticking a box, scrolling or covering the window does not set it off. No model runs while it waits,
+and it waits up to 30 minutes. Its waking is never taken as a yes from you to anything. On a Mac or
+Windows for your own windows, and everywhere for a ghost's own browser. A ghost can also take back a
+question it no longer needs, and one you answered in the chat instead of in its box no longer stops it
+asking the next. Each ghost restarts once, when idle, to learn this, and keeps its chat. See
+[A step that is the owner's](docs/ghosts.md#a-step-that-is-the-owners).
+
+**Your Esc on a ghost's screen work holds until you say so.** One Esc takes your mouse back from a ghost
+using the screen until your next message. Any message that woke the ghost used to count as yours: a
+check-in, a routine, another ghost's request. Now only what you write to it does, or your answer to one of
+its boxes, and the pause also survives the ghost restarting. A routine that needs the screen waits with it.
+
 **Send a file to your other computer and have it open there.** `fleet_send_file` could put a file on the
 paired machine; now `open: true` (or `fleet-send-file … --open`) also opens it on that machine's screen,
 behind the window you are using. Documents only, checked by the machine that opens them: a script or a

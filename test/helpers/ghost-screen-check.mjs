@@ -23,7 +23,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, TURN_FILE, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
+import { markOwner } from '../../lib/ghost-watch.mjs';
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
          macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START } from '../../lib/ghost-screen.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -781,9 +782,9 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
 }
 {
   // ESC: with the person's mouse in use, one Esc ends it at once, until their next message.
-  const turn = path.join(tmp, 'turn-esc');
+  const dir = path.join(tmp, 'esc-heron');
   const h = scripted(), c = checker(() => ({ verdict: 'allow', by: 'once' }));
-  const s = new Screen({ helper: h, check: c.check, turnFile: turn });
+  const s = new Screen({ helper: h, check: c.check, dir });
   await s.call('click', { name: 'Guardar' });
   is('allowed, the ghost has the person\'s mouse', [true, 'foreground'], [h.sent.includes('click'), s.mode]);
   h.esc(); h.sent.splice(0);
@@ -793,7 +794,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   const p2 = await s.call('look', { window: 'W' });
   is('every call says so, a look too, until their next message', [PAUSED, ['state']], [words(p2), h.sent.splice(0)]);
   await sleep(15);
-  fs.writeFileSync(turn, '');
+  markOwner(dir);
   c.asked.splice(0);
   const r = await s.call('click', { name: 'Guardar' });
   is('their next message ends the pause, and the Esc ended the grant: the person\'s mouse is asked for again', [undefined, true, 'watch:background'],
@@ -804,7 +805,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   // An Esc between reading the target and pressing it: the helper refuses the press.
   let h;
   h = scripted({ click: () => { h.esc(); return null; } });
-  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, turnFile: path.join(tmp, 'turn2') });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, dir: path.join(tmp, 'esc-mid-press') });
   const r = await s.call('click', { name: 'Guardar' });
   is('an Esc that arrives mid-press stops it and pauses it', [PAUSED, true, null], [words(r), s.pausedAt > 0, s.grant]);
   s.close();
@@ -892,7 +893,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   let up = true;
   const h = scripted();
   Object.defineProperty(h, 'running', { get: () => up });
-  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, turnFile: path.join(tmp, 'turn3') });
+  const s = new Screen({ helper: h, check: checker(() => ({ verdict: 'allow', by: 'once' })).check, dir: path.join(tmp, 'esc-lost') });
   await s.call('click', { name: 'Guardar' });
   up = false;
   const r = await s.call('click', { name: 'Guardar' });
@@ -1076,7 +1077,7 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const init = await m.rpc('initialize', { protocolVersion: '2025-06-18' });
   is('the tool answers initialize as an MCP server named ghost-screen', 'ghost-screen', init.result?.serverInfo?.name);
   const list = await m.rpc('tools/list');
-  is('it offers windows, focus, look, tree, click, type and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'done'],
+  is('it offers windows, focus, look, tree, click, type, watch and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'watch', 'done'],
      (list.result?.tools || []).map(t => t.name));
   // WHICH BROWSER: a ghost with one of its own does the web there (its section says so), and both tools
   // have an `open`. What the screen says of its own must not send that ghost to the owner's browser.
@@ -1184,7 +1185,7 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   is('… and every call says so until their next message', [true, c0], [text(x2).startsWith('paused: the person pressed Esc'), presses().length]);
   const watches = ops(SD).filter(o => o.op === 'watch').length;
   await sleep(15);
-  fs.writeFileSync(TURN_FILE(GD), '');
+  markOwner(GD);
   guard = { screen: { unknown: false } };
   const r1 = await m.call('click', { name: 'Guardar' });
   is('the person\'s next message resumes it, in the background, and the click is done', [undefined, watches + 1, 'background', 'bg'],

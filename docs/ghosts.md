@@ -214,7 +214,11 @@ chat, with one input, **Send** beside it and **Skip** under it, and then ends it
   lists it as "Weather key, Saved Dec 4" (in Spanish, "Guardada el 4 dic").
 - **Skip** sends "Skipped.", and the ghost goes on without it.
 
-One box waits at a time, and a ghost cannot answer its own box. A key is asked for once: saved,
+One box waits at a time, and a ghost cannot answer its own box. It can take it back: `fleet-ghost ask
+--withdraw`, from its own session, closes the box as "Taken back · no answer needed", and its choices
+can no longer be pressed. An owner who answers in the chat and not in the box closes it the same way,
+the next time the ghost asks something. Neither is an answer, so nothing says the owner said yes, and
+neither touches a box of [Ask me first](#ask-me-first). A key is asked for once: saved,
 it stays in the store, and the ghost uses it by name from then on. Every profile keeps keys,
 `~/.claude` included, unless the owner turned them off for it from their own terminal
 (`fleet-secret keys off`, see [Keys, per profile](ghosts/browser.md#6-sign-ins)). Where they are off
@@ -406,6 +410,44 @@ Get-Date`; `notepad.exe click.ps1` opens the file and runs nothing, so it is not
 and `wslview` run what they open, so theirs is): an `.exe` as such is not held, and a Python or
 Node script the guard cannot read is an unreadable call like any other.
 
+## A step that is the owner's
+
+A page can need the owner themselves: terms to accept, a sign-in, a captcha, a code. The ghost says
+what to do there, starts a **watch** on that page and ends its turn. When the page has moved on, a
+message wakes it, and it reads the page and goes on. The owner never has to write "done", and still
+can: whatever they write ends the watch, and the ghost answers them.
+
+Both its tool sets have it, as `watch`: Use the screen for a window, and
+[its own browser](ghosts/browser.md) for a page there. The tool answers at once, and from then on no
+model is running: the tool's own server looks at the page every 5 seconds, and every 10 after ten
+minutes, for 30 minutes unless the ghost says otherwise (240 at most). A ghost has one watch, and a new
+one takes its place. While it lasts, one line in the chat says so.
+
+**What counts as moved on**: another address (its path, its step or its route), another main heading, the
+button or words the ghost named gone, or words it named come. Each is looked at twice before it counts. A
+ticked box, a filled field, a scroll, a clock, a spinner or an advert is none of these. What cannot be
+seen says nothing: a window that is covered, minimized or on another desktop, another tab in front of
+it, or a locked screen is waited out. The ghost is also woken, and told which, when the window or tab
+was closed, when the page could not be read five times over two minutes, and when its time ran out.
+
+**The message is Ghostfleet's, and no yes to anything**: not to the step, not to a box that waits, not to
+a question. Nor does it end a pause: after an Esc the ghost is still paused when it wakes, and a browser
+the owner has taken stays theirs until they give it back. It is fixed words and the ghost's own reason for
+the watch, never a word of the page, which is written by whoever owns it.
+
+**It only looks.** It takes no mouse, no focus, no banner and no picture, and never reads what a field
+holds. What it keeps of the page is digests of its address, heading and tab, made with the watch's own
+id. The names the ghost gave to look for are kept with it in `.ghost.json`, and are in neither the
+message nor the audit. While a browser's window is watched on a Mac, the switch that makes the browser
+say what its page holds stays on, and it is given back when the watch ends.
+
+**What ends it with nothing said**: the owner writes, the ghost works in that window or page again, its
+switch is turned off, or it is stopped. The loop runs inside the ghost's own tool server, so it ends
+with the session and leaves no process. After a restart, a window's watch goes on in the new session
+from what was kept; a page in the ghost's own browser went with that browser, so the ghost is told the
+watch could not go on. A restart of `fleet-serve` changes nothing: the message is tried again until
+it answers.
+
 ## Use the screen
 
 A ghost on a Windows PC can work a desktop app the way a person does: it looks at a window, reads
@@ -508,6 +550,13 @@ Esc lo detiene").
   The banner says "Stopped — the screen is yours" ("Detenido — la pantalla es tuya"). From then on
   every call answers "paused: the person pressed Esc", the ghost says in one line what it was
   doing, and it does not go on until the person's next message.
+- **Only the owner's own word ends that pause**: a message they write to the ghost, or their answer to
+  one of its boxes (a question, a key, Show the browser, Allow once, Always, Don't, or Skip). A message
+  that wakes the ghost and is not theirs does not: the one that ends a watch, a check-in, a routine,
+  another ghost's request. So a routine that needs the screen waits too, until they have written. The
+  pause outlives the session: a ghost that restarts is still paused. While paused it can start a watch,
+  which only reads and gives the screen back, and the message that ends the watch tells it that it is
+  still paused.
 - **When the person types, the ghost waits.** It stops typing until 1.5 seconds after their last
   key, reads the field again, and carries on from where it was.
 - **Before every press it proves the hook is listening** (Windows drops a slow one without a word),
@@ -694,6 +743,7 @@ fleet-ghost routine remove <ghost> <id>
 fleet-ghost heartbeat <ghost> <minutes|off>
 fleet-ghost ask [--key "Weather key"] "What is the address of the weather service?"   # from the ghost's own session
 fleet-ghost ask --choice "Every morning" --choice "Every evening" "When should I read it?"
+fleet-ghost ask --withdraw                      # from the ghost that asked: takes its open question back
 fleet-ghost allows [<ghost>]                    # from a ghost: what the owner allowed it, with ids
 fleet-ghost new --name "Today Reader" --role "…" --hand <id>   # from a ghost: a copy for the one it makes
 fleet-ghost hand <ghost> <id>                   # the same, in that ghost's first half hour
