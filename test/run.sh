@@ -34248,6 +34248,61 @@ else
   skip "phone client" "web/ not present"
 fi
 
+# ── 6a1a. a failing node test says why ────────────────────────────────────────
+# The groups that run `node --test` kept only the `not ok` line, which is a name. One went red
+# twice on a CI runner, on a different test each time, and the log could not say what either had
+# read; one of the two was never made to fail again anywhere else. test/helpers/tap-why.mjs
+# prints the reason under the row, and these rows hold it to that: a run that failed is shown with
+# its reason and within bounds, one that passed prints nothing, and no group that captures TAP
+# leaves it out.
+#   Watched red, one at a time: the error, the expected value and the stack dropped, a dead file's
+# own words not read, the cap on tests and the cap on lines lifted, a failing todo counted, a
+# cut-short run read as a pass, and one group's call removed.
+group "a failing node test says why"
+if command -v node >/dev/null 2>&1; then
+  TWD="$(mktemp -d "$TMUX_TMPDIR/tapwhy.XXXXXX")"
+  tapwhy() { local tap; tap="$(node --test --test-reporter=tap "$TWD/$1.test.mjs" 2>&1)"; node "$ROOT/test/helpers/tap-why.mjs" <<< "$tap"; }
+  tapwhy_lacks() { local out="$1" w; shift; for w in "$@"; do grep -qE -- "$w" <<< "$out" || printf 'no /%s/ in: %s\n' "$w" "$out"; done; }
+  cat > "$TWD/one.test.mjs" <<'EOF'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+test('the device goes', () => {});
+test('the client goes', () => { assert.equal(41, 42, 'and its client with it'); });
+EOF
+  TWY="$(tapwhy one)"
+  is "a failed assertion is shown with its error, both values and its place" "" \
+    "$(tapwhy_lacks "$TWY" 'not ok 2 - the client goes' 'error: .*and its client with it' 'expected: +42' 'actual: +41' 'location: .*one\.test\.mjs:4:1' 'stack: .*one\.test\.mjs:4:')"
+  printf "import './not-there.mjs';\n" > "$TWD/dead.test.mjs"
+  TWY="$(tapwhy dead)"
+  is "a file that dies before its tests is shown with what it died of" "" "$(tapwhy_lacks "$TWY" 'error: .*Cannot find module')"
+  cat > "$TWD/many.test.mjs" <<'EOF'
+import test from 'node:test';
+for (let i = 1; i <= 5; i++) test(`row ${i}`, () => { throw new Error('a long one\n'.repeat(40)); });
+EOF
+  TWY="$(tapwhy many)"
+  is "many failures are cut to three tests, and say how many are left" "3 yes" \
+    "$(grep -c 'not ok' <<< "$TWY") $(grep -q 'and 2 more that failed' <<< "$TWY" && echo yes || echo no)"
+  is "...and to a few lines each" "yes" "$(n="$(grep -c . <<< "$TWY")"; [ "$n" -le 45 ] && echo yes || echo "no: $n lines")"
+  cat > "$TWD/fine.test.mjs" <<'EOF'
+import test from 'node:test';
+test('holds', () => {});
+test('later', { todo: true }, () => { throw new Error('not yet'); });
+EOF
+  is "a run that passed prints nothing, a failing todo included" "" "$(tapwhy fine)"
+  printf 'TAP version 13\nok 1 - holds\nKilled: 9\n' > "$TWD/cut.tap"
+  TWY="$(node "$ROOT/test/helpers/tap-why.mjs" < "$TWD/cut.tap")"
+  is "a run cut short is not read as a pass" "" "$(tapwhy_lacks "$TWY" 'ended before its summary' 'Killed: 9')"
+  # Every variable a group captures TAP in, and the ones no call reads. [t] keeps this line out of it.
+  TWV="$(sed -n 's/^ *\([A-Z][A-Z0-9_]*\)="$(.*node --tes[t] --test-reporter=tap .*/\1/p' "$ROOT/test/run.sh")"
+  TWM=""
+  for v in $TWV; do grep -qF "tap-why.mjs\" <<< \"\$$v\"" "$ROOT/test/run.sh" || TWM="$TWM $v"; done
+  is "every group that captures a node test run says why it failed" "" "$TWM"
+  is "...and the sweep found them" "yes" "$(n="$(grep -c . <<< "$TWV")"; [ "$n" -ge 6 ] && echo yes || echo "no: $n")"
+  rm -rf "${TWD:?}"
+else
+  skip "a failing node test says why" "node missing"
+fi
+
 # ── 6a1b. the brand: the ship, the logo files and the manual agree ────────────
 # THE BRAND IS THREE COPIES OF ONE THING: the grid's ship (bin/fleet-grid.mjs), the SVGs
 # brand/make-logo.mjs draws from it, and the manual, which is published as a single page and
@@ -34265,6 +34320,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/brand/brand.test.mjs" ]; then
   is "brand/brand.test.mjs passes"        "0" "$?"
   is "...and ran its checks"              "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$BRT")"; [ "$n" -ge 5 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"            "" "$(grep '^not ok' <<< "$BRT" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$BRT"
 else
   skip "the brand" "node or brand/ not present"
 fi
@@ -45235,6 +45291,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/license.test.mjs"
   is "ee/team/test/license.test.mjs passes" "0" "$?"
   is "...and ran its checks"               "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TLIC")"; [ "$n" -ge 15 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TLIC" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TLIC"
 else
   skip "Team seat limit" "node or ee/team not present"
 fi
@@ -45261,6 +45318,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/install/test" ]; then
   is "ee/install/test/*.test.mjs pass"     "0" "$?"
   is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 40 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TGFI" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TGFI"
   is "...and every certificate row ran"    "" "$(grep -m1 'SKIP openssl' <<< "$TGFI")"
   rm -rf "${GFI:?}"
 else
@@ -45293,6 +45351,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   is "the relay's tests pass"              "0" "$?"
   is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 136 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else
   skip "the phone relay" "node or ee/relay not present"
 fi
@@ -45471,6 +45530,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" 
   is "the spaces-mode rows pass"            "0" "$?"
   is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 52 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then
     is "...and the tmux rows ran, not skipped" "" "$(grep -E '^ok [0-9]+ .*# SKIP' <<< "$TSPC" | head -3)"
   fi
@@ -45516,6 +45576,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d
   is "ee/ghosts-team/test passes"  "0" "$?"
   is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 63 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
+  node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else
   skip "Ghosts for teams" "node or ee/ghosts-team not present"
 fi
