@@ -16,6 +16,7 @@
 //
 // The daemons are this script's children, killed by the pids it captured; the tmux servers live under
 // the run's own $TMUX_TMPDIR.
+import './isolated.mjs';
 import './no-real-claude.mjs';
 import { rmDir } from './reap.mjs';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
