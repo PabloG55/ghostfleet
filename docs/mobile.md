@@ -571,6 +571,10 @@ server to server, signed with a credential the two exchanged once, at pairing.
   and so does every project row, every queue item and every account line. A machine that does
   not answer is still listed, as one card reading `offline · last seen 3h0m ago`. It is never
   left out. With one machine, nothing on any screen changes.
+  One answer that runs out of time is not that. The machine is asked `/healthz` at once, and is
+  offline only when that gets nothing in four seconds; a refused connection counts at once. One
+  that is slow but there keeps its projects and ghosts from its last good answer, and the read it
+  was too slow for is left alone for ten seconds while the others go on.
 - **What crosses:** the projects list, grids, a conversation (read and send), the pane, the
   queue, usage, and wake, park, resume and reopen. Search covers both machines, because it searches
   the merged list. One read exists for the hosts themselves rather than for the phone:

@@ -1403,6 +1403,24 @@ function digestOnce() {
   digestKept = e;
   return e.run;
 }
+// The digest as the project list reads it: its data, or null when it did not come. NEVER A
+// REJECTION. The list asks for it first and awaits it last, after every grid, so a rejection in
+// between is one nobody is listening for, and Node ends the process on that. It did: under load
+// fleet-digest hit its time limit, which arrives as TEXT ("error: ... timed out") and not as an
+// error, and the parse that threw on it sat in a `.then(parse, () => null)`, whose second half does
+// not catch what the first one throws. The daemon went, and the phone with it. What the digest said
+// instead goes to the log, so a list that comes without its sessions has its reason written down.
+async function digestJson() {
+  let text = '';
+  try {
+    const out = await digestOnce();
+    text = typeof out === 'string' ? out : String(out.text);
+    return JSON.parse(text);
+  } catch (e) {
+    log(`projects: the rows go out without their sessions: ${(text || e.message).trim().split('\n')[0].slice(0, 200)}`);
+    return null;
+  }
+}
 function gridRun(t, sub = '') {
   return new Promise((resolve) => {
     // --sub is only passed when the grid knows it: an unknown flag is ignored by --json
@@ -1421,7 +1439,10 @@ function gridRun(t, sub = '') {
           return resolve({ error: 'fleet-grid --json produced more output than this server will buffer — the payload was cut off, so it is refused rather than parsed short' });
         if (err && !stdout) return resolve({ error: `fleet-grid --json failed: ${(stderr || err.message).trim().split('\n')[0]}` });
         let j;
-        try { j = JSON.parse(stdout); } catch { return resolve({ error: `fleet-grid --json did not print JSON: ${String(stdout).trim().slice(0, 200)}` }); }
+        try { j = JSON.parse(stdout); } catch {}
+        // Data that is not a grid is refused here as well: this is a callback, so a TypeError on
+        // `null.cards` has no request to fail and ends the process.
+        if (!j || typeof j !== 'object' || !Array.isArray(j.cards ?? [])) return resolve({ error: `fleet-grid --json did not print JSON: ${String(stdout).trim().slice(0, 200)}` });
         // Pass the payload through untouched — §4's rules 1-3 exist because collapsing a
         // status client-side is how the summary line starts lying. What we DO add is a
         // complaint when a value is outside the nine: a status this server does not
@@ -3561,13 +3582,56 @@ function seenAt(key) { if (!peerSeen) peerSeen = P.loadSeen(PEERS_SEEN); return 
 function markPeer(peer, ok, why = '') {
   const t = now();
   const prev = peerLive.get(peer.key) || {};
-  peerLive.set(peer.key, { online: ok, why: ok ? '' : why, at: t, down_until: ok ? 0 : t + 10 });
+  peerLive.set(peer.key, { online: ok, why: ok ? '' : why, at: t, down_until: ok ? 0 : t + PEER_REST });
   if (ok !== prev.online && prev.at) log(`peer ${peer.label}: ${ok ? 'back online' : `offline — ${why}`}`);
   if (!ok) return;
   if (!peerSeen) peerSeen = P.loadSeen(PEERS_SEEN);
   peerSeen[peer.key] = t;
   // A poll every few seconds is a heartbeat; the file only has to be right to the minute.
   if (!peerSeenTimer) { peerSeenTimer = setTimeout(() => { peerSeenTimer = null; P.saveSeen(PEERS_SEEN, peerSeen); }, 5000); peerSeenTimer.unref?.(); }
+}
+// SLOW IS NOT GONE, AND ONE TIMEOUT CANNOT SAY WHICH. A list a loaded machine takes 9 s to put
+// together and a machine that is asleep both read "no answer in 8000ms" here, and each used to be
+// marked offline and left alone for ten seconds: a machine under load, answering all the while, went
+// offline and came back about once a minute, and the phone showed it as not answering.
+//   So a timeout is only the first of two. The second is asked for AT ONCE, by us: the cheapest thing
+// a fleet-serve answers (/healthz: no session, no command, no log line), on a clock of its own. An
+// answer, whatever it says, is a machine that is there. None is the second silence in a row, and it
+// is gone, PEER_LOOK_MS after the first and without waiting for some later poll to find out.
+// Everything that is not a timeout (refused, no route, no such name) says so itself and counts at once.
+//   Nobody waits for the look: whoever asked has their answer already. One at a time per machine, and
+// a good answer to any other call while it was out is worth more than its silence.
+const PEER_LOOK_MS = 4000;
+const PEER_REST = 10;                 // seconds a fan-out leaves alone what just failed
+const peerLooks = new Set();          // the peers being looked at now
+const peerRests = new Map();          // key \0 path -> { until, error }: one read a machine was too slow for
+const timedOut = (r) => !r.status && /no answer in/.test(r.error || '');
+const peerThere = (peer) => peerLive.get(peer.key)?.online === true;
+async function lookAgain(peer, why) {
+  if (peerLooks.has(peer.key)) return;
+  peerLooks.add(peer.key);
+  const was = peerLive.get(peer.key);
+  let r, t;
+  // Timed here: the request's own limit is an idle one and does not run while it is connecting,
+  // which is all a machine that is asleep ever lets it do.
+  const late = new Promise((done) => { t = setTimeout(() => done({ status: 0, error: why }), PEER_LOOK_MS); });
+  try { r = await Promise.race([P.request(peer.url, { pathq: '/healthz', timeout: PEER_LOOK_MS }), late]); }
+  catch (e) { r = { status: 0, error: e.message }; }
+  clearTimeout(t);
+  peerLooks.delete(peer.key);
+  if (r.status) markPeer(peer, true);
+  else if (!peerThere(peer) || peerLive.get(peer.key) === was) markPeer(peer, false, timedOut(r) ? why : r.error);
+}
+// What one call to a peer says about the peer.
+function heardFrom(peer, r) {
+  if (timedOut(r)) {
+    // One already gone is still gone: re-marked now, so a dead machine holds up one read in ten
+    // seconds as it always has, and looked at all the same, which is how a slow one comes back.
+    if (peerLive.get(peer.key)?.online === false) markPeer(peer, false, r.error);
+    lookAgain(peer, r.error).catch((e) => log(`peer ${peer.label}: could not look again: ${e.message}`));
+  } else if (!r.status) markPeer(peer, false, r.error || 'no answer');
+  else if (unpairedThere(r)) markPeer(peer, false, `it no longer accepts this pairing — unpair it here: fleet-serve unpair ${peer.key}`);
+  else markPeer(peer, true);
 }
 // The rows behind every host label the client draws: this host first, then each peer with
 // whether the last call reached it and when one last did. `online: null` is "not asked yet".
@@ -3583,17 +3647,29 @@ function hostRows(v = peers()) {
 // A request that came back with the remote's own "who are you?" is a pairing the OTHER side
 // has dropped — not an outage, and the fix is different, so it is told apart here.
 const unpairedThere = (r) => r.status === 401 && r.json && r.json.needs === 'pairing';
+// What a tap is told when its machine gave no answer: offline when it is, and when the machine was there
+// a moment ago and this one call ran out of time, that.
+function noAnswer(peer, r) {
+  const seen = seenAt(peer.key) || peer.created, late = timedOut(r) && peerThere(peer);
+  return { ok: false, offline: !late, host: peer.label, last_seen: seen,
+           text: `${peer.label} ${late ? 'did not answer this in time' : 'is offline'} (${r.error}) · last seen ${A.ago(seen)}` };
+}
 async function callPeer(peer, opts, { fan = false } = {}) {
   // A fan-out read skips a peer that just failed, for a few seconds: the Projects poll is
   // every few seconds, and asking a sleeping laptop each time would put its timeout in
   // front of every answer the awake host gives. A tap (fan=false) always asks.
   const l = peerLive.get(peer.key);
   if (fan && l && !l.online && l.down_until > now()) return { status: 0, error: l.why || 'offline' };
+  // ...and a SLOW one is asked everything except what it was just too slow for: that one read rests
+  // as long. Asked again on every poll, it would hold each screen for its whole limit, and put
+  // another run of its costliest read on a machine that has not finished the last one.
+  const read = `${peer.key}\0${opts.pathq}`, rest = peerRests.get(read);
+  if (fan && rest && rest.until > now()) return { status: 0, error: rest.error };
   let r;
   try { r = await P.peerRequest(peer, opts); } catch (e) { r = { status: 0, error: e.message }; }
-  if (!r.status) markPeer(peer, false, r.error || 'no answer');
-  else if (unpairedThere(r)) markPeer(peer, false, `it no longer accepts this pairing — unpair it here: fleet-serve unpair ${peer.key}`);
-  else markPeer(peer, true);
+  if (fan && timedOut(r)) peerRests.set(read, { until: now() + PEER_REST, error: r.error });
+  else peerRests.delete(read);
+  heardFrom(peer, r);
   return r;
 }
 // PENDING SIGN-INS: THE COSTLY HALF IS READ ONCE FOR EVERYONE WHO MAY SEE THE SAME ONES. An
@@ -3743,7 +3819,7 @@ function shotsPeers(req) {
       const peer = byKey(k);
       let r;
       try { r = await P.peerStream(peer, { method, pathq, headers, onBehalf: who(onBehalf), timeout: ms }); } catch (e) { r = { status: 0, error: e.message }; }
-      markPeer(peer, !!r.status, r.error || '');
+      heardFrom(peer, r);
       return r;
     },
   };
@@ -3759,9 +3835,9 @@ async function mergeProjects(local, fan, v) {
   for (const { peer, r } of fan) {
     let j = r.status === 200 && r.json && Array.isArray(r.json.projects) ? r.json : null;
     if (j) peerCache.set(peer.key, { at: now(), json: j });
-    // SLOW IS NOT GONE. A peer that timed out answering a full rollup a minute after it
-    // last answered one is a busy machine, and its projects stay on screen from that answer.
-    else if (r.error && /no answer in/.test(r.error)) { const hit = peerCache.get(peer.key); if (hit && now() - hit.at < 60) j = hit.json; }
+    // SLOW IS NOT GONE. The projects of a peer that timed out stay on screen from its last good
+    // answer: for as long as it is there (heardFrom), and for a minute when it is not.
+    else if (timedOut(r)) { const hit = peerCache.get(peer.key); if (hit && (peerThere(peer) || now() - hit.at < 60)) j = hit.json; }
     if (!j) continue;
     for (const x of j.projects) rows.push({ ...x, name: addrOf(x.name, peer), host: peer.label, host_key: peer.key, home: j.home || '' });
   }
@@ -4037,9 +4113,7 @@ async function proxyRemote(req, res, p, url, body, ip) {
                   result: !r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused',
                   output: String((r.json && (r.json.ok ? r.json.path : r.json.text)) || r.error || '').slice(0, 500) });
   if (!r.status) {
-    const seen = seenAt(peer.key) || peer.created;
-    send(res, 502, { ok: false, offline: true, host: peer.label, last_seen: seen,
-                     text: `${peer.label} is offline (${r.error}) · last seen ${A.ago(seen)}` });
+    send(res, 502, noAnswer(peer, r));
     return true;
   }
   if (unpairedThere(r)) {
@@ -5478,7 +5552,7 @@ async function api(req, res, url, ip) {
     const q = [rollup ? '' : 'rollup=0', withSessions ? 'sessions=1' : ''].filter(Boolean).join('&');
     // Asked of every peer at the same moment this host counts its own, not after.
     const fan = fanOut(`/api/projects${q ? '?' + q : ''}`, req);
-    const digest = withSessions ? digestOnce().then((out) => JSON.parse(typeof out === 'string' ? out : String(out.text)), () => null) : null;
+    const digest = withSessions ? digestJson() : null;
     // JARVIS SWITCHED OFF IS GONE FROM THE PHONE, its own project included: that project is
     // Jarvis's home, and a card for it would be a way to start its master with the contract
     // and none of the switch. `jarvis_enabled` is how the client learns the switch — from
@@ -6441,9 +6515,9 @@ function mergeGhosts(local, fan) {
     // ANSWERED WITH NO GHOSTS FOR THIS HOST — it keeps them from paired machines, or it is a
     // daemon from before they crossed: not on this screen at all, and not offered for a new one.
     else if (answered) { ghostPeerKept.set(peer.key, { at: now(), j: null }); continue; }
-    // SLOW IS NOT GONE (mergeProjects): a machine that answered a minute ago and timed out now
-    // keeps its ghosts from that answer, rather than its rows flipping to one and back.
-    else if (r.error && /no answer in/.test(r.error) && hit && hit.j && now() - hit.at < 60) j = hit.j;
+    // SLOW IS NOT GONE (mergeProjects): a machine that timed out keeps its ghosts from its last
+    // good answer, by the same rule, rather than its rows flipping to one and back.
+    else if (timedOut(r) && hit && hit.j && (peerThere(peer) || now() - hit.at < 60)) j = hit.j;
     // Down, and the last answer it gave said it offers none: still nothing to show.
     else if (hit && hit.j === null) continue;
     if (!j) {
@@ -6502,10 +6576,7 @@ async function ghostForward(p, req, res, body, c, ip) {
                                    timeout: verb === 'setup' || verb === 'start' ? 90000 : 30000 });
   const said = (r.json && (r.json.text || r.json.error)) || r.error || '';
   row(!r.status ? 'unreachable' : r.status < 400 ? 'ran' : 'refused', said, starts ? { confirmed: req.localTrust ? 'local' : 'passkey:setup ghost' } : {});
-  if (!r.status) {
-    const seen = seenAt(peer.key) || peer.created;
-    return send(res, 502, { ok: false, offline: true, host: peer.label, host_key: peer.key, last_seen: seen, text: `${peer.label} is offline (${r.error}) · last seen ${A.ago(seen)}` });
-  }
+  if (!r.status) return send(res, 502, { ...noAnswer(peer, r), host_key: peer.key });
   if (unpairedThere(r)) return send(res, 502, { ok: false, host: peer.label, text: `${peer.label} no longer accepts this host's pairing (${r.json.text}). Unpair it here: fleet-serve unpair ${peer.key}` });
   if (r.status === 401 || r.status === 403) return send(res, 502, { ok: false, host: peer.label, host_key: peer.key, text: `${peer.label} refused it: ${String(said || `HTTP ${r.status}`).slice(0, 300)}` });
   let j = r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? { ...r.json, host: peer.label, host_key: peer.key } : { ok: false, text: String(r.text || '').slice(0, 300) };
@@ -6726,7 +6797,14 @@ function updateCheck(force = false) {
         : { available: false, why: 'check', checked: now() };
       updChecking = null;
       resolve(updCheck);
-    }));
+    })).catch((e) => {
+      // execFile THROWS when the system will not make the process (no memory for it), instead of
+      // calling back. A read that already has an answer does not wait for this one (updateRoutes), so
+      // the rejection went unheard and ended the daemon; and kept here, it was every later check's.
+      log('update: the check could not run:', e.message);
+      updChecking = null;
+      return (updCheck = { available: false, why: 'check', checked: now() });
+    });
   return updChecking;
 }
 const alivePid = (pid) => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -6821,6 +6899,11 @@ async function termRoutes(p, req, res, body, c, ip) {
   return send(res, 405, { ok: false, text: `${req.method} is not how ${p} is asked` });
 }
 
+// AN UPGRADE THAT THROWS COSTS ITS OWN SOCKET AND NOTHING ELSE. termUpgrade is async and an 'upgrade'
+// listener awaits nothing, so what it threw (tmux that could not be started for want of memory, an
+// audit row a full disk refused) was a rejection nobody heard, which ends the process: every other
+// phone and terminal gone because one could not open. requestHandler does the same for a request.
+const upgradeHandler = (req, sock) => termUpgrade(req, sock).catch((e) => { log('upgrade error:', e.stack || e.message); sock.destroy(); });
 // The upgrade. Every refusal is a plain HTTP answer on the raw socket, before any 101: a
 // browser reports a refused WebSocket as nothing more than a close, so the status is for
 // the log and for the suite, which reads it.
@@ -6916,13 +6999,15 @@ function termBridge(sock, t, ip) {
           `(in ${bytesIn} B, out ${bytesOut} B) — ${why}`);
     },
   };
-  terms.add(b);
-  log(`terminal open: '${t.client}' ${t.project}/${t.session} from ${ip} (${t.cols}x${t.rows})`);
   cc = new ControlClient({
     sockArgs: ['-L', t.sock], session: t.session,
     onOutput: (bytes) => write(OP.binary, bytes),
     onExit: (why) => b.end(1000, /exit|ended|detached/i.test(why) ? 'the shell exited' : `tmux: ${why}`),
   });
+  // Counted once it has its tmux: one that could not start it throws there (upgradeHandler), and must
+  // not go on holding one of this device's places.
+  terms.add(b);
+  log(`terminal open: '${t.client}' ${t.project}/${t.session} from ${ip} (${t.cols}x${t.rows})`);
   b.pid = cc.pid;     // the phone typing here is not someone at a keyboard (readTmuxPresence)
   ctl({ t: 'hello', project: t.project, session: t.session, idle: termIdle() });
   (async () => {
@@ -7022,7 +7107,8 @@ function viewRemoteTicket(req, peer, remote, slug) {
 }
 function viewUpgrade(req, sock, t, ip, refuse) {
   const state = viewDir(t.slug);
-  GV.stateOf(state).then((st) => {
+  // Returned, so that what the first half throws is upgradeHandler's: the second does not catch it.
+  return GV.stateOf(state).then((st) => {
     if (sock.destroyed) return;
     if (!st.ok || st.mode !== 'view') return refuse(409, 'the ghost\'s browser is not shown');
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
@@ -7276,7 +7362,7 @@ async function serve(argv) {
     srv.keepAliveTimeout = 65000;
     srv.maxConnections = 64;
     srv.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {} });
-    srv.on('upgrade', (req, sock) => { req.ls = ls; termUpgrade(req, sock); });
+    srv.on('upgrade', (req, sock) => { req.ls = ls; upgradeHandler(req, sock); });
     // The order a Mac's uid lookup needs, to let a burst share one child (lib/local-trust.mjs).
     if (ls.localhost && process.platform === 'darwin') srv.on('connection', peerUidAccepted);
     return srv;
@@ -7682,7 +7768,7 @@ function relayServer() {
   srv.requestTimeout = 20 * 60 * 1000;
   srv.keepAliveTimeout = 65000;
   srv.on('clientError', (e, sock) => { try { sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch {} });
-  srv.on('upgrade', (req, sock) => { req.ls = sock.relayLs; termUpgrade(req, sock); });
+  srv.on('upgrade', (req, sock) => { req.ls = sock.relayLs; upgradeHandler(req, sock); });
   return srv;
 }
 
