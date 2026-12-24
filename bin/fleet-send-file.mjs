@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // fleet-send-file — hand a file to a session on the PAIRED machine, from a shell.
 //
-//   fleet-send-file <name>@<machine> <session> <file> [prompt…] [--why <line>] [--after-turn] [--anyway] [--reply-to]
+//   fleet-send-file <name>@<machine> <session> <file> [prompt…] [--open] [--why <line>] [--after-turn] [--anyway] [--reply-to]
+//
+// --open: that machine also opens the file on its own screen, behind the window in use. The file is
+// delivered whether or not it could be, so the exit status is about the delivery and the last line
+// says which it was.
 //
 // The CLI half of the fleet_send_file tool, and the SAME code: it calls the tool's own dispatch
 // (mcp/fleet-dispatch.mjs callTool), so the checks, the cap, the two signed calls and the audit
@@ -14,14 +18,16 @@
 import path from 'node:path';
 import { callTool } from '../mcp/fleet-dispatch.mjs';
 
-const USAGE = 'usage: fleet-send-file <name>@<machine> <session> <file> [prompt…] [--why <line>] [--after-turn] [--anyway] [--reply-to]\n'
-  + '  hands <file> to <session> in the paired machine\'s project <name> (fleet_projects lists them), and tells it the path there';
+const USAGE = 'usage: fleet-send-file <name>@<machine> <session> <file> [prompt…] [--open] [--why <line>] [--after-turn] [--anyway] [--reply-to]\n'
+  + '  hands <file> to <session> in the paired machine\'s project <name> (fleet_projects lists them), and tells it the path there\n'
+  + '  --open  also open it on that machine\'s screen (documents only, on a Mac somebody is signed in at); the last line says whether it was';
 const argv = process.argv.slice(2);
 const pos = [], a = {};
 for (let i = 0; i < argv.length; i++) {
   const x = argv[i];
   if (x === '-h' || x === '--help') { console.log(USAGE); process.exit(0); }
   else if (x === '--why') { if (i + 1 >= argv.length) { console.error('fleet-send-file: --why needs a line'); process.exit(2); } a.why = argv[++i]; }
+  else if (x === '--open') a.open = true;
   else if (x === '--after-turn') a.after_turn = true;
   else if (x === '--anyway') a.anyway = true;
   else if (x === '--reply-to') a.reply_to = true;

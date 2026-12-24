@@ -20,6 +20,12 @@
 // is off, refused over the cap on BOTH sides (before signing on the laptop, at the route on the vm),
 // and from the shell too (bin/fleet-send-file, which is the tool's own dispatch).
 //
+// ...AND OPENED THERE, when asked (`open`). NO WINDOW IS EVER OPENED: both hosts have
+// GHOSTFLEET_OPENER_FILE from birth, which says what machine they are and names a stand-in opener
+// that writes down what it was handed. What may open, and the machines that cannot, are
+// open-there-check's; here it is the crossing: asked for or not, the switch, the two facts told
+// apart, both audits, a daemon that keeps answering, and a peer too old to know the word.
+//
 // TWO HOSTS: a (the laptop: acme-api) and b (the vm: acme-api, toolbox, and billing-svc hidden
 // from paired machines). acme-api is on BOTH, which is what "a bare name is this machine" has to
 // survive. The fleet commands are stubs that write their argv into that host's own file — a send
@@ -35,6 +41,7 @@ import { rmDir } from './reap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,7 +86,10 @@ echo "STUB $(basename "$0") ok on $MH_HOST"
 const W = (name, body) => fs.writeFileSync(path.join(RT, 'bin', name), body, { mode: 0o755 });
 // A send TYPES into the session's pane, as the real one does: its arguments end in
 // \`-- <session> <prompt>\`.
-W('fleet-send', stub(`if [ -n "\${CLAUDE_FLEET_SOCK:-}" ]; then
+// One session is always refused, as a finished worker is, so the row about a file that lands and a
+// send that does not has something to read.
+W('fleet-send', stub(`case " $* " in *" shipped "*) echo "fleet-send: shipped already finished its task"; exit 1 ;; esac
+if [ -n "\${CLAUDE_FLEET_SOCK:-}" ]; then
   while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
   [ "\${1:-}" = -- ] && shift
   [ $# -ge 2 ] && tmux -f /dev/null -L "$CLAUDE_FLEET_SOCK" has-session -t "=$1" 2>/dev/null && tmux -f /dev/null -L "$CLAUDE_FLEET_SOCK" send-keys -t "$1" -l "$2"
@@ -113,7 +123,15 @@ async function host(id, projects) {
   const h = { id, dir, home, port, base: `http://localhost:${port}`, ran: path.join(dir, 'ran'), log: path.join(dir, 'log'),
               fleet: path.join(home, '.claude', 'fleet'),
               cfg: path.join(dir, 'serve.json'), audit: path.join(dir, 'audit.jsonl'), peers: path.join(dir, 'serve-peers.json') };
-  h.env = { ...process.env, HOME: home, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_SERVE_CONFIG: h.cfg,
+  // This host's screen: a Mac with its owner at it, whose opener is a stand-in.
+  h.opened = path.join(dir, 'opened'); h.facts = path.join(dir, 'opener.json');
+  const standIn = (name) => { const f = path.join(dir, name);
+    fs.writeFileSync(f, `#!/bin/sh\nrec="${name}"; for a in "$@"; do rec="$rec [$a]"; done\nprintf '%s\\n' "$rec" >> '${h.opened}'\n[ "${name}" = opener ] && [ -e '${dir}/hang' ] && exec sleep 30\nexit 0\n`, { mode: 0o755 }); return f; };
+  h.mac = { platform: 'darwin', signedIn: true, opener: standIn('opener'), marker: standIn('marker') };
+  h.is = (more = {}) => fs.writeFileSync(h.facts, JSON.stringify({ ...h.mac, ...more }));
+  h.opens = () => fs.readFileSync(h.opened, 'utf8').split('\n').filter(l => l.startsWith('opener '));
+  h.is(); fs.writeFileSync(h.opened, '');
+  h.env = { ...process.env, HOME: home, GHOSTFLEET_OPENER_FILE: h.facts, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_SERVE_CONFIG: h.cfg,
             GHOSTFLEET_SERVE_AUDIT: h.audit, MH_RAN: h.ran, MH_HOST: id, CLAUDE_FLEET_NOTIFIER: 'off' };
   for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_FLEET_SOCK', 'CLAUDE_FLEET_SLOT', 'CLAUDE_FLEET_SCOPE', 'CLAUDE_FLEET_ROOT', 'TMUX_PANE']) delete h.env[k];
   fs.writeFileSync(h.ran, '');
@@ -210,6 +228,20 @@ function lead(h, sock, sess = 'master') {
 const lapLead = lead(A, 'cf-acme-api');
 const vmLead = lead(B, 'cf-toolbox');
 
+// A request signed by hand, for what no tool would send: a stolen secret, a replay, another's name.
+const signed = async (secret, method, pathq, body, onBehalf, tamper = {}) => {
+  const data = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
+  const ts = Math.floor(Date.now() / 1000), nonce = crypto.randomBytes(18).toString('base64url');
+  const canon = ['ghostfleet-pair-v1', lapOnB.id || '-', method, pathq, String(ts), nonce, onBehalf || '-',
+                 crypto.createHash('sha256').update(data).digest('hex')].join('\n');
+  const h = { 'x-fleet-pair': lapOnB.id || '-', 'x-fleet-pair-ts': String(ts), 'x-fleet-pair-nonce': nonce,
+              'x-fleet-pair-sig': crypto.createHmac('sha256', secret || '-').update(canon).digest('hex'), 'x-fleet-on-behalf': onBehalf, ...tamper };
+  const opts = { headers: h };
+  if (body !== undefined) opts.body = body;
+  return { headers: h, body, res: await request(B.base, method, pathq, opts) };
+};
+const AG = 'agent:cf-acme-api/master';
+
 // ── the merged project list ──────────────────────────────────────────────────────────
 let o = await lapLead.call('fleet_projects');
 const projRows = o.text.split('\n').slice(1).map(l => l.trim().split(/\s+/).slice(0, 2).join(' ')).filter(Boolean);
@@ -272,6 +304,11 @@ o = await lapLead.call('fleet_read', { project: 'toolbox@vm', session: 'w1' });
 is('switch off: the read still works', true, !o.isError && /the worker is halfway/.test(o.text));
 const refusedOnB = audit(B).filter(x => x.result === 'refused' && x.origin_session === 'cf-acme-api/master').map(x => x.verb).sort().join(' ');
 is('the vm audits each refused act, with the session that asked', 'attach fleet_interrupt fleet_send fleet_spawn', refusedOnB);
+const PDF = path.join(T, 'quote.pdf');
+fs.writeFileSync(PDF, '%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n');
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: PDF, open: true });
+is('switch off: a file to be opened there is refused, and is neither stored nor opened', 'true false 0',
+   `${o.isError && /fleet-serve pair --agents on laptop/.test(o.text)} ${fs.existsSync(FILES_B) && fs.readdirSync(FILES_B).length > 0} ${B.opens().length}`);
 
 // ── the switch, on the machine being acted on ────────────────────────────────────────
 c = A.cli('pair', '--agents', 'maybe');
@@ -333,6 +370,98 @@ is('the vm audits the file as an attach, naming the machine and the session that
    audit(B).filter(x => x.verb === 'attach' && x.result === 'ran' && x.origin_host === 'laptop' && x.origin_session === 'cf-acme-api/master' && x.subject === 'w1' && / a file/.test(x.output || '')).length);
 is('the laptop audits it, with where it went', 1,
    audit(A).filter(x => x.verb === 'fleet_send_file' && x.result === 'ran' && x.project === 'toolbox@vm' && x.output === `stored at ${storedAt}`).length);
+
+// ── ...and opened on the peer's screen, when asked ────────────────────────────────────
+o = await lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: PDF });
+is('a PDF sent without asking for it is stored and never opened, and the answer has no word about it', 'true false 0', `${!o.isError && /the file: \S+\.pdf on vm/.test(o.text)} ${/opened/.test(o.text)} ${fs.readFileSync(B.opened, 'utf8').length}`);
+clearRan();
+const sendOpen = (file, more = {}) => lapLead.call('fleet_send_file', { project: 'toolbox@vm', session: 'w1', path: file, open: true, ...more });
+const atOf = (t) => (t.match(/(?:the file: |the file is on vm at )(\S+?)(?: on vm|, but)/) || [])[1] || '';
+const attachRow = (at) => audit(B).filter(x => x.verb === 'attach' && x.result === 'ran' && String(x.output).startsWith(`${path.basename(at)} `)).pop()?.output || '';
+const fileRow = (at) => audit(A).filter(x => x.verb === 'fleet_send_file' && x.result === 'ran' && String(x.output).startsWith(`stored at ${at}`)).pop() || {};
+o = await sendOpen(PDF, { prompt: 'the quote for Friday' });
+const pdfAt = atOf(o.text);
+is('asked to open it: the vm opens it once, in the background, at the path this send stored it', `opener [-g] [${pdfAt}]`, B.opens().join(' | '));
+is('...marked as downloaded first', true, new RegExp(`^marker \\[-w\\] \\[com\\.apple\\.quarantine\\] .*\\[${pdfAt}\\]\nopener `).test(fs.readFileSync(B.opened, 'utf8')));
+is('...the answer says where it is and, apart from that, that the opener took it', true,
+   !o.isError && pdfAt.startsWith(FILES_B + path.sep) && pdfAt.endsWith('.pdf') && /\nopened on vm: yes\. Its system's opener took the file/.test(o.text) ? true : o.text);
+is('...the session there is told, so that it does not open it a second time', true, /already been opened on this machine's screen, as asked: do not open it again/.test(fs.readFileSync(B.ran, 'utf8')));
+is('...and both machines audit that it was opened', 'true true true', `${attachRow(pdfAt).endsWith('a file, opened')} ${fileRow(pdfAt).output === `stored at ${pdfAt}, opened`} ${fileRow(pdfAt).args?.open}`);
+is('...nothing was opened on the laptop', 0, A.opens().length);
+o = await sendOpen(PDF, { prompt: 'the quote for Friday' });
+is('the same send again stores it and does not open it twice', 'true true 1', `${!o.isError && atOf(o.text) !== pdfAt && fs.existsSync(atOf(o.text))} ${/opened on vm: NO\. the same file was already opened on vm \d+ s ago/.test(o.text)} ${B.opens().length}`);
+// REFUSED BY TYPE, AND DELIVERED ALL THE SAME.
+const PAGE = path.join(T, 'page.html'), SCRIPT = path.join(T, 'invoice.pdf');
+fs.writeFileSync(PAGE, '<!doctype html><script>1</script>'); fs.writeFileSync(SCRIPT, '#!/bin/sh\ntouch x\n');
+for (const [what, file, re] of [['a web page', PAGE, /opened on vm: NO\. vm does not open \.html files \(it opens pdf, /],
+                                ['a script renamed to .pdf', SCRIPT, /opened on vm: NO\. its name says \.pdf and its contents are not that/]]) {
+  o = await sendOpen(file);
+  const at = atOf(o.text);
+  is(`${what} is stored on the vm, not opened, and the answer says both`, 'true true true 1',
+     `${!o.isError && at.startsWith(FILES_B + path.sep)} ${fs.existsSync(at) && sha(fs.readFileSync(at)) === sha(fs.readFileSync(file))} ${re.test(o.text)} ${B.opens().length}`);
+  is('...and so do both audits', 'true true', `${/a file, not opened: /.test(attachRow(at))} ${/, not opened: /.test(fileRow(at).output)}`);
+}
+// A MACHINE THAT CANNOT. Nothing is tried, and it reads as that and not as a failure to send.
+for (const [what, facts, re] of [['a Linux vm with no desktop', { platform: 'linux' }, /opened on vm: NO\. vm has no screen/],
+                                 ['a Mac nobody is signed in at', { signedIn: false }, /opened on vm: NO\. nobody is signed in at vm's screen/],
+                                 ['a Linux desktop', { platform: 'linux', desktop: true }, /opened on vm: NO\. vm runs Linux, .*taking the screen/]]) {
+  B.is(facts);
+  fs.writeFileSync(PDF, `%PDF-1.7\n% ${what}\n`);
+  o = await sendOpen(PDF);
+  is(`${what} is said as such, with the file delivered`, 'true true 1', `${!o.isError && fs.existsSync(atOf(o.text))} ${re.test(o.text)} ${B.opens().length}`);
+}
+B.is();
+o = await sendOpen(PDF);
+is('...and the same file is opened on the next send, once somebody is', 'true 2', `${/opened on vm: yes/.test(o.text)} ${B.opens().length}`);
+// AN OPENER THAT HANGS holds this one answer, for its limit, and nothing else in the daemon.
+B.is({ limit: 2000 }); fs.writeFileSync(path.join(B.dir, 'hang'), '');
+fs.writeFileSync(PDF, '%PDF-1.7\n% hangs\n');
+const hung = sendOpen(PDF);
+for (let i = 0; i < 100 && B.opens().length < 3; i++) await sleep(20);
+const asked = Date.now(), alive = await request(B.base, 'GET', '/healthz');
+is('while the opener hangs, the vm still answers', '200 true', `${alive.status} ${Date.now() - asked < 1000}`);
+o = await hung;
+is('...and the send comes back with the file there and an open it does not claim', 'true true', `${!o.isError && fs.existsSync(atOf(o.text))} ${/opened on vm: NO\. vm's opener gave no answer in 2 s, so whether it opened is not known/.test(o.text)}`);
+fs.rmSync(path.join(B.dir, 'hang')); B.is();
+// A SEND THAT IS REFUSED AFTER THE FILE LANDED has the two facts too.
+fs.writeFileSync(PDF, '%PDF-1.7\n% told nobody\n');
+o = await sendOpen(PDF, { session: 'shipped' });
+is('the file opened and the session could not be told: the answer has all three', true, o.isError && /already finished its task/.test(o.text) && fs.existsSync(atOf(o.text)) && /\nopened on vm: yes/.test(o.text) ? true : o.text);
+let was = B.opens().length;
+o = await sendOpen(PDF, { open: 'yes' });
+is('open takes true or false, and is held to it before anything is sent', `true ${was}`, `${o.isError && /'open' must be true or false/.test(o.text)} ${B.opens().length}`);
+// ONLY A SESSION OF THE PAIRED MACHINE. The phone's proxy may put a file here and not have it opened,
+// and a path in the request is nothing: what opens is what this request stored.
+const openBody = (more = {}) => ({ project: 'toolbox', session: 'w1', kind: 'file', name: 'x.pdf', data: Buffer.from(`%PDF-1.7 ${crypto.randomBytes(4).toString('hex')}`).toString('base64'), open: true, ...more });
+let sg = await signed(vmOnA.out, 'POST', '/api/attach', openBody(), 'phone');
+is('the phone\'s proxy cannot have a file opened: it is stored, and that is all', `201 false true ${was}`, `${sg.res.status} ${sg.res.json?.open?.opened} ${/only a paired machine's session/.test(sg.res.json?.open?.why || '')} ${B.opens().length}`);
+sg = await signed(vmOnA.out, 'POST', '/api/attach', openBody({ path: '/etc/hosts', file: '/etc/hosts' }), AG);
+is('a path in the request opens nothing: the stored copy is what opens', `201 opener [-g] [${sg.res.json?.path}]`, `${sg.res.status} ${B.opens().pop()}`);
+sg = await signed(vmOnA.out, 'POST', '/api/attach', openBody({ open: 'true' }), AG);
+is('...and only `open: true` asks', 'false', String('open' in (sg.res.json || { open: 1 })));
+// THE CLI.
+fs.writeFileSync(PDF, '%PDF-1.7\n% from the shell\n');
+was = B.opens().length;
+c = (() => { try { return { code: 0, out: execFileSync(path.join(RT, 'bin', 'fleet-send-file'), ['toolbox@vm', 'w1', 'quote.pdf', '--open', 'have a look'],
+                                       { env: lapLead.env, cwd: T, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 }) }; }
+             catch (e) { return { code: e.status ?? 1, out: String(e.stdout || '') + String(e.stderr || '') }; } })();
+is('fleet-send-file --open does the same, and its last line says so', `0 true ${was + 1}`, `${c.code} ${/^opened on vm: yes/.test(c.out.trim().split('\n').pop())} ${B.opens().length}`);
+// AN OLDER GHOSTFLEET on the other machine stores the file and answers in the words it always had
+// (the 201 of the daemon before `open`). Silence about opening is said as an old machine, never as yes.
+{
+  const old = http.createServer((q, s) => { const parts = []; q.on('data', d => parts.push(d)); q.on('end', () => {
+    const at = q.url === '/api/attach';
+    s.writeHead(at ? 201 : 200, { 'content-type': 'application/json' });
+    s.end(JSON.stringify(at ? { ok: true, path: '/home/dev/files/0123456789abcdef.pdf', bytes: 20, kind: 'file', dropped: 0 } : { ok: true, text: 'sent' })); }); });
+  await new Promise(done => old.listen(0, '127.0.0.1', done));
+  const kept = fs.readFileSync(A.peers, 'utf8'), v = JSON.parse(kept);
+  v.peers[0].url = `http://localhost:${old.address().port}`;
+  fs.writeFileSync(A.peers, JSON.stringify(v));
+  o = await sendOpen(PDF);
+  fs.writeFileSync(A.peers, kept); old.closeAllConnections?.(); old.close();
+  is('an older ghostfleet there: the file went, and the answer says it is too old to open it', 'true true false',
+     `${!o.isError && /the file: \/home\/dev\/files\/0123456789abcdef\.pdf on vm/.test(o.text)} ${/opened on vm: NO\. vm's ghostfleet is too old to open a file/.test(o.text)} ${/opened on vm: yes/.test(o.text)}`);
+}
 
 // OVER THE CAP: refused on the laptop before a byte is read or signed, saying why and what instead.
 const BIG = path.join(T, 'dataset.csv');
@@ -414,18 +543,6 @@ is('a send asking for a reply across carries a one-use ticket, never the asker\'
    !o.isError && /\[--reply-to\] \[paired\/[A-Za-z0-9_-]{24,64}\]/.test(askLine) && !/cf-acme-api/.test(askLine));
 
 // ── forged, replayed and borrowed signatures ─────────────────────────────────────────
-const signed = async (secret, method, pathq, body, onBehalf, tamper = {}) => {
-  const data = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
-  const ts = Math.floor(Date.now() / 1000), nonce = crypto.randomBytes(18).toString('base64url');
-  const canon = ['ghostfleet-pair-v1', lapOnB.id || '-', method, pathq, String(ts), nonce, onBehalf || '-',
-                 crypto.createHash('sha256').update(data).digest('hex')].join('\n');
-  const h = { 'x-fleet-pair': lapOnB.id || '-', 'x-fleet-pair-ts': String(ts), 'x-fleet-pair-nonce': nonce,
-              'x-fleet-pair-sig': crypto.createHmac('sha256', secret || '-').update(canon).digest('hex'), 'x-fleet-on-behalf': onBehalf, ...tamper };
-  const opts = { headers: h };
-  if (body !== undefined) opts.body = body;
-  return { headers: h, body, res: await request(B.base, method, pathq, opts) };
-};
-const AG = 'agent:cf-acme-api/master';
 const FORGED = 'FORGED-SEND';
 const sendBody = { tool: 'fleet_send', args: { project: 'toolbox', session: 'w1', prompt: FORGED } };
 let s = await signed('x'.repeat(43), 'POST', '/api/verb', sendBody, AG);

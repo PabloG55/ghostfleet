@@ -65,6 +65,7 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope, pairSees, fleetDirFor, projects as registered } from '../lib/projects.mjs';
 import { handOver } from '../lib/hand-over.mjs';
+import { openStored } from '../lib/open-there.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
 import { createAutomations } from '../lib/automations.mjs';
@@ -6012,15 +6013,24 @@ async function api(req, res, url, ip) {
                              fleetDir, max: PAIR_FILE_MAX_BYTES });
       if (!st.ok) return send(res, st.status, { ok: false, text: st.status === 413
         ? `${st.text}: a file crosses machines inside one signed request, read whole on this side, so it is held to a photo's size` : st.text });
-      log(`attach: ${session} <- file ${Math.round(st.bytes / 1024)} KB${st.dropped ? ` (${st.dropped} older dropped)` : ''}`);
+      // ...AND OPENED ON THIS MACHINE'S SCREEN, when the asker said so (lib/open-there.mjs decides, on the
+      // copy just stored and never on a path from the request). A paired machine's SESSION only, which
+      // the agents switch has let this far. The file is stored either way, and the answer says the two
+      // apart; an answer with no `open` in it is a machine that has never heard of it.
+      const open = body.open !== true ? null : !(req.client.pair && req.client.agent)
+        ? { opened: false, why: "only a paired machine's session may have a file opened" }
+        : await openStored({ file: st.path, here: P.selfLabel(peers()),
+            from: [req.client.pair.key, req.client.agent.sock, req.client.agent.sess, rp.t.sock, session, String(body.name || '')] });
+      const openWords = !open ? '' : open.opened ? ', opened' : `, not opened: ${open.why}`;
+      log(`attach: ${session} <- file ${Math.round(st.bytes / 1024)} KB${st.dropped ? ` (${st.dropped} older dropped)` : ''}${openWords}`);
       try {
         auditAppend({ ts: now(), client: req.client.id, ip, verb: 'attach', project: rp.t.name,
           ...(req.client.pair ? { via: 'pair', origin_host: req.client.pair.label, origin_client: req.client.onBehalf || 'host' } : {}),
           ...(req.client.agent ? { origin_session: `${req.client.agent.sock}/${req.client.agent.sess}` } : {}),
           subject: session, result: 'ran',
-          output: `${path.basename(st.path)} ${st.bytes} bytes, a file${st.dropped ? `, ${st.dropped} older dropped` : ''}` });
+          output: `${path.basename(st.path)} ${st.bytes} bytes, a file${st.dropped ? `, ${st.dropped} older dropped` : ''}${openWords}` });
       } catch {}
-      return send(res, 201, { ok: true, path: st.path, bytes: st.bytes, kind: 'file', dropped: st.dropped });
+      return send(res, 201, { ok: true, path: st.path, bytes: st.bytes, kind: 'file', dropped: st.dropped, ...(open ? { open } : {}) });
     }
     // lib/attach.mjs: the same store, refusals and quota the Telegram channel uses.
     const st = storePhoto({ buf, sock: rp.t.sock, session, fleetDir });
