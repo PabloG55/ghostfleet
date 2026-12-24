@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A computer that is busy is no longer shown as gone.** With two computers paired, one that was slow to
+answer a single read was marked as not answering for ten seconds, and one under load went red and came back
+about once a minute while it was working all the time. Now one slow answer is followed at once by a small
+question, and only a computer that answers neither is shown as gone: some four seconds later than before,
+and at once when it refuses the connection. A slow one keeps its projects and ghosts on the screen from its
+last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
+ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
+
 **A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
 you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.
 If you did the step and wrote nothing, it sat there. Now it watches that page, in your own browser or in

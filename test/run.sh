@@ -31184,6 +31184,39 @@ else
   skip "two paired machines" "node missing"
 fi
 
+# AN OVERLOADED MACHINE IS SLOW, NOT GONE, HERE AND ACROSS A PAIRING (test/helpers/loaded-machine-check.mjs:
+# this checkout's daemon over scripted commands and scripted paired machines, no load anywhere). Two
+# things took a loaded machine off its owner's phone. Its own server EXITED: the digest ran out of
+# time, which reaches the project list as text, and the parse that threw on it was a rejection nobody
+# was listening for yet. The same end was reached by a grid that prints `null`, by an update check and
+# by a web terminal the system had no memory to start; each is a row, with the server asked after it.
+# And the machine it is paired with marked it offline on ONE read that ran out of time, for ten
+# seconds, about once a minute, while it went on answering. Rows: a machine too slow for its list stays
+# there, with its projects and ghosts, a minute and a half on too; what else it can answer is still
+# asked of it; one that answers nothing is gone some seconds after the first silence, one that refuses
+# at once, and the next list waits for none of them. Watched red against staging's daemon: 8 of the 11
+# `own` rows, where it exits 1 each time, and 10 of the 18 `paired` ones. The rest say that what is gone
+# is still gone and what works still does, so they pass there; each was watched red against a copy of
+# this daemon broken on purpose (listed in the PR).
+#   The halves share nothing and spend their time waiting on limits, so they run together.
+group "fleet-serve: a loaded machine does not end the server, and a slow paired one is not shown as gone"
+if command -v node >/dev/null 2>&1; then
+  LMC="$(mktemp -d "$TEST_RUNS.$$.loaded.XXXXXX")"
+  node "$ROOT/test/helpers/loaded-machine-check.mjs" own > "$LMC/own" 2> "$LMC/own.err" & LMC_OWN=$!
+  node "$ROOT/test/helpers/loaded-machine-check.mjs" paired > "$LMC/paired" 2> "$LMC/paired.err" & LMC_PAIRED=$!
+  wait "$LMC_OWN"; is "loaded-machine-check ran, this machine's half" "0" "$?"
+  wait "$LMC_PAIRED"; is "...and the paired machine's" "0" "$?"
+  is "...without complaining"         ""  "$(cat "$LMC/own.err" "$LMC/paired.err" | head -2 | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced their checks"   "11 18" "$(grep -c "$US" "$LMC/own" || true) $(grep -c "$US" "$LMC/paired" || true)"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < <(cat "$LMC/own" "$LMC/paired")
+  rm -rf "$LMC"
+else
+  skip "a loaded machine" "node missing"
+fi
+
 # A SESSION'S TOOLS ACROSS THE PAIRING (mcp/fleet-remote.mjs): the real stdio MCP server, run as
 # a lead on the laptop, addresses `toolbox@vm` and the vm's daemon decides. A read crosses with no
 # switch; a send, a spawn and an interrupt are refused, naming `fleet-serve pair --agents on`, until
