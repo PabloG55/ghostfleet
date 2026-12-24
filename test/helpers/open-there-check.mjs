@@ -8,6 +8,7 @@
 // window, the Linux box and the WSL one are all asked about on whatever runs this.
 //
 // The two paired machines, the switch, the audit and the older peer are pair-tools-check's.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
