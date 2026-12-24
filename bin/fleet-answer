@@ -263,7 +263,12 @@ elif [ -n "$ARROW" ]; then
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
   desc="'$TLABEL' ($ARROWS × $ARROW, then Enter: this menu takes no digits)"
 else
-  tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"
+  # Text for a dialog can land in the box when the dialog has gone. Marked as sent in the same command
+  # (lib/sent-marks.mjs), or a file it names would be fetched as one the person typed.
+  . "$(dirname "$DETECT")/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+  _sm="$(sent_mark "$TEXT" brief paste)"
+  if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; send-keys -t "$SESSION" -l -- "$TEXT"
+  else tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"; fi
   desc="'$TEXT'"
   if [ "$NOENTER" != 1 ]; then org_stop "the text went in, Enter was not sent"; tmux -L "$SOCK" send-keys -t "$SESSION" Enter; else desc="$desc (no enter)"; fi
 fi

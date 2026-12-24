@@ -112,7 +112,12 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
       && : > "$_pdir/$SOCK.$SESSION.from/$(($(date +%s) * 1000)).${_h:0:12}.${_kind:-brief}" 2>/dev/null || true
   fi
   tmux -L "$SOCK" set-buffer -b _fleet -- "$MSG"
-  tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"
+  # ...and on the session, in the paste's own command (lib/sent-marks.mjs), so that a file it names is
+  # not fetched from a paired machine as if the person had typed it.
+  . "$BIN_DIR/../lib/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+  _sm="$(sent_mark "$MSG" "${_kind:-brief}" paste)"
+  if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b _fleet -t "$SESSION"
+  else tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"; fi
   sleep "${CLAUDE_FLEET_SUBMIT_DELAY:-0.5}"
   _org_stop && _org_refuse
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter

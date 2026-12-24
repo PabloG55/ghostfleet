@@ -1740,6 +1740,14 @@ _from_lead() {
   done
   return 1
 }
+# AND ON THE SESSION ITSELF, for the paired-file fetch (lib/sent-marks.mjs): a file the PERSON names is
+# brought from the other machine and a file a send names is not, for any session and not only a lead.
+# `mod` is a delivery that goes in as a prompt; the paste below sets its own, in the paste's command.
+. "$(dirname "$FLEET_ENV")/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+_sent_mark_mod() {
+  local _m; _m="$(sent_mark "$MSG" "${KIND:-brief}" mod)"
+  [ -z "$_m" ] || tmux -L "$SOCK" set-option -t "$SESSION" "$_m" 1 2>/dev/null || true
+}
 _from_mark() {
   [ "$_FROM_MARKED" = 0 ] || return 0
   _FROM_MARKED=1
@@ -1782,7 +1790,7 @@ _mod_requeue() {
 if [ -n "$CODEX_Q" ]; then
   IFS=$'\x1f' read -r _cx_id _cx_home _cx_how <<< "$CODEX_Q"
   # `=` joins each value to its flag, so a prompt that starts with "-" is not read as one.
-  _from_mark
+  _from_mark; _sent_mark_mod
   if _cx_out="$(CODEX_HOME="$_cx_home" codex queue --thread="$_cx_id" --message="$MSG" 2>&1)"; then
     SENT_OUT=queued
     _jarvis_delivered
@@ -1800,7 +1808,7 @@ if [ "$USE_MOD" = 1 ]; then
   _spool="$MOD_DIR/$MOD_SID.handoff"
   _hid="${MOD_NOW:-$(date +%s)000}-$$"
   _rargs=(); [ -n "$RSESS" ] && _rargs=("$RSOCK" "$RSESS" "$rdir")
-  _from_mark
+  _from_mark; _sent_mark_mod
   if printf '%s' "$MSG" | CLAUDE_FLEET_HANDOFF_KIND="$WIRE_KIND" node "$MOD_TARGET" --handoff "$_spool" "$_hid" ${_rargs[@]+"${_rargs[@]}"}; then
     _claimed=no
     _w="${CLAUDE_FLEET_MOD_CLAIM:-3}"; case "$_w" in ''|*[!0-9]*) _w=3 ;; esac
@@ -1930,7 +1938,21 @@ _jarvis_delivered
 _paste_marker
 _from_mark
 tmux -L "$SOCK" set-buffer -b _fleet -- "$MSG"
-tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"
+# One command, the mark first: if it cannot be set there is no paste, and what is in the box with no
+# mark on it was typed (lib/sent-marks.mjs). Said here, because words that never went in are not in the
+# box either, and that is what a submitted prompt looks like below.
+_sm="$(sent_mark "$MSG" "${KIND:-brief}" paste)"
+if [ -n "$_sm" ]; then
+  tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b _fleet -t "$SESSION" || {
+    # The reply address goes back, for _org_refuse's reason.
+    [ -n "${RSESS:-}" ] && [ ! -f "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" ] \
+      && rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" 2>/dev/null
+    SENT_OUT=failed
+    echo "fleet-send: not delivered — tmux would not take the prompt for '$SESSION'. Nothing was typed" >&2
+    [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — tmux would not take the prompt"
+    exit 1
+  }
+else tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"; fi
 
 # A pane shows a prompt in rows, and a prompt is not in rows. Where a row ends depends only on
 # how long the text before it is, so the same last characters sit on one row or on two according

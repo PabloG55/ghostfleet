@@ -665,7 +665,7 @@ machine did it. Reads cross as soon as the machines are paired. Sends, interrupt
 off until the machine being acted on allows them, per pairing:
 
 ```
-vm$ fleet-serve pair --agents on laptop     # the laptop's sessions may now act on this vm
+vm$ fleet-serve pair --agents on laptop     # the laptop's sessions may now act on this vm, and have a file you name
 vm$ fleet-serve pairs                       # AGENTS: act / read
 ```
 
