@@ -196,9 +196,9 @@ const seenFile = path.join(B.fleet, 'cf-toolbox.inbox.seen');
 // $TMUX names the fleet's socket and the slot names the session (fleet-dispatch self()), which
 // is the identity that rides in the signature.
 const transcript = [];
-function lead(h, sock, sess = 'master') {
+function lead(h, sock, sess = 'master', argv = []) {
   const env = { ...h.env, TMUX: `${process.env.TMUX_TMPDIR}/${sock},1,`, CLAUDE_FLEET_SLOT: sess };
-  const p = spawn('node', [path.join(RT, 'mcp', 'fleet-mcp.mjs')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const p = spawn('node', [path.join(RT, 'mcp', 'fleet-mcp.mjs'), ...argv], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   kids.push(p);
   let buf = '', id = 1;
   const waiting = new Map();
@@ -620,11 +620,44 @@ is('the pairing secret is in no answer, audit row, log line or command line', 0,
   is('a pipe closed right after a crossing call: the answer is written before the server exits', true, /on vm \(toolbox@vm\)/.test(out));
 }
 
+// ── Jarvis, through the pairing: one profile there too ───────────────────────────────
+// Last, because it gives the vm a personal project nobody above expects. Jarvis lives on the
+// laptop, held to the personal profile; the vm's toolbox and acme-api are work's.
+fs.mkdirSync(path.join(B.dir, 'scratch'), { recursive: true });
+fs.mkdirSync(path.join(B.home, '.claude-personal', 'fleet'), { recursive: true });
+fs.writeFileSync(path.join(B.home, '.config', 'ghostfleet', 'projects.personal'), `scratch\t${path.join(B.dir, 'scratch')}\tpersonal\n`);
+fs.mkdirSync(path.join(A.home, '.claude-personal', 'fleet'), { recursive: true });
+const jconf = path.join(A.home, '.config', 'ghostfleet');
+fs.writeFileSync(path.join(jconf, 'jarvis'), `name=jarvis\nprofile=personal\nscope=personal\nsock=cf-personal-jarvis\ncfg=${path.join(A.home, '.claude-personal')}\npath=${A.dir}\n`);
+fs.writeFileSync(path.join(jconf, 'jarvis.enabled'), 'on\n');
+fs.writeFileSync(path.join(jconf, 'jarvis-personal.heard'), JSON.stringify({ ts: Date.now(), src: 'owner', text: 'ask scratch on the vm to rotate the logs' }) + '\n');
+const jarvis = lead(A, 'cf-personal-jarvis', 'master', ['--jarvis', 'personal']);
+const no = (x) => x.isError && /^error: refused: /.test(x.text);
+const tellIt = (project) => jarvis.call('fleet_tell_lead', { project, words: 'rotate the logs', done: 'the old ones are gone' });
+o = await jarvis.call('fleet_projects');
+is('Jarvis lists the vm\'s projects on its own profile and no other', 'scratch@vm', (o.text.match(/\S+@vm/g) || []).join(' '));
+is('...nor the laptop\'s', false, /acme-api|toolbox/.test(o.text));
+clearRan();
+const crossed = [];
+for (const p of ['toolbox@vm', 'acme-api@vm', 'billing-svc@vm', 'nowhere@vm', 'scratch@elsewhere'])
+  for (const x of [await jarvis.call('fleet_list', { project: p }), await tellIt(p)]) if (!no(x)) crossed.push(`${p}: ${x.text}`);
+is('Jarvis is refused another profile\'s project on the vm, a hidden one, and one no machine lists', '', crossed.join(' | ').slice(0, 300));
+is('...and nothing ran on either machine', '', ranLines(A, /./).concat(ranLines(B, /./)).join(' | '));
+is('...nor may it use a tool there that it does not have here', true, no(await jarvis.call('fleet_spawn', { project: 'scratch@vm', name: 'w9' })) && no(await jarvis.call('fleet_read', { project: 'scratch@vm', session: 'master' })));
+is('a project of its profile there is not written to unread', true, /read scratch@vm first/.test((await tellIt('scratch@vm')).text));
+o = await jarvis.call('fleet_list', { project: 'scratch@vm' });
+is('...and is read', false, !!o.isError);
+clearRan();
+o = await tellIt('scratch@vm');
+is('...and then written to, its lead and nobody else', 'Sent to scratch@vm 1', `${o.text.slice(0, 18)} ${ranLines(B, /^fleet-send .*\[-s\] \[cf-personal-scratch\].*\[master\] \[From Jarvis, the agent/).length}`);
+is('...not marked as the owner speaking', 0, ranLines(B, /\[--owner\]|\[--human-approved\]/).length);
+
 // ── a machine that does not answer ──────────────────────────────────────────────────
 try { process.kill(B.kid.pid, 'SIGKILL'); } catch {}
 for (let i = 0; i < 50 && B.kid.exitCode === null && B.kid.signalCode === null; i++) await sleep(50);
 o = await lapLead.call('fleet_list', { project: 'toolbox@vm' });
 is('with the vm down, a call to it says so and that nothing ran there', true, o.isError && /vm did not answer/.test(o.text) && /nothing ran there/.test(o.text));
+is('...and Jarvis takes a project whose profile it cannot ask for as somebody else\'s', true, await (async () => { const x = await jarvis.call('fleet_list', { project: 'scratch@vm' }); return no(x) && /could not be checked/.test(x.text); })());
 o = await lapLead.call('fleet_projects');
 is('...and fleet_projects keeps this machine\'s rows and says the vm was not reached', true,
    /^acme-api +laptop /m.test(o.text) && !/@vm/.test(o.text) && /vm did not answer/.test(o.text));

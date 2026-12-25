@@ -658,8 +658,18 @@ async function deliverTick($) {
     // submitted: the event hook that records the owner's yes runs on this submit and skips
     // what a mark accounts for (lib/jarvis.mjs consumeDelivery). Marked here and not by the
     // sender, because this is the session that receives, under the HOME that hook reads.
-    if (await maybeJarvis($).catch(() => false))
-      await bounded($, guardRun($, [bin($, 'fleet-jarvis'), 'delivered'], { stdin: entry.text }), GUARD_MS + 500, null)
+    //   The submit may wait behind a turn that began meanwhile, and that hook then fires when the
+    // turn ends, so the mark lasts a day. NO MARK, NO SUBMIT: unmarked, these words would go on file
+    // as the owner's. Handed back, the sender pastes them and leaves a mark of its own.
+    if (await maybeJarvis($).catch(() => false)) {
+      const mark = await bounded($, guardRun($, [bin($, 'fleet-jarvis'), 'delivered'], { stdin: entry.text }), GUARD_MS + 500, null)
+      if (mark?.code !== 0) {
+        await ledgerLost($, pending)
+        pending = null
+        await receipt($, id, { error: 'it could not be marked as the fleet\'s, so it was not submitted into Jarvis', submitted: false, head: headOf(entry.text) })
+        return
+      }
+    }
     // Settles once the turn started or the engine queued it; turn.start is what names the
     // turn, so this is not awaited for that. A refusal is answered here. A command run that
     // settles and starts no turn within RAN_MS ran without one (a panel, a local command):

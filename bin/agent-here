@@ -278,6 +278,14 @@ if [ -z "$AGENT" ] && [ $# -gt 0 ] && [ "$1" != "--" ]; then
   fi
 fi
 
+# JARVIS IS A CLAUDE SESSION OR NONE: claude-here is what starts it locked, and another agent in its
+# home would have a terminal (bin/claude-here, JARVIS'S HOME).
+_jhome="$PWD"
+while [ -n "$_jhome" ] && [ "$_jhome" != / ] && [ ! -f "$_jhome/.ghostfleet-jarvis" ]; do _jhome="$(dirname "$_jhome")"; done
+if [ -f "$_jhome/.ghostfleet-jarvis" ] && [ -n "$AGENT" ] && [ "$AGENT" != claude ]; then
+  echo "agent-here: Jarvis runs on claude only, so '$AGENT' is not started in its home." >&2; exit 1
+fi
+
 case "${AGENT:-claude}" in
   claude|"")
     run_agent claude-here "$@"; exit $? ;;

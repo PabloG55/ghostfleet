@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // fleet-jarvis — make, inspect and look after Jarvis, the master of masters (docs/jarvis.md).
 //
-//   fleet-jarvis enable|disable   Jarvis is EXPERIMENTAL and off by default. disable stops
-//                                 its session and keeps its conversation; enable brings that
-//                                 same conversation back (never a blank one)
-//   fleet-jarvis init [--profile P] [--path DIR] [--if-needed]
-//                                 create Jarvis's home (a tiny git repo OUTSIDE every
-//                                 checkout), register it as a project, write the marker
+//   fleet-jarvis enable --profile P   turn it on for ONE profile, the only one it will ever
+//                                 reach: makes its home (a tiny git repo OUTSIDE every
+//                                 checkout), registers it and writes the marker. Off by default,
+//                                 and there is no default profile
+//   fleet-jarvis enable|disable   once it has a profile: disable stops its session and keeps
+//                                 its conversation; enable brings that same one back
+//   fleet-jarvis init [--if-needed]   refresh its home, contract and guard
 //   fleet-jarvis status [--json]  on or off, where it lives, whether it runs, what waits on a yes
 //   fleet-jarvis pending          the proposals waiting for the owner's yes
 //   fleet-jarvis grant|deny <id>  answer one from a terminal (the phone's tap does the same)
@@ -21,7 +22,7 @@
 //                                 once the conversation has outgrown restart_tokens
 //   fleet-jarvis said [--from SRC]    (the event hook) record what the owner said, stdin
 //   fleet-jarvis delivered            (the mod) the prompt on stdin is the fleet's, not the owner's
-//   fleet-jarvis gate-bash            (hooks/jarvis-guard.sh) judge a Bash command, stdin
+//   fleet-jarvis launch-args <dir>    (bin/claude-here) how its session is started, NUL separated
 //
 // WHY A PROJECT AND NOT A NEW KIND OF THING. A registered project already gets a socket, a
 // master, the hooks, the MCP tools, a governor, a card on the Projects screen and a chat on
@@ -30,8 +31,8 @@
 // CLAUDE.md, and the handful of places that read the marker (lib/jarvis.mjs lists them).
 //
 // NOTHING ABOUT THE OWNER'S JARVIS LIVES IN THIS REPO. Its home is created under
-// ~/.local/share/ghostfleet/jarvis on the machine that runs it; this repo ships only the
-// template of its contract.
+// ~/.local/share/ghostfleet/jarvis-<profile> on the machine that runs it; this repo ships only
+// the template of its contract.
 import { isMain } from '../lib/is-main.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,6 +42,7 @@ import { fileURLToPath } from 'node:url';
 import { projects } from '../mcp/fleet-dispatch.mjs';
 import { scanStatus, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as J from '../lib/jarvis.mjs';
+import * as S from '../lib/jarvis-scope.mjs';
 import * as speech from '../lib/speech.mjs';
 import * as K from '../lib/kokoro-setup.mjs';
 import * as W from '../lib/whisper-setup.mjs';
@@ -64,7 +66,7 @@ const tmuxAs = (m, ...a) => spawnSync('tmux', ['-u', '-L', m.sock, ...a], { enco
 const running = (m) => !!m && tmux(m.sock, 'has-session', '-t', '=master').status === 0;
 const sockFor = (name, prof) => (prof === 'work' || prof === 'default') ? `cf-${name}` : `cf-${prof}-${name}`;
 const cfgFor = (prof) => (prof === 'work' || prof === 'default') ? path.join(HOME, '.claude') : path.join(HOME, `.claude-${prof}`);
-const stampFile = () => path.join(J.cfgHome(), 'jarvis.restarted');
+const stampFile = () => J.logPath('restarted');
 
 // The words whisper is primed with: the names it will hear and would otherwise mangle
 // ("acme api" came back as "Acme Appy" unprimed, measured on the turbo model). Every
@@ -77,85 +79,132 @@ export function vocabulary() {
 
 // ── init ────────────────────────────────────────────────────────────────────
 const CONTRACT_TAG = '<!-- ghostfleet:jarvis-contract';
-function init() {
-  const prof = flag('--profile') || 'work';
-  if (!/^[A-Za-z0-9_-]+$/.test(prof)) die(`'${prof}' is not a profile name`);
-  const name = flag('--name') || 'jarvis';
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) die(`'${name}' is not a usable project name`);
-  const dir = path.resolve(flag('--path') || J.defaultRepo());
-  const quiet = has('--if-needed');
-  const did = [];
-  // SWITCHED OFF IS AN ANSWER, NOT A REASON TO START IT. `ghostfleet jarvis` runs this, and
-  // a feature that is off must not come back because somebody typed its name.
-  if (!J.enabled()) die(`${J.DISABLED_WHY}\n  (then run this again, or: ghostfleet jarvis)`);
+// The runtime's copy of a file when there is one, never the checkout this happened to run from: a
+// path inside ~/Documents is refused by macOS for a process started from launchd, a worktree gets
+// removed, an npx cache gets cleaned. install.sh stages the runtime at CLAUDE_FLEET_HOME.
+const staged = (...rel) => {
+  const f = path.join(process.env.CLAUDE_FLEET_HOME || path.join(HOME, '.local', 'libexec', 'ghostfleet'), ...rel);
+  return fs.existsSync(f) ? f : path.join(ROOT, ...rel);
+};
+// Its MCP server, its contract's rules and nothing of the machine's: what `enable` writes and
+// what a session there is started with (launchArgs) come from here.
+const denySettings = () => ({
+  permissions: { defaultMode: 'dontAsk', allow: S.TOOL_NAMES.map(n => `mcp__ghostfleet__${n}`),
+                 deny: ['Bash', 'Edit', 'Write', 'NotebookEdit', 'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill'] },
+  hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: `${JSON.stringify(staged('hooks', 'jarvis-guard.sh'))} --locked` }] }] },
+});
+const settingsText = () => JSON.stringify(denySettings(), null, 2) + '\n';
+const profilesHere = () => [...new Set(projects().map(p => S.profileName(p.profile)).filter(Boolean))];
 
+function init({ scope = '', quiet = has('--if-needed') } = {}) {
+  const old = J.readMarkerFile();
+  // THE PROFILE IS SAID, NEVER ASSUMED. The marker of a Jarvis from before profiles does say one,
+  // and it is not this: it is where that Jarvis lived while it reached all of them.
+  if (!scope) {
+    if (!J.enabled()) die(`${J.DISABLED_WHY}\n  (then: ghostfleet jarvis)`);
+    scope = old.scope;
+  }
+  const same = !!old && old.scope === scope;
+  const name = flag('--name') || (same ? old.name : 'jarvis');
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) die(`'${name}' is not a usable project name`);
+  const dir = path.resolve(flag('--path') || (same ? old.path : J.defaultRepo(scope)));
+  const did = [];
+
+  // THE JARVIS THIS REPLACES gives up its name, and only that. Its folder and its logs hold
+  // another conversation: they are not opened, moved or removed, here or anywhere.
+  const mine = (p) => S.inScope(p.profile, scope) && path.resolve(p.path) === dir;
+  if (old && !same && projects().some(p => p.name === old.name && path.resolve(p.path) === path.resolve(old.path))) {
+    if (running(old)) die(`the Jarvis at ${old.path} is still running. Stop it first: fleet-stop -s ${old.sock} master`);
+    if (projects().filter(p => p.name === old.name).length === 1) {
+      spawnSync(path.join(BIN, 'fleet-project'), ['rm', old.name], { stdio: 'ignore' });
+      did.push(`took the old Jarvis (${old.profile}) off the project list; its folder is untouched`);
+    }
+  }
   // THE ONE CONFLICT THAT STOPS IT: a project already called this, somewhere else. Taking
   // the name over would hand the owner's existing project a Jarvis contract.
-  const clash = projects().find(p => p.name === name && path.resolve(p.path) !== dir);
-  if (clash) die(`a project called '${name}' already exists at ${clash.path} (${clash.profile}). Pick another: fleet-jarvis init --name <n>`);
-  const old = J.readMarkerFile();
-  if (old && (old.name !== name || old.profile !== prof) && has('--profile'))
-    process.stderr.write(`fleet-jarvis: moving Jarvis from ${old.profile}/${old.name} to ${prof}/${name}\n`);
+  const clash = projects().find(p => p.name === name && !mine(p));
+  if (clash) die(`a project called '${name}' already exists at ${clash.path} (${clash.profile}). Pick another: fleet-jarvis enable --profile ${scope} --name <n>`);
 
-  if (!fs.existsSync(dir)) { fs.mkdirSync(dir, { recursive: true }); did.push(`created ${dir}`); }
-  if (!fs.existsSync(path.join(dir, '.git'))) {
-    spawnSync('git', ['init', '-q', dir], { stdio: 'ignore' });
-    did.push('git init');
-  }
+  // A HOME IS MADE, NOT TAKEN OVER: a folder with something in it that is not Jarvis's own is
+  // somebody's, and the settings written below would lock every session opened there.
+  const lock = path.join(dir, J.LOCK_FILE), lockLine = `scope=${scope}\n`;
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length) {
+    let cur = ''; try { cur = fs.readFileSync(lock, 'utf8'); } catch {}
+    if (cur !== lockLine) die(`${dir} already exists and is not the home of a Jarvis for ${scope}. Pick another: fleet-jarvis enable --profile ${scope} --path <dir>`);
+  } else { fs.mkdirSync(dir, { recursive: true }); did.push(`created ${dir}`); }
+  const put = (rel, body, said) => {
+    const f = path.join(dir, rel);
+    let cur = null; try { cur = fs.readFileSync(f, 'utf8'); } catch {}
+    if (cur === body) return;
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, body); did.push(said);
+  };
+  put(J.LOCK_FILE, lockLine, `held to the ${scope} profile`);
+  if (!fs.existsSync(path.join(dir, '.git'))) spawnSync('git', ['init', '-q', dir], { stdio: 'ignore' });
   // THE CONTRACT, refreshed while it is still ours. The tag comment is how a later init
   // tells the generated file from one the owner has taken over: delete the tag and it is
-  // his, and init never touches it again.
+  // theirs, and init never touches it again. What it may DO is not in this file.
   const contract = fs.readFileSync(path.join(ROOT, 'lib', 'jarvis-contract.md'), 'utf8');
-  const cm = path.join(dir, 'CLAUDE.md');
-  let cur = null; try { cur = fs.readFileSync(cm, 'utf8'); } catch {}
-  if (cur === null || (cur.startsWith(CONTRACT_TAG) && cur !== contract)) {
-    fs.writeFileSync(cm, contract); did.push(cur === null ? 'wrote the contract (CLAUDE.md)' : 'refreshed the contract');
-  }
-  // THE BASH GUARD, in Jarvis's OWN project settings. Global settings would run it for every
-  // Bash call of every session on the machine to answer a question that is only ever asked
-  // about one; project settings scope it to the one session it is for.
-  // THE RUNTIME'S COPY when there is one, never the checkout init happened to run from: a
-  // guard path inside ~/Documents is refused by macOS for a process started from launchd, a
-  // worktree gets removed, an npx cache gets cleaned — and a guard that cannot run fails
-  // OPEN. install.sh stages the runtime at CLAUDE_FLEET_HOME (~/.local/libexec/ghostfleet).
-  const rtGuard = path.join(process.env.CLAUDE_FLEET_HOME || path.join(HOME, '.local', 'libexec', 'ghostfleet'), 'hooks', 'jarvis-guard.sh');
-  const guard = fs.existsSync(rtGuard) ? rtGuard : path.join(ROOT, 'hooks', 'jarvis-guard.sh');
-  const sdir = path.join(dir, '.claude'); fs.mkdirSync(sdir, { recursive: true });
-  const sf = path.join(sdir, 'settings.json');
-  let st = {}; try { st = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch {}
-  const want = { matcher: 'Bash', hooks: [{ type: 'command', command: guard }] };
-  const pre = ((st.hooks || {}).PreToolUse || []).filter(e => !JSON.stringify(e).includes('jarvis-guard.sh'));
-  const next = { ...st, hooks: { ...(st.hooks || {}), PreToolUse: [...pre, want] } };
-  if (JSON.stringify(next) !== JSON.stringify(st)) {
-    fs.writeFileSync(sf, JSON.stringify(next, null, 2) + '\n'); did.push('wired the confirm-list guard (.claude/settings.json)');
-  }
-  const gi = path.join(dir, '.gitignore');
-  if (!fs.existsSync(gi)) fs.writeFileSync(gi, 'HANDOFF.md\n');
+  let cur = null; try { cur = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'); } catch {}
+  if (cur === null || cur.startsWith(CONTRACT_TAG)) put('CLAUDE.md', contract, cur === null ? 'wrote its contract (CLAUDE.md)' : 'refreshed its contract');
+  // WRITTEN WHOLE, every time: a line added there by hand is a way through the wall.
+  put(path.join('.claude', 'settings.json'), settingsText(), 'no terminal and no file editing (.claude/settings.json)');
+  // The contract imports it, so it exists from the first start.
+  if (!fs.existsSync(path.join(dir, 'HANDOFF.md'))) fs.writeFileSync(path.join(dir, 'HANDOFF.md'), '');
+  put('.gitignore', 'HANDOFF.md\n', 'ignored HANDOFF.md');
   // A first commit, so the checkout has a HEAD like every other project's. The owner's
   // configured identity or none: a machine with no git identity still gets a working Jarvis.
   if (spawnSync('git', ['-C', dir, 'rev-parse', '-q', '--verify', 'HEAD'], { stdio: 'ignore' }).status !== 0) {
-    spawnSync('git', ['-C', dir, 'add', 'CLAUDE.md', '.gitignore', '.claude/settings.json'], { stdio: 'ignore' });
+    spawnSync('git', ['-C', dir, 'add', 'CLAUDE.md', '.gitignore', '.claude/settings.json', J.LOCK_FILE], { stdio: 'ignore' });
     spawnSync('git', ['-C', dir, 'commit', '-q', '-m', "Jarvis's home"], { stdio: 'ignore' });
   }
 
-  if (!projects().some(p => p.name === name && p.profile === prof)) {
-    const r = spawnSync(path.join(BIN, 'fleet-project'), ['add', dir, '--name', name, '--profile', prof], { encoding: 'utf8' });
+  if (!projects().some(p => p.name === name && mine(p))) {
+    const r = spawnSync(path.join(BIN, 'fleet-project'), ['add', dir, '--name', name, '--profile', scope, '--agent', 'claude'], { encoding: 'utf8' });
     if (r.status !== 0) die(`could not register the project: ${(r.stderr || r.stdout || '').trim()}`);
-    did.push(`registered project '${name}' on the ${prof} profile`);
+    did.push(`registered project '${name}' on the ${scope} profile`);
   }
-  const m = { name, profile: prof, sock: sockFor(name, prof), cfg: cfgFor(prof), path: dir,
-              batch: old ? old.batch || '' : '', restart_tokens: old ? old.restart_tokens : '' };
-  if (!old || ['name', 'profile', 'sock', 'cfg', 'path'].some(k => old[k] !== m[k])) { J.writeMarker(m); did.push(`wrote the marker (${J.markerPath()})`); }
+  const m = { name, profile: scope, scope, sock: sockFor(name, scope), cfg: cfgFor(scope), path: dir, restart_tokens: same ? old.restart_tokens : '', resume: same ? old.resume : '' };
+  if (!same || ['name', 'profile', 'sock', 'cfg', 'path'].some(k => old[k] !== m[k])) { J.writeMarker(m); did.push(`wrote the marker (${J.markerPath()})`); }
 
   if (quiet && !did.length) return;
-  console.log(`Jarvis — ${prof}/${name} at ${dir}`);
+  console.log(`Jarvis — ${scope}/${name} at ${dir}`);
   for (const d of did) console.log(`  ✓ ${d}`);
   if (!did.length) console.log('  already set up');
-  console.log('');
+}
+// ON, FOR ONE PROFILE. Set up first and switched on last, so a set-up that stops half way leaves
+// it off. Without --profile it is the switch alone, for a Jarvis that already has one.
+async function enable() {
+  const asked = flag('--profile');
+  if (has('--profile') || !(J.readMarkerFile() || {}).scope) {
+    const scope = S.profileName(asked), known = profilesHere();
+    if (!scope) die(`which profile should Jarvis serve? It only ever sees that one: fleet-jarvis enable --profile <${known.join('|') || 'profile'}>`);
+    if (!known.includes(scope)) die(`there is no project on a '${scope}' profile here (there are: ${known.join(', ') || 'none'})`);
+    init({ scope, quiet: false });
+  }
+  await (await import('./fleet-experimental.mjs')).toggle('jarvis', true);
   console.log('  Talk to it at the desk:   ghostfleet jarvis');
-  console.log('  On the phone:             the Jarvis bar at the top of Projects');
-  const v = J.voiceStatus();
-  console.log(`  Voice:                    ${v.ready ? `ready (${v.model})` : v.why}`);
+}
+
+// ── how its session is started ──────────────────────────────────────────────
+// Asked by bin/claude-here for any session whose checkout is Jarvis's home. The arguments come
+// back only for the home the marker names, on the profile both name, while it is on; for anything
+// else this fails, and claude-here starts nothing.
+//   No built-in tool at all, only the MCP server below, and `dontAsk`: what is not allowed is
+// refused without a dialog, since there would be nobody there to answer it.
+function launchArgs(dir) {
+  const m = J.readMarker();
+  let lock = ''; try { lock = fs.readFileSync(path.join(dir, J.LOCK_FILE), 'utf8').trim(); } catch {}
+  if (!m) die('Jarvis is off, so nothing is started in its home. Turn it on with: fleet-jarvis enable');
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return ''; } };
+  if (lock !== `scope=${m.scope}` || !real(dir) || real(dir) !== real(m.path)) die(`${dir} is not the home of this machine's Jarvis (${m.path}), so nothing is started there`);
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), settingsText());   // as `enable` wrote it, whatever happened since
+  const mcp = { mcpServers: { ghostfleet: { command: process.execPath, args: [staged('mcp', 'fleet-mcp.mjs'), '--jarvis', m.scope] } } };
+  const args = ['--tools', '', '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp),
+    '--permission-mode', 'dontAsk', '--allowedTools', S.TOOL_NAMES.map(n => `mcp__ghostfleet__${n}`).join(','),
+    '--setting-sources', 'user,project', '--no-chrome', '--disable-slash-commands'];
+  process.stdout.write(args.map(x => `${x}\0`).join(''));
 }
 
 // ── status ──────────────────────────────────────────────────────────────────
@@ -167,17 +216,16 @@ export function jarvisState() {
   let last = 0; try { last = Number(fs.readFileSync(stampFile(), 'utf8').trim()) || 0; } catch {}
   // A record from before the last restart still measures the conversation it replaced.
   const c = contextOf(m);
-  // Is the confirm-list's Bash guard actually runnable? A missing one fails open, silently.
-  let guard = '';
+  // Is the second lock (hooks/jarvis-guard.sh) in place and runnable?
+  let guard = 'not wired';
   try {
-    const st = JSON.parse(fs.readFileSync(path.join(m.path, '.claude', 'settings.json'), 'utf8'));
-    guard = ((st.hooks || {}).PreToolUse || []).flatMap(e => (e.hooks || []).map(h => h.command)).find(c => /jarvis-guard\.sh$/.test(c || '')) || '';
-  } catch {}
-  let guardOk = false; try { fs.accessSync(guard, fs.constants.X_OK); guardOk = true; } catch {}
-  return { enabled: true, experimental: true, present: true, project: m.name, profile: m.profile, session: 'master', path: m.path, guard: guardOk ? 'ok' : (guard ? `not runnable: ${guard}` : 'not wired'),
+    if (fs.readFileSync(path.join(m.path, '.claude', 'settings.json'), 'utf8') !== settingsText()) guard = 'its settings were edited';
+    else { fs.accessSync(staged('hooks', 'jarvis-guard.sh'), fs.constants.X_OK); guard = 'ok'; }
+  } catch (e) { if (e.code === 'EACCES') guard = 'not runnable'; }
+  return { enabled: true, experimental: true, present: true, project: m.name, profile: m.profile, session: 'master', path: m.path, guard,
            running: running(m), status: rec ? rec.status : null,
            voice: J.voiceStatus(), speak: speech.status(), pending: J.pending(),
-           restart: { tokens: m.restartTokens, now: c.ts > last ? c.tokens : null, last }, batch: m.batch };
+           restart: { tokens: m.restartTokens, now: c.ts > last ? c.tokens : null, last } };
 }
 async function status() {
   const s = jarvisState();
@@ -197,9 +245,10 @@ async function status() {
   console.log(`  session   ${s.running ? `running${s.status ? ` (${s.status})` : ''}` : 'not running — ghostfleet jarvis starts it'}`);
   console.log(`  voice     ${s.voice.ready ? `ready (${s.voice.model})` : s.voice.why}`);
   console.log(`  speaks    ${speakLine(await K.check())}`);
-  console.log(`  guard     ${s.guard === 'ok' ? 'the confirm-list guard is wired' : `WARNING — ${s.guard}; Bash is NOT gated. Re-run: fleet-jarvis init`}`);
-  console.log(`  wakes     on a need-you anywhere, at once${s.batch ? `; finished work batched every ${Math.round(s.batch / 60)} min` : '; nothing else — finished work waits until he speaks'}`);
-  console.log(`  restart   when context passes ${kTok(s.restart.tokens)} tokens (now ${s.restart.now == null ? 'not measured yet' : kTok(s.restart.now)})${s.restart.last ? ` · last ${new Date(s.restart.last * 1000).toLocaleString()}` : ''}`);
+  console.log(`  reaches   the ${s.profile} profile and no other: reads its projects, writes to their leads`);
+  console.log(`  locked    ${s.guard === 'ok' ? 'no terminal, no file editing' : `WARNING — ${s.guard}. Its own server still holds; put this back with: fleet-jarvis init`}`);
+  console.log(`  wakes     when a session on ${s.profile} is blocked on the owner; finished work waits until they ask`);
+  console.log(`  restart   fresh after an hour of quiet, or when context passes ${kTok(s.restart.tokens)} tokens (now ${s.restart.now == null ? 'not measured yet' : kTok(s.restart.now)})${s.restart.last ? ` · last ${new Date(s.restart.last * 1000).toLocaleString()}` : ''}`);
   console.log(`  pending   ${s.pending.length ? s.pending.map(p => `${p.id} ${p.summary}${p.granted ? ' (yes — waiting for Jarvis to act)' : ''}`).join('\n            ') : 'nothing waits on a yes'}`);
   console.log(`  disable   fleet-jarvis disable`);
 }
@@ -256,11 +305,12 @@ export async function applySwitch(on) {
 // while it is idle, it is replaced by a new one — and what it was carrying goes forward as a
 // file, built from the record rather than asked of the model: a summary Jarvis writes costs a
 // turn and can be wrong about itself, while these are the rows that actually happened.
-//   SIZE, NOT THE CLOCK. This used to fire every morning at restart_hour, which threw away a
-// perfectly good conversation daily whatever it held. And size in TOKENS, not bytes: a
+//   SIZE OR QUIET, NOT THE CLOCK. This used to fire every morning at restart_hour, which threw away
+// a conversation in use as readily as one nobody had touched. Size is in TOKENS, not bytes: a
 // transcript's bytes are mostly tool output that never reaches the context in full, and the
 // two do not track — measured, 1.9MB was 130k tokens and 0.8MB was 81k.
 
+const QUIET_S = 3600;
 const kTok = (n) => `${Math.round(n / 1000)}k`;
 // HOW BIG THE LIVE CONVERSATION IS: what the API last billed as the context of one request —
 // input + cache read + cache creation of the LAST assistant entry that carries usage. That
@@ -312,24 +362,25 @@ function contextOf(m) {
   return out;
 }
 
+// ITS CONTRACT IMPORTS THIS FILE (it has no tool to read one), so what is in it is read as
+// instructions. That is why it holds what the owner said, what was passed on and what Jarvis
+// itself last answered, and no other session's words: the state of the fleet is a call away.
 function buildHandoff(m, why) {
   const L = [`# Handoff — ${new Date().toLocaleString()}`, '',
-    `You were restarted fresh ${why}. This is what the previous`,
-    'conversation left behind. Read it, then carry on; nothing here needs doing unprompted.', ''];
-  const pend = J.pending();
-  L.push('## Waiting on his yes');
-  L.push(pend.length ? pend.map(p => `- ${p.id}: ${p.summary}${p.granted ? ' — he said yes; make the call' : ''}`).join('\n') : '- nothing');
-  L.push('', '## The last things he said');
-  const said = J.readSaid().slice(-6);
-  L.push(said.length ? said.map(x => `- ${new Date(x.ts).toLocaleString()}: ${x.text}`).join('\n') : '- nothing recorded');
-  L.push('', '## What you last told him');
+    `You were restarted fresh ${why}. This is what the previous conversation left behind.`,
+    'Nothing here needs doing unprompted.', ''];
+  const line = (t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 400);
+  L.push('## The last things the owner said');
+  const said = J.readHeard().slice(-6);
+  L.push(said.length ? said.map(x => `- ${new Date(x.ts).toLocaleString()}: ${line(x.text)}`).join('\n') : '- nothing recorded');
+  L.push('', '## What you passed to a lead in the last day');
+  const passed = J.readPassed().filter(x => Date.now() - x.ts < 86400e3).slice(-10);
+  L.push(passed.length ? passed.map(x => `- ${new Date(x.ts).toLocaleString()}, ${x.name}: ${line(x.words)}`).join('\n') : '- nothing');
+  L.push('', '## What you last told the owner');
   const r = spawnSync(path.join(BIN, 'fleet-read'), ['-s', m.sock, 'master', '3'],
     { encoding: 'utf8', env: { ...process.env, TMUX: '', CLAUDE_CONFIG_DIR: m.cfg, CLAUDE_FLEET_DIR: m.dir, CLAUDE_FLEET_SOCK: m.sock } });
   const told = String(r.stdout || '').trim();
-  L.push(told ? told.split('\n').map(l => `> ${l}`).join('\n').slice(0, 2400) : '- (no transcript to read)');
-  L.push('', '## The fleets at the restart');
-  const d = spawnSync(path.join(BIN, 'fleet-digest'), ['--peek'], { encoding: 'utf8' });
-  L.push('```', String(d.stdout || '').split('\n').slice(0, 30).join('\n').trim() || '(no digest)', '```', '');
+  L.push(told ? told.split('\n').map(l => `> ${l}`).join('\n').slice(0, 2400) : '- (no transcript to read)', '');
   return L.join('\n');
 }
 function restart() {
@@ -342,13 +393,19 @@ function restart() {
     // Silent unless it is time: the governor logs whatever this prints, every tick. A missing
     // measure — no record, no transcript, no usage line yet — is not a big conversation.
     const c = contextOf(m);
-    if (c.tokens == null || c.tokens < m.restartTokens) return;
+    if (c.tokens == null) return;
+    // AN HOUR OF QUIET is the usual reason. A conversation picked up after an hour pays for all
+    // of it again at full price (its cache is gone by then), and one that starts fresh pays for
+    // its contract and a handoff. It has to have been used: a fresh one that nobody has spoken to
+    // has no usage to measure, and stops at the line above instead of restarting every hour.
+    const quiet = c.ts && now - c.ts >= QUIET_S;
+    if (!quiet && c.tokens < m.restartTokens) return;
     // A RECORD OLDER THAN THE LAST RESTART DESCRIBES THE CONVERSATION THAT RESTART REPLACED.
     // Until the fresh master's first event rewrites the record, the newest one still names
     // the old transcript, which is still over the line — and would restart the fresh master
     // on the next tick, and the one after that.
     if (c.ts <= last) return;
-    why = `because the conversation grew past ${kTok(m.restartTokens)} tokens (it was at ${kTok(c.tokens)})`;
+    why = quiet ? 'after an hour of quiet' : `because the conversation grew past ${kTok(m.restartTokens)} tokens (it was at ${kTok(c.tokens)})`;
     if (!running(m)) return;                                    // the next start is fresh anyway
   }
   if (!running(m)) { if (!has('--dry-run')) fs.writeFileSync(stampFile(), `${now}\n`); console.log('fleet-jarvis: not running — nothing to restart (the next start is fresh anyway)'); return; }
@@ -378,7 +435,7 @@ function restart() {
   }
   tmux(m.sock, 'kill-session', '-t', `=${old}`);
   fs.writeFileSync(stampFile(), `${now}\n`);
-  try { fs.appendFileSync(path.join(m.dir, `${m.sock}.inbox`), `${now}\tmaster\trestarted\tfresh start ${has('--if-due') ? `— context passed ${kTok(m.restartTokens)} tokens ` : ''}— HANDOFF.md carried forward\n`); } catch {}
+  try { fs.appendFileSync(path.join(m.dir, `${m.sock}.inbox`), `${now}\tmaster\trestarted\tfresh start ${why.replace(/^\(|\)$/g, '')} — HANDOFF.md carried forward\n`); } catch {}
   console.log(`fleet-jarvis: restarted fresh; HANDOFF.md written to ${m.path}`);
 }
 
@@ -473,7 +530,11 @@ async function main() {
   try { J.settleEnabled(); } catch {}
   switch (cmd) {
     // ALIASES of `fleet-experimental enable|disable jarvis` — one implementation of the switch.
-    case 'enable': case 'disable': return (await import('./fleet-experimental.mjs')).toggle('jarvis', cmd === 'enable');
+    // `disable` is an ALIAS of `fleet-experimental disable jarvis`; `enable` sets it up first when it
+    // has no profile yet, and then is the same switch.
+    case 'disable': return (await import('./fleet-experimental.mjs')).toggle('jarvis', false);
+    case 'enable': return await enable();
+    case 'launch-args': return launchArgs(path.resolve(argv[1] || '.'));
     case 'init': return init();
     case 'status': return await status();
     case 'pending': {
@@ -492,15 +553,6 @@ async function main() {
     case 'said': { const t = readStdin(); if (!J.consumeDelivery(t)) J.recordSaid(t, flag('--from') || 'owner'); return; }
     // The mod's call, as it submits a prompt the fleet handed into Jarvis's master.
     case 'delivered': { if (!J.recordDelivery(readStdin())) process.exit(1); return; }
-    case 'gate-bash': {
-      const c = readStdin();
-      const spec = J.bashSpec(c);
-      if (spec.action === 'ok') return;
-      if (spec.action === 'refuse') { process.stderr.write(`jarvis: ${spec.why}\n`); process.exit(2); }
-      const g = J.gate(spec);
-      if (g.ok) return;
-      process.stderr.write(`jarvis: ${g.text}\n`); process.exit(2);
-    }
     case 'hear': {
       const f = argv[1]; if (!f) die('hear needs a WAV file');
       let buf; try { buf = fs.readFileSync(f); } catch (e) { die(e.message); }

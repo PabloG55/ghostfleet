@@ -36,6 +36,17 @@ Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, 
 already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not. With Skip permissions on
 it goes through and is recorded, as Send does.
 
+**Jarvis is back, smaller, and off until you turn it on for one profile.** It says how your projects
+are and passes your words to the right project's lead, and that is all it can do. It has no terminal
+and edits no files; it cannot merge, stop, approve, answer a permission, start a worker or change a
+setting, and it cannot reach a project on another profile, here or on a paired computer. These are
+refused in code, not only in its instructions. It reads a project's open requests and decisions before
+writing to it, asks you when your request clashes with one, and never carries your yes: you answer in the
+project that asked. Only a session on its profile that is blocked on you wakes it, and it starts fresh
+after an hour of quiet. **If you had Jarvis on, it is off after this update.** Turn it on with
+`fleet-jarvis enable --profile <profile>`; it gets a new home with empty logs, and the old one is left as
+it was. The installer no longer asks about it. See [Jarvis](docs/jarvis.md).
+
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a

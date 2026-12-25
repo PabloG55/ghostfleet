@@ -20,6 +20,23 @@ fi
 [ "${1:-}" = "--" ] && shift
 [ -n "$slot" ] && export CLAUDE_FLEET_SLOT="$slot"
 
+# JARVIS'S HOME STARTS A LOCKED SESSION OR NOTHING (lib/jarvis-scope.mjs). Decided by the checkout
+# and not by the session's name: whatever route opened it, whatever it is called, a session here
+# would have Jarvis's contract. fleet-jarvis says how it starts, and refuses while Jarvis is off or
+# when this is not the home its marker names; then nothing starts. The argv of the caller goes
+# too, because one more flag is all it would take to open what these close.
+JARVIS=()
+_jhome="$PWD"
+while [ -n "$_jhome" ] && [ "$_jhome" != / ] && [ ! -f "$_jhome/.ghostfleet-jarvis" ]; do _jhome="$(dirname "$_jhome")"; done
+if [ -f "$_jhome/.ghostfleet-jarvis" ]; then
+  _jbin="${BASH_SOURCE[0]}"
+  while [ -L "$_jbin" ]; do _t="$(readlink "$_jbin")"; case "$_t" in /*) _jbin="$_t" ;; *) _jbin="$(dirname "$_jbin")/$_t" ;; esac; done
+  while IFS= read -r -d '' _t; do JARVIS+=("$_t"); done < <("$(dirname "$_jbin")/fleet-jarvis" launch-args "$_jhome")
+  [ "${#JARVIS[@]}" -gt 0 ] || { echo "claude-here: this is Jarvis's home, and it could not be started locked — not starting it" >&2; exit 1; }
+  CLAUDE_FLEET_YOLO=0 CLAUDE_FLEET_NO_OBSERVE_CONTRACT=1   # no bypass; and that contract is for sessions that build
+  set --
+fi
+
 # Start sessions in bypass ("yolo") mode by default so they don't stop for
 # permission prompts — matches how the fleet is meant to run. Opt out with
 # CLAUDE_FLEET_YOLO=0.
@@ -465,7 +482,7 @@ fi
 # A parallel session (grid `N`) is a deliberately NEW conversation in this dir —
 # never resume, even if the checkout already has one.
 case "${CLAUDE_FLEET_FRESH:-0}" in
-  1|true|yes|on) echo "claude-here: fresh parallel session in $PWD" >&2; exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" "$@" ;;
+  1|true|yes|on) echo "claude-here: fresh parallel session in $PWD" >&2; exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" "${JARVIS[@]}" "$@" ;;
 esac
 
 enc="$(printf '%s' "$PWD" | sed 's#[/.]#-#g')"
@@ -618,7 +635,7 @@ if [ -n "$resume_id" ]; then
     FORK=(--fork-session)
   fi
   echo "claude-here: resuming $resume_id in $PWD" >&2
-  exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" --resume "$resume_id" "${FORK[@]}" "$@"
+  exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" --resume "$resume_id" "${FORK[@]}" "${JARVIS[@]}" "$@"
 fi
 echo "claude-here: no resumable conversation in $PWD — starting fresh" >&2
-exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" "$@"
+exec claude "${YOLO[@]}" "${MODEL[@]}" "${NAME[@]}" "${CONTRACT[@]}" "${JARVIS[@]}" "$@"

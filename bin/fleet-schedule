@@ -129,7 +129,8 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   tmux -L "$SOCK" set-buffer -b "$_buf" -- "$MSG" || _paste_refused
   # ...and on the session, in the paste's own command (lib/sent-marks.mjs), so that a file it names is
   # not fetched from a paired machine as if the person had typed it.
-  . "$BIN_DIR/../lib/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+  . "$BIN_DIR/../lib/sent-mark.sh" 2>/dev/null || { sent_mark() { :; }; jarvis_mark() { :; }; }
+  jarvis_mark "$SOCK" "$SESSION" "$MSG"
   _sm="$(sent_mark "$MSG" "${_kind:-brief}" paste)"
   if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b "$_buf" -t "$SESSION"
   else tmux -L "$SOCK" paste-buffer -p -d -b "$_buf" -t "$SESSION"; fi || _paste_refused

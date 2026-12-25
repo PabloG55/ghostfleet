@@ -100,7 +100,7 @@
 8	fleet-answer sends a picker's digit without Enter
 0	fleet_answer never passes --human-approved on its own
 0	fleet_send marks the owner's words only for the phone's authenticated request
-2	Jarvis: the owner's yes is what approves a permission dialog
+2	Jarvis approves no permission dialog, whatever the owner said to it
 3	agents can approve: project-on and session-on, and only that session
 2	boundary settings: set, carried by rename, cleared by stop
 0	dev-stack slots
@@ -300,9 +300,9 @@
 8	MCP: fleet_digest is a tool, and it reads every profile
 1	fleet-digest rolls every profile up, from files
 14	Jarvis's confirm-list waits for a yes the model did not write
-21	a need-you anywhere wakes Jarvis at once; finished work never does
-1	fleet-jarvis init makes a home outside every repo, and registers it
-2	Jarvis restarts when its conversation outgrows restart_tokens, idle-only, with a handoff
+21	a need-you on its own profile wakes Jarvis at once; nothing else does
+1	fleet-jarvis enable asks for a profile, makes a home for it, and leaves the old one alone
+2	Jarvis restarts after an hour of quiet or past restart_tokens, idle-only, with a handoff
 10	Jarvis is experimental: off by default, and off means gone
 0	Claude account login detector: captures, both directions, both locales
 12	MCP phone login: two hosts, replay refusals, secret hygiene and cards
