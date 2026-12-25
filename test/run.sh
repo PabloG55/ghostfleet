@@ -46839,6 +46839,9 @@ fi
 # (lib/ghost-guard.mjs mouseOnly). Red with every no strict, with every no the mouse's, with one act
 # enough instead of all, with the act told by its words, and with each reason to stay strict taken out
 # (the press's words, paying, no name, Delete, a key after the first, the owner's rule).
+# A button that spends money is held as Send is, with no switch, by the list the ghost's own browser holds
+# by (screenPays); a name that only has those letters is not, and only a yes presses it. Red on the code
+# before it, where Pay, Pagar and Buy went through.
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -46887,6 +46890,35 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GM"
 else
   skip "Ghosts: Use the screen on a Mac" "node missing"
+fi
+
+# ── Ghosts: never inside a password manager ──
+# test/helpers/ghost-vaults-check.mjs: lib/ghost-vaults.mjs, asked by lib/ghost-screen.mjs's Screen before
+# each call that uses a window, against made-up desks (a Mac's and a PC's); no password manager and no
+# window is opened. A manager's window was listed by its title, pictured, read and pressed like any other.
+# What it holds: every verb refuses one, by handle, by title and as the one in front, before the helper
+# reads, pictures or presses, and nothing of it is in an answer, in what the server is told or on disk;
+# told by the bundle id or the program and never by a title a page can choose; an app that cannot be told
+# is refused; a web vault, a browser's own password page and an extension's page by the address; a window
+# that turns into one between the list and the answer; the whole screen, and on Windows one lying over the
+# window asked for; an address, a watch; no Always, no person's mouse and no missing server opens one.
+# Both ways: beside each refusal is a window, a page or an app of a like name that is still used.
+# Watched red one break at a time (the list, the title, the ask before, the ask after, the picture, the
+# whole screen, the overlap, open, the watch, the unknown app).
+group "Ghosts: a password manager's window or page is refused to every screen tool, before anything in it is read"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-vaults-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "vaults helper exits cleanly" "0" "$?"
+  is "vaults helper: no errors" "" "$(cat "$GV/err")"
+  is "vaults helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: never inside a password manager" "node missing"
 fi
 
 # ── Ghosts: a step that is the owner's ──

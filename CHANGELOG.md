@@ -6,6 +6,19 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost never looks inside your password manager.** With Use the screen on, a password manager's window was
+like any other: a ghost could read it, take a picture of it and press in it. Now every screen tool refuses
+one, before anything in it is read, and no Always or switch opens it: 1Password, Bitwarden, LastPass,
+Dashlane, the KeePass family, Proton Pass, NordPass, Enpass, Keeper, Apple Passwords, Keychain Access and
+the system's own password prompts, their web vaults and the browser's own password page. The ghost is told
+why and asks you to do that step. What this does not cover, such as an extension's pop-up over an ordinary
+page, is listed in [A password manager is never looked into](docs/ghosts.md#a-password-manager-is-never-looked-into).
+
+**A button that spends money waits for you on the screen too.** Send and Delete did, and a button called only
+Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, Comprar and the like, as they
+already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not. With Skip permissions on
+it goes through and is recorded, as Send does.
+
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a

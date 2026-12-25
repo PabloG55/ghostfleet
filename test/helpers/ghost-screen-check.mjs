@@ -24,9 +24,13 @@ import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
 import { markOwner } from '../../lib/ghost-watch.mjs';
-import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
+import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen as RealScreen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
          macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START, MAC_UNSET, MAC_UNSENT } from '../../lib/ghost-screen.mjs';
 
+// Every app here is one macOS knows and that is no password manager: which app a window is of is asked of
+// the Mac by its process (test/helpers/ghost-vaults-check.mjs), and these processes are made up.
+const apps = async (pids) => new Map(pids.map(p => [p, { id: `example.acme.app${p}`, path: '' }]));
+class Screen extends RealScreen { constructor(o) { super({ apps, ...o }); } }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STUB = path.join(root, 'test/helpers/screen-helper-stub.mjs');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-screen-')));
@@ -51,6 +55,35 @@ is('Eliminar, Anular factura, Delete and Void are held as voiding', ['hold void'
    ['Eliminar', 'Anular factura', 'Delete', 'Void'].map(n => verdict(click(n))));
 is('a bare Cancelar or Cancel is not held: it closes a dialog', ['allow', 'allow'], ['Cancelar', 'Cancel'].map(n => verdict(click(n))));
 is('… but Cancelar factura and Cancel order are', ['hold void', 'hold void'], ['Cancelar factura', 'Cancel order'].map(n => verdict(click(n))));
+// SPENDS MONEY (screenPays): "Pay" and "Pagar" went through while Send and Delete waited.
+const says = (names, extra) => names.map(n => [n, verdict(click(n, extra))]).filter(([, v]) => v !== 'hold pay').map(([n]) => n);
+is('Pay, Pagar, Buy and Comprar are held as spending money, with the mnemonic and in capitals', Array(6).fill('hold pay'), ['Pay', 'Pagar', 'Buy', 'Comprar', '&Pay', 'PAGAR'].map(n => verdict(click(n))));
+is('… and every usual form of them, in English and in Spanish: none goes through', [], says(['Pay now', 'Pay $20', 'Pay $20.00 now', 'Pay with card', 'Pay bill', 'Pay statement balance', 'Tap to pay', 'Apple Pay',
+  'Buy now', 'Buy it now', 'Buy with Apple Pay', 'Checkout', 'Check out', 'Check-out', 'Proceed to checkout', 'Place order', 'Place your order', 'Place order · $20', 'Order now', 'Order $20', 'Purchase', 'Complete purchase',
+  'Complete your purchase', 'Confirm payment', 'Make a payment', 'Continue to payment', 'Payment', 'Pre-order', 'Donate', 'Subscribe',
+  'Pagar ahora', 'Pagar $20', 'Pagar con tarjeta', 'Paga ahora', 'Págalo', 'Proceder a pagar', 'Comprar ahora', 'Compra ahora', 'Confirmar pago', 'Procesar pago', 'Realizar pedido', 'Hacer pedido', 'Finalizar compra', 'Pago', 'Suscríbete']));
+is('… and a word that only has those letters, or only names a thing, is not held: none is', [], ['Payment history', 'Payee', 'Payees', 'Buyers', 'Buyer', 'Payments', 'Payroll', 'Payable', 'Accounts payable', 'Paid', 'Payslip',
+  'Payment method', 'Payment details', 'Confirm payment method', 'Payment plan', 'Pay period', 'Pay stubs', 'Pay date', 'Net pay', 'Repay', 'Payload', 'Display', 'Buyout', 'Buy list', 'Amount to pay', 'How to pay', 'Ways to pay',
+  'Orders', 'Order history', 'Order details', 'Order status', 'Order complete', 'Order by', 'Order #1234', 'Order 1234', 'Your order has shipped', 'Sort order', 'Border', 'Reorder', 'Purchase orders', 'Purchase order', 'Purchase history',
+  'Checkout date', 'Check-out time', 'Historial de pagos', 'Pagos', 'Pagado', 'Registrar pago', 'Nuevo pago', 'Pago realizado', 'Método de pago', 'Formas de pago', 'Cómo pagar', 'Cuentas por pagar', 'Total a pagar', 'Valor a pagar',
+  'Compras', 'Nueva compra', 'Compra de marzo', 'Compra 001', 'Compra a proveedor', 'Compras y gastos', 'Compra y venta', 'Orden de compra', 'Órdenes de compra', 'Comprador', 'Compradores', 'Pedidos', 'Pedir ayuda',
+  'Guardar', 'Save', 'Next', 'Total', 'Continue'].filter(n => verdict(click(n)) !== 'allow'));
+is('… by its tooltip when it has no name; Enter or Space on it is a press too; and as text in a list it is one as well', ['hold pay', 'hold pay', 'hold pay', 'hold pay'],
+   [verdict(click('', { help: 'Pagar' })), ...['enter', 'space'].map(k => verdict({ action: 'type', target: { name: 'Pay', type: 'Button' }, window: W, keys: [k] })), verdict(click('Pay', { type: 'Text' }))]);
+is('… but a tab, a field to write in and an address that is opened spend nothing', ['allow', 'allow', 'allow'], ['TabItem', 'Edit', 'Address'].map(type => verdict(click('Payment', { type }))));
+is('… whatever the switches say, since none is its own: the three off, and Spends money off, which is covered while the screen is in use', ['hold pay', 'hold pay'],
+   [verdict(click('Pay'), { screen: { issue: false, void: false, unknown: false } }), verdict(click('Pay'), { switches: { money: false } })]);
+is('… and one that sends as it pays is held for both', 'hold issue,pay', verdict(click('Submit payment')));
+{
+  // Allow once and Always, as for any press.
+  const act = G.screenDecide(click('Pay'), {}).acts?.[0] || {}, always = { allows: G.allowsFor(act).map((x, i) => ({ id: `aaaaa${i}`, at: 1, ...x })) };
+  is('an Always given to it is that button in that program: it is not held again, and Pay in another program, or another button, still is', ['allow', 'hold pay', 'hold pay'],
+     [verdict(click('Pay'), always), verdict({ ...click('Pay'), window: { title: 'Acme Shop', process: 'acme-shop' } }, always), verdict(click('Buy'), always)]);
+  is('… and an Always for the person\'s mouse in that program is not one for the button', 'hold pay', verdict(click('Pay'), { allows: [{ id: 'aaaaaa', at: 1, kind: 'screen', hands: true, process: 'powershell' }] }));
+  is('Skip permissions lets it through as it does Send and Delete, and says what it was', ['allow', ['pay'], 'allow', ['issue']],
+     ['Pay', 'Send'].flatMap(n => { const d = G.screenDecide(click(n), {}, { skip: true }); return [d.verdict, d.ran?.[0].reasons]; }));
+  is('the box and the audit say why in words', 'Click "Pay" in "Stand-in invoices" (spends money)', M.holdPlain({ acts: [G.actOf(act)] }));
+}
 is('Guardar, Nuevo and Buscar are not held', ['allow', 'allow', 'allow'], ['Guardar', 'Nuevo', 'Buscar'].map(n => verdict(click(n))));
 is('a word inside another word is not one ("Reenviarlo" is not held, "Sendero" is not)', ['allow', 'allow'],
    ['Reenviarlo', 'Sendero'].map(n => verdict(click(n))));
@@ -397,6 +430,9 @@ is('powershell.exe is found in a folder with a space in its name', path.join(BIN
 // ── the screen in one process: the order, the person's hands, Esc, typing, release ────────────
 // A scripted helper, so a row can say exactly what each way in the background does and when the
 // person's Esc, mouse or keys arrive. `sent` is every request in order (`bg:<way>`, `watch:<mode>`).
+// Each window has the process it is of, as the real helpers always say it.
+const whose = (r) => ({ ...r, ...(r.window && typeof r.window === 'object' ? { window: { pid: r.window.handle, ...r.window } } : {}),
+  ...(Array.isArray(r.windows) ? { windows: r.windows.map(w => (w && typeof w === 'object' ? { pid: w.handle, ...w } : w)) } : {}) });
 function scripted(plan = {}) {
   const sent = [], args = [];
   let watching = false, paused = false, mode = '';
@@ -406,14 +442,15 @@ function scripted(plan = {}) {
     esc() { if (watching && mode === 'foreground') paused = true; },
     async request(op, a = {}) {
       sent.push(op === 'bg' ? `bg:${a.route}` : op === 'watch' ? `watch:${a.mode}` : op); args.push({ op, ...a });
-      if (plan[op]) { const r = plan[op](a, paused); if (r) return r; }
+      if (plan[op]) { const r = plan[op](a, paused); if (r) return whose(r); }
       if (op === 'hello') return { ok: true, interactive: true };
       if (op === 'state') return { ok: true, watching, paused, pausedBy: paused ? 'escape' : '', mode, fought: h.fought };
       if (op === 'watch') { watching = true; paused = false; mode = a.mode; return { ok: true, mode }; }
       if (op === 'release') { watching = false; mode = ''; return { ok: true }; }
+      if (op === 'windows') return whose({ ok: true, windows: [{ title: 'W', process: 'p', handle: 7 }], foreground: 7 });
       if (op === 'resolve') return { ok: true, target: { name: a.name || 'Guardar', type: a.name === 'Cliente' ? 'Edit' : 'Button', editable: a.name === 'Cliente', enabled: true, runtimeId: a.name === 'Cliente' ? '2' : '1' },
-                                     point: [5, 5], window: { title: 'W', process: a.window === 'other' ? 'other' : 'p', handle: 7 } };
-      if (op === 'focused') return { ok: true, target: { name: 'Cliente', type: 'Edit', editable: true, enabled: true, runtimeId: '2' }, window: { title: 'W', process: 'p', handle: 7 } };
+                                     point: [5, 5], window: { title: 'W', process: a.window === 'other' ? 'other' : 'p', handle: 7, pid: 7 } };
+      if (op === 'focused') return { ok: true, target: { name: 'Cliente', type: 'Edit', editable: true, enabled: true, runtimeId: '2' }, window: { title: 'W', process: 'p', handle: 7, pid: 7 } };
       if (op === 'bg') return paused ? { ok: false, error: 'paused' } : { ok: true, result: routes[a.route] || 'none', why: 'not offered' };
       if (op === 'click' || op === 'type') return paused ? { ok: false, error: 'paused' } : mode !== 'foreground' ? { ok: false, error: 'not-foreground', text: 'not taken' } : { ok: true, fought: h.fought };
       return { ok: true };
@@ -526,7 +563,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   const s = new Screen({ helper: h, check: c.check });
   const r = await s.call('click', { name: 'Guardar' });
   is('a click is made in the background by the first way that works, and the person\'s mouse is never taken',
-     [['hello', 'state', 'watch:background', 'resolve', 'bg:invoke'], false], [h.sent.splice(0), words(r).includes('mouse')]);
+     [['hello', 'windows', 'state', 'watch:background', 'resolve', 'bg:invoke'], false], [h.sent.splice(0), words(r).includes('mouse')]);
   is('… and its answer says which way it went', 'Clicked "Guardar" in "W" in the background, by pattern Invoke. Look again to see what it did.', words(r));
   is('… and so does the audit, after the press', { way: 'background', route: 'pattern', how: 'Invoke', effect: 'done' }, c.asked.at(-1)?.did);
   is('… and the press was asked first, before any way', ['click', 'click'], c.asked.map(x => x.action));
@@ -555,7 +592,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   answer = { verdict: 'allow', by: 'once' };
   const r2 = await s.call('click', { name: 'Guardar' });
   is('allowed once, the same press again goes straight to the person\'s mouse: no way is tried twice, the press is not asked twice',
-     [['state', 'resolve', 'state', 'watch:foreground', 'click'], ['hands']], [h.sent.splice(0), c.asked.filter(x => !x.did).map(x => x.action)]);
+     [['windows', 'state', 'resolve', 'state', 'watch:foreground', 'click'], ['hands']], [h.sent.splice(0), c.asked.filter(x => !x.did).map(x => x.action)]);
   is('… its answer says whose mouse, and who allowed it', 'Clicked "Guardar" in "W" with the person\'s mouse and keyboard (allowed once by the owner). Look again to see what it did.', words(r2));
   is('… and so does the audit', { way: 'foreground', by: 'once', process: 'p' }, c.asked.at(-1)?.did);
   c.asked.splice(0);
@@ -824,7 +861,7 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
     const x = form([{ id: 'f1' }], { focused: () => null });
     x.h.request = ((ask) => async (op, a) => { const q = await ask(op, a); if (op === 'resolve') x.els = [{ id: 'f2' }]; return q; })(x.h.request);
     r = await x.type(); x.s.close();
-    is('a field gone at the first look is not searched for', [GONE, ['state', 'resolve', 'bg:seltext'], 0], [words(r), x.h.sent, x.waits]);
+    is('a field gone at the first look is not searched for', [GONE, ['windows', 'state', 'resolve', 'bg:seltext'], 0], [words(r), x.h.sent, x.waits]);
   }
 
   // A CLICK on a Mac waits for nothing, and WINDOWS does what it did: one round of its two ways, whatever
@@ -838,9 +875,9 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
       await s.call(tool, a); s.close();
       return [h.sent, c.asked.map(x => x.action)];
     };
-    is('on Windows a field that cannot be set is tried by each way once and the owner asked at once: the same calls as before', [['hello', 'state', 'watch:background', 'resolve', 'bg:settext', 'bg:value'], ['type', 'hands'], 0],
+    is('on Windows a field that cannot be set is tried by each way once and the owner asked at once: the same calls as before', [['hello', 'windows', 'state', 'watch:background', 'resolve', 'bg:settext', 'bg:value'], ['type', 'hands'], 0],
        [...await run('type', { name: 'Cliente', text: 'Heron' }), waits]);
-    is('… and a click on a Mac is not looked at again', [['hello', 'state', 'watch:background', 'resolve', 'bg:press', 'bg:pick'], ['click', 'hands'], 0],
+    is('… and a click on a Mac is not looked at again', [['hello', 'windows', 'state', 'watch:background', 'resolve', 'bg:press', 'bg:pick'], ['click', 'hands'], 0],
        [...await run('click', { name: 'Guardar' }, () => ({ ok: true, platform: 'mac' })), waits]);
   }
 }
@@ -977,10 +1014,10 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   is('allowed, the ghost has the person\'s mouse', [true, 'foreground'], [h.sent.includes('click'), s.mode]);
   h.esc(); h.sent.splice(0);
   const p1 = await s.call('click', { name: 'Guardar' });
-  is('one Esc from the person stops it: the call says "paused: the person pressed Esc" and nothing is pressed', [PAUSED, ['state']], [words(p1), h.sent.splice(0)]);
+  is('one Esc from the person stops it: the call says "paused: the person pressed Esc" and nothing is pressed', [PAUSED, ['windows', 'state']], [words(p1), h.sent.splice(0)]);
   is('the ghost is told to stop, not to try again', true, /^paused: the person pressed Esc\. Nothing more was done\. Stop here/.test(PAUSED));
   const p2 = await s.call('look', { window: 'W' });
-  is('every call says so, a look too, until their next message', [PAUSED, ['state']], [words(p2), h.sent.splice(0)]);
+  is('every call says so, a look too, until their next message', [PAUSED, []], [words(p2), h.sent.splice(0)]);
   await sleep(15);
   markOwner(dir);
   c.asked.splice(0);
@@ -1119,6 +1156,20 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   is('a check that fails is a no: nothing is pressed, in the background or otherwise', [true, [], false], [r.isError, bgs(h.sent), h.sent.includes('click')]);
   s.close();
 }
+{
+  // AN ANSWER THAT DOES NOT COME IS NEVER A YES, for a button that pays: the box still open, a server that
+  // says nothing, says something else or cannot be reached, and the owner's no.
+  const answers = { hold: { verdict: 'hold', reason: 'HELD: pay' }, nothing: undefined, empty: {}, 'another word': { verdict: 'ok' }, error: { verdict: 'error', text: 'timeout' }, no: { verdict: 'deny', reason: 'no' }, unreachable: null, yes: { verdict: 'allow' } };
+  const pressed = [];
+  for (const [k, v] of Object.entries(answers)) {
+    const h = scripted({ routes: { invoke: 'done' } });
+    const s = new Screen({ helper: h, check: async (q) => { if (v === null) throw new Error('ECONNREFUSED'); return q.did ? { verdict: 'allow' } : v; } });
+    await s.call('click', { name: 'Pay' }); await s.call('click', { name: 'Pay', nothingHappened: true });
+    if (bgs(h.sent).length || h.sent.includes('click')) pressed.push(k);
+    s.close();
+  }
+  is('Pay is pressed on a yes and on nothing else: not while its box waits, with no answer, with one it does not know, or on a no', ['yes'], pressed);
+}
 
 // ── macOS refuses the helper ──────────────────────────────────────────────────────────────────
 {
@@ -1180,7 +1231,9 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
     // Two windows with the same words, and the list that would tell them apart refused: the question
     // is still the answer, not a refusal in its place.
     const c = refusals(both);
-    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }), windows: () => ({ ok: false, error: 'no-grant', text: AXW }),
+    let listed = 0;
+    const { h, s } = mk({ hello: () => ({ ok: true, platform: 'mac', recording: true }),
+      windows: () => (listed++ ? { ok: false, error: 'no-grant', text: AXW } : { ok: true, windows: [{ title: 'W one', process: 'p', handle: 8 }, { title: 'W two', process: 'p', handle: 9 }], foreground: 8 }),
       resolve: () => ({ ok: false, error: 'ambiguous', text: '2 windows match "W"', windows: ['W one', 'W two'] }) }, c.check);
     const r = words(await s.call('click', { name: 'Guardar', window: 'W' }));
     is('a refusal the answer did not need leaves the answer as it was; the server is told, and the next call starts another helper', [true, false, 'accessibility', 1], [/2 windows match "W"/.test(r), /macOS refused/.test(r), c.asked.at(-1)?.refused, h.closed]);
