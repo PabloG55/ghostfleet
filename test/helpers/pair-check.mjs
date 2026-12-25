@@ -92,6 +92,19 @@ const all = [{ ts: 1700000000, role: 'user', text: 'hello from ' + process.env.M
 process.stdout.write(JSON.stringify({ session: 'w1', total: 1, window_truncated: false, messages: all, next_before: null }) + '\\n');
 `, { mode: 0o755 });
 
+// GITHUB, for the Status page (lib/gh-prs.mjs): a `gh` that writes down which repo it was asked about, on
+// which host, and answers with one merged pull request and one open with its checks failing.
+const GHBIN = path.join(T, 'ghbin'), ghAsked = (h) => { try { return fs.readFileSync(path.join(T, `gh.${h.id}`), 'utf8').trim().split('\n').sort().join(' '); } catch { return ''; } };
+fs.mkdirSync(GHBIN);
+{
+  const iso = (h) => new Date(Date.now() - h * 3600e3).toISOString(), ci = (state) => ({ statusCheckRollup: { state } });
+  fs.writeFileSync(path.join(T, 'gh.json'), JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'main', target: { committedDate: iso(3), ...ci('SUCCESS') } },
+    open: { totalCount: 1, nodes: [{ number: 12, title: 'move the jobs', createdAt: iso(5), commits: { nodes: [{ commit: ci('FAILURE') }] } }] }, production: { nodes: [] }, deployments: { nodes: [] },
+    merged: { pageInfo: { hasNextPage: false }, nodes: [{ number: 11, createdAt: iso(6), mergedAt: iso(4), updatedAt: iso(4) }] } } } }));
+  fs.writeFileSync(path.join(GHBIN, 'gh'), `#!/bin/sh\nfor a in "$@"; do case "$a" in n=*) echo "\${a#n=}" >> "${T}/gh.$MH_HOST";; esac; done\ncat "${T}/gh.json"\n`, { mode: 0o755 });
+}
+const onGithub = (h, name) => { fs.mkdirSync(path.join(h.dir, name, '.git'), { recursive: true }); fs.writeFileSync(path.join(h.dir, name, '.git', 'config'), `[remote "origin"]\n\turl = git@github.com:acme/${name}.git\n`); };
+
 // ── the two hosts ───────────────────────────────────────────────────────────────────
 // a: the laptop — acme-api (work) and scratch (personal). b: the VM — acme-api and toolbox.
 const now = Date.now();
@@ -107,7 +120,7 @@ async function host(id, projects) {
   const h = { id, dir, home, port, base: `http://localhost:${port}`, ran: path.join(dir, 'ran'), log: path.join(dir, 'log'),
               cfg: path.join(dir, 'serve.json'), audit: path.join(dir, 'audit.jsonl'), peers: path.join(dir, 'serve-peers.json') };
   h.env = { ...process.env, HOME: home, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', GHOSTFLEET_SERVE_CONFIG: h.cfg,
-            GHOSTFLEET_SERVE_AUDIT: h.audit, MH_RAN: h.ran, MH_HOST: id };
+            GHOSTFLEET_SERVE_AUDIT: h.audit, MH_RAN: h.ran, MH_HOST: id, PATH: `${GHBIN}:${process.env.PATH}` };
   delete h.env.CLAUDE_FLEET_DIR; delete h.env.CLAUDE_CONFIG_DIR; delete h.env.CLAUDE_FLEET_SOCK;
   fs.writeFileSync(h.ran, '');
   h.cli = (...args) => { try { return { code: 0, out: execFileSync('node', [path.join(RT, 'bin', 'fleet-serve.mjs'), ...args], { env: h.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }) }; }
@@ -150,6 +163,7 @@ const B = await host('b', [['acme-api', 'work'], ['toolbox', 'work']]);
 // What each is about: the laptop's stored on it, the vm's from before items had it, worked out there.
 plantWaiting(A, 'cf-acme-api', 'mh-a-master', 'the laptop ask', undefined, { more: { plain: { text: 'why the laptop asks', at: now, by: 'judge' } } });
 plantWaiting(B, 'cf-toolbox', 'mh-b-master', 'the vm ask', undefined, { request: 'move the toolbox jobs to the vm' });
+onGithub(B, 'toolbox');
 // WHETHER SOMEONE IS AT A KEYBOARD is injected on both, the way the push group injects it:
 // the VM says someone typed there 7s ago, the laptop has no reading at all (a missing file is
 // what a Linux host without HID looks like). Neither then reads the keyboard of the machine
@@ -348,6 +362,22 @@ is('...and what each is about crosses with it, stored on the item or worked out 
 is('...and with every machine answering, none is named as silent', '[]', JSON.stringify(r.json && r.json.away));
 r = await pa.api(A.base, 'GET', '/api/usage');
 is('usage is merged without failing on a host whose accounts are off', 200, r.status);
+
+// THE STATUS PAGE (/api/status): each machine makes its own projects' rows, and the one asked puts them
+// in one order. GitHub is never waited for, so the first answer has a repo still being read.
+const stat = async (who, h) => { const x = await who.api(h.base, 'GET', '/api/status'); return { status: x.status, ...(x.json || {}) }; };
+const stRows = (j) => (j.rows || []).map(x => `${x.project}:${x.state}`).join(' ');
+const stMachines = (j) => (j.machines || []).map(x => `${x.label}:${x.state}`).join(' ');
+is('the status page needs a session: without one it is a 401 with no row in it', '401 false', await request(A.base, 'GET', '/api/status').then(x => `${x.status} ${/rows|acme/.test(JSON.stringify(x.json || {}))}`));
+let sp = await stat(pa, A);
+is('the status page has both machines\' projects, what waits on the owner first', '200 acme-api:wait toolbox@vm:wait acme-api@vm:quiet scratch:quiet', `${sp.status} ${stRows(sp)}`);
+is('...with both machines read', 'laptop:ok vm:ok', stMachines(sp));
+is('...and it does not wait for GitHub: a repo is being read, one with none is not', 'reading none', ['toolbox@vm', 'scratch'].map(n => (sp.rows.find(x => x.project === n) || {}).github).join(' '));
+for (let i = 0; i < 40 && (sp.rows.find(x => x.project === 'toolbox@vm') || {}).github !== 'ok'; i++) { await sleep(100); sp = await stat(pa, A); }
+const tb = sp.rows.find(x => x.project === 'toolbox@vm') || {};
+is('...and then it has what GitHub said, read on the machine the project is on', '1 merged, 1 open, 1 red, 7200 s', tb.prs ? `${tb.prs.merged} merged, ${tb.prs.open.total} open, ${tb.prs.open.red} red, ${tb.prs.median} s` : `not read: ${tb.github}`);
+await Promise.all([stat(pb, B), stat(pa, A), stat(pb, B)]);
+is('...asked once, however many people on both machines are looking', 'toolbox | ', `${ghAsked(B)} | ${ghAsked(A)}`);
 
 // Both audit logs: the laptop records that it forwarded, the vm that it ran, each naming the
 // originating host and client.
@@ -635,6 +665,17 @@ is('...while this machine\'s queue holds all of them',
 r = await pa.api(A.base, 'GET', '/api/waiting');
 is('...and the laptop\'s merged queue has the vm\'s shared items and no name of the hidden ones', 'yes ',
    `${/the shared personal ask/.test(JSON.stringify(r.json || {})) ? 'yes' : 'no'} ${anyName(r.json)}`);
+onGithub(B, 'billing-svc'); onGithub(B, 'scratch');
+s = await signed(vmOnA.out, 'GET', '/api/status');
+is('hidden: the status page a peer reads has no row of a hidden project', '200 acme-api scratch toolbox', `${s.res.status} ${((s.res.json && s.res.json.rows) || []).map(x => x.project).sort().join(' ')}`);
+is('...names neither anywhere in it', '', anyName(s.res.json));
+is('...and is about this machine\'s projects alone, asked of nobody else', 'vm', ((s.res.json && s.res.json.machines) || []).map(m => m.label).join(' '));
+for (let i = 0; i < 40 && !/scratch/.test(ghAsked(B)); i++) await sleep(50);
+is('...nor is GitHub asked about one on a peer\'s account', 'scratch toolbox', ghAsked(B));
+sp = await stat(pb, B);
+is('...while this machine\'s own page has all of them', 'acme-web billing-svc', sp.rows.map(x => x.project).filter(n => HIDDEN.includes(n)).sort().join(' '));
+sp = await stat(pa, A);
+is('...and the laptop\'s merged page names neither', 'true ', `${sp.rows.some(x => x.project === 'scratch@vm')} ${anyName(sp)}`);
 // /api/usage and /api/presence take no filter: usage is a profile's accounts and their figures,
 // presence two readings of this machine's keyboard, and neither names a project.
 
@@ -735,6 +776,9 @@ r = await pa.api(A.base, 'GET', '/api/waiting');
 const silent = (r.json && r.json.away) || [];
 is('...and the queue names it as a machine that did not answer, with when it was last seen', '200 vm true', `${r.status} ${silent.map(h => h.label).join()} ${Number((silent[0] || {}).last_seen) > 0}`);
 is('...with its own items still there, and none of the vm\'s', 'acme-api', ((r.json && r.json.items) || []).map(i => i.project).join());
+sp = await stat(pa, A);
+is('...the status page says which machine is missing, and shows this one\'s projects', '200 laptop:ok vm:away true | acme-api:wait scratch:quiet',
+   `${sp.status} ${stMachines(sp)} ${Number((sp.machines.find(m => m.label === 'vm') || {}).last_seen) > 0} | ${stRows(sp)}`);
 r = await pa.api(A.base, 'GET', '/api/grid?project=toolbox@vm');
 is('opening one of its projects says offline · last seen', true, r.status === 502 && /vm is offline .*· last seen/.test(r.json && r.json.text));
 r = await pa.verb(A.base, 'fleet_send', { project: 'toolbox@vm', session: 'w1', prompt: 'into the void' });
@@ -744,6 +788,15 @@ r = await pa.api(A.base, 'POST', '/api/attach', { project: 'acme-api@vm', sessio
 // 502, never a 401/403: those make the phone throw its token away over another machine's nap.
 is('a photo for the down host fails, naming that machine', true, r.status === 502 && /^vm is offline .*· last seen/.test(r.json && r.json.text));
 is('...and the laptop audits it as unreachable', 'unreachable', (audit(A).filter(x => x.verb === 'attach').pop() || {}).result);
+// A MACHINE ON AN OLDER GHOSTFLEET answers, and has never heard of the page: the same daemon with the route
+// and its place in the pairing's list taken out, which is what one from before it is.
+const NEW = path.join(RT, 'bin', 'fleet-serve.mjs'), daemon = fs.readFileSync(NEW, 'utf8');
+fs.writeFileSync(NEW, daemon.split("'/api/status'").join("'/api/before-status'"));
+await start(B);
+fs.writeFileSync(NEW, daemon);
+for (let i = 0; i < 40 && !/vm:old/.test(stMachines(sp)); i++) { sp = await stat(pa, A); if (!/vm:old/.test(stMachines(sp))) await sleep(500); }
+is('a machine on an older ghostfleet is named as that, not as gone, and the page is still there', '200 laptop:ok vm:old | acme-api:wait scratch:quiet', `${sp.status} ${stMachines(sp)} | ${stRows(sp)}`);
+await stop(B);
 await start(B);
 // BACK, AND SEEN TO BE BACK, before anything below reads the list: a host that just failed
 // is skipped by the poll for a few seconds, so an unpair asserted inside that window would

@@ -40,7 +40,7 @@ import { phoneChrome } from './phone-chrome.mjs';
 
 // Every place a field can be: the pages, and the things a tap opens over them.
 const PAGES = [['home', '#/'], ['map', '#/map'], ['project', '#/p/acme-api'], ['lead session', '#/p/acme-api/s/master'],
-  ['session', '#/p/acme-api/s/api-fix'], ['quiet session', '#/p/acme-api/s/docs-pass'], ['settings', '#/settings'], ['activity', '#/activity'], ['queue', '#/queue'],
+  ['session', '#/p/acme-api/s/api-fix'], ['quiet session', '#/p/acme-api/s/docs-pass'], ['settings', '#/settings'], ['activity', '#/activity'], ['queue', '#/queue'], ['status', '#/status'],
   ['held', '#/held'], ['reviews', '#/reviews'], ['one review', '#/reviews/-/work/2026-03-05_14-02-11'],
   ['stack picker', '#/stack-picker'], ['automations', '#/automations'], ['sign-ins', '#/sign-ins'], ['search', '#/search?q=api']];
 

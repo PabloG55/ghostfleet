@@ -27071,6 +27071,10 @@ if sv_start json; then
      "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items[0]||{};console.log((i.options||[]).map(o=>o.key).join("")+"|"+(i.recommended||"")+"|"+((i.plain||{}).text||""))}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   is "...and a worker's, a closed one, a restarted master's and a fresh ask are not" "0" \
      "$(pb waiting reads | grep -c 'worker ask\|done ask\|old master ask\|fresh other ask' || true)"
+  # The Status page: the same door, and the same item as the owner's list has, on its project's row.
+  is "the status page needs a live token, and says nothing without one" "401 0" "$(pf status.noToken reads) $(grep -c 'demo' <<< "$(pb status.noToken reads)" || true)"
+  is "...and with one puts the project that waits on the owner first, with what it asks" "200 demo wait Pick merge now or wait" \
+     "$(pf status reads) $(pb status reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const r=JSON.parse(d).rows[0];console.log(r.project,r.state,r.waiting.newest.text)}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   # The accounts line's source: behind the same token as everything else, and with this HOME's
   # accounts experiment never switched on, the one sentence that says so and no profile.
   is "the accounts usage needs a live token"   "401" "$(pf usage.noToken reads)"
@@ -31239,7 +31243,7 @@ if command -v node >/dev/null 2>&1; then
   prcrc=$?
   is "pair-check ran"                 "0" "$prcrc"
   is "...without complaining"         ""  "$(head -2 "$PRC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PRC/out")" -ge 180 ] && echo yes || echo "no: $(wc -l < "$PRC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PRC/out")" -ge 210 ] && echo yes || echo "no: $(wc -l < "$PRC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PRC/out"
@@ -31839,6 +31843,50 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   rm -rf "${DKW:?}"
 else
   skip "a disk that is filling up" "no tmux, node or jq"
+fi
+
+# ── THE STATUS PAGE: ONE ROW PER PROJECT, WHAT NEEDS THE OWNER FIRST ─────────────────────────
+# lib/gh-prs.mjs (GitHub, through the machine's own gh), lib/status-rows.mjs (the states, the order, the
+# strip, the merge of a paired machine's rows) and lib/status.mjs (this machine's report), asked with no
+# server and no browser: test/helpers/status-check.mjs. The route is in the two groups that hold every
+# route to its token and its pairing ("fleet-serve: the read half" and "two machines, paired"), and the
+# page is status-page-check.mjs, below with the client's.
+#   What it holds: the order; that nothing unmeasured is a 0; that a count which stopped at its page limit
+# says so; one read per repo however many look; each way gh says no, from an executable that says it as the
+# real one does; and a paired machine that is off, older or broken. Watched red one row at a time, against
+# ninety-odd copies of lib/ with one line broken in each.
+group "the status page: what needs the owner first, nothing unmeasured as a zero, one GitHub read for everybody"
+if command -v node >/dev/null 2>&1; then
+  STP="$(cd "$(mktemp -d "$TEST_RUNS.$$.status.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/status-check.mjs" > "$STP/out" 2> "$STP/err"
+  is "status-check ran"              "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$STP/out")" -ge 85 ] && echo yes || echo "no: $(wc -l < "$STP/out") rows: $(tail -c 400 "$STP/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$STP/out"
+  rm -rf "${STP:?}"
+else
+  skip "the status page's rules" "node missing"
+fi
+
+# THE PAGE ITSELF (test/helpers/status-page-check.mjs, headless Chrome at 390, 320, 1000, 1280 and 1440
+# wide, one browser): the order as drawn, each state in words, a cell nobody measured, a count cut at its
+# limit, GitHub signed out, a machine that is off and one on an older version, where a tap goes, both
+# languages, and nothing cut off at any of the sizes. Watched red with one line broken for each.
+group "the status page, drawn: the order, what was not measured in words, and which machine is missing"
+if command -v node >/dev/null 2>&1; then
+  SPD="$(cd "$(mktemp -d "$TEST_RUNS.$$.spage.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/status-page-check.mjs" > "$SPD/out" 2> "$SPD/err"
+  is "status-page-check ran"         "0" "$?"
+  if grep -q '^#SKIP' "$SPD/out"; then :; else
+    is "...and produced its checks"  "yes" "$([ "$(wc -l < "$SPD/out")" -ge 42 ] && echo yes || echo "no: $(wc -l < "$SPD/out") rows: $(tail -c 400 "$SPD/err")")"
+  fi
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$SPD/out"
+  rm -rf "${SPD:?}"
+else
+  skip "the status page, drawn" "node missing"
 fi
 
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────

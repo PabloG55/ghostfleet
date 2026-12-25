@@ -1,0 +1,37 @@
+{
+  "read": { "sessions_ago": 6, "waiting_ago": 0, "deploys_ago": 0, "github": { "at_ago": 190, "repos": 4, "why": [] } },
+  "self": {
+    "acme-api": { "repo": "acme/acme-api", "github": "ok",
+      "prs": { "at_ago": 130, "merged": 61, "more": false, "weeks": [4, 6, 9, 3, 11, 12, 9, 7], "median": 5400, "last_ago": 7200,
+        "open": { "total": 3, "more": false, "red": 1, "running": 0, "green": 2, "none": 0,
+          "first_red": { "n": 212, "title": "Retry the webhook when the queue is full", "at_ago": 21600 }, "first": { "n": 214, "title": "Page the audit list", "at_ago": 9000 } },
+        "main": { "name": "main", "ci": "green", "at_ago": 7200 } },
+      "deploy": { "at_ago": 10800, "ok": true, "from": "memory" } },
+    "acme-web": { "repo": "acme/acme-web", "github": "ok",
+      "prs": { "at_ago": 130, "merged": 38, "more": false, "weeks": [0, 2, 5, 8, 6, 9, 5, 3], "median": 13200, "last_ago": 32400,
+        "open": { "total": 2, "more": false, "red": 0, "running": 1, "green": 1, "none": 0, "first_red": null, "first": { "n": 88, "title": "Show the price the cache agreed on", "at_ago": 5400 } },
+        "main": { "name": "main", "ci": "green", "at_ago": 32400 } },
+      "deploy": { "at_ago": 93600, "ok": true, "from": "github" } },
+    "toolbox": { "repo": "acme/toolbox", "github": "ok",
+      "prs": { "at_ago": 190, "merged": 9, "more": false, "weeks": [1, 0, 0, 3, 0, 2, 2, 1], "median": 1500, "last_ago": 172800,
+        "open": { "total": 1, "more": false, "red": 0, "running": 0, "green": 0, "none": 1, "first_red": null, "first": { "n": 31, "title": "A weekly KPI report", "at_ago": 10800 } },
+        "main": { "name": "main", "ci": "none", "at_ago": 172800 } } },
+    "billing-svc": { "repo": "acme/billing-svc", "github": "ok",
+      "prs": { "at_ago": 190, "merged": 14, "more": false, "weeks": [2, 3, 1, 0, 4, 2, 1, 1], "median": 9000, "last_ago": 108000,
+        "open": { "total": 0, "more": false, "red": 0, "running": 0, "green": 0, "none": 0, "first_red": null, "first": null },
+        "main": { "name": "main", "ci": "red", "at_ago": 108000 } },
+      "deploy": { "at_ago": 108000, "ok": false, "from": "github" } }
+  },
+  "peer_read": { "sessions_ago": 9, "waiting_ago": 1, "deploys_ago": 1, "github": { "at_ago": 70, "repos": 2, "why": [] } },
+  "peer": {
+    "acme-api": { "repo": "acme/acme-api", "github": "ok",
+      "prs": { "at_ago": 70, "merged": 61, "more": false, "weeks": [4, 6, 9, 3, 11, 12, 9, 7], "median": 5400, "last_ago": 7200,
+        "open": { "total": 3, "more": false, "red": 1, "running": 0, "green": 2, "none": 0,
+          "first_red": { "n": 212, "title": "Retry the webhook when the queue is full", "at_ago": 21600 }, "first": { "n": 214, "title": "Page the audit list", "at_ago": 9000 } },
+        "main": { "name": "main", "ci": "green", "at_ago": 7200 } } },
+    "billing-svc": { "repo": "acme/billing-svc", "github": "ok",
+      "prs": { "at_ago": 70, "merged": 14, "more": false, "weeks": [2, 3, 1, 0, 4, 2, 1, 1], "median": 9000, "last_ago": 108000,
+        "open": { "total": 0, "more": false, "red": 0, "running": 0, "green": 0, "none": 0, "first_red": null, "first": null },
+        "main": { "name": "main", "ci": "red", "at_ago": 108000 } } }
+  }
+}

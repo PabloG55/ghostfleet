@@ -65,6 +65,7 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope, pairSees, fleetDirFor, projects as registered } from '../lib/projects.mjs';
 import { handOver } from '../lib/hand-over.mjs';
+import { statusReport, mergeStatus, digestSoon } from '../lib/status.mjs';
 import { openStored } from '../lib/open-there.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
@@ -2456,8 +2457,9 @@ catch (e) { ledgerWhy = `the mod's ledger.js could not be loaded (${String(e && 
 const ledgerCache = new Map();    // ledger path -> { st, l }
 export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
   const bySock = new Map(list.map(t => [t.sock, t]));
-  const rows = [], socks = new Set(), live = new Set();
-  if (!L) return { rows, socks };
+  // `led`: the sockets whose lead has a ledger to read. `socks` is every lead there is.
+  const rows = [], socks = new Set(), led = new Set(), live = new Set();
+  if (!L) return { rows, socks, led };
   const { ledgerFile, parseLedger, forYouItems } = L;
   for (const m of masterRecords(scanDirs(list))) {
     const t = bySock.get(m.sock);
@@ -2474,12 +2476,13 @@ export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
       hit = { st, l: parseLedger(text) };
       cache.set(file, hit);
     }
+    led.add(m.sock);
     for (const i of forYouItems(hit.l, nowMs))
       rows.push({ project: t.name, profile: t.profile, sock: m.sock, session: 'master', key: `${m.sessionId}:${i.id}`, ...i });
   }
   for (const f of [...cache.keys()]) if (!live.has(f)) cache.delete(f);
   rows.sort((a, b) => a.since - b.since || a.project.localeCompare(b.project));
-  return { rows, socks };
+  return { rows, socks, led };
 }
 // An item NEWLY waiting is the event, ONE per project however many entered at once (a turn
 // that asks three things is one thing to come and answer). The same baseline rule as every
@@ -3447,7 +3450,7 @@ const speakLog = (job, m) => log(`speak: ${job.it.id.slice(0, 8)} ${job.it.lang}
 // PAIR_VERBS): the roster is a read, and a ghost's conversation, its messages and its photos are
 // the ghosts project's session, pane and attach — the same rows every shared project already
 // crosses with. What a ghost may DO is decided on the machine it runs on and nowhere else.
-const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/usage', '/api/presence',
+const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/status', '/api/usage', '/api/presence',
                             '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets', '/api/connect/registry', '/api/ghosts']);
 const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_pause', 'fleet_resume', 'fleet_reopen', 'fleet_lead_start',
                             'fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']);
@@ -3535,7 +3538,7 @@ export function agentRefuses(method, p, body, peer) {
   if (AGENT_ACTS.has(tool)) return peer && peer.agents === true ? null : switchedOff(tool, peer);
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects with their pull requests and last deploy, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -5815,6 +5818,17 @@ async function api(req, res, url, ip) {
       ...(r.plain ? { plain: r.plain } : {}), ...(r.recommended ? { recommended: r.recommended } : {}),
       // where an item CARRIED from a stopped worker came from (ledger.js carryItems)
       ...(r.from ? { from: r.from, was: r.was, ...(r.note ? { note: r.note } : {}) } : {}) }))] }, await fan));
+  }
+
+  // ONE ROW PER PROJECT (lib/status.mjs): what needs the owner first, in the one place that has every
+  // project. What waits is /api/waiting's own list, narrowed the same way; GitHub is asked and never
+  // waited for. Each machine makes the rows of its own projects, and the merge names one that is missing.
+  if (p === '/api/status' && req.method === 'GET') {
+    const fan = fanOut('/api/status', req), shown = shownTo(req), held = heldScan(shown);
+    const items = [...heldWakes(shown), ...held.rows.map(r => ({ ...r, since: Math.floor(r.since / 1000) }))];
+    const local = statusReport({ list: shown, items, led: L ? held.led : null, digest: await digestSoon(digestJson()) });
+    const theirs = (await fan)?.map(({ peer, r }) => ({ key: peer.key, label: peer.label, last_seen: seenAt(peer.key) || peer.created || 0, status: r.status, json: r.json }));
+    return send(res, 200, mergeStatus(local, theirs, P.selfLabel(peers())));
   }
 
   if (p === '/api/logins' && req.method === 'GET') {

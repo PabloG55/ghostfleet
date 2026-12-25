@@ -6,6 +6,15 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A Status page says which project needs you.** One row per project, in the order they need you: waiting on
+you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many
+sessions are working, the PRs merged in eight weeks and how long they take, the open ones with their CI, and
+the last deploy. Tap one to open it. Above them: how many wait on you, what is open and red, and what is left
+of your Claude limits. PRs and CI come from GitHub through the `gh` already signed in on that computer, at
+most every five minutes a repo however many people look, and nothing is set up for it. What could not be
+measured says so instead of showing a 0, and so does a paired computer that is off or on an older version.
+*Where it comes from* lists the source of each number and how old it is.
+
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a

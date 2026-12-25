@@ -226,7 +226,7 @@ try {
     const STACK = JSON.stringify([{ project: 'acme-api', session: 'api-fix' }, { project: 'acme-api', session: 'docs-pass' }]);
     const ROUTES = [['home', '#/'], ['map', '#/map'], ['project', '#/p/acme-api'], ['lead session', '#/p/acme-api/s/master'],
       ['session', '#/p/acme-api/s/api-fix'], ['pane', '#/p/acme-api/s/api-fix', 'Screen'], ['settings', '#/settings'], ['activity', '#/activity'],
-      ['queue', '#/queue'], ['held', '#/held'], ['reviews', '#/reviews'], ['one review', '#/reviews/-/work/2026-03-05_14-02-11'],
+      ['queue', '#/queue'], ['status', '#/status'], ['where the status comes from', '#/status/sources'], ['held', '#/held'], ['reviews', '#/reviews'], ['one review', '#/reviews/-/work/2026-03-05_14-02-11'],
       ['stack picker', '#/stack-picker'], ['stack', `#/stack/${encodeURIComponent(STACK)}`], ['automations', '#/automations'],
       ['sign-ins', '#/sign-ins'], ['search', '#/search?q=api']];
     // Is the chat at its end, with the page at its end? (below)
