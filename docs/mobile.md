@@ -1440,19 +1440,27 @@ LAN-only and does not help from a café.
 > landed, on purpose. With it off, a device still hears every master, a master's `undelivered`
 > wake, the ghosts, secrets, logins and account notices; a worker's answer and need-you are left out
 > of its list, and so are a sub-lead's (a worker with workers of its own) and the wakes that could
-> not reach it. A permission dialog is the exception, below.
+> not reach it. A worker's permission dialog goes to its lead first, below.
 > The list is made per device in `pushTick` (`deviceSends`), before anything is sent, and the
 > burst window is per device too: a device whose list was empty has spent none of its window, so
 > a lead answering a moment after a worker finished still reaches the device that said no to
 > workers. `fleet-serve push` shows each subscription's setting.
 >
-> **A permission dialog reaches every device, workers switch or not.** A worker stopped on
+> **A permission dialog is never lost.** A worker stopped on
 > "Do you want to proceed?" waits for a person: no lead may approve another session's tool
 > call (`bin/fleet-answer`). So the daemon reads the pane of every `need-you` session with the
 > one detector (`lib/permission-dialog.mjs`), keeps the tool calls (never an MCP sign-in, a
 > question picker or a limit notice: `lib/permission-asks.mjs`), and sends ONE push per dialog,
 > kind `permission`, keyed by its fingerprint — the same dialog on the next scan is none, a new
-> one on the same session is news. The payload names the session and the tool as an enum word
+> one on the same session is news. A master's and a ghost's go to every device, and so does a
+> worker's to a device with workers on. **With workers off, a worker's or sub-lead's is its lead's
+> first**: it is not sent when the lead was woken for that very dialog, because the lead tells the
+> owner if it is theirs to answer, and it is sent in every other case. The hook that wakes the lead
+> writes down what came of it (`<sock>.<worker>.needyou.wake`: `landed` or `none`, and the ask), and
+> the daemon reads that instead of repeating the rule. `none` (the push to the lead is off, or it is
+> not running: [When the lead is woken](OPERATIONS.md#when-the-lead-is-woken-and-when-it-waits)) sends
+> at once. A wake that failed, or is still waiting behind a half-typed message, sends after
+> `push.lead_grace` seconds (30). Either way the dialog is in the list below. The payload names the session and the tool as an enum word
 > (`command`, `edit`, `fetch`, `mcp`, `tool`), never the command: that is in the dialog the tap
 > opens, `GET /api/asks` on the first page (`web/ui/asks.jsx`). The page shows one line at the foot
 > of the sea; the line, or the push, opens the app's own dialog (a modal on a desk, a bottom sheet

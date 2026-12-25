@@ -15,12 +15,30 @@ most every five minutes a repo however many people look, and nothing is set up f
 measured says so instead of showing a 0, and so does a paired computer that is off or on an older version.
 *Where it comes from* lists the source of each number and how old it is.
 
+**A ghost never looks inside your password manager.** With Use the screen on, a password manager's window was
+like any other: a ghost could read it, take a picture of it and press in it. Now every screen tool refuses
+one, before anything in it is read, and no Always or switch opens it: 1Password, Bitwarden, LastPass,
+Dashlane, the KeePass family, Proton Pass, NordPass, Enpass, Keeper, Apple Passwords, Keychain Access and
+the system's own password prompts, their web vaults and the browser's own password page. The ghost is told
+why and asks you to do that step. What this does not cover, such as an extension's pop-up over an ordinary
+page, is listed in [A password manager is never looked into](docs/ghosts.md#a-password-manager-is-never-looked-into).
+
+**A button that spends money waits for you on the screen too.** Send and Delete did, and a button called only
+Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, Comprar and the like, as they
+already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not. With Skip permissions on
+it goes through and is recorded, as Send does.
+
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a
 project's master and your ghosts reach that phone with an answer or a need, and only a master pops up on
-that desktop. A permission dialog still reaches the phone whoever is stopped on it. See
-[Notifications](docs/OPERATIONS.md#notifications).
+that desktop. See [Notifications](docs/OPERATIONS.md#notifications).
+
+**...and a worker's permission dialog goes to its lead first.** With *Notify me about workers too* off, that
+phone is no longer sent a worker's permission dialog its lead was woken for: the lead tells you if it is
+yours to answer. It is still sent whenever the lead was not told, because waking leads is off (as it is on a
+new install), the lead is not running, or the wake did not get through within half a minute. The dialog is on
+the phone's list of dialogs either way, and a master's or a ghost's is sent as before.
 
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
@@ -37,6 +55,17 @@ question, and only a computer that answers neither is shown as gone: some four s
 and at once when it refuses the connection. A slow one keeps its projects and ghosts on the screen from its
 last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
 ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
+
+**Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
+or a send and a scheduled message, could cross: one session got the other's message and the other got
+none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
+is stopped halfway.
+
+**A message tmux refuses is reported as not delivered.** `fleet-send` could say a message was delivered
+when tmux had refused it, as it does with any message over 16 KB. It pressed Enter anyway, and a queued
+message was dropped from the queue as sent. Now it says "not delivered", exits 1 and presses nothing, and a
+queued one is set aside where `fleet-inbox` lists it. A scheduled message that is refused is filed as failed
+in its lead's inbox instead of vanishing.
 
 **A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
 you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.

@@ -21310,6 +21310,139 @@ else
   skip "a prompt the pane breaks across rows still goes in" "tmux or node missing, or mktemp not available"
 fi
 
+# ── 4d5a2. two sends at the same moment, each into its own session ───────────
+# A send puts its words in a tmux buffer and pastes the buffer, two commands. The buffer had one name
+# for the whole server, so a second send could set it in between: the first session got the second's
+# prompt, and the second got none, because the first paste had deleted it. Seen with three sends at once.
+#   The tmux on PATH here is the real one, held at those two commands until the other sender has made
+# its move, so the crossing happens every time and with no load. The order it kept is a row of its own:
+# without it, two sends that never met would pass. It also says that the mark and the paste are still
+# one command (lib/sent-mark.sh). The first sender's words name a path, so its paste is marked, and the
+# second's name none, which is the other branch of both commands.
+group "two sends at the same moment never swap their text"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && XS="$(mktemp -d "$TEST_RUNS.$$.xsend.XXXXXX")" && [ -d "$XS" ]; then
+  mkdir -p "$XS/bin" "$XS/fleet" "$XS/cfg"
+  printf '{"self":"laptop","peers":[]}\n' > "$XS/cfg/serve-peers.json"
+  cat > "$XS/bin/tmux" <<'SHIM'
+#!/usr/bin/env bash
+verb="" mark=""
+for a in "$@"; do case "$a" in
+  set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; send-keys) echo "$XS_ROLE" >> "$XS/keys" ;;
+esac; done
+held() { for _ in $(seq 1 200); do grep -q "$1" "$XS/order" && return; sleep 0.05; done; }
+case "$XS_ROLE:$verb" in
+  b:set)      held '^a set$' ;;
+  a:*paste)   held '^b set$' ;;
+  b:*paste)   held '^a .*paste$' ;;
+  gone:*paste) set -- "${@:1:$#-1}" no-such-session ;;     # the paste's own target, the last word
+  full:set)    set -- "$@" one-word-too-many ;;            # tmux's own refusal of the words
+esac
+"$XS_TMUX" "$@"; rc=$?
+[ -z "$verb" ] || echo "$XS_ROLE $verb" >> "$XS/order"
+[ "$XS_ROLE:$verb" != stop:set ] || kill -TERM "$PPID"
+exit "$rc"
+SHIM
+  cat > "$XS/agent" <<'AGENT'
+#!/usr/bin/env bash
+rule='────────────────────────────────────────'
+while :; do
+  printf '\033[2J\033[H\n%s\n❯ \n%s\n  status\n' "$rule" "$rule"
+  IFS= read -r line || exit 0
+  printf '%s\n' "$line" >> "$1"
+done
+AGENT
+  chmod +x "$XS/bin/tmux" "$XS/agent"
+  XSTMUX="$(command -v tmux)"
+  tmux -L cfxsend kill-server 2>/dev/null
+  for s in api-fix docs-pass; do
+    tmux -L cfxsend new-session -d -x 200 -y 30 -s "$s" -c "$XS" "bash '$XS/agent' '$XS/got.$s'" 2>/dev/null
+    for _ in $(seq 1 50); do grep -q '❯' <<< "$(tmux -L cfxsend capture-pane -p -t "$s" 2>/dev/null)" && break; sleep 0.1; done
+  done
+  # What an earlier case left behind is that case's red, not the next one's.
+  xsnew() { local b; for b in order keys got.api-fix got.docs-pass; do : > "$XS/$b"; done
+            rm -f "${XS:?}/fleet/cfxsend".*
+            for b in $(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null); do tmux -L cfxsend delete-buffer -b "$b"; done; }
+  xsend() {   # <role> <send|ask|drain|schedule> <session> <words>
+    local role="$1" how="$2"; shift 2
+    case "$how" in
+      send)  set -- "$ROOT/bin/fleet-send" -s cfxsend "$1" "$2" ;;
+      ask)   set -- "$ROOT/bin/fleet-send" -s cfxsend --reply-to cfxsend/docs-pass "$1" "$2" ;;
+      drain) set -- "$ROOT/bin/fleet-send" -s cfxsend --dequeue "$1" ;;
+      *)     set -- "$ROOT/bin/fleet-schedule" cfxsend "$1" 0 "$2" ;;
+    esac
+    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/${XSCFG:-cfg}/serve.json" \
+      CLAUDE_FLEET_SEND_REPORT="a brief" \
+      CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_AWAKE=off PATH="$XS/bin:$ROOT/bin:$PATH" \
+      XS="$XS" XS_TMUX="$XSTMUX" XS_ROLE="$role" "$@" 2>&1
+  }
+  xsgot() { for _ in $(seq 1 30); do [ -s "$XS/got.$1" ] && break; sleep 0.1; done; cat "$XS/got.$1"; }
+  # A server that is gone has no buffers either, so the row says it is up.
+  xsbufs() { tmux -u -L cfxsend has-session -t '=api-fix' 2>/dev/null && echo "up:$(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null)"; }
+  XSA='read ~/acme-api/notes.md and fix the api'; XSB='check the docs build'
+
+  for c in 'send send' 'send schedule' 'schedule send'; do
+    xsnew; n="fleet-${c% *}, then fleet-${c#* } before it pastes"
+    xsend a "${c% *}" api-fix "$XSA" > "$XS/out.a" & xsa=$!
+    xsend b "${c#* }" docs-pass "$XSB" > "$XS/out.b" & xsb=$!
+    wait "$xsa" "$xsb"
+    is "$n: they did cross"                 "a set,b set,a mark+paste,b paste" "$(paste -sd, "$XS/order")"
+    is "...the first session got its own text"  "$XSA" "$(xsgot api-fix)"
+    is "...and the second got its own"          "$XSB" "$(xsgot docs-pass)"
+    is "...and neither text is left on the server" "up:" "$(xsbufs)"
+  done
+
+  # tmux refuses: the paste (`gone`), or the words before it (`full`), which it does by itself to any
+  # message over 16 KB. Marked, a send said so and exited 1. Unmarked, it pressed Enter on
+  # whatever the box held, said the prompt was in and exited 0. Every send is unmarked on a machine
+  # paired with none, which is `alone` here: the same words, and no peers file beside its config.
+  xslast() { cut -f6 "$XS/fleet/cfxsend.sent" 2>/dev/null | tail -n 1; }
+  xsfiled() { grep -c $'\tapi-fix\tfailed\ta .* not delivered — tmux would not take the prompt$' "$XS/fleet/cfxsend.inbox" 2>/dev/null || true; }
+  xsreply() { [ -s "$XS/fleet/cfxsend.api-fix.reply-to" ] && echo kept || echo none; }
+  for how in ask schedule; do for role in gone full; do for XSCFG in cfg alone; do
+    [ "$XSCFG" = cfg ] && { n=marked; m=mark+; } || { n=unmarked; m=""; }
+    [ "$how" = ask ] && n="fleet-send, $n" || n="fleet-schedule, $n"
+    [ "$role" = gone ] && { n="$n, the paste refused"; w="gone set,gone ${m}paste"; } || { n="$n, the words refused"; w="full set"; }
+    xsnew; out="$(xsend "$role" "$how" api-fix "$XSA")"; rc=$?
+    is "$n: tried, and no further"               "$w"  "$(paste -sd, "$XS/order")"
+    is "...it says nothing was typed, and exits 1"  "1:1" "$rc:$(grep -c "not delivered — tmux would not take the prompt for 'api-fix'. Nothing was typed" <<< "$out")"
+    is "...no Enter is pressed"                     ""    "$(cat "$XS/keys")"
+    is "...the failure is filed for its lead"       "1"   "$(xsfiled)"
+    is "...its text is not left on the server"      "up:" "$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says failed, and the reply address is taken back" "failed:none" "$(xslast):$(xsreply)"
+  done; done; done
+
+  # ...and one tmux takes is all of that the other way round.
+  for how in ask schedule; do for XSCFG in cfg alone; do
+    [ "$how" = ask ] && n=fleet-send || n=fleet-schedule
+    [ "$XSCFG" = cfg ] && n="$n, marked" || n="$n, unmarked"
+    xsnew; out="$(xsend ok "$how" api-fix "$XSA")"; rc=$?
+    is "$n, and tmux takes it: in, with Enter, exit 0" "0:1:yes" "$rc:$(xsgot api-fix | grep -cxF "$XSA"):$([ -s "$XS/keys" ] && echo yes || echo no)"
+    is "...nothing is filed, and nothing left on the server"  "0:up:" "$(cat "$XS/fleet/cfxsend.inbox" 2>/dev/null | grep -c .):$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says delivered, and the reply address stays" "delivered:kept" "$(xslast):$(xsreply)"
+  done; done
+
+  # The queue drops a prompt its delivery reports as sent, so there the words themselves were lost.
+  XSCFG=alone; xsnew
+  printf '%s\x1f\x1f\x1f\x1f%s\n' "$(date +%s)" "$(printf '%s' "$XSB" | base64 | tr -d '\n')" > "$XS/fleet/cfxsend.api-fix.queue"
+  xsend gone drain api-fix > /dev/null; rc=$?
+  is "a queued prompt tmux refuses is set aside, not dropped" "1:1" "$rc:$(cat "$XS/fleet/cfxsend.api-fix.queue".*.refused 2>/dev/null | grep -c .)"
+  XSCFG=cfg
+
+  # Stopped with the text set and not pasted.
+  for how in send schedule; do
+    xsnew; xsend stop "$how" api-fix "$XSA" >/dev/null; rc=$?
+    is "fleet-$how, stopped between the two: it ends there" "143:stop set:" "$rc:$(paste -sd, "$XS/order"):$(cat "$XS/got.api-fix")"
+    is "...and its text is not left on the server"          "up:" "$(xsbufs)"
+  done
+  tmux -L cfxsend kill-server 2>/dev/null
+  rm -rf "${XS:?}"
+else
+  skip "two sends at the same moment never swap their text" "tmux or node missing, or mktemp not available"
+fi
+
 # ── 4d5b. the wake must find the INPUT BOX, not the last ❯ on screen ─────────
 # hooks/fleet-event.sh only pastes a worker-finished nudge into master when the composer
 # is empty, or it would submit whatever a human was half-way through typing with the nudge
@@ -32068,15 +32201,22 @@ fi
 # THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
 # sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again
 # when their record changes, one push per dialog, a payload with the tool as an enum word and no
-# command, the workers switch not swallowing it, and no paired session reaching the list or the answer.
+# command, which device it goes to, and no paired session reaching the list or the answer.
+# A WORKER'S IS ITS LEAD'S FIRST (test/helpers/lead-told-check.mjs): a device with workers off is sent
+# it only when the lead's wake for that dialog did not land. That table fires the real hook under each
+# setting of notify-lead and asks the daemon's functions what the record it left means, so the two
+# cannot drift. Watched red on the code that always sent it (20 of 34), with every dialog filtered
+# (21), with the wake recorded when due and not when landed, with any dialog's record taken for this
+# one's, with a record outliving its need-you, with the copy pushing the original out of a hold, and
+# with a dialog held again on every scan for a device that no longer wanted it.
 # THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
 # the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
 # need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
 # 409 with nothing typed, and the push for a dialog that appeared rings once over several scans.
 # Watched red: with the debounce taken out of askEvents (a push every scan), with need-you no longer
 # required (a working pane captured and listed), with a sign-in counted as an ask, with Claude's tool
-# label sent in the payload, with `permission` filtered by the workers switch, and with the cache not
-# dropped after an answer (the answered dialog stayed on the card).
+# label sent in the payload, and with the cache not dropped after an answer (the answered dialog
+# stayed on the card).
 group "permission dialogs reach the phone: a card, one push per dialog, Approve answers it, a stale tap is refused"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   PK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -32086,8 +32226,14 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PK/out"
+  node "$ROOT/test/helpers/lead-told-check.mjs" > "$PK/told" 2> "$PK/told.err"
+  is "lead-told-check ran"           "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(grep -c "$US" "$PK/told")" -ge 41 ] && echo yes || echo "no: $(grep -c "$US" "$PK/told") rows; $(tail -3 "$PK/told.err" | tr '\n' ' ' | cut -c1-200)")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/told"
 
-  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo"
+  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo" "$PK/bin"
   printf 'off\n' > "$PK/home/.config/ghostfleet/local-trust"
   printf 'acme-api\t%s\twork\n' "$PK/repo" > "$PK/home/.config/ghostfleet/projects"
   printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
@@ -32117,11 +32263,11 @@ SH
   node "$ROOT/test/helpers/push-probe.mjs" --port "$PKOK" --status 201 --sub "$PK/sub.json" --out "$PK/ok.jsonl" > "$PK/probe.log" 2>&1 &
   SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
   wait_for 10 "the fake push service" '[ -s "$PK/sub.json" ]' || true
-  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and its
-  # dialog must reach this device all the same.
+  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and nobody
+  # was told of its dialog (no hook ran for it), so it must reach this device all the same.
   node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
     c.rate={window:60,read:4000,write:4000,auth:4000};
-    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5,lead_grace:3};
     c.clients=[...(c.clients||[]),{id:"pocket",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
     fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$PK/serve.json" "$PK/sub.json"
   pk > "$PK/serve.log" 2>&1 &
@@ -32155,6 +32301,37 @@ SH
       console.log(typeof r === 'string' ? r : r.text);" 2>&1)"
     is "an agent's fleet_answer on the dialog is refused"             "1" "$(grep -c 'REFUSED' <<< "$pk_mcp" || true)"
     is "...and the dialog is still waiting for the owner"             "0" "$(tmux -L cf-acme-api capture-pane -p -t d4 2>/dev/null | grep -c ANSWERED || true)"
+    # ITS LEAD FIRST, end to end: the real hook, a master to wake, and a stand-in fleet-send that
+    # confirms a wake or fails it. d5's lead is woken: no push, and the dialog is on the phone's list
+    # all the same. d6's wake fails: its dialog arrives. d7 asks while d6's push still holds the burst
+    # window, and nobody is woken for it: it waits the window out, where a straggler is dropped.
+    : > "$PK/home/.config/ghostfleet/notify-lead"
+    pk_rule="$(printf '─%.0s' $(seq 1 40))"; printf '%s\n❯ \n%s\n' "$pk_rule" "$pk_rule" > "$PK/empty.txt"
+    printf '#!/bin/sh\nexit "$(cat "%s/rc")"\n' "$PK" > "$PK/bin/fleet-send"; chmod +x "$PK/bin/fleet-send"
+    tmux -L cf-acme-api new-session -d -s master -x 100 -y 30 "clear; cat '$PK/empty.txt'; sleep 600" 2>/dev/null
+    pk_hook() { printf '{"hook_event_name":"Notification","session_id":"%s","cwd":"%s","transcript_path":"","message":"Claude needs your permission","notification_type":"permission_prompt"}' "$1" "$PK/repo" \
+      | env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$PK/home" CLAUDE_FLEET_DIR="$PK/home/.claude/fleet" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT="$1" \
+          CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_WAKE_RETRY=1 PATH="$PK/bin:$PATH" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+    pk_has() { node -e 'const fs=require("fs");console.log(fs.readFileSync(process.argv[1],"utf8").split("\n").filter(Boolean).flatMap(l=>JSON.parse(l).payload.sessions||[]).filter(s=>s.kind==="permission"&&s.session===process.argv[2]).length)' "$PK/ok.jsonl" "$1"; }
+    pk_pane d5 claude-permission-dashed.txt; pk_pane d6 claude-permission-dashed-56col.txt; pk_pane d7 claude-permission-bash.txt
+    wait_for 5 "the three dialogs" 'pane_has cf-acme-api "Do you want to proceed" d5 && pane_has cf-acme-api "Do you want to proceed" d6 && pane_has cf-acme-api "Do you want to proceed" d7' || true
+    echo 0 > "$PK/rc"; pk_hook d5
+    wait_for 10 "d5's wake" 'grep -q "^landed" "$PK/home/.claude/fleet/cf-acme-api.d5.needyou.wake" 2>/dev/null' || true
+    echo 1 > "$PK/rc"; pk_hook d6
+    wait_for 20 "d6's push" '[ "$(pk_has d6)" -ge 1 ]' || true
+    rm -f "$PK/home/.config/ghostfleet/notify-lead"; pk_hook d7
+    wait_for 15 "d7's push" '[ "$(pk_has d7)" -ge 1 ]' || true
+    is "a wake that failed: the dialog reaches a phone with workers off, once" "1" "$(pk_has d6)"
+    is "nobody woken, inside another push's window: it waits and arrives, once" "1" "$(pk_has d7)"
+    is "a dialog whose lead was woken: that phone is sent nothing"             "0" "$(pk_has d5)"
+    pk_code="$(pk enroll asks-list | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')"
+    pk_list="$(node --input-type=module -e "
+      import { Authenticator } from '$ROOT/test/helpers/serve-client.mjs';
+      const a = new Authenticator({ rpId: 'localhost', origin: '$PKBASE' });
+      await a.enroll('$PKBASE', '$pk_code');
+      const r = await a.api('$PKBASE', 'GET', '/api/asks');
+      console.log((r.json.asks || []).map(x => x.session).filter(s => /^d[567]$/.test(s)).sort().join(' '));" 2>&1 | tail -1)"
+    is "...and it is on the phone's list, beside the two that were sent"       "d5 d6 d7" "$pk_list"
   fi
   kill "$PK_PID" 2>/dev/null; wait "$PK_PID" 2>/dev/null
   tmux -L cf-acme-api kill-server 2>/dev/null
@@ -46710,6 +46887,9 @@ fi
 # (lib/ghost-guard.mjs mouseOnly). Red with every no strict, with every no the mouse's, with one act
 # enough instead of all, with the act told by its words, and with each reason to stay strict taken out
 # (the press's words, paying, no name, Delete, a key after the first, the owner's rule).
+# A button that spends money is held as Send is, with no switch, by the list the ghost's own browser holds
+# by (screenPays); a name that only has those letters is not, and only a yes presses it. Red on the code
+# before it, where Pay, Pagar and Buy went through.
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -46758,6 +46938,35 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GM"
 else
   skip "Ghosts: Use the screen on a Mac" "node missing"
+fi
+
+# ── Ghosts: never inside a password manager ──
+# test/helpers/ghost-vaults-check.mjs: lib/ghost-vaults.mjs, asked by lib/ghost-screen.mjs's Screen before
+# each call that uses a window, against made-up desks (a Mac's and a PC's); no password manager and no
+# window is opened. A manager's window was listed by its title, pictured, read and pressed like any other.
+# What it holds: every verb refuses one, by handle, by title and as the one in front, before the helper
+# reads, pictures or presses, and nothing of it is in an answer, in what the server is told or on disk;
+# told by the bundle id or the program and never by a title a page can choose; an app that cannot be told
+# is refused; a web vault, a browser's own password page and an extension's page by the address; a window
+# that turns into one between the list and the answer; the whole screen, and on Windows one lying over the
+# window asked for; an address, a watch; no Always, no person's mouse and no missing server opens one.
+# Both ways: beside each refusal is a window, a page or an app of a like name that is still used.
+# Watched red one break at a time (the list, the title, the ask before, the ask after, the picture, the
+# whole screen, the overlap, open, the watch, the unknown app).
+group "Ghosts: a password manager's window or page is refused to every screen tool, before anything in it is read"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-vaults-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "vaults helper exits cleanly" "0" "$?"
+  is "vaults helper: no errors" "" "$(cat "$GV/err")"
+  is "vaults helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: never inside a password manager" "node missing"
 fi
 
 # ── Ghosts: a step that is the owner's ──

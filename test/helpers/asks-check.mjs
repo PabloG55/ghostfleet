@@ -92,14 +92,19 @@ is('...and a tool that is not an enum word is dropped, not sent', undefined,
 is('...anonymous: no names, still the kind',                    { kind: 'permission', sessions: undefined }, (({ kind, sessions }) => ({ kind, sessions }))(S.pushPayload([ev], 'anonymous')));
 is('...and with an answer beside it, not opened on the asks',   undefined, S.pushPayload([ev, { kind: 'answer', project: 'acme-api', session: 'master', sock: 'cf-acme-api' }], 'named').open);
 
-// ── who it reaches: the workers switch does not swallow it ──
+// ── who it reaches: a worker's is its lead's first, and is sent when the lead was not told ──
+// Whether the lead was told is lead-told-check.mjs, the hook and the daemon over one table.
 const worker = () => true;
 is('a worker\'s need-you is a worker event (the switch filters it)', true,  S.isWorkerEvent({ kind: 'needs-you', sock: 'cf-acme-api', session: 'd5' }, worker));
-is('...its permission dialog is not: no lead may answer it',          false, S.isWorkerEvent(ev, worker));
+is('...and so is its permission dialog',                              true,  S.isWorkerEvent(ev, worker));
+is('...but not the copy made when its lead was not told of it',       false, S.isWorkerEvent({ ...ev, untold: true }, worker));
+is('...and a master\'s or a ghost\'s dialog is no worker\'s',         false, S.isWorkerEvent(ev, () => false));
 const subs = [{ endpoint: 'a', workers: false }, { endpoint: 'b', workers: true }];
-const plan = S.deviceSends(subs, [ev, { kind: 'needs-you', project: 'acme-api', session: 'd5', sock: 'cf-acme-api' }], { now: 100, debounce: 30, last: new Map(), worker });
-is('a device with workers off is still sent the dialog',             ['a:permission', 'b:permission,needs-you'],
-   plan.due.map(x => `${x.s.endpoint}:${x.events.map(e => e.kind).join(',')}`));
+const need = { kind: 'needs-you', project: 'acme-api', session: 'd5', sock: 'cf-acme-api' };
+const gets = (events) => S.deviceSends(subs, events, { now: 100, debounce: 30, last: new Map(), worker }).due.map(x => `${x.s.endpoint}:${x.events.map(e => e.kind).join(',')}`);
+is('a dialog its lead has: only the device with workers on',          ['b:permission,needs-you'], gets([ev, need]));
+is('a dialog its lead was not told of: each device once',             ['a:permission', 'b:permission,needs-you'], gets([ev, need, { ...ev, untold: true }]));
+is('...and the mark never travels',                                   false, 'untold' in S.pushPayload([{ ...ev, untold: true }], 'named').sessions[0]);
 
 // ── no session's tools reach the list or the answer ──
 is('a paired machine\'s session may not read the list',              true, !!S.agentRefuses('GET', '/api/asks', null, { agents: true, label: 'vm', key: 'vm' }));
