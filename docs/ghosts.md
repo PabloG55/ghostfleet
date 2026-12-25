@@ -533,6 +533,37 @@ and its target.
   is told to look: a second way after a press that did work would press twice. If it did nothing,
   the ghost calls again with `nothingHappened`, and the next way is tried.
 
+**It waits for a window to settle after a press.** A press is answered as soon as something changes,
+which on a slow page is a "Loading…". So `tree` and `look`, soon after a press in that program, read again
+until two readings 0.3 seconds apart are the same, and at most until 4 seconds after the last press,
+however long the ghost took to ask. A progress bar or a "Loading…" that was not there when the ghost last
+read the window counts as not settled. A window still changing at the 4 seconds (a stopwatch, a spinner, a
+video in a picture) is given as it is, and the answer says that it was still changing. A clock that ticks
+once a second counts as settled between two ticks. Before each new reading the window is asked about again
+as before the first, so one that turns into a password manager's is refused, and an Esc is heard.
+
+**Several steps can go in one call**, with `steps`: fill four fields, press Next, read what came. It is up
+to 8 clicks and fields of one window, with a `tree` or a `look` as the last if the ghost wants one. Eight is
+an ordinary form, its button and a look at the result; the more steps in a call, the more of them were
+chosen before the ghost saw what the ones before them did.
+
+- **Each step is checked as a call of its own, when its turn comes** and against the window as it is then:
+  a password manager, **Ask me first**, the Esc, the wait while the person types, the mouse and keyboard.
+  Nothing is asked ahead for a later step, and each leaves the audit rows it leaves today.
+- **It goes on only after a step that plainly did what was asked.** One that is held, refused or fails
+  stops the rest. So does one that was sent with nothing to show for it, one that brought a window to the
+  front, a window of that program that opened meanwhile, one that closed or is another program's now, and
+  one still changing after 4 seconds.
+- **What did not run never runs by itself.** The answer says which steps ran, which one stopped it and why,
+  and which never ran. A yes to the held step is for that step: the ghost sends the rest again itself, and
+  each is checked then.
+- **Stop in the ghost's chat ends it** at the press that is on its way.
+- **It is narrower than calls of their own**: things by their name and never at a point of a picture, one
+  window, and no reading before the end. A web page that changed address in the middle is not pressed in
+  until the ghost has read it.
+
+How much faster it is, with a real model at a made-up desk: `node test/helpers/ghost-speed.mjs`.
+
 **Only when every way fails does it ask for the person's mouse and keyboard.** The owner gets a box
 in the ghost's chat: "Steady Heron needs your mouse and keyboard for a few seconds in <window>:
 click “Save”" ("… necesita tu mouse y teclado unos segundos en …"), with why: it could not do it

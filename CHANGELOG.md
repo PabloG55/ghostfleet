@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
+button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
+waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you
+changed: every step is checked when its turn comes as it would be alone, the first that is held, refused or
+not plainly done stops the rest, and what did not run never runs by itself, after your yes either. A ghost
+that is running gets it the next time it starts. The Mac's screen helper is the same, so your two switches
+stay as they are. See [Use the screen](docs/ghosts.md#use-the-screen).
+
 **A ghost never looks inside your password manager.** With Use the screen on, a password manager's window was
 like any other: a ghost could read it, take a picture of it and press in it. Now every screen tool refuses
 one, before anything in it is read, and no Always or switch opens it: 1Password, Bitwarden, LastPass,
