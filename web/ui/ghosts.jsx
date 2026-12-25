@@ -26,7 +26,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useContext } from 'preact
 import { useFleet } from './adapter.jsx';
 import { SessionView, Said } from './session.jsx';
 import { Ship } from './fleet.jsx';
-import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, toast, ago, STATUS } from './ui.jsx';
+import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, useStill, toast, ago, STATUS } from './ui.jsx';
 import { MenuOpen, hostGroups } from './shell.jsx';
 import { sendsOnEnter } from './keys.js';
 import { Skeleton } from './skeleton.jsx';
@@ -1026,6 +1026,8 @@ function useSettle(state) {
 // and no box: Show the browser sends its first choice, and the server shows it; where the ghost's
 // machine has no display that is the live view, which opens here. Not now is a skip. Both are drawn
 // in the owner's language, before and after: the choices on the wire are the server's English.
+//   EVERY BUTTON THAT ANSWERS OR SKIPS WAITS until the card has stood still for a moment (ui.jsx useStill),
+// as a held call's do. What is typed into the box does not, nor does the Enter that sends it.
 function AskCard({ g, x, display = true, onAnswered, enter = null }) {
   const fleet = useFleet();
   const [busy, setBusy] = useState('');                 // '' | 'send' | 'skip' | 'pick'
@@ -1036,14 +1038,17 @@ function AskCard({ g, x, display = true, onAnswered, enter = null }) {
   const a = x.answered || (picked ? { kind: 'text', text: picked } : null);
   const browser = !!x.browser && !x.key;
   const choices = x.key || browser ? [] : x.choices || [];
+  const box = useSettle(a ? a.kind : '');
+  const wait = useStill(a ? null : `ask-${x.id}`, box), notReady = wait.still ? undefined : 'true';
   const showIt = async () => {
-    if (busy || a) return;
+    if (busy || a || !wait.take()) return;
     const c = (x.choices || [])[0] || 'Show the browser';
     setPicked(c);
     if (!await answer(false, c, 'pick')) { setPicked(null); return; }
     if (!display) view.open();
   };
-  const pick = async (c) => { if (busy || a) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
+  const pick = async (c) => { if (busy || a || !wait.take()) return; setPicked(c); if (!await answer(false, c, 'pick')) setPicked(null); };
+  const skip = () => { if (!busy && !a && wait.take()) answer(true); };
   const answer = async (skip, v = '', why = skip ? 'skip' : 'send') => {
     if (busy || x.answered) return false;
     setBusy(why);
@@ -1055,19 +1060,18 @@ function AskCard({ g, x, display = true, onAnswered, enter = null }) {
     finally { setBusy(''); }
   };
   const label = x.key ? x.key.label : '';
-  const box = useSettle(a ? a.kind : '');
   return (
     <Said k={`ask-${x.id}`} who={g.name} ts={x.at} enter={enter} box={box}>
       <p class="plain">{x.q}</p>
       {!a && choices.length ? (
         <div class="ghost-choices ghost-picks" role="group" aria-label={x.q}>
-          {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} onClick={() => pick(c)}>{c}</button>)}
+          {choices.map(c => <button key={c} type="button" class="btn ghost-choice" disabled={!!busy} aria-disabled={notReady} onClick={() => pick(c)}>{c}</button>)}
         </div>
       ) : null}
       {!a && browser ? (
         <div class="ghost-choices ghost-picks ghost-browser-ask" role="group" aria-label={x.q}>
-          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'pick' ? 'true' : undefined} onClick={showIt}>{t('ghosts.ask.browser.show')}</button>
-          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-busy={busy === 'skip' ? 'true' : undefined} onClick={() => answer(true)}>{t('ghosts.ask.browser.later')}</button>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-disabled={notReady} aria-busy={busy === 'pick' ? 'true' : undefined} onClick={showIt}>{t('ghosts.ask.browser.show')}</button>
+          <button type="button" class="btn ghost-choice" disabled={!!busy} aria-disabled={notReady} aria-busy={busy === 'skip' ? 'true' : undefined} onClick={skip}>{t('ghosts.ask.browser.later')}</button>
         </div>
       ) : null}
       {a && a.kind === 'withdrawn' ? <Answered withdrawn />
@@ -1075,7 +1079,7 @@ function AskCard({ g, x, display = true, onAnswered, enter = null }) {
       : !a ? (
         <AnswerBox q={x.q} secret={!!x.key} ph={x.key ? t('ghosts.ask.keyPh', { name: label }) : choices.length ? t('ghosts.ask.other') : t('ghosts.ask.ph')}
                    max={x.key ? 16384 : LIMITS.answer} send={t(x.key ? 'ghosts.ask.save' : 'ghosts.ask.send')} busy={busy} onSend={(v) => answer(false, v)}
-                   out={choices.length ? null : t('ghosts.intro.skip')} onOut={() => answer(true)} note={x.key ? t('ghosts.ask.keyNote') : null} />
+                   wait={wait} out={choices.length ? null : t('ghosts.intro.skip')} onOut={skip} note={x.key ? t('ghosts.ask.keyNote') : null} />
       ) : a.kind === 'saved' ? (
         <p class="ghost-ask-done"><Icon name="lock" /><span>{t('ghosts.ask.saved', { name: label })}</span></p>
       ) : a.kind === 'skip' ? <Answered skipped /> : <Answered text={a.text} />}
@@ -1088,12 +1092,16 @@ function AskCard({ g, x, display = true, onAnswered, enter = null }) {
 // Send beside it, and under it the low-weight way out (Keep its name, Skip). Enter sends.
 //   What is typed lives in the input until the one request that sends it: never in state, so a
 // key's box holds the key nowhere else (secrets.jsx). `has` is only whether it holds anything.
-function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), live = true, busy = false, onSend, out, onOut, note = null }) {
+//   `wait` (ui.jsx useStill) is the card's, for one that can move under a finger: a press on Send asks it.
+// Enter in the box does not: whoever pressed it was typing the answer. A browser reports that Enter as a
+// click on Send that no pointer made, with the focus still in the box.
+function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), live = true, busy = false, wait = null, onSend, out, onOut, note = null }) {
   const input = useRef(null);
   const [has, setHas] = useState(false);
   const [show, setShow] = useState(false);
   useEffect(() => { const n = input.current; return () => { if (n) n.value = ''; }; }, []);
-  const off = !live || !!busy;
+  const off = !live || !!busy, notReady = !wait || wait.still ? undefined : 'true';
+  const pressed = (e) => { if (wait && !(e.detail === 0 && document.activeElement === input.current) && !wait.take()) e.preventDefault(); };
   const go = async () => {
     const v = input.current?.value || '';
     if (off || !v.trim()) { input.current?.focus(); return; }
@@ -1108,11 +1116,11 @@ function AnswerBox({ q, ph, max, secret = false, send = t('ghosts.ask.send'), li
                onInput={(e) => setHas(!!e.currentTarget.value.trim())} />
         {secret ? <button type="button" class="link-btn ghost-ask-show" aria-pressed={show ? 'true' : 'false'} disabled={off}
                           onClick={() => setShow(v => !v)}>{t(show ? 'secrets.hide' : 'secrets.show')}</button> : null}
-        <Btn kind="primary" type="submit" disabled={!has || off} aria-busy={busy === 'send' ? 'true' : undefined}>{send}</Btn>
+        <Btn kind="primary" type="submit" disabled={!has || off} aria-disabled={notReady} aria-busy={busy === 'send' ? 'true' : undefined} onClick={pressed}>{send}</Btn>
       </div>
       {out || note ? (
         <div class="ghost-choices ghost-ask-acts">
-          {out ? <button type="button" class="btn ghost-choice" disabled={off} aria-busy={busy === 'skip' ? 'true' : undefined}
+          {out ? <button type="button" class="btn ghost-choice" disabled={off} aria-disabled={notReady} aria-busy={busy === 'skip' ? 'true' : undefined}
                          onClick={() => { if (!off) onOut(); }}>{out}</button> : null}
           {note ? <span class="muted small ghost-ask-note"><Icon name="lock" /> {note}</span> : null}
         </div>
@@ -1243,6 +1251,8 @@ function allowWords(x) {
 // command runs, a browser's debugging port). One Always would let every later run of the same words
 // through; the server refuses to keep one either way. And a sign-in's first submit (login), whose
 // Once names its login page: the card asks that question instead of its own.
+//   NONE OF THEM IS TAKEN FROM A CARD THAT HAS JUST COME UP OR JUST MOVED (ui.jsx useStill): a line that
+// lands under it, or the next held call, put Allow once under a finger that was tapping something else.
 const ANSWERS = ['once', 'always', 'no'];
 const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login', 'enrol']);
 const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
@@ -1255,8 +1265,10 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   const answers = answersOf(h);
   const login = h.acts.find(a => typeof a.login === 'string');
   const q = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : t('ghosts.hold.q');
+  const box = useSettle(state || '');
+  const wait = useStill(state ? null : `hold-${h.id}`, box);
   const answer = async (k) => {
-    if (busy || state) return;
+    if (busy || state || !wait.take()) return;
     setBusy(true); setPicked(k);
     try {
       const r = await fleet.ghostVerb('hold-answer', onHost(g, { slug: g.slug, id: h.id, answer: k }));
@@ -1267,7 +1279,6 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
   };
   const done = state === 'once' ? t(h.ran ? 'ghosts.hold.onceRan' : 'ghosts.hold.onceDone')
     : state === 'always' ? t('ghosts.hold.alwaysDone') : t('ghosts.hold.noDone');
-  const box = useSettle(state || '');
   return (
     <Said k={`hold-${h.id}`} who={g.name} ts={h.at} enter={enter} box={box}>
       <p class="plain">{login ? withSites(q, sitesOf(login)) : q}</p>
@@ -1281,7 +1292,7 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
       </ul>
       {!state ? (
         <div class={`ghost-choices ghost-hold-answers${answers.length === 2 ? ' two' : ''}`} role="group" aria-label={q} data-hick="equal">
-          {answers.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
+          {answers.map(k => <button key={k} type="button" class="btn ghost-choice" disabled={busy} aria-disabled={wait.still ? undefined : 'true'} onClick={() => answer(k)}>{t(`ghosts.hold.${k}`)}</button>)}
         </div>
       ) : (
         <p class={`ghost-ask-done ghost-hold-done${state === 'no' ? ' muted' : ''}`}>

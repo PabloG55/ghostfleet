@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Fragment, cloneElement } from 'preact';
 import { Ship } from './fleet.jsx';
-import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, useStill, sinceTs, ago } from './ui.jsx';
+import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, useStill, Around, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { render as renderAnsi } from '../ansi.js';   // the phone client's own, not a copy
 import { useFleet, useSlot } from './adapter.jsx';
@@ -480,6 +480,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     if (!el) return false;
     const top = box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - Math.max(12, (box.clientHeight - el.offsetHeight) / 2);
     box.scrollTo({ top: Math.max(0, top), behavior: jump || reduced() ? 'auto' : 'smooth' });
+    stirred(true);
     el.removeAttribute('data-lit'); void el.offsetWidth; el.setAttribute('data-lit', '');
     clearTimeout(el.__lit); el.__lit = setTimeout(() => el.removeAttribute('data-lit'), 1600);
     return true;
@@ -680,7 +681,12 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   }
   const lastItem = items[items.length - 1];
   const last = !lastItem ? '' : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ''}` : lastItem.k;
-  const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; };
+  // The cards that take an answer here are told each time what is around them may have moved them
+  // (ui.jsx useStill), after the chat has put its scroll where it wants it and not before.
+  const around = useRef(null);
+  if (!around.current) around.current = { box: ref, ours, cards: new Set(), last: null, leftAt: 0 };
+  const stirred = (sure) => { for (const look of around.current.cards) look(sure); };
+  const toEnd = (n) => { n.scrollTop = n.scrollHeight; ours.current = n.scrollTop; reader.current = null; stirred(); };
   const rememberReader = (box) => {
     const top = box.getBoundingClientRect().top;
     const n = !stick.current && [...box.children].find(c => c.dataset.k && c.getBoundingClientRect().bottom > top);
@@ -726,7 +732,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     const box = ref.current;
     if (!box || typeof ResizeObserver === 'undefined') return;
     const seen = new WeakSet();
-    const ro = new ResizeObserver(() => {
+    const hold = () => {
       if (anchor.current) return;
       if (stick.current) { toEnd(box); return; }
       // Late header metadata or a row's font can move the message the reader
@@ -736,10 +742,13 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
         const d = a.node.getBoundingClientRect().top - a.top;
         if (Math.abs(d) > 0.5) { box.scrollTop += d; ours.current = box.scrollTop; a.scroll = box.scrollTop; }
       }
-    });
+      stirred();
+    };
+    const ro = new ResizeObserver(hold);
     const watch = () => { for (const c of [box, ...box.children]) if (!seen.has(c) && c.tagName !== 'DETAILS') { seen.add(c); ro.observe(c); } };
     watch();
-    const mo = new MutationObserver(watch);
+    // A row that goes changes the size of nothing that is watched, and can still move a card.
+    const mo = new MutationObserver(() => { watch(); if (around.current.cards.size) hold(); });
     mo.observe(box, { childList: true });
     return () => { ro.disconnect(); mo.disconnect(); };
   }, []);
@@ -775,6 +784,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
     onStep(dx < 0 ? 1 : -1);
   };
   return (
+    <Around.Provider value={around.current}>
     <div class="chat" ref={ref} data-keep-scroll="chat" onClick={dropKeyboard} onPointerDown={down} onPointerUp={up} onPointerCancel={() => { swipe.current = null; }}
          onScroll={(e) => {
            const n = e.currentTarget;
@@ -785,6 +795,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
              if (stick.current || !reader.current || Math.abs(n.scrollTop - reader.current.scroll) > 1) rememberReader(n);
            }
            nearTop(n);
+           stirred();
          }}>
       {/* The reply arrow a swiped message leaves behind it (the swipe, above). First, so every row
           is drawn over it; placed and shown only while a finger is swiping. */}
@@ -859,6 +870,7 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       ...atEnd.map(it => mine(it, who, onRetry, onView, !simple, rx))]}
       <Thinking ship={ship} line={line} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
     </div>
+    </Around.Provider>
   );
 }
 

@@ -22,6 +22,14 @@ So the answers wait (`useStill` in `web/ui/ui.jsx`): 0.7 s when a request arrive
 
 The chat, the list and the assistant's proposals ask the same hook, and the team app gets it with the shared chat. `node test/helpers/asks-wait-check.mjs` runs the tapping finger against all of them.
 
+### A card in a ghost's chat is moved by what is around it
+
+A call a ghost was stopped at (Allow once, Always, Don't) and a question it asks stand in its chat and not in a sheet, so the request can stay the same while its answer moves under a finger: a new line, an image that loads, a second card or the keyboard. Those cards give the hook their row, and the wait starts again, 1.5 s, when their buttons stand somewhere else on the screen. It is measured, not guessed from what changed: a line that grows above the card while the chat is at its end moves nothing on the screen, and starts no wait.
+
+The owner's own scroll moves the card too and starts no wait: the answers stay ready all through it, and a tap right after it counts. The chat keeps the offset it last scrolled to by itself, and any other one is the owner's. A tap on a quoted message is the chat's own scroll, so the card it carries along waits.
+
+Every button that answers or skips waits, Send included. What is typed into a question's box does not, nor does the Enter that sends it. `node test/helpers/ghost-wait-check.mjs` checks all of this, frame by frame.
+
 ## Screenshots read
 
 Every image below was opened and read. Only fixture/demo data is shown. Digests are recorded in `test/helpers/name-sweep.mjs`. The numbered choices and their colours intentionally retain the existing content, including all three choices on desktop.

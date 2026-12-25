@@ -494,6 +494,8 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
     is('the vm\'s ghost opens here: its name, its machine, its conversation and the call it holds', ['Amber Otter', 'vm', ['Allow once', 'Always', 'Don\'t']], head);
     await both2('ghosts-peer-hold', cardUp);
     const mb = B.mark();
+    // It takes no answer until it has stood still for a moment (web/ui/ui.jsx useStill).
+    await until(() => browser.evaluate(() => { const n = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')]; return n.length > 0 && n.every(b => b.getAttribute('aria-disabled') !== 'true'); }), 8000);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Allow once')?.click());
     const kept = await until(() => (B.meta('amber-otter')?.holds || []).find(x => x.id === h5?.id)?.state === 'once', 10000);
     // The note is a second wait: the vm saves the answer first and then sends it (lib/ghosts.mjs

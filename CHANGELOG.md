@@ -11,7 +11,10 @@ up under your finger with its Yes live at once, and a chat's sheet that opened b
 on gave a yes to a command nobody had looked at. Now what has just come up waits before it takes an answer,
 0.7 seconds when it arrives and 1.5 when it takes another one's place, dimmed while it does, and a tap in that
 time starts the wait again. Read it, tap once, and it goes through. It is the same in the list of requests, in
-a chat and in what the assistant asks a yes for, on a phone and on a computer.
+a chat and in what the assistant asks a yes for, on a phone and on a computer. A ghost's cards wait too, the call
+it was stopped at and the question it asks you, and theirs starts again when the chat moves them: a new line
+could push Allow once under a finger that was coming down on something else. Scrolling the chat yourself starts
+no wait.
 
 **A Status page says which project needs you.** One row per project, in the order they need you: waiting on
 you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many

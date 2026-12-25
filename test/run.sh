@@ -32386,6 +32386,30 @@ else
 fi
 rm -rf "${AWC_D:?}"
 
+# THE SAME IN A GHOST'S CHAT, WHERE THE CARD MOVES (test/helpers/ghost-wait-check.mjs), at 390x844 with
+# touch and 1280x800 with a mouse. A held call and a question stand among the messages, so a new line, a
+# line that grows, one that goes or a second card puts their answer under a finger with the request the
+# same as before. Watched red on staging's client, 86 of these 101 rows: a tap on the spot where
+# Allow once had just come to stand allowed the call, and taps on one spot allowed two calls in a row.
+# Then on this client broken one way at a time: a move not noticed, or given the shorter wait; the owner's
+# scroll taken for a move, and the end the browser pulls back taken for the owner's scroll; the chat's own
+# placing of a new card taken for a move; an answer that does not look, or does not ask; the last card
+# forgotten; a jump to a quoted message kept quiet; Send left out.
+group "a ghost's card that has just come up or just moved takes no answer, and the owner's own scroll starts no wait"
+GWC_D="$(mktemp -d "$TEST_RUNS.$$.ghostwait.XXXXXX")"
+node "$ROOT/test/helpers/ghost-wait-check.mjs" "$ROOT/web" > "$GWC_D/rows" 2> "$GWC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GWC_D/err"; then
+  skip "a ghost's card that has just come up or just moved" "no chrome to render it in"
+else
+  is "ghost wait helper ran headlessly" "0" "$rc"
+  gwc_n="$(grep -c "$US" "$GWC_D/rows" || true)"
+  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$GWC_D/rows"
+fi
+rm -rf "${GWC_D:?}"
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not
