@@ -6,11 +6,6 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
-**Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
-or a send and a scheduled message, could cross: one session got the other's message and the other got
-none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
-is stopped halfway.
-
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about
@@ -26,6 +21,11 @@ question, and only a computer that answers neither is shown as gone: some four s
 and at once when it refuses the connection. A slow one keeps its projects and ghosts on the screen from its
 last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
 ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
+
+**Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
+or a send and a scheduled message, could cross: one session got the other's message and the other got
+none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
+is stopped halfway.
 
 **A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
 you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.
