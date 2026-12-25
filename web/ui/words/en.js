@@ -1948,6 +1948,7 @@ export default {
   "ghosts.why.typed": "It typed into this form, so this is not treated as signing in",
   "ghosts.why.delete": "Deletes something",
   "ghosts.why.open": "A new site",
+  "ghosts.why.again": "Asked again: the page it was for has ended, or was filled in anew",
   "ghosts.allow.browser.submit": "Submit on {site}",
   "ghosts.allow.browser.send": "Send on {site}",
   "ghosts.allow.browser.pay": "Pay on {site}",

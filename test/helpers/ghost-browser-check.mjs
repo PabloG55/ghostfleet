@@ -477,7 +477,7 @@ if (!found.ok) {
     const init = await m.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'suite', version: '1' } });
     is('the server says it is ghost-browser', 'ghost-browser', init.result?.serverInfo?.name);
     const list = await m.rpc('tools/list', {});
-    is('its tools are exactly those of the contract', ['open', 'tree', 'look', 'click', 'type', 'key', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'watch', 'done'],
+    is('its tools are exactly those of the contract', ['open', 'tree', 'look', 'click', 'type', 'key', 'refill', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'watch', 'done'],
        (list.result?.tools || []).map(t => t.name));
     const ctl = control(state);
     const oldTok = read(GS.TOKEN_OF(state)).trim();

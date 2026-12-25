@@ -456,6 +456,46 @@ try {
     is('…while the suite\'s stub port is held for the owner as any new site', 'hold', stubOpen.json?.verdict);
     await settle();
 
+    // A YES IS FOR ONE PRESS, ON THE PAGE AS IT WAS. The page's session ends while the owner is asked, the form
+    // is opened and filled again, and its button is the same press by every word a Once is kept by. The
+    // browser says from when the page is another one (`since`), and no yes to a box from before then counts.
+    {
+      const later = () => new Promise(r => setTimeout(r, 1100));
+      const go = (more = {}, name = 'Continue') => check(click(btn(name, { submits: true, form: postForm(`${O}/apply/1`) }), { url: `${O}/apply/1`, origin: O, ...more }));
+      const say = (id, answer) => post('hold-answer', { slug: HERON, id, answer });
+      const why = async (id) => ((await ghostOf(HERON))?.holds || []).find(h => h.id === id)?.acts?.[0]?.reasons || [];
+      const old = await go();
+      await say(old.json?.hold, 'once');
+      await later();
+      const since = Date.now(), anew = await go({ since });
+      is('a yes given for a page whose session then ended is not the new page\'s: the same button is held again, in a new box that says why',
+         ['hold', 'hold', true, ['submit', 'again']], [old.json?.verdict, anew.json?.verdict, !!anew.json?.hold && anew.json.hold !== old.json?.hold, await why(anew.json?.hold)]);
+      const same = await go();
+      is('…and that yes is gone for good, also for a press that does not say the page is new', ['hold', true], [same.json?.verdict, same.json?.hold === anew.json?.hold]);
+      await later();
+      const again = Date.now();
+      await later();
+      const waits = await go({ since: again });
+      is('a box still open when the page ends is the one box, from then on: it says so, and is not asked twice', ['hold', true, true],
+         [waits.json?.verdict, waits.json?.hold === anew.json?.hold, ((await ghostOf(HERON))?.holds || []).filter(h => !h.state).length === 1]);
+      await say(anew.json?.hold, 'once');
+      const first = await go({ since: again }), second = await go({ since: again });
+      is('…and its yes, given for the new page, lets that press through once', ['allow', 'hold'], [first.json?.verdict, second.json?.verdict]);
+      await say(second.json?.hold, 'once');
+      const other = await go({ since: again }, 'Continue to payment');
+      await say(other.json?.hold, 'no');
+      is('…and no other button', 'hold', other.json?.verdict);
+      await settle();
+      const n0 = audit().length;
+      const T = (name, more) => ({ action: 'type', url: `${O}/apply/1`, origin: O, target: { role: 'textbox', name, tag: 'input', type: 'text', ...more } });
+      const v1 = await check({ ...T('Social Security number', { private: true }), length: 11 });
+      const v2 = await check({ action: 'type', url: `${O}/apply/1`, origin: O, target: { role: 'combobox', name: 'State', tag: 'select' }, text: 'Texas', length: 5 });
+      await pause(200);
+      const mine = audit().slice(n0).filter(r => r.verb === 'ghost_browser_check' && r.subject === HERON).map(r => JSON.stringify(r));
+      is('a private field\'s row says how long and that it was not kept, and a choice\'s row says what was chosen, once', ['allow', 'allow', true, 1],
+         [v1.json?.verdict, v2.json?.verdict, /11 characters into a private field \(not kept\)/.test(mine[0] || ''), (mine[1] || '').split('Texas').length - 1]);
+    }
+
     // THE SIGN-IN SUBMIT: let through once the server has filled that sign-in's password into its
     // browser, for a press in the FORM it went into (docs/ghosts/browser.md §3). Before any Always:
     // an Always for submit on that site would let it through on its own.

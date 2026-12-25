@@ -46934,6 +46934,9 @@ fi
 # A button that spends money is held as Send is, with no switch, by the list the ghost's own browser holds
 # by (screenPays); a name that only has those letters is not, and only a yes presses it. Red on the code
 # before it, where Pay, Pagar and Buy went through.
+# Text typed at a list is answered with the click that needs nobody, once, before the owner is asked for their
+# mouse. Red on the code before it (4 rows), with it said again in place of asking (2), and with a field to
+# type into told to pick (3).
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -47289,6 +47292,50 @@ else
   skip "Ghosts: a browser of its own fills real forms" "node missing"
 fi
 
+# ── Ghosts: a long form, its session and its fields ──
+# test/helpers/ghost-long-form-check.mjs: lib/ghost-forms.mjs by itself, then lib/ghost-browser.mjs in the
+# helper's own process, with a real headless browser and the real guard's verdict on every call, on a
+# made-up application whose session ends in each way a site ends one, and on one field for each way a field
+# refuses text (test/helpers/stub-apply.mjs). It was measured before anything was changed. An ended page was
+# one more page to the ghost, a page that came back empty one it had not filled, and a 403 for an old token a
+# site that had turned it away; a press under "Are you still there?" asked the owner for a press nobody could
+# make. A drawn list, the browser's own list, a box inside a wrapper, a read-only date, a checkbox under a bar
+# and a field its page makes again at each key had no way through, or one that nothing said.
+#   Watched red, one break at a time. With no browser: a question or an "if" read as a statement (1 row
+# each), a 403 with no word of a token taken for one (1), "access denied" not heeded (1), any button that
+# stays taken for a session that ends (1), its name not cut (1), private told by the label alone (1), not by
+# the shape (2), a field with no name not private (1), a private text kept (1), any page of the site taken for
+# this one (1), a choice that is no press (1), a yes for any choice of a list (1). With one:
+# nothing said after a press (5), a 403 told as a site that said no before its token (1), all of it said
+# twice (4), a ref that is gone saying only that (1), an empty page not noticed (1), the owner asked for a
+# press under the dialog (1), `since` not sent (2), a page of ticks loaded again taken for the old one (1), a page read twice
+# taken for a new one (1), a refill over what a field holds (2), what was typed kept
+# past `done` (1), a page filled again still said to have ended (1), an identity number sent to the server
+# (1), `fields` ignored (1); and of the fields, a select given text (2), the box inside a control not used
+# (1), an emptied field not said (1), a remade one not followed (1), no ref for a choice drawn as text (1),
+# read-only not said (1), typing said to have picked (1), cents not said (1), a covered box not looked at
+# again in the middle of the window (1), a drawn list with no choices in the tree (3).
+#   The server's half, that no yes given for the old page lets the new one's press through, is in the
+# browser's guard below.
+# 21 rows with no browser here (the rest are one skip), 60 with.
+group "Ghosts: a long form whose session ends is named and filled again, no yes crosses over, and a field that takes no text says what to do"
+if command -v node >/dev/null 2>&1; then
+  GLF="$(mktemp -d "$TEST_RUNS.$$.gl.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-long-form-check.mjs" "$GLF" > "$GLF/rows" 2> "$GLF/err"
+  is "long form helper exits cleanly" "0" "$?"
+  is "long form helper: no errors" "" "$(cat "$GLF/err")"
+  glmin=55; grep -q '^#SKIP' "$GLF/rows" && glmin=18
+  is "long form helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLF/rows")" -ge "$glmin" ] && echo yes || echo "no: $(wc -l < "$GLF/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
+    else is "$name" "$want" "$got"; fi
+  done < "$GLF/rows"
+  rm -rf "$GLF"
+else
+  skip "Ghosts: a long form in a ghost's browser" "node missing"
+fi
+
 # ── Ghosts: a ghost's browser reaches only the internet ──
 # test/helpers/ghost-net-check.mjs: lib/ghost-net.mjs's classifier; its SOCKS5 proxy, which every
 # connection of a ghost's browser goes through, against a stub interface list (a shared/tailnet, a
@@ -47522,14 +47569,18 @@ fi
 # nothing (18), the check not given the learned pages (14), the held act losing its page (17), a
 # click that submits nothing claiming nothing (2: the script's sign-in) or claiming the code too (2:
 # the seam's type=button inside the code's form, and the code after it).
-# 97 rows with no browser here (the engine's are one skip), 131 with.
+#   A YES GIVEN FOR A PAGE WHOSE SESSION THEN ENDED was good for the same button of the page that came back
+# (docs/ghosts/browser.md §2). Watched red: that yes kept (4 rows), a box still open not dated anew (1), its
+# reason not said (1), every yes dropped once a page is new, the new page's own too (1), and a private
+# field's row not saying it was not kept (1).
+# 107 rows with no browser here (the engine's are one skip), 137 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 97 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 102 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"

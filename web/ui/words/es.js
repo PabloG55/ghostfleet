@@ -1943,6 +1943,7 @@ export default {
   "ghosts.why.typed": "Escribió en este formulario, así que no cuenta como iniciar sesión",
   "ghosts.why.delete": "Borra algo",
   "ghosts.why.open": "Un sitio nuevo",
+  "ghosts.why.again": "Se pregunta otra vez: la página de antes se venció o se llenó de nuevo",
   "ghosts.allow.browser.submit": "Enviar formularios en {site}",
   "ghosts.allow.browser.send": "Mandar mensajes en {site}",
   "ghosts.allow.browser.pay": "Pagar en {site}",

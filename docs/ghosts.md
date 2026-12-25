@@ -226,6 +226,10 @@ chat, with one input, **Send** beside it and **Skip** under it, and then ends it
   lists it as "Weather key, Saved Dec 4" (in Spanish, "Guardada el 4 dic").
 - **Skip** sends "Skipped.", and the ghost goes on without it.
 
+A ghost with a browser is told to read all that a page of a form asks before it fills any of it, and
+to ask for everything it does not know in one question: a site ends its session while a page waits for
+an answer ([A form whose session ends](ghosts/browser.md#a-form-whose-session-ends)).
+
 One box waits at a time, and a ghost cannot answer its own box. It can take it back: `fleet-ghost ask
 --withdraw`, from its own session, closes the box as "Taken back · no answer needed", and its choices
 can no longer be pressed. An owner who answers in the chat and not in the box closes it the same way,
@@ -274,6 +278,8 @@ the call would do in words ("Send a POST to 127.0.0.1:8899/orders"), why it aske
 Spends money · A new web address"), and three answers of the same size:
 
 - **Allow once**: the ghost is told, and that exact call runs once. A second copy is held again.
+  In a ghost's browser it is for the page as it was: when that page's session has ended since, or the form
+  was filled in again, the same press is asked again.
 - **Always**: that method on that host and path, that program or that app tool runs from then on
   without asking. Edit lists it under **Always allowed**, where it can be taken back, and the
   ghost asks again.
@@ -565,6 +571,10 @@ chosen before the ghost saw what the ones before them did.
 
 How much faster it is, with a real model at a made-up desk:
 `node test/helpers/ghost-speed.mjs --claude <path to claude> --login <its config folder>`.
+
+**Text typed at a list** takes none of these ways, and a click on the list does. So `type` on something
+to pick from, when the owner has not allowed the keyboard for that program, first answers with that: click
+it, look again, click the one you want. The same call again asks the owner. A field to type into asks at once.
 
 **Only when every way fails does it ask for the person's mouse and keyboard.** The owner gets a box
 in the ghost's chat: "Steady Heron needs your mouse and keyboard for a few seconds in <window>:

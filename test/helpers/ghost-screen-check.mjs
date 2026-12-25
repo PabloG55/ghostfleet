@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
 import { markOwner } from '../../lib/ghost-watch.mjs';
+import { Desk, el, field as box } from './screen-desk.mjs';
 import { helperCommand, isWsl, findPowershell, wslWinPath, Helper, Screen as RealScreen, PAUSED, PAUSED_LOST, QUIET_MS, STAYED, NO_HAND_BACK, WIN_POWERSHELL, clickRoutes, keyPostable, macSignedIn, macLocked, LOCKED, macSourceHash,
          macApp, macBinary, macPlist, macStatus, macCommand, refusedWords, MAC_START, MAC_UNSET, MAC_UNSENT } from '../../lib/ghost-screen.mjs';
 
@@ -575,6 +576,27 @@ const bgs = (sent) => sent.filter(x => x.startsWith('bg:')).map(x => x.slice(3))
   const r = await s.call('click', { name: 'Guardar' });
   is('a way that is not offered goes on to the next: every pattern, then a message', ['invoke', 'toggle', 'expand', 'select', 'default', 'bm_click'], bgs(h.sent));
   is('… and the answer says it went by message', true, /in the background, by message BM_CLICK\./.test(words(r)));
+  s.close();
+}
+{
+  // TEXT TYPED AT A LIST. It takes none in any background way, and a click on it works in one: that is said
+  // before the owner is asked for their mouse, once. A field to type into asks for it at once, as it did.
+  let t = 1000;
+  const app = { title: 'Application', process: 'acme-forms', start: { open: false, country: '' },
+    view: (d) => [el('country', 'ComboBox', 'Country', { value: d.country, ways: ['expand', 'invoke', 'press'] }), ...(d.open ? ['Canada', 'Ecuador'].map(n => el(n, 'ListItem', n)) : []), box('ref', 'Reference', '', { ways: [] })],
+    press: (id, d) => { if (id === 'country') d.open = true; else { d.country = id; d.open = false; } } };
+  const sleep = async (ms) => { t += ms; }, c = checker(() => ({ verdict: 'hold', reason: 'HELD: hands. Ask the owner.' }));
+  const s = new Screen({ helper: new Desk({ app, now: () => t, sleep }), check: c.check, now: () => t, sleep });
+  const at = (tool, name, more = {}) => s.call(tool, { handle: 4242, name, ...more }), hands = () => c.asked.filter(x => x.action === 'hands').length;
+  const r1 = await at('type', 'Country', { text: 'Ecuador' });
+  is('text typed at a list on the screen: nothing typed, the owner not asked for their mouse, and what to do instead', [true, true, 0],
+     [r1.isError === true, /Nothing was typed, and nobody was asked\. It is something to pick from: click it, look again, and click the one you want\./.test(words(r1)), hands()]);
+  await at('click', 'Country');
+  is('… which works in the background', [undefined, 0], [(await at('click', 'Ecuador')).isError, hands()]);
+  const r2 = await at('type', 'Country', { text: 'Ecuador' });
+  is('… and the same call again asks the owner, as it did', [1, true], [hands(), /HELD: hands/.test(words(r2))]);
+  await at('type', 'Reference', { text: '4471' });
+  is('… while a field to type into that takes nothing asks at once', 2, hands());
   s.close();
 }
 {
