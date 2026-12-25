@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
+import { createContext } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 // The phone client's own web/md.js, not a copy: one renderer for a message wherever it is read.
 import { render as renderMd } from '../md.js';
 import { colorOf } from './lights.js';
@@ -251,6 +252,101 @@ export function useRequest(scope, key, active = true) {
     }
   }, [scope, key, active]);
   return { open: !!key && opened === key && active, close: () => setOpened(null), show: () => setOpened(key) };
+}
+
+// WHAT HAS JUST COME UP TAKES NO ANSWER YET. A request that opens by itself, one that takes another's
+// place, one that moves up because the one above it was answered: each puts its Yes under a finger that
+// was already tapping something else. Live at once, that Yes was given to a command nobody had read:
+// 90 taps on one spot answered five requests in the list, one after the other. So every place that
+// takes an answer (asks.jsx, session.jsx, assistant.jsx, and a ghost's cards in ghosts.jsx) asks this
+// first. The native client has the same wait with the same two numbers.
+//   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
+// waits ARRIVE_MS, and SETTLE_MS when it takes the place of another one that was there a moment ago:
+// that finger was aiming at something. A moment, and not only the draw before, because a sheet whose
+// request changes closes and opens again (useRequest), with nothing on screen in between.
+//   A PRESS WHILE IT WAITS STARTS THE WAIT AGAIN, so tapping on never answers: only a tap after a
+// pause does. Any press on the page counts, not only one on a card: the toast that says an answer went
+// in lies over the foot of a phone's screen for 3.5 s, longer than the wait, and a finger tapping on it
+// is still there when it goes, with the next request's Yes underneath.
+//   IT IS DECIDED WHILE RENDERING, not in an effect after it, so the commit that draws a new request
+// already draws it waiting: there is no frame in which it takes a tap.
+//   `still`: the answers may be offered. `take()` is asked by the answer itself, and is what refuses:
+// a waiting button is aria-disabled and not disabled, because a disabled one loses the focus and, in
+// some browsers, swallows the press that should start the wait again.
+//   A CARD IN A CHAT IS MOVED BY WHAT IS AROUND IT. A new line, an image that loads, a second card or
+// the keyboard puts its answer under a finger that was coming down on something else, with the request
+// the same as before. So such a card gives its row (`card`), and the wait starts again, SETTLE_MS, when
+// its buttons stand elsewhere on the screen than they did. The chat says when to look (Around), and an
+// answer looks for itself before it is given.
+//   THE OWNER'S OWN SCROLL IS NOT THAT: they move the card themselves and see where it goes, so scrolling
+// starts no wait and an answer is there as soon as they stop. What tells the two apart is the chat's own
+// note of where it put its scroll (`ours`): any other offset is the owner's, unless what the chat holds
+// got shorter, when the browser pulled its end back.
+const ARRIVE_MS = 700, SETTLE_MS = 1500;
+// Less than this is a font landing or a rounding, and puts no other button under a finger. It adds up:
+// a card is measured from where it stood when it last moved.
+const STIR_PX = 4;
+/** What a chat gives the cards in it: `box` its scroller, `ours` the offset it last set itself, `cards`
+ *  the ones that want to hear that something may have moved them, `last` the card answered last. */
+export const Around = createContext(null);
+// Where a card's buttons stand on the screen, as laid out: a row that is easing in, or swiped, is drawn a
+// few pixels from its place, and has not been moved by that.
+const standing = (card, box) => ({
+  scroll: box ? box.scrollTop : 0, tall: box ? box.scrollHeight : 0,
+  at: [...card.querySelectorAll('button')].map((n) => {
+    let x = 0, y = 0;
+    for (let e = n; e; e = e.offsetParent) { x += e.offsetLeft - (e === n ? 0 : e.scrollLeft); y += e.offsetTop - (e === n ? 0 : e.scrollTop); }
+    return [x, y];
+  }),
+});
+export function useStill(place, card = null) {
+  const around = useContext(Around);
+  const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, waits: 0, again: null, look: null, stood: null }).current;
+  const [, draw] = useState(0);
+  if (w.place !== place) {
+    // The cards of one chat follow each other in one place, so it is the chat that remembers the last.
+    const now = performance.now(), was = card && around ? around : w;
+    if (w.place != null) { was.last = w.place; was.leftAt = now; }
+    w.ms = was.last != null && was.last !== place && now - was.leftAt < SETTLE_MS ? SETTLE_MS : ARRIVE_MS;
+    w.place = place; w.ready = false; w.stood = null; w.waits++;
+  }
+  useLayoutEffect(() => {
+    if (place == null) return undefined;
+    let timer = 0;
+    const again = () => { clearTimeout(timer); timer = setTimeout(() => { w.ready = true; draw(n => n + 1); }, w.ms); };
+    // `sure`: the chat is taking it elsewhere itself, by a scroll that would read as the owner's.
+    const look = (sure = false) => {
+      const a = w.stood, box = around?.box.current;
+      if (!a || !card?.current?.isConnected) return;
+      const b = standing(card.current, box);
+      const near = (by) => a.at.length === b.at.length && a.at.every(([x, y], i) => Math.abs(b.at[i][0] - x) <= STIR_PX && Math.abs(b.at[i][1] - y + by) <= STIR_PX);
+      if (!sure && near(0)) { a.scroll = b.scroll; a.tall = b.tall; return; }
+      const byHand = !!box && Math.abs(b.scroll - around.ours.current) > 1 && b.tall >= a.tall;
+      w.stood = b;
+      if (!sure && byHand && near(b.scroll - a.scroll)) return;
+      const was = w.ready;
+      w.ms = SETTLE_MS; w.ready = false; again();
+      if (was) draw(n => n + 1);
+    };
+    const press = () => { if (!w.ready) again(); };
+    w.again = again; w.look = look; again();
+    addEventListener('pointerdown', press, true);
+    // A card is measured from its first paint: before it the chat is still putting it in its place, which
+    // is its arrival and not a move.
+    let frame = 0;
+    if (card) {
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { if (card.current) w.stood = standing(card.current, around?.box.current); }); });
+      around?.cards.add(look);
+    }
+    return () => {
+      clearTimeout(timer); cancelAnimationFrame(frame); around?.cards.delete(look);
+      w.again = null; w.look = null; removeEventListener('pointerdown', press, true);
+    };
+    // By the wait and not by its place. A state set while drawing draws again at once, so a place can go
+    // and come back with nothing committed in between: the same place to this effect, so no timer, while
+    // `ready` was taken away all the same. The answers stayed dim until somebody pressed.
+  }, [w.waits]);
+  return { still: w.ready, take: () => { w.look?.(); if (!w.ready) w.again?.(); return w.ready; } };
 }
 
 // `over` is a dialog asked from inside this one (a Confirm over a form): drawn in this one's dark,

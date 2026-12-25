@@ -72,6 +72,8 @@ try {
     // A refused answer, in the dialog: the line is still there to say so.
     await load('other');
     if (await openAsks()) {
+      // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+      await until(() => document.querySelector('[role=dialog] .asks-item .ask.permission .opt')?.getAttribute('aria-disabled') !== 'true');
       await b.evaluate(() => { document.querySelector('[role=dialog] .asks-item .ask.permission .opt')?.click(); return true; });
       const said = await until(() => { const s = document.querySelector('[role=dialog] .asks-item .ask-said'); const t = s?.textContent.trim();
         return t ? { t, h: Math.round(s.getBoundingClientRect().height) } : null; });

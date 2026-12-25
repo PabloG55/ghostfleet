@@ -98,9 +98,12 @@ try {
       return opened;
     };
     const labels = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog] .ask .opt')].map(o => o.textContent.trim().replace(/^\d+\s*/, '')));
+    // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+    const ready = () => until(() => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')]; return o.length > 0 && o.every(x => x.getAttribute('aria-disabled') !== 'true'); });
     // Taps the answer that reads `label` and returns what the app sent: [text, no_enter, expect].
     // The demo backend records every call it would have made (web/api.js auditLog), newest first.
     const tap = async (label) => {
+      await ready();
       const hit = await b.evaluate((l) => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.textContent.trim().replace(/^\d+\s*/, '') === l); o?.click(); return !!o; }, label);
       if (!hit) return `no answer reads ${label}`;
       return await until(async () => { const a = (await import(location.origin + '/api.js')).auditLog().find(r => r.tool === 'fleet_answer')?.args;
@@ -167,6 +170,7 @@ try {
       const place = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog], [role=dialog] .ask-q, [role=dialog] .ask a, [role=dialog] .ask .opt')]
         .map(e => Math.round(e.getBoundingClientRect().top)).join(' '));
       const before = await place();
+      await ready();
       await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.textContent.trim().replace(/^\d+\s*/, '') === l)?.click(); return true; }, es['sess.bypass.yes']);
       // The first line that appears, and where: in the card, or in a toast (which goes by itself).
       const line = await until(() => { const c = document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim();

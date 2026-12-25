@@ -10,9 +10,25 @@ The arrival row was run against the old inline card first. At 390px the tabs mov
 
 The rows also exercise X, outside press, Escape, returning to the session, a different fingerprint, remote disappearance, and the original answer payload sent once (including desktop number keys). The existing dialog audit includes permission and assistant approval dialogs.
 
-A request arriving during composer activity waits for a 2 s typing pause or blur. Enter opens the held request without sending the draft. Digit shortcuts wait at least 600 ms after opening and more than 1.5 s after the last composer keystroke; clicks are immediate. Answering or disappearance restores the existing draft from `drafts.js`.
+A request arriving during composer activity waits for a 2 s typing pause or blur. Enter opens the held request without sending the draft. Digit shortcuts wait at least 600 ms after opening and more than 1.5 s after the last composer keystroke, and then for the same wait as a click (below). Answering or disappearance restores the existing draft from `drafts.js`.
 
 `node test/helpers/phone-check.mjs --typing-only` exercises real keyboard events at 390 and 1280. Against `2447a8e`, the 100 ms digit called `fleet_answer`, leaving the 1 s digit with no dialog to answer; arrival also stole composer focus and truncated the sentence. Those rows pass with the guards and deferral. The assistant approval dismissal/navigation regression already passed on that baseline and remains covered. The transcript check retains the pending fixture, types while reads are delayed, then checks opening after the pause and draft restoration after answering.
+
+## What has just come up takes no answer yet
+
+A request that comes up under a finger already tapping put its Yes under that finger, live at once. 90 taps on one spot, 65 ms apart, answered five requests in the list on the first page, one after the other, and as many as fifteen of the assistant's proposals; in the chat they answered the sheet that had just opened by itself.
+
+So the answers wait (`useStill` in `web/ui/ui.jsx`): 0.7 s when a request arrives, and 1.5 s when it takes the place of another one, which includes a card in the list that moved because another was answered, arrived, or gained the line that says its answer was refused. A press during the wait does not answer and starts it again, wherever on the page it lands, so only a tap after a pause answers. The wait is decided in the render that draws the request, so there is no frame in which it takes a tap. It covers every answer, No included, and Enter on a focused one; waiting answers are dimmed and `aria-disabled`, so they keep the focus and are announced as unavailable. The native client waits the same way with the same two numbers.
+
+The chat, the list and the assistant's proposals ask the same hook, and the team app gets it with the shared chat. `node test/helpers/asks-wait-check.mjs` runs the tapping finger against all of them.
+
+### A card in a ghost's chat is moved by what is around it
+
+A call a ghost was stopped at (Allow once, Always, Don't) and a question it asks stand in its chat and not in a sheet, so the request can stay the same while its answer moves under a finger: a new line, an image that loads, a second card or the keyboard. Those cards give the hook their row, and the wait starts again, 1.5 s, when their buttons stand somewhere else on the screen. It is measured, not guessed from what changed: a line that grows above the card while the chat is at its end moves nothing on the screen, and starts no wait.
+
+The owner's own scroll moves the card too and starts no wait: the answers stay ready all through it, and a tap right after it counts. The chat keeps the offset it last scrolled to by itself, and any other one is the owner's. A tap on a quoted message is the chat's own scroll, so the card it carries along waits.
+
+Every button that answers or skips waits, Send included. What is typed into a question's box does not, nor does the Enter that sends it. `node test/helpers/ghost-wait-check.mjs` checks all of this, frame by frame.
 
 ## Screenshots read
 

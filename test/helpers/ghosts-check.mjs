@@ -1787,6 +1787,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
          return [b.some(x => /I will wait/.test(x)), b.includes('One more thing.')]; }));
     is('a key box: masked, with Show, and says where it is kept', ['password', true, 'Kept on this computer, never in the chat'],
        await browser.evaluate(() => { const f = document.querySelector('.ghost-chat .ghost-ask'); return f ? [f.querySelector('input').type, !!f.querySelector('.ghost-ask-show'), f.querySelector('.ghost-ask-note')?.textContent.trim()] : 'no box'; }));
+    // A card that has just come up, or just moved, takes no answer yet (web/ui/ui.jsx useStill).
+    await until(() => browser.evaluate(() => { const n = [...document.querySelectorAll('.ghost-chat .ghost-ask button')]; return n.length > 0 && n.every(b => b.getAttribute('aria-disabled') !== 'true'); }), 8000);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-ask button')].find(b => b.textContent.trim() === 'Skip')?.click());
     await until(() => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-ask-done, .ghost-chat .ghost-answer').length === 2));
   });
@@ -1809,6 +1811,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await sleep(300); await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
   }
   const sent0 = sentTo('steady-heron').length;
+  await until(() => browser.evaluate(() => { const n = [...document.querySelectorAll('.ghost-chat .ghost-picks .ghost-choice')]; return n.length > 0 && n.every(b => b.getAttribute('aria-disabled') !== 'true'); }), 8000);
   await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-picks .ghost-choice')].find(b => b.textContent.trim() === 'Read the orders too').click());
   await until(() => sentTo('steady-heron').length > sent0, 8000);
   await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .chat > .msg:last-of-type .ghost-answer')), 8000);
@@ -2071,6 +2074,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...each answer on one line, the three of one height, inside their box: at 320, 393 and 1440',
        [[[1, 1, 1], true, true], [[1, 1, 1], true, true], [[1, 1, 1], true, true]], fits);
     const n0 = notesTo(SH).length;
+    await until(() => browser.evaluate(() => { const n = [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')]; return n.length > 0 && n.every(b => b.getAttribute('aria-disabled') !== 'true'); }), 8000);
     await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-hold-answers button')].find(b => b.textContent.trim() === 'Don\'t')?.click());
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-done')), 8000);
     const said = await browser.evaluate(() => [document.querySelector('.ghost-chat .ghost-hold-done')?.textContent.trim(), document.querySelectorAll('.ghost-chat .ghost-hold-answers').length]);

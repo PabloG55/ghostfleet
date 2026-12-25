@@ -6,6 +6,16 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A second tap no longer answers a request you have not read.** When one request was answered, the next moved
+up under your finger with its Yes live at once, and a chat's sheet that opened by itself did the same: tapping
+on gave a yes to a command nobody had looked at. Now what has just come up waits before it takes an answer,
+0.7 seconds when it arrives and 1.5 when it takes another one's place, dimmed while it does, and a tap in that
+time starts the wait again. Read it, tap once, and it goes through. It is the same in the list of requests, in
+a chat and in what the assistant asks a yes for, on a phone and on a computer. A ghost's cards wait too, the call
+it was stopped at and the question it asks you, and theirs starts again when the chat moves them: a new line
+could push Allow once under a finger that was coming down on something else. Scrolling the chat yourself starts
+no wait.
+
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
 waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you

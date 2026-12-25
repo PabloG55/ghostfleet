@@ -32396,6 +32396,65 @@ else
 fi
 rm -rf "${ADC_D:?}"
 
+# A SECOND TAP ANSWERED A REQUEST NOBODY HAD READ (test/helpers/asks-wait-check.mjs), at 390x844 with
+# touch and 1280x800 with a mouse. 90 presses, 65 ms apart, on the point where the first Yes stands: in
+# the list on the first page, in a chat whose sheet opens by itself, in one whose next request follows
+# an answer, and in the assistant's proposals. Whatever comes up under that finger is not answered, and
+# after a pause one tap gives exactly one answer. Watched red on staging's client, 45 of these 63 rows:
+# the list gave five requests a yes in those six seconds, the proposals twelve to fifteen, and the chat
+# the one that had just opened. Then on this client with the wait (web/ui/ui.jsx useStill) broken one way
+# at a time: the longer wait made as short as the other, a request that follows a closed sheet taken for
+# a first one, a press that does not start the wait again, only a press on a card doing so (the toast's
+# rows), the wait decided after the paint, and a refused answer not counted.
+group "a request that has just come up takes no answer: a finger that goes on tapping never says yes to it"
+AWC_D="$(mktemp -d "$TEST_RUNS.$$.askswait.XXXXXX")"
+node "$ROOT/test/helpers/asks-wait-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$AWC_D/err"; then
+  skip "a request that has just come up" "no chrome to render it in"
+else
+  is "asks wait helper ran headlessly" "0" "$rc"
+  awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
+  is "...and produced its rows (it prints 63)" "yes" "$([ "${awc_n:-0}" -ge 63 ] && echo yes || echo "no: ${awc_n:-0} rows; $(head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$AWC_D/rows"
+  # AND THE WAIT ENDS BY ITSELF (test/helpers/use-still-check.mjs), asked of the hook alone: a place that
+  # goes and comes back inside one draw took `ready` away and started no timer, so the answers stayed dim
+  # until somebody pressed. No screen draws that way today. Watched red with the timer tied to the place.
+  node "$ROOT/test/helpers/use-still-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
+  is "use-still helper ran headlessly" "0" "$rc"
+  awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
+  is "...and produced its rows (it prints 3)" "yes" "$([ "${awc_n:-0}" -ge 3 ] && echo yes || echo "no: ${awc_n:-0} rows; $(head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$AWC_D/rows"
+fi
+rm -rf "${AWC_D:?}"
+
+# THE SAME IN A GHOST'S CHAT, WHERE THE CARD MOVES (test/helpers/ghost-wait-check.mjs), at 390x844 with
+# touch and 1280x800 with a mouse. A held call and a question stand among the messages, so a new line, a
+# line that grows, one that goes or a second card puts their answer under a finger with the request the
+# same as before. Watched red on staging's client, 86 of these 101 rows: a tap on the spot where
+# Allow once had just come to stand allowed the call, and taps on one spot allowed two calls in a row.
+# Then on this client broken one way at a time: a move not noticed, or given the shorter wait; the owner's
+# scroll taken for a move, and the end the browser pulls back taken for the owner's scroll; the chat's own
+# placing of a new card taken for a move; an answer that does not look, or does not ask; the last card
+# forgotten; a jump to a quoted message kept quiet; Send left out.
+group "a ghost's card that has just come up or just moved takes no answer, and the owner's own scroll starts no wait"
+GWC_D="$(mktemp -d "$TEST_RUNS.$$.ghostwait.XXXXXX")"
+node "$ROOT/test/helpers/ghost-wait-check.mjs" "$ROOT/web" > "$GWC_D/rows" 2> "$GWC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GWC_D/err"; then
+  skip "a ghost's card that has just come up or just moved" "no chrome to render it in"
+else
+  is "ghost wait helper ran headlessly" "0" "$rc"
+  gwc_n="$(grep -c "$US" "$GWC_D/rows" || true)"
+  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$GWC_D/rows"
+fi
+rm -rf "${GWC_D:?}"
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not

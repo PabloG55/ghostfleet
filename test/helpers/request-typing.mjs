@@ -28,6 +28,8 @@ export async function requestTyping({ b, is, shots = '' }) {
     for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
     await sleep(60); return true;
   };
+  // A request that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+  const ready = () => until(() => { const n = [...document.querySelectorAll('.session .ask .opt')]; return n.length > 0 && n.every(x => x.getAttribute('aria-disabled') !== 'true'); });
   await b.evaluate((approvalDelay) => {
     if (window.__typingFetch) return;
     const real = window.fetch.bind(window); window.__typingFetch = true;
@@ -110,6 +112,7 @@ export async function requestTyping({ b, is, shots = '' }) {
     await until(() => !!document.querySelector('.session [role=dialog]'));
     is(`${width}: automatic opening waits for a 2 s typing pause`, true, await b.evaluate(t => window.__typingOpenedAt - t >= 1950, finishedAt));
     await shot(width, 'paused');
+    await ready();
     await click('.session .ask .opt:last-child');
     await clear();
     is(`${width}: answering restores the draft in the visible box`, [true, text], await b.evaluate(() => { const n = document.querySelector('.composer textarea'); return [getComputedStyle(n).visibility === 'visible', n.value]; }));
@@ -132,6 +135,7 @@ export async function requestTyping({ b, is, shots = '' }) {
     const count = (await answers()).length;
     await at(800); await key('2'); await sleep(50);
     is(`${width}: a digit within 1.5 s of composer typing sends nothing`, count, (await answers()).length);
+    await ready();
     await click('.session .ask .opt:nth-child(2)');
     is(`${width}: clicking a choice bypasses the keyboard delay`, count + 1, (await answers()).length);
     await clear();
