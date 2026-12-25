@@ -29,6 +29,11 @@ and at once when it refuses the connection. A slow one keeps its projects and gh
 last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
 ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
 
+**Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
+or a send and a scheduled message, could cross: one session got the other's message and the other got
+none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
+is stopped halfway.
+
 **A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
 you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.
 If you did the step and wrote nothing, it sat there. Now it watches that page, in your own browser or in

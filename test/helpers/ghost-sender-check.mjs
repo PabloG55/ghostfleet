@@ -19,8 +19,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// THREE OF THESE AT ONCE, EACH WITH A THIRD OF THE ROWS, and a home and tmux servers of its own: two sends
-// running at once on one server share its paste buffer (`_fleet`), and one can take the other's words.
+// THREE OF THESE AT ONCE, EACH WITH A THIRD OF THE ROWS, and a home and tmux servers of its own, so that no
+// row reads what another part's ghosts, marks or sends left behind.
 const PARTS = 3, part = process.env.GHOST_SENDER_PART;
 if (part === undefined) {
   const outs = await Promise.all(Array.from({ length: PARTS }, (_, i) => new Promise((done) => {

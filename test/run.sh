@@ -21310,6 +21310,102 @@ else
   skip "a prompt the pane breaks across rows still goes in" "tmux or node missing, or mktemp not available"
 fi
 
+# ── 4d5a2. two sends at the same moment, each into its own session ───────────
+# A send puts its words in a tmux buffer and pastes the buffer, two commands. The buffer had one name
+# for the whole server, so a second send could set it in between: the first session got the second's
+# prompt, and the second got none, because the first paste had deleted it. Seen with three sends at once.
+#   The tmux on PATH here is the real one, held at those two commands until the other sender has made
+# its move, so the crossing happens every time and with no load. The order it kept is a row of its own:
+# without it, two sends that never met would pass. It also says that the mark and the paste are still
+# one command (lib/sent-mark.sh). The first sender's words name a path, so its paste is marked, and the
+# second's name none, which is the other branch of both commands.
+group "two sends at the same moment never swap their text"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
+   && XS="$(mktemp -d "$TEST_RUNS.$$.xsend.XXXXXX")" && [ -d "$XS" ]; then
+  mkdir -p "$XS/bin" "$XS/fleet" "$XS/cfg"
+  printf '{"self":"laptop","peers":[]}\n' > "$XS/cfg/serve-peers.json"
+  cat > "$XS/bin/tmux" <<'SHIM'
+#!/usr/bin/env bash
+verb="" mark=""
+for a in "$@"; do case "$a" in set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; esac; done
+held() { for _ in $(seq 1 200); do grep -q "$1" "$XS/order" && return; sleep 0.05; done; }
+case "$XS_ROLE:$verb" in
+  b:set)      held '^a set$' ;;
+  a:*paste)   held '^b set$' ;;
+  b:*paste)   held '^a .*paste$' ;;
+  gone:*paste) set -- "${@:1:$#-1}" no-such-session ;;     # the paste's own target, the last word
+esac
+"$XS_TMUX" "$@"; rc=$?
+[ -z "$verb" ] || echo "$XS_ROLE $verb" >> "$XS/order"
+[ "$XS_ROLE:$verb" != stop:set ] || kill -TERM "$PPID"
+exit "$rc"
+SHIM
+  cat > "$XS/agent" <<'AGENT'
+#!/usr/bin/env bash
+rule='────────────────────────────────────────'
+while :; do
+  printf '\033[2J\033[H\n%s\n❯ \n%s\n  status\n' "$rule" "$rule"
+  IFS= read -r line || exit 0
+  printf '%s\n' "$line" >> "$1"
+done
+AGENT
+  chmod +x "$XS/bin/tmux" "$XS/agent"
+  XSTMUX="$(command -v tmux)"
+  tmux -L cfxsend kill-server 2>/dev/null
+  for s in api-fix docs-pass; do
+    tmux -L cfxsend new-session -d -x 200 -y 30 -s "$s" -c "$XS" "bash '$XS/agent' '$XS/got.$s'" 2>/dev/null
+    for _ in $(seq 1 50); do grep -q '❯' <<< "$(tmux -L cfxsend capture-pane -p -t "$s" 2>/dev/null)" && break; sleep 0.1; done
+  done
+  # What an earlier case left behind is that case's red, not the next one's.
+  xsnew() { local b; : > "$XS/order"; : > "$XS/got.api-fix"; : > "$XS/got.docs-pass"
+            for b in $(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null); do tmux -L cfxsend delete-buffer -b "$b"; done; }
+  xsend() {   # <role> <send|schedule> <session> <words>
+    local role="$1" how="$2"; shift 2
+    set -- "$how" "$@"
+    if [ "$1" = send ]; then set -- "$ROOT/bin/fleet-send" -s cfxsend "$2" "$3"
+    else set -- "$ROOT/bin/fleet-schedule" cfxsend "$2" 0 "$3"; fi
+    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/cfg/serve.json" \
+      CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_AWAKE=off PATH="$XS/bin:$ROOT/bin:$PATH" \
+      XS="$XS" XS_TMUX="$XSTMUX" XS_ROLE="$role" "$@" 2>&1
+  }
+  xsgot() { for _ in $(seq 1 30); do [ -s "$XS/got.$1" ] && break; sleep 0.1; done; cat "$XS/got.$1"; }
+  # A server that is gone has no buffers either, so the row says it is up.
+  xsbufs() { tmux -u -L cfxsend has-session -t '=api-fix' 2>/dev/null && echo "up:$(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null)"; }
+  XSA='read ~/acme-api/notes.md and fix the api'; XSB='check the docs build'
+
+  for c in 'send send' 'send schedule' 'schedule send'; do
+    xsnew; n="fleet-${c% *}, then fleet-${c#* } before it pastes"
+    xsend a "${c% *}" api-fix "$XSA" > "$XS/out.a" & xsa=$!
+    xsend b "${c#* }" docs-pass "$XSB" > "$XS/out.b" & xsb=$!
+    wait "$xsa" "$xsb"
+    is "$n: they did cross"                 "a set,b set,a mark+paste,b paste" "$(paste -sd, "$XS/order")"
+    is "...the first session got its own text"  "$XSA" "$(xsgot api-fix)"
+    is "...and the second got its own"          "$XSB" "$(xsgot docs-pass)"
+    is "...and neither text is left on the server" "up:" "$(xsbufs)"
+  done
+
+  # A paste tmux refuses leaves its buffer: -d deletes one that was pasted.
+  for how in send schedule; do for words in "$XSA" "$XSB"; do
+    xsnew; [ "$words" = "$XSA" ] && n="a marked" || n="an unmarked"
+    out="$(xsend gone "$how" api-fix "$words")"; rc=$?
+    is "fleet-$how, $n paste that fails: tried"  "1"   "$(grep -c '^gone .*paste$' "$XS/order")"
+    is "...its text is not left on the server"     "up:" "$(xsbufs)"
+    [ "$how:$n" = "send:a marked" ] || continue
+    is "...and it still says nothing was typed"    "1:1" "$rc:$(grep -c 'tmux would not take the prompt' <<< "$out")"
+  done; done
+
+  # Stopped with the text set and not pasted.
+  for how in send schedule; do
+    xsnew; xsend stop "$how" api-fix "$XSA" >/dev/null; rc=$?
+    is "fleet-$how, stopped between the two: it ends there" "143:stop set:" "$rc:$(paste -sd, "$XS/order"):$(cat "$XS/got.api-fix")"
+    is "...and its text is not left on the server"          "up:" "$(xsbufs)"
+  done
+  tmux -L cfxsend kill-server 2>/dev/null
+  rm -rf "${XS:?}"
+else
+  skip "two sends at the same moment never swap their text" "tmux or node missing, or mktemp not available"
+fi
+
 # ── 4d5b. the wake must find the INPUT BOX, not the last ❯ on screen ─────────
 # hooks/fleet-event.sh only pastes a worker-finished nudge into master when the composer
 # is empty, or it would submit whatever a human was half-way through typing with the nudge
