@@ -1437,9 +1437,10 @@ LAN-only and does not help from a café.
 > *Notify me about workers too*, off unless turned on, kept as `workers: true` on its
 > subscription record through the same `POST /api/push/subscribe`. A record with no field is
 > off, so the devices that subscribed before the switch existed went quiet about workers when it
-> landed, on purpose. With it off, a device still hears every lead (the master, and a sub-lead:
-> any session a `<sock>.<child>.parent` tag names), a lead's `undelivered` wake, the ghosts,
-> secrets, logins and account notices; a worker's answer and need-you are left out of its list.
+> landed, on purpose. With it off, a device still hears every master, a master's `undelivered`
+> wake, the ghosts, secrets, logins and account notices; a worker's answer and need-you are left out
+> of its list, and so are a sub-lead's (a worker with workers of its own) and the wakes that could
+> not reach it. A permission dialog is the exception, below.
 > The list is made per device in `pushTick` (`deviceSends`), before anything is sent, and the
 > burst window is per device too: a device whose list was empty has spent none of its window, so
 > a lead answering a moment after a worker finished still reaches the device that said no to

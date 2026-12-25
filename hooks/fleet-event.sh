@@ -2530,16 +2530,14 @@ case "${CLAUDE_FLEET_NOTIFIER:-}" in off|none|false) EVENT_QUIET=1 ;; *) EVENT_Q
 # opened. bin/fleet-companion --as leaves <sock>.<slot>.ghost beside the session's markers.
 [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -f "$FLEET_DIR/$SOCK.$SLOT.ghost" ] && EVENT_QUIET=1
 # ~/.config/ghostfleet/popup-workers-off: no popup for a WORKER, whose finish and need-you are its
-# lead's to handle. CLAUDE_FLEET_NOTIFIER=off could not say this: it silences the leads too. Who is
-# a worker is what fleetWorker in bin/fleet-serve.mjs says for the phone: not the master, and not a
-# sub-lead, which is any name a <sock>.<child>.parent tag holds. A claude outside a fleet has no
-# socket and is nobody's worker, so it still pops.
+# lead's to handle. CLAUDE_FLEET_NOTIFIER=off could not say this: it silences the master too. Who is
+# a worker is what fleetWorker in bin/fleet-serve.mjs says for the phone: every session but the
+# master. A SUB-LEAD IS ONE: it used to be let through, so a worker popped on every turn from the
+# moment it spawned a helper. A claude outside a fleet has no socket and is nobody's worker, so it
+# still pops.
 if [ "$EVENT_QUIET" = 0 ] && [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ "$SLOT" != master ] \
    && [ -f "$HOME/.config/ghostfleet/popup-workers-off" ]; then
   EVENT_QUIET=1
-  for _pt in "$FLEET_DIR/$SOCK".*.parent; do
-    [ -f "$_pt" ] && [ "$(head -1 "$_pt" 2>/dev/null)" = "$SLOT" ] && { EVENT_QUIET=0; break; }
-  done
 fi
 if [ "$EVENT_QUIET" = 0 ] \
    && { [ "$EVENT" = "Stop" ] || { [ "$EVENT" = "Notification" ] && [ "$status" = "need-you" ]; }; }; then

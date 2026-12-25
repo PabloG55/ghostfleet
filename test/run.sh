@@ -28457,17 +28457,22 @@ else
     # ── SIX-C: the same device turns workers OFF ──────────────────────────────
     # A worker's need-you then sends nothing, and the master's answer two seconds later still
     # arrives: the tick that had nothing for this device spent none of its window (the debounce is
-    # 4s here). The rest of the filter is the table in "push: a device that said no to workers".
+    # 4s here). A SUB-LEAD finishes in the same scan (a session api-7 reports to, by the tag
+    # fleet-spawn writes): it is a worker to this switch, and used to buzz here on every turn.
+    # The rest of the filter is the table in "push: a device that said no to workers".
     curl -s -o /dev/null -m2 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
       --data "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));j.workers=false;console.log(JSON.stringify(j))' "$PU/sub-ok.json")" "$PUBASE/api/push/subscribe"
     is "workers off is stored on the record (no field: off is the absence)" '["none"]' "$(pu_rec)"
     : > "$PU/ok.jsonl"; sleep 6
+    printf 'api-lead\n' > "$PU/home/.claude/fleet/cf-demo.api-7.parent"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
+    pu_status "$PU/home/.claude/fleet" l1 cf-demo api-lead working
     pu_status "$PU/home/.claude/fleet" m0 cf-demo master working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
+    pu_status "$PU/home/.claude/fleet" l1 cf-demo api-lead ready
     sleep 2
-    is "OFF: a worker's need-you sends nothing to that device"   "0" "$(pu_lines "$PU/ok.jsonl")"
+    is "OFF: a worker's need-you and a sub-lead's answer send nothing to that device" "0" "$(pu_lines "$PU/ok.jsonl")"
     pu_status "$PU/home/.claude/fleet" m0 cf-demo master ready
     if pu_wait "$PU/ok.jsonl" 1; then
       is "OFF: the master's answer right after still arrives, and alone" '{"v":1,"kind":"answer","n":1,"at":AT,"sessions":[{"project":"demo","session":"master","kind":"answer"}]}' \
@@ -31555,9 +31560,9 @@ fi
 # the phone finds its own row by, asked of the client's code and the daemon's. The live half (a
 # real daemon, a fake push service, the subscribe route) is in "push tells a phone" above. Watched
 # red with the filter taken out of deviceSends, with `workers` read as truthy, with no field read as
-# on, with the sub-lead tags ignored, with the ghosts' sessions counted as workers, with one shared
+# on, with a sub-lead let through again, with the ghosts' sessions counted as workers, with one shared
 # debounce stamp, and with the daemon hashing a device id differently from the phone.
-group "push: a device that said no to workers hears its leads, ghosts and secrets, and no worker"
+group "push: a device that said no to workers hears its masters, ghosts and secrets, and no worker or sub-lead"
 if command -v node >/dev/null 2>&1; then
   PW="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/push-workers-check.mjs" > "$PW/out" 2> "$PW/err"
@@ -48424,11 +48429,13 @@ if command -v jq >/dev/null 2>&1; then
   is "WSL, fleet worker, done -> the Windows toast"       "powershell.exe" "$(gpfire w1 Stop '' wsl)"
   is "WSL, ghost, done -> no toast"                       ""          "$(gpfire gw Stop '' wsl)"
   is "WSL, ghost, needs you -> no toast"                  ""          "$(gpfire gw Notification 'Claude needs your permission to use Bash' wsl)"
-  # WORKERS SILENCED, LEADS NOT (popup-workers-off). The rows above are the other half: without
-  # the file the same w1 pops. A session with no socket is outside every fleet and still pops.
-  mkdir -p "$GP/home/.config/ghostfleet"; : > "$GP/home/.config/ghostfleet/popup-workers-off"
+  # WORKERS SILENCED, THE MASTER NOT (popup-workers-off). The rows above are the other half:
+  # without the file the same w1 pops, and so does a sub-lead (a session another one reports to),
+  # which with the file is a worker like any other: it used to pop on every turn. A session with no
+  # socket is outside every fleet and still pops.
   printf 'sublead\n' > "$GP/fleet/cf-gp.kid.parent"
-  printf 'w1\n' > "$GP/fleet/cf-other.kid.parent"       # a sub-lead on ANOTHER socket is not one here
+  is "no file: a sub-lead, done -> the popup"             "osascript" "$(gpfire sublead Stop '')"
+  mkdir -p "$GP/home/.config/ghostfleet"; : > "$GP/home/.config/ghostfleet/popup-workers-off"
   is "workers off: a worker, done -> no popup"            ""          "$(gpfire w1 Stop '')"
   is "workers off: a worker, needs you -> no popup"       ""          "$(gpfire w1 Notification 'Claude needs your permission to use Bash')"
   is "workers off: ...and its status is still recorded"   "need-you"  "$(jq -r .status "$GP/fleet/s-w1.json" 2>/dev/null)"
@@ -48436,7 +48443,10 @@ if command -v jq >/dev/null 2>&1; then
   is "workers off: WSL, a worker, done -> no toast"       ""          "$(gpfire w1 Stop '' wsl)"
   is "workers off: the master, done -> the popup"         "osascript" "$(gpfire master Stop '')"
   is "workers off: the master, needs you -> the popup"    "osascript" "$(gpfire master Notification 'Claude needs your permission to use Bash')"
-  is "workers off: a sub-lead, done -> the popup"         "osascript" "$(gpfire sublead Stop '')"
+  is "workers off: a sub-lead, done -> no popup"          ""          "$(gpfire sublead Stop '')"
+  is "workers off: a sub-lead, needs you -> no popup"     ""          "$(gpfire sublead Notification 'Claude needs your permission to use Bash')"
+  is "workers off: ...and its status is still recorded"   "need-you"  "$(jq -r .status "$GP/fleet/s-sublead.json" 2>/dev/null)"
+  is "workers off: a ghost, needs you -> no popup, as without the file" "" "$(gpfire gw Notification 'Claude needs your permission to use Bash')"
   : > "$GP/calls"
   printf '{"hook_event_name":"Stop","session_id":"s-solo","cwd":"%s","message":""}' "$GP/home" \
     | env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT HOME="$GP/home" PATH="$GP/stub:$PATH" \

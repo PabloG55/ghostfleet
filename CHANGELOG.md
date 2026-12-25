@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
+*Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
+started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a
+project's master and your ghosts reach that phone with an answer or a need, and only a master pops up on
+that desktop. A permission dialog still reaches the phone whoever is stopped on it. See
+[Notifications](docs/OPERATIONS.md#notifications).
+
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about
@@ -79,10 +86,10 @@ requires checks on each PR itself, a batch replaces them only with `--admin`, wh
 past a check that is still running or never ran, and never past one that failed on the PR itself. See
 [Batched PRs](docs/ORCHESTRATION.md#batched-prs--several-reviewed-prs-through-one-ci-run).
 
-**Desktop popups for the leads only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a
-worker raises when it finishes or needs something; its lead is still told, and the lead's own popups
-still reach you. Off unless you create the file. See
-[Notifications](docs/OPERATIONS.md#notifications).
+**Desktop popups for the master only.** `touch ~/.config/ghostfleet/popup-workers-off` stops the popup a
+worker raises when it finishes or needs something, a worker with workers of its own included; its lead's
+inbox and wake work as before, and the master's own popups still reach you. Off unless you create the
+file. See [Notifications](docs/OPERATIONS.md#notifications).
 
 **On Linux, a running session's conversation is found, so its lead can be given a fresh start.**
 `fleet-rotate <lead> --status` said "has no conversation to measure" about every lead that was running,
