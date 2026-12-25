@@ -10,8 +10,13 @@ the detail, and every entry here names the PR that carries the argument.
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a
 project's master and your ghosts reach that phone with an answer or a need, and only a master pops up on
-that desktop. A permission dialog still reaches the phone whoever is stopped on it. See
-[Notifications](docs/OPERATIONS.md#notifications).
+that desktop. See [Notifications](docs/OPERATIONS.md#notifications).
+
+**...and a worker's permission dialog goes to its lead first.** With *Notify me about workers too* off, that
+phone is no longer sent a worker's permission dialog its lead was woken for: the lead tells you if it is
+yours to answer. It is still sent whenever the lead was not told, because waking leads is off (as it is on a
+new install), the lead is not running, or the wake did not get through within half a minute. The dialog is on
+the phone's list of dialogs either way, and a master's or a ghost's is sent as before.
 
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even

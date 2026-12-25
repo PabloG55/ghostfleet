@@ -306,6 +306,8 @@ done
 rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" 2>/dev/null
 # the display label too, or a session that reuses this name inherits a stranger's title
 rm -f "$FLEET_DIR/$SOCK.$SESSION.label" 2>/dev/null
+# who was told of its last need-you (hooks/fleet-event.sh): it speaks for that session's dialog only
+rm -f "$FLEET_DIR/$SOCK.$SESSION.needyou.wake" 2>/dev/null
 # and the ghost mark, or a fleet session that reuses this name would go silent
 rm -f "$FLEET_DIR/$SOCK.$SESSION.ghost" 2>/dev/null
 # its parent tag (a name-reuser must not report to somebody else's sub-lead) and, for a

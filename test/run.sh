@@ -32116,15 +32116,22 @@ fi
 # THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
 # sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again
 # when their record changes, one push per dialog, a payload with the tool as an enum word and no
-# command, the workers switch not swallowing it, and no paired session reaching the list or the answer.
+# command, which device it goes to, and no paired session reaching the list or the answer.
+# A WORKER'S IS ITS LEAD'S FIRST (test/helpers/lead-told-check.mjs): a device with workers off is sent
+# it only when the lead's wake for that dialog did not land. That table fires the real hook under each
+# setting of notify-lead and asks the daemon's functions what the record it left means, so the two
+# cannot drift. Watched red on the code that always sent it (20 of 34), with every dialog filtered
+# (21), with the wake recorded when due and not when landed, with any dialog's record taken for this
+# one's, with a record outliving its need-you, with the copy pushing the original out of a hold, and
+# with a dialog held again on every scan for a device that no longer wanted it.
 # THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
 # the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
 # need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
 # 409 with nothing typed, and the push for a dialog that appeared rings once over several scans.
 # Watched red: with the debounce taken out of askEvents (a push every scan), with need-you no longer
 # required (a working pane captured and listed), with a sign-in counted as an ask, with Claude's tool
-# label sent in the payload, with `permission` filtered by the workers switch, and with the cache not
-# dropped after an answer (the answered dialog stayed on the card).
+# label sent in the payload, and with the cache not dropped after an answer (the answered dialog
+# stayed on the card).
 group "permission dialogs reach the phone: a card, one push per dialog, Approve answers it, a stale tap is refused"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   PK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -32134,8 +32141,14 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PK/out"
+  node "$ROOT/test/helpers/lead-told-check.mjs" > "$PK/told" 2> "$PK/told.err"
+  is "lead-told-check ran"           "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(grep -c "$US" "$PK/told")" -ge 41 ] && echo yes || echo "no: $(grep -c "$US" "$PK/told") rows; $(tail -3 "$PK/told.err" | tr '\n' ' ' | cut -c1-200)")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/told"
 
-  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo"
+  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo" "$PK/bin"
   printf 'off\n' > "$PK/home/.config/ghostfleet/local-trust"
   printf 'acme-api\t%s\twork\n' "$PK/repo" > "$PK/home/.config/ghostfleet/projects"
   printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
@@ -32165,11 +32178,11 @@ SH
   node "$ROOT/test/helpers/push-probe.mjs" --port "$PKOK" --status 201 --sub "$PK/sub.json" --out "$PK/ok.jsonl" > "$PK/probe.log" 2>&1 &
   SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
   wait_for 10 "the fake push service" '[ -s "$PK/sub.json" ]' || true
-  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and its
-  # dialog must reach this device all the same.
+  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and nobody
+  # was told of its dialog (no hook ran for it), so it must reach this device all the same.
   node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
     c.rate={window:60,read:4000,write:4000,auth:4000};
-    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5,lead_grace:3};
     c.clients=[...(c.clients||[]),{id:"pocket",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
     fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$PK/serve.json" "$PK/sub.json"
   pk > "$PK/serve.log" 2>&1 &
@@ -32203,6 +32216,37 @@ SH
       console.log(typeof r === 'string' ? r : r.text);" 2>&1)"
     is "an agent's fleet_answer on the dialog is refused"             "1" "$(grep -c 'REFUSED' <<< "$pk_mcp" || true)"
     is "...and the dialog is still waiting for the owner"             "0" "$(tmux -L cf-acme-api capture-pane -p -t d4 2>/dev/null | grep -c ANSWERED || true)"
+    # ITS LEAD FIRST, end to end: the real hook, a master to wake, and a stand-in fleet-send that
+    # confirms a wake or fails it. d5's lead is woken: no push, and the dialog is on the phone's list
+    # all the same. d6's wake fails: its dialog arrives. d7 asks while d6's push still holds the burst
+    # window, and nobody is woken for it: it waits the window out, where a straggler is dropped.
+    : > "$PK/home/.config/ghostfleet/notify-lead"
+    pk_rule="$(printf '─%.0s' $(seq 1 40))"; printf '%s\n❯ \n%s\n' "$pk_rule" "$pk_rule" > "$PK/empty.txt"
+    printf '#!/bin/sh\nexit "$(cat "%s/rc")"\n' "$PK" > "$PK/bin/fleet-send"; chmod +x "$PK/bin/fleet-send"
+    tmux -L cf-acme-api new-session -d -s master -x 100 -y 30 "clear; cat '$PK/empty.txt'; sleep 600" 2>/dev/null
+    pk_hook() { printf '{"hook_event_name":"Notification","session_id":"%s","cwd":"%s","transcript_path":"","message":"Claude needs your permission","notification_type":"permission_prompt"}' "$1" "$PK/repo" \
+      | env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$PK/home" CLAUDE_FLEET_DIR="$PK/home/.claude/fleet" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT="$1" \
+          CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_WAKE_RETRY=1 PATH="$PK/bin:$PATH" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+    pk_has() { node -e 'const fs=require("fs");console.log(fs.readFileSync(process.argv[1],"utf8").split("\n").filter(Boolean).flatMap(l=>JSON.parse(l).payload.sessions||[]).filter(s=>s.kind==="permission"&&s.session===process.argv[2]).length)' "$PK/ok.jsonl" "$1"; }
+    pk_pane d5 claude-permission-dashed.txt; pk_pane d6 claude-permission-dashed-56col.txt; pk_pane d7 claude-permission-bash.txt
+    wait_for 5 "the three dialogs" 'pane_has cf-acme-api "Do you want to proceed" d5 && pane_has cf-acme-api "Do you want to proceed" d6 && pane_has cf-acme-api "Do you want to proceed" d7' || true
+    echo 0 > "$PK/rc"; pk_hook d5
+    wait_for 10 "d5's wake" 'grep -q "^landed" "$PK/home/.claude/fleet/cf-acme-api.d5.needyou.wake" 2>/dev/null' || true
+    echo 1 > "$PK/rc"; pk_hook d6
+    wait_for 20 "d6's push" '[ "$(pk_has d6)" -ge 1 ]' || true
+    rm -f "$PK/home/.config/ghostfleet/notify-lead"; pk_hook d7
+    wait_for 15 "d7's push" '[ "$(pk_has d7)" -ge 1 ]' || true
+    is "a wake that failed: the dialog reaches a phone with workers off, once" "1" "$(pk_has d6)"
+    is "nobody woken, inside another push's window: it waits and arrives, once" "1" "$(pk_has d7)"
+    is "a dialog whose lead was woken: that phone is sent nothing"             "0" "$(pk_has d5)"
+    pk_code="$(pk enroll asks-list | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')"
+    pk_list="$(node --input-type=module -e "
+      import { Authenticator } from '$ROOT/test/helpers/serve-client.mjs';
+      const a = new Authenticator({ rpId: 'localhost', origin: '$PKBASE' });
+      await a.enroll('$PKBASE', '$pk_code');
+      const r = await a.api('$PKBASE', 'GET', '/api/asks');
+      console.log((r.json.asks || []).map(x => x.session).filter(s => /^d[567]$/.test(s)).sort().join(' '));" 2>&1 | tail -1)"
+    is "...and it is on the phone's list, beside the two that were sent"       "d5 d6 d7" "$pk_list"
   fi
   kill "$PK_PID" 2>/dev/null; wait "$PK_PID" 2>/dev/null
   tmux -L cf-acme-api kill-server 2>/dev/null
