@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
+button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
+waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you
+changed: every step is checked when its turn comes as it would be alone, the first that is held, refused or
+not plainly done stops the rest, and what did not run never runs by itself, after your yes either. A ghost
+that is running gets it the next time it starts. The Mac's screen helper is the same, so your two switches
+stay as they are. See [Use the screen](docs/ghosts.md#use-the-screen).
+
 **A Status page says which project needs you.** One row per project, in the order they need you: waiting on
 you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many
 sessions are working, the PRs merged in eight weeks and how long they take, the open ones with their CI, and

@@ -1318,7 +1318,7 @@ const dids = () => asked.filter(a => a.body.did).map(a => a.body.did);
   const init = await m.rpc('initialize', { protocolVersion: '2025-06-18' });
   is('the tool answers initialize as an MCP server named ghost-screen', 'ghost-screen', init.result?.serverInfo?.name);
   const list = await m.rpc('tools/list');
-  is('it offers windows, focus, look, tree, click, type, watch and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', ...(process.platform === 'darwin' ? ['open'] : []), 'watch', 'done'],
+  is('it offers windows, focus, look, tree, click, type, steps, watch and done, and on a Mac open', ['windows', 'focus', 'look', 'tree', 'click', 'type', 'steps', ...(process.platform === 'darwin' ? ['open'] : []), 'watch', 'done'],
      (list.result?.tools || []).map(t => t.name));
   // WHICH BROWSER: a ghost with one of its own does the web there (its section says so), and both tools
   // have an `open`. What the screen says of its own must not send that ghost to the owner's browser.

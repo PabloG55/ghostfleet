@@ -46972,6 +46972,34 @@ else
   skip "Ghosts: never inside a password manager" "node missing"
 fi
 
+# ── Ghosts: several steps in one call ──
+# test/helpers/ghost-steps-check.mjs: lib/ghost-screen.mjs settled and steps, and mcp/ghost-screen.mjs's Stop,
+# against a made-up desk that moves (test/helpers/screen-desk.mjs) and the real guard. No window of this
+# computer is used. A page read just after a press said "Checking…", and the ghost took a turn to read it
+# again; and a call of several steps is a way past every rule that is asked once a call, if one of them is
+# not asked again. What it holds: the wait is counted from the press and has a cap, and a stopwatch, a
+# spinner and a video are said not to have settled; the server is asked for each step, word for word, what a
+# call of its own asks, before and after; a password manager, a send, a payment, a delete, a missing server,
+# the person's Esc, their typing and their mouse each stop it in the middle and as its last step, and a
+# window that changes between two steps does; a yes is for one step; one Esc, and one Stop, at every request
+# of a call. Both ways: beside each is a call that goes through to its end.
+# Watched red one break at a time, 38 of them, each rule here broken on its own.
+group "Ghosts: several steps in one call are each checked as their own, and a window is let settle after a press"
+if command -v node >/dev/null 2>&1; then
+  GQ="$(mktemp -d "$TEST_RUNS.$$.gq.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-steps-check.mjs" "$GQ" > "$GQ/rows" 2> "$GQ/err"
+  is "steps helper exits cleanly" "0" "$?"
+  is "steps helper: no errors" "" "$(cat "$GQ/err")"
+  is "steps helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GQ/rows")" -ge 60 ] && echo yes || echo "no: $(wc -l < "$GQ/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GQ/rows"
+  rm -rf "$GQ"
+else
+  skip "Ghosts: several steps in one call" "node missing"
+fi
+
 # ── Ghosts: a step that is the owner's ──
 # test/helpers/ghost-watch-check.mjs: lib/ghost-watch.mjs, which looks at a page while the owner does a
 # step on it and has the ghost woken when it moves on, in both tool sets: a window through
