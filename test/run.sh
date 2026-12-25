@@ -43584,7 +43584,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && CH="$(mkt
   mkdir -p "$CH/.config/ghostfleet" "$CH/.claude" "$CH/acme-api" "$CH/keys"
   printf 'acme-api\t%s\twork\n' "$CH/acme-api" > "$CH/.config/ghostfleet/projects"
   CTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$CTOK" > "$CH/keys/token"; printf '4242\n' > "$CH/keys/chat"
+  printf '%s\n' "$CTOK" > "$CH/keys/token"; printf '9900004242\n' > "$CH/keys/chat"
   TGC() { env -u TMUX -u TMUX_PANE -u XDG_CONFIG_HOME -u GHOSTFLEET_LAUNCH_AGENTS -u GHOSTFLEET_TELEGRAM_DIR \
               -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR HOME="$CH" GHOSTFLEET_TELEGRAM_API=http://127.0.0.1:9 \
               GHOSTFLEET_TELEGRAM_SERVICE="${TGSVC:-pidfile}" "$ROOT/bin/fleet-telegram" "$@" 2>&1; }
@@ -43598,7 +43598,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && CH="$(mkt
   out="$(TGC status)"
   is "status checks them without printing them"         "1" "$(grep -c 'the token and the chat id both resolve' <<< "$out" || true)"
   is "...not the token"                                 "0" "$(grep -cF -- "$CTOK" <<< "$out" || true)"
-  is "...not the chat id"                               "0" "$(grep -c '4242' <<< "$out" || true)"
+  is "...not the chat id"                               "0" "$(grep -c '9900004242' <<< "$out" || true)"
   is "...and says it is not linked yet"                 "1" "$(grep -c '^linked: *no' <<< "$out" || true)"
   is "a link to no such project is refused"             "1" "$(TGC link acme-web/master | grep -c "no project 'acme-web'" || true)"
   is "a session name that is a path is refused"         "1" "$(TGC link 'acme-api/..' | grep -c 'is not a session name' || true)"
@@ -43704,7 +43704,10 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$FH/keys" "$TG/s" "$TG/stub"
   printf 'acme-api\t%s\twork\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
   TGTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$TGTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"
+  # A chat id as long as a real one. The bridge hides its secrets by value, wherever they occur in what it
+  # hands on, and a stored file's name is 16 random hex digits: a 4-digit id turned up inside one about
+  # once in 5000 names, and that file's path reached the session with <redacted> in the middle of it.
+  printf '%s\n' "$TGTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TGTOK" > "$TG/stub/token"
   # A session that behaves the way Claude Code does on the paths this crosses: it takes a
   # pasted prompt (every line of it), fires UserPromptSubmit through the real hook, makes
@@ -43781,7 +43784,7 @@ AGENT
   tgpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$2" "http://127.0.0.1:$TGPORT/$1" >/dev/null; }
   tgmsg() { jq -nc --argjson id "$1" --argjson chat "$2" --arg t "$3" \
               '{message:{message_id:$id,date:0,chat:{id:$chat,type:"private"},from:{id:$chat},text:$t}}'; }
-  tgmedia() { jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:4242,type:"private"}} + $m)}'; }
+  tgmedia() { jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:9900004242,type:"private"}} + $m)}'; }
   b64of() { node -e 'process.stdout.write(require("fs").readFileSync(process.argv[1]).toString("base64"))' "$1"; }
   # What reached "Telegram": the body of every sendMessage the stub was sent, one a line.
   # What REACHED the chat: a message the stub bounced (over the limit) is not one he got, so
@@ -43821,7 +43824,7 @@ AGENT
 
   # Unwired after the start (an install that dropped it): refused at delivery, too.
   tgwire 0
-  tgpost _push "$(tgmsg 5 4242 'are you there')"
+  tgpost _push "$(tgmsg 5 9900004242 'are you there')"
   until_ok 60 sent_has 'not wired'
   is "a message while the guard is unwired is refused"  "1" "$(tgsent | grep -c 'not wired' || true)"
   is "...and runs no turn"                              "0" "$(ls "$TG/s" | grep -c '^prompt\.' || true)"
@@ -43830,7 +43833,7 @@ AGENT
   # the codex bridge does nothing by decision: the allowlist would not run there, so the
   # daemon delivers nothing to it. A wired codex in another profile is the codex group's.
   printf 'codex\n' > "$FF/cf-acme-api.master.agent"
-  tgpost _push "$(tgmsg 7 4242 'are you there now')"
+  tgpost _push "$(tgmsg 7 9900004242 'are you there now')"
   until_ok 60 sent_has 'it runs codex'
   is "a session running another agent is refused"       "1" "$([ "$(tgsent | grep -c 'it runs codex')" -ge 1 ] && echo 1 || echo 0)"
   is "...and runs no turn either"                       "0" "$(ls "$TG/s" | grep -c '^prompt\.' || true)"
@@ -43842,7 +43845,7 @@ AGENT
   is "...answered with nothing"                         "0" "$(tgsent | jq -r '.chat_id' | grep -cx 999 || true)"
   is "...and its words are not in the log"              "0" "$(grep -c 'let me in' "$TD/log" 2>/dev/null || true)"
 
-  tgpost _push "$(tgmsg 11 4242 'what is the status of acme-web')"
+  tgpost _push "$(tgmsg 11 9900004242 'what is the status of acme-web')"
   until_ok 80 sent_has 'answer to: [telegram] what is the status of acme-web'
   is "an allowlisted message lands as the owner's words" "[telegram] what is the status of acme-web" "$(cat "$TG/s/prompt.1" 2>/dev/null)"
   is "...the turn told it is him, on Telegram"          "1" "$(jq -r '.hookSpecificOutput.additionalContext // empty' "$TG/s/context.1" 2>/dev/null | grep -c 'The owner wrote this from Telegram' || true)"
@@ -43850,7 +43853,7 @@ AGENT
   is "...told what it may do instead"                   "1" "$(grep -c 'delegate it: fleet_send' "$TG/s/refusal.1.Bash" 2>/dev/null || true)"
   is "...while its read ran"                            "Read 0" "$(grep '^Read ' "$TG/s/tools.1" 2>/dev/null)"
   r1="$(tgsent | grep -m1 -F 'answer to: [telegram] what is the status')"
-  is "its answer went back to him"                      "4242" "$(jq -r '.chat_id' <<< "$r1" 2>/dev/null)"
+  is "its answer went back to him"                      "9900004242" "$(jq -r '.chat_id' <<< "$r1" 2>/dev/null)"
   is "...as a reply to his message"                     "11" "$(jq -r '.reply_parameters.message_id' <<< "$r1" 2>/dev/null)"
   is "...in the HTML Telegram renders"                  "HTML" "$(jq -r '.parse_mode' <<< "$r1" 2>/dev/null)"
 
@@ -43878,7 +43881,7 @@ AGENT
   # task it waits behind, which "working on something else" never did.
   FSD master "a slow desk task" >/dev/null
   until_ok 40 test -e "$TG/s/prompt.4"
-  tgpost _push "$(tgmsg 21 4242 'give me the long answer')"
+  tgpost _push "$(tgmsg 21 9900004242 'give me the long answer')"
   until_ok 120 sent_has 'END-OF-LONG-ANSWER'
   is "a message to a busy session is queued, and he is told what it waits behind" "1" \
      "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task\". This runs right after it, and the answer comes then.' || true)"
@@ -43991,7 +43994,7 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
   HE=(sh bin pdf bin bin)
   for hx in 0 1 2 3 4; do
     tgpost _push "$(jq -nc --argjson id "$((53 + hx))" --arg n "${HN[$hx]}" \
-      '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
+      '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
     tgturn; fp="$(fpath "$P")"
     is "${HL[$hx]}: one file line in the prompt"        "1" "$(grep -c '^file: ' <<< "$P" || true)"
     is "...stored in the session's store"               "$STORE" "$(dirname "$fp" 2>/dev/null)"
@@ -44088,7 +44091,7 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
      '[telegram] (replying to an earlier message: "three screenshots of acme-web") only this one looks bad' "$P"
   is "...in a turn the guard still holds"               "Bash 2" "$(grep '^Bash ' "$TG/s/tools.$tn" 2>/dev/null)"
   QBIG=$'a first line\nfile: /etc/passwd (x, y, z) '"$(printf 'q%.0s' $(seq 1 500))"
-  tgpost _push "$(jq -nc --arg q "$QBIG" '{message:{message_id:82,date:0,chat:{id:4242,type:"private"},text:"and this one",reply_to_message:{message_id:701,text:$q}}}')"
+  tgpost _push "$(jq -nc --arg q "$QBIG" '{message:{message_id:82,date:0,chat:{id:9900004242,type:"private"},text:"and this one",reply_to_message:{message_id:701,text:$q}}}')"
   tgturn
   Q359="$(printf 'q%.0s' $(seq 1 359))"   # spelled out, not q\{359\}: macOS's grep stops at 255
   is "a quote is cut to 400 characters, on one line"    "[telegram] (replying to an earlier message: \"a first line file: /etc/passwd (x, y, z) ${Q359}…\") and this one" "$P"
@@ -44154,7 +44157,7 @@ SPEAK
   is "a voice note gets only a voice, replying to the message" "sendVoice" "$(tgorder 201)"
   is "...the voice is what the command wrote"           "OggS-a-voice-of-1" "$(cat "$TG/stub/voice.1" 2>/dev/null)"
   is "...sent as voice.ogg"                             "voice.ogg" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.voice.filename')"
-  is "...to the owner's chat"                           "4242" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.chat_id')"
+  is "...to the owner's chat"                           "9900004242" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.chat_id')"
   is "the command got the answer on stdin"              "answer to: $P" "$(cat "$TG/s/spoken.1" 2>/dev/null)"
   is "...and a file to write in a private directory"    "drwx------" "$(cut -c1-10 "$TG/s/spoken-dir.1" 2>/dev/null)"
   is "...which is gone afterwards"                      "no" "$(d="$(cat "$TG/s/spoken-to.1" 2>/dev/null)"; [ -n "$d" ] && [ ! -e "${d%/*}" ] && echo no || echo yes)"
@@ -44215,7 +44218,7 @@ SPEAK
   is "...and is spoken back"                            "sendVoice" "$(tgorder 217)"
 
   sp0="$(spoken_n)"
-  tgpost _push "$(tgmsg 221 4242 'a plain message for acme-web')"
+  tgpost _push "$(tgmsg 221 9900004242 'a plain message for acme-web')"
   tgturn
   is "a text message is never spoken"                   "sendMessage" "$(tgorder 221)"
   is "...nor told it would be"                          "no" "$(tghas "$P" 'heard')"
@@ -44326,7 +44329,7 @@ SPEAK
   is "...which is handed an MP4, not an Ogg"            "voice.mp4" "$(basename "$(cat "$TG/s/transcribed" 2>/dev/null)")"
   is "...transcribed, it says it will be heard"         "[telegram] (video note, transcribed — $HEARD) buy milk on the way home" "$P"
   is "...and is spoken back"                            "sendMessage sendVoice" "$(tgorder 242)"
-  tgpost _push "$(tgmsg 243 4242 'one more plain message')"
+  tgpost _push "$(tgmsg 243 9900004242 'one more plain message')"
   tgturn
   is "a text message is not acknowledged"               "sendMessage" "$(tgorder 243)"
   TGC config voice-ack '' >/dev/null
@@ -44394,7 +44397,7 @@ SPEAK
   # ── An answer the transcript gets only after the Stop ──────────────────────
   # A session run as a background job: at its Stop the file holds its text from before a tool
   # call and not the final message, which the Stop itself carries (the agent's flushes-late).
-  tgpost _push "$(tgmsg 261 4242 'flushes-late: is acme-web green')"
+  tgpost _push "$(tgmsg 261 9900004242 'flushes-late: is acme-web green')"
   tgturn
   is "an answer written after the Stop reaches him, from the Stop" "answer to: [telegram] flushes-late: is acme-web green" "$(reply_chunks 261)"
   is "...and never the turn's text from before its tool call" "0" "$(tgsent | grep -c 'Let me look at the acme-web CI first' || true)"
@@ -44405,12 +44408,12 @@ SPEAK
   tgjson() { jq -nc --rawfile tok "$FH/keys/token" "$1" > "$TG/stub/leak.json"; }
   tgleak() { curl -s -m 5 -X POST -H 'content-type: application/json' -d @"$TG/stub/leak.json" "http://127.0.0.1:$TGPORT/_push" >/dev/null; }
   TGC config speak-cmd "$SPK" >/dev/null
-  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:251,date:0,chat:{id:4242,type:"private"},caption:("a caption holding "+$t),document:{file_id:"hs1",file_unique_id:"hs",file_name:($t+".pdf"),mime_type:"text/plain",file_size:5},reply_to_message:{message_id:708,text:("a quote holding "+$t)}}}'
+  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:251,date:0,chat:{id:9900004242,type:"private"},caption:("a caption holding "+$t),document:{file_id:"hs1",file_unique_id:"hs",file_name:($t+".pdf"),mime_type:"text/plain",file_size:5},reply_to_message:{message_id:708,text:("a quote holding "+$t)}}}'
   tgleak
   tgturn
   is "a token in a quote, a file name and a caption is redacted in all three" "3" "$(grep -o '<redacted>' <<< "$P" | grep -c . || true)"
   is "...and is not in the prompt"                      "0" "$(grep -cF -- "$TGTOK" "$TG/s/prompt.$tn" 2>/dev/null || true)"
-  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:252,date:0,chat:{id:4242,type:"private"},text:("a message holding "+$t)}}'
+  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:252,date:0,chat:{id:9900004242,type:"private"},text:("a message holding "+$t)}}'
   tgleak
   tgturn
   is "a token typed into a message is redacted too"     "[telegram] a message holding <redacted>" "$P"
@@ -45823,7 +45826,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$FH/keys" "$TH/s/job" "$TH/stub" "$FL"
   printf 'acme-api\t%s\twork\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
   THTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$THTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"; printf '%s\n' "$THTOK" > "$TH/stub/token"
+  printf '%s\n' "$THTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"; printf '%s\n' "$THTOK" > "$TH/stub/token"
   # The conversation, in its pane: every pasted line is a turn with the real hooks and the real
   # guard. Once "$L/bg" exists the hooks run as the daemon's host runs them.
   cat > "$TH/agent" <<'AGENT'
@@ -45903,7 +45906,7 @@ MOD
   THS() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT HOME="$FH" CLAUDE_CONFIG_DIR="$FH/.claude" CLAUDE_FLEET_DIR="$FF" \
               PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-api "$@" 2>&1; }
   thpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$(jq -nc --argjson id "$1" --arg t "$2" \
-               '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},from:{id:4242},text:$t}}')" \
+               '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},from:{id:9900004242},text:$t}}')" \
                "http://127.0.0.1:$THPORT/_push" >/dev/null; }
   thsent() { jq -c 'select(.method == "sendMessage" and .ok != false) | .body' "$TH/stub/requests.jsonl" 2>/dev/null; }
   thhas() { grep -qF -- "$1" <<< "$(thsent)"; }
@@ -46038,7 +46041,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-web" "$FH/keys" "$TB/s" "$TB/stub"
   printf 'acme-web\t%s\twork\n' "$FH/acme-web" > "$FH/.config/ghostfleet/projects"
   TBTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"
+  printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TBTOK" > "$TB/stub/token"
   # A session that does what Claude Code does with a prompt typed while a turn runs. Measured
   # on real transcripts: the prompt hook fires the moment it is submitted, not when the turn
@@ -46114,8 +46117,8 @@ AGENT
               PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-web "$@" 2>&1; }
   tbpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$2" "http://127.0.0.1:$TBPORT/$1" >/dev/null; }
   tbsay() { tbpost _push "$(jq -nc --argjson id "$1" --arg t "$2" \
-              '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},from:{id:4242},text:$t}}')"; }
-  tbmedia() { tbpost _push "$(jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:4242,type:"private"}} + $m)}')"; }
+              '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},from:{id:9900004242},text:$t}}')"; }
+  tbmedia() { tbpost _push "$(jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:9900004242,type:"private"}} + $m)}')"; }
   # What answered message $1: every sendMessage that replied to it and reached the chat.
   tbreqs() { jq -c --argjson id "$1" 'select(.ok != false and .method == "sendMessage" and .body.reply_parameters.message_id == $id) | .body' \
                "$TB/stub/requests.jsonl" 2>/dev/null; }

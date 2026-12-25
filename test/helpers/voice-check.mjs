@@ -62,7 +62,7 @@ try {
   const bot = `7:${crypto.randomBytes(20).toString('hex')}`;
   fs.writeFileSync(path.join(stub, 'token'), bot);
   const keys = path.join(h.home, 'keys'); fs.mkdirSync(keys);
-  fs.writeFileSync(path.join(keys, 'token'), bot); fs.writeFileSync(path.join(keys, 'chat'), '4242');
+  fs.writeFileSync(path.join(keys, 'token'), bot); fs.writeFileSync(path.join(keys, 'chat'), '9900004242');
   child(path.join(HERE, 'telegram-stub.mjs'), [stub], h.env, path.join(T, 'stub.log'));
   if (!(await until(() => !!read(path.join(stub, 'port'))))) throw new Error('stub did not start');
   h.env.GHOSTFLEET_TELEGRAM_API = `http://127.0.0.1:${read(path.join(stub, 'port')).trim()}`;
