@@ -21329,13 +21329,16 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
   cat > "$XS/bin/tmux" <<'SHIM'
 #!/usr/bin/env bash
 verb="" mark=""
-for a in "$@"; do case "$a" in set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; esac; done
+for a in "$@"; do case "$a" in
+  set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; send-keys) echo "$XS_ROLE" >> "$XS/keys" ;;
+esac; done
 held() { for _ in $(seq 1 200); do grep -q "$1" "$XS/order" && return; sleep 0.05; done; }
 case "$XS_ROLE:$verb" in
   b:set)      held '^a set$' ;;
   a:*paste)   held '^b set$' ;;
   b:*paste)   held '^a .*paste$' ;;
   gone:*paste) set -- "${@:1:$#-1}" no-such-session ;;     # the paste's own target, the last word
+  full:set)    set -- "$@" one-word-too-many ;;            # tmux's own refusal of the words
 esac
 "$XS_TMUX" "$@"; rc=$?
 [ -z "$verb" ] || echo "$XS_ROLE $verb" >> "$XS/order"
@@ -21359,14 +21362,19 @@ AGENT
     for _ in $(seq 1 50); do grep -q '❯' <<< "$(tmux -L cfxsend capture-pane -p -t "$s" 2>/dev/null)" && break; sleep 0.1; done
   done
   # What an earlier case left behind is that case's red, not the next one's.
-  xsnew() { local b; : > "$XS/order"; : > "$XS/got.api-fix"; : > "$XS/got.docs-pass"
+  xsnew() { local b; for b in order keys got.api-fix got.docs-pass; do : > "$XS/$b"; done
+            rm -f "${XS:?}/fleet/cfxsend".*
             for b in $(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null); do tmux -L cfxsend delete-buffer -b "$b"; done; }
-  xsend() {   # <role> <send|schedule> <session> <words>
+  xsend() {   # <role> <send|ask|drain|schedule> <session> <words>
     local role="$1" how="$2"; shift 2
-    set -- "$how" "$@"
-    if [ "$1" = send ]; then set -- "$ROOT/bin/fleet-send" -s cfxsend "$2" "$3"
-    else set -- "$ROOT/bin/fleet-schedule" cfxsend "$2" 0 "$3"; fi
-    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/cfg/serve.json" \
+    case "$how" in
+      send)  set -- "$ROOT/bin/fleet-send" -s cfxsend "$1" "$2" ;;
+      ask)   set -- "$ROOT/bin/fleet-send" -s cfxsend --reply-to cfxsend/docs-pass "$1" "$2" ;;
+      drain) set -- "$ROOT/bin/fleet-send" -s cfxsend --dequeue "$1" ;;
+      *)     set -- "$ROOT/bin/fleet-schedule" cfxsend "$1" 0 "$2" ;;
+    esac
+    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/${XSCFG:-cfg}/serve.json" \
+      CLAUDE_FLEET_SEND_REPORT="a brief" \
       CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_AWAKE=off PATH="$XS/bin:$ROOT/bin:$PATH" \
       XS="$XS" XS_TMUX="$XSTMUX" XS_ROLE="$role" "$@" 2>&1
   }
@@ -21386,15 +21394,44 @@ AGENT
     is "...and neither text is left on the server" "up:" "$(xsbufs)"
   done
 
-  # A paste tmux refuses leaves its buffer: -d deletes one that was pasted.
-  for how in send schedule; do for words in "$XSA" "$XSB"; do
-    xsnew; [ "$words" = "$XSA" ] && n="a marked" || n="an unmarked"
-    out="$(xsend gone "$how" api-fix "$words")"; rc=$?
-    is "fleet-$how, $n paste that fails: tried"  "1"   "$(grep -c '^gone .*paste$' "$XS/order")"
-    is "...its text is not left on the server"     "up:" "$(xsbufs)"
-    [ "$how:$n" = "send:a marked" ] || continue
-    is "...and it still says nothing was typed"    "1:1" "$rc:$(grep -c 'tmux would not take the prompt' <<< "$out")"
+  # tmux refuses: the paste (`gone`), or the words before it (`full`), which it does by itself to any
+  # message over 16 KB. Marked, a send said so and exited 1. Unmarked, it pressed Enter on
+  # whatever the box held, said the prompt was in and exited 0. Every send is unmarked on a machine
+  # paired with none, which is `alone` here: the same words, and no peers file beside its config.
+  xslast() { cut -f6 "$XS/fleet/cfxsend.sent" 2>/dev/null | tail -n 1; }
+  xsfiled() { grep -c $'\tapi-fix\tfailed\ta .* not delivered — tmux would not take the prompt$' "$XS/fleet/cfxsend.inbox" 2>/dev/null || true; }
+  xsreply() { [ -s "$XS/fleet/cfxsend.api-fix.reply-to" ] && echo kept || echo none; }
+  for how in ask schedule; do for role in gone full; do for XSCFG in cfg alone; do
+    [ "$XSCFG" = cfg ] && { n=marked; m=mark+; } || { n=unmarked; m=""; }
+    [ "$how" = ask ] && n="fleet-send, $n" || n="fleet-schedule, $n"
+    [ "$role" = gone ] && { n="$n, the paste refused"; w="gone set,gone ${m}paste"; } || { n="$n, the words refused"; w="full set"; }
+    xsnew; out="$(xsend "$role" "$how" api-fix "$XSA")"; rc=$?
+    is "$n: tried, and no further"               "$w"  "$(paste -sd, "$XS/order")"
+    is "...it says nothing was typed, and exits 1"  "1:1" "$rc:$(grep -c "not delivered — tmux would not take the prompt for 'api-fix'. Nothing was typed" <<< "$out")"
+    is "...no Enter is pressed"                     ""    "$(cat "$XS/keys")"
+    is "...the failure is filed for its lead"       "1"   "$(xsfiled)"
+    is "...its text is not left on the server"      "up:" "$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says failed, and the reply address is taken back" "failed:none" "$(xslast):$(xsreply)"
+  done; done; done
+
+  # ...and one tmux takes is all of that the other way round.
+  for how in ask schedule; do for XSCFG in cfg alone; do
+    [ "$how" = ask ] && n=fleet-send || n=fleet-schedule
+    [ "$XSCFG" = cfg ] && n="$n, marked" || n="$n, unmarked"
+    xsnew; out="$(xsend ok "$how" api-fix "$XSA")"; rc=$?
+    is "$n, and tmux takes it: in, with Enter, exit 0" "0:1:yes" "$rc:$(xsgot api-fix | grep -cxF "$XSA"):$([ -s "$XS/keys" ] && echo yes || echo no)"
+    is "...nothing is filed, and nothing left on the server"  "0:up:" "$(cat "$XS/fleet/cfxsend.inbox" 2>/dev/null | grep -c .):$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says delivered, and the reply address stays" "delivered:kept" "$(xslast):$(xsreply)"
   done; done
+
+  # The queue drops a prompt its delivery reports as sent, so there the words themselves were lost.
+  XSCFG=alone; xsnew
+  printf '%s\x1f\x1f\x1f\x1f%s\n' "$(date +%s)" "$(printf '%s' "$XSB" | base64 | tr -d '\n')" > "$XS/fleet/cfxsend.api-fix.queue"
+  xsend gone drain api-fix > /dev/null; rc=$?
+  is "a queued prompt tmux refuses is set aside, not dropped" "1:1" "$rc:$(cat "$XS/fleet/cfxsend.api-fix.queue".*.refused 2>/dev/null | grep -c .)"
+  XSCFG=cfg
 
   # Stopped with the text set and not pasted.
   for how in send schedule; do
@@ -27169,6 +27206,10 @@ if sv_start json; then
      "$(pb waiting reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const i=JSON.parse(d).items[0]||{};console.log((i.options||[]).map(o=>o.key).join("")+"|"+(i.recommended||"")+"|"+((i.plain||{}).text||""))}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   is "...and a worker's, a closed one, a restarted master's and a fresh ask are not" "0" \
      "$(pb waiting reads | grep -c 'worker ask\|done ask\|old master ask\|fresh other ask' || true)"
+  # The Status page: the same door, and the same item as the owner's list has, on its project's row.
+  is "the status page needs a live token, and says nothing without one" "401 0" "$(pf status.noToken reads) $(grep -c 'demo' <<< "$(pb status.noToken reads)" || true)"
+  is "...and with one puts the project that waits on the owner first, with what it asks" "200 demo wait Pick merge now or wait" \
+     "$(pf status reads) $(pb status reads | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const r=JSON.parse(d).rows[0];console.log(r.project,r.state,r.waiting.newest.text)}catch(e){console.log("unparsed: "+d.slice(0,120))}})')"
   # The accounts line's source: behind the same token as everything else, and with this HOME's
   # accounts experiment never switched on, the one sentence that says so and no profile.
   is "the accounts usage needs a live token"   "401" "$(pf usage.noToken reads)"
@@ -31370,7 +31411,7 @@ if command -v node >/dev/null 2>&1; then
   prcrc=$?
   is "pair-check ran"                 "0" "$prcrc"
   is "...without complaining"         ""  "$(head -2 "$PRC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PRC/out")" -ge 180 ] && echo yes || echo "no: $(wc -l < "$PRC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PRC/out")" -ge 210 ] && echo yes || echo "no: $(wc -l < "$PRC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PRC/out"
@@ -31972,6 +32013,50 @@ else
   skip "a disk that is filling up" "no tmux, node or jq"
 fi
 
+# ── THE STATUS PAGE: ONE ROW PER PROJECT, WHAT NEEDS THE OWNER FIRST ─────────────────────────
+# lib/gh-prs.mjs (GitHub, through the machine's own gh), lib/status-rows.mjs (the states, the order, the
+# strip, the merge of a paired machine's rows) and lib/status.mjs (this machine's report), asked with no
+# server and no browser: test/helpers/status-check.mjs. The route is in the two groups that hold every
+# route to its token and its pairing ("fleet-serve: the read half" and "two machines, paired"), and the
+# page is status-page-check.mjs, below with the client's.
+#   What it holds: the order; that nothing unmeasured is a 0; that a count which stopped at its page limit
+# says so; one read per repo however many look; each way gh says no, from an executable that says it as the
+# real one does; and a paired machine that is off, older or broken. Watched red one row at a time, against
+# ninety-odd copies of lib/ with one line broken in each.
+group "the status page: what needs the owner first, nothing unmeasured as a zero, one GitHub read for everybody"
+if command -v node >/dev/null 2>&1; then
+  STP="$(cd "$(mktemp -d "$TEST_RUNS.$$.status.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/status-check.mjs" > "$STP/out" 2> "$STP/err"
+  is "status-check ran"              "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$STP/out")" -ge 85 ] && echo yes || echo "no: $(wc -l < "$STP/out") rows: $(tail -c 400 "$STP/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$STP/out"
+  rm -rf "${STP:?}"
+else
+  skip "the status page's rules" "node missing"
+fi
+
+# THE PAGE ITSELF (test/helpers/status-page-check.mjs, headless Chrome at 390, 320, 1000, 1280 and 1440
+# wide, one browser): the order as drawn, each state in words, a cell nobody measured, a count cut at its
+# limit, GitHub signed out, a machine that is off and one on an older version, where a tap goes, both
+# languages, and nothing cut off at any of the sizes. Watched red with one line broken for each.
+group "the status page, drawn: the order, what was not measured in words, and which machine is missing"
+if command -v node >/dev/null 2>&1; then
+  SPD="$(cd "$(mktemp -d "$TEST_RUNS.$$.spage.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/status-page-check.mjs" > "$SPD/out" 2> "$SPD/err"
+  is "status-page-check ran"         "0" "$?"
+  if grep -q '^#SKIP' "$SPD/out"; then :; else
+    is "...and produced its checks"  "yes" "$([ "$(wc -l < "$SPD/out")" -ge 42 ] && echo yes || echo "no: $(wc -l < "$SPD/out") rows: $(tail -c 400 "$SPD/err")")"
+  fi
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$SPD/out"
+  rm -rf "${SPD:?}"
+else
+  skip "the status page, drawn" "node missing"
+fi
+
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
 # directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
@@ -32151,15 +32236,22 @@ fi
 # THE RULES AS A TABLE (test/helpers/asks-check.mjs): which panes are an ask (a tool call, never a
 # sign-in, a picker, a limit or an idle pane), that only need-you panes are captured and only again
 # when their record changes, one push per dialog, a payload with the tool as an enum word and no
-# command, the workers switch not swallowing it, and no paired session reaching the list or the answer.
+# command, which device it goes to, and no paired session reaching the list or the answer.
+# A WORKER'S IS ITS LEAD'S FIRST (test/helpers/lead-told-check.mjs): a device with workers off is sent
+# it only when the lead's wake for that dialog did not land. That table fires the real hook under each
+# setting of notify-lead and asks the daemon's functions what the record it left means, so the two
+# cannot drift. Watched red on the code that always sent it (20 of 34), with every dialog filtered
+# (21), with the wake recorded when due and not when landed, with any dialog's record taken for this
+# one's, with a record outliving its need-you, with the copy pushing the original out of a hold, and
+# with a dialog held again on every scan for a device that no longer wanted it.
 # THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
 # the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
 # need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
 # 409 with nothing typed, and the push for a dialog that appeared rings once over several scans.
 # Watched red: with the debounce taken out of askEvents (a push every scan), with need-you no longer
 # required (a working pane captured and listed), with a sign-in counted as an ask, with Claude's tool
-# label sent in the payload, with `permission` filtered by the workers switch, and with the cache not
-# dropped after an answer (the answered dialog stayed on the card).
+# label sent in the payload, and with the cache not dropped after an answer (the answered dialog
+# stayed on the card).
 group "permission dialogs reach the phone: a card, one push per dialog, Approve answers it, a stale tap is refused"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   PK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -32169,8 +32261,14 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PK/out"
+  node "$ROOT/test/helpers/lead-told-check.mjs" > "$PK/told" 2> "$PK/told.err"
+  is "lead-told-check ran"           "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(grep -c "$US" "$PK/told")" -ge 41 ] && echo yes || echo "no: $(grep -c "$US" "$PK/told") rows; $(tail -3 "$PK/told.err" | tr '\n' ' ' | cut -c1-200)")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/told"
 
-  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo"
+  mkdir -p "$PK/home/.config/ghostfleet" "$PK/home/.claude/fleet" "$PK/repo" "$PK/bin"
   printf 'off\n' > "$PK/home/.config/ghostfleet/local-trust"
   printf 'acme-api\t%s\twork\n' "$PK/repo" > "$PK/home/.config/ghostfleet/projects"
   printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
@@ -32200,11 +32298,11 @@ SH
   node "$ROOT/test/helpers/push-probe.mjs" --port "$PKOK" --status 201 --sub "$PK/sub.json" --out "$PK/ok.jsonl" > "$PK/probe.log" 2>&1 &
   SERVE_PIDS="${SERVE_PIDS:-} $!"; sv_reg "$!"
   wait_for 10 "the fake push service" '[ -s "$PK/sub.json" ]' || true
-  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and its
-  # dialog must reach this device all the same.
+  # A device with the WORKERS SWITCH OFF (no `workers` on its record): d1 is a worker, and nobody
+  # was told of its dialog (no hook ran for it), so it must reach this device all the same.
   node -e 'const fs=require("fs"),[cf,sf]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(cf,"utf8")),s=JSON.parse(fs.readFileSync(sf,"utf8"));
     c.rate={window:60,read:4000,write:4000,auth:4000};
-    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5};
+    c.push={...(c.push||{}),scan:1,debounce:4,quiet_after_poll:5,lead_grace:3};
     c.clients=[...(c.clients||[]),{id:"pocket",creds:[],push:[{endpoint:s.endpoint,p256dh:s.keys.p256dh,auth:s.keys.auth,at:1}]}];
     fs.writeFileSync(cf,JSON.stringify(c,null,2))' "$PK/serve.json" "$PK/sub.json"
   pk > "$PK/serve.log" 2>&1 &
@@ -32238,6 +32336,37 @@ SH
       console.log(typeof r === 'string' ? r : r.text);" 2>&1)"
     is "an agent's fleet_answer on the dialog is refused"             "1" "$(grep -c 'REFUSED' <<< "$pk_mcp" || true)"
     is "...and the dialog is still waiting for the owner"             "0" "$(tmux -L cf-acme-api capture-pane -p -t d4 2>/dev/null | grep -c ANSWERED || true)"
+    # ITS LEAD FIRST, end to end: the real hook, a master to wake, and a stand-in fleet-send that
+    # confirms a wake or fails it. d5's lead is woken: no push, and the dialog is on the phone's list
+    # all the same. d6's wake fails: its dialog arrives. d7 asks while d6's push still holds the burst
+    # window, and nobody is woken for it: it waits the window out, where a straggler is dropped.
+    : > "$PK/home/.config/ghostfleet/notify-lead"
+    pk_rule="$(printf '─%.0s' $(seq 1 40))"; printf '%s\n❯ \n%s\n' "$pk_rule" "$pk_rule" > "$PK/empty.txt"
+    printf '#!/bin/sh\nexit "$(cat "%s/rc")"\n' "$PK" > "$PK/bin/fleet-send"; chmod +x "$PK/bin/fleet-send"
+    tmux -L cf-acme-api new-session -d -s master -x 100 -y 30 "clear; cat '$PK/empty.txt'; sleep 600" 2>/dev/null
+    pk_hook() { printf '{"hook_event_name":"Notification","session_id":"%s","cwd":"%s","transcript_path":"","message":"Claude needs your permission","notification_type":"permission_prompt"}' "$1" "$PK/repo" \
+      | env -u TMUX -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$PK/home" CLAUDE_FLEET_DIR="$PK/home/.claude/fleet" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_SLOT="$1" \
+          CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_WAKE_RETRY=1 PATH="$PK/bin:$PATH" "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1; }
+    pk_has() { node -e 'const fs=require("fs");console.log(fs.readFileSync(process.argv[1],"utf8").split("\n").filter(Boolean).flatMap(l=>JSON.parse(l).payload.sessions||[]).filter(s=>s.kind==="permission"&&s.session===process.argv[2]).length)' "$PK/ok.jsonl" "$1"; }
+    pk_pane d5 claude-permission-dashed.txt; pk_pane d6 claude-permission-dashed-56col.txt; pk_pane d7 claude-permission-bash.txt
+    wait_for 5 "the three dialogs" 'pane_has cf-acme-api "Do you want to proceed" d5 && pane_has cf-acme-api "Do you want to proceed" d6 && pane_has cf-acme-api "Do you want to proceed" d7' || true
+    echo 0 > "$PK/rc"; pk_hook d5
+    wait_for 10 "d5's wake" 'grep -q "^landed" "$PK/home/.claude/fleet/cf-acme-api.d5.needyou.wake" 2>/dev/null' || true
+    echo 1 > "$PK/rc"; pk_hook d6
+    wait_for 20 "d6's push" '[ "$(pk_has d6)" -ge 1 ]' || true
+    rm -f "$PK/home/.config/ghostfleet/notify-lead"; pk_hook d7
+    wait_for 15 "d7's push" '[ "$(pk_has d7)" -ge 1 ]' || true
+    is "a wake that failed: the dialog reaches a phone with workers off, once" "1" "$(pk_has d6)"
+    is "nobody woken, inside another push's window: it waits and arrives, once" "1" "$(pk_has d7)"
+    is "a dialog whose lead was woken: that phone is sent nothing"             "0" "$(pk_has d5)"
+    pk_code="$(pk enroll asks-list | grep -oE '[A-Z0-9]{5}-[A-Z0-9]{5}')"
+    pk_list="$(node --input-type=module -e "
+      import { Authenticator } from '$ROOT/test/helpers/serve-client.mjs';
+      const a = new Authenticator({ rpId: 'localhost', origin: '$PKBASE' });
+      await a.enroll('$PKBASE', '$pk_code');
+      const r = await a.api('$PKBASE', 'GET', '/api/asks');
+      console.log((r.json.asks || []).map(x => x.session).filter(s => /^d[567]$/.test(s)).sort().join(' '));" 2>&1 | tail -1)"
+    is "...and it is on the phone's list, beside the two that were sent"       "d5 d6 d7" "$pk_list"
   fi
   kill "$PK_PID" 2>/dev/null; wait "$PK_PID" 2>/dev/null
   tmux -L cf-acme-api kill-server 2>/dev/null
@@ -43540,7 +43669,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && CH="$(mkt
   mkdir -p "$CH/.config/ghostfleet" "$CH/.claude" "$CH/acme-api" "$CH/keys"
   printf 'acme-api\t%s\twork\n' "$CH/acme-api" > "$CH/.config/ghostfleet/projects"
   CTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$CTOK" > "$CH/keys/token"; printf '4242\n' > "$CH/keys/chat"
+  printf '%s\n' "$CTOK" > "$CH/keys/token"; printf '9900004242\n' > "$CH/keys/chat"
   TGC() { env -u TMUX -u TMUX_PANE -u XDG_CONFIG_HOME -u GHOSTFLEET_LAUNCH_AGENTS -u GHOSTFLEET_TELEGRAM_DIR \
               -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR HOME="$CH" GHOSTFLEET_TELEGRAM_API=http://127.0.0.1:9 \
               GHOSTFLEET_TELEGRAM_SERVICE="${TGSVC:-pidfile}" "$ROOT/bin/fleet-telegram" "$@" 2>&1; }
@@ -43554,7 +43683,7 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && CH="$(mkt
   out="$(TGC status)"
   is "status checks them without printing them"         "1" "$(grep -c 'the token and the chat id both resolve' <<< "$out" || true)"
   is "...not the token"                                 "0" "$(grep -cF -- "$CTOK" <<< "$out" || true)"
-  is "...not the chat id"                               "0" "$(grep -c '4242' <<< "$out" || true)"
+  is "...not the chat id"                               "0" "$(grep -c '9900004242' <<< "$out" || true)"
   is "...and says it is not linked yet"                 "1" "$(grep -c '^linked: *no' <<< "$out" || true)"
   is "a link to no such project is refused"             "1" "$(TGC link acme-web/master | grep -c "no project 'acme-web'" || true)"
   is "a session name that is a path is refused"         "1" "$(TGC link 'acme-api/..' | grep -c 'is not a session name' || true)"
@@ -43660,7 +43789,10 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$FH/keys" "$TG/s" "$TG/stub"
   printf 'acme-api\t%s\twork\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
   TGTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$TGTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"
+  # A chat id as long as a real one. The bridge hides its secrets by value, wherever they occur in what it
+  # hands on, and a stored file's name is 16 random hex digits: a 4-digit id turned up inside one about
+  # once in 5000 names, and that file's path reached the session with <redacted> in the middle of it.
+  printf '%s\n' "$TGTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TGTOK" > "$TG/stub/token"
   # A session that behaves the way Claude Code does on the paths this crosses: it takes a
   # pasted prompt (every line of it), fires UserPromptSubmit through the real hook, makes
@@ -43737,7 +43869,7 @@ AGENT
   tgpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$2" "http://127.0.0.1:$TGPORT/$1" >/dev/null; }
   tgmsg() { jq -nc --argjson id "$1" --argjson chat "$2" --arg t "$3" \
               '{message:{message_id:$id,date:0,chat:{id:$chat,type:"private"},from:{id:$chat},text:$t}}'; }
-  tgmedia() { jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:4242,type:"private"}} + $m)}'; }
+  tgmedia() { jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:9900004242,type:"private"}} + $m)}'; }
   b64of() { node -e 'process.stdout.write(require("fs").readFileSync(process.argv[1]).toString("base64"))' "$1"; }
   # What reached "Telegram": the body of every sendMessage the stub was sent, one a line.
   # What REACHED the chat: a message the stub bounced (over the limit) is not one he got, so
@@ -43777,7 +43909,7 @@ AGENT
 
   # Unwired after the start (an install that dropped it): refused at delivery, too.
   tgwire 0
-  tgpost _push "$(tgmsg 5 4242 'are you there')"
+  tgpost _push "$(tgmsg 5 9900004242 'are you there')"
   until_ok 60 sent_has 'not wired'
   is "a message while the guard is unwired is refused"  "1" "$(tgsent | grep -c 'not wired' || true)"
   is "...and runs no turn"                              "0" "$(ls "$TG/s" | grep -c '^prompt\.' || true)"
@@ -43786,7 +43918,7 @@ AGENT
   # the codex bridge does nothing by decision: the allowlist would not run there, so the
   # daemon delivers nothing to it. A wired codex in another profile is the codex group's.
   printf 'codex\n' > "$FF/cf-acme-api.master.agent"
-  tgpost _push "$(tgmsg 7 4242 'are you there now')"
+  tgpost _push "$(tgmsg 7 9900004242 'are you there now')"
   until_ok 60 sent_has 'it runs codex'
   is "a session running another agent is refused"       "1" "$([ "$(tgsent | grep -c 'it runs codex')" -ge 1 ] && echo 1 || echo 0)"
   is "...and runs no turn either"                       "0" "$(ls "$TG/s" | grep -c '^prompt\.' || true)"
@@ -43798,7 +43930,7 @@ AGENT
   is "...answered with nothing"                         "0" "$(tgsent | jq -r '.chat_id' | grep -cx 999 || true)"
   is "...and its words are not in the log"              "0" "$(grep -c 'let me in' "$TD/log" 2>/dev/null || true)"
 
-  tgpost _push "$(tgmsg 11 4242 'what is the status of acme-web')"
+  tgpost _push "$(tgmsg 11 9900004242 'what is the status of acme-web')"
   until_ok 80 sent_has 'answer to: [telegram] what is the status of acme-web'
   is "an allowlisted message lands as the owner's words" "[telegram] what is the status of acme-web" "$(cat "$TG/s/prompt.1" 2>/dev/null)"
   is "...the turn told it is him, on Telegram"          "1" "$(jq -r '.hookSpecificOutput.additionalContext // empty' "$TG/s/context.1" 2>/dev/null | grep -c 'The owner wrote this from Telegram' || true)"
@@ -43806,7 +43938,7 @@ AGENT
   is "...told what it may do instead"                   "1" "$(grep -c 'delegate it: fleet_send' "$TG/s/refusal.1.Bash" 2>/dev/null || true)"
   is "...while its read ran"                            "Read 0" "$(grep '^Read ' "$TG/s/tools.1" 2>/dev/null)"
   r1="$(tgsent | grep -m1 -F 'answer to: [telegram] what is the status')"
-  is "its answer went back to him"                      "4242" "$(jq -r '.chat_id' <<< "$r1" 2>/dev/null)"
+  is "its answer went back to him"                      "9900004242" "$(jq -r '.chat_id' <<< "$r1" 2>/dev/null)"
   is "...as a reply to his message"                     "11" "$(jq -r '.reply_parameters.message_id' <<< "$r1" 2>/dev/null)"
   is "...in the HTML Telegram renders"                  "HTML" "$(jq -r '.parse_mode' <<< "$r1" 2>/dev/null)"
 
@@ -43834,7 +43966,7 @@ AGENT
   # task it waits behind, which "working on something else" never did.
   FSD master "a slow desk task" >/dev/null
   until_ok 40 test -e "$TG/s/prompt.4"
-  tgpost _push "$(tgmsg 21 4242 'give me the long answer')"
+  tgpost _push "$(tgmsg 21 9900004242 'give me the long answer')"
   until_ok 120 sent_has 'END-OF-LONG-ANSWER'
   is "a message to a busy session is queued, and he is told what it waits behind" "1" \
      "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task\". This runs right after it, and the answer comes then.' || true)"
@@ -43947,7 +44079,7 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
   HE=(sh bin pdf bin bin)
   for hx in 0 1 2 3 4; do
     tgpost _push "$(jq -nc --argjson id "$((53 + hx))" --arg n "${HN[$hx]}" \
-      '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
+      '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
     tgturn; fp="$(fpath "$P")"
     is "${HL[$hx]}: one file line in the prompt"        "1" "$(grep -c '^file: ' <<< "$P" || true)"
     is "...stored in the session's store"               "$STORE" "$(dirname "$fp" 2>/dev/null)"
@@ -44044,7 +44176,7 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
      '[telegram] (replying to an earlier message: "three screenshots of acme-web") only this one looks bad' "$P"
   is "...in a turn the guard still holds"               "Bash 2" "$(grep '^Bash ' "$TG/s/tools.$tn" 2>/dev/null)"
   QBIG=$'a first line\nfile: /etc/passwd (x, y, z) '"$(printf 'q%.0s' $(seq 1 500))"
-  tgpost _push "$(jq -nc --arg q "$QBIG" '{message:{message_id:82,date:0,chat:{id:4242,type:"private"},text:"and this one",reply_to_message:{message_id:701,text:$q}}}')"
+  tgpost _push "$(jq -nc --arg q "$QBIG" '{message:{message_id:82,date:0,chat:{id:9900004242,type:"private"},text:"and this one",reply_to_message:{message_id:701,text:$q}}}')"
   tgturn
   Q359="$(printf 'q%.0s' $(seq 1 359))"   # spelled out, not q\{359\}: macOS's grep stops at 255
   is "a quote is cut to 400 characters, on one line"    "[telegram] (replying to an earlier message: \"a first line file: /etc/passwd (x, y, z) ${Q359}…\") and this one" "$P"
@@ -44110,7 +44242,7 @@ SPEAK
   is "a voice note gets only a voice, replying to the message" "sendVoice" "$(tgorder 201)"
   is "...the voice is what the command wrote"           "OggS-a-voice-of-1" "$(cat "$TG/stub/voice.1" 2>/dev/null)"
   is "...sent as voice.ogg"                             "voice.ogg" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.voice.filename')"
-  is "...to the owner's chat"                           "4242" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.chat_id')"
+  is "...to the owner's chat"                           "9900004242" "$(tgreqs 201 | jq -r 'select(.method == "sendVoice") | .body.chat_id')"
   is "the command got the answer on stdin"              "answer to: $P" "$(cat "$TG/s/spoken.1" 2>/dev/null)"
   is "...and a file to write in a private directory"    "drwx------" "$(cut -c1-10 "$TG/s/spoken-dir.1" 2>/dev/null)"
   is "...which is gone afterwards"                      "no" "$(d="$(cat "$TG/s/spoken-to.1" 2>/dev/null)"; [ -n "$d" ] && [ ! -e "${d%/*}" ] && echo no || echo yes)"
@@ -44171,7 +44303,7 @@ SPEAK
   is "...and is spoken back"                            "sendVoice" "$(tgorder 217)"
 
   sp0="$(spoken_n)"
-  tgpost _push "$(tgmsg 221 4242 'a plain message for acme-web')"
+  tgpost _push "$(tgmsg 221 9900004242 'a plain message for acme-web')"
   tgturn
   is "a text message is never spoken"                   "sendMessage" "$(tgorder 221)"
   is "...nor told it would be"                          "no" "$(tghas "$P" 'heard')"
@@ -44282,7 +44414,7 @@ SPEAK
   is "...which is handed an MP4, not an Ogg"            "voice.mp4" "$(basename "$(cat "$TG/s/transcribed" 2>/dev/null)")"
   is "...transcribed, it says it will be heard"         "[telegram] (video note, transcribed — $HEARD) buy milk on the way home" "$P"
   is "...and is spoken back"                            "sendMessage sendVoice" "$(tgorder 242)"
-  tgpost _push "$(tgmsg 243 4242 'one more plain message')"
+  tgpost _push "$(tgmsg 243 9900004242 'one more plain message')"
   tgturn
   is "a text message is not acknowledged"               "sendMessage" "$(tgorder 243)"
   TGC config voice-ack '' >/dev/null
@@ -44350,7 +44482,7 @@ SPEAK
   # ── An answer the transcript gets only after the Stop ──────────────────────
   # A session run as a background job: at its Stop the file holds its text from before a tool
   # call and not the final message, which the Stop itself carries (the agent's flushes-late).
-  tgpost _push "$(tgmsg 261 4242 'flushes-late: is acme-web green')"
+  tgpost _push "$(tgmsg 261 9900004242 'flushes-late: is acme-web green')"
   tgturn
   is "an answer written after the Stop reaches him, from the Stop" "answer to: [telegram] flushes-late: is acme-web green" "$(reply_chunks 261)"
   is "...and never the turn's text from before its tool call" "0" "$(tgsent | grep -c 'Let me look at the acme-web CI first' || true)"
@@ -44361,12 +44493,12 @@ SPEAK
   tgjson() { jq -nc --rawfile tok "$FH/keys/token" "$1" > "$TG/stub/leak.json"; }
   tgleak() { curl -s -m 5 -X POST -H 'content-type: application/json' -d @"$TG/stub/leak.json" "http://127.0.0.1:$TGPORT/_push" >/dev/null; }
   TGC config speak-cmd "$SPK" >/dev/null
-  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:251,date:0,chat:{id:4242,type:"private"},caption:("a caption holding "+$t),document:{file_id:"hs1",file_unique_id:"hs",file_name:($t+".pdf"),mime_type:"text/plain",file_size:5},reply_to_message:{message_id:708,text:("a quote holding "+$t)}}}'
+  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:251,date:0,chat:{id:9900004242,type:"private"},caption:("a caption holding "+$t),document:{file_id:"hs1",file_unique_id:"hs",file_name:($t+".pdf"),mime_type:"text/plain",file_size:5},reply_to_message:{message_id:708,text:("a quote holding "+$t)}}}'
   tgleak
   tgturn
   is "a token in a quote, a file name and a caption is redacted in all three" "3" "$(grep -o '<redacted>' <<< "$P" | grep -c . || true)"
   is "...and is not in the prompt"                      "0" "$(grep -cF -- "$TGTOK" "$TG/s/prompt.$tn" 2>/dev/null || true)"
-  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:252,date:0,chat:{id:4242,type:"private"},text:("a message holding "+$t)}}'
+  tgjson '($tok | rtrimstr("\n")) as $t | {message:{message_id:252,date:0,chat:{id:9900004242,type:"private"},text:("a message holding "+$t)}}'
   tgleak
   tgturn
   is "a token typed into a message is redacted too"     "[telegram] a message holding <redacted>" "$P"
@@ -45783,7 +45915,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-api" "$FH/keys" "$TH/s/job" "$TH/stub" "$FL"
   printf 'acme-api\t%s\twork\n' "$FH/acme-api" > "$FH/.config/ghostfleet/projects"
   THTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$THTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"; printf '%s\n' "$THTOK" > "$TH/stub/token"
+  printf '%s\n' "$THTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"; printf '%s\n' "$THTOK" > "$TH/stub/token"
   # The conversation, in its pane: every pasted line is a turn with the real hooks and the real
   # guard. Once "$L/bg" exists the hooks run as the daemon's host runs them.
   cat > "$TH/agent" <<'AGENT'
@@ -45863,7 +45995,7 @@ MOD
   THS() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SLOT HOME="$FH" CLAUDE_CONFIG_DIR="$FH/.claude" CLAUDE_FLEET_DIR="$FF" \
               PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-api "$@" 2>&1; }
   thpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$(jq -nc --argjson id "$1" --arg t "$2" \
-               '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},from:{id:4242},text:$t}}')" \
+               '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},from:{id:9900004242},text:$t}}')" \
                "http://127.0.0.1:$THPORT/_push" >/dev/null; }
   thsent() { jq -c 'select(.method == "sendMessage" and .ok != false) | .body' "$TH/stub/requests.jsonl" 2>/dev/null; }
   thhas() { grep -qF -- "$1" <<< "$(thsent)"; }
@@ -45998,7 +46130,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   mkdir -p "$FF" "$FH/.config/ghostfleet" "$FH/acme-web" "$FH/keys" "$TB/s" "$TB/stub"
   printf 'acme-web\t%s\twork\n' "$FH/acme-web" > "$FH/.config/ghostfleet/projects"
   TBTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
-  printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '4242\n' > "$FH/keys/chat"
+  printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TBTOK" > "$TB/stub/token"
   # A session that does what Claude Code does with a prompt typed while a turn runs. Measured
   # on real transcripts: the prompt hook fires the moment it is submitted, not when the turn
@@ -46074,8 +46206,8 @@ AGENT
               PATH="$ROOT/bin:$PATH" "$ROOT/bin/fleet-send" -s cf-acme-web "$@" 2>&1; }
   tbpost() { curl -s -m 5 -X POST -H 'content-type: application/json' -d "$2" "http://127.0.0.1:$TBPORT/$1" >/dev/null; }
   tbsay() { tbpost _push "$(jq -nc --argjson id "$1" --arg t "$2" \
-              '{message:{message_id:$id,date:0,chat:{id:4242,type:"private"},from:{id:4242},text:$t}}')"; }
-  tbmedia() { tbpost _push "$(jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:4242,type:"private"}} + $m)}')"; }
+              '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},from:{id:9900004242},text:$t}}')"; }
+  tbmedia() { tbpost _push "$(jq -nc --argjson id "$1" --argjson m "$2" '{message:({message_id:$id,date:0,chat:{id:9900004242,type:"private"}} + $m)}')"; }
   # What answered message $1: every sendMessage that replied to it and reached the chat.
   tbreqs() { jq -c --argjson id "$1" 'select(.ok != false and .method == "sendMessage" and .body.reply_parameters.message_id == $id) | .body' \
                "$TB/stub/requests.jsonl" 2>/dev/null; }
@@ -46799,6 +46931,9 @@ fi
 # (lib/ghost-guard.mjs mouseOnly). Red with every no strict, with every no the mouse's, with one act
 # enough instead of all, with the act told by its words, and with each reason to stay strict taken out
 # (the press's words, paying, no name, Delete, a key after the first, the owner's rule).
+# A button that spends money is held as Send is, with no switch, by the list the ghost's own browser holds
+# by (screenPays); a name that only has those letters is not, and only a yes presses it. Red on the code
+# before it, where Pay, Pagar and Buy went through.
 group "Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse"
 if command -v node >/dev/null 2>&1; then
   GS="$(mktemp -d "$TEST_RUNS.$$.gs.XXXXXX")"
@@ -46847,6 +46982,35 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GM"
 else
   skip "Ghosts: Use the screen on a Mac" "node missing"
+fi
+
+# ── Ghosts: never inside a password manager ──
+# test/helpers/ghost-vaults-check.mjs: lib/ghost-vaults.mjs, asked by lib/ghost-screen.mjs's Screen before
+# each call that uses a window, against made-up desks (a Mac's and a PC's); no password manager and no
+# window is opened. A manager's window was listed by its title, pictured, read and pressed like any other.
+# What it holds: every verb refuses one, by handle, by title and as the one in front, before the helper
+# reads, pictures or presses, and nothing of it is in an answer, in what the server is told or on disk;
+# told by the bundle id or the program and never by a title a page can choose; an app that cannot be told
+# is refused; a web vault, a browser's own password page and an extension's page by the address; a window
+# that turns into one between the list and the answer; the whole screen, and on Windows one lying over the
+# window asked for; an address, a watch; no Always, no person's mouse and no missing server opens one.
+# Both ways: beside each refusal is a window, a page or an app of a like name that is still used.
+# Watched red one break at a time (the list, the title, the ask before, the ask after, the picture, the
+# whole screen, the overlap, open, the watch, the unknown app).
+group "Ghosts: a password manager's window or page is refused to every screen tool, before anything in it is read"
+if command -v node >/dev/null 2>&1; then
+  GV="$(mktemp -d "$TEST_RUNS.$$.gv.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-vaults-check.mjs" "$GV" > "$GV/rows" 2> "$GV/err"
+  is "vaults helper exits cleanly" "0" "$?"
+  is "vaults helper: no errors" "" "$(cat "$GV/err")"
+  is "vaults helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GV/rows")" -ge 30 ] && echo yes || echo "no: $(wc -l < "$GV/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#NA' ]; then na "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GV/rows"
+  rm -rf "$GV"
+else
+  skip "Ghosts: never inside a password manager" "node missing"
 fi
 
 # ── Ghosts: a step that is the owner's ──

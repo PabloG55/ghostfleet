@@ -2229,7 +2229,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].map(i => i.checked).join() === 'true,false,true,false'), 8000);
       const p0 = await pane(), h0 = await head();
       const LIVE = Array(7).fill(false), VALS = [true, false, true, false, true, true, true], FOUR = [true, true, true, true, false, false, false];
-      const ONSCREEN = 'On the screen, Steady Heron asks you before it presses any of these.';
+      const ONSCREEN = 'On the screen, Steady Heron asks you before it pays, and before it presses any of these.';
       await docShot('desk-1440-computer-off'); await docShot('phone-393-computer-off');
       is('Edit, Ask me first: Use this computer is a switch of its own over the four, off, the four as the owner set them, the three for the screen under them',
          [true, 'Use this computer', false, VALS, LIVE, null],
@@ -2322,7 +2322,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await docShot('desk-1440-skip-confirm'); await docShot('phone-393-skip-confirm');
       is('Skip permissions, tapped with Use this computer on, asks first in a sheet: what goes through, that a script nobody can read runs, and what is still asked; the switch is still off under it',
          ['Let Steady Heron skip permissions?', [
-           "Steady Heron sends, submits, deletes and voids on the screen without asking you, and presses what can't be checked first.",
+           "Steady Heron sends, submits, pays, deletes and voids on the screen without asking you, and presses what can't be checked first.",
            "A script Ghostfleet can't read also runs without asking, so nobody can promise what is inside it.",
            "It still asks before it takes your mouse and keyboard, before it reaches the browsers' sign-ins, and for your own rules. Passwords and its own settings stay closed to it.",
            'Everything it would have asked about is recorded. Turn it off here at any time; it also goes off with Use this computer.'], ['Cancel', 'Turn on'], [true, false, false], false],
@@ -2738,7 +2738,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('...with it on, a tap asks first, as on Windows, in what is true on a Mac: behind your windows through each app\'s accessibility, and Esc only for your own mouse and keyboard',
          ['Let Steady Heron use the screen?',
           "Steady Heron can see the windows on this Mac and click and type in its apps, through each app's accessibility. It works behind your windows: your cursor doesn't move and no window comes to the front.",
-          'A banner says so while it does. It asks you first before it would need your mouse and keyboard; if you let it, Esc stops it. Unless Skip permissions is on, it also asks before anything that issues, sends, deletes or voids, and before pressing something it cannot read.',
+          'A banner says so while it does. It asks you first before it would need your mouse and keyboard; if you let it, Esc stops it. Unless Skip permissions is on, it also asks before anything that issues, sends, pays, deletes or voids, and before pressing something it cannot read.',
           true, ['Cancel', 'Turn on'], false],
          [a2?.[0], a2?.[1]?.[0], a2?.[1]?.[1], /except into a password field/.test(a2?.[1]?.[2] || ''), a2?.[2], await usesScreen()]);
       await macShots('mac-confirm', ASK);
@@ -3418,6 +3418,19 @@ try {
        [true, false, true, true], [/Press Enter in "Clave" in "Stand-in invoices".*7 characters into a password field \(not kept\)/.test(pwRow),
          JSON.stringify(audits).includes('s3cr3t') || (read(path.join(sdir, '.ghost.json')) || '').includes('s3cr3t'),
          /Type into "Cliente" in "Stand-in invoices": 10 characters, "Acme Norte"/.test(audits.at(-1)?.output || ''), audits.at(-1)?.verb === 'ghost_screen_check']);
+    for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+    // A password manager's window, refused by the tool before it asks: the server only writes it down.
+    const v1 = await chk({ dir: sdir, vault: '1Password', action: 'look', window: { title: 's3cr3t sign-in' } }), v1o = audits.at(-1);
+    await chk({ dir: sdir, vault: '', action: 'click' });
+    const v2o = audits.at(-1); await chk({ dir: sdir, vault: 's3cr3t', action: 's3cr3t' });
+    is('screen-check: a password manager\'s window refused by the tool is a row of its own: which manager and what was asked, no title and nothing it was not told; nobody is asked',
+       ['deny', 'refused: a password manager\'s window (1Password): look at it', 'refused: a window of an app that could not be told, which could be a password manager\'s: press in it', false, 0],
+       [v1.json.verdict, (v1o?.output || '').match(/refused: .*/)?.[0], (v2o?.output || '').match(/refused: .*/)?.[0], JSON.stringify(audits.slice(-3)).includes('s3cr3t'), (smeta().holds || []).filter(h => !h.state).length]);
+    // Paying is held through the server as sending is, and an answer of no is a no.
+    const p1 = await chk(press('Pay now')), ph = (smeta().holds || []).find(h => h.id === p1.json.hold);
+    const p2 = (await sv('hold-answer', { slug: SG, id: p1.json.hold, answer: 'no' })).status;
+    is('screen-check: Pay now is held as spending money, waits for the owner, and does not go through on a no',
+       ['hold', [['pay']], 200, 'hold'], [p1.json.verdict, (ph?.acts || []).map(a => a.reasons), p2, (await chk(press('Pay now'))).json.verdict]);
     for (const h of (smeta().holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
     const sw = await sv('guard', { slug: SG, screen: { issue: false } });
     is('the screen switches: with issue off, Emitir runs; they are the owner\'s alone',

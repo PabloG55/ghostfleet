@@ -146,7 +146,7 @@ try {
       return { ok: true };
     } };
     const opener = { choose: () => ({ one: { name: 'Chrome', app: 'Google Chrome', profile: 'work', domain: '' } }), start: async (_, url) => { did.opened.push(url); return null; }, remember() {} };
-    const s = new S.Screen({ helper, check, opener, sleep: async () => {}, signedIn: () => true, locked: () => false });
+    const s = new S.Screen({ helper, check, opener, apps: async (pids) => new Map(pids.map(p => [p, { id: p === 9 ? 'com.google.Chrome' : 'com.example.notes', path: '' }])), sleep: async () => {}, signedIn: () => true, locked: () => false });
     return { did, open: (url) => s.call('open', { url }), call: (tool, a) => s.call(tool, { handle: 9, ...a }), close: () => s.close() };
   };
   const PLAIN = 'https://acme.example/orders', VOIDS = 'https://acme.example/orders?do=delete&id=7';
@@ -225,8 +225,8 @@ try {
      [loosen.status, tighten.status, four.status, before, byGhost.status, done.status, (await listed()).screen?.issue]);
   const md = (x) => M.claudeMd({ name: 'Steady Heron', screen: true, ...x });
   is('a ghost is told what is asked, and only one with the switch on is told of it', [true, false, true, true],
-     [/a press that issues, sends, deletes or voids, or one/i.test(md({ computer: true })), /Skip permissions/.test(md({ computer: true })),
-       /turned on Skip permissions, so a press that issues, sends, deletes or voids is not asked/.test(md({ computer: true, skip: true })),
+     [/a press that issues, sends, pays, deletes or voids, or one/i.test(md({ computer: true })), /Skip permissions/.test(md({ computer: true })),
+       /turned on Skip permissions,\s+so a press that issues, sends, pays, deletes or voids is not asked/.test(md({ computer: true, skip: true })),
        /Still asked: their mouse and keyboard/.test(md({ computer: true, skip: true }))]);
 } catch (e) {
   is('the skip check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));

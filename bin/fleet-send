@@ -1995,22 +1995,25 @@ _from_mark
 # same moment the second put its words where the first was about to paste from: the first session got
 # the other's prompt, and the second got none, the buffer being gone with the first paste's -d.
 PASTE_BUF="_fleet_$$"
-tmux -L "$SOCK" set-buffer -b "$PASTE_BUF" -- "$MSG"
+# TMUX CAN REFUSE THE WORDS (any message over 16 KB is "command too long") OR THE PASTE (the session
+# went in between), and either ends the send here, marked or not. It has to be said here: words that
+# never went in are not in the box, and that is what a submitted prompt looks like below. An unmarked
+# send went on, pressed Enter on whatever the box held, and reported a delivery.
+_paste_refused() {
+  # The reply address goes back, for _org_refuse's reason.
+  [ -n "${RSESS:-}" ] && [ ! -f "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" ] \
+    && rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" 2>/dev/null
+  SENT_OUT=failed
+  echo "fleet-send: not delivered — tmux would not take the prompt for '$SESSION'. Nothing was typed" >&2
+  [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — tmux would not take the prompt"
+  exit 1
+}
+tmux -L "$SOCK" set-buffer -b "$PASTE_BUF" -- "$MSG" || _paste_refused
 # One command, the mark first: if it cannot be set there is no paste, and what is in the box with no
-# mark on it was typed (lib/sent-marks.mjs). Said here, because words that never went in are not in the
-# box either, and that is what a submitted prompt looks like below.
+# mark on it was typed (lib/sent-marks.mjs).
 _sm="$(sent_mark "$MSG" "${KIND:-brief}" paste)"
-if [ -n "$_sm" ]; then
-  tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b "$PASTE_BUF" -t "$SESSION" || {
-    # The reply address goes back, for _org_refuse's reason.
-    [ -n "${RSESS:-}" ] && [ ! -f "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" ] \
-      && rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" 2>/dev/null
-    SENT_OUT=failed
-    echo "fleet-send: not delivered — tmux would not take the prompt for '$SESSION'. Nothing was typed" >&2
-    [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — tmux would not take the prompt"
-    exit 1
-  }
-else tmux -L "$SOCK" paste-buffer -p -d -b "$PASTE_BUF" -t "$SESSION" || _drop_paste_buf; fi
+if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b "$PASTE_BUF" -t "$SESSION"
+else tmux -L "$SOCK" paste-buffer -p -d -b "$PASTE_BUF" -t "$SESSION"; fi || _paste_refused
 PASTE_BUF=""                       # pasted, and -d took it
 
 # A pane shows a prompt in rows, and a prompt is not in rows. Where a row ends depends only on

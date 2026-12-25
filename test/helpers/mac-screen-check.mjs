@@ -104,6 +104,7 @@ try {
 }
 
 const ev = () => fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const bundles = () => Object.fromEntries((JSON.parse(fs.readFileSync(process.env.GHOSTFLEET_SCREEN_FAKE, 'utf8')).apps || []).map(a => [a.pid, a.bundle]));
 const posted = (list) => list.filter(e => e.ev === 'post' || e.ev === 'warp' || e.ev === 'activate');
 function start(env = {}) {
   LOG = path.join(tmp, `fake-${++logs}.log`);
@@ -122,7 +123,8 @@ function start(env = {}) {
   };
   // The stand-in Mac is signed in; whether this runner's own console is ours is another question
   // (test/helpers/ghost-screen-check.mjs asks it), and a runner may have nobody at its screen, or its screen locked (macLocked).
-  const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true, locked: () => false });
+  // Which app a process is, macOS would say; these processes are the fixture's, so it says it.
+  const s = new Screen({ helper, check, name: 'Steady Heron', signedIn: () => true, locked: () => false, apps: async (pids) => new Map(pids.map(p => [p, { id: bundles()[p] || 'com.example.other', path: '' }])) });
   return { s, helper, asked, setHands: (h) => { hands = h; } };
 }
 const dids = (asked) => asked.filter(a => a.did).map(a => a.did);
@@ -267,6 +269,34 @@ const lastDid = (asked) => dids(asked).at(-1) || null;
   is('a Mac that has not let the helper use Accessibility: nothing is read or pressed, and the owner is pointed at the Edit sheet', [true, true, []],
      [r.isError === true, /Edit sheet of this ghost/.test(words(r)), ev().filter(e => e.ev === 'set' || e.ev === 'perform').map(e => `${e.ev} ${e.node} ${e.attr || e.action}`)]);
   s.close(); helper.close?.();
+}
+
+{
+  // A PASSWORD MANAGER'S WINDOW beside the others (lib/ghost-vaults.mjs): the helper would read it like any.
+  const j = JSON.parse(fs.readFileSync(FAKE, 'utf8')), file = path.join(tmp, 'vault.json');
+  j.apps.push({ pid: 590, name: '1Password', bundle: 'com.1password.1password', focused: 'find', windows: [{ id: 9900, title: 'Acme Bank sign-in', frame: [100, 100, 600, 400], children: [
+    { id: 'copy', role: 'AXButton', title: 'Copy password', frame: [120, 140, 120, 30], actions: ['AXPress'] }, { id: 'find', role: 'AXTextField', description: 'Search', value: '', frame: [120, 180, 200, 24], settable: ['AXValue', 'AXSelectedText'] }] }] });
+  fs.writeFileSync(file, JSON.stringify(j));
+  const { s, helper, asked } = start({ GHOSTFLEET_SCREEN_FAKE: file });
+  const bare = await helper.request('tree', { handle: 9900 });
+  const l = words(await s.call('windows', {})), n0 = ev().length, got = [];
+  for (const [tool, a] of [['look', {}], ['tree', {}], ['focus', {}], ['click', { name: 'Copy password' }], ['type', { name: 'Search', text: 'acme' }]])
+    for (const by of [{ handle: 9900 }, { window: 'Acme Bank' }]) { const r = await s.call(tool, { ...a, ...by }); if (!r.isError || !/never looks inside one/.test(words(r)) || /Copy password|sign-in/.test(words(r))) got.push([tool, by, words(r)]); }
+  is('a password manager\'s window, which this helper reads like any other, is refused before it is asked to: nothing is read, pictured, pressed or typed there', [true, [], 0],
+     [(bare.elements || []).some(e => e.name === 'Copy password'), got, ev().slice(n0).length]);
+  is('… and the list, and what the server is told, say one is there and not its title', [true, false, false],
+     [/- handle 9900: a password manager's window/.test(l), /Acme Bank/.test(l), /Acme Bank|Copy password/.test(JSON.stringify(asked))]);
+  s.close(); helper.close?.();
+  // The same of a page: the helper says its address, and one of a manager's is not read, seen or pressed.
+  const web = path.join(tmp, 'vault-page.json');
+  fs.writeFileSync(web, fs.readFileSync(WEB, 'utf8').replaceAll('https://acme.example/report', 'https://my.1password.com/app'));
+  const w = start({ GHOSTFLEET_SCREEN_FAKE: web }), said = [];
+  for (const [tool, a] of [['look', {}], ['tree', {}], ['click', { name: 'Refresh' }]]) said.push(/password manager's page \(1Password\), and a ghost never looks inside one/.test(words(await w.s.call(tool, { ...a, handle: 9102 }))));
+  const hid = words(await w.s.call('look', { handle: 9101 })), bars = words(await w.s.call('tree', { handle: 9101 }));
+  is('… and so is a browser\'s window whose page is one, by the address the helper gives for it', [[true, true, true], 0, 0],
+     [said, ev().filter(e => e.ev === 'capture' || e.ev === 'perform').length, w.asked.filter(q => !('vault' in q) && q.action !== 'tree').length]);
+  is('… one that is fully covered says no page, so it is not pictured, and the ghost is told how to go on; its own buttons are read as before', [true, true], [/could not be read, so it could be a password manager's and no picture/.test(hid), /Nothing of that window shows/.test(bars)]);
+  w.s.close(); w.helper.close?.();
 }
 
 // A WEB PAGE IN THE PERSON'S BROWSER (test/fixtures/screen/mac-fake-browser.json says what was measured

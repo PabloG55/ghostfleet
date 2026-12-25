@@ -15,6 +15,7 @@
 //   GET  /api/pane?project=&session=[&scrollback=N]
 //                                               -> { session, rows?, cols?, at, pane: "<SGR text>" }
 //   GET  /api/checkouts?project=<name>          -> { roots, checkouts }
+//   GET  /api/status                            -> { at, rows, machines, totals }  (one row per project; lib/status-rows.mjs)
 //   GET  /api/ports?project=&session=           -> { at, state, items, can_refresh, can_stop }  (the last scan; runs nothing)
 //   POST /api/ports/refresh?project=<name>      -> { at }          (a direct localhost request only)
 //   POST /api/ports/stop?project=&session=  { want, kill }  -> { result, text, item }  (a direct localhost
@@ -926,6 +927,37 @@ export function shotsState(m, v) {
   return { total, marked, problem, flagged, label, text, cls: problem ? 'bad' : (marked < total || flagged) ? 'warn' : 'ok' };
 }
 
+// ── one row per project: what needs the owner first ─────────────────────────
+// fleet-serve /api/status. A daemon older than the page answers 404, which is "not here". In fixture
+// mode this returns the parts (`demo`) and adapter-extras.js puts them together with the server's own
+// rule. A row's sessions and questions come from the demo's grid and queue, so they cannot disagree with
+// the pages it opens; status.json has what neither knows, with AGES (`*_ago`, seconds) for times.
+const aged = (x, nowS) => (Array.isArray(x) ? x.map(v => aged(v, nowS)) : x && typeof x === 'object'
+  ? Object.fromEntries(Object.entries(x).map(([k, v]) => (k.endsWith('_ago') ? [k.slice(0, -4), nowS - v] : [k, aged(v, nowS)]))) : x);
+export async function getStatus() {
+  if ((await ready()).mode === 'server') {
+    try { return await get('/api/status'); }
+    catch (e) { if (e && e.status === 404) return null; throw e; }
+  }
+  const nowS = Math.floor(Date.now() / 1000);
+  const [f, list, pr, waits] = await Promise.all([fixture('status.json'), fixture('projects.json'), pairedFixture(), getWaiting()]);
+  const s = aged(f, nowS);
+  const row = async (p, key) => {
+    const addr = key ? `${p.name}@${key}` : p.name;
+    const cards = (await getGrid(addr).catch(() => ({}))).cards || [], names = (st) => cards.filter(c => c.status === st).map(c => c.name);
+    const mine = waits.items.filter(i => i.project === addr).sort((a, b) => b.since - a.since), fresh = mine.filter(i => nowS - i.since < 3 * 86400).length;
+    return { project: p.name, profile: p.profile, repo: '', github: 'none', prs: null, deploy: null,
+      sessions: { total: cards.length, working: names('working'), need: names('need-you'), last: Math.max(0, ...cards.map(c => (c.age == null ? 0 : nowS - c.age))) },
+      waiting: { read: true, fresh, older: mine.length - fresh, newest: mine[0] ? { text: mine[0].text, since: mine[0].since } : null },
+      ...(key ? s.peer : s.self)[p.name] };
+  };
+  const local = { at: nowS, rows: await Promise.all((list.projects || []).map(p => row(p, ''))), read: s.read };
+  if (!pr) return { demo: { local, answers: null, self: '' } };
+  const { key } = pr.j.peer, up = pr.mode === 'online' ? s.peer_status || 200 : 0;
+  const json = up === 200 ? { rows: await Promise.all(pr.j.projects.map(p => row(p, key))), machines: [{ self: true, read: s.peer_read }] } : null;
+  return { demo: { local, self: pr.label, answers: [{ key, label: pr.peerLabel, last_seen: nowS - (up ? 4 : pr.j.peer.last_seen_ago), status: up, json }] } };
+}
+
 // ── the Claude accounts each profile runs on ───────────────────────────────
 // fleet-serve /api/usage: `fleet-accounts list`'s data for the profiles the daemon lists. A
 // daemon older than the line answers 404, which is "no line", like the two above. The fixture
@@ -936,6 +968,11 @@ export async function getUsage() {
     catch (e) { if (e && e.status === 404) return null; throw e; }
   }
   const u = await fixture('usage.json');
+  // Its words are as served; the two times the Status page counts with move to now, or every window in
+  // the demo would have started over months ago.
+  const by = Math.floor(Date.now() / 1000) - (Number(u.at) || 0);
+  for (const p of u.profiles || []) for (const a of [p, ...(p.accounts || [])]) for (const w of [a.five_hour, a.seven_day])
+    if (w) { if (w.resets) w.resets += by; if (w.at) w.at += by; }
   // fleet-serve's mergeUsage, as fixtures: once a machine is paired every profile line says
   // whose it is. (The fixture vm's accounts are off, so it adds no line of its own.)
   const pr = await pairedFixture();

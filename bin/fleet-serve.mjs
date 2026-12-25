@@ -65,6 +65,7 @@ import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
 import { pairScope, pairSees, fleetDirFor, projects as registered } from '../lib/projects.mjs';
 import { handOver } from '../lib/hand-over.mjs';
+import { statusReport, mergeStatus, digestSoon } from '../lib/status.mjs';
 import { openStored } from '../lib/open-there.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
@@ -143,6 +144,7 @@ const PUSH_DEFAULTS = {
   quiet_after_poll: 30,   // a client that polled this recently is being LOOKED AT: send nothing
   at_mac_idle: 120,       // input this recent on an unlocked Mac = he is AT the Mac: hold; 0 = off
   at_mac_hold: 600,       // how long a held push may wait for him to leave before it is dropped
+  lead_grace: 30,         // a worker's dialog waits this long for its lead's wake to land (workers off)
   scan: 3,                // seconds between fleet-dir scans; only runs when something is subscribed
   ttl: 900,               // how long the push service may hold it for a phone that is off
   max_per_client: 4,      // one phone, one PWA install, some slack — not a growth surface
@@ -2276,10 +2278,12 @@ export function pushEvents(rows) {
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
   if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
-  // account, waiting — and `permission`, A WORKER'S TOOL CALL, which the switch must never filter:
-  // the switch exists because a worker's block is usually its lead's to clear, and a tool call is
-  // the one block no lead may clear (bin/fleet-answer refuses an agent's approving key).
-  if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;
+  // A WORKER'S PERMISSION DIALOG IS ITS LEAD'S FIRST, AND IS NEVER LOST. No lead may approve one
+  // (bin/fleet-answer refuses an agent's key), so the owner has to hear of it from somebody: from the
+  // lead when its wake for that dialog landed, and otherwise from here, as the `untold` copy
+  // lib/permission-asks.mjs untoldEvents makes of it.
+  if (ev.untold) return false;
+  if (ev.kind !== 'answer' && ev.kind !== 'needs-you' && ev.kind !== 'permission') return false;   // account, waiting
   return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
 }
 // The fleet's answer to "is this session a worker": anything that is neither a master nor a ghost.
@@ -2301,11 +2305,16 @@ export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(Str
 //   Returns `due` (each {s, events} to send now) and `waiting`: true when some device had
 // something and every such device is inside its own window, which is the case the old single
 // window handled by holding a release and the secrets for the next tick (pushTick keeps that).
+//   And `late`: the dialogs nobody was told of (`untold`) that no device takes now, for pushTick to
+// hold until one can: they wait a window out instead of being stragglers it drops. Only while some
+// device has workers off, which is who they are for: with the last one switched on nobody will ever
+// take them, and holding them again was a release and a log line on every scan.
 export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
-  const lists = subs.map(s => ({ s, events: workersOn(s) ? events : events.filter(e => !isWorkerEvent(e, worker)) }))
+  const lists = subs.map(s => ({ s, events: events.filter(e => (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
                     .filter(x => x.events.length);
   const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
-  return { due, waiting: lists.length > 0 && !due.length };
+  const late = subs.every(workersOn) ? [] : events.filter(e => e.untold && !due.some(x => x.events.includes(e)));
+  return { due, waiting: lists.length > 0 && !due.length, late };
 }
 
 // ── A WAKE THAT NEVER LANDED IS A NEED-YOU FOR THE LEAD ─────────────────────
@@ -2456,8 +2465,9 @@ catch (e) { ledgerWhy = `the mod's ledger.js could not be loaded (${String(e && 
 const ledgerCache = new Map();    // ledger path -> { st, l }
 export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
   const bySock = new Map(list.map(t => [t.sock, t]));
-  const rows = [], socks = new Set(), live = new Set();
-  if (!L) return { rows, socks };
+  // `led`: the sockets whose lead has a ledger to read. `socks` is every lead there is.
+  const rows = [], socks = new Set(), led = new Set(), live = new Set();
+  if (!L) return { rows, socks, led };
   const { ledgerFile, parseLedger, forYouItems } = L;
   for (const m of masterRecords(scanDirs(list))) {
     const t = bySock.get(m.sock);
@@ -2474,12 +2484,13 @@ export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
       hit = { st, l: parseLedger(text) };
       cache.set(file, hit);
     }
+    led.add(m.sock);
     for (const i of forYouItems(hit.l, nowMs))
       rows.push({ project: t.name, profile: t.profile, sock: m.sock, session: 'master', key: `${m.sessionId}:${i.id}`, ...i });
   }
   for (const f of [...cache.keys()]) if (!live.has(f)) cache.delete(f);
   rows.sort((a, b) => a.since - b.since || a.project.localeCompare(b.project));
-  return { rows, socks };
+  return { rows, socks, led };
 }
 // An item NEWLY waiting is the event, ONE per project however many entered at once (a turn
 // that asks three things is one thing to come and answer). The same baseline rule as every
@@ -2522,6 +2533,7 @@ function shownToPhone() {
 // seconds and an open card polling beside it capture a need-you pane once per record change between them.
 const askCache = new Map();
 const askSeen = new Map();
+const askWait = new Map();        // the workers' dialogs whose lead has not been heard to be told
 export async function fleetAsks(list = shownToPhone(), rows = scanFleet()) {
   const bySock = new Map(list.map(t => [t.sock, t]));
   const projectOf = new Map(list.map(t => [t.sock, t.name]));
@@ -2727,7 +2739,7 @@ export function pushResolved(ev, status) {
   if (ev.kind === 'waiting') return false;
   if (status === undefined) return true;
   if (ev.undelivered) return status === 'working';
-  return ev.kind === 'needs-you' ? status !== 'need-you' : status === 'working';
+  return ev.kind === 'needs-you' || ev.untold ? status !== 'need-you' : status === 'working';
 }
 // THE DECISION, PURE, so the suite can drive every rule without a clock or a Mac.
 //   held     [{ev, at}] waiting for him to leave
@@ -2740,12 +2752,14 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
   const log = [], keep = [];
   let expired = 0, seen = 0;
   const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
-  const newer = new Set(events.map(key));
+  // An `untold` copy is for other devices than its original, so it does not stand in for it here.
+  const line = (e) => (e.untold ? `untold/${key(e)}` : key(e));
+  const newer = new Set(events.map(line));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
     // "Seen": the phone polled after it, or the session has moved on, or a newer event for
     // the same session supersedes it (one session, one line on the lock screen).
-    if (readAt > h.at || pushResolved(h.ev, status(key(h.ev))) || newer.has(key(h.ev))) { seen++; continue; }
+    if (readAt > h.at || pushResolved(h.ev, status(key(h.ev))) || newer.has(line(h.ev))) { seen++; continue; }
     keep.push(h);
   }
   if (expired) log.push(`push: expired ${expired} held after ${hold}s at ${place}`);
@@ -2955,7 +2969,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2966,10 +2980,20 @@ async function pushTick() {
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
+  // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
+  const filtering = subs.some(s => !workersOn(s));
+  let ghostSock = '';
+  if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
+  const worker = fleetWorker({ ghostSock });
   // ONE PUSH PER DIALOG (PA.askEvents): a session showing a permission dialog it was not showing at
-  // the last scan. Its need-you above is the same moment, and for a worker it is usually filtered
-  // out by the device's workers switch; this one never is (isWorkerEvent).
-  try { fresh.push(...PA.askEvents(await fleetAsks(shownToPhone(), rows), askSeen)); } catch (e) { log('push: asks failed:', e.message); }
+  // the last scan. A device with workers off gets a worker's only when its lead was not told of it
+  // (PA.untoldEvents), which can be a few scans later.
+  try {
+    const shown = await fleetAsks(shownToPhone(), rows), news = PA.askEvents(shown, askSeen);
+    fresh.push(...news);
+    if (filtering) fresh.push(...PA.untoldEvents(news, shown, askWait, { worker, wake: a => PA.leadWake(fleetDirs(), a), now: now(), grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
+    else askWait.clear();
+  } catch (e) { log('push: asks failed:', e.message); }
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -3002,17 +3026,15 @@ async function pushTick() {
   // sent nothing and has spent no window. The release and the secrets wait only when every
   // device with something to receive is inside its window; while another device can take them
   // now they go to that one, so a hold never ends up sent twice to the device that got it.
-  // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
-  const filtering = subs.some(s => !workersOn(s));
-  let ghostSock = '';
-  if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
-  const worker = fleetWorker({ ghostSock });
   const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
+  const late = plan.late.map(ev => ({ ev, at: now() }));
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
     else pushHeld = events.filter(urgentEvent).map(ev => ({ ev, at: now() }));
+    pushHeld.push(...late.filter(l => !pushHeld.some(h => h.ev === l.ev)));
     return;
   }
+  pushHeld.push(...late);
   const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
   let sent = 0;
   for (const { s, events: mine } of plan.due) {
@@ -3447,7 +3469,7 @@ const speakLog = (job, m) => log(`speak: ${job.it.id.slice(0, 8)} ${job.it.lang}
 // PAIR_VERBS): the roster is a read, and a ghost's conversation, its messages and its photos are
 // the ghosts project's session, pane and attach — the same rows every shared project already
 // crosses with. What a ghost may DO is decided on the machine it runs on and nowhere else.
-const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/usage', '/api/presence',
+const PAIR_READS = new Set(['/api/logins', '/api/projects', '/api/grid', '/api/session', '/api/pane', '/api/ports', '/api/settings', '/api/waiting', '/api/status', '/api/usage', '/api/presence',
                             '/api/shots', '/api/shots/run', '/api/shots/media', '/api/know/events', '/api/secrets', '/api/connect/registry', '/api/ghosts']);
 const PAIR_VERBS = new Set(['fleet_send', 'fleet_ledger', 'fleet_wake', 'fleet_pause', 'fleet_resume', 'fleet_reopen', 'fleet_lead_start',
                             'fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']);
@@ -3535,7 +3557,7 @@ export function agentRefuses(method, p, body, peer) {
   if (AGENT_ACTS.has(tool)) return peer && peer.agents === true ? null : switchedOff(tool, peer);
   return `${tool || 'that'} does not cross to another machine for a session's tools — they cross with ${AGENT_WORDS}. Adding a project, choosing a folder and anything that needs a passkey stay on '${P.selfLabel(peers())}'`;
 }
-const PAIR_SCOPE_WORDS = 'terminals, editors, projects, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
+const PAIR_SCOPE_WORDS = 'terminals, editors, projects with their pull requests and last deploy, grids, conversations, panes, the queue, pending logins, usage, reviews, secret request/name metadata, the fleet\'s memory, ghosts and whether someone is at a keyboard to read; send (photos too), wake, park, resume, reopen, start a registered project\'s lead, finish a pending login, answer or delete a secret and a review verdict to act; for a ghost, make one, start it, stop its turn and answer what it held or asked, never its settings; and for a connected app, its registration, a token for a session the owner picked, a revoke, its sign-in switch (on only where this host lets that one act on it), and the app\'s own requests; and a sign-in code that came by text, taken once';
 // WHAT A PAIRED HOST MAY ASK FOR, IN ONE PLACE. The home host asks it before it forwards and
 // the remote asks it before it serves, so the two cannot drift into one forwarding what the
 // other refuses. A photo is a WRITE — after it there are bytes on the remote's disk — and it
@@ -5815,6 +5837,17 @@ async function api(req, res, url, ip) {
       ...(r.plain ? { plain: r.plain } : {}), ...(r.recommended ? { recommended: r.recommended } : {}),
       // where an item CARRIED from a stopped worker came from (ledger.js carryItems)
       ...(r.from ? { from: r.from, was: r.was, ...(r.note ? { note: r.note } : {}) } : {}) }))] }, await fan));
+  }
+
+  // ONE ROW PER PROJECT (lib/status.mjs): what needs the owner first, in the one place that has every
+  // project. What waits is /api/waiting's own list, narrowed the same way; GitHub is asked and never
+  // waited for. Each machine makes the rows of its own projects, and the merge names one that is missing.
+  if (p === '/api/status' && req.method === 'GET') {
+    const fan = fanOut('/api/status', req), shown = shownTo(req), held = heldScan(shown);
+    const items = [...heldWakes(shown), ...held.rows.map(r => ({ ...r, since: Math.floor(r.since / 1000) }))];
+    const local = statusReport({ list: shown, items, led: L ? held.led : null, digest: await digestSoon(digestJson()) });
+    const theirs = (await fan)?.map(({ peer, r }) => ({ key: peer.key, label: peer.label, last_seen: seenAt(peer.key) || peer.created || 0, status: r.status, json: r.json }));
+    return send(res, 200, mergeStatus(local, theirs, P.selfLabel(peers())));
   }
 
   if (p === '/api/logins' && req.method === 'GET') {

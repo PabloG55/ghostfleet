@@ -33,6 +33,8 @@ if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
 const W = await import('../../lib/ghost-watch.mjs');
 const M = await import('../../lib/ghosts-model.mjs');
 const { Screen } = await import('../../lib/ghost-screen.mjs');
+// The one app here, as macOS would name it: no password manager (test/helpers/ghost-vaults-check.mjs has those).
+const apps = async (pids) => new Map(pids.map(p => [p, { id: 'example.acme.browser', path: '' }]));
 const { GhostBrowser, findBrowser, OWNER_HAS } = await import('../../lib/ghost-browser.mjs');
 
 const rows = [];
@@ -206,7 +208,7 @@ const page = (o = {}) => {
     el(4, 'AXStaticText', o.clock || '04:59'), ...(o.button === '' ? [] : [el(4, 'AXButton', o.button || 'Continue')])];
 };
 function mac(o0 = {}) {
-  const m = { o: { url: TERMS.url, title: 'Apply - acme web', ...o0 }, ops: [], win: { handle: 4242, title: 'Apply - Browser', process: 'Browser' }, open: true, running: true };
+  const m = { o: { url: TERMS.url, title: 'Apply - acme web', ...o0 }, ops: [], win: { handle: 4242, title: 'Apply - Browser', process: 'Browser', pid: 42 }, open: true, running: true };
   const area = () => ({ title: m.o.title, url: m.o.url });
   m.request = async (op, q = {}) => {
     m.ops.push(op);
@@ -221,7 +223,7 @@ function mac(o0 = {}) {
   };
   m.close = () => {};
   m.asked = [];
-  m.s = new Screen({ helper: m, check: async (r) => { m.asked.push(r); return m.no || { verdict: 'allow' }; }, signedIn: () => true, locked: () => { m.locks = (m.locks || 0) + 1; return !!m.locked; }, there: () => !!m.elsewhere });
+  m.s = new Screen({ helper: m, apps, check: async (r) => { m.asked.push(r); return m.no || { verdict: 'allow' }; }, signedIn: () => true, locked: () => { m.locks = (m.locks || 0) + 1; return !!m.locked; }, there: () => !!m.elsewhere });
   const r = rig({ look: (w, o) => m.s.watchLook(w, o), ended: () => m.s.watchEnded() });
   m.s.now = () => r.t;
   m.s.watcher = r.w;

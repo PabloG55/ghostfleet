@@ -64,8 +64,6 @@ fi
 
 # Stopped on Claude Code's other-organization dialog (lib/org-dialog.mjs), Enter quits the session.
 # The paste and the Enter below are this script's own, so fleet-send's refusal does not cover them.
-# Not sent, and filed for the session's lead the way fleet-send files a delivery nobody would see:
-# nobody reads this process's output, and a scheduled prompt that simply never ran says nothing.
 ORG_DIALOG_LIB="$BIN_DIR/../lib"
 if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
 else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
@@ -75,15 +73,24 @@ _org_stop() {
   [ -f "$_pdir/$SOCK.$SESSION.agent" ] && { IFS= read -r a < "$_pdir/$SOCK.$SESSION.agent" || true; }
   case "$a" in ""|claude) org_dialog_on "$SOCK" "$SESSION" ;; *) return 1 ;; esac
 }
-_org_refuse() {
+# Not sent, and filed for the session's lead the way fleet-send files a delivery nobody would see:
+# nobody reads this process's output, and a scheduled prompt that simply never ran says nothing.
+_refuse() {                        # $1 = why
   local p="" ib="$_pdir/$SOCK.inbox"
   [ -f "$_pdir/$SOCK.$SESSION.parent" ] && { IFS= read -r p < "$_pdir/$SOCK.$SESSION.parent" || true; }
   case "$p" in ''|master|*[!A-Za-z0-9._~-]*) ;; *)
     tmux -L "$SOCK" has-session -t "=$p" 2>/dev/null && ib="$_pdir/$SOCK.$p.inbox" ;;
   esac
-  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "a scheduled prompt not delivered — $ORG_DIALOG_WHY" >> "$ib" 2>/dev/null || true
+  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "a scheduled prompt not delivered — $1" >> "$ib" 2>/dev/null || true
   rm -f "$MARK" 2>/dev/null
   exit 1
+}
+_org_refuse() { _refuse "$ORG_DIALOG_WHY"; }
+# As fleet-send says it, and for its reason (_paste_refused there): no Enter follows a paste that
+# did not happen.
+_paste_refused() {
+  echo "fleet-schedule: not delivered — tmux would not take the prompt for '$SESSION'. Nothing was typed" >&2
+  _refuse "tmux would not take the prompt"
 }
 
 # only send if the session is still around
@@ -119,15 +126,14 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   _buf="_fleet_$$"
   trap 'tmux -L "$SOCK" delete-buffer -b "$_buf" 2>/dev/null' EXIT
   trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
-  tmux -L "$SOCK" set-buffer -b "$_buf" -- "$MSG"
+  tmux -L "$SOCK" set-buffer -b "$_buf" -- "$MSG" || _paste_refused
   # ...and on the session, in the paste's own command (lib/sent-marks.mjs), so that a file it names is
   # not fetched from a paired machine as if the person had typed it.
   . "$BIN_DIR/../lib/sent-mark.sh" 2>/dev/null || { sent_mark() { :; }; jarvis_mark() { :; }; }
   jarvis_mark "$SOCK" "$SESSION" "$MSG"
   _sm="$(sent_mark "$MSG" "${_kind:-brief}" paste)"
   if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b "$_buf" -t "$SESSION"
-  else tmux -L "$SOCK" paste-buffer -p -d -b "$_buf" -t "$SESSION"; fi \
-    || tmux -L "$SOCK" delete-buffer -b "$_buf" 2>/dev/null
+  else tmux -L "$SOCK" paste-buffer -p -d -b "$_buf" -t "$SESSION"; fi || _paste_refused
   trap - EXIT HUP INT TERM
   sleep "${CLAUDE_FLEET_SUBMIT_DELAY:-0.5}"
   _org_stop && _org_refuse

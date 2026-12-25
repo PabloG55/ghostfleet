@@ -238,6 +238,8 @@ if (phase === 'reads') {
   row('health', await a.api(base, 'GET', '/api/health'));
   row('waiting', await a.api(base, 'GET', '/api/waiting'));
   row('waiting.noToken', await request(base, 'GET', '/api/waiting'));
+  row('status', await a.api(base, 'GET', '/api/status'));
+  row('status.noToken', await request(base, 'GET', '/api/status'));
   row('usage', await a.api(base, 'GET', '/api/usage'));
   row('usage.noToken', await request(base, 'GET', '/api/usage'));
 }
