@@ -1901,7 +1901,7 @@ the process exited 0 somewhere no outcome was named. A HUP, INT or TERM still wr
 only a SIGKILL loses it. Rows written before this change have five fields and mean
 "attempted". One new failure gets a code: a prompt the mod could not submit (a hook dropped it, the
 host refused it, a command that does not exist) exits 1 with `not delivered` and the
-mod's own words.
+mod's own words. So does a paste tmux refuses, a message over 16 KB among them: no Enter is pressed.
 
 **Seeing it.** The transcript labels a delivered prompt `Prompt from the ghostfleet
 plugin`. The record's `turnId` and the handoff's `<id>.done` name the same turn.
@@ -1924,9 +1924,9 @@ A drain that finds that file left by a dead one decides from it:
 | it may have been typed in | it is **not** sent again, so a prompt never runs twice. It moves to `<queue>.<id>.indoubt` |
 | the delivery is still running | the drain answers busy and tries again |
 
-A prompt that the session refused after receiving it (the mod could not submit it) also
-moves aside, to `<queue>.<id>.refused`, next to the `failed` row in the lead's inbox. The
-old drain's `.tmp` leftovers are the third kind.
+A prompt that the session refused after receiving it (the mod could not submit it), or that
+tmux would not paste, also moves aside, to `<queue>.<id>.refused`, next to the `failed` row in
+the lead's inbox. The old drain's `.tmp` leftovers are the third kind.
 
 None of these is delivered on its own, because whether it is still wanted is the owner's
 call. `fleet-inbox` lists every one at the foot of each call until someone settles it. Each
