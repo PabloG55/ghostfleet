@@ -1345,7 +1345,7 @@ fi
 # from one of its failure paths only, and once per attempt, so a wake retried three times
 # would read as three failures while an exit 1 from any other path stayed silent.
 _wake() {                             # $1=fleet dir $2=socket $3=kind $4=target $5=message
-  local dir sock kind to msg now_flag gaps g n rc out why t0 last inbox
+  local dir sock kind to msg now_flag gaps g n rc out why t0 last inbox line who
   dir="$1"; sock="$2"; kind="$3"; to="$4"; msg="$5"
   now_flag=""; case "$kind" in needyou|*.needyou) now_flag=--now ;; esac
   gaps="${CLAUDE_FLEET_WAKE_RETRY:-60 180}"
@@ -1373,6 +1373,19 @@ _wake() {                             # $1=fleet dir $2=socket $3=kind $4=target
       date +%s > "$dir/$sock.$kind.stamp" 2>/dev/null
       [ "$n" -gt 1 ] && _dbg "wake $sock/$to ($kind) delivered on attempt $n"
       case "$out" in *"queued #"*|*"already queued"*) _wake_follow "$dir" "$sock" "$kind" "$to" "$msg"; return $? ;; esac
+      # THE LEAD HAS IT: said per worker and per ask, for fleet-serve (WHO WAS TOLD, below). Read
+      # off the message that landed, one line per worker, because a deferred wake carries several.
+      # Only while that need-you is still pending: a wake that lands after the dialog was answered
+      # must not speak for the same command asked again later.
+      case "$kind" in needyou|*.needyou)
+        while IFS= read -r line; do
+          case "$line" in "[fleet] "*" NEEDS YOU: "*) ;; *) continue ;; esac
+          who="${line#"[fleet] "}"; who="${who%%" NEEDS YOU: "*}"; line="${line#*" NEEDS YOU: "}"
+          case "$who" in ''|*[!A-Za-z0-9._~-]*) continue ;; esac
+          [ -f "$dir/$sock.$who.needyou" ] || continue
+          printf 'landed\037%s\n' "${line%" — fleet-answer $who, or tell the owner"*}" > "$dir/$sock.$who.needyou.wake" 2>/dev/null
+        done <<< "$msg" ;;
+      esac
       return 0
     fi
     why="$(printf '%s\n' "$out" | tr '\t\r' '  ' | sed '/^ *$/d' | tail -n 1 | cut -c1-200)"
@@ -1947,6 +1960,7 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
     case "$_nyi" in /*.inbox) printf '%s\t%s\n' "$now" "$SLOT" >> "$_nyi.cleared" 2>/dev/null ;; esac
     rm -f "$_nym" 2>/dev/null
   fi
+  [ "$status" != need-you ] && [ -f "$_nym.wake" ] && rm -f "$_nym.wake" 2>/dev/null
   ev=""; detail=""
   if   [ "$status" = "need-you" ]; then ev="need-you"; detail="$NEED_DETAIL"
   elif [ "$EVENT" = "Stop" ] && [ "$TURN" = resumed ]; then
@@ -2069,9 +2083,17 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
     # A WAITING worker has not finished, so it wakes nobody either; its watcher makes sure a
     # DONE still comes when no later Stop does (_wait_watch).
     if [ "$ev" = waiting ]; then _push=0; _wait_watch "$WAIT_JOBS"; fi
+    # WHO WAS TOLD OF A NEED-YOU, WRITTEN DOWN: <sock>.<worker>.needyou.wake, one line, a word and
+    # the ask. `none`: the rule above woke nobody. `landed`: the lead's wake was confirmed (_wake).
+    # No file: not decided, or not landed, yet. fleet-serve keeps a worker's permission dialog off a
+    # phone that said no to workers only on `landed`, and reads it here because nothing else can
+    # answer: the rule reads this process's environment, and a wake that was due is not one that
+    # arrived. Gone at the worker's next event that is not a need-you.
     if [ "$_push" = 1 ] && [ "$ev" = need-you ] \
        && tmux -L "$CLAUDE_FLEET_SOCK" has-session -t "$_to" 2>/dev/null; then
       _needyou_nudge
+    elif [ "$ev" = need-you ]; then
+      printf 'none\037%s\n' "$NEED_DETAIL" > "$_nym.wake" 2>/dev/null
     elif [ "$_push" = 1 ] && [ "$ev" = done ] && [ "$(_notify_quiet "$CLAUDE_FLEET_SOCK" "$FLEET_DIR")" != 0 ] \
        && tmux -L "$CLAUDE_FLEET_SOCK" has-session -t "$_to" 2>/dev/null; then
       # gathered, not sent: the quiet window above decides when, and the re-check whether

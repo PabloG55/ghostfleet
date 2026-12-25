@@ -504,6 +504,8 @@ inboxes and its lead's wake all work as before. It applies from the next event, 
 restart; delete the file to get them back. `CLAUDE_FLEET_NOTIFIER=off` silences every popup, the
 master's included.
 The phone has its own switch, per device: Settings → Notifications → *Notify me about workers too*.
+With it off, a worker's permission dialog goes to its lead, and to that phone only when the lead was
+not woken for it: the push below is off, the lead is not running, or the wake did not get through.
 
 **Optional click-to-jump.** Set `CLAUDE_FLEET_NOTIFIER=terminal-notifier` to use
 [terminal-notifier](https://github.com/julienXX/terminal-notifier) instead, which makes notifications
