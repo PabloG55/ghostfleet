@@ -6,6 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
+or a send and a scheduled message, could cross: one session got the other's message and the other got
+none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
+is stopped halfway.
+
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about

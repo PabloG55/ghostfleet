@@ -111,13 +111,23 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
     [ -n "$_h" ] && mkdir -p "$_pdir/$SOCK.$SESSION.from" 2>/dev/null \
       && : > "$_pdir/$SOCK.$SESSION.from/$(($(date +%s) * 1000)).${_h:0:12}.${_kind:-brief}" 2>/dev/null || true
   fi
-  tmux -L "$SOCK" set-buffer -b _fleet -- "$MSG"
+  # A buffer of this send's own, as fleet-send's is and for its reason: under one name for the whole
+  # server, two sends at the same moment paste each other's words. It is deleted on every way out,
+  # because a named buffer otherwise stays on the server for any session to read. The traps are set
+  # here and not at the top: bash holds a trapped signal until the command it is running ends, and
+  # above that is a sleep that can be hours long.
+  _buf="_fleet_$$"
+  trap 'tmux -L "$SOCK" delete-buffer -b "$_buf" 2>/dev/null' EXIT
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  tmux -L "$SOCK" set-buffer -b "$_buf" -- "$MSG"
   # ...and on the session, in the paste's own command (lib/sent-marks.mjs), so that a file it names is
   # not fetched from a paired machine as if the person had typed it.
   . "$BIN_DIR/../lib/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
   _sm="$(sent_mark "$MSG" "${_kind:-brief}" paste)"
-  if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b _fleet -t "$SESSION"
-  else tmux -L "$SOCK" paste-buffer -p -d -b _fleet -t "$SESSION"; fi
+  if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; paste-buffer -p -d -b "$_buf" -t "$SESSION"
+  else tmux -L "$SOCK" paste-buffer -p -d -b "$_buf" -t "$SESSION"; fi \
+    || tmux -L "$SOCK" delete-buffer -b "$_buf" 2>/dev/null
+  trap - EXIT HUP INT TERM
   sleep "${CLAUDE_FLEET_SUBMIT_DELAY:-0.5}"
   _org_stop && _org_refuse
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
