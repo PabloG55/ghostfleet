@@ -361,9 +361,15 @@ clientHash.update('sw.js\0');
 clientHash.update(SW_SRC);
 for (const f of pinned) { clientHash.update('\0' + f + '\0'); clientHash.update(exists(f) ? fs.readFileSync(path.join(WEB, f)) : ''); }
 is('the cache version is stamped from the bytes it precaches', clientHash.digest('hex').slice(0, 12), stamped);
-// THE NAME IS NEW. v1 to v165 were digits; the stamp is hex after the same prefix, so the first
-// stamped deploy cannot reuse an old cache's name, and push.js's /^ghostfleet-v/ still finds it.
-is('...under a name no hand-numbered version used', true, /^ghostfleet-v(?!\d+$)[0-9a-f]{12}$/.test(`ghostfleet-v${stamped}`) && !/^\d+$/.test(stamped));
+// THE NAME IS NEW. The hand-numbered versions ran to v168, three digits at most; the stamp is
+// twelve hex after the same prefix, so its LENGTH alone keeps the first stamped deploy off an old
+// cache's name, and push.js's /^ghostfleet-v/ still finds it. Not "has a letter in it": a sha256
+// opens with twelve decimal digits about once in 280 builds ((10/16)^12), and a row that refused
+// those went red on a change that broke nothing, on every rerun, the stamp being its bytes.
+const NEW_NAME = /^ghostfleet-v[0-9a-f]{12}$/;
+is('...under a name no hand-numbered version used', true, NEW_NAME.test(`ghostfleet-v${stamped}`));
+is('...a stamp that is all digits counts as one', true, NEW_NAME.test('ghostfleet-v463559558380'));
+is('...and no hand-numbered version does', '', ['1', '99', '165', '168'].filter(n => NEW_NAME.test(`ghostfleet-v${n}`)).join(' '));
 is('...which the page finds by the same prefix', true, /\^ghostfleet-v/.test(SRC.push || readOr('src/push.js')));
 is('...install fills the new cache', true, /caches\.open\(VERSION\)/.test(SW));
 is('...and activate drops the old ones', true, /if \(k !== VERSION\) await caches\.delete\(k\)/.test(SW));
