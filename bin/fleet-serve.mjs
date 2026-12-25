@@ -49,7 +49,7 @@ import { contentSecurityPolicy } from '../lib/csp.mjs';
 import { promptSummary } from '../lib/permission-dialog.mjs';
 import { current as currentModel } from '../lib/session-model.mjs';
 import { redactCallback } from '../lib/secret-shape.mjs';
-import { fleetDirs as scanDirs, scanStatus, masterRecords, parentsFor, transcriptOf } from '../lib/fleet-scan.mjs';
+import { fleetDirs as scanDirs, scanStatus, masterRecords, transcriptOf } from '../lib/fleet-scan.mjs';
 import * as jarvis from '../lib/jarvis.mjs';
 import * as speech from '../lib/speech.mjs';
 import { jarvisState, vocabulary } from './fleet-jarvis.mjs';
@@ -2265,11 +2265,10 @@ export function pushEvents(rows) {
 // endpoint and keys, cl.push in serve.json), and ONLY true is on: a record written before the
 // switch existed has no field and gets no worker pushes, on purpose. What a device that said no
 // still gets is everything that is not a worker's turn or block:
-//   - a LEAD's answer and need-you: the master, and a sub-lead, which is any session a
-//     <sock>.<child>.parent tag names. The same two signals the fleet uses everywhere else: the
-//     grid's isLead() for the master and its nestRows() for a sub-lead, hooks/fleet-event.sh
-//     _recall_lead for both. A wake that could not reach a lead still buzzes, as that lead's
-//     `undelivered` event: it names the lead, not the worker that sent it;
+//   - a MASTER's answer and need-you, and a wake that could not reach it (its `undelivered`
+//     event, which names the master and not the worker that sent it). A SUB-LEAD IS A WORKER HERE,
+//     whatever its .parent tags say elsewhere: one helper made a worker a lead, and every turn it
+//     ended buzzed a device that had said no, up to 35 times in an hour;
 //   - a ghost (any session of the ghosts project, its holds, crashes and sign-ins);
 //   - a secret, a login, an account notice, a master's waiting item, and a machine whose disk is
 //     filling up.
@@ -2283,17 +2282,9 @@ export function isWorkerEvent(ev, worker) {
   if (ev.kind !== 'answer' && ev.kind !== 'needs-you') return false;
   return !!ev.sock && !!ev.session && worker(ev.sock, ev.session);
 }
-// The fleet's answer to "is this session a worker", for one tick. `parents(sock)` is the set of
-// sub-leads on that socket (every name a .parent tag holds, in any profile's fleet dir), read
-// lazily and once per socket: a tick that sends nothing about a worker reads no directory.
-export function fleetWorker({ ghostSock = '', parents }) {
-  const seen = new Map();
-  return (sock, slot) => {
-    if (slot === 'master') return false;
-    if (ghostSock && sock === ghostSock) return false;
-    if (!seen.has(sock)) seen.set(sock, parents(sock));
-    return !seen.get(sock).has(slot);
-  };
+// The fleet's answer to "is this session a worker": anything that is neither a master nor a ghost.
+export function fleetWorker({ ghostSock = '' } = {}) {
+  return (sock, slot) => slot !== 'master' && !(ghostSock && sock === ghostSock);
 }
 export const workersOn = (sub) => sub.workers === true;
 // A device's name on the wire: the first 16 characters of its endpoint's SHA-256, base64url.
@@ -3015,7 +3006,7 @@ async function pushTick() {
   const filtering = subs.some(s => !workersOn(s));
   let ghostSock = '';
   if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
-  const worker = fleetWorker({ ghostSock, parents: (sock) => new Set(fleetDirs().flatMap(d => [...parentsFor(d, sock).values()])) });
+  const worker = fleetWorker({ ghostSock });
   const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;

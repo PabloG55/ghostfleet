@@ -497,11 +497,12 @@ Notifications post via **`osascript`** by default — reliable on modern macOS s
 system app that's already authorized to post. When a session needs you or finishes, you get a
 named notification (checkout · branch).
 
-**Only the leads.** `touch ~/.config/ghostfleet/popup-workers-off` and a worker's popups stop, in
-every project on this machine. The master, a sub-lead (any session another one reports to) and a
-claude you run outside a fleet still pop, and nothing else changes: a worker's status, the inboxes
-and its lead's wake all work as before. It applies from the next event, with nothing to restart;
-delete the file to get them back. `CLAUDE_FLEET_NOTIFIER=off` silences every popup, leads included.
+**Only the master.** `touch ~/.config/ghostfleet/popup-workers-off` and a worker's popups stop, in
+every project on this machine, a sub-lead's (a worker with workers of its own) included. The master
+and a claude you run outside a fleet still pop, and nothing else changes: a worker's status, the
+inboxes and its lead's wake all work as before. It applies from the next event, with nothing to
+restart; delete the file to get them back. `CLAUDE_FLEET_NOTIFIER=off` silences every popup, the
+master's included.
 The phone has its own switch, per device: Settings → Notifications → *Notify me about workers too*.
 
 **Optional click-to-jump.** Set `CLAUDE_FLEET_NOTIFIER=terminal-notifier` to use
