@@ -35,8 +35,10 @@ asking the next. Each ghost restarts once, when idle, to learn this, and keeps i
 
 **Your Esc on a ghost's screen work holds until you say so.** One Esc takes your mouse back from a ghost
 using the screen until your next message. Any message that woke the ghost used to count as yours: a
-check-in, a routine, another ghost's request. Now only what you write to it does, or your answer to one of
-its boxes, and the pause also survives the ghost restarting. A routine that needs the screen waits with it.
+check-in, a routine, another ghost's request, a message from any other session. Now only what you write to
+it does, or your answer to one of its boxes, and the pause also survives the ghost restarting. A routine
+that needs the screen waits with it. A `fleet-send` you type in a terminal is yours; one a script runs
+reaches the ghost as another agent's request.
 
 **Send a file to your other computer and have it open there.** `fleet_send_file` could put a file on the
 paired machine; now `open: true` (or `fleet-send-file … --open`) also opens it on that machine's screen,

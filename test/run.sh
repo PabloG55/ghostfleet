@@ -33164,9 +33164,12 @@ group "fleet-send: one ghost's request to another says which ghost sent it, what
 # no --reply-to, so no preamble, and the helper's chat drew the request, the flags in it and all,
 # as the OWNER's own message. A transcript keeps no sender, so the sender travels in the text, and
 # fleet-send knows it from $TMUX. Every row runs the real fleet-send from a session it believes
-# it is in ($TMUX built from the scratch server), into a pane that echoes what was pasted. And the
-# other direction holds as hard: a session on any other fleet, or one that is not a ghost, sends
-# exactly what it sent before.
+# it is in ($TMUX built from the scratch server), into a pane that echoes what was pasted.
+#   A session that is no ghost, or on another fleet, sent a ghost its bare words until the label
+# decided more than a line in a chat: words with none are the owner's, and lift their Esc on the
+# screen. So those are named too, and are not called a ghost of its team, which they are not. To a
+# session that is no ghost nothing is added, whoever sends. Whose word each send then is, and the
+# owner's own, is ghost-sender-check.mjs's.
 if command -v tmux >/dev/null 2>&1 && GS="$(mktemp -d "$TEST_RUNS.$$.gsend.XXXXXX")" && [ -d "$GS" ]; then
   mkdir -p "$GS/fleet" "$GS/home/ghost" "$GS/home/today-reader" "$GS/plain"
   echo '{}' > "$GS/home/ghost/.ghost.json"; echo '{}' > "$GS/home/today-reader/.ghost.json"
@@ -33182,7 +33185,7 @@ if command -v tmux >/dev/null 2>&1 && GS="$(mktemp -d "$TEST_RUNS.$$.gsend.XXXXX
   gtmux() { local x; x="$(tmux -u -L "$1" display-message -p -t "=$2:" '#{socket_path},#{pid},#{session_id}' 2>/dev/null)"; printf '%s' "${x/\$/}"; }
   GFS() { local sock="$1" from="$2"; shift 2
           TMUX="$(gtmux "$sock" "$from")" CLAUDE_FLEET_DIR="$GS/fleet" CLAUDE_FLEET_SUBMIT_DELAY=0.1 "$ROOT/bin/fleet-send" "$@" >/dev/null 2>&1; }
-  gmarks() { grep -c 'comes from another agent (gsend-ghosts/ghost)' <<< "$(tmux -L $GSG capture-pane -p -J -t "=$1:" 2>/dev/null)" || true; }
+  gmarks() { grep -c "comes from another agent (${2:-gsend-ghosts/ghost)}" <<< "$(tmux -L $GSG capture-pane -p -J -t "=$1:" 2>/dev/null)" || true; }
   gfresh today-reader "$GS/home/today-reader"; GFS $GSG ghost today-reader --why "check the Today service" "Read the Today service once now"
   g_after="$(gmarks today-reader)"
   gfresh today-reader "$GS/home/today-reader"; GFS $GSG ghost --why "check the Today service" today-reader "Read the Today service once now"
@@ -33197,12 +33200,14 @@ if command -v tmux >/dev/null 2>&1 && GS="$(mktemp -d "$TEST_RUNS.$$.gsend.XXXXX
      "$(grep -c 'comes from another agent (gsend-ghosts/ghost)' <<< "$(cut -d$'\x1f' -f5 "$GS/fleet/$GSG.today-reader.queue" 2>/dev/null | base64 -d 2>/dev/null)" || true)"
   # ...and taken back out, or the next send to today-reader delivers it first.
   rm -f "$GS/fleet/$GSG.today-reader.queue"
-  gfresh today-reader "$GS/home/today-reader"; GFS $GSG w1 today-reader "Read the Today service once now"; g_plain="$(gmarks today-reader)"
-  gfresh master "$GS/plain"; GFS $GSG ghost master "Read the Today service once now"; g_tolead="$(gmarks master)"
-  gfresh today-reader "$GS/home/today-reader"; GFS $GSA ghost -s $GSG today-reader "Read the Today service once now"; g_away="$(gmarks today-reader)"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSG w1 today-reader "Read the Today service once now"; g_plain="$(gmarks today-reader 'gsend-ghosts/w1), not a human\. Nobody')"
+  gfresh w2 "$GS/plain"; GFS $GSG ghost w2 "Read the Today service once now"; g_bare="$(grep -c '\[fleet\]' <<< "$(tmux -L $GSG capture-pane -p -J -t =w2: 2>/dev/null)" || true)"
+  g_there="$(grep -c 'Read the Today service once now' <<< "$(tmux -L $GSG capture-pane -p -J -t =w2: 2>/dev/null)" || true)"
+  gfresh today-reader "$GS/home/today-reader"; GFS $GSA ghost -s $GSG today-reader "Read the Today service once now"; g_away="$(gmarks today-reader 'gsend-acme/ghost), not a human\. Nobody')"
   g_delivered="$(grep -c 'Read the Today service once now' <<< "$(tmux -L $GSG capture-pane -p -J -t =today-reader: 2>/dev/null)" || true)"
-  is "...never from a session that is no ghost, to one, or from another fleet, each delivered as before" \
-     "0 0 0 1" "$g_plain $g_tolead $g_away $g_delivered"
+  is "...a session that is no ghost and one from another fleet are named too, and not as its team" \
+     "1 1 1" "$g_plain $g_away $g_delivered"
+  is "...and to a session that is no ghost a ghost's words go bare" "0 1" "$g_bare $g_there"
   tmux -L $GSG kill-server 2>/dev/null; tmux -L $GSA kill-server 2>/dev/null
   rm -rf "${GS:?}"
 else
@@ -46754,6 +46759,29 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GX"
 else
   skip "Ghosts: whose word ends an Esc" "node missing"
+fi
+
+# ── Ghosts: whose message a send is ──
+# test/helpers/ghost-sender-check.mjs: the real fleet-send into a session in a ghost's folder, whose
+# stand-in chat runs the ghost's own hooks on what was pasted, and then the Esc, the watch and the mark on
+# disk. An agent's plain send had no label, and words with none are the owner's, so any session could give
+# itself the screen back over their Esc. Both ways: each of an agent's routes in, and a sender nothing
+# tells apart, leave the Esc and the watch alone; each of the owner's ends both. A session that is no ghost
+# gets the words as they were written.
+group "Ghosts: a message from another agent never counts as the owner's, and the owner's own always does"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GO="$(mktemp -d "$TEST_RUNS.$$.go.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-sender-check.mjs" > "$GO/rows" 2> "$GO/err"
+  is "sender helper exits cleanly" "0" "$?"
+  is "sender helper: no errors" "" "$(cat "$GO/err")"
+  is "sender helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GO/rows")" -ge 25 ] && echo yes || echo "no: $(wc -l < "$GO/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GO/rows"
+  rm -rf "$GO"
+else
+  skip "Ghosts: whose message a send is" "node or tmux missing"
 fi
 
 # ── Ghosts: a browser of its own ──

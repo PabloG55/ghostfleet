@@ -129,12 +129,24 @@ never shown. A check-in that found nothing is not drawn at all, nor its `HEARTBE
 is a `[ghostfleet:note]` to the ghost or any other `[fleet]` line.
 
 **Who sent a request never depends on the sender's flags.** A transcript keeps no sender for a
-prompt, so it travels in the text, and fleet-send knows it from the tmux session it runs in. A
-prompt from one ghost to another ghost of the same home, on the ghosts' own fleet, always carries
-the preamble, with or without `--reply-to` and whatever order its flags are in. Before, only
-`--reply-to` wrote it: a principal that sent its new helper a test with `--why` and no `--reply-to`
-had the request, flags and all, drawn in the helper's chat as the owner's own message. A session
-on any other fleet, or one that is not a ghost, sends exactly what it sent before.
+prompt, so it travels in the text, and fleet-send knows it from the tmux session it runs in. Every
+send to a ghost that is not the owner's own carries the preamble, whoever sent it, with or without
+`--reply-to` and whatever order its flags are in. Before, only `--reply-to` and a ghost of the same
+home wrote it: a plain send from any other session was drawn as the owner's own message, and
+counted as it, so it lifted the owner's Esc on the screen and ended a watch.
+
+**What counts as the owner's own has to be proved** (`bin/fleet-send` `_from_owner`):
+
+- the phone, the Ghosts screen and Telegram authenticated them, and say so with `--owner`;
+- a `fleet-send` typed at a terminal has that terminal as its stdin, runs in no session's shell, and
+  carries nothing an agent leaves in the environment.
+
+Anything else, a script and a session on the paired machine included, arrives as a request from
+another agent, `unknown` when nothing names it. `--owner` is not taken from inside a session. Claude
+Code's own `/model`, `/reload-plugins`, `/compact` and `/clear` go in bare, since they start no turn;
+a skill's command arrives as words. This is a label and not a lock: a program that types straight
+into the pane (`tmux send-keys`, `fleet-answer`, `fleet-schedule`) carries none. A send to a session
+that is not a ghost is what it always was.
 
 The access in the set-up line is what the maker handed over (see **Handing access to a ghost it
 makes**, below), named the way the owner knows it: the maker's skill that uses it ("Today
