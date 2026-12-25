@@ -62,7 +62,7 @@ const PENDING = ['P1AA', 'P2BB', ...Array.from({ length: 22 }, (_, i) => `M${10 
 // one, and a record of every press and of the first state each request was drawn in.
 const install = () => {
   const real = window.fetch.bind(window);
-  const S = window.__wait = { asks: [], pending: [], prompt: null, next: {}, hold: false, presses: [], drawn: {} };
+  const S = window.__wait = { asks: [], pending: [], prompt: null, next: {}, hold: false, presses: [], drawn: {}, jam: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('wait.stub') || '{}')); } catch {}
   const log = (tool) => (window.__fixtureAudit?.() || []).filter(r => r.tool === tool).map(r => r.args).reverse();
   S.answers = () => [...log('fleet_answer').map(a => `${a.expect}=${a.text}`), ...log('jarvis_confirm').map(a => `${a.id}=${a.answer}`)];
@@ -101,9 +101,16 @@ const install = () => {
       const id = card.querySelector('.ask-cmd, small')?.textContent.trim(), top = card === document.querySelector('[role=dialog] :is(.ask, .as-ask)');
       const key = `${id}${top ? ' on top' : ''}`;
       if (!id || S.drawn[key]) continue;
-      S.drawn[key] = { at: performance.now(), live: [...card.querySelectorAll('.opt, .as-ask-btns button')].filter(S.live).length };
+      const at = performance.now();
+      S.drawn[key] = { at, live: [...card.querySelectorAll('.opt, .as-ask-btns button')].filter(S.live).length };
+      if (S.jam) { const ms = S.jam; S.jam = 0; queueMicrotask(() => { while (performance.now() - at < ms); }); }
     }
   };
+  // Noted as the sheet is put in the page, before the hook starts counting, so that a wait timed from
+  // here never reads less than it was, however late the first frame comes (ghost-wait-check.mjs, where one
+  // of 1500 ms read 1433). `jam` holds that frame back, so that the row that times a wait has a late one.
+  const put = Node.prototype.insertBefore;
+  Node.prototype.insertBefore = function (n, r) { const o = put.call(this, n, r); if (n.isConnected && n.querySelector?.('[role=dialog]')) look(); return o; };
   new MutationObserver(look).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled'] });
 };
 
@@ -294,14 +301,14 @@ try {
       is(`${n}: the tap that was meant for the first does not answer it`, [], r.answered);
       const again = await b.evaluate(async (p) => {
         const until = async (f) => { for (let i = 0; i < 400 && !f(); i++) await new Promise(r => setTimeout(r, 20)); };
-        const cmd = () => document.querySelector('.session [role=dialog] .ask-cmd')?.textContent.trim();
         await until(() => __wait.buttons().length && __wait.buttons().every(__wait.live));
-        __wait.prompt = p; await until(() => cmd() === 'pnpm test');
-        const t0 = performance.now();
-        await until(() => __wait.buttons().length && __wait.buttons().every(__wait.live));
-        return Math.round(performance.now() - t0);
+        delete __wait.drawn['pnpm test on top']; __wait.jam = 150;
+        __wait.prompt = p;
+        const came = () => __wait.drawn['pnpm test on top']?.at;
+        await until(() => came() && __wait.liveAt > came());
+        return Math.round(__wait.liveAt - came());
       }, A);
-      is(`${n}: it waits 1.5 s, not the 0.7 s of one that arrives on its own`, 'yes', again >= 1400 && again < 6000 ? 'yes' : `no: ${again} ms`);
+      is(`${n}: it waits 1.5 s, not the 0.7 s of one that arrives on its own`, 'yes', again >= 1490 && again < 6000 ? 'yes' : `no: ${again} ms`);
       is(`${n}: ...then one tap answers the one on screen, once`, ['wait-a=1'], await deliberate());
     }
     {

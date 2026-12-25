@@ -36,6 +36,7 @@ const is = (name, want, got) => rows.push([name, JSON.stringify(want), JSON.stri
 
 const TAPS = 45, EVERY_MS = 65;
 const PAUSED_MS = 600;            // a gap this long between two presses is a finger that paused
+const JAM_MS = 150;               // how late the first frame comes in the rows that time a wait
 const LATE_MS = 1300;             // and a tap this long after a move is late enough to be a deliberate one
 const API = path.join(WEB, 'api.js');
 const VERB = 'export async function ghostVerb(verb, body, assertion = null) {';
@@ -58,7 +59,7 @@ const QUOTING = { ts: T0 + 255, role: 'user', text: `Replying to your message: "
 
 const install = () => {
   const real = window.fetch.bind(window);
-  const S = window.__ghost = { holds: [], asks: [], messages: [], next: {}, sent: [], presses: [], frames: [] };
+  const S = window.__ghost = { holds: [], asks: [], messages: [], next: {}, sent: [], presses: [], frames: [], steps: [], jam: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('ghost.stub') || '{}')); } catch {}
   S.verb = async (verb, body) => {
     await new Promise(r => setTimeout(r, 30));
@@ -94,6 +95,33 @@ const install = () => {
   S.buttons = (id) => [...(S.row(id)?.querySelectorAll('.ghost-choices button, .ghost-ask-row button') || [])].filter(n => !n.disabled);
   // `y` as laid out: a row that eases in is drawn a few px from its place.
   S.at = (id) => { const n = S.buttons(id)[0], box = document.querySelector('.ghost-chat .chat'); if (!n) return null; let y = 0; for (let e = n; e && e !== box; e = e.offsetParent) y += e.offsetTop; return y - box.scrollTop; };
+  // HOW LONG IT WAITED IS TIMED FROM THE CHANGE AND NOT FROM A FRAME. The hook counts from the commit that
+  // draws the card or the scroll that moves it, and the first frame after either can be late: 70 ms late,
+  // a wait of 1500 ms read 1435, and a slow runner reported it as too short. So each card's place and
+  // state are noted as they change: when a row is put in the page and when the chat's scroll is set, both
+  // before the hook hears of it, so this never reads less than it waited; and when its answers change.
+  //   `jam` holds the first frame after the next change back that many ms, so that the rows that time a
+  // wait are always asked it with a late one.
+  const cards = () => [...document.querySelectorAll('.ghost-chat .chat [data-k^="hold-"], .ghost-chat .chat [data-k^="ask-"]')].map(r => r.dataset.k.replace(/^(hold|ask)-/, ''));
+  const noted = {};
+  const note = () => {
+    for (const id of cards()) {
+      const bs = S.buttons(id), was = noted[id]; if (!bs.length) continue;
+      const now = { id, t: performance.now(), y: S.at(id), live: bs.filter(S.live).length };
+      if (was && was.y === now.y && was.live === now.live) continue;
+      noted[id] = now; S.steps.push(now);
+      if (S.jam && (!was || Math.abs(was.y - now.y) > 20)) { const ms = S.jam; S.jam = 0; queueMicrotask(() => { while (performance.now() - now.t < ms); }); }
+    }
+  };
+  const put = Node.prototype.insertBefore, top = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Node.prototype.insertBefore = function (n, r) { const o = put.call(this, n, r); if (n.dataset?.k && n.isConnected) note(); return o; };
+  Object.defineProperty(Element.prototype, 'scrollTop', { ...top, set(v) { top.set.call(this, v); if (this.matches('.ghost-chat .chat')) note(); } });
+  new MutationObserver(note).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-disabled'] });
+  // From the first of them that `from` picks, to the answers being ready after they were not.
+  S.waited = (id, from) => {
+    const all = S.steps.filter(s => s.id === id), at = all.findIndex(from), off = at < 0 ? -1 : all.findIndex((s, i) => i >= at && !s.live), on = off < 0 ? null : all.find((s, i) => i > off && s.live);
+    return on ? Math.round(on.t - all[at].t) : null;
+  };
   const frame = () => {
     const t = performance.now();
     for (const r of document.querySelectorAll('.ghost-chat .chat [data-k^="hold-"], .ghost-chat .chat [data-k^="ask-"]')) {
@@ -172,14 +200,13 @@ try {
     // The first frame that showed `id`, and how many of its answers took a tap in it.
     const came = (id) => b.evaluate((i) => __ghost.frames.find(f => f.id === i)?.live ?? 'never drawn', id);
     // Has `change` happen, waits for the card to stand elsewhere, and reads the first frame that showed it
-    // there: the most answers that took a tap in any frame of the next 300 ms, and how long they then waited.
+    // there: the most answers that took a tap in any frame of the next 300 ms.
     const moved = async (id, change) => {
       await b.evaluate((i) => { __ghost.frames.length = 0; __ghost.from = __ghost.at(i); return true; }, id);
       await change();
       const at = await until((i) => { const f = __ghost.frames.find(x => x.id === i && Math.abs(x.y - __ghost.from) > 20); return f ? { t: f.t } : null; }, id);
       return at && { at: at.t, live: () => b.evaluate((i, t) => Math.max(...__ghost.frames.filter(f => f.id === i && f.t >= t && f.t < t + 300).map(f => f.live)), id, at.t),
-        late: () => b.evaluate((t, max) => __ghost.presses.at(-1) - t > max, at.t, LATE_MS),
-        waited: () => b.evaluate((i, t) => { const f = __ghost.frames.find(x => x.id === i && x.t > t + 50 && x.live > 0); return f ? Math.round(f.t - t) : null; }, id, at.t) };
+        late: () => b.evaluate((t, max) => __ghost.presses.at(-1) - t > max, at.t, LATE_MS) };
     };
     const shot = async (name) => { if (!shots) return; const { data } = await b.call('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64')); };
     const picture = async (name, id) => {
@@ -240,18 +267,22 @@ try {
     await pushed(`${w}, a held call moved by a line that goes`, { holds: [H1], messages: [...TALK, LINE] }, 'h1', () => set('messages', TALK), 'h1=once');
     {
       const n = `${w}, how long a held call waits`;
-      await load({}); await b.evaluate(() => { __ghost.frames.length = 0; return true; });
-      await set('holds', [H1]); await until(() => __ghost.frames.some(f => f.id === 'h1' && f.live));
-      const first = await b.evaluate(() => { const f = __ghost.frames.filter(x => x.id === 'h1'); return Math.round(f.find(x => x.live).t - f[0].t); });
-      is(`${n}: 0.7 s when it arrives`, 'yes', first >= 640 && first < 1300 ? 'yes' : `no: ${first} ms`);
-      const m = await moved('h1', newLine); await sleep(50);
-      await until(() => __ghost.frames.at(-1)?.live);
-      const again = m && await m.waited();
-      is(`${n}: 1.5 s when it is moved`, 'yes', again >= 1440 && again < 4000 ? 'yes' : `no: ${again} ms`);
-      await set('next', { h1: H2 }); await tap(await spot('h1'));
-      await until(() => __ghost.frames.some(f => f.id === 'h2' && f.live));
-      const next = await b.evaluate(() => { const f = __ghost.frames.filter(x => x.id === 'h2'); return Math.round(f.find(x => x.live).t - f[0].t); });
-      is(`${n}: and 1.5 s when it comes a moment after another was answered`, 'yes', next >= 1440 && next < 4000 ? 'yes' : `no: ${next} ms`);
+      // Each with its first frame held back (`jam`).
+      const jam = () => b.evaluate((ms) => { __ghost.steps.length = 0; __ghost.jam = ms; return __ghost.at('h1'); }, JAM_MS);
+      const waited = async (id, y = null) => {
+        await until((i, from) => __ghost.waited(i, s => from == null || Math.abs(s.y - from) > 20) != null, id, y);
+        return b.evaluate((i, from) => [__ghost.waited(i, s => from == null || Math.abs(s.y - from) > 20), __ghost.jam], id, y);
+      };
+      const took = (min, max, [ms, unused]) => (unused ? 'no: its first frame was not held back' : ms >= min && ms < max ? 'yes' : `no: ${ms} ms`);
+      await load({}); await jam();
+      await set('holds', [H1]);
+      is(`${n}: 0.7 s when it arrives`, 'yes', took(690, 1300, await waited('h1')));
+      const from = await jam();
+      await newLine();
+      is(`${n}: 1.5 s when it is moved`, 'yes', took(1490, 4000, await waited('h1', from)));
+      await set('next', { h1: H2 }); await jam(); await tap(await spot('h1'));
+      const next = await waited('h2');
+      is(`${n}: and 1.5 s when it comes a moment after another was answered`, 'yes', took(1490, 4000, next));
     }
     {
       // What is under it gets shorter and the browser pulls the chat's end back, with nobody told until
