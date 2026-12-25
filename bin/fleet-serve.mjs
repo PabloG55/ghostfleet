@@ -7784,7 +7784,18 @@ function relayServer() {
 
 let relayRun = null;                 // { key, link } while a link runs
 // Start, stop or restart the link to match relay.json: called at start and every two seconds.
+//   ONE RUN AT A TIME. A run waits for its key between finding no link and keeping the one it
+// starts, and a run that came in during that wait started another. Only the last was kept, so
+// nothing could stop the rest: each took the machine's place at the relay from the others until
+// the daemon ended, a leave included. A run that finds one in progress leaves it to the next
+// tick, which reads relay.json again, so what changed meanwhile is acted on then.
+let relayKeeping = false;
 async function relayKeep(srv) {
+  if (relayKeeping) return;
+  relayKeeping = true;
+  try { await relayMatch(srv); } finally { relayKeeping = false; }
+}
+async function relayMatch(srv) {
   relaySweepPending();
   const r = relayState();
   const key = r && r.identity ? `${r.url}\n${r.machine}\n${r.identity}` : '';
