@@ -2304,11 +2304,16 @@ export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(Str
 //   Returns `due` (each {s, events} to send now) and `waiting`: true when some device had
 // something and every such device is inside its own window, which is the case the old single
 // window handled by holding a release and the secrets for the next tick (pushTick keeps that).
+//   And `late`: the dialogs nobody was told of (`untold`) that no device takes now, for pushTick to
+// hold until one can: they wait a window out instead of being stragglers it drops. Only while some
+// device has workers off, which is who they are for: with the last one switched on nobody will ever
+// take them, and holding them again was a release and a log line on every scan.
 export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
   const lists = subs.map(s => ({ s, events: events.filter(e => (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
                     .filter(x => x.events.length);
   const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
-  return { due, waiting: lists.length > 0 && !due.length };
+  const late = subs.every(workersOn) ? [] : events.filter(e => e.untold && !due.some(x => x.events.includes(e)));
+  return { due, waiting: lists.length > 0 && !due.length, late };
 }
 
 // ── A WAKE THAT NEVER LANDED IS A NEED-YOU FOR THE LEAD ─────────────────────
@@ -2984,6 +2989,7 @@ async function pushTick() {
     const shown = await fleetAsks(shownToPhone(), rows), news = PA.askEvents(shown, askSeen);
     fresh.push(...news);
     if (filtering) fresh.push(...PA.untoldEvents(news, shown, askWait, { worker, wake: a => PA.leadWake(fleetDirs(), a), now: now(), grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
+    else askWait.clear();
   } catch (e) { log('push: asks failed:', e.message); }
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
@@ -3018,9 +3024,7 @@ async function pushTick() {
   // device with something to receive is inside its window; while another device can take them
   // now they go to that one, so a hold never ends up sent twice to the device that got it.
   const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
-  // A dialog nobody was told of waits out the window instead of being a straggler it drops.
-  const going = new Set(plan.due.flatMap(x => x.events));
-  const late = events.filter(e => e.untold && !going.has(e)).map(ev => ({ ev, at: now() }));
+  const late = plan.late.map(ev => ({ ev, at: now() }));
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
     else pushHeld = events.filter(urgentEvent).map(ev => ({ ev, at: now() }));

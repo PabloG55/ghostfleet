@@ -32026,7 +32026,8 @@ fi
 # setting of notify-lead and asks the daemon's functions what the record it left means, so the two
 # cannot drift. Watched red on the code that always sent it (20 of 34), with every dialog filtered
 # (21), with the wake recorded when due and not when landed, with any dialog's record taken for this
-# one's, with a record outliving its need-you, and with the copy pushing the original out of a hold.
+# one's, with a record outliving its need-you, with the copy pushing the original out of a hold, and
+# with a dialog held again on every scan for a device that no longer wanted it.
 # THE LIVE HALF is a real daemon over a real tmux server under this run's own $TMUX_TMPDIR, read as
 # the phone reads it (a passkey-enrolled client, test/helpers/asks-probe.mjs): the card lists the one
 # need-you pane showing a dialog, Approve lands on that dialog, a tap whose dialog was replaced is a
@@ -32046,7 +32047,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   done < "$PK/out"
   node "$ROOT/test/helpers/lead-told-check.mjs" > "$PK/told" 2> "$PK/told.err"
   is "lead-told-check ran"           "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(grep -c "$US" "$PK/told")" -ge 38 ] && echo yes || echo "no: $(grep -c "$US" "$PK/told") rows; $(tail -3 "$PK/told.err" | tr '\n' ' ' | cut -c1-200)")"
+  is "...and produced its checks"    "yes" "$([ "$(grep -c "$US" "$PK/told")" -ge 41 ] && echo yes || echo "no: $(grep -c "$US" "$PK/told") rows; $(tail -3 "$PK/told.err" | tr '\n' ' ' | cut -c1-200)")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PK/told"

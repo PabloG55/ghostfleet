@@ -197,6 +197,16 @@ if (PA.untoldEvents) {
   is('...and an untold one whose dialog was declined meanwhile is not', 0, step(held, [], false, 60, 'ready').send.filter(e => e.untold).length);
 }
 
+// ── a dialog no device can take this scan ──
+{
+  const u = { kind: 'permission', permission: true, project: 'acme-api', session: 'api-2', sock: SOCKS.up, tool: 'command', untold: true };
+  const late = (workers, last = 95) => S.deviceSends(workers.map((w, i) => ({ endpoint: `e${i}`, workers: w })), [u],
+    { now: 100, debounce: 30, last: new Map(workers.map((_, i) => [`e${i}`, last])), worker }).late?.length;
+  is('inside the burst window of the device it is for: held for the next scan', [1, 1], [late([false]), late([true, false])]);
+  is('...taken by it now: not held', 0, late([false], 0));
+  is('the last device with workers off turned them on: dropped, not held again on every scan', [0, 0], [late([true]), late([true, true])]);
+}
+
 for (const s of Object.values(SOCKS)) try { tmux(s, 'kill-server'); } catch {}
 await sleep(1500);                                          // the detached retries see their fleet gone and end
 fs.rmSync(T, { recursive: true, force: true });
