@@ -36283,10 +36283,14 @@ if command -v jq >/dev/null 2>&1; then
      "$("$ROOT/bin/fleet-hibernate" -s cf-toolbox --idle-hours 48 --json 2>/dev/null \
         | jq -r '.[] | select(.slot=="scratch") | .why' >/dev/null 2>&1; \
         jq -r '.session_id // empty' "$CLAUDE_FLEET_DIR"/22222222-3333-4444-5555-666666666666.json 2>/dev/null)"
-  tmux -L cf-toolbox kill-session -t "=scratch" 2>/dev/null
   # ...and a session that never had one keeps the veto rather than being given a guess: its
   # record names the slot and no conversation.
+  #   The new session starts BEFORE the old one ends. Ending the only session ends the server,
+  # and a new-session sent while it is exiting is lost ("server exited unexpectedly", 1 in 150
+  # on tmux 3.4 on Linux, 0 in 150 this way round). The row then read an empty plan as a
+  # missing veto.
   tmux -L cf-toolbox new-session -d -s billing-svc -c "$VT" -x 80 -y 24 "sleep 600" 2>/dev/null
+  tmux -L cf-toolbox kill-session -t "=scratch" 2>/dev/null
   jq -n --arg cwd "$VT" '{sock:"cf-toolbox",slot:"billing-svc",cwd:$cwd,status:"ready",ts:0}' > "$CLAUDE_FLEET_DIR/noid.json"
   sleep 0.4
   is "veto: no evidence means the veto stands" "yes" \
