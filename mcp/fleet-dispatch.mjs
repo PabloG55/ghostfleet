@@ -22,7 +22,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readMarker, isJarvisSelf, mcpConfirmSpec, gate } from '../lib/jarvis.mjs';
+import { readMarker, readMarkerFile, switchedOn, isJarvisSelf, mcpConfirmSpec, gate, readHeard, readPassed, recordPassed } from '../lib/jarvis.mjs';
+import * as JS from '../lib/jarvis-scope.mjs';
 import { permissionDialog, approves, SIGNIN_OWNER_ONLY } from '../lib/permission-dialog.mjs';
 import { projects } from '../lib/projects.mjs';
 import { addressOf, remotePlan, runRemote, mergedProjects, hasPeers } from './fleet-remote.mjs';
@@ -164,7 +165,7 @@ function invocation(p) {
                     CLAUDE_FLEET_ROOT: t.path,
                     CLAUDE_FLEET_AGENT: t.agent || 'claude' }
                 : process.env;
-  const asked = p.opts.asker ? { ...env, CLAUDE_FLEET_ASKER: p.opts.asker } : env;
+  const asked = p.opts.asker || p.opts.env ? { ...env, ...(p.opts.env || {}), ...(p.opts.asker ? { CLAUDE_FLEET_ASKER: p.opts.asker } : {}) } : env;
   if (t && p.cmd === 'fleet-spawn') {
     // A named project can be the caller's own. Preserve its pane in that case.
     // Across fleets, a launch slot of the same name might belong to someone else.
@@ -185,11 +186,11 @@ const combined = (e) => `${e.stdout || ''}${e.stderr || ''}`.trim() || `error: $
 // The one thing fleet-send says on stderr after a send that WORKED which the calling agent
 // has to read; the rest of its stderr is progress notes, dropped as before.
 const NO_REPLY_NOTE = /^fleet-send: note — no --reply-to\b/;
-function execPlan(p) {
+function execPlan(p, { failed = combined } = {}) {
   const { file, argv, env, cwd } = invocation(p);
   if (p.cmd === 'fleet-send') {
     const r = spawnSync(file, argv, { encoding: 'utf8', env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    if (r.error || r.status !== 0) return combined({ stdout: r.stdout, stderr: r.stderr, message: r.error?.message || `fleet-send exited ${r.status}` });
+    if (r.error || r.status !== 0) return failed({ stdout: r.stdout, stderr: r.stderr, message: r.error?.message || `fleet-send exited ${r.status}` });
     const note = (r.stderr || '').split('\n').filter(l => NO_REPLY_NOTE.test(l)).map(l => `${l}\n`).join('');
     return `${r.stdout || ''}${note}` || '(no output)';
   }
@@ -798,6 +799,128 @@ export function plan(name, a = {}) {
   }
 }
 
+// ── JARVIS'S WALL ───────────────────────────────────────────────────────────
+// Jarvis is served by an MCP server of its own, started for it with its profile on the command
+// line (mcp/fleet-mcp.mjs --jarvis <profile>; bin/claude-here), so what it may do is a property of
+// the process that runs its calls and not of a guess about who is calling. lib/jarvis-scope.mjs
+// decides; this runs what is left. Every other tool is refused by name, there and here.
+let lockedTo;                        // undefined: an ordinary server. '' : for Jarvis, with no readable profile
+const looked = new Map();            // project -> which of its open requests and decisions were read, this process
+export function lockJarvis(scope) { lockedTo = JS.profileName(scope); }
+export const isLocked = () => lockedTo !== undefined;
+// Only what it may call, and only the arguments it may give: a tool in the list that always
+// answers "refused" is a turn spent finding that out.
+export function toolList() {
+  if (!isLocked()) return TOOLS;
+  const own = TOOLS.filter(t => JS.TOOL_NAMES.includes(t.name)).map(t => ({ name: t.name, description: JS.DESCRIBE[t.name], inputSchema: { type: 'object',
+    properties: Object.fromEntries(Object.entries(t.inputSchema.properties || {}).filter(([k]) => JS.ALLOWED[t.name].includes(k))),
+    ...(['fleet_list', 'fleet_ledger'].includes(t.name) ? { required: ['project'] } : {}) } }));
+  return [...own, JS.TELL_LEAD];
+}
+// ANY OTHER SERVER, ASKED BY JARVIS'S OWN FLEET, refuses everything. It is how a Jarvis opened
+// some other way (an old session, a pane by hand) finds the wall instead of the full tool list.
+// Its fleet by socket and not only its master: nothing else belongs there. Asked of the marker
+// FILE, so one that names no profile is refused here too rather than let through as no Jarvis.
+const NOT_LOCKED = 'refused: this is Jarvis\'s fleet, and Jarvis only runs with its own limited tools. Open it with: ghostfleet jarvis';
+// The files first: every call of every session asks this, and self() is a tmux exec.
+export function jarvisFleet() {
+  const m = switchedOn() && readMarkerFile();
+  return !!m && (self() || {}).sock === m.sock;
+}
+function jarvisCall(name, a) {
+  const scope = lockedTo;
+  // Read again on every call, so switching it off or moving it takes the tools away at once.
+  const m = readMarker();
+  if (!scope || !m || m.scope !== scope) return fail('refused: Jarvis is off, or the profile it serves could not be read. The owner turns it on with: fleet-jarvis enable --profile <profile>');
+  const bad = JS.toolRefusal(name, a);
+  if (bad) return fail(bad);
+  const me = self();
+  if (a.project !== undefined && a.project !== null && typeof a.project !== 'string') return fail(`${name}: 'project' must be a string`);
+  const rows = projects();
+  const here = (asked) => {
+    const r = JS.localProject(rows, asked, scope);
+    return r.row && r.row.sock === m.sock ? { refuse: 'refused: that is Jarvis itself, not a project.' } : r;
+  };
+  const away = (asked) => mergedProjects([], me).then(list => JS.remoteProject(list, asked, scope));
+  // The plan is checked again for where it goes: whatever resolved the name, a call that would
+  // run on another profile's fleet does not run.
+  const go = (args, opts = {}, tool = name) => {
+    const p = plan(tool, args);
+    if (p.kind === 'fail') return { isError: true, text: p.text };
+    if (p.kind !== 'run' || (p.t ? p.t.sock !== args.project || !JS.inScope(p.t.profile, scope) : args.project)) return fail('refused: that call does not stay on the profile Jarvis serves.');
+    return execPlan({ ...p, args: [...(opts.args || []), ...p.args], opts: { ...p.opts, ...(opts.env ? { env: opts.env } : {}) } }, opts);
+  };
+  switch (name) {
+    case 'fleet_digest': return go(a, { args: ['--profile', scope] });
+    case 'fleet_projects': {
+      const mine = projectRows().filter(r => JS.inScope(r.profile, scope) && r.sock !== m.sock);
+      if (!hasPeers()) return projectTable(mine);
+      return mergedProjects(mine, me).then(l => mergedTable({ rows: l.rows.filter(r => JS.inScope(r.profile, scope)), notes: l.notes }));
+    }
+    case 'fleet_inbox': return go({ all: a.all });
+    case 'fleet_list': {
+      if (!a.project) return fail("fleet_list: missing required argument 'project'");
+      if (!addressOf(a.project)) { const r = here(a.project); return r.refuse ? fail(r.refuse) : go({ project: r.row.sock }, { env: { CLAUDE_FLEET_SLOT: '' } }); }   // or its lead, a `master` too, reads as "(you)"
+      return away(a.project).then(r => {
+        if (r.refuse) return fail(r.refuse);
+        looked.set(a.project, { asks: true, decisions: true });   // all that crosses a pairing
+        return runRemote(plan('fleet_list', { project: a.project }), me);
+      });
+    }
+    case 'fleet_ledger': {
+      if (!a.project) return fail("fleet_ledger: missing required argument 'project'");
+      const r = here(a.project);
+      if (r.refuse) return fail(r.refuse);
+      const session = a.session || LEAD;
+      if (session === LEAD) looked.set(r.row.sock, { ...looked.get(r.row.sock), asks: true });
+      return go({ project: r.row.sock, session, verb: 'list' });
+    }
+    case 'fleet_know': return jarvisKnow(a, { scope, here, go });
+    case 'fleet_tell_lead': return tellLead(a, { me, here, away, go });
+  }
+  return fail(JS.toolRefusal('', {}));
+}
+// A project named to the memory is checked by name like any other, and then the reader itself is
+// held to the one profile (lib/know.mjs onlyProfile), which is what covers a search.
+function jarvisKnow(a, { scope, here, go }) {
+  const args = { ...a };
+  for (const k of ['about', 'rules', 'history']) {
+    if (args[k] === undefined || args[k] === null || args[k] === '') continue;
+    const [, name, machine, prof] = /^([^@/]+)(?:@([^@/]+))?(?:\/([^@/]+))?$/.exec(String(args[k])) || [];
+    if (!name || (prof !== undefined && !JS.inScope(prof, scope))) return fail(JS.localProject([], args[k], scope).refuse);
+    // A paired machine's rows reach here as a copy, each with its profile; the reader checks them.
+    if (machine) { args[k] = `${name}@${machine}/${scope}`; continue; }
+    const r = here(name);
+    if (r.refuse) return fail(r.refuse);
+    args[k] = `${r.row.name}/${scope}`;
+    if (k === 'about' && !a.fact) looked.set(r.row.sock, { ...looked.get(r.row.sock), decisions: true });
+  }
+  return go(args, { env: { CLAUDE_FLEET_KNOW_ONLY: scope } });
+}
+function tellLead(a, { me, here, away, go }) {
+  for (const k of ['project', 'words', 'done']) if (typeof a[k] !== 'string' || !a[k].trim()) return fail(`fleet_tell_lead: missing required argument '${k}'`);
+  if (!me) return fail('refused: Jarvis is not in its own fleet session, so an answer would have nowhere to come back to. Nothing was sent.');
+  const send = (key, label, run) => {
+    const seen = looked.get(key) || {};
+    if (!seen.asks || !seen.decisions) return fail(addressOf(label) ? `refused: read ${label} first, with fleet_list. Nothing was sent.`
+      : `refused: read ${label} first: fleet_ledger project:"${label}" for its open requests and fleet_know about:"${label}" for its decisions. If the owner's request clashes with one, ask them and send nothing. Nothing was sent.`);
+    const t = JS.tellRefusal(a, { heard: readHeard(), log: readPassed(), project: key });
+    if (t.refuse) return fail(t.refuse);
+    const done = (out) => {
+      if (out && out.isError) return out;
+      recordPassed({ ts: Date.now(), heard: t.row.ts, project: key, name: label, words: a.words.trim(), done: a.done.trim() });
+      return `Sent to ${label}'s lead, from you and not from the owner. Its answer comes back to you by itself when its turn ends. Tell the owner in one line that you passed it on, and end your turn.`;
+    };
+    const out = run({ session: LEAD, prompt: JS.leadMessage(a, t.row), reply_to: true });
+    return out && typeof out.then === 'function' ? out.then(done) : done(out);
+  };
+  if (addressOf(a.project)) return away(a.project).then(r => (r.refuse ? fail(r.refuse)
+    : send(a.project, a.project, (args) => runRemote(plan('fleet_send', { project: a.project, ...args }), me))));
+  const r = here(a.project);
+  if (r.refuse) return fail(r.refuse);
+  return send(r.row.sock, r.row.name, (args) => go({ project: r.row.sock, ...args }, { failed: (e) => fail(`not sent: ${combined(e)}`) }, 'fleet_send'));
+}
+
 // JARVIS'S CONFIRM-LIST, at the one layer every MCP call goes through. Only when the caller
 // is Jarvis's own master — resolved from the live $TMUX by self(), never from an argument —
 // and only for the tools on the list (lib/jarvis.mjs mcpConfirmSpec). Everyone else, the
@@ -836,6 +959,7 @@ function jarvisCheck(name, a, p, door = 'mcp') {
 // leaves the relay the MCP door above takes when the call arrives (lib/jarvis.mjs gate).
 // A call plan() refuses or answers itself is not on the list. {} = go, {fail} = refused.
 export function jarvisGateCall(name, a = {}) {
+  if (jarvisFleet()) return { fail: fail(JS.toolRefusal(name, a) || NOT_LOCKED) };
   const p = plan(name, a);
   if (p.kind === 'fail' || p.kind === 'text') return {};
   return jarvisCheck(name, a, p, 'mod');
@@ -908,6 +1032,8 @@ function withPeerReply(p, pr) {
 // A call that crosses to a paired machine returns a PROMISE of that same shape: it is a signed
 // HTTP request, and fleet-mcp.mjs awaits whatever it is handed.
 export function callTool(name, a = {}) {
+  if (isLocked()) return jarvisCall(name, a || {});
+  if (jarvisFleet()) return fail(JS.toolRefusal(name, a) || NOT_LOCKED);
   const p = plan(name, a);
   if (p.kind === 'fail') return { isError: true, text: p.text };
   if (p.kind === 'text') return p.text;
@@ -930,6 +1056,8 @@ function notHere(name, out) {
 // The HTTP server's entry point. Identical decisions, non-blocking execution, and a
 // timeout — a phone on cellular has already given up long before a wedged child would.
 export async function callToolAsync(name, a = {}, opts = {}) {
+  if (isLocked()) return jarvisCall(name, a || {});
+  if (jarvisFleet()) return fail(JS.toolRefusal(name, a) || NOT_LOCKED);
   const p = plan(name, a);
   if (p.kind === 'fail') return { isError: true, text: p.text };
   if (p.kind === 'text') return p.text;

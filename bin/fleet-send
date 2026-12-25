@@ -1746,26 +1746,15 @@ SENT_BY="$(_sent_by)"
 trap '_sent_flush $?' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
-# INTO JARVIS'S MASTER, SAY SO FIRST. Jarvis's confirm-list counts a yes only from the owner,
-# and the hook that records what was submitted cannot tell a paste from typing — so every
-# prompt this command PASTES there leaves a line (time + digest, never the text) where the
-# ledger checks (lib/jarvis.mjs consumeDelivery). Profile-independent on purpose: a worker
-# on another profile sends from another fleet dir, and Jarvis's marker is the one place both
-# can see. Called at the paste, because a queued prompt is delivered later by --dequeue.
+# INTO JARVIS'S MASTER, SAY SO FIRST (lib/sent-mark.sh jarvis_mark says why). Called at the paste,
+# because a queued prompt is delivered later by --dequeue.
 #   A prompt the MOD delivers is recorded by the mod (register.js, DELIVERY), not here:
 # this line lands in the SENDER's home, and a sender whose HOME is not Jarvis's — a test
 # run that redirected it — wrote its line into a directory Jarvis never reads, so every
 # such prompt counted as the owner's own word. The mod runs inside the session that
 # receives, under the HOME its hook checks. Writing both would leave a second line that
 # swallowed the owner's next real yes.
-_jarvis_delivered() {
-  local _jm="$HOME/.config/ghostfleet/jarvis" _jd
-  if [ "$SESSION" = master ] && [ -f "$_jm" ] && ! grep -qsx off "$_jm.enabled" \
-     && [ "$SOCK" = "$(grep -m1 '^sock=' "$_jm" 2>/dev/null | cut -d= -f2-)" ]; then
-    _jd="$(printf '%s' "$MSG" | shasum -a 256 2>/dev/null || printf '%s' "$MSG" | sha256sum 2>/dev/null)"
-    printf '%s\t%s\n' "$(date +%s)" "${_jd:0:12}" >> "$HOME/.config/ghostfleet/jarvis.delivered" 2>/dev/null || true
-  fi
-}
+_jarvis_delivered() { jarvis_mark "$SOCK" "$SESSION" "$MSG"; }
 # A PASTED PROMPT IS THE FLEET'S, AND THE SESSION IS TOLD SO. Pasted, a send reaches the
 # target's prompt box and is submitted as if typed: the mod's ledger read it as the PERSON's
 # words, so a lead's brief that fell back to the paste became an owner's ask, listed under
@@ -1808,7 +1797,7 @@ _from_lead() {
 # AND ON THE SESSION ITSELF, for the paired-file fetch (lib/sent-marks.mjs): a file the PERSON names is
 # brought from the other machine and a file a send names is not, for any session and not only a lead.
 # `mod` is a delivery that goes in as a prompt; the paste below sets its own, in the paste's command.
-. "$(dirname "$FLEET_ENV")/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+. "$(dirname "$FLEET_ENV")/sent-mark.sh" 2>/dev/null || { sent_mark() { :; }; jarvis_mark() { :; }; }
 _sent_mark_mod() {
   local _m; _m="$(sent_mark "$MSG" "${KIND:-brief}" mod)"
   [ -z "$_m" ] || tmux -L "$SOCK" set-option -t "$SESSION" "$_m" 1 2>/dev/null || true

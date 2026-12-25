@@ -21,6 +21,8 @@ export async function toggle(name, on) {
   const f = X.feature(name);
   if (!f) die(`no experimental feature called '${name}' (have: ${X.FEATURES.map(x => x.name).join(', ')})`, 2);
   const was = X.enabled(name);
+  const wait = f.ready ? f.ready(on) : '';
+  if (wait) die(`not enabled: ${wait}`);
   X.set(name, on);
   console.log(`${name} [${X.TAG}] — ${on ? 'enabled' : 'disabled'}${was === on ? ' (it already was)' : ''}`);
   if (f.apply) {

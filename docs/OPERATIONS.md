@@ -1686,12 +1686,12 @@ call is **refused**, with the reason:
 
 | guard | refuses | how it decides |
 |---|---|---|
-| Jarvis's confirm-list | the listed Bash commands and `fleet_*` MCP calls, from Jarvis's master | `lib/mod-gate.mjs` asks the same gate the MCP door and `hooks/jarvis-guard.sh` ask (`lib/jarvis.mjs`), under the same lock |
+| Jarvis has no terminal | Bash commands the old confirm-list could act on, and every `fleet_*` call of an ordinary server, from Jarvis's master (docs/jarvis.md "What it can do, and what it cannot") | `lib/mod-gate.mjs` asks what the MCP door and `hooks/jarvis-guard.sh` ask: is this Jarvis's fleet, and is it on |
 | a worker does not merge its own PR | `gh pr merge`, the REST and GraphQL merges, any `merge_pull_request` MCP tool, and a worker changing its own boundary, from a linked worktree. Judged on what the command runs: the arguments of `fleet-ack`, `fleet-send`, `fleet-ledger` and `git commit` are data, so a message may name a merge; one chained after it, or inside its `$(…)` or backticks, is still refused | the rule from `hooks/fleet-guard.sh`, ported (`mods/ghostfleet/hooks/guard-shape.js`; the suite holds the two to the same verdicts) |
 | an agent does not approve another agent's tool call | an approving key from `fleet-answer` (Bash) or `fleet_answer` (MCP) into a permission dialog | `fleet-answer --check`: fleet-answer's own decision, sending nothing |
 
 Same switches, same defaults: "workers can merge" and "agents can approve tool calls" (off),
-per project or per session, and Jarvis's confirm-list ignores both. The shell versions stay
+per project or per session, and neither one changes anything for Jarvis. The shell versions stay
 wired and are what guards every session without the mod: another agent, an older Claude, a
 profile where the mod is off.
 
@@ -1701,17 +1701,18 @@ checked, so it is refused (a guard fails closed)". For Jarvis only the commands 
 confirm-list could act on are put to the gate (`gh`, `git`, `tmux`, `fleet-*`, Jarvis's files
 and verbs, its own socket), so a broken gate refuses those and not every `ls`.
 
-**One yes, one action, through two doors.** Where both the mod and an older door run (the
+**One yes, one action, through two doors.** (Jarvis's confirm-list; nothing it can call reaches it
+now, docs/jarvis.md "The confirm-list".) Where both the mod and an older door run (the
 Bash hook, the MCP server), the same call is asked about twice: the mod first, the older door
 after it. A pass at the mod's door leaves a single-use relay for that exact call, valid for
 60 s, which only another door can take; the mod asking again is a second action and needs a
 second yes.
 
-**A scratch Jarvis.** `CLAUDE_FLEET_JARVIS_DIR` moves Jarvis's marker, ledger, proposals
+**A scratch Jarvis.** `CLAUDE_FLEET_JARVIS_DIR` moves Jarvis's marker, its logs
 and its on/off switch, `jarvis.enabled` (and nothing else) to another directory. Switched
 off, every one of those readers answers "no Jarvis" — nothing is gated (docs/jarvis.md,
-"The switch"). Every reader honours it: `lib/jarvis.mjs`,
-`hooks/jarvis-guard.sh`, `bin/fleet-answer` and the mod. That is how the confirm-list is
+"Turning it on"). Every reader honours it: `lib/jarvis.mjs`,
+`hooks/jarvis-guard.sh`, `bin/fleet-answer` and the mod. That is how its limits are
 proven on a scratch fleet without touching the real marker.
 
 **Where it runs among other mods** (Claude Code docs, "The order mods run in"): `PreToolUse`

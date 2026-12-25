@@ -43,6 +43,7 @@ function terminalQrRows(out) {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
+const HOLD = path.join(ROOT, 'test/helpers/hold-key-import.mjs');
 const CLIENT_HOST = 'relay-client.example';
 const CLIENT = `https://${CLIENT_HOST}`;
 const b64u = (u) => Buffer.from(u).toString('base64url');
@@ -72,19 +73,24 @@ const until = async (what, fn, ms = 8000) => {
 };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const status = () => readJson(path.join(RELAY, 'status.json'));
+// ONE READ, THEN EVERY QUESTION ABOUT IT. The daemon replaces this file whenever its link changes,
+// so two reads can straddle a change: `status().state === 'up' && status().since > t` was true of
+// no moment at all when the first read was the old link's `up` and the second the `stopped` that
+// followed it. The row went on with no link at the relay, and a phone was told `offline`.
+const linkUp = (more) => { const s = status(); return s?.state === 'up' && more(s); };
 const relayJson = () => readJson(path.join(RELAY, 'relay.json'));
 
 let router, PORT, LBASE, LHOST, LORIGIN, daemon = null, daemonLog = '';
-async function startDaemon(tag) {
+async function startDaemon(tag, { node = [], more = {} } = {}) {
   const out = fs.openSync(path.join(D, `serve.${tag}.log`), 'w');
-  daemon = spawn(process.execPath, [SERVE], { env, stdio: ['ignore', out, out] });
+  daemon = spawn(process.execPath, [...node, SERVE], { env: { ...env, ...more }, stdio: ['ignore', out, out] });
   daemonLog = path.join(D, `serve.${tag}.log`);
   // Each wait ends as soon as the daemon has exited, with what it said (serve-up.mjs says why).
   await until('the daemon to answer', async () => {
     stillRunning(daemon, daemonLog);
     return (await request(LBASE, 'GET', '/healthz').catch(() => ({ status: 0 }))).status === 200;
   }, 15000);
-  await until('the relay link to come up', () => { stillRunning(daemon, daemonLog); return status()?.state === 'up' && status()?.pid === daemon.pid; }, 10000);
+  await until('the relay link to come up', () => { stillRunning(daemon, daemonLog); return linkUp((s) => s.pid === daemon.pid); }, 10000);
 }
 async function stopDaemon() {
   if (!daemon) return;
@@ -667,12 +673,55 @@ test('rotate --identity drops every device; leave takes the machine off the rela
   assert.equal((await cli('relay', 'rotate', '--identity')).code, 0);
   assert.equal(relayJson().devices.length, 0);
   assert.notEqual(relayJson().identity, oldPin);
-  await until('the link to come back with the new identity', () => status()?.state === 'up' && status().since > before);
+  await until('the link to come back with the new identity', () => linkUp((s) => s.since > before));
   // The old pin now meets a machine that does not hold it.
   await assert.rejects(p.connect({ relayUrl: router.url, machine, pin: oldPin }), (e) => e.code === 'key_mismatch' || e.code === 'no_answer');
   assert.equal((await cli('relay', 'rotate')).code, 0, 'a new link key, enrolled over a control link');
   const lv = await cli('relay', 'leave');
   assert.equal(lv.code, 0, lv.err);
   assert.equal(relayJson(), null);
-  await until('the link to stop', () => status() === null || status().state === 'stopped');
+  await until('the link to stop', () => { const s = status(); return s === null || s.state === 'stopped'; });
+});
+
+test('one link at a time, however long the machine takes to read its key', async () => {
+  // The daemon looks at relay.json on a timer, and waits for its key before it starts a link. That
+  // wait is held open here (hold-key-import.mjs), so many of those looks fall inside it.
+  const gate = path.join(D, 'hold-key'), hold = (how) => fs.writeFileSync(gate, how), release = () => fs.rmSync(gate);
+  const said = (re) => (fs.readFileSync(daemonLog, 'utf8').match(re) || []).length;
+  const waited = () => { try { return fs.readFileSync(`${gate}.seen`, 'utf8').split('\n').length - 1; } catch { return 0; } };
+  const rotate = async () => { const { since } = status(); assert.equal((await cli('relay', 'rotate', '--identity')).code, 0); return since; };
+  await stopDaemon();
+  assert.equal((await cli('relay', 'join', router.url, 'invite-for-the-test', '--client', CLIENT)).code, 0);
+  const id = relayJson().machine;
+  await startDaemon('hold', { node: ['--import', HOLD], more: { HOLD_KEY_IMPORT: gate, GHOSTFLEET_RELAY_POLL_MS: '50' } });
+
+  hold('hold');
+  let since = await rotate();
+  await until('the daemon to be waiting for its key', () => waited() > 0);
+  await new Promise((r) => setTimeout(r, 1000));                 // twenty more looks at relay.json
+  assert.equal(waited(), 1, 'runs waiting to start a link');
+  release();
+  await until('the link after a long wait', () => linkUp((s) => s.since > since));
+
+  // A run that throws does not shut out the ones after it.
+  hold('fail');
+  const n = waited();
+  since = await rotate();
+  await until('a second try after one that threw', () => waited() >= n + 2);
+  release();
+  await until('the link after a run that threw', () => linkUp((s) => s.since > since));
+
+  // A leave that lands while a run waits is acted on by the next one.
+  hold('hold');
+  const m = waited();
+  await rotate();
+  await until('the daemon to be waiting again', () => waited() > m);
+  assert.equal((await cli('relay', 'leave')).code, 0);
+  release();
+  await until('the leave to be acted on', () => said(/left the relay — link stopped/g) === 1);
+  assert.equal(router.machines.has(id), false, 'and the relay holds no link for it');
+
+  // The first link, and one for each of the two changes that wanted another.
+  assert.equal(said(/relay: connected to/g), 3, 'links the daemon opened');
+  assert.equal(said(/another connection took this machine's place/g), 0, 'links that put each other out');
 });

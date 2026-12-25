@@ -72,7 +72,8 @@ every other install resolves off, and the first deliberate ask (`install.sh`,
 `fleet-experimental`, the feature's own command) writes that answer down. A feature that is
 new has no users to protect, so make `used()` look for something only the feature itself can
 create, as the `accounts` entry does — then it is off on every install until somebody turns
-it on. One entry is all it takes to appear in `fleet-experimental list` and in the
+it on. A feature that cannot run until it is told something (Jarvis needs a profile) says so in
+`ready(on)`: until that is empty, `on` in the file still reads as off. One entry is all it takes to appear in `fleet-experimental list` and in the
 Experimental section of the settings page (`,` on the Projects screen).
 
 **2. Its own module.** The logic lives in `lib/<feature>.mjs`, and so do its HTTP routes:
@@ -95,7 +96,7 @@ raises that in the issue before any code is written. That is the part I will mos
 talk through.
 
 **4. Off means gone, not hidden** — the same promise as
-[docs/jarvis.md, "The switch"](docs/jarvis.md#the-switch). Switched off:
+[docs/jarvis.md, "Turning it on"](docs/jarvis.md#turning-it-on). Switched off:
 
 - every route of the feature answers **404** with `disabled: true` (plus
   `experimental: true` and a `text` saying how to enable it — `disabledWhy()` writes that

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // fleet-digest — one rollup across every fleet on every profile, from files.
 //
-//     fleet-digest [--json] [--peek] [--since EPOCH]
+//     fleet-digest [--json] [--peek] [--since EPOCH] [--profile P]
 //
 // WHY THIS EXISTS. A lead can see its own fleet and nothing else (bin/fleet-list is one
 // socket), so "how is everything doing" meant attaching to each project in turn — and a
@@ -54,6 +54,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { projects, checkoutOf, BIN, self } from '../mcp/fleet-dispatch.mjs';
 import { fleetDirs, scanStatus, markersFor, inboxSince, parentsFor, lostSessions, profileDirs, recordReader } from '../lib/fleet-scan.mjs';
+import { profileName, inScope } from '../lib/jarvis-scope.mjs';
 
 const HOME = os.homedir();
 // ONE STAMP PER READER. "Since last look" is a question about a particular looker: a lead
@@ -67,9 +68,13 @@ const now = () => Math.floor(Date.now() / 1000);
 const argv = process.argv.slice(2);
 const JSON_OUT = argv.includes('--json');
 const PEEK = argv.includes('--peek');
+// ONE PROFILE'S FLEETS AND NOTHING ELSE: no other profile's config dir is opened. Jarvis's is read
+// this way (mcp/fleet-dispatch.mjs), so a name that is no profile is an error, not "all of them".
+const ONLY = (() => { const i = argv.indexOf('--profile'); return i >= 0 ? profileName(argv[i + 1]) || null : undefined; })();
+if (ONLY === null) { console.error("fleet-digest: --profile takes a profile's name"); process.exit(2); }
 const sinceArg = (() => { const i = argv.indexOf('--since'); return i >= 0 ? Number(argv[i + 1]) : null; })();
 if (argv.includes('-h') || argv.includes('--help')) {
-  console.log('fleet-digest [--json] [--peek] [--since EPOCH] — every fleet, every profile, from files');
+  console.log('fleet-digest [--json] [--peek] [--since EPOCH] [--profile P] — every fleet, every profile (or one), from files');
   process.exit(0);
 }
 
@@ -123,8 +128,9 @@ function openPrs(t) {
 
 const KINDS = ['need-you', 'working', 'ready', 'idle', 'parked', 'asleep', 'exited', 'lost', 'unknown'];
 
-export function buildDigest({ since, tmuxOk }) {
-  const all = projects();
+export function buildDigest({ since, tmuxOk, only }) {
+  const me = only ? (self() || {}).sock : '';                // one profile, as seen by a session above it: not itself
+  const all = only ? projects().filter(t => inScope(t.profile, only) && t.sock !== me) : projects();
   const rows = scanStatus(fleetDirs(all));
   const bySock = new Map();
   for (const r of rows) {
@@ -250,7 +256,7 @@ function main() {
   const tmuxOk = haveTmux();
   const stamp = readStamp();
   const since = sinceArg !== null && Number.isFinite(sinceArg) ? sinceArg : (stamp || now() - 86400);
-  const d = buildDigest({ since, tmuxOk });
+  const d = buildDigest({ since, tmuxOk, only: ONLY });
   if (!PEEK) writeStamp(d.at);
   process.stdout.write(JSON_OUT ? JSON.stringify(d) + '\n' : renderText(d));
 }

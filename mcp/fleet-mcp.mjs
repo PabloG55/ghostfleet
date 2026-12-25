@@ -14,7 +14,13 @@
 // bin/fleet-* separately would mean two copies of the validation that stops a missing
 // argument reaching a worker as the word "undefined". This file is now only the
 // transport.
-import { TOOLS, callTool } from './fleet-dispatch.mjs';
+import { toolList, callTool, lockJarvis } from './fleet-dispatch.mjs';
+
+// FOR JARVIS, with the one profile it serves (bin/claude-here starts it this way): only its own
+// tools are listed or run, and only on that profile. A missing or unreadable profile is still
+// locked, to nothing: every call is refused.
+const _j = process.argv.indexOf('--jarvis');
+if (_j >= 0) lockJarvis(process.argv[_j + 1]);
 
 function send(msg) { process.stdout.write(JSON.stringify(msg) + '\n'); }
 
@@ -42,7 +48,7 @@ function handle(line) {
       serverInfo: { name: 'ghostfleet', version: '1.0.0' },
     }});
   }
-  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+  if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: toolList() } });
   if (method === 'tools/call') {
     // callTool returns text for a call that RAN, or fail()'s {isError, text} for one we
     // refused to run. Only the second sets isError; a command that ran and printed a

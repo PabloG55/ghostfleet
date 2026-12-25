@@ -530,25 +530,13 @@ local_trust_default
 # THE EXPERIMENTAL FEATURES (lib/experimental.mjs: Jarvis, fleet-shots, accounts, peek) ARE OFF UNLESS SOMEBODY
 # TURNS THEM ON. `fleet-experimental list` writes every switch down the first time: on for a
 # machine that already uses a feature, so an update changes nothing for somebody using it,
-# and off everywhere else. Jarvis is the one offered here, because it has a download behind it. Offering to turn it on is a step of its own, clearly labelled, with
-# Enter meaning NO — and never under --yes or with nobody watching, because "install missing
-# dependencies" is not a yes to an experimental feature. The Mac's voice (whisper, below) is
-# asked about whether it is on or not: it is every session's talk button, Jarvis's included.
-_jdir="${CLAUDE_FLEET_JARVIS_DIR:-$HOME/.config/ghostfleet}"
+# and off everywhere else. NONE OF THEM IS OFFERED HERE, Jarvis least of all: it serves one
+# profile, which only its owner can name, and a question an installer asks on every update is how a
+# feature somebody switched off comes back. The Mac's voice (whisper, below) is asked about on its
+# own: it is every session's talk button.
 "$REPO/bin/fleet-experimental" list >/dev/null 2>&1 || true
-_jon=0; grep -qsx on "$_jdir/jarvis.enabled" && _jon=1
-if [ "$_jon" = 1 ]; then :
-elif [ -t 1 ] && ( exec 3<>/dev/tty ) 2>/dev/null; then
-  _save_yes="$ASSUME_YES"; ASSUME_YES=0
-  rc=0; ask_optional "· [experimental] Enable Jarvis — one session above every project's lead, that you type or talk to from the phone?" n || rc=$?
-  ASSUME_YES="$_save_yes"
-  case $rc in
-    0) "$REPO/bin/fleet-experimental" enable jarvis && _jon=1 ;;
-    *) echo "  Skipped. Jarvis stays off; turn it on later with: fleet-experimental enable jarvis (or the settings screen)" ;;
-  esac
-else
-  vsay "· Jarvis (experimental) is off — turn it on with: fleet-experimental enable jarvis"
-fi
+grep -qsx on "${CLAUDE_FLEET_JARVIS_DIR:-$HOME/.config/ghostfleet}/jarvis.enabled" \
+  || vsay "· Jarvis (experimental) is off — turn it on for one profile with: fleet-jarvis enable --profile <profile>"
 # THE MAC'S EARS: whisper.cpp and one model, so the phone's conversation mode — the talk
 # button in every session's composer, and Jarvis's when it is on — is transcribed on this
 # machine (docs/mobile.md). It used to be asked only with Jarvis on, which left an owner who

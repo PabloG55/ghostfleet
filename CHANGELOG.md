@@ -16,6 +16,14 @@ it was stopped at and the question it asks you, and theirs starts again when the
 could push Allow once under a finger that was coming down on something else. Scrolling the chat yourself starts
 no wait.
 
+**A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
+button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
+waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you
+changed: every step is checked when its turn comes as it would be alone, the first that is held, refused or
+not plainly done stops the rest, and what did not run never runs by itself, after your yes either. A ghost
+that is running gets it the next time it starts. The Mac's screen helper is the same, so your two switches
+stay as they are. See [Use the screen](docs/ghosts.md#use-the-screen).
+
 **A Status page says which project needs you.** One row per project, in the order they need you: waiting on
 you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many
 sessions are working, the PRs merged in eight weeks and how long they take, the open ones with their CI, and
@@ -37,6 +45,17 @@ page, is listed in [A password manager is never looked into](docs/ghosts.md#a-pa
 Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, Comprar and the like, as they
 already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not. With Skip permissions on
 it goes through and is recorded, as Send does.
+
+**Jarvis is back, smaller, and off until you turn it on for one profile.** It says how your projects
+are and passes your words to the right project's lead, and that is all it can do. It has no terminal
+and edits no files; it cannot merge, stop, approve, answer a permission, start a worker or change a
+setting, and it cannot reach a project on another profile, here or on a paired computer. These are
+refused in code, not only in its instructions. It reads a project's open requests and decisions before
+writing to it, asks you when your request clashes with one, and never carries your yes: you answer in the
+project that asked. Only a session on its profile that is blocked on you wakes it, and it starts fresh
+after an hour of quiet. **If you had Jarvis on, it is off after this update.** Turn it on with
+`fleet-jarvis enable --profile <profile>`; it gets a new home with empty logs, and the old one is left as
+it was. The installer no longer asks about it. See [Jarvis](docs/jarvis.md).
 
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
@@ -287,6 +306,10 @@ What it changes for you:
 - **The phone's `fleet_know` cannot mark rows yet.**
 
 See [docs/MEMORY.md](docs/MEMORY.md#privacy--what-a-row-says-where-it-was-said-and-whose-account).
+
+**A machine keeps one relay link, not several.** Joining the relay or changing its settings while the machine
+was very busy could start two links at once. Each kept taking the machine's place from the other, so a phone
+was cut off again and again and the log said another connection had taken over, until `fleet-serve` restarted.
 
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per

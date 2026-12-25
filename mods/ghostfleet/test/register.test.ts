@@ -48,7 +48,7 @@ function world(on: any, env: Record<string, string> = {}, record: object | null 
     const argv = [...e.argv]
     w.runs.push(argv)
     w.order.push(`${String(argv[0]).split('/').pop()} ${argv[1] ?? ''}${e.init?.stdin !== undefined ? ` <${e.init.stdin}` : ''}`.trim())
-    let exitCode = 0
+    let exitCode = argv[1] === 'delivered' && w.files.has('/mark-fails') ? 1 : 0
     if (argv[0] === 'mv') {
       // `mv [-f|-n] src dst`: a rename, which fails when there is nothing to rename. The
       // handoff's claims and revokes are decided by exactly that failure.
@@ -1004,6 +1004,25 @@ test('a prompt it delivers into Jarvis\'s master is marked as the fleet\'s befor
   await clock.advance(500)
   expect(delivered(w)).toEqual(['fleet-jarvis delivered <ok'])
   expect(w.order.indexOf('fleet-jarvis delivered <ok')).toBeLessThan(w.order.indexOf('submit ok'))
+})
+
+// Unmarked, an agent's words go on file as the owner's: so no mark is no submit, and the sender is told
+// nothing was submitted, which is what makes it paste them with a mark of its own.
+test('...and one that cannot be marked is handed back, not submitted', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on, {}, { ...BASE, sock: 'cf-jarvis', slot: 'master' })
+  w.files.set(JMARK, 'name=jarvis\nsock=cf-jarvis\n')
+  w.files.set('/mark-fails', '1')
+  await start($)
+  w.files.set(...entry('1000-1', 'ok'))
+  await clock.advance(500)
+  expect(w.submitted).toEqual([])
+  expect(json(w, `${SPOOL}/1000-1.done`)).toEqual(expect.objectContaining({ submitted: false, head: 'ok' }))
+  // ...and it does not hold up the next one.
+  w.files.delete('/mark-fails')
+  w.files.set(...entry('2000-1', 'the next'))
+  await clock.advance(1000)
+  expect(w.submitted.map(e => e.text)).toEqual(['the next'])
 })
 
 test('...and not into a worker of Jarvis\'s own fleet', async ($, on) => {

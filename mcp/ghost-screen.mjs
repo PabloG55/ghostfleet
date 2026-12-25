@@ -5,6 +5,7 @@
 //   windows   the open windows                    focus   ready a window, without taking the front
 //   look      a picture of one window, covered or not      tree    what a window holds, by name
 //   click     a thing by its name, or at a point  type    text and keys into a field by its name
+//   steps     several clicks and fields of one window in one call, each checked as its own
 //   open      an address, in a window of the ghost's own in the owner's browser (a Mac)
 //   watch     a window the owner has a step in: be woken when its page moves on
 //   done      give the screen back
@@ -26,7 +27,7 @@
 // it. A server that does not answer is a no. The work itself is lib/ghost-screen.mjs's.
 import fs from 'node:fs';
 import http from 'node:http';
-import { Helper, Screen, helperCommand, ghostName, SHOTS_DIR, BROWSER_KEPT } from '../lib/ghost-screen.mjs';
+import { Helper, Screen, helperCommand, ghostName, SHOTS_DIR, BROWSER_KEPT, STEPS_MAX } from '../lib/ghost-screen.mjs';
 import { Watcher, WATCH_INPUT, WATCH_WHAT } from '../lib/ghost-watch.mjs';
 import { Opener } from '../lib/screen-open.mjs';
 import { loadPeers, peersFile } from '../lib/peers.mjs';
@@ -53,6 +54,11 @@ const TOOLS = [
   { name: 'type', description: 'Type text, then press keys, into a field by its name as tree shows it, or into what has the focus in a window. Done in the background like click. Keys are names like "tab", "enter", "f5"; one with Ctrl, Alt, Shift or Cmd ("ctrl+s", "cmd+s") needs the person\'s keyboard, which the owner is asked for, and on a Mac so does every key but Enter and Esc. In a web page, send a form by clicking its button, not with Enter.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, keys: { type: 'array', items: { type: 'string' } }, name: { type: 'string' }, automationId: { type: 'string' }, window: WHERE, handle: HANDLE,
       index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, replace: { type: 'boolean', description: 'Replace what the field holds instead of adding to it.' }, nothingHappened: AGAIN } } },
+  { name: 'steps', description: `Several clicks and fields of one window in one call, in order: much faster than a call each. Use it whenever you already know the next ones, such as filling a form, pressing its button and reading what came. At most ${STEPS_MAX}. End it with tree or look to see the result: that one waits until the window has settled, and it can only be the last step (each click and field is read back by itself, so none is needed in between). Read the window with a tree of its own first, and name each thing as it is there. Every step is checked as a call of its own when its turn comes: the first that is held, refused, fails or is not plain stops the rest, and the answer says which ran and which did not.`,
+    inputSchema: { type: 'object', properties: { window: WHERE, handle: HANDLE,
+      steps: { type: 'array', minItems: 1, maxItems: STEPS_MAX, items: { type: 'object', properties: { do: { type: 'string', enum: ['click', 'type', 'tree', 'look'] }, name: { type: 'string', description: 'The thing to click or the field to type in, by its name.' }, automationId: { type: 'string' },
+        index: { type: 'integer', description: 'Which one, from 0, when several have that name.' }, text: { type: 'string', description: 'For type.' }, keys: { type: 'array', items: { type: 'string' }, description: 'For type: pressed after the text, as in the type tool.' }, replace: { type: 'boolean', description: 'For type: replace what the field holds.' },
+        button: { type: 'string', enum: ['left', 'right'] }, double: { type: 'boolean' }, depth: { type: 'integer', description: 'For tree.' } }, required: ['do'] } } }, required: ['steps'] } },
   // On a Mac only, so a ghost elsewhere is not offered a tool that would refuse it.
   ...(process.platform === 'darwin' ? [{ name: 'open', description: 'Open a web address in the owner\'s own Chrome or Brave, in a new window of yours, behind theirs. If you have a browser of your own (the ghost-browser tools), do the web there, and use this only when the person asks for theirs. The only way to go to an address in their browser: never type one in a browser\'s address bar, and never use a tab of a window the person has open. With more than one browser profile it answers with the list: ask the person once which one. The answer gives your window\'s handle.',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'The whole address, with https://.' }, browser: { type: 'string', enum: ['chrome', 'brave'] },
@@ -121,14 +127,27 @@ if (screen) {
     serial: (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; } });
   screen.watcher.resume();
 }
+// The calls that were taken back: Stop in the ghost's chat takes back the one that runs and any sent with it.
+// One that waits its turn is not made, and one of several steps makes no more of them. A press that is on
+// its way is not undone. `null` is all of them: the session has ended.
+const back = new Set();
+let running = null;
+function takeBack(id) {
+  back.add(id);
+  if (screen && (id === null || id === running)) screen.cancel();
+}
 async function toolCall(id, name, args) {
   let out;
+  if (back.delete(id) || back.has(null)) return;
+  running = id;
   if (!TOOLS.some(t => t.name === name)) out = { isError: true, content: [{ type: 'text', text: `no such tool: ${name}` }] };
   else if (!screen) out = { isError: true, content: [{ type: 'text', text: cmd.error || 'this tool was started without its ghost\'s folder' }] };
   else {
     try { out = await screen.call(name, args); }
     catch (e) { out = { isError: true, content: [{ type: 'text', text: `the screen tool failed: ${e.message}` }] }; }
   }
+  running = null;
+  back.delete(id);
   send({ jsonrpc: '2.0', id, result: out });
 }
 function handle(line) {
@@ -143,6 +162,7 @@ function handle(line) {
   // One call at a time, in the order they came: the helper does one thing at a time on one screen.
   if (method === 'tools/call') { queue = queue.then(() => toolCall(id, params?.name, params?.arguments || {})); return; }
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
+  if (method === 'notifications/cancelled' && params?.requestId !== undefined) return takeBack(params.requestId);
   if (method && method.startsWith('notifications/')) return;
   if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } });
 }
@@ -158,4 +178,4 @@ process.stdin.on('data', (d) => {
   }
 });
 // The session ended: the screen goes back with it, banner and hook too, once what was asked is done.
-process.stdin.on('end', () => { queue.then(async () => { if (screen) { try { await screen.release(); } catch {} screen.close(); } process.exit(0); }); });
+process.stdin.on('end', () => { takeBack(null); queue.then(async () => { if (screen) { try { await screen.release(); } catch {} screen.close(); } process.exit(0); }); });

@@ -134,7 +134,7 @@ const now = Number.isFinite(at) ? at : now0;
 // WHO IS ASKING decides what an answer holds (lib/know.mjs reach): the owner at his own terminal
 // reads all of it but what is excluded; anything else is the session its environment names, and a
 // shell that names none is a reader of no project, which is shown no project's sensitive rows.
-const reader = () => (atOwnTerminal() ? K.OWNER : K.readerOf(process.env));
+const reader = () => (atOwnTerminal() && !K.onlyProfile() ? K.OWNER : K.readerOf(process.env));
 const getView = async () => K.asKnown(await K.view({ sync: !flags['no-sync'], reader: reader() }), known);
 const anyPriv = (...lists) => lists.some(l => Array.isArray(l) && l.some(x => x && x.priv));
 const PRIV_JSON = 'items marked private are for this machine\'s leads: do not paste them into a prompt for another model vendor';
