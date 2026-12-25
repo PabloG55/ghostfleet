@@ -30138,6 +30138,16 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
     await attached;
     proc.stdout.emit('data', Buffer.from('%output %1 LIVE\n'));
     is('term attach: the repaint, then only what the pane wrote after it, then the live output', 'repaint NEW LIVE', got.join(' '));
+    // WHAT WAS ALREADY ON THE SCREEN IS NOT ASCII EITHER. tmux's bytes go in and the browser's
+    // come out: a box line, a letter with an accent and an emoji, on the screen in view and on
+    // the normal one kept behind it. The live output was always right, so only the repaint shows it.
+    const drawn = [], cu = new W.ControlClient({ sockArgs: ['-L', 'x'], session: 's', run: () => (proc = fake()), onOutput: (b) => drawn.push(b) });
+    const there = cu.attach();
+    proc.stdout.emit('data', Buffer.from(['%begin 1 1 1', '%1 1 0 0 1 0 0 0 0 0 0 0 0 1 0 0 1 2', '%end 1 1 1',
+      '%begin 1 2 1', '╭─ é 👻', '%end 1 2 1', '%begin 1 3 1', '│ ñ ✻', '%end 1 3 1', ''].join('\n')));
+    await there;
+    const seen = Buffer.concat(drawn).toString('utf8');
+    is('term attach: what was already drawn arrives as it was, not encoded twice', '╭─ é 👻 | │ ñ ✻', ['╭─ é 👻', '│ ñ ✻'].filter(x => seen.includes(x)).join(' | '));
     console.log(out.join('\n'));
   " > "$WT/wire" 2> "$WT/wire.err"
   is "term wire: the checks ran"             ""   "$(head -2 "$WT/wire.err" | tr '\n' ' ' | sed 's/ *$//')"
