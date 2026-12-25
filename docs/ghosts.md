@@ -375,9 +375,9 @@ off with it: the next time that one is turned on, this one starts off.
 
 | With Skip permissions on | |
 |---|---|
-| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
+| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, pays, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
 | Still asks | taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
-| Still refused | passwords, the guard's own files, the ghost's own settings, its own click scripts |
+| Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
 permissions: …", with what it was and why it would have been asked.
@@ -588,8 +588,17 @@ none. Skip permissions covers all three while it is on, and they come back as th
 | Deletes, voids or cancels a record | one that deletes, voids or annuls, and a Cancel beside a record (Anular factura, Cancel invoice); a bare Cancel on a dialog is not held. Delete pressed on something that is not a field (a row in a list, a file) is held here too |
 | Can't be checked first | something with no name (an icon-only button with no tooltip), a click at a point with nothing readable under it, Enter or a shortcut typed into a field |
 
+**A button that spends money is held too, always**: Pay, Pay now, Pay $20, Buy now, Place order,
+Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own.
+The words are the ones the ghost's own browser already holds paying by, in one list both read
+(`lib/ghost-guard.mjs`, `PAY_WORDS`). A name that only has those letters, or only names a thing, is not
+held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar. Neither
+is a tab or a field, which spend nothing. What it cannot see is a button that pays and does not say
+so: Confirm, Continue, Place bid, Transfer, Renew, a bare PayPal.
+
 A held press is a box like any other: Allow once (that press, on that element, in that window),
-Always, Don't. It is asked before any way is tried, background or not, and the person's mouse and
+Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so
+in a browser it is that button on every site. It is asked before any way is tried, background or not, and the person's mouse and
 keyboard are a second question after it. The owner's own rules name a button as the app shows it:
 `fleet-ghost rule <id> --click "Print*"`.
 
@@ -603,6 +612,43 @@ The Windows half is built when it starts from Windows' own parts (PowerShell 5.1
 nothing is installed. It runs as the signed-in person and can do what they can and no more: an app
 running as administrator refuses its input. A step-by-step check of all of this on a real PC, with
 Notepad, Calculator and File Explorer, is [screen-background-test.md](screen-background-test.md).
+
+### A password manager is never looked into
+
+A ghost is refused a password manager's window by every screen tool: look, tree, focus, click, type,
+open and watch. It is refused before the helper is asked to read or picture anything, so nothing of it
+reaches the chat, a log or a kept picture. The owner is not asked, and nothing they allowed before opens
+one: not an Always, not their mouse and keyboard, not Skip permissions. There is no switch for it. The
+ghost is told why, and to ask the owner to do that step. Each refusal is an audit row with the manager's
+name and never its window's title. The list is `lib/ghost-vaults.mjs`.
+
+| What | How it is told |
+|---|---|
+| An app: 1Password, Bitwarden, LastPass, Dashlane, the KeePass family, Proton Pass, NordPass, Enpass, Keeper, Apple Passwords, Keychain Access, and a few more | On a Mac by its bundle id, which macOS gives for the window's process; on Windows by its program. Never by a title alone, which a web page can choose |
+| The system's own: the Mac's password prompts, Windows' sign-in and credential screens, Credential Manager, the Passwords page of System Settings | By the app, and by the window's title where that app has other windows |
+| A browser's window on a manager's web vault, on the browser's own password page, or on an extension's own page (Chrome and Edge ids) | By the address. With no address to read, by the whole title that page carries |
+
+- **An app that cannot be told is refused**, as one that could be a manager: the ghost is told so, and
+  may try once more.
+- **The list of windows says one is there**, with its handle, its program and its size, and not its title.
+- **A picture of one window does not have another app's window in it.** A Mac draws that window alone,
+  and so does Windows in the background. While a ghost has the person's mouse, a picture on Windows can
+  be the screen's own, so it is refused when a manager's window lies over the one asked for. A picture of
+  the whole screen is refused while a manager is anywhere on it.
+- **On a Mac, a browser window that is fully covered says no page**, and can still be pictured as it last
+  was. It is pictured only if the ghost read its page before it was covered and its title is the same
+  since; otherwise not until a part of it shows. `tree` still reads its own buttons.
+
+**Not covered:**
+
+- An extension's pop-up, or its list under a sign-in field, drawn over an ordinary page in the browser.
+- An extension's page in Firefox or Safari, which give each install an id of its own.
+- A vault someone runs themselves, under a title that is not the manager's own.
+- A browser window whose address cannot be read (some on Windows, Firefox) with a title that says nothing.
+- A manager not on the list, one renamed, KeePass under Mono, and apps that only make sign-in codes.
+- The title of a vault's tab, in a picture of the tabs of a window that shows another page.
+- On Windows, a manager's panel with no title, in a picture of the whole screen.
+- The ghost's own browser, which has rules of its own (below).
 
 ### On a Mac
 
