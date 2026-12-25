@@ -307,10 +307,15 @@ is('...nor do words with no mark, at the hook', NONE, nothing(r));
 // Handed to the mod, which is how a message reaches a session whose mod is up: a prompt of its own, never
 // in the box. And the box refilled after a sleep, through the same mod. This stands in for the mod: a
 // record with a live heartbeat, a spool, and an answer to what lands in it.
+//   WHAT ANOTHER PROCESS POLLS IS WRITTEN BESIDE AND RENAMED IN, as the mod writes it (register.js
+// applyPatch). Written in place every 40 ms, the record was empty for an instant each time, and a reader
+// skips a record it cannot parse: fleet-send found no mod and pasted, "0 handed, _owner_paste", on a
+// runner slow enough to land in that instant. The dot keeps the half-written file out of every listing.
+const place = (f, body) => { const tmp = path.join(path.dirname(f), `.${path.basename(f)}.tmp`); fs.writeFileSync(tmp, body); fs.renameSync(tmp, f); };
 async function withMod(h, work) {
   const spool = path.join(h.fleet, 'mod-1.handoff'), rec = path.join(h.fleet, 'mod-1.json');
   fs.mkdirSync(spool, { recursive: true });
-  const beat = () => fs.writeFileSync(rec, JSON.stringify({ session_id: 'mod-1', sock: h.sock, slot: 'w1', status: 'idle', ts: Math.floor(Date.now() / 1000), source: 'mod', state: 'idle', mod: { v: 1, pid: process.pid, hb: Date.now() } }));
+  const beat = () => place(rec, JSON.stringify({ session_id: 'mod-1', sock: h.sock, slot: 'w1', status: 'idle', ts: Math.floor(Date.now() / 1000), source: 'mod', state: 'idle', mod: { v: 1, pid: process.pid, hb: Date.now() } }));
   beat(); for (const f of ['.ready', '.drafts']) fs.writeFileSync(path.join(spool, f), String(process.pid));
   const got = [];
   const t = setInterval(() => {
@@ -318,8 +323,8 @@ async function withMod(h, work) {
     for (const n of fs.readdirSync(spool)) {
       if (n.startsWith('.')) continue;
       const f = path.join(spool, n), id = n.replace(/\.[a-z]+$/, '');
-      if (n.endsWith('.json')) { got.push(JSON.parse(fs.readFileSync(f, 'utf8')).text); fs.unlinkSync(f); fs.writeFileSync(path.join(spool, `${id}.done`), '{"id":"x","turnId":"t1"}'); }
-      if (n.endsWith('.fillq')) { const q = JSON.parse(fs.readFileSync(f, 'utf8')); got.push(q.text); fs.unlinkSync(f); fs.writeFileSync(path.join(spool, `${id}.filled`), JSON.stringify({ isFilled: true, text: q.text, cursor: 0 })); }
+      if (n.endsWith('.json')) { got.push(JSON.parse(fs.readFileSync(f, 'utf8')).text); fs.unlinkSync(f); place(path.join(spool, `${id}.done`), '{"id":"x","turnId":"t1"}'); }
+      if (n.endsWith('.fillq')) { const q = JSON.parse(fs.readFileSync(f, 'utf8')); got.push(q.text); fs.unlinkSync(f); place(path.join(spool, `${id}.filled`), JSON.stringify({ isFilled: true, text: q.text, cursor: 0 })); }
     }
   }, 40);
   try { return await work(got); } finally { clearInterval(t); fs.unlinkSync(rec); rmDir(spool); }

@@ -398,6 +398,14 @@ GET  /api/usage                             -> { ok, at, enabled, off?, threshol
                                             `fleet-accounts list` as data (lib/accounts.mjs describe()), for the
                                             profiles this daemon lists; `off` and no profiles while the
                                             experiment is off. Labels, figures and times only — read only
+GET  /api/status                            -> { ok, at, rows: [{ project, profile, repo, state, sessions, waiting,
+                                                 github, prs, deploy, host?, host_key? }], machines: [{ key, label,
+                                                 self, state: ok|away|old|failed, last_seen?, read? }], totals }
+                                            one row per project, what needs the owner first (lib/status-rows.mjs).
+                                            Pull requests and CI come from GitHub through this machine's own `gh`,
+                                            read behind the answer and at most every 5 min a repo, whoever asks
+                                            (lib/gh-prs.mjs): `github` is ok, none, reading, or why not. What was
+                                            not measured is null, never 0
 GET  /api/jarvis                            -> { ok, present, project, profile, session, running,
                                                  status, voice: { ready, why? }, pending: [{id,tool,summary,ts,granted}] }
 POST /api/jarvis/confirm { id, answer }     -> { ok, id, answer, summary, told }

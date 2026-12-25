@@ -33,6 +33,7 @@ import { skipsChooser, awaitsProjects } from './mode-skip.js';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
+import { Status } from './status.jsx';
 import { Held } from './held.jsx';
 import { SignIns } from './sign-ins.jsx';
 import { Search } from './search.jsx';
@@ -53,6 +54,7 @@ import { t } from './i18n.js';
 // from the picker, a held item from the queue.
 export const VIEWS = [
   { view: 'home' }, { view: 'map' }, { view: 'project' },
+  { view: 'status', nav: ['clipboard', 'state.title'], member: 'projectStatus' },
   { view: 'ghosts', nav: ['boat', 'phone.nav.ghosts'], member: 'ghosts' },
   { view: 'automations', nav: ['bolt', 'phone.nav.automations'] },
   { view: 'reviews', nav: ['check', 'phone.reviews'] },
@@ -122,6 +124,8 @@ export const SCREENS = {
   'stack-picker': () => <StackPicker />,
   stack: (r) => <StackView key={r.id} members={stackMembers(r.id)} />,
   queue: () => <Queue />,
+  // #/status/sources: where each number comes from. `usage` is the app's one read of the Claude accounts.
+  status: (r, p) => <Status tab={r.id === 'sources' ? 'sources' : 'projects'} usage={p.usage} />,
   held: (r) => <Held project={r.rest[0] || null} id={r.rest[1] || null} />,
   'sign-ins': () => <SignIns />,
   search: (r) => <Search query={r.q} />,
@@ -203,7 +207,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   if (own) main = own(route);
   else if (home) main = <Home projects={projects} hosts={hosts} />;
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
-  else main = SCREENS[route.view](route, { projects });
+  else main = SCREENS[route.view](route, { projects, usage });
 
   const hideRail = () => { setRailOpen(false); setPeek(false); };
   const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };

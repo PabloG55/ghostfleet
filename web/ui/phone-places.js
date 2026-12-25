@@ -8,6 +8,7 @@ const keys = {
   '/stack-picker': 'phone.stackPlace',
   '/stack': 'phone.stackPlace',
   '/queue': 'phone.queue',
+  '/status': 'state.title',
   '/held': 'phone.held',
   '/search': 'phone.search',
   '/sign-ins': 'phone.signIns',
