@@ -563,7 +563,8 @@ chosen before the ghost saw what the ones before them did.
   window, and no reading before the end. A web page that changed address in the middle is not pressed in
   until the ghost has read it.
 
-How much faster it is, with a real model at a made-up desk: `node test/helpers/ghost-speed.mjs`.
+How much faster it is, with a real model at a made-up desk:
+`node test/helpers/ghost-speed.mjs --claude <path to claude> --login <its config folder>`.
 
 **Only when every way fails does it ask for the person's mouse and keyboard.** The owner gets a box
 in the ghost's chat: "Steady Heron needs your mouse and keyboard for a few seconds in <window>:

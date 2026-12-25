@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // test/helpers/ghost-speed.mjs — how long a ghost takes over three ordinary jobs on the screen.
 //
-//     node test/helpers/ghost-speed.mjs [checkout] [--runs 3] [--only form,orders,settings]
-//                                       [--model opus] [--effort high] [--json out.json]
+//     node test/helpers/ghost-speed.mjs [checkout] --claude <path> --login <folder> [--runs 3]
+//              [--only form,orders,settings] [--model opus] [--effort high] [--json out.json]
 //
-// Not a suite row: a table, and it uses the model of whoever runs it. It is run on a checkout before a
+//     node test/helpers/ghost-speed.mjs --claude "$(command -v claude)" --login "$CLAUDE_CONFIG_DIR"
+//
+// --claude is the program to time, and --login the config folder of the account it uses, written as it was
+// signed in with (CLAUDE_CONFIG_DIR: on a Mac the login is looked up by that very path). Neither is guessed:
+// without both it says so and starts nothing.
+//
+// Not a suite row: a table, and it uses the model of the account it is given. It is run on a checkout before a
 // change and on the same machine after it, and the two tables are the argument. `checkout` defaults to
 // this one, so the code before a change (a `git worktree`, or `git archive` in a folder) is timed with
 // this same instrument.
@@ -19,18 +25,34 @@
 // call was being worked on; the rest is the model. `right` is read off the desk and the answer, since a
 // fast run that did not do the job is not one.
 //
-// NOTHING OF THE OWNER'S IS TOUCHED. The session runs in a folder of its own, thrown away after, with no
-// built-in tool, no other server, none of the person's settings or hooks, and nothing of a fleet session's
-// environment, so no hook here reports it as one. Nothing is kept of it.
+// WHO GETS THE LOGIN: the claude it times, and nothing else.
+//   - This process, and the stand-in server in it, are isolated as every helper is (isolated.mjs): a HOME
+// that is thrown away, no store of the owner's, and no claude on PATH.
+//   - The claude session gets a short list of variables (PASSED), that login folder, and a HOME of its own that
+// is thrown away and holds one link, on a Mac, to the keychain the login is kept in. It runs in a folder thrown
+// away too, with no built-in tool, no other server and none of the person's settings or hooks, and its chat is
+// not saved. Of a fleet session's environment it gets nothing, so no hook reports it as one. Claude Code writes
+// two small entries named after a session in the login folder even so (KEPT); they are removed when it ends, by
+// the id this made up for it. What it keeps there about itself, in files every session shares, is left alone.
+//   - The tool it starts would inherit all of that: Claude Code hands an MCP server its whole environment, the
+// login folder and its own session's tokens too. So the tool is started through `env -i` with what is named
+// here, and a HOME that is neither the owner's nor the session's.
+import { realHome } from './isolated.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
+// What the session may have of the environment this was run from: who, where the programs are, the language and
+// the way out to the network. Not a key or an address for a model: those would be another login than the one given.
+const PASSED = ['PATH', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS'];
+const KEPT = ['file-history', 'session-env'];
+const passed = (names) => Object.fromEntries(names.filter(k => process.env[k]).map(k => [k, process.env[k]]));
 
 // ── as the wire between the session and the tool: when each call came and when it was answered ─
 if (argv[0] === '--wire') {
@@ -47,6 +69,14 @@ if (argv[0] === '--wire') {
 async function main() {
   const opt = (name, d) => { const i = argv.indexOf(name); return i < 0 ? d : argv[i + 1]; };
   const ROOT = path.resolve(argv[0] && !argv[0].startsWith('--') ? argv[0] : path.join(HERE, '../..'));
+  const CLAUDE = opt('--claude', ''), LOGIN = opt('--login', '');
+  const wrong = !CLAUDE || !LOGIN ? `${[!CLAUDE && '--claude <path>, the program to time', !LOGIN && '--login <folder>, the config folder of the account it uses'].filter(Boolean).join(', and ')}: not given`
+    : !runs(CLAUDE) ? `--claude ${CLAUDE}: no program there that can be run (a whole path is needed: claude is kept off PATH here)`
+      : !path.isAbsolute(LOGIN) || !fs.statSync(LOGIN, { throwIfNoEntry: false })?.isDirectory() ? `--login ${LOGIN}: no such folder (a whole path is needed)` : '';
+  if (wrong) {
+    console.error(`ghost-speed: ${wrong}.\nIt runs a real model on that account, so it does not guess whose. For example:\n  node test/helpers/ghost-speed.mjs --claude "$(command -v claude)" --login "$CLAUDE_CONFIG_DIR"`);
+    process.exit(2);
+  }
   const RUNS = Number(opt('--runs', 3)), ONLY = String(opt('--only', '')).split(',').filter(Boolean), MODEL = opt('--model', 'opus'), EFFORT = opt('--effort', 'high');
   const G = await import(pathToFileURL(path.join(ROOT, 'lib/ghost-guard.mjs')).href), M = await import(pathToFileURL(path.join(ROOT, 'lib/ghosts-model.mjs')).href);
 
@@ -57,10 +87,6 @@ async function main() {
     ['settings', 'In the window "Toolbox", open Settings, turn on Show totals, make the report weekly, and save. Tell me what the window says after.',
       (s, said) => !s.sheet && s.totals === true && s.every === 'Weekly' && /weekly report, totals on/i.test(said)],
   ].filter(([n]) => !ONLY.length || ONLY.includes(n));
-
-  // The session's own environment: whose login, and nothing that says it is part of a fleet.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_FLEET_|CLAUDE_CODE_|CLAUDECODE$|CLAUDE_EFFORT$|CLAUDE_PID$|AI_AGENT$|TMUX)/.test(k)));
-  env.DISABLE_AUTOUPDATER = '1';
 
   const out = [];
   for (const [job, ask, right] of JOBS) for (let n = 1; n <= RUNS; n++) {
@@ -77,14 +103,19 @@ async function main() {
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
     const f = (x) => path.join(dir, x), folder = f('steady-heron');
-    fs.mkdirSync(folder);
+    for (const d of [folder, f('session-home'), f('tool-home')]) fs.mkdirSync(d);
+    const env = { ...passed(PASSED), HOME: f('session-home'), CLAUDE_CONFIG_DIR: LOGIN, DISABLE_AUTOUPDATER: '1' };
+    const keys = path.join(f('session-home'), 'Library', 'Keychains');
+    if (process.platform === 'darwin') { fs.mkdirSync(path.dirname(keys)); fs.symlinkSync(path.join(realHome, 'Library', 'Keychains'), keys); }
+    const toolEnv = { ...passed(['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE']), HOME: f('tool-home'), GHOSTFLEET_SCREEN_HELPER: path.join(HERE, 'screen-desk.mjs'), DESK_APP: job, DESK_LOG: f('desk.jsonl') };
     fs.writeFileSync(path.join(folder, '.ghost.json'), JSON.stringify({ name: 'Steady Heron', created: 1 }));
     fs.writeFileSync(path.join(folder, 'CLAUDE.md'), M.claudeMd({ name: 'Steady Heron', computer: true, screen: true }));
     fs.writeFileSync(f('serve.json'), JSON.stringify({ port: server.address().port }));
-    fs.writeFileSync(f('mcp.json'), JSON.stringify({ mcpServers: { 'ghost-screen': { command: process.execPath,
-      args: [fileURLToPath(import.meta.url), '--wire', f('calls.jsonl'), process.execPath, path.join(ROOT, 'mcp/ghost-screen.mjs'), '--dir', folder, '--serve', f('serve.json')],
-      env: { GHOSTFLEET_SCREEN_HELPER: path.join(HERE, 'screen-desk.mjs'), DESK_APP: job, DESK_LOG: f('desk.jsonl') } } } }));
-    const r = await session({ folder, mcp: f('mcp.json'), ask: `${ask} (These windows have no picture: read them with tree, not look.)`, env, model: MODEL, effort: EFFORT });
+    fs.writeFileSync(f('mcp.json'), JSON.stringify({ mcpServers: { 'ghost-screen': { command: '/usr/bin/env',
+      args: ['-i', ...Object.entries(toolEnv).map(([k, v]) => `${k}=${v}`), process.execPath, fileURLToPath(import.meta.url), '--wire', f('calls.jsonl'),
+        process.execPath, path.join(ROOT, 'mcp/ghost-screen.mjs'), '--dir', folder, '--serve', f('serve.json')] } } }));
+    const id = randomUUID();
+    const r = await session({ claude: CLAUDE, id, folder, mcp: f('mcp.json'), ask: `${ask} (These windows have no picture: read them with tree, not look.)`, env, model: MODEL, effort: EFFORT });
     server.close();
     const rows = (x) => { try { return fs.readFileSync(f(x), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
     const calls = rows('calls.jsonl').filter(c => c.name), left = rows('desk.jsonl').findLast(j => j.left)?.left?.[0] || {};
@@ -94,7 +125,12 @@ async function main() {
     const row = { job, n, calls: calls.length, wall: r.wall, tool, model: r.wall - tool, turns: r.turns, right: right(left, r.said) && !held.length, names: calls.map(c => c.name + (c.args?.steps ? `[${c.args.steps.length}]` : '')), said: r.said, held, detail: calls };
     out.push(row);
     console.error(`${job} ${n}: ${row.calls} calls, ${s1(row.wall)} s, tool ${s1(tool)} s, model ${s1(row.model)} s, ${row.right ? 'right' : 'WRONG'}  ${row.names.join(' ')}`);
+    // The link first, by itself, so that nothing that empties a folder is ever pointed at a keychain.
+    fs.rmSync(keys, { force: true });
     fs.rmSync(dir, { recursive: true, force: true });
+    for (const d of KEPT) fs.rmSync(path.join(LOGIN, d, id), { recursive: true, force: true });
+    // A session that cannot start (not signed in, no such model) will not start the next time either.
+    if (r.failed && out.length === 1) process.exit(1);
   }
   if (opt('--json', '')) fs.writeFileSync(opt('--json', ''), JSON.stringify({ root: ROOT, model: MODEL, effort: EFFORT, runs: out }, null, 1));
   const mid = (xs) => { const v = [...xs].sort((a, b) => a - b), k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
@@ -105,13 +141,14 @@ async function main() {
   }
 }
 function s1(ms) { return (ms / 1000).toFixed(1); }
+function runs(f) { try { fs.accessSync(f, fs.constants.X_OK); return path.isAbsolute(f) && fs.statSync(f).isFile(); } catch { return false; } }
 
 // One session, from its first word that it is ready to its answer.
-function session({ folder, mcp, ask, env, model, effort }) {
+function session({ claude, id, folder, mcp, ask, env, model, effort }) {
   const args = ['-p', ask, '--model', model, '--effort', effort, '--tools', '', '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', 'mcp__ghost-screen', '--setting-sources', 'project',
-    '--no-session-persistence', '--output-format', 'stream-json', '--verbose'];
+    '--session-id', id, '--no-session-persistence', '--output-format', 'stream-json', '--verbose'];
   return new Promise((resolve) => {
-    const p = spawn('claude', args, { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(claude, args, { cwd: folder, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let buf = '', err = '', ready = 0, res = null, at = 0;
     p.stderr.on('data', d => { err += d; });
     p.stdout.setEncoding('utf8');
@@ -125,6 +162,6 @@ function session({ folder, mcp, ask, env, model, effort }) {
       }
     });
     const t = setTimeout(() => p.kill(), 300000);
-    p.on('exit', () => { clearTimeout(t); if (!res || res.is_error) console.error(`the session said nothing or failed: ${err.trim().slice(-400)} ${String(res?.result || '').slice(0, 300)}`); resolve({ wall: res ? at - ready : 0, turns: res?.num_turns || 0, said: String(res?.result || '') }); });
+    p.on('exit', () => { clearTimeout(t); if (!res || res.is_error) console.error(`the session said nothing or failed: ${err.trim().slice(-400)} ${String(res?.result || '').slice(0, 300)}`); resolve({ failed: !res || res.is_error === true, wall: res ? at - ready : 0, turns: res?.num_turns || 0, said: String(res?.result || '') }); });
   });
 }
