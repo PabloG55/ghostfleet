@@ -265,7 +265,8 @@ elif [ -n "$ARROW" ]; then
 else
   # Text for a dialog can land in the box when the dialog has gone. Marked as sent in the same command
   # (lib/sent-marks.mjs), or a file it names would be fetched as one the person typed.
-  . "$(dirname "$DETECT")/sent-mark.sh" 2>/dev/null || sent_mark() { :; }
+  . "$(dirname "$DETECT")/sent-mark.sh" 2>/dev/null || { sent_mark() { :; }; jarvis_mark() { :; }; }
+  jarvis_mark "$SOCK" "$SESSION" "$TEXT"
   _sm="$(sent_mark "$TEXT" brief paste)"
   if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; send-keys -t "$SESSION" -l -- "$TEXT"
   else tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"; fi

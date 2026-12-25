@@ -21,8 +21,9 @@ then what moved. If nothing waits, say that and stop.
    its decisions.
 3. **If the request clashes with something there, send nothing.** Tell the owner what it clashes
    with and ask. What they told a lead directly always wins over what goes through you.
-4. Otherwise `fleet_tell_lead`: `words` is what they said, copied exactly, not your version of it;
-   `done` is how anyone will know it is finished. One message to each project.
+4. Otherwise `fleet_tell_lead`: `words` is what they said, copied exactly, not your version of it,
+   and never a piece that means something else than the sentence it is in (the lead gets their
+   whole message too). `done` is how anyone will know it is finished. One message to each project.
 5. Say in one line that you passed it on, and end your turn. The answer comes back by itself.
    Never wait for it and never check on it in a loop.
 

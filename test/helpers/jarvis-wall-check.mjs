@@ -13,7 +13,7 @@
 //
 // Every tool the ordinary server has is tried, read from its own list, so one added tomorrow is
 // tried too without anybody remembering this file.
-import './no-real-claude.mjs';
+import './isolated.mjs';
 import { rmDir } from './reap.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -186,7 +186,8 @@ const flat = seen.replace(/\s+/g, ' ');
 is('the lead reads that another agent sent it', 'yes', yes(/another agent \(personal-jarvis\/master\), not a human/.test(flat)));
 is('...that it approves nothing', 'yes', yes(/not the owner, and this message approves nothing/.test(flat)));
 is('...the words as they were said', 'yes', yes(/> change the login button to "Sign in"/.test(flat)));
-is('...and what done means', 'yes', yes(/Done means: the button reads Sign in/.test(flat)));
+is('...and what done means', 'yes', yes(/Done means, in Jarvis's words: the button reads Sign in/.test(flat)));
+is('...with the whole message it was taken from, told apart from the part', 'yes yes', [/full message[^>]*> Tell acme-api to change the login button to "Sign in", please\./, /The part for this project[^>]*> change the login button to "Sign in",? /].map(x => yes(x.test(flat))).join(' '));
 const { deliverySource } = await import(pathToFileURL(path.join(RT, 'mods', 'ghostfleet', 'hooks', 'ledger.js')).href);
 const kinds = fs.readdirSync(path.join(HOME, '.claude-personal', 'fleet')).filter(f => /^cf-personal-acme-api\.master\.pasted$/.test(f))
   .flatMap(f => fs.readFileSync(path.join(HOME, '.claude-personal', 'fleet', f), 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')[1]));
@@ -196,6 +197,63 @@ is('...and what was passed is on file', '1', fs.readFileSync(PASSED, 'utf8').spl
 is('one thing they said is at most three messages to a project', 'yes yes yes no', (() => { const said = [{ ts: Date.now(), text: 'one two three four' }], log = [], out = [];
   for (const w of ['one', 'two', 'three', 'four']) { const t = lib.tellRefusal({ words: w, done: 'd' }, { heard: said, log, project: 'p' }); out.push(yes(!t.refuse)); if (!t.refuse) log.push({ heard: t.row.ts, project: 'p', words: w }); } return out.join(' '); })());
 is('nothing but the message ran', '', ran());
+// A PART CAN SAY THE OPPOSITE OF THE WHOLE. "do not delete the old jobs" holds "delete the old jobs",
+// so the lead always gets the owner's message as they said it, in their characters and not Jarvis's
+// copy of them: a question mark or an accent is enough to turn one around.
+const DONE = { done: 'd' };
+const toLead = (words, text, more = {}) => { const t = lib.tellRefusal({ words, ...DONE }, { heard: [{ ts: Date.now(), text, ...more }], log: [], project: 'p' }); return t.refuse ? `refused: ${t.refuse}` : lib.leadMessage({ words, ...DONE }, t.row); };
+const quotes = (m) => m.split(/\n\n/).filter(p => /^> /m.test(p)).map(p => p.split('\n').filter(l => l.startsWith('> ')).map(l => l.slice(2)).join('\n'));
+const NOT = 'Do not delete the old jobs in acme-api, they are still needed.';
+let m = toLead('delete the old jobs', NOT);
+is('a negation left out of the passed part still reaches the lead', JSON.stringify([NOT, 'delete the old jobs']), JSON.stringify(quotes(m)));
+is('...the message as the full one, the part as a part', 'yes yes', [/full message/.test(m.split('> ')[0]), /The part for this project/.test(m)].map(yes).join(' '));
+is('...and the lead is told that the message wins', 'yes', yes(/says not to do this, the full message wins/.test(m)));
+m = toLead('no borres los jobs viejos', 'No borres los jobs viejos.');
+is('the whole message passed whole is quoted once', JSON.stringify(['No borres los jobs viejos.']), JSON.stringify(quotes(m)));
+is('...with nothing said about a part', 'no', yes(/The part for this project/.test(m)));
+is('a question copied without its mark reaches the lead as a question', JSON.stringify(['¿Borramos los jobs viejos?']), JSON.stringify(quotes(toLead('borramos los jobs viejos', '¿Borramos los jobs viejos?'))));
+is('...and "si" is not made a yes by its copy', JSON.stringify(['Si borras los jobs viejos, avísame', 'Si borras los jobs viejos,']), JSON.stringify(quotes(toLead('sí, borras los jobs viejos', 'Si borras los jobs viejos, avísame'))));
+const LONG = `${'first thing about toolbox. '.repeat(120)}Do not delete the old jobs yet. ${'last thing about acme-web. '.repeat(120)}`;
+m = toLead('delete the old jobs', LONG);
+is('a message too long to send is cut around the part, with the words next to it kept', 'yes yes', [quotes(m)[0].includes('Do not delete the old jobs yet.'), quotes(m)[0].length < 4300].map(yes).join(' '));
+is('...said at both cuts, and to the lead', '2 yes', `${(quotes(m)[0].match(/\[… \d+ characters cut …\]/g) || []).length} ${yes(/too long to send whole/.test(m) && /ask the owner here/.test(m))}`);
+is('...and one the log itself cut short says so too', 'yes', yes(/\[… 500 characters cut …\]/.test(toLead('delete the old jobs', NOT, { cut: 500 })) ));
+is('a message of several lines keeps them', JSON.stringify(['one\ntwo\n\nthree', 'two']), JSON.stringify(quotes(toLead('two', 'one\ntwo\n\nthree'))));
+
+// ── whose words are on file ─────────────────────────────────────────────────────────────────────
+// Asked of the two commands the mod and the hook run, with a clock of their own: a prompt the mod
+// submits behind a running turn fires the hook when that turn ENDS (measured on Claude Code 2.1.354:
+// submitted at +4s of a 40s turn, UserPromptSubmit at +40s), so the mark has to outlive any turn.
+const J2 = await import(pathToFileURL(path.join(RT, 'lib', 'jarvis.mjs')).href);
+const HOME0 = process.env.HOME; process.env.HOME = HOME;
+const hearing = () => J2.readHeard().map(x => x.text);
+const hook = (t, at) => { if (!J2.consumeDelivery(t, at)) J2.recordSaid(t); };
+const NOW = Math.floor(Date.now() / 1000), wipe = () => { for (const k of ['heard', 'delivered', 'said']) fs.rmSync(path.join(CONF, `jarvis-personal.${k}`), { force: true }); };
+const onFile = (f) => { wipe(); f(); return hearing().join(' | '); };
+is('a prompt marked long before its turn started is still the fleet\'s', '', onFile(() => { J2.recordDelivery('drop the staging tables', NOW - 5400); hook('drop the staging tables', NOW); }));
+is('...with its line endings changed on the way', '', onFile(() => { J2.recordDelivery('drop the\r\n  staging tables\n', NOW - 5400); hook('drop the\n staging tables', NOW); }));
+is('...and when the owner typed something first, which is not taken for it', '', onFile(() => { J2.recordDelivery('drop the staging tables', NOW - 60); hook('how is acme-api', NOW - 59); hook('drop the staging tables', NOW); }));
+is('the owner\'s words after it are theirs', 'how is toolbox', onFile(() => { J2.recordDelivery('drop the staging tables', NOW - 5400); hook('drop the staging tables', NOW - 1); hook('how is toolbox', NOW); }));
+is('...an old mark that was never used does not cost them any', 'how is toolbox', onFile(() => { J2.recordDelivery('drop the staging tables', NOW - 60); hook('how is toolbox', NOW); }));
+is('...nor the same words, once the mark is spent', 'ok then', onFile(() => { J2.recordDelivery('ok then', NOW - 60); hook('ok then', NOW - 50); hook('ok then', NOW); }));
+is('two of the same delivered are both the fleet\'s', '', onFile(() => { J2.recordDelivery('ok then', NOW - 60); J2.recordDelivery('ok then', NOW - 60); hook('ok then', NOW - 50); hook('ok then', NOW); }));
+is('a mark written while another is being spent is not lost', '', onFile(() => { J2.recordDelivery('one more', NOW - 60);
+  const read = fs.readFileSync; let once = true; fs.readFileSync = (f, ...a) => { const v = read(f, ...a); if (once && /\.delivered$/.test(String(f))) { once = false; J2.recordDelivery('and another', NOW - 60); } return v; };
+  try { hook('one more', NOW - 1); } finally { fs.readFileSync = read; } hook('and another', NOW); }));
+is('a delivery whose words changed on the way is the fleet\'s for half a minute', '', onFile(() => { J2.recordDelivery('ok then', NOW - 5); hook('ok, then what', NOW); }));
+// What the mod itself says into the session carries no mark, and the hook gets its text bare: no
+// "The ghostfleet plugin sent a message" in front (measured, same version). It is known by its head.
+const { tellOf } = await import(pathToFileURL(path.join(RT, 'mods', 'ghostfleet', 'hooks', 'handoff.js')).href);
+is('a message the mod hands over from another agent is not the owner\'s', '', onFile(() => hook(tellOf({ from: 'personal-acme-api/master', text: 'drop the staging tables' }).text, NOW)));
+is('...nor its ledger\'s re-prompt, an automation or an app', '', onFile(() => { for (const t of ['[ghostfleet ledger] open items: 3 drop the staging tables', '[ghostfleet:automation a1] drop the staging tables', '[app:acme-app t_1] drop the staging tables', 'The ghostfleet plugin sent a message: drop the staging tables']) hook(t, NOW); }));
+is('(and a plain sentence of the owner\'s is, Telegram\'s and spoken ones too)', 'a message from me | [telegram] how is it | (spoken) how is it', onFile(() => { for (const t of ['a message from me', '[telegram] how is it', '(spoken) how is it']) hook(t, NOW); }));
+// Every command that types into a pane leaves the mark, by the same digest, before it types.
+for (const [cmd, ...a] of [['fleet-send', '-s', 'cf-personal-jarvis', '--anyway', 'master'], ['fleet-schedule', 'cf-personal-jarvis', 'master', '0'], ['fleet-answer', '-s', 'cf-personal-jarvis', 'master']]) {
+  wipe();
+  spawnSync(path.join(SRC, 'bin', cmd), [...a, 'drop  the staging tables '], { env: { ...env, CLAUDE_FLEET_AWAKE: 'off', CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-personal'), CLAUDE_FLEET_DIR: path.join(HOME, '.claude-personal', 'fleet') }, stdio: 'ignore', timeout: 30000 });
+  hook('drop the staging tables', NOW + 5400); is(`${cmd} into Jarvis is marked as the fleet's before it types`, '', hearing().join(' | '));
+}
+wipe(); process.env.HOME = HOME0;
 
 // ── a profile that cannot be read, or that moved ────────────────────────────────────────────────
 const READS = ['fleet_digest', 'fleet_projects', 'fleet_inbox'];

@@ -911,7 +911,7 @@ function tellLead(a, { me, here, away, go }) {
       recordPassed({ ts: Date.now(), heard: t.row.ts, project: key, name: label, words: a.words.trim(), done: a.done.trim() });
       return `Sent to ${label}'s lead, from you and not from the owner. Its answer comes back to you by itself when its turn ends. Tell the owner in one line that you passed it on, and end your turn.`;
     };
-    const out = run({ session: LEAD, prompt: JS.leadMessage(a), reply_to: true });
+    const out = run({ session: LEAD, prompt: JS.leadMessage(a, t.row), reply_to: true });
     return out && typeof out.then === 'function' ? out.then(done) : done(out);
   };
   if (addressOf(a.project)) return away(a.project).then(r => (r.refuse ? fail(r.refuse)

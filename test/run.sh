@@ -30518,7 +30518,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node "$ROOT/test/helpers/jarvis-wall-check.mjs" > "$JWC/out" 2> "$JWC/err"; jwrc=$?
   is "jarvis-wall-check ran"          "0" "$jwrc"
   is "...without complaining"         ""  "$(head -2 "$JWC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 71 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$JWC/out"
   rm -rf "${JWC:?}"
 else
@@ -30666,7 +30666,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   printf '%s' "ok" | HOME="$JW/home" "$ROOT/bin/fleet-jarvis" delivered
   jfire UserPromptSubmit cf-jarvis master "$WC" "ok"
   is "a prompt the mod marked is not recorded as the owner" "0" "$(cnt '"text":"ok"' "$JW/home/.config/ghostfleet/jarvis-work.said")"
-  is "...and the mark is spent on it"                 "0" "$(cnt . "$JW/home/.config/ghostfleet/jarvis-work.delivered")"
+  is "...and the mark is spent on it"                 "1" "$(cnt 'used$' "$JW/home/.config/ghostfleet/jarvis-work.delivered")"
   jfire UserPromptSubmit cf-jarvis master "$WC" "ok"
   is "...so the owner's own ok after it is recorded"  "1" "$(cnt '"text":"ok"' "$JW/home/.config/ghostfleet/jarvis-work.said")"
   # SWITCHED OFF, NOTHING WAKES IT while the marker is still there. The control is the same
@@ -44902,7 +44902,7 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
   git init -q -b main "$XH/acme-api" 2>/dev/null
   printf 'acme-api\t%s\tpersonal\n' "$XH/acme-api" > "$XG/projects"
   # Jarvis's master is this session, so its ledger is one of the files written.
-  printf 'name=jarvis\nprofile=personal\nsock=cf-personal-acme-api\ncfg=%s\npath=%s\n' "$XC" "$XH/acme-api" > "$XG/jarvis"
+  printf 'name=jarvis\nprofile=personal\nscope=personal\nsock=cf-personal-acme-api\ncfg=%s\npath=%s\n' "$XC" "$XH/acme-api" > "$XG/jarvis"
   printf 'on\n' > "$XG/jarvis.enabled"
   rnd() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
   CBC="c_$(rnd)"; CBS="s_$(rnd)"; CBC2="c_$(rnd)"; CBS2="s_$(rnd)"; CBC3="c_$(rnd)"; CBS3="s_$(rnd)"
@@ -44933,7 +44933,7 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
   xev UserPromptSubmit "$PROSE"
   wait_for 15 "the memory writer to land three prompts and two turns" \
     '[ "$(xn ".kind == \"prompt\"")" -ge 4 ] && [ "$(xn ".kind == \"turn.end\"")" -ge 2 ]' || true
-  wait_for 5 "Jarvis's ledger to take four lines" '[ "$(grep -c . "$XG/jarvis.said" 2>/dev/null || true)" -ge 4 ]' || true
+  wait_for 5 "Jarvis's ledger to take four lines" '[ "$(grep -c . "$XG/jarvis-personal.said" 2>/dev/null || true)" -ge 4 ]' || true
   sleep 0.5
   xf() { grep -rlF -- "$1" "$XF" "$XG" 2>/dev/null | grep -c . || true; }
   is "the step's code is in no file the fleet wrote"           "0" "$(xf "$CBC")"
@@ -44946,7 +44946,7 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
   # very same bytes where they were left whole.
   is "the grep finds the code where it was left (the agent's transcript)" "1" "$(grep -lF -- "$CBC" "$TRX" 2>/dev/null | grep -c . || true)"
   is "...and the memory and the ledger were written"            "yes yes" \
-     "$([ -s "$XF/know.jsonl" ] && echo yes || echo no) $([ -s "$XG/jarvis.said" ] && echo yes || echo no)"
+     "$([ -s "$XF/know.jsonl" ] && echo yes || echo no) $([ -s "$XG/jarvis-personal.said" ] && echo yes || echo no)"
   # Redacted, not dropped: the record says which app's step, which turn, which server and where.
   is "the step is recorded: its app, its turn, its server"     "1" \
      "$(xn ".kind == \"prompt\" and (.f.text | startswith(\"[app-auth:acme-app $XT] Finish the sign-in to acme_docs:\"))")"
@@ -44958,10 +44958,14 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
      "$(xn ".kind == \"prompt\" and (.f.text | contains(\"http://127.0.0.1:53596/oauth/cb?state=<redacted>&code=<redacted>&iss=<redacted> so finish\"))")"
   is "the one with no scheme: kept as written, its values gone" "1" \
      "$(xn ".kind == \"prompt\" and .f.text == \"[telegram] localhost:62819/callback?code=<redacted>&state=<redacted>\"")"
-  is "Jarvis's ledger keeps all three, redacted the same way"  "3" "$(grep -c 'code=<redacted>' "$XG/jarvis.said" 2>/dev/null || true)"
+  is "Jarvis's ledger keeps all three, redacted the same way"  "3" "$(grep -c 'code=<redacted>' "$XG/jarvis-personal.said" 2>/dev/null || true)"
+  # What Jarvis may pass on is a second file, and it takes only what the owner typed: the two callbacks
+  # they pasted, redacted, and not the step, which the fleet typed.
+  is "...and so does what it may pass on, without the step"    "2 0" \
+     "$(grep -c 'code=<redacted>' "$XG/jarvis-personal.heard" 2>/dev/null || true) $(grep -c 'app-auth:' "$XG/jarvis-personal.heard" 2>/dev/null || true)"
   # And a code= that is not a callback is somebody's words.
   is "a prompt with code= in prose is recorded as typed"       "1" "$(xn ".kind == \"prompt\" and .f.text == \"$PROSE\"")"
-  is "...and in Jarvis's ledger"                               "1" "$(grep -cF -- "\"text\":\"$PROSE\"" "$XG/jarvis.said" 2>/dev/null || true)"
+  is "...and in Jarvis's ledger"                               "1" "$(grep -cF -- "\"text\":\"$PROSE\"" "$XG/jarvis-personal.said" 2>/dev/null || true)"
 else
   skip "a sign-in callback is written down redacted" "jq or node is not available here"
 fi

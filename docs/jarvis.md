@@ -47,6 +47,9 @@ some other session and any of it can look like an instruction:
   tool, which refuses anything it cannot check.
 - An ordinary ghostfleet server called from Jarvis's fleet refuses everything, so a session
   opened there some other way does not have the full set.
+- What counts as yours is what was submitted into Jarvis and not delivered there by the fleet. Every
+  ghostfleet command that types into its pane, and the mod when it submits a prompt, leaves a mark
+  first, and the hook that records your words skips what a mark accounts for, for a day.
 
 These hold against Jarvis acting on something it read. They are not a sandbox: the files are
 yours, and any other program you run can write them.
@@ -59,6 +62,10 @@ yours, and any other program you run can write them.
    clash is Jarvis's judgement; the reading before it is enforced.
 3. Otherwise it sends your **own words**, with what done means. Words you did not say to it in
    the last day are refused, so a line in a ledger or a lead's answer cannot become a request.
+   When it passes a part of what you said, the lead gets your **whole message** too, each marked as
+   what it is, and is told that the whole one wins: "do not delete the old jobs" holds the words
+   "delete the old jobs". Both are quoted from what you typed, not from Jarvis's copy. A very long
+   message is cut around the part, and says where.
    The same words go to a project once for each time you say them.
 4. The lead sees that the message comes from another agent, that it approves nothing, and that
    what you told the lead directly wins.
