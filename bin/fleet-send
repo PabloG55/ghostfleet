@@ -1760,10 +1760,10 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # swallowed the owner's next real yes.
 _jarvis_delivered() {
   local _jm="$HOME/.config/ghostfleet/jarvis" _jd
-  if [ "$SESSION" = master ] && [ -f "$_jm" ] && ! grep -qsx off "$_jm.enabled" \
+  if [ "$SESSION" = master ] && [ -f "$_jm" ] && grep -qsx on "$_jm.enabled" && grep -qs "^scope=." "$_jm" \
      && [ "$SOCK" = "$(grep -m1 '^sock=' "$_jm" 2>/dev/null | cut -d= -f2-)" ]; then
     _jd="$(printf '%s' "$MSG" | shasum -a 256 2>/dev/null || printf '%s' "$MSG" | sha256sum 2>/dev/null)"
-    printf '%s\t%s\n' "$(date +%s)" "${_jd:0:12}" >> "$HOME/.config/ghostfleet/jarvis.delivered" 2>/dev/null || true
+    printf '%s\t%s\n' "$(date +%s)" "${_jd:0:12}" >> "$_jm-$(grep -m1 '^scope=' "$_jm" | cut -d= -f2-).delivered" 2>/dev/null || true
   fi
 }
 # A PASTED PROMPT IS THE FLEET'S, AND THE SESSION IS TOLD SO. Pasted, a send reaches the

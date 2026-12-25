@@ -1064,7 +1064,7 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
   # worker answering "yes" can never be read as him saying it. Jarvis's master only: the
   # marker names its socket, and the name is read from tmux, not from the environment.
   if [ -n "$SOCK" ] && [ "$SLOT" = master ] && [ -f "$HOME/.config/ghostfleet/jarvis" ] \
-     && ! grep -qsx off "$HOME/.config/ghostfleet/jarvis.enabled" \
+     && grep -qsx on "$HOME/.config/ghostfleet/jarvis.enabled" && grep -qs "^scope=." "$HOME/.config/ghostfleet/jarvis" \
      && [ "$SOCK" = "$(grep -m1 '^sock=' "$HOME/.config/ghostfleet/jarvis" 2>/dev/null | cut -d= -f2-)" ]; then
     printf '%s' "$_prompt" | "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../bin/fleet-jarvis" said --from owner >/dev/null 2>&1
   fi
@@ -2107,82 +2107,41 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
   fi
 fi
 
-# --- wake JARVIS, the master of masters, for a need-you ANYWHERE ---------------
-# Every fleet's own master is woken by the block above, on ITS socket and in ITS fleet dir.
-# Jarvis is above all of them, on whichever profile it was put on, so this is the one path
-# that crosses profiles on purpose — which is why it reads the marker for Jarvis's socket AND
-# its config dir, and writes into THAT fleet dir rather than this one. A row written to the
-# wrong profile's dir is invisible with nothing to grep (CLAUDE.md, "every push channel is
-# scoped to ONE fleet socket").
+# --- wake JARVIS when a session on ITS profile is blocked on the owner ----------
+# Every fleet's own master is woken by the block above. Jarvis sits above the projects of ONE
+# profile, the one its marker names (lib/jarvis-scope.mjs), and this is the only thing that wakes
+# it: a need-you on that profile.
 #
-# ONLY A NEED-YOU WAKES IT, AND ONLY FOR SOMEBODY ELSE. A finished turn does not: Jarvis
-# reads finished work from the digest when the owner asks, so a day of workers finishing
-# costs it nothing — an idle Jarvis spends zero turns. The one opt-in exception is `batch=`
-# in the marker, a minutes-scale window after which ONE nudge covers everything that
-# finished (off by default, because every Jarvis turn that ends is a push to his phone).
-# Jarvis's own need-you reaches the phone through fleet-serve's watcher like any lead's; it
-# never wakes itself.
+# THE PROFILE IS THIS SESSION'S CONFIG DIR, compared with the marker's: the dir is what makes a
+# profile, and this hook runs with the one its session really has. A session with neither
+# CLAUDE_CONFIG_DIR nor a fleet dir that says otherwise is on ~/.claude. Anything that does not
+# match says nothing to Jarvis: no row in its inbox, no wake, not even a count.
 #
-# Masters included: a lead blocked on a permission prompt is exactly what he wants to hear
-# about, and the workers-only gate above exists for a different inbox.
-# SWITCHED OFF (jarvis.enabled says `off`; lib/jarvis.mjs enabled) there is no Jarvis to wake:
-# neither a need-you nor a batch reaches its fleet, whatever the marker still says.
+# ONLY A NEED-YOU, AND ONLY FOR SOMEBODY ELSE. A finished turn wakes nobody: Jarvis reads finished
+# work from the digest when it is asked, so a day of workers finishing costs nothing. Jarvis's own
+# need-you reaches the phone through fleet-serve's watcher like any lead's. Masters included: a
+# lead blocked on a permission prompt is exactly what the owner wants to hear about.
 JMARK="$HOME/.config/ghostfleet/jarvis"
-if [ -f "$JMARK" ] && ! grep -qsx off "$JMARK.enabled" && [ -n "$SOCK" ] && [ -n "$SLOT" ] \
-   && { [ "$status" = need-you ] || [ "$EVENT" = Stop ]; }; then
+if [ "$status" = need-you ] && [ -n "$SOCK" ] && [ -n "$SLOT" ] && [ -f "$JMARK" ] \
+   && grep -qsx on "$JMARK.enabled" && grep -qs "^scope=." "$JMARK"; then
   j_sock="$(grep -m1 '^sock=' "$JMARK" 2>/dev/null | cut -d= -f2-)"
   j_cfg="$(grep -m1 '^cfg=' "$JMARK" 2>/dev/null | cut -d= -f2-)"
-  j_batch="$(grep -m1 '^batch=' "$JMARK" 2>/dev/null | cut -d= -f2-)"
-  case "$j_batch" in ''|*[!0-9]*) j_batch=0 ;; esac
-  case "$j_cfg" in /*) ;; *) j_sock="" ;; esac           # a relative dir is not a place to write
-  # JARVIS'S OWN WORKERS already reach it: the worker block above wrote their row into this
-  # same inbox and, when notify-lead is on, nudged this same master. Doing it again here
-  # would be a second row for one event and a second wake a stamp apart.
-  # A SUB-WORKER on Jarvis's own fleet belongs to its sub-lead, which the block above
-  # already filed and woke: Jarvis sees that one on the sub-lead's card, like any master.
-  j_own=0; [ "$SOCK" = "$j_sock" ] && j_own=1
-  if [ -n "$j_sock" ] && ! { [ "$SOCK" = "$j_sock" ] && [ "$SLOT" = master ]; } \
-     && ! { [ "$j_own" = 1 ] && { [ "${_push:-0}" = 1 ] || [ -n "$_parent" ]; }; }; then
-    j_dir="$j_cfg/fleet"; mkdir -p "$j_dir" 2>/dev/null
+  j_dir="$j_cfg/fleet"
+  # -ef: the same directory, whatever links or slashes it is spelled with. The fleet dir and not
+  # the config dir, because it is where this session's rows are written.
+  if [ -n "$j_sock" ] && [ "$SOCK" != "$j_sock" ] && [ -d "$j_dir" ] && [ "$FLEET_DIR" -ef "$j_dir" ]; then
     j_who="${SOCK#cf-}/$SLOT"
-    j_stamp="$j_dir/$j_sock.jarvis.stamp"
-    j_last="$(cat "$j_stamp" 2>/dev/null || echo 0)"; case "$j_last" in ''|*[!0-9]*) j_last=0 ;; esac
+    j_last="$(cat "$j_dir/$j_sock.jarvis.stamp" 2>/dev/null || echo 0)"; case "$j_last" in ''|*[!0-9]*) j_last=0 ;; esac
     j_win="${CLAUDE_FLEET_JARVIS_DEBOUNCE:-30}"; case "$j_win" in ''|*[!0-9]*) j_win=30 ;; esac
-    if [ "$status" = need-you ]; then
-      [ "$j_own" = 1 ] || printf '%s\t%s\t%s\t%s\n' "$now" "$j_who" "need-you" "$NEED_DETAIL" >> "$j_dir/$j_sock.inbox" 2>/dev/null
-      j_msg="[fleet] need-you: $j_who — $NEED_DETAIL. Run fleet_digest, then tell the owner in one line what is blocked and what you propose. Answering it for him is on the confirm-list. Automated wake."
-      # Leading-edge, like every other wake here: a burst of blocks is one look, and the digest
-      # the look starts with names all of them. Not running: the row waits in its inbox.
-      if tmux -L "$j_sock" has-session -t master 2>/dev/null && [ "$(( now - j_last ))" -ge "$j_win" ]; then
-        if _input_empty "$j_sock" master; then
-          # Jarvis's dirs, not this session's: another profile's hook is running this, and
-          # a busy Jarvis QUEUES the prompt under CLAUDE_FLEET_DIR — which must be the dir
-          # Jarvis's own Stop drains, or the wake waits in a file nothing reads. _wake
-          # passes its dir as CLAUDE_FLEET_DIR and stamps <j_dir>/<j_sock>.jarvis.stamp.
-          CLAUDE_CONFIG_DIR="$j_cfg" _wake_bg "$j_dir" "$j_sock" jarvis master "$j_msg"
-        else
-          _defer_nudge "$j_sock" "$j_dir" jarvis "$j_msg"
-        fi
-      fi
-    elif [ "$j_batch" -gt 0 ] && [ "$TURN" != resumed ] && [ "$TURN" != waiting ] && [ "$TURN" != heartbeat-ok ]; then
-      # ONE SLEEPER PER JARVIS, armed by the first finish after a quiet spell. When it wakes it
-      # nudges only if nothing else woke Jarvis in the meantime — a need-you already made it
-      # look, and that look read the whole digest.
-      j_lock="$j_dir/$j_sock.jarvis.batch"
-      j_p="$(cat "$j_lock" 2>/dev/null)"
-      case "$j_p" in ''|*[!0-9]*) j_p="" ;; esac
-      if [ -z "$j_p" ] || ! kill -0 "$j_p" 2>/dev/null; then
-        export -f _pane_text _input_state _input_empty _wake _wake_failed _wake_follow _dbg
-        ( cd / 2>/dev/null; FLEET_DIR="$j_dir" CLAUDE_CONFIG_DIR="$j_cfg" nohup bash -c '
-          sock="$1"; lock="$2"; stamp="$3"; after="$4"; armed="$5"; dir="$6"
-          echo $$ > "$lock" 2>/dev/null; trap "rm -f \"$lock\"" EXIT
-          sleep "$after"
-          last="$(cat "$stamp" 2>/dev/null || echo 0)"; case "$last" in ""|*[!0-9]*) last=0 ;; esac
-          [ "$last" -ge "$armed" ] && exit 0
-          tmux -L "$sock" has-session -t master 2>/dev/null || exit 0
-          _input_empty "$sock" master || exit 0
-          _wake "$dir" "$sock" jarvis master "[fleet] batch: work finished across the fleets in the last $(( after / 60 )) minutes. Run fleet_digest and tell the owner only what he would want to know unprompted, in one line. Automated wake."
-        ' _ "$j_sock" "$j_lock" "$j_stamp" "$j_batch" "$now" "$j_dir" >/dev/null 2>&1 & )
+    printf '%s\t%s\t%s\t%s\n' "$now" "$j_who" "need-you" "$NEED_DETAIL" >> "$j_dir/$j_sock.inbox" 2>/dev/null
+    j_msg="[fleet] need-you: $j_who — $NEED_DETAIL. Run fleet_digest, then tell the owner in one line what is blocked and in which project. They answer it there; you do not. Automated wake."
+    # Leading-edge, like every other wake here: a burst of blocks is one look, and the digest
+    # the look starts with names all of them. Not running: the row waits in its inbox.
+    if tmux -L "$j_sock" has-session -t master 2>/dev/null && [ "$(( now - j_last ))" -ge "$j_win" ]; then
+      if _input_empty "$j_sock" master; then
+        CLAUDE_CONFIG_DIR="$j_cfg" _wake_bg "$j_dir" "$j_sock" jarvis master "$j_msg"
+      else
+        _defer_nudge "$j_sock" "$j_dir" jarvis "$j_msg"
       fi
     fi
   fi

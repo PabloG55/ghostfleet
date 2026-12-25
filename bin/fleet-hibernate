@@ -1005,7 +1005,7 @@ keep_draft() {   # sock slot -> 0 when nothing is typed or it is saved; else DRA
 # Jarvis spawned is a worker (isJarvisSelf in lib/jarvis.mjs).
 is_jarvis() {
   [ "$2" = master ] && [ -f "$HOME/.config/ghostfleet/jarvis" ] \
-    && ! grep -qsx off "$HOME/.config/ghostfleet/jarvis.enabled" \
+    && grep -qsx on "$HOME/.config/ghostfleet/jarvis.enabled" && grep -qs "^scope=." "$HOME/.config/ghostfleet/jarvis" \
     && [ "$1" = "$(grep -m1 '^sock=' "$HOME/.config/ghostfleet/jarvis" 2>/dev/null | cut -d= -f2-)" ]
 }
 jarvis_always_on() {

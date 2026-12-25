@@ -877,10 +877,10 @@ else
     # that is already alive exactly as long as Jarvis is, so the restart needs no daemon, cron
     # entry or launchd job of its own. Every other fleet's governor sees a socket that is not
     # the marker's and does nothing. --if-due makes the tick cheap, silent and idempotent: it
-    # reads the tail of the master's transcript, fires only once the conversation's context
-    # has passed the marker's restart_tokens (default 200k), only when Jarvis is idle, and
-    # never twice for one conversation (bin/fleet-jarvis.mjs restart).
-    if [ -f "$HOME/.config/ghostfleet/jarvis" ] && ! grep -qsx off "$HOME/.config/ghostfleet/jarvis.enabled" \
+    # reads the tail of the master's transcript, fires only after an hour of quiet or once the
+    # conversation's context has passed the marker's restart_tokens (default 200k), only when
+    # Jarvis is idle, and never twice for one conversation (bin/fleet-jarvis.mjs restart).
+    if [ -f "$HOME/.config/ghostfleet/jarvis" ] && grep -qsx on "$HOME/.config/ghostfleet/jarvis.enabled" && grep -qs "^scope=." "$HOME/.config/ghostfleet/jarvis" \
        && [ "$SOCK" = "$(grep -m1 '^sock=' "$HOME/.config/ghostfleet/jarvis" 2>/dev/null | cut -d= -f2-)" ]; then
       _jr="$("$BIN_DIR/fleet-jarvis" restart --if-due 2>&1)"
       [ -n "$_jr" ] && log "jarvis: $_jr"

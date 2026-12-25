@@ -1,155 +1,154 @@
-# Jarvis — one session above every fleet
+# Jarvis — one session above one profile's projects
 
-> **Experimental — off by default; enable with `fleet-experimental enable jarvis`** (or its
-> alias `fleet-jarvis enable`, or its row in the Experimental section of the Projects screen's
-> settings page, `,`). `fleet-experimental disable jarvis` turns it off again.
+> **Experimental, and off on every install until you turn it on for one profile:**
+> `fleet-jarvis enable --profile personal`. `fleet-jarvis disable` turns it off again.
 
-## The switch
+Every project in ghostfleet has a lead: its `master` session, which dispatches workers,
+merges and unblocks. Jarvis is one level above the leads of **one profile**. You ask it how
+things are, or tell it what you want done, and it finds the project and passes your words to
+that project's lead.
 
-Jarvis is one of the fleet's experimental features (`lib/experimental.mjs`, which
-`fleet-experimental list` prints; `fleet-shots` is another). Its switch is one global setting,
-`~/.config/ghostfleet/jarvis.enabled` (`on` or `off`), beside the fleet's other global settings. A new install is **off**. A machine where Jarvis was
-already set up (its marker exists) resolves to **on**, so nothing changes for somebody using
-it; the first `fleet-jarvis` command — or `install.sh` — writes that answer down, and from
-then on the file is the answer. Three places show it, each with an `experimental` tag: the
-settings page, `fleet-jarvis status`, and Jarvis's own screen on the phone. How a new
-feature joins them: [CONTRIBUTING.md, "Adding an experimental feature"](../CONTRIBUTING.md#adding-an-experimental-feature).
+```
+            you  ── desk (tmux) ── phone or browser (its chat, text or voice)
+             │
+          Jarvis   held to one profile
+             │  reads state, open requests and decisions · writes to a lead
+   ┌─────────┼──────────────┐
+acme-api   acme-web      toolbox        ← that profile's projects, each with its own lead
+ master     master        master
+```
+
+## What it can do, and what it cannot
+
+| it can | it cannot |
+|---|---|
+| read how its projects are: `fleet_digest`, `fleet_projects`, `fleet_list`, `fleet_inbox` | open a terminal, or read, edit or write a file |
+| read a project's open requests (`fleet_ledger`) and its recorded decisions (`fleet_know`) | read a conversation |
+| pass your words to a project's **lead**: `fleet_tell_lead` | write to a worker, start one, stop, pause, resume or rename one |
+| | answer a question or a permission, merge, deploy, delete, or change a setting |
+| | reach a project on any other profile, on this machine or a paired one |
+
+**This is held in code, where its calls run**, because everything Jarvis reads was written by
+some other session and any of it can look like an instruction:
+
+- Its session is started with none of Claude Code's own tools and with one MCP server, its
+  own (`mcp/fleet-mcp.mjs --jarvis <profile>`). That server lists seven tools and refuses every
+  other by name, and refuses an argument that is not on the list. The list is of what is
+  allowed, so a tool added to ghostfleet later is refused until somebody adds it
+  (`lib/jarvis-scope.mjs`).
+- Every project it names is looked up and its profile checked, whether it is given by name, by
+  socket or as `<name>@<machine>`. A profile that cannot be read, a paired machine that does not
+  answer, and a socket two profiles share are all refused. The digest, the project list, the
+  memory and what wakes it are held to the same profile. The memory stays held to it even where
+  you let one profile read another's (`fleet-know privacy … share-with`).
+- Its home holds a file, `.ghostfleet-jarvis`. `claude-here` and `agent-here` start a locked
+  Claude session in that folder or start nothing, whatever flags they are given.
+- A second lock sits in its own project settings: `hooks/jarvis-guard.sh --locked`, on every
+  tool, which refuses anything it cannot check.
+- An ordinary ghostfleet server called from Jarvis's fleet refuses everything, so a session
+  opened there some other way does not have the full set.
+
+These hold against Jarvis acting on something it read. They are not a sandbox: the files are
+yours, and any other program you run can write them.
+
+## Passing a request on
+
+1. It reads that project's open requests and its decisions first. `fleet_tell_lead` refuses
+   until both have been read.
+2. **If your request clashes with one of them, it asks you and sends nothing.** Noticing the
+   clash is Jarvis's judgement; the reading before it is enforced.
+3. Otherwise it sends your **own words**, with what done means. Words you did not say to it in
+   the last day are refused, so a line in a ledger or a lead's answer cannot become a request.
+   The same words go to a project once for each time you say them.
+4. The lead sees that the message comes from another agent, that it approves nothing, and that
+   what you told the lead directly wins.
+5. The answer comes back to Jarvis by itself when the lead's turn ends. If none has come, Jarvis
+   says that.
+
+**It never carries your yes.** A bare yes or no is refused as a message. When a project waits on
+you, Jarvis names the project and the question, and you answer there.
+
+A lead that is asleep is woken by the message; a project with no lead running is an error Jarvis
+reports. A project on a paired machine is written to under that machine's own switch for paired
+sessions, and only its session list can be read first: its requests and decisions do not cross.
+
+## Turning it on
+
+```bash
+fleet-jarvis enable --profile personal   # makes its home, registers it, switches it on
+ghostfleet jarvis                        # opens it
+```
+
+There is one Jarvis per machine, and there is no default profile. Its home is a small git repo
+outside every checkout, `~/.local/share/ghostfleet/jarvis-<profile>`, registered as the project
+`jarvis` on that profile. The marker at `~/.config/ghostfleet/jarvis` says where it is and which
+profile it is held to (`scope=`), and what it was told is kept beside it in
+`jarvis-<profile>.*`. This repo ships only the template of its contract
+(`lib/jarvis-contract.md`), copied in as its `CLAUDE.md`. Delete the tag comment at the top of
+that file and it becomes yours; `enable` will not overwrite it again. What Jarvis is able to do is
+not in that file. Its settings are written again each time it starts.
+
+**If you had Jarvis before it had a profile**, it is off after the upgrade, even if you were using
+it: that one reached every profile, and nothing assumes which one you would keep. Enabling makes a
+new home with empty logs, and takes the old project off the list. The old home and the old logs
+are not opened, moved or deleted.
+
+The switch is `~/.config/ghostfleet/jarvis.enabled` (`on` or `off`; no file is off). It is also a
+row in the Experimental section of the settings page (`,` on the Projects screen) and
+`fleet-experimental enable|disable jarvis`, once a profile has been named. `fleet-jarvis status`
+says whether it is on, which profile it reaches, whether it is locked and whether it is running.
 
 Off means **gone, not hidden**:
 
-- the phone has no Jarvis band and no Jarvis screen, and `fleet-serve` answers every
-  `/api/jarvis*` route with a 404 that says Jarvis is disabled. What is the phone's own keeps
-  working: the per-message play button (`/api/speak`, Kokoro) and **the `talk` button in
-  every session's composer** — conversation mode with a session needs only whisper.cpp on
-  the Mac and the session, so its hearing is `/api/voice` and `/api/voice/hear`, answered
-  with Jarvis on or off;
-- the Projects screen (terminal and phone) has no card for Jarvis's project;
-- `fleet-jarvis disable` stops Jarvis's session by its exact tmux target and keeps the
-  conversation it was in (written into the marker as `resume=`); enabling it
-  starts it again **resumed on that conversation**, by its recorded id — never
-  `--continue`, which reopens whichever conversation in the folder is newest;
-- nothing wakes it (a need-you anywhere, a finished-work batch), its Bash guard and the
-  mod's confirm-list let everything through (no Jarvis, nothing to guard), and the rules
-  that keep it awake (never paused, parked or hibernated) no longer apply to that session;
-- `ghostfleet jarvis` and `fleet-jarvis init` say it is disabled and how to enable it,
-  rather than starting it;
-- `install.sh` does not ask about whisper, and offers enabling Jarvis as its own step,
-  labelled experimental, with Enter meaning no — never under `--yes` or with nobody to ask.
-
-Every project in ghostfleet has a lead: its `master` session, which dispatches workers,
-merges and unblocks. Jarvis is one level above all of them. You talk to it — typed at the
-desk, typed or **spoken** on the phone — and it can see and act across every fleet on every
-profile (work, personal and whatever others you run).
-
-```
-            you  ── desk (tmux) ── phone (the Jarvis screen, text or voice)
-             │
-          Jarvis   master of the `jarvis` project, on one profile
-             │  fleet_digest · fleet_send reply_to · fleet_spawn · …
-   ┌─────────┼──────────────┬──────────────┐
-acme-api   acme-web      billing-svc     scratch        ← each project's own master
- master     master          master        master          and its workers
-```
-
-## Setting it up
-
-```bash
-ghostfleet jarvis          # the first run creates it; every later run opens it
-```
-
-The first run makes a small git repo **outside every checkout**, at
-`~/.local/share/ghostfleet/jarvis`, registers it as the project `jarvis` on the work profile
-(`fleet-jarvis init --profile personal` puts it elsewhere), and writes a marker at
-`~/.config/ghostfleet/jarvis`. From then on it is an ordinary project — it has a socket, a
-master, the hooks, the MCP tools and a governor like every other — so `ghostfleet jarvis` is
-simply a jump into its master. Nothing about your Jarvis is in this repository: the repo
-ships the *template* of its contract (`lib/jarvis-contract.md`), and `init` copies it in as
-Jarvis's `CLAUDE.md`. Delete the tag comment at the top of that file and it becomes yours;
-`init` will not overwrite it again.
-
-`fleet-jarvis status` says where it lives, whether it is running, whether it can hear, and
-what is waiting for your yes.
+- its session is stopped, by its exact target, and its conversation is kept: enabling again
+  resumes that one, by its recorded id;
+- nothing starts in its home, nothing wakes it, and what is typed into its fleet is not recorded;
+- `fleet-serve` answers every `/api/jarvis*` route with a 404 that says so, and its project is off
+  the lists. The play button and **talk** in every other session keep working: they never needed
+  Jarvis.
 
 ## What it reads: the digest
 
-`fleet-digest` (and the MCP tool `fleet_digest`) is one pass over every profile's fleet
-directory — the status files the hooks write, each fleet's inbox, and the asleep / parked /
-exited markers — and prints one summary: who needs you (with the note), what is working,
-ready, idle, parked, asleep or exited, what finished or was answered since the last look,
-and the open PRs the grid's cache already knows. It reads files and asks nothing: no agent
-spends a token. Liveness is checked against each fleet's tmux server, so a status file left
-behind by a killed session is not reported as a live one. A plain run advances the "since
-last look" stamp; `--peek` (the phone's poll) does not.
+`fleet-digest` (and the MCP tool `fleet_digest`) is one pass over the files the hooks already
+write: the status records, each fleet's inbox, and the asleep / parked / exited markers. It prints
+one summary: who needs you (with the note), what is working, ready, idle, parked, asleep or
+exited, what finished or was answered since the last look, and the open PRs the grid's cache
+already knows. It asks nobody, so no agent spends a token. Liveness is checked against each
+fleet's tmux server, so a status file left behind by a killed session is not reported as a live
+one. A plain run advances the "since last look" stamp; `--peek` (the phone's poll) does not.
 
-## When it wakes: only for a need-you
+`fleet-digest --profile <p>` reads that profile's files and opens no other's; Jarvis's is always
+run that way. Projects on a paired machine are not in it.
 
-Jarvis is **not** polling anything, and an idle Jarvis costs zero turns. Exactly one thing
-wakes it at once: a session anywhere — any project, any profile, a worker or a lead — that
-is blocked on you (a permission prompt, a question, a usage limit). The event hook writes a
-row into Jarvis's own inbox and sends it one `[fleet] need-you: <project>/<session> — …`
-line, debounced like every other wake and deferred (never pasted) while the input box holds
-something you are typing.
+## When it wakes: only for a need-you on its profile
 
-Finished work does not wake it. Jarvis reads it from the digest when you next speak to it.
-If you do want a periodic word, add `batch=900` to the marker: work finishing is then
-batched into **one** nudge per 15 minutes. It is off by default because every Jarvis turn
-that ends sends your phone a notification.
+Jarvis polls nothing, and an idle Jarvis costs zero turns. One thing wakes it: a session on **its
+own profile**, a worker or a lead, that is blocked on you (a permission prompt, a question, a
+usage limit). The event hook compares the profile directory of the blocked session with Jarvis's
+own. If they differ there is no wake and no row in its inbox.
 
-## Asking across profiles
+The wake is one `[fleet] need-you: <project>/<session> — …` line, debounced like every other wake
+and deferred (never pasted) while the input box holds something you are typing. Jarvis tells you in
+one line what is blocked and where. Finished work does not wake it; it is in the digest when you
+next ask.
 
-A question to a project's lead is `fleet_send reply_to: true`. On Jarvis's own profile the
-answer comes back as a direct message. Across profiles it cannot: Claude Code's session
-registry lives under each config directory, so a session on another profile is simply not
-addressable. `fleet-send` knows this and says so, and the event hook relays the answer into
-Jarvis's inbox as an `answered` row instead — the contract tells Jarvis to look there.
+## Fresh after an hour of quiet
 
-## The confirm-list — enforced in code
+A long conversation costs more on every turn, and one picked up after an hour is paid for again in
+full. So its fleet's governor replaces Jarvis's conversation with a new one after **an hour with
+nothing said**, or once it has grown past `restart_tokens` context tokens (default 200000, in the
+marker). It is only done while Jarvis is idle, never twice for the same conversation, and never to
+one that has not been used.
 
-These need your explicit yes, and the tools **refuse** them until one exists:
-
-| action | where it is stopped |
-|---|---|
-| merging a PR, pushing | the Bash guard (`hooks/jarvis-guard.sh`, wired only into Jarvis's own project settings) |
-| `fleet_stop` in any form, `reclaim`, `force` | the MCP dispatch, and `fleet-stop` in Bash |
-| removing a worktree or a project | the MCP dispatch, and `fleet-clean --go`, `git worktree remove`, `fleet-project rm` |
-| answering a worker's prompt for you | the MCP dispatch (`fleet_answer`), and `fleet-answer` / `tmux send-keys` in Bash |
-| more than one new worker per request | the MCP dispatch and `fleet-spawn` in Bash — the first is free |
-
-In a session running the ghostfleet mod, the same list is also enforced in front of the
-tool, for Bash and the MCP tools alike, and a check that cannot run refuses rather than
-passing (docs/OPERATIONS.md "The guards"). One yes is still one action.
-
-A refused call becomes a **proposal** with a four-letter id, and the refusal tells Jarvis to
-ask you in one line and stop. Then:
-
-- **say or type yes** into Jarvis. What you type at the desk is recorded by the event hook;
-  what you type or say on the phone is recorded by `fleet-serve`, which knows it came from
-  your enrolled phone (`~/.config/ghostfleet/jarvis.said`). Anything the *fleet* delivers —
-  a `[fleet]` line, a relay, a worker or another lead running `fleet-send` into Jarvis, even
-  Jarvis itself — is marked as it is delivered (by `fleet-send` when it pastes, by the mod
-  in Jarvis's own session when it submits) and never counts as you. A **spoken**
-  yes must be at least two words ("yes, do it", "go ahead"): a single word is what an open
-  microphone hears in noise, and whisper writes it as "Okay."; or
-- **tap yes** on the phone's Jarvis screen, which takes a fresh Face ID like any other
-  destructive tap. A tapped **no** needs none. (A typed or spoken yes from the phone is as
-  strong as the unlock it came through — a Face ID followed by no 15-minute idle gap.)
-
-Jarvis then makes the same call again and it goes through — once. A yes you gave *before*
-the question does not answer it; one yes answers only the question asked last; an
-unanswered proposal expires after ten minutes. Reads, digests and `reply_to` questions need
-nothing.
-
-What this is not: every file involved is writable by any process running as you, so it
-guards against Jarvis *acting on a misreading*, not against a model working to defeat it.
-The Bash guard checks every command of a line and refuses the obvious forgeries — typing
-into its own pane (including tmux's short `send`/`pasteb`), touching
-`~/.config/ghostfleet`, granting its own proposal; the MCP door refuses `fleet_send` and
-`fleet_answer` into its own session outright. A script written to a file and then run is
-beyond what a same-user check can honestly promise to catch.
+The new one starts with a `HANDOFF.md`, built from what was recorded and not asked of the model:
+the last things you said, what was passed to which lead in the last day, and its own last answer.
+No other session's words go into it, because the new conversation reads that file as part of its
+instructions. `fleet-jarvis status` shows the threshold and the current size;
+`fleet-jarvis restart --dry-run` prints the handoff without restarting anything.
 
 ## Talking to it: conversation mode
 
-On the phone, open **Jarvis** from the top of Projects and tap **talk** once:
+On the phone, open Jarvis's chat (the project `jarvis`, on its profile) and tap **talk** once:
 
 1. the mic opens, and a voice-activity detector on the phone ends what you said after
    **3.5 seconds of quiet** from your last word (a setting) — the band counts it down, and a
@@ -183,23 +182,13 @@ session*). That one is not Jarvis's: it stays with Jarvis switched off.
 
 ## Reaching you: notifications
 
-Jarvis's need-you and its answers reach the phone through the existing Web Push, like any
-lead's; tapping one from Jarvis opens the Jarvis screen. After an unlock in the installed
-app, a **Turn on notifications** band offers the subscription with one tap (iOS only asks
-in answer to a tap), and `fleet-phone` reports `notifications: not set up` until a
+Jarvis's answers reach the phone through the existing Web Push, like any lead's. After an unlock in
+the installed app, a **Turn on notifications** band offers the subscription with one tap (iOS only
+asks in answer to a tap), and `fleet-phone` reports `notifications: not set up` until a
 subscription exists.
 
-## Fresh when it gets long
+## The confirm-list
 
-A long context is the known failure of a session that never ends, and Jarvis is built never
-to end. So its fleet's governor restarts it once its conversation has grown past
-`restart_tokens` context tokens (default 200000, in the marker) — at any time of day, but
-only when it has been idle for ten minutes, and never twice for the same conversation. The
-size is the context the model last saw, read from the last usage line in the tail of its
-transcript; the file's size in bytes is not used, because it does not track tokens. A
-transcript with no usage line yet is not measured and never restarted. `fleet-jarvis status`
-shows the threshold and the current size. The new session is a fresh conversation; what the
-old one was carrying goes forward as `HANDOFF.md` in Jarvis's home, built from the record
-rather than asked of the model: the proposals still waiting on you, the last things you
-said, its last answers, and the digest at the moment of the restart.
-`fleet-jarvis restart --dry-run` prints the handoff without restarting anything.
+An earlier Jarvis had a terminal and could merge, stop and answer, each held until you said yes
+(`lib/jarvis.mjs`, `gate`). Those rules are still there, unchanged, and nothing Jarvis can call now
+reaches them: the actions they held are refused before they are asked about.
