@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { killTmux, rmDir } from './reap.mjs';
 
 const ROOT = path.resolve(process.argv[2] || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'));
 const US = '\x1f';
@@ -28,6 +29,13 @@ const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lt.')));
+// Its tmux servers are killed before the folder their sockets are in goes (reap.mjs rmDir), on every
+// way out: the end, a throw, and a signal, which reaches `exit` only through a handler of its own.
+//   FIRST among the exit handlers. Run by hand, the wall around the machine's claude is a stand-in
+// for the PATH folder that holds it, often tmux's folder too, and the wall's own handler removes it:
+// after that one there is no tmux to kill a server with, and the folder went with three still up.
+process.prependListener('exit', () => rmDir(T));
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(1));
 process.env.TMUX_TMPDIR = path.join(T, 't');
 delete process.env.TMUX; delete process.env.TMUX_PANE;
 fs.mkdirSync(process.env.TMUX_TMPDIR);
@@ -207,8 +215,7 @@ if (PA.untoldEvents) {
   is('the last device with workers off turned them on: dropped, not held again on every scan', [0, 0], [late([true]), late([true, true])]);
 }
 
-for (const s of Object.values(SOCKS)) try { tmux(s, 'kill-server'); } catch {}
+killTmux(T);
 await sleep(1500);                                          // the detached retries see their fleet gone and end
-fs.rmSync(T, { recursive: true, force: true });
 console.log(rows.join('\n'));
 process.exit(0);
