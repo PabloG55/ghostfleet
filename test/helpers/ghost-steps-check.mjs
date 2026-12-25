@@ -121,6 +121,20 @@ const PAD = (names, o = {}) => ({ title: 'Invoices', process: 'acme-billing', st
   is('a video is seen by look, which tells it at the cap and says so; a picture that stands still is given at once', [[true, true, 'image'], [true, false]],
      [[at4 >= SETTLE_MS && at4 < SETTLE_MS + 700, /still changing/.test(words(l)), l.content[0].type], [P.t - p0 < SETTLE_MS / 2, /still changing/.test(words(p))]]);
 }
+{
+  // WHAT A READING DID, and only it can say: a PC's look opens a minimized window behind the others. The next
+  // reading finds it open, and is the one that is given.
+  const BACK = /it was minimized: it is now open behind the others/, got = [];
+  const min = (after) => PAD(['Minimize'], { picture: (s) => `picture ${s.turn || 0}`, press: (id, s, d) => { const go = () => { s.turn = 1; d.wins[0].minimized = true; }; if (after === 0) go(); else if (after) d.later(after, go); } });
+  // Minimized by the press, by the app while the window is being waited for, and not at all.
+  for (const [after, said] of [[0, true], [350, true], [null, false]]) {
+    const A = at(min(after)); await A.call('click', { name: 'Minimize' }); A.desk.sent.splice(0);
+    const a = await A.call('look'), n = A.desk.sent.filter(x => x === 'look').length, again = await A.call('look');
+    const B = at(min(after)), b = await B.steps([click('Minimize'), { do: 'look' }]);
+    got.push([after, BACK.test(words(a)) === said, n >= 2, BACK.test(words(again)), b.isError === true, BACK.test(words(b)) === said, A.desk.wins[0].minimized === true]);
+  }
+  is('a look that opened a minimized window says so, though the window was read again after it: alone, as the last of several steps, and when it was minimized during the wait; and one that opened none does not', [[0, true, true, false, false, true, false], [350, true, true, false, false, true, false], [null, true, true, false, false, true, false]], got);
+}
 // What the window turns into while it is waited for.
 const VAULT = (w) => { Object.assign(w, { process: '1Password', title: 'SECRET sign-in', app: { ...w.app, view: () => [el('pw', 'Text', 'SECRET hunter2')] } }); };
 {
@@ -266,7 +280,7 @@ const HELD = { 'Send invoice': 'issue', 'Pay now': 'pay', 'Delete record': 'void
   const B = at(enter, { guard: { screen: { unknown: false } } }), b = await B.steps([type('Client', 'hello', { keys: ['enter'] }), click('Close')]);
   const C = at(PAD(['Save', 'Close'], { adds: (id) => (id === 'Save' ? { focusMoved: true } : {}) })), c = await C.steps([click('Save'), click('Close')]);
   is('a press that nothing shows for, an Enter that left the text in its field, and one that brought a window to the front each stop the rest, and are said to have been sent', [[true, ['Save']], [true, []], [true, ['Save']]],
-     [[/Step 2 of 3 \(click "Dead"\) was sent, and it was not plain.*nothing in the window changed that could be read.*Never ran: 3 \(click "Close"\).*Look before you go on\.$/s.test(words(a)), A.state().pressed],
+     [[/Step 2 of 3 \(click "Dead"\) was sent, and what came of it stopped the rest: .*nothing in the window changed that could be read.*Never ran: 3 \(click "Close"\).*Look before you go on\.$/s.test(words(a)), A.state().pressed],
       [words(b).includes(STAYED.trim()) && /Never ran: 2/.test(words(b)), B.state().pressed], [/brought one of its windows to the front/.test(words(c)) && /Never ran: 2/.test(words(c)), C.state().pressed]]);
 }
 {
@@ -366,10 +380,25 @@ const DRAWN = () => PAD(['Save', 'Draw', 'Draw 2'], { of: { Draw: { ways: [] }, 
   // THE PERSON IS TYPING while the ghost has their keyboard: a field that takes no text in the background.
   const typing = (times, list) => { const A = at(PAD(['Save'], { field: { ways: [] } })); A.s.grant = { process: 'acme-billing', by: 'once' }; A.desk.typing = times; const f = A.t; return A.steps(list).then(r => ({ A, r, took: A.t - f })); };
   const a = await typing(2, [type('Client', 'Acme'), click('Save')]);
-  is('while the person types the step waits for them, and the rest goes on after it', [undefined, 'Acme', ['Save'], true, true], [a.r.isError, a.A.state().Client, a.A.state().pressed, a.took >= 2 * QUIET_MS, /waited for them 2 times/.test(words(a.r))]);
+  is('while the person types the step waits for them and its text goes in, and that they were at the keys stops the rest', [true, 'Acme', [], true, true], [a.r.isError === true, a.A.state().Client, a.A.state().pressed, a.took >= 2 * QUIET_MS, /Step 1 of 2 \(type into "Client"\) was sent, .*waited for them 2 times.*Never ran: 2 \(click "Save"\)/s.test(words(a.r))]);
+  const n = await typing(0, [type('Client', 'Acme'), click('Save')]), z = await typing(1, [click('Save'), type('Client', 'Acme')]);
+  is('… while nobody at the keys stops nothing, and as the last step it is only said', [[undefined, 'Acme', ['Save']], [undefined, 'Acme', ['Save'], true]], [[n.r.isError, n.A.state().Client, n.A.state().pressed], [z.r.isError, z.A.state().Client, z.A.state().pressed, /^All 2 steps ran\..*waited for them once/s.test(words(z.r))]]);
   const got = [];
   for (const list of [[click('Save'), type('Client', 'Acme'), click('Save')], [click('Save'), type('Client', 'Acme')]]) { const b = await typing(1000, list); if (!b.r.isError || b.A.state().Client || b.A.state().pressed.length !== 1 || !/The person kept typing/.test(words(b.r))) got.push([words(b.r), b.A.state()]); }
   is('… and one who goes on typing stops it there, in the middle and at the last step', [], got);
+}
+
+{
+  // THE PERSON MOVES THE MOUSE while the ghost has it: the press is finished, and the next one is not begun.
+  const fight = async (times, list, app = DRAWN()) => { const A = at(app); A.s.grant = { process: 'acme-billing', by: 'once' }; A.desk.fought = times; return { A, r: await A.steps(list) }; };
+  const got = [], field = () => PAD(['Save'], { field: { ways: [] } });
+  for (const [list, app, one] of [[[click('Draw'), click('Save'), TREE], DRAWN(), 'click "Draw"'], [[click('Draw'), type('Client', 'Acme')], DRAWN(), 'click "Draw"'], [[type('Client', 'Acme'), click('Save')], field(), 'type into "Client"']]) {
+    const f = await fight(1, list, app), t = words(f.r), done = f.A.state().pressed.length + (f.A.state().Client ? 1 : 0);
+    if (!f.r.isError || done !== 1 || !t.includes(`Step 1 of ${list.length} (${one}) was sent`) || !/The person moved the mouse while it was pressing/.test(t) || !/Never ran: 2/.test(t)) got.push([one, list.length, t, f.A.state()]);
+  }
+  is('a press the person moved the mouse in is finished and stops the rest: the next click, the next field, after a click and after typing', [], got);
+  const n = await fight(0, [click('Draw'), click('Save')]), z = await fight(1, [click('Draw')]);
+  is('… while a mouse left alone stops nothing, and as the last step it is only said', [[undefined, ['Draw', 'Save']], [undefined, ['Draw'], true]], [[n.r.isError, n.A.state().pressed], [z.r.isError, z.A.state().pressed, /^All 1 steps ran\..*The person moved the mouse/s.test(words(z.r))]]);
 }
 
 // ── taken back ───────────────────────────────────────────────────────────────────────────────

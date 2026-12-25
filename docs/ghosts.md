@@ -552,8 +552,9 @@ chosen before the ghost saw what the ones before them did.
   Nothing is asked ahead for a later step, and each leaves the audit rows it leaves today.
 - **It goes on only after a step that plainly did what was asked.** One that is held, refused or fails
   stops the rest. So does one that was sent with nothing to show for it, one that brought a window to the
-  front, a window of that program that opened meanwhile, one that closed or is another program's now, and
-  one still changing after 4 seconds.
+  front, one during which the person moved the mouse or typed while the ghost had them, a window of that
+  program that opened meanwhile, one that closed or is another program's now, and one still changing after
+  4 seconds.
 - **What did not run never runs by itself.** The answer says which steps ran, which one stopped it and why,
   and which never ran. A yes to the held step is for that step: the ghost sends the rest again itself, and
   each is checked then.

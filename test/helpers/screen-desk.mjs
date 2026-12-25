@@ -28,7 +28,8 @@ export const field = (id, name, value, o = {}) => el(id, 'Edit', name, { editabl
 // An app: { title, process, start, view(s, t), press(id, s, desk, how), typed(id, s, desk), keys(id, s, desk, keys) }.
 // `view` is what its window holds now, from its state and the clock, so a clock ticks by itself. For a check
 // that wants more: `picture(s, t)`, what `look` shows; `adds(id, a, s)`, what else a press's answer says; an
-// element's `ways`, those it offers in the background ([] for none). A window with a `url` shows that page.
+// element's `ways`, those it offers in the background ([] for none). A window with a `url` shows that page, and one
+// that is `minimized` is opened behind the others by the next look, which says so (`restored`) that once.
 export const APPS = {
   // Four fields and Next; the next page comes in two steps and shows a reference.
   form: {
@@ -94,7 +95,7 @@ export class Desk {
   // apps: { name: app } to use; `wins`: [{ app, handle, state }] in place of the one window of `app`.
   constructor({ app = 'form', apps = APPS, wins = null, now = () => Date.now(), sleep = (ms) => new Promise(r => setTimeout(r, ms)), cost = COST, log = () => {} } = {}) {
     this.now = now; this.sleep = sleep; this.cost = cost; this.log = log; this.t0 = now();
-    this.due = []; this.sent = []; this.running = true; this.mode = ''; this.watching = false; this.paused = false; this.typing = 0;
+    this.due = []; this.sent = []; this.running = true; this.mode = ''; this.watching = false; this.paused = false; this.typing = 0; this.fought = 0;
     this.wins = (wins || [{ app }]).map((w, i) => this.make(typeof w.app === 'string' ? apps[w.app] : w.app, { handle: 4242 + i, pid: 900 + i, ...w }));
   }
   make(app, w) { return { ...w, app, title: w.title || app.title, process: w.process || app.process, state: { ...structuredClone(app.start || {}), ...(w.state || {}) } }; }
@@ -109,9 +110,9 @@ export class Desk {
       next.fn();
     }
   }
-  info(w) { return { handle: w.handle, pid: w.pid, process: w.process, title: w.title, minimized: false, rect: [100, 100, 720, 520] }; }
+  info(w) { return { handle: w.handle, pid: w.pid, process: w.process, title: w.title, minimized: w.minimized === true, rect: [100, 100, 720, 520] }; }
   view(w) { return w.app.view(w.state, this.now() - this.t0).map((e, i) => ({ ...e, runtimeId: `${w.handle}.${e.id}`, rect: e.rect || [120, 120 + i * 26, 300, 24] })); }
-  shot(w) { return JSON.stringify([this.wins.map(x => x.handle), w.title, this.view(w)]); }
+  shot(w) { return JSON.stringify([this.wins.map(x => x.handle), w.title, w.minimized === true, this.view(w)]); }
   page(w) { return w.url ? { page: { url: w.url, title: w.title, frames: [] } } : {}; }
   find(a) { return a.handle ? this.wins.find(w => w.handle === a.handle) : a.window ? this.wins.find(w => w.title.toLowerCase().includes(String(a.window).toLowerCase())) : this.wins[0]; }
   async request(op, a = {}) {
@@ -131,7 +132,9 @@ export class Desk {
     const w = this.find(a);
     if (!w) return { ok: false, error: 'no-window', text: 'no window like that is open' };
     if (op === 'focus') return { ok: true, window: this.info(w), foreground: false, restored: false };
-    if (op === 'look' && w.app.picture) return { ok: true, png: Buffer.from(String(w.app.picture(w.state, this.now() - this.t0))).toString('base64'), width: 8, height: 6, origin: [0, 0], scale: 1, window: this.info(w), ...this.page(w) };
+    const restored = op === 'look' && w.minimized === true;
+    if (restored) w.minimized = false;
+    if (op === 'look' && w.app.picture) return { ok: true, restored, png: Buffer.from(String(w.app.picture(w.state, this.now() - this.t0))).toString('base64'), width: 8, height: 6, origin: [0, 0], scale: 1, window: this.info(w), ...this.page(w) };
     if (op === 'look') return { ok: false, error: 'no-picture', text: 'this window has no picture: read it with tree' };
     if (op === 'tree') return { ok: true, window: this.info(w), elements: [{ depth: 0, type: 'Window', name: w.title, enabled: true }, ...this.view(w).map(e => ({ ...e, depth: 1 }))], truncated: false, ...this.page(w) };
     if (op === 'resolve') {
@@ -166,6 +169,7 @@ export class Desk {
     else w.app.press?.(e.id, s, this, a.route);
   }
   // The person's own mouse and keyboard, only after `watch` foreground. `typing`: they are at the keys.
+  // `fought`: how many of the next presses they move the mouse in.
   async hands(op, w, a) {
     if (this.paused) return { ok: false, error: 'paused', text: 'the person pressed Esc' };
     if (this.mode !== 'foreground') return { ok: false, error: 'not-foreground', text: 'the person\'s mouse was not taken' };
@@ -175,7 +179,7 @@ export class Desk {
     if (op === 'type' && !a.text) this.deliver(w, e, { keys: a.keys });
     else this.deliver(w, e, op === 'type' ? { text: a.text, replace: a.replace } : { route: 'click' });
     await this.sleep(60); this.tick();
-    return { ok: true, fought: 0 };
+    return { ok: true, fought: this.fought > 0 ? this.fought-- && 1 : 0 };
   }
   close() { this.running = false; }
 }
