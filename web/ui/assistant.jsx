@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
-import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useRequest } from './ui.jsx';
+import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useRequest, useStill } from './ui.jsx';
 import { useRoom } from './skeleton.jsx';
 import { Select, Popover } from './select.jsx';
 import { plainText, browserCanHear, PAUSES } from './voice.js';
@@ -195,13 +195,18 @@ export function Proposals({ compact = false }) {
   const { data, reload } = usePoll(() => (has ? fleet.proposals() : Promise.resolve([])), has ? 15000 : 0, [has], { key: 'proposals' });
   const [busyId, setBusyId] = useState('');
   const list = Array.isArray(data) ? data : [];
-  const request = useRequest('proposals', data == null ? undefined : list.map(p => `${p.id}:${!!p.granted}`).join('|') || null);
+  const asked = list.map(p => `${p.id}:${!!p.granted}`).join('|');
+  const request = useRequest('proposals', data == null ? undefined : asked || null);
+  // One answered closes the sheet, and the rest open it again with the next one in its place.
+  const wait = useStill(request.open ? asked : null);
   // The way back to a request is a button ABOVE the box a person types in, and it is only there
   // when something waits: while the first read is out the slot keeps the height it had last time
   // on this device (skeleton.jsx useRoom), so the box under it is not pushed down when it lands.
   const room = useRoom('proposals', has && data == null, !list.length);
   if (!has) return null;
+  const notReady = wait.still ? undefined : 'true';
   const answer = async (p, yes) => {
+    if (!wait.take()) return;
     setBusyId(p.id);
     try {
       await fleet.answerProposal(p, yes);
@@ -223,8 +228,8 @@ export function Proposals({ compact = false }) {
         <li key={p.id} class="as-ask">
           <span class="grow">{t(p.granted ? 'as.proposalGranted' : 'as.proposal', { summary: p.summary })} <small class="muted">{p.id}</small></span>
           {p.granted ? null : <span class="as-ask-btns">
-            <Btn kind="primary sm" disabled={busyId === p.id} onClick={() => answer(p, true)}>{t('as.proposalYes')}</Btn>
-            <Btn kind="sm" disabled={busyId === p.id} onClick={() => answer(p, false)}>{t('as.proposalNo')}</Btn>
+            <Btn kind="primary sm" disabled={busyId === p.id} aria-disabled={notReady} onClick={() => answer(p, true)}>{t('as.proposalYes')}</Btn>
+            <Btn kind="sm" disabled={busyId === p.id} aria-disabled={notReady} onClick={() => answer(p, false)}>{t('as.proposalNo')}</Btn>
           </span>}
         </li>))}
     </ul></Modal> : null}

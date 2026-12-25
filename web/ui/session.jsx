@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Fragment, cloneElement } from 'preact';
 import { Ship } from './fleet.jsx';
-import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, sinceTs, ago } from './ui.jsx';
+import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, useStill, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { render as renderAnsi } from '../ansi.js';   // the phone client's own, not a copy
 import { useFleet, useSlot } from './adapter.jsx';
@@ -51,7 +51,10 @@ function answerLabel(prompt, label) {
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
 // `said`: why the last answer did not go in, in the page's words (SessionView `refused`), drawn in
 // the card under the answers rather than in a toast, which on a phone lay over the first of them.
-export function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = null, said = '' }) {
+// `waiting`: it has only just come up (ui.jsx useStill), so its answers are drawn and announced as not
+// ready. They keep taking the press, which `onAnswer` refuses and which starts the wait again.
+export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, setTyped, ghost = null, said = '' }) {
+  const notReady = waiting ? 'true' : undefined;
   // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
   // no answer under the finger about to press it again.
   const saidLine = <p class="ask-said err" role="status" aria-live="polite">{said}</p>;
@@ -82,7 +85,7 @@ export function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = nu
           {(prompt.options || []).map(o => {
             const op = optionText(o.label);
             return (
-              <button key={o.n} disabled={busy} class={`opt ${op.kind}`} onClick={() => onAnswer(String(o.n), false)}>
+              <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${op.kind}`} onClick={() => onAnswer(String(o.n), false)}>
                 <span class="n">{o.n}</span><span><b>{op.text}</b></span>
               </button>
             );
@@ -111,12 +114,12 @@ export function PromptCard({ prompt, onAnswer, busy, typed, setTyped, ghost = nu
       {prompt.typing ? (
         <form class="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onAnswer(typed.trim(), false); }}>
           <input class="grow" disabled={busy} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} placeholder={t('sess.yourAnswer')} autoFocus />
-          <SendBtn disabled={busy || !typed.trim()} />
+          <SendBtn disabled={busy || !typed.trim()} aria-disabled={notReady} />
         </form>
       ) : (
         <div class="ask-opts">
           {(prompt.options || []).map(o => (
-            <button key={o.n} disabled={busy} class={`opt${o.chosen ? ' chosen' : ''}`} onClick={() => onAnswer(String(o.n), true)}>
+            <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt${o.chosen ? ' chosen' : ''}`} onClick={() => onAnswer(String(o.n), true)}>
               <span class="n">{o.n}</span><span><b>{answerLabel(prompt, o.label)}</b>{o.description ? <small>{o.description}</small> : null}</span>
             </button>
           ))}
@@ -1270,6 +1273,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   // until then; Enter explicitly opens the request rather than sending that sentence.
   const held = !!prompt && composerFocused && composerRecent;
   const request = useRequest(`session:${project}/${name}`, pane.data ? (prompt?.fingerprint || null) : undefined, available && !held);
+  const wait = useStill(request.open ? prompt.fingerprint : null);
   const showRequest = () => { clearTimeout(typingPause.current); setComposerRecent(false); request.show(); };
   const quota = useRequest(`quota:${project}/${name}`, card ? (st === 'limit' ? String(card.limit_at || 'limit') : null) : undefined, available && !prompt);
   const canAnswer = !fleet.canAnswer || fleet.canAnswer(project);
@@ -1355,7 +1359,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     sentAt.current = Date.now(); setSends(n => n + 1);
   };
   const answer = async (text, noEnter) => {
-    if (!canAnswer || answering.current || !prompt) return;
+    if (!canAnswer || answering.current || !prompt || !wait.take()) return;
     answering.current = true;
     setAnswerSaid('');
     try {
@@ -1373,7 +1377,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     const key = (e) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229 || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName) || e.target?.isContentEditable) return;
       // Focus may have just left a sentence containing a number. Neither typed-through keys
-      // nor a held key may authorize a tool; deliberate clicks remain immediate.
+      // nor a held key may authorize a tool. What is left waits as a click does (`answer`).
       const now = performance.now();
       if (now - requestOpenedAt.current < 600 || now - lastComposerKey.current <= 1500) return;
       const o = prompt.options?.find(o => String(o.n) === e.key);
@@ -1653,7 +1657,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         </Modal>); })() : null}
 
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
-        <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} typed={typedAnswer} setTyped={setTypedAnswer}
+        <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} waiting={!wait.still} typed={typedAnswer} setTyped={setTypedAnswer}
                     ghost={simple ? speaker : null} said={answerSaid} />
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}

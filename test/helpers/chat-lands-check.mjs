@@ -330,6 +330,8 @@ async function pauseAndAnswer(b) {
   const paused = timing.keyAt != null && timing.openedAt != null ? timing.openedAt - timing.keyAt : null;
   if (process.env.CHAT_LANDS_DEBUG) console.error('typing pause timing', JSON.stringify({ opened: !!opened, paused, ...timing }));
   if (opened) {
+    // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+    await until(() => b.evaluate(() => document.querySelector('.session .ask .opt:last-child').getAttribute('aria-disabled') !== 'true'), 5000);
     await b.evaluate(() => document.querySelector('.session .ask .opt:last-child').click());
     await until(() => b.evaluate(() => !document.querySelector('.session .request-return')), 5000);
   }

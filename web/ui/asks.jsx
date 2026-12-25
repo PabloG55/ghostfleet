@@ -13,6 +13,10 @@
 // is read again, so what is on screen is what the pane shows now.
 //   An adapter without `asks` (the team app) draws nothing.
 //
+// EVERY CARD WAITS WHEN ANYTHING ABOUT THE LIST CHANGES (ui.jsx useStill): one answered, one that
+// arrives, and the line that says an answer was refused all move the other cards, and a sheet that
+// stands on the bottom of the screen moves even the ones above.
+//
 // A ONE-LINE SUMMARY ON THE PAGE, THE CARDS IN A DIALOG. At the foot of the sea, as an overlay that
 // moves nothing: "2 waiting for your OK · api-fix: Bash command". Tapping it opens the cards in the
 // app's own dialog (ui.jsx Modal, sheet): a centred modal on a desk, a bottom sheet on a phone, the
@@ -24,7 +28,7 @@
 // owner came for.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { usePoll, toast, Modal } from './ui.jsx';
+import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
 import { t } from './i18n.js';
 
@@ -47,19 +51,21 @@ export function Asks() {
   const [said, setSaid] = useState({});
   const [gone, setGone] = useState(() => new Set());
   const [open, setOpen] = useState(() => { const w = wantOpen; wantOpen = false; return w; });
+  // Answers that were refused, counted: each puts a line in its card, which moves the others.
+  const [refused, setRefused] = useState(0);
   const line = useRef(null);
+  const asks = (has && Array.isArray(data) ? data : []).filter(a => a && a.prompt && !gone.has(keyOf(a)));
+  const wait = useStill(open && asks.length ? `${refused} ${asks.map(keyOf).join(' ')}` : null);
   useEffect(() => {
     const f = () => { wantOpen = false; setOpen(true); };
     addEventListener(OPEN_EVENT, f);
     return () => removeEventListener(OPEN_EVENT, f);
   }, []);
-  if (!has) return null;
-  const asks = (Array.isArray(data) ? data : []).filter(a => a && a.prompt && !gone.has(keyOf(a)));
   if (!asks.length) return null;
   const nowS = Math.floor(Date.now() / 1000);
   const answer = async (a, text) => {
     const k = keyOf(a);
-    if (busy) return;
+    if (busy || !wait.take()) return;
     setBusy(k); setSaid(s => ({ ...s, [whoOf(a)]: '' }));
     try {
       await fleet.act('fleet_answer', { project: a.project, session: a.session, text, no_enter: false, expect: a.prompt.fingerprint });
@@ -69,6 +75,7 @@ export function Asks() {
       toast(t('asks.sent', { session: a.session }), 'good');
     } catch (e) {
       setSaid(s => ({ ...s, [whoOf(a)]: t(e && e.body && e.body.changed ? 'asks.changed' : 'sess.answerRefused') }));
+      setRefused(n => n + 1);
     } finally { setBusy(''); reload(); }
   };
   const first = asks[0], title = t('asks.title', { n: asks.length });
@@ -98,7 +105,7 @@ export function Asks() {
                   <a href={`#/p/${encodeURIComponent(a.project)}/s/${encodeURIComponent(a.session)}`} onClick={() => setOpen(false)}><b>{a.session}</b> <span class="muted">{a.project}</span></a>
                   <small class="muted">{t('asks.waiting', { span: span(Math.max(0, nowS - (a.since || nowS))) })}</small>
                 </p>
-                <PromptCard prompt={a.prompt} busy={!!busy} said={said[whoOf(a)] || ''} typed="" setTyped={() => {}}
+                <PromptCard prompt={a.prompt} busy={!!busy} waiting={!wait.still} said={said[whoOf(a)] || ''} typed="" setTyped={() => {}}
                   onAnswer={(text) => answer(a, text)} />
               </li>
             );

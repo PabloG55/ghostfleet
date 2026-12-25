@@ -253,6 +253,47 @@ export function useRequest(scope, key, active = true) {
   return { open: !!key && opened === key && active, close: () => setOpened(null), show: () => setOpened(key) };
 }
 
+// WHAT HAS JUST COME UP TAKES NO ANSWER YET. A request that opens by itself, one that takes another's
+// place, one that moves up because the one above it was answered: each puts its Yes under a finger that
+// was already tapping something else. Live at once, that Yes was given to a command nobody had read:
+// 90 taps on one spot answered five requests in the list, one after the other. So every place that
+// takes an answer (asks.jsx, session.jsx, assistant.jsx) asks this first. The native client has the
+// same wait with the same two numbers.
+//   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
+// waits ARRIVE_MS, and SETTLE_MS when it takes the place of another one that was there a moment ago:
+// that finger was aiming at something. A moment, and not only the draw before, because a sheet whose
+// request changes closes and opens again (useRequest), with nothing on screen in between.
+//   A PRESS WHILE IT WAITS STARTS THE WAIT AGAIN, so tapping on never answers: only a tap after a
+// pause does. Any press on the page counts, not only one on a card: the toast that says an answer went
+// in lies over the foot of a phone's screen for 3.5 s, longer than the wait, and a finger tapping on it
+// is still there when it goes, with the next request's Yes underneath.
+//   IT IS DECIDED WHILE RENDERING, not in an effect after it, so the commit that draws a new request
+// already draws it waiting: there is no frame in which it takes a tap.
+//   `still`: the answers may be offered. `take()` is asked by the answer itself, and is what refuses:
+// a waiting button is aria-disabled and not disabled, because a disabled one loses the focus and, in
+// some browsers, swallows the press that should start the wait again.
+const ARRIVE_MS = 700, SETTLE_MS = 1500;
+export function useStill(place) {
+  const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, again: null }).current;
+  const [, draw] = useState(0);
+  if (w.place !== place) {
+    const now = performance.now();
+    if (w.place != null) { w.last = w.place; w.leftAt = now; }
+    w.ms = w.last != null && w.last !== place && now - w.leftAt < SETTLE_MS ? SETTLE_MS : ARRIVE_MS;
+    w.place = place; w.ready = false;
+  }
+  useLayoutEffect(() => {
+    if (place == null) return undefined;
+    let timer = 0;
+    const again = () => { clearTimeout(timer); timer = setTimeout(() => { w.ready = true; draw(n => n + 1); }, w.ms); };
+    const press = () => { if (!w.ready) again(); };
+    w.again = again; again();
+    addEventListener('pointerdown', press, true);
+    return () => { clearTimeout(timer); w.again = null; removeEventListener('pointerdown', press, true); };
+  }, [place]);
+  return { still: w.ready, take: () => { if (!w.ready) w.again?.(); return w.ready; } };
+}
+
 // `over` is a dialog asked from inside this one (a Confirm over a form): drawn in this one's dark,
 // above its box, so the form stays where it is under it, comes back as it was when it is answered,
 // and leaves with it when both go at once (motion.js leaveFrom pictures the outer one, the inner

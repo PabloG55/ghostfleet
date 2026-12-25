@@ -140,6 +140,8 @@ try {
         is(`${width} ${lang}: ...with no second line of Claude's own words under them`, [], read.opts.filter(o => o.small));
         is(`${width} ${lang}: ...and the check line is plain`, L['sess.checkCmd'], read.check);
         await shot(`${width}-${lang}-permission-sheet`);
+        // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+        await until(() => document.querySelectorAll('.ask.permission .opt')[1]?.getAttribute('aria-disabled') !== 'true', 60);
         await browser.evaluate(() => document.querySelectorAll('.ask.permission .opt')[1].click());
         await sleep(300);
         // The demo backend answers in the page and keeps no record of the number, so the number is

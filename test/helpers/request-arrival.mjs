@@ -29,6 +29,11 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
     await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...p });
     await sleep(150);
   };
+  // A request that has just come up takes no answer yet (web/ui/ui.jsx useStill). The rows here are
+  // about one that is answered on purpose, so they wait as its reader would; asks-wait-check.mjs is
+  // where the wait itself is asked about.
+  const ready = () => until(() => { const n = [...document.querySelectorAll('.modal .ask :is(.opt, button[type=submit])')];
+    return n.length > 0 && n.every(x => x.getAttribute('aria-disabled') !== 'true'); });
   const shot = async (w, state) => {
     if (!shots) return;
     fs.mkdirSync(shots, { recursive: true });
@@ -162,6 +167,10 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
     is(`${n}: a press beside it dismisses it`, false, await b.evaluate(() => !!document.querySelector('[role=dialog]')));
     await b.evaluate(() => { window.__arrive = { ...window.__originalPrompt, fingerprint: 'next-request' }; });
     is(`${n}: a different request opens automatically`, true, await until(() => !!document.querySelector('[role=dialog] .ask')));
+    // Pressed in the same breath as it is seen: nobody has read it, so it answers nothing and stays.
+    is(`${n}: a press on one that has just come up answers nothing`, ['true', sentAtStart, true], [
+      await b.evaluate(() => { const o = document.querySelector('[role=dialog] .ask .opt'); o.click(); return o.getAttribute('aria-disabled'); }),
+      await sleep(150).then(count), await b.evaluate(() => !!document.querySelector('[role=dialog] .ask'))]);
     await b.evaluate(() => { window.__arrive = null; });
     is(`${n}: a remote answer closes the open dialog`, true, await until(() => !document.querySelector('[role=dialog]') && !document.querySelector('.request-return')));
     await b.evaluate(() => { window.__arrive = window.__originalPrompt; });
@@ -173,8 +182,8 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
       is(`${n}: a read-only number key sends nothing`, sentAtStart, await count());
     } else {
       const sentBefore = await count();
+      await ready();
       if (w === 1280) {
-        await sleep(700); // A deliberate shortcut, after the dialog's typed-through guard.
         await b.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '3', code: 'Digit3', windowsVirtualKeyCode: 51 });
       }
       else await click('.ask .opt:last-child');
@@ -205,6 +214,7 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
     is(`${w}: a dismissed question keeps the draft`, 'acme-api', await b.evaluate(() => document.querySelector('.ask input')?.value));
     await shot(w, 'question');
     is(`${w}: the question submit is usable`, true, await b.evaluate(() => { const b = document.querySelector('.ask button[type=submit]'), r = b?.getBoundingClientRect(); return !!b && !b.disabled && r.right <= innerWidth && r.bottom <= innerHeight || (b && { disabled: b.disabled, rect: r.toJSON() }); }));
+    await ready();
     await click('.ask button[type=submit]');
     await until(() => !document.querySelector('[role=dialog]'));
     is(`${w}: the typed answer keeps its payload`, ['acme-api', false, 'release-question'], await b.evaluate(async () => {
@@ -233,6 +243,7 @@ export async function requestArrivals({ b, is, go, app = 'phone', readonly = fal
       return r.length === 2 && r.every(x => x.top >= 0 && x.bottom <= innerHeight && x.right <= innerWidth) || r.map(x => x.toJSON());
     }));
     await shot(w, 'bypass');
+    await ready();
     await b.evaluate(() => { const o = [...document.querySelectorAll('.modal .ask .opt')].find(e => /Yes, I accept/.test(e.textContent)); o?.click(); });
     await until(() => !document.querySelector('[role=dialog]'));
     is(`${w}: ...and 'Yes, I accept' is what is sent`, ['2', true, 'bypass-consent'], await b.evaluate(async () => {

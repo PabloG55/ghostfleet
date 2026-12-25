@@ -605,6 +605,8 @@ try {
     const ask = await until(() => { const r = document.querySelector('.sea-page .as-ask'); return r && [r.querySelector('.grow'), ...r.querySelectorAll('button')].map(n => n.textContent.replace(/\s+/g, ' ').trim()).join(' | '); });
     is('the first page lists what Jarvis waits on a yes for', 'Jarvis asks: stop acme-api/docs-pass and remove its worktree? K7Q2 | Yes | No', ask);
     is('...in the app dialog', true, await b.evaluate(() => !!document.querySelector('.sea-page [role=dialog] .as-asks')));
+    // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
+    await until(() => [...document.querySelectorAll('.sea-page .as-ask button')].every(n => n.getAttribute('aria-disabled') !== 'true'));
     await clickText('.sea-page .as-ask button', '^No$');
     is('...a No answers it, and it leaves the list', true, !!(await until(() => !document.querySelector('.sea-page .as-ask'))));
     is('...saying what will not happen', true, !!(await until(() => /Jarvis will not stop acme-api\/docs-pass/.test(document.querySelector('.toasts')?.textContent || ''))));
