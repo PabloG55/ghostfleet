@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import crypto from 'node:crypto';
 import { makeCa, startImap, message } from './imap-stub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,13 @@ const USER = 'heron@example.com', PASS = 'pä"ss-wörd\\1';
 const ca = makeCa(path.join(tmp, 'ca'));
 const other = makeCa(path.join(tmp, 'other'), { cn: 'some other CA' });                 // a CA nobody added
 const misnamed = makeCa(path.join(tmp, 'misnamed'), { names: ['DNS:imap.other.example'], cn: 'misnamed test CA' }); // the right kind, the wrong name
-const nodeMade = makeCa(path.join(tmp, 'node'), { node: true, cn: 'node-made test CA' });                          // the fallback, always tried
+// The fallback, always tried, with the serials that 1 run in 512 draws: they start 00 and then a
+// byte under 80. Written as drawn, the certificate is refused as badly padded.
+const randomBytes = crypto.randomBytes;
+let drawn = 0;
+crypto.randomBytes = (n, ...rest) => n === 8 ? Buffer.from([0, 2, 0, 0, 0, 0, 0, ++drawn]) : randomBytes(n, ...rest);
+const nodeMade = makeCa(path.join(tmp, 'node'), { node: true, cn: 'node-made test CA' });
+crypto.randomBytes = randomBytes;
 // One file of roots, as an owner with a private mail server would give one: the test CA, the CA
 // that signed the misnamed certificate, and the node-made one.
 const roots = path.join(tmp, 'roots.pem');
@@ -144,6 +151,7 @@ try {
   process.env.GHOSTFLEET_IMAP_CA = roots;
   is('without GHOSTFLEET_IMAP_CA the test CA is not trusted: the extra root is added, never assumed', 502, r7.status);
   const byNode = await server([mail('"Portal" <no-reply@example.com>', at + 1000, [plain('Your verification code is 135790.')])], nodeMade);
+  is('the node-made certificates did draw the padded serials', 2, drawn);
   is('a CA made by node (where there is no openssl) works the same', { code: '135790' }, await ask(byNode));
 } catch (e) {
   is('the email code check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));

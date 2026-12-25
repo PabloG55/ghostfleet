@@ -6,7 +6,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -17,9 +16,6 @@ import { rig as demoRig } from './helpers/demo-rig.mjs';
 
 const PW = 'a-long-password-123';
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
-const freePort = () => new Promise((resolve, reject) => {
-  const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-});
 
 async function realServer(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-license-http-'));
@@ -34,16 +30,22 @@ async function realServer(t) {
   const store = createUsers(path.join(data, 'real'));
   store.add('admin', PW, { role: 'admin' });
   store.add('member', PW);
-  const port = await freePort();
-  const child = spawn(process.execPath, ['--import', here('./helpers/license-preload.mjs'), here('../server/index.mjs'), '--port', String(port)], {
+  const portFile = path.join(root, 'port');
+  const child = spawn(process.execPath, ['--import', here('./helpers/port-preload.mjs'), '--import', here('./helpers/license-preload.mjs'), here('../server/index.mjs'), '--port', '0'], {
     env: { ...process.env, HOME: home, GHOSTFLEET_HOME: here('../../..'), GFW_DATA: data, GFW_MODE: '', GFW_BIND: '', GFW_HOSTS: '',
-           TEST_LICENSE_PUBLIC_KEY: publicKey, TEST_LICENSE_RENEW_URL: '' },
+           TEST_LICENSE_PUBLIC_KEY: publicKey, TEST_LICENSE_RENEW_URL: '', TEST_PORT: portFile },
     stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) { const ended = once(child, 'exit'); child.kill('SIGTERM'); await ended; }
     fs.rmSync(root, { recursive: true, force: true });
   });
+  for (let i = 0; !fs.existsSync(portFile) && i < 200; i++) {
+    assert.equal(child.exitCode, null, log);
+    await new Promise(r => setTimeout(r, 50));
+  }
+  assert.ok(fs.existsSync(portFile), `the server never listened: ${log}`);
+  const port = Number(fs.readFileSync(portFile, 'utf8'));
   async function call(method, route, body, cookie = '') {
     const r = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers: { 'X-GFW': '1', Cookie: cookie }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, cookie: r.headers.get('set-cookie'), body: await r.json() };
