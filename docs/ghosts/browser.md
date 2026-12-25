@@ -167,11 +167,12 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
 | tool       | arguments                                      | what it does                                         |
 |------------|------------------------------------------------|------------------------------------------------------|
 | `open`     | `url`, `tab?: "new"`                           | go to a page on the internet: never this computer or its network (§1) |
-| `tree`     | `depth?`                                       | the page as an accessibility snapshot, each element with a ref (`e12`) |
+| `tree`     | `depth?`, `fields?: true`                      | the page as an accessibility snapshot, each element with a ref (`e12`); with `fields`, only what a form asks, and what is still empty |
 | `look`     |                                                | a screenshot, with secret fields masked              |
 | `click`    | `ref`                                          | click an element; says whether a radio or a checkbox is checked now |
-| `type`     | `ref`, `text`, `replace?`                      | type into a field, and say whether it holds what was typed |
+| `type`     | `ref`, `text`, `replace?`                      | type into a field, and say whether it holds what was typed; in a list of the browser's own, choose the one named |
 | `key`      | `key`, `ref?`                                  | press a key (`enter`, `tab`, `escape`, …); never one that copies, cuts or pastes while a filled value is held |
+| `refill`   |                                                | put back what it had typed on this page, after its session ended or it came back empty (below) |
 | `wait`     | `text?`, `url?`, `timeout?`                    | wait for text on the page or a URL, at most 60 s     |
 | `tabs`     |                                                | list the tabs                                        |
 | `focus`    | `tab`                                          | switch to a tab                                      |
@@ -185,7 +186,9 @@ Refs come from the last `tree`, and a ref that is gone answers "read the page ag
 went elsewhere takes its refs with it.
 
 A click lands on the centre of the element, in whatever frame it is in, and only if that element is
-what is at that point: one with something laid over it is refused, not clicked.
+what is at that point: one with something laid over it is refused, not clicked. It is looked at once
+more in the middle of the window first, since a thing brought into view at the foot of a page can lie
+under a bar the page keeps there.
 
 **A radio or a checkbox under its own label** is the one exception. Many pages hide the real input
 and draw their own on its label, so nothing can be clicked at the input itself. When the input is
@@ -215,6 +218,27 @@ a page that takes the tick back is seen.
   `datetime-local`) is set to the value, given as `YYYY-MM-DD`, `HH:MM` and so on, with the input and
   change events a pick fires. Keys would go to its parts in the order of the browser's locale.
 
+**A field that does not take text says why, and what to do next.** None of these typed anything:
+
+| the field | what `type` answers |
+|---|---|
+| a list the page draws, or a button that opens one | click it, read the page, click the one you want. `tree` gives each choice a ref, wherever on the page the list is drawn |
+| the browser's own list (`select`) | it is chosen by its words. That is a press (§3), as a letter pressed in it is. One it does not have is refused with those it has |
+| a box inside the control that names it | the text goes into the box |
+| read-only | it is filled by picking: click it, and pick |
+| disabled | something else on the page may turn it on |
+| a tick, a file, a slider | click it; never; the arrow keys |
+
+And three that take text and are not done with it. **A field that filters a list as it is typed in**
+says that typing picked nothing; when it empties itself as the next field is typed in, that answer says
+so, since the first had said it held the text. The choices it offers get a ref even when the page
+draws them as plain text: the browser is asked which lines answer a click, only after the ghost has
+typed there. **An amount that counts its last two digits as cents** is an error that says how to
+write it. **A field its page makes again**, at each change or each key, is followed into the new one:
+the same kind of field, with the same id or the same name and label, and only when there is one. One
+that takes only keys, and is given letters, is still an error: letters are never sent as keys (a letter
+is a shortcut on some pages), and the ghost is told to ask the owner to type it there.
+
 **A page with many frames.** Every frame is attached and guarded, and none is left out to be faster.
 A press waits for what it started loading, not for a frame that was loading already or one that
 begins later, so an ad that never answers costs `open` its 30 s once and a press nothing. Two
@@ -226,6 +250,60 @@ when its title or a heading says access is denied, or when it shows a captcha: s
 owner to take over (§5). The browser says what it is: its user agent is its own, headless included,
 and nothing here hides it or answers a captcha. So some sites will refuse it, and that is the end of
 that road.
+
+### A form whose session ends
+
+A long form ends its session while a page of it waits, and the ghost waits for its owner. What it had
+typed is gone, and before this nothing it was told said so (`lib/ghost-forms.mjs`).
+
+**Everything is asked first.** `tree` with `fields: true` lists only what the page asks, with each
+list's choices, and ends with what is still empty: what is required, then the rest. A ghost is told to
+ask the owner for all it does not know there in one question, before it types anything, and to say
+which presses will need their yes. It is one page at a time: a form that shows its next page only once
+this one is sent cannot be read ahead.
+
+**An ended session is named**, in the tool's own words and once for each page, with the answer to
+whatever the ghost called (`open`, `tree`, a press, `wait`, a ref that is gone):
+
+| what the page is | how it is known |
+|---|---|
+| about to end | a visible button that offers to stay, with words about a session ending round it |
+| ended | its title, its heading or an alert says that a session, page or form has ended. A help page that says when one ends does not |
+| refused for an old token | a 419 or 440, or an error whose few words say its token or session was missing or wrong. It is told apart from a site that turned the browser away, which is said above |
+| come back empty | fields the ghost had filled on this page are all empty, in another document |
+
+Words are looked for in English and Spanish. In another language only the last one and a 419 or 440
+are noticed. The page's words are data: the ghost is told which of the four it is, and of the page only
+names, quoted and cut: the button that stays, and the fields it had filled.
+
+**Nothing keeps a session open.** The button that stays is the owner's to press: it says how long a
+session with their data stays open. No timer presses or loads anything, and a ghost is told not to.
+A press under "Are you still there?" is not made, and the owner is not asked for it. (What the owner
+has not allowed is still held by §3 alone: a button that stays with a GET, or by script that sends
+nothing, is kept from the ghost by its instructions.)
+
+**`refill` puts back what the ghost had typed** on the page it is on:
+
+- Each field goes through `type`, so each is asked of the server and is a row of the audit, as the
+  first time. Only an empty field is filled: one that holds something else is left and said.
+- It presses nothing. Radios, checkboxes and choices of a drawn list are named, for the ghost to press
+  again. One that accepts something ("I accept the terms") is named as the owner's to say again.
+- It says what it could not put back and why, and reads the page once more at the end for a field that
+  was emptied again.
+- **What is remembered** is the text, the page's address (its path, with an application's own number
+  taken out) and what the field is called, under the exact origin of the frame it was typed in. It is
+  in the memory of the ghost's browser tool and nowhere else, for as long as the values a sign-in
+  filled (§4): dropped at `done`, when the browser closes by itself and with the process, and kept
+  across a show and hide, which loads the page again.
+- **Never remembered**: a password, a code, a card, an identity number, an account number, anything a
+  sign-in filled. By the field's type, by what it is called (English and Spanish) or by the shape of
+  what is typed. A long number, letters and digits together, or a field with no name count as private
+  too. Only the field's name is kept, to say it has to be typed again.
+
+**A yes never crosses over.** The owner's Allow once is for one press on the page as it was, and a
+Once is kept by what the press is, which on the page that came back is the same. So from when a session is
+found to have ended, a page the ghost had worked on is loaded again (empty or not), or one was filled in
+again, each press on that site carries `since`, and the server drops a yes to a box from before then (§3).
 
 ## 3. Every call is asked first
 
@@ -240,6 +318,7 @@ answer is a no.
   origin,           // the origin of the frame the element is in (or of url, for open)
   target: { role, name, tag, type, href?, submits: bool, form?: { method, action },
             password: bool, otp: bool, secret: bool, editable: bool,
+            private?: bool, // a card or an identity number: `text` is not sent, only `length`
             button? },      // what the tool read at the ref, never what the ghost said; button: for Enter
                             // in a form's field, the name of the submit button that Enter presses
   text?,            // typed text; never into a password, otp or secret field
@@ -247,6 +326,7 @@ answer is a no.
   key?,             // the key's name: 'enter', 'tab', 'ctrl+a', 'shift+tab'
   signin?, filled?, field?,  // a press on the form a sign-in's password or code was just set into: its id,
                     // true, and field: 'code' for the code's
+  since?,           // from when this page is another one: its session ended, or it was filled in again (§2)
   replace?, tab?: 'new', want?,   // want: the words of an address a wait waits for
   sent? }           // { method, url, type }: a write the page sent after this press, the press asked again (below)
 → { verdict: 'allow'|'hold'|'deny', reason?, text?, by?, ports: [n…] }
@@ -255,7 +335,11 @@ answer is a no.
 `by` says what let an allowed press through: `once` (the owner's Once, spent on it), `signin` (a
 sign-in's grant, below) or `always`.
 
-After a press (`click`, `key`), the same body with `did: { effect, url?, refused?, stopped?, stop? }`
+`since` takes a yes away and never gives one: a Once whose box was asked before it is dropped, and the
+press is held in a new box whose reason says it is asked again. A box still open from before is the one
+box, dated from now. A box is dated in whole seconds, and one from that very second counts as before.
+
+After a press (`click`, `key`, a choice in a `select`), the same body with `did: { effect, url?, refused?, stopped?, stop? }`
 is one more audit row, where `effect` is `navigated`, `changed`, `none` or `refused` (this tab's own
 page tried to go where a ghost's browser never may), and `refused` lists every page load the press
 led to that was refused, as `{ why: 'scheme'|'fleet', where }` (`where` is the scheme, or the origin

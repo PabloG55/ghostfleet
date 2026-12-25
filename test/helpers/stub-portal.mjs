@@ -85,8 +85,11 @@
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story
 //                  the shapes of the forms people fill: test/helpers/stub-forms.mjs says what each is
+//   /apply/…, /hard
+//                  a long application whose session ends, and fields that do not take text the plain way:
+//                  test/helpers/stub-apply.mjs says what each is
 //
-// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), forms, close() }. `code`
+// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), forms, apply, close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists: the one of this moment or the one of the 30 s before it, by
 // `now` (milliseconds; Date.now if not given).
@@ -98,6 +101,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { forms as formPages } from './stub-forms.mjs';
+import { applications } from './stub-apply.mjs';
 
 // THE SUITE'S WAY THROUGH a ghost's browser, which reaches no port of this machine
 // (lib/ghost-net.mjs STUB_ENV): ports reserved before anything that reads them starts (the browser's
@@ -159,7 +163,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   let flipWaiting = [], flipAsked = false, flipDone = null;
   const flipped = new Promise(r => { flipDone = r; });
   const cookie = (req, name) => { const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || ''); return m ? m[1] : ''; };
-  const forms = formPages();
+  const forms = formPages(), apply = applications();
   const server = reserved.shift()?.ref() || http.createServer();
   server.on('request', (req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -168,7 +172,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     const body = () => new Promise(r => { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => r(new URLSearchParams(b))); });
     const body0 = () => new Promise(r => { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => r(b)); });
     seen.push(`${req.method} ${u.pathname}`);
-    if (forms.serve(req, res, u, `http://localhost:${port}`)) return;
+    if (forms.serve(req, res, u, `http://localhost:${port}`) || apply.serve(req, res, u, `http://localhost:${port}`)) return;
     if (u.pathname === '/login' && req.method === 'GET') {
       const late = Math.max(0, Math.min(Number(u.searchParams.get('late')) || 0, 10000));
       const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold')) || 0, 10000));
@@ -528,7 +532,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), slow: () => ({ ...slowed }), forms,
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), slow: () => ({ ...slowed }), forms, apply,
     // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
     flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),

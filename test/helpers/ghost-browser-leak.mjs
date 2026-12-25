@@ -321,7 +321,7 @@ try {
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'leak-test', version: '1' } });
   mcpP.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
   const listed = await rpc('tools/list', {});
-  const TOOLS = ['open', 'tree', 'look', 'click', 'type', 'key', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'done'];
+  const TOOLS = ['open', 'tree', 'look', 'click', 'type', 'key', 'refill', 'wait', 'tabs', 'focus', 'signins', 'password', 'code', 'done'];
   is('the tool answers over stdio as a session\'s MCP server does, and lists every tool this run drives', ['ghost-browser', []],
      [init.result?.serverInfo?.name, TOOLS.filter(t => !(listed.result?.tools || []).some(x => x.name === t))]);
   note('(harness) initialize and tools/list answered; the calls below are the ghost\'s.');
@@ -346,6 +346,8 @@ try {
     const t0 = await call('tree');
     const pw = await call('password', { signin, ref: refOf(t0.text, /textbox "Password"/), username_ref: refOf(t0.text, /textbox "Username"/) });
     if (shoot) await call('look');
+    // What a sign-in filled is not what the ghost typed: refill has none of it to give back or to name.
+    if (shoot) await call('refill');
     let sent = await call('click', { ref: refOf(t0.text, /button "Sign in"/) });
     const ask = sent.error ? await openHold() : null;
     firstAsk.push((ask?.acts?.[0]?.reasons || []).includes('login') ? ask.acts[0].login : null);
