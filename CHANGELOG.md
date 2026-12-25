@@ -39,6 +39,12 @@ or a send and a scheduled message, could cross: one session got the other's mess
 none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
 is stopped halfway.
 
+**A message tmux refuses is reported as not delivered.** `fleet-send` could say a message was delivered
+when tmux had refused it, as it does with any message over 16 KB. It pressed Enter anyway, and a queued
+message was dropped from the queue as sent. Now it says "not delivered", exits 1 and presses nothing, and a
+queued one is set aside where `fleet-inbox` lists it. A scheduled message that is refused is filed as failed
+in its lead's inbox instead of vanishing.
+
 **A ghost goes on by itself once you have done your step on a page.** A ghost that reached something only
 you can do, such as terms to accept or a sign-in, told you what to do and to write "done" when you had.
 If you did the step and wrote nothing, it sat there. Now it watches that page, in your own browser or in

@@ -21327,13 +21327,16 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 \
   cat > "$XS/bin/tmux" <<'SHIM'
 #!/usr/bin/env bash
 verb="" mark=""
-for a in "$@"; do case "$a" in set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; esac; done
+for a in "$@"; do case "$a" in
+  set-buffer) verb=set ;; set-option) mark=mark+ ;; paste-buffer) verb="${mark}paste" ;; send-keys) echo "$XS_ROLE" >> "$XS/keys" ;;
+esac; done
 held() { for _ in $(seq 1 200); do grep -q "$1" "$XS/order" && return; sleep 0.05; done; }
 case "$XS_ROLE:$verb" in
   b:set)      held '^a set$' ;;
   a:*paste)   held '^b set$' ;;
   b:*paste)   held '^a .*paste$' ;;
   gone:*paste) set -- "${@:1:$#-1}" no-such-session ;;     # the paste's own target, the last word
+  full:set)    set -- "$@" one-word-too-many ;;            # tmux's own refusal of the words
 esac
 "$XS_TMUX" "$@"; rc=$?
 [ -z "$verb" ] || echo "$XS_ROLE $verb" >> "$XS/order"
@@ -21357,14 +21360,19 @@ AGENT
     for _ in $(seq 1 50); do grep -q '❯' <<< "$(tmux -L cfxsend capture-pane -p -t "$s" 2>/dev/null)" && break; sleep 0.1; done
   done
   # What an earlier case left behind is that case's red, not the next one's.
-  xsnew() { local b; : > "$XS/order"; : > "$XS/got.api-fix"; : > "$XS/got.docs-pass"
+  xsnew() { local b; for b in order keys got.api-fix got.docs-pass; do : > "$XS/$b"; done
+            rm -f "${XS:?}/fleet/cfxsend".*
             for b in $(tmux -u -L cfxsend list-buffers -F '#{buffer_name}' 2>/dev/null); do tmux -L cfxsend delete-buffer -b "$b"; done; }
-  xsend() {   # <role> <send|schedule> <session> <words>
+  xsend() {   # <role> <send|ask|drain|schedule> <session> <words>
     local role="$1" how="$2"; shift 2
-    set -- "$how" "$@"
-    if [ "$1" = send ]; then set -- "$ROOT/bin/fleet-send" -s cfxsend "$2" "$3"
-    else set -- "$ROOT/bin/fleet-schedule" cfxsend "$2" 0 "$3"; fi
-    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/cfg/serve.json" \
+    case "$how" in
+      send)  set -- "$ROOT/bin/fleet-send" -s cfxsend "$1" "$2" ;;
+      ask)   set -- "$ROOT/bin/fleet-send" -s cfxsend --reply-to cfxsend/docs-pass "$1" "$2" ;;
+      drain) set -- "$ROOT/bin/fleet-send" -s cfxsend --dequeue "$1" ;;
+      *)     set -- "$ROOT/bin/fleet-schedule" cfxsend "$1" 0 "$2" ;;
+    esac
+    env -u TMUX -u TMUX_PANE CLAUDE_FLEET_DIR="$XS/fleet" GHOSTFLEET_SERVE_CONFIG="$XS/${XSCFG:-cfg}/serve.json" \
+      CLAUDE_FLEET_SEND_REPORT="a brief" \
       CLAUDE_FLEET_SUBMIT_DELAY=0.1 CLAUDE_FLEET_AWAKE=off PATH="$XS/bin:$ROOT/bin:$PATH" \
       XS="$XS" XS_TMUX="$XSTMUX" XS_ROLE="$role" "$@" 2>&1
   }
@@ -21384,15 +21392,44 @@ AGENT
     is "...and neither text is left on the server" "up:" "$(xsbufs)"
   done
 
-  # A paste tmux refuses leaves its buffer: -d deletes one that was pasted.
-  for how in send schedule; do for words in "$XSA" "$XSB"; do
-    xsnew; [ "$words" = "$XSA" ] && n="a marked" || n="an unmarked"
-    out="$(xsend gone "$how" api-fix "$words")"; rc=$?
-    is "fleet-$how, $n paste that fails: tried"  "1"   "$(grep -c '^gone .*paste$' "$XS/order")"
-    is "...its text is not left on the server"     "up:" "$(xsbufs)"
-    [ "$how:$n" = "send:a marked" ] || continue
-    is "...and it still says nothing was typed"    "1:1" "$rc:$(grep -c 'tmux would not take the prompt' <<< "$out")"
+  # tmux refuses: the paste (`gone`), or the words before it (`full`), which it does by itself to any
+  # message over 16 KB. Marked, a send said so and exited 1. Unmarked, it pressed Enter on
+  # whatever the box held, said the prompt was in and exited 0. Every send is unmarked on a machine
+  # paired with none, which is `alone` here: the same words, and no peers file beside its config.
+  xslast() { cut -f6 "$XS/fleet/cfxsend.sent" 2>/dev/null | tail -n 1; }
+  xsfiled() { grep -c $'\tapi-fix\tfailed\ta .* not delivered — tmux would not take the prompt$' "$XS/fleet/cfxsend.inbox" 2>/dev/null || true; }
+  xsreply() { [ -s "$XS/fleet/cfxsend.api-fix.reply-to" ] && echo kept || echo none; }
+  for how in ask schedule; do for role in gone full; do for XSCFG in cfg alone; do
+    [ "$XSCFG" = cfg ] && { n=marked; m=mark+; } || { n=unmarked; m=""; }
+    [ "$how" = ask ] && n="fleet-send, $n" || n="fleet-schedule, $n"
+    [ "$role" = gone ] && { n="$n, the paste refused"; w="gone set,gone ${m}paste"; } || { n="$n, the words refused"; w="full set"; }
+    xsnew; out="$(xsend "$role" "$how" api-fix "$XSA")"; rc=$?
+    is "$n: tried, and no further"               "$w"  "$(paste -sd, "$XS/order")"
+    is "...it says nothing was typed, and exits 1"  "1:1" "$rc:$(grep -c "not delivered — tmux would not take the prompt for 'api-fix'. Nothing was typed" <<< "$out")"
+    is "...no Enter is pressed"                     ""    "$(cat "$XS/keys")"
+    is "...the failure is filed for its lead"       "1"   "$(xsfiled)"
+    is "...its text is not left on the server"      "up:" "$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says failed, and the reply address is taken back" "failed:none" "$(xslast):$(xsreply)"
+  done; done; done
+
+  # ...and one tmux takes is all of that the other way round.
+  for how in ask schedule; do for XSCFG in cfg alone; do
+    [ "$how" = ask ] && n=fleet-send || n=fleet-schedule
+    [ "$XSCFG" = cfg ] && n="$n, marked" || n="$n, unmarked"
+    xsnew; out="$(xsend ok "$how" api-fix "$XSA")"; rc=$?
+    is "$n, and tmux takes it: in, with Enter, exit 0" "0:1:yes" "$rc:$(xsgot api-fix | grep -cxF "$XSA"):$([ -s "$XS/keys" ] && echo yes || echo no)"
+    is "...nothing is filed, and nothing left on the server"  "0:up:" "$(cat "$XS/fleet/cfxsend.inbox" 2>/dev/null | grep -c .):$(xsbufs)"
+    [ "$how" = ask ] || continue
+    is "...its record says delivered, and the reply address stays" "delivered:kept" "$(xslast):$(xsreply)"
   done; done
+
+  # The queue drops a prompt its delivery reports as sent, so there the words themselves were lost.
+  XSCFG=alone; xsnew
+  printf '%s\x1f\x1f\x1f\x1f%s\n' "$(date +%s)" "$(printf '%s' "$XSB" | base64 | tr -d '\n')" > "$XS/fleet/cfxsend.api-fix.queue"
+  xsend gone drain api-fix > /dev/null; rc=$?
+  is "a queued prompt tmux refuses is set aside, not dropped" "1:1" "$rc:$(cat "$XS/fleet/cfxsend.api-fix.queue".*.refused 2>/dev/null | grep -c .)"
+  XSCFG=cfg
 
   # Stopped with the text set and not pasted.
   for how in send schedule; do
