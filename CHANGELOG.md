@@ -278,6 +278,10 @@ What it changes for you:
 
 See [docs/MEMORY.md](docs/MEMORY.md#privacy--what-a-row-says-where-it-was-said-and-whose-account).
 
+**A machine keeps one relay link, not several.** Joining the relay or changing its settings while the machine
+was very busy could start two links at once. Each kept taking the machine's place from the other, so a phone
+was cut off again and again and the log said another connection had taken over, until `fleet-serve` restarted.
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.
