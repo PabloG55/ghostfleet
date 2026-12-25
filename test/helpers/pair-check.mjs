@@ -93,7 +93,8 @@ process.stdout.write(JSON.stringify({ session: 'w1', total: 1, window_truncated:
 `, { mode: 0o755 });
 
 // GITHUB, for the Status page (lib/gh-prs.mjs): a `gh` that writes down which repo it was asked about, on
-// which host, and answers with one merged pull request and one open with its checks failing.
+// which host, and answers with one merged pull request and one open with its checks failing. One line a
+// call, written once: up to three repos are asked about at the same moment.
 const GHBIN = path.join(T, 'ghbin'), ghAsked = (h) => { try { return fs.readFileSync(path.join(T, `gh.${h.id}`), 'utf8').trim().split('\n').sort().join(' '); } catch { return ''; } };
 fs.mkdirSync(GHBIN);
 {
@@ -101,7 +102,7 @@ fs.mkdirSync(GHBIN);
   fs.writeFileSync(path.join(T, 'gh.json'), JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'main', target: { committedDate: iso(3), ...ci('SUCCESS') } },
     open: { totalCount: 1, nodes: [{ number: 12, title: 'move the jobs', createdAt: iso(5), commits: { nodes: [{ commit: ci('FAILURE') }] } }] }, production: { nodes: [] }, deployments: { nodes: [] },
     merged: { pageInfo: { hasNextPage: false }, nodes: [{ number: 11, createdAt: iso(6), mergedAt: iso(4), updatedAt: iso(4) }] } } } }));
-  fs.writeFileSync(path.join(GHBIN, 'gh'), `#!/bin/sh\nfor a in "$@"; do case "$a" in n=*) echo "\${a#n=}" >> "${T}/gh.$MH_HOST";; esac; done\ncat "${T}/gh.json"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(GHBIN, 'gh'), `#!/bin/sh\nrepo=\nfor a in "$@"; do case "$a" in n=*) repo="\${a#n=}";; esac; done\n[ -z "$repo" ] || printf '%s\\n' "$repo" >> "${T}/gh.$MH_HOST"\ncat "${T}/gh.json"\n`, { mode: 0o755 });
 }
 const onGithub = (h, name) => { fs.mkdirSync(path.join(h.dir, name, '.git'), { recursive: true }); fs.writeFileSync(path.join(h.dir, name, '.git', 'config'), `[remote "origin"]\n\turl = git@github.com:acme/${name}.git\n`); };
 
