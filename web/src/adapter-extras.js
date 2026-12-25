@@ -6,6 +6,7 @@ import * as passkey from '../passkey.js';
 import { t } from '../ui/i18n.js';
 import { lang as appLang } from '../ui/i18n.js';
 import { langIsChoice } from '../ui/lang.js';
+import { mergeStatus } from '../../lib/status-rows.mjs';
 import { ACTIONS, EVENTS, STATES, needsPasskey } from '../../lib/automations-model.mjs';
 // THE APP'S LANGUAGE, told to the ghosts (lib/ghosts.mjs setLang): when the owner changes it in
 // Settings, and each time the roster is read, for an owner who chose it before this existed.
@@ -63,6 +64,12 @@ export const adapterExtras = {
   hasPeople: false,
   screenProjects: api.getProjects,
   waiting: api.getWaiting,
+  // Status (web/ui/status.jsx). The demo's rows are put in order and added up by the server's own rule,
+  // here because api.js is served as written and reaches nothing outside web/.
+  async projectStatus() {
+    const j = await api.getStatus();
+    return j && j.demo ? mergeStatus(j.demo.local, j.demo.answers, j.demo.self) : j;
+  },
   // since-you-left (web/ui/since.jsx): the card for an absence, or null
   since: api.getSince,
   watches: api.getWatches,

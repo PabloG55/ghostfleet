@@ -1,0 +1,84 @@
+/* Status (status.jsx). Colours are the client's tokens; .c-* sets --c, the hue of a state. */
+.st-page { max-width: 1400px; }
+.st-page .page-head { margin-bottom: 12px; }
+.st-page :is(.st-word, em, td span, .st-bar):is(.c-red, .c-yellow, .c-green, .c-cyan) { color: var(--c); font-style: normal; }
+.st-page .c-red { --c: var(--red); } .st-page .c-yellow { --c: var(--yellow); } .st-page .c-green { --c: var(--green); } .st-page .c-cyan { --c: var(--cyan); }
+.st-word.c-grey { color: var(--dim); }
+.st-page .nm { color: var(--dim); font-style: italic; }
+.st-page .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* the strip: what needs the owner, then what is left of Claude */
+.st-strip { display: grid; grid-template-columns: auto auto auto minmax(195px, 1fr) minmax(195px, 1fr); border-block: 1px solid var(--line); background: var(--panel); margin-bottom: 12px; }
+.st-strip > * { padding: 10px 20px; border-left: 1px solid var(--hair); min-width: 0; }
+.st-strip > :first-child { border-left: 0; }
+.st-fig { display: flex; align-items: center; gap: 10px; }
+.st-fig b { font: 600 26px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--white); }
+.st-fig > span:last-child { color: var(--dim); font-size: 13px; line-height: 1.3; max-width: 17ch; text-wrap: balance; }
+.st-fig small { display: block; font-size: 12px; text-wrap: wrap; }
+.st-fig.lead b { font-size: 36px; color: var(--yellow); }
+.st-fig.lead > span:last-child { color: var(--fg); font-weight: 600; }
+.st-lim { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-content: center; font-size: 13px; }
+.st-lim .k { color: var(--dim); } .st-lim b { color: var(--white); font-weight: 600; }
+.st-lim small { grid-column: 1 / -1; color: var(--dim); font-size: 12px; display: flex; flex-wrap: wrap; column-gap: 12px; }
+.st-bar { grid-column: 1 / -1; height: 6px; background: color-mix(in srgb, var(--c) 22%, var(--panel)); }
+.st-bar i { display: block; height: 100%; background: var(--c); }
+.st-miss { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--yellow); font-size: 13px; max-width: 90ch; }
+
+/* the rows */
+.st-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.st-table thead th { text-align: left; font-weight: 500; color: var(--dim); font-size: 12px; padding: 4px 10px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.st-table thead th.num { text-align: right; }
+.st-table td { padding: 0 10px; height: 44px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+.st-table tr[data-project] { cursor: pointer; }
+.st-table tr[data-project]:hover td { background: var(--panel2); }
+.st-table .c-name { width: 1%; padding-left: 4px; }
+.st-name { display: flex; align-items: center; gap: 10px; }
+.st-who { display: grid; line-height: 1.25; min-width: 0; }
+.st-who a { font: 600 13.5px/1.25 var(--mono); color: var(--white); text-decoration: none; }
+.st-who a:hover { text-decoration: underline; }
+.st-word { font-size: 12px; }
+.st-table .c-why { width: 45%; max-width: 0; white-space: normal; }
+.st-why { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.st-why b { font-weight: 600; color: var(--fg); }
+.st-wait .st-why b { color: var(--white); }
+.st-cell { display: flex; align-items: center; gap: 10px; }
+.st-cell .v { font-variant-numeric: tabular-nums; }
+.st-table td :is(.v, .c-red, .c-yellow, .c-green) { white-space: nowrap; }
+.mini { display: inline-flex; align-items: flex-end; height: 22px; gap: 2px; flex: none; }
+.mini > span { width: 8px; height: 100%; display: flex; align-items: flex-end; }
+.mini i { display: block; width: 100%; background: var(--cyan); border-radius: 1px 1px 0 0; }
+.mini i.zero { background: var(--line); }
+.mini > span:hover i { background: var(--white); }
+.st-quiet { font-size: 13px; margin: 12px 4px 0; } .st-quiet a { color: inherit; } .st-quiet b { font-weight: 600; }
+.st-foot { font-size: 12.5px; margin: 10px 4px 0; max-width: 100ch; }
+
+/* where it comes from */
+.st-page h2 { margin: 22px 0 8px; font-size: 14px; color: var(--dim); }
+.st-src td, .st-src tbody th { height: auto; padding: 8px 10px; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; white-space: normal; }
+.st-src tbody th { color: var(--white); font-weight: 500; }
+.st-age { display: block; } .st-age b { font-weight: 500; color: var(--dim); }
+
+/* A narrow window keeps every number and gives up the little columns. */
+@media (max-width: 1180px) {
+  .st-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .st-strip > * { padding: 9px 10px; }
+  .st-fig { grid-column: span 2; display: grid; gap: 3px; align-content: start; }
+  .st-fig b, .st-fig.lead b { font-size: 24px; } .st-fig > span:last-child { font-size: 12px; }
+  .st-lim { grid-column: span 3; border-top: 1px solid var(--hair); gap: 4px 6px; }
+  .st-strip > :nth-child(4) { border-left: 0; }
+  .st-table, .st-table tbody { display: block; } .st-table thead { display: none; }
+  .st-table tr { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, .9fr); gap: 4px 12px; padding: 11px 2px 12px; border-bottom: 1px solid var(--line); }
+  .st-table td, .st-table tbody th { height: auto; padding: 0; border: 0; font-size: 12.5px; white-space: normal; }
+  .st-table .num { text-align: left; }
+  .st-table .c-name, .st-table .c-why { grid-column: 1 / -1; width: auto; max-width: none; padding: 0; }
+  .st-who { display: flex; flex: 1; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .st-who a { font-size: 14.5px; overflow-wrap: anywhere; } .st-word { flex: none; }
+  .st-why { font-size: 13.5px; -webkit-line-clamp: 2; }
+  .st-table td[data-k]::before { content: attr(data-k) ' '; color: var(--dim); }
+  .st-table .c-dep, .st-table .c-gone { grid-column: span 2; }
+  .mini, .st-foot .wide { display: none; } .st-cell { display: inline; }
+  .st-src tr { grid-template-columns: minmax(0, 1fr); }
+  .st-src td[data-k]::before { display: block; font-size: 12px; }
+}
+@media (min-width: 380px) { .st-lim :is(.k, b) { white-space: nowrap; } }
+@media (max-width: 760px) { .st-page { padding: 12px 14px 40px; } .st-page .page-head { margin-bottom: 8px; } }
