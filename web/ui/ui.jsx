@@ -301,14 +301,14 @@ const standing = (card, box) => ({
 });
 export function useStill(place, card = null) {
   const around = useContext(Around);
-  const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, again: null, look: null, stood: null }).current;
+  const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, waits: 0, again: null, look: null, stood: null }).current;
   const [, draw] = useState(0);
   if (w.place !== place) {
     // The cards of one chat follow each other in one place, so it is the chat that remembers the last.
     const now = performance.now(), was = card && around ? around : w;
     if (w.place != null) { was.last = w.place; was.leftAt = now; }
     w.ms = was.last != null && was.last !== place && now - was.leftAt < SETTLE_MS ? SETTLE_MS : ARRIVE_MS;
-    w.place = place; w.ready = false; w.stood = null;
+    w.place = place; w.ready = false; w.stood = null; w.waits++;
   }
   useLayoutEffect(() => {
     if (place == null) return undefined;
@@ -342,7 +342,10 @@ export function useStill(place, card = null) {
       clearTimeout(timer); cancelAnimationFrame(frame); around?.cards.delete(look);
       w.again = null; w.look = null; removeEventListener('pointerdown', press, true);
     };
-  }, [place]);
+    // By the wait and not by its place. A state set while drawing draws again at once, so a place can go
+    // and come back with nothing committed in between: the same place to this effect, so no timer, while
+    // `ready` was taken away all the same. The answers stayed dim until somebody pressed.
+  }, [w.waits]);
   return { still: w.ready, take: () => { w.look?.(); if (!w.ready) w.again?.(); return w.ready; } };
 }
 

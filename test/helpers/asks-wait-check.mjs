@@ -79,6 +79,15 @@ const install = () => {
     }
     return real(url, opts);
   };
+  // THE FINGER IS HELD UP WHERE THERE IS NO SHEET UNDER IT, AND THAT IS DECIDED AS IT LANDS. One answer
+  // closes the sheet and the next one rises, so what was there when a press was sent is not what it finds:
+  // on a slow machine it found the scrim around a sheet still on its way up, which closes it unread, and
+  // the row after it waited for buttons that were not coming (12 runs of 14 with the page slowed six
+  // times). First in line, so nothing in the page hears of a press that was never made.
+  const beside = (n) => !n.closest?.('[role=dialog]') && (n.classList?.contains('scrim') || !document.querySelector('[role=dialog]'));
+  for (const type of ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click']) {
+    addEventListener(type, (e) => { if (S.drumming && beside(e.target)) { e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); } }, { capture: true, passive: false });
+  }
   addEventListener('pointerdown', () => S.presses.push(performance.now()), true);
   // Whether an answer takes a tap, as the page itself says it: neither disabled nor announced so.
   S.live = (n) => !n.disabled && n.getAttribute('aria-disabled') !== 'true';
@@ -129,20 +138,21 @@ try {
         await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       } else for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
     };
-    // The finger that does not stop, over 90 beats. It is held up while no dialog is open (between two
-    // sheets on the first page it would land on the map and leave for another page) and while the
-    // point is beside the dialog (a phone's sheet as it rises: a press there closes it unread).
-    // Everything else it presses, a toast that lies over the dialog included.
+    // The finger that does not stop, over 90 beats. It is held up (`drumming`, in the page) while no
+    // dialog is open (between two sheets on the first page it would land on the map and leave for another
+    // page) and while the point is beside the dialog (a phone's sheet as it rises: a press there closes it
+    // unread). Everything else it presses, a toast that lies over the dialog included.
     //   `false` when a press came long enough after the one before it, or after the request it landed
     // on was drawn, to be a deliberate one. `aimed`: the first press is, by the scenario.
     const drum = async (p, { aimed = false } = {}) => {
-      await b.evaluate(() => { __wait.presses.length = 0; return true; });
+      await b.evaluate(() => { __wait.presses.length = 0; __wait.drumming = true; return true; });
       for (let i = 0; i < TAPS; i++) {
         const t0 = Date.now();
-        if (await b.evaluate((q) => !!document.querySelector('[role=dialog]') && !document.elementFromPoint(q.x, q.y)?.classList.contains('scrim'), p)) await tap(p);
+        await tap(p);
         await sleep(Math.max(0, EVERY_MS - (Date.now() - t0)));
       }
       return await b.evaluate((max, first) => {
+        __wait.drumming = false;
         const drawn = Object.values(__wait.drawn).map(d => d.at), at = __wait.presses;
         return (at.length >= 20 || !document.querySelector('[role=dialog]')) && at.length > 0 && at.every((t, i) => (first && !i) || t - Math.max(at[i - 1] || 0, ...drawn.filter(d => d <= t)) < max);
       }, PAUSED_MS, aimed);
@@ -154,7 +164,7 @@ try {
     const ready = () => until(() => { const n = __wait.buttons(); return n.length > 0 && n.every(__wait.live); });
     // The finger stops, the owner reads what is there, and taps once.
     const deliberate = async () => {
-      if (!await ready()) return 'never ready';
+      if (!await ready()) return `never ready: ${await b.evaluate(() => `${document.querySelector('[role=dialog]') ? 'a dialog' : 'no dialog'}, ${__wait.buttons().length} answers, ${__wait.buttons().filter(__wait.live).length} ready, at ${location.hash || '#/'}`)}`;
       const p = await first();
       if (!p) return 'no answer to press';
       const was = (await answers()).length;

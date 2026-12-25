@@ -32418,6 +32418,16 @@ else
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$AWC_D/rows"
+  # AND THE WAIT ENDS BY ITSELF (test/helpers/use-still-check.mjs), asked of the hook alone: a place that
+  # goes and comes back inside one draw took `ready` away and started no timer, so the answers stayed dim
+  # until somebody pressed. No screen draws that way today. Watched red with the timer tied to the place.
+  node "$ROOT/test/helpers/use-still-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
+  is "use-still helper ran headlessly" "0" "$rc"
+  awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
+  is "...and produced its rows (it prints 3)" "yes" "$([ "${awc_n:-0}" -ge 3 ] && echo yes || echo "no: ${awc_n:-0} rows; $(head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$AWC_D/rows"
 fi
 rm -rf "${AWC_D:?}"
 

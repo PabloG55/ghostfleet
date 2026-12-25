@@ -152,7 +152,7 @@ try {
     const spot = (id, label = '') => b.evaluate((i, l) => { const n = __ghost.buttons(i).find(x => !l || x.textContent.trim() === l), r = n?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; }, id, label);
     const deliberate = async (id, label = '') => {
       if (!await b.evaluate((i) => __ghost.buttons(i).length, id)) return 'already answered';
-      if (!await ready(id)) return 'never ready';
+      if (!await ready(id)) return `never ready: ${await b.evaluate((i) => `${__ghost.buttons(i).length} answers, ${__ghost.buttons(i).filter(__ghost.live).length} ready, at ${location.hash || '#/'}`, id)}`;
       await settled();
       const p = await spot(id, label);
       if (!p) return 'no answer to press';
