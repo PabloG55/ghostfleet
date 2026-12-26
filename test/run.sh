@@ -29006,6 +29006,83 @@ for cbk in empty stale; do
   is "...and says what failed its check"    "yes" "$(grep -qF "$cbw" <<< "$out_cb" && grep -qF 'NOT SYNCED' <<< "$out_cb" && echo yes || echo "no: $(tail -3 <<< "$out_cb" | tr '\n' ' ')")"
   is "...and copied NOTHING"                "no"  "$([ -e "$CB/rt-$cbk/bin/thing" ] && echo yes || echo no)"
 done
+# ── ...and packages from before an update ───────────────────────────────────────────────
+# node_modules kept across an update holds the previous vite, and npm and an older pnpm build
+# with it, which the build refuses: an install or an update that stops there asks a person
+# for a command. With --deps (install.sh, so `ghostfleet update`) the pinned one is installed
+# first; a bare cf-sync installs nothing; a linked node_modules is never installed into.
+#   A STUB PACKAGE MANAGER, first on PATH and named pnpm because cf-sync prefers that name: it
+# logs what it is asked, "installs" by writing vite's version, and its `run build` is the real
+# checker over the tree's client, so the bare refusal is the real message. No package is
+# fetched and nothing is built.
+mkdir -p "$CB/stub"
+cat > "$CB/stub/pnpm" <<'CBSTUB'
+#!/usr/bin/env bash
+printf '%s verify=%s\n' "$*" "${pnpm_config_verify_deps_before_run:-default}" >> "$CBD_LOG"
+case "$1" in
+  install) [ "${CBD_INSTALL:-ok}" = fail ] && exit 1
+           [ "${CBD_INSTALL:-ok}" = noop ] && exit 0
+           mkdir -p node_modules/vite && printf '{\n  "version": "8.3.8"\n}\n' > node_modules/vite/package.json ;;
+  run)     exec node lib/client-build.mjs --check "$PWD" >&2 ;;
+esac
+CBSTUB
+chmod +x "$CB/stub/pnpm"
+cbd_vite() { mkdir -p "$1/vite" && printf '{\n  "version": "%s"\n}\n' "$2" > "$1/vite/package.json"; }
+cbd_src() {                  # <name> <installed vite, or "" for no node_modules> -> a source
+  mkdir -p "$CB/$1"
+  cp -R "$CB/good/bin" "$CB/good/web" "$CB/good/lib" "$CB/good/vite.config.mjs" "$CB/$1/"
+  printf '{\n  "devDependencies": {\n    "vite": "8.3.8"\n  }\n}\n' > "$CB/$1/package.json"
+  [ -z "$2" ] || cbd_vite "$CB/$1/node_modules" "$2"
+}
+cbd_sync() {                 # <name> [--deps] -> CBD_OUT, CBD_RC, CBD_RAN (installs asked for)
+  CBD_OUT="$(PATH="$CB/stub:$PATH" CBD_LOG="$CB/$1.log" CLAUDE_FLEET_HOME="$CB/rt-$1" \
+             "$ROOT/bin/cf-sync" ${2:+"$2"} "$CB/$1" 2>&1)"; CBD_RC=$?
+  CBD_RAN="$(grep -c '^install ' "$CB/$1.log" 2>/dev/null)"; CBD_RAN="${CBD_RAN:-0}"
+}
+cbd_said() { grep -qF -- "$1" <<< "$CBD_OUT" && echo yes || echo "no: $(tail -4 <<< "$CBD_OUT" | tr '\n' ' ')"; }
+cbd_refused() {              # <name> <what> : not zero, says NOT SYNCED, and nothing was copied
+  is "$2 is refused"        "yes" "$([ "$CBD_RC" -ne 0 ] && echo yes || echo no)"
+  is "...saying NOT SYNCED" "yes" "$(cbd_said 'NOT SYNCED')"
+  is "...and copied NOTHING" "no" "$([ -e "$CB/rt-$1/bin/thing" ] && echo yes || echo no)"
+}
+cbd_src older 8.3.5; cbd_sync older --deps
+is "--deps over an older vite installs, once"  "1"   "$CBD_RAN"
+is "...without rewriting the tracked lockfile" "yes" "$(grep -q '^install .*--frozen-lockfile' "$CB/older.log" && echo yes || echo no)"
+is "...and syncs"                              "0|yes" "$CBD_RC|$(cbd_said 'synced runtime')"
+cbd_src same 8.3.8; cbd_sync same --deps
+is "--deps over the pinned vite installs nothing" "0" "$CBD_RAN"
+is "...and syncs"                                 "0" "$CBD_RC"
+cbd_src none ""; cbd_sync none --deps
+is "--deps with no node_modules still installs, once" "1|0" "$CBD_RAN|$CBD_RC"
+# Bare, with the client the older vite would have built: module labels in its form.
+cbd_src bare 8.3.5
+sed 's|^// \([^ ]*/[^ ]*\)$|//#region \1|' "$CB/good/web/phone.js" > "$CB/bare/web/phone.js"
+cbd_sync bare
+is "a bare cf-sync over an older vite installs nothing" "0" "$CBD_RAN"
+cbd_refused bare "...and"
+is "...with the command that installs" "yes" "$(cbd_said "pnpm install --dir $(cd "$CB/bare" && pwd)")"
+# LINKED: the packages are another checkout's. Refused with --deps and without, and untouched.
+cbd_vite "$CB/other/node_modules" 8.3.5
+for cbk in linked linkedbare; do
+  cbd_src "$cbk" ""; ln -s "$CB/other/node_modules" "$CB/$cbk/node_modules"
+  cbd_sync "$cbk" "$([ "$cbk" = linked ] && echo --deps)"
+  is "$cbk: a linked node_modules with an older vite is never installed into" "0" "$CBD_RAN"
+  is "...nor built through, which pnpm 11 would install on" "no" "$([ -e "$CB/$cbk.log" ] && grep -q '^run ' "$CB/$cbk.log" && echo yes || echo no)"
+  cbd_refused "$cbk" "...it"
+  is "...with a command that unlinks it first" "yes" "$(cbd_said "rm $(cd "$CB/$cbk" && pwd)/node_modules && pnpm install --dir")"
+  is "...and the other checkout's vite is as it was" "1" "$(grep -c '"8.3.5"' "$CB/other/node_modules/vite/package.json")"
+done
+cbd_vite "$CB/current/node_modules" 8.3.8
+cbd_src linkedok ""; ln -s "$CB/current/node_modules" "$CB/linkedok/node_modules"; cbd_sync linkedok --deps
+is "a linked node_modules with the pinned vite syncs, installing nothing" "0|0" "$CBD_RC|$CBD_RAN"
+is "...and pnpm is told not to install through the link" "1" "$(grep -c '^run .*verify=false$' "$CB/linkedok.log")"
+is "...only there: a checkout's own node_modules keeps pnpm's default" "1" "$(grep -c '^run .*verify=default$' "$CB/same.log")"
+for cbk in fail noop; do
+  cbd_src "inst-$cbk" 8.3.5; CBD_INSTALL="$cbk" cbd_sync "inst-$cbk" --deps
+  cbd_refused "inst-$cbk" "$([ "$cbk" = fail ] && echo 'an install that fails' || echo 'an install that leaves the old vite')"
+  is "...with the command" "yes" "$(cbd_said "pnpm install --dir $(cd "$CB/inst-$cbk" && pwd)")"
+done
+
 # And a client source with no checker beside it: nothing can say it is good, so it is not staged.
 mkdir -p "$CB/nochk"; cp -R "$CB/good/bin" "$CB/good/web" "$CB/nochk/"
 out_nc="$(CLAUDE_FLEET_HOME="$CB/rt-nochk" "$ROOT/bin/cf-sync" "$CB/nochk" 2>&1)"; rc_nc=$?
@@ -34618,6 +34695,8 @@ HOLLOW
       wt_out="$(node "$WT/lib/client-build.mjs" --check "$WT" 2>&1)"; wt_rc=$?
       is "a bundle labelled by an older vite is refused" "1" "$wt_rc"
       is "...saying what to install" "yes" "$(grep -qF 'older vite than package.json pins' <<< "$wt_out" && grep -qF 'pnpm install --dir' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
+      # This copy's node_modules is a link, so the command must unlink it before installing.
+      is "...unlinking a linked node_modules first" "yes" "$(grep -qF '/tree/node_modules && pnpm install --dir' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
       is "...and is never current" "stale: web/phone.js does not say what it bundled" \
          "$(node "$WT/lib/client-build.mjs" --fresh "$WT" 2>&1)"
     else

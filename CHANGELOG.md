@@ -6,11 +6,11 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
-**Building from a clone needs the new packages: run `pnpm install` once after you update.** vite, which builds the
-phone's client, moves to 8.3.8 to close a critical advisory against its development server (remote code execution
-when the server can be reached from the network). ghostfleet never starts that server, so nobody was exposed.
-The newer vite labels the files it bundles differently and the build reads only the new labels: with the old
-packages still installed, `cf-sync` copies nothing and prints the command to run.
+**vite, which builds the phone's client, moves to 8.3.8.** That closes a critical advisory against its development
+server (remote code execution when the server can be reached from the network). ghostfleet never starts that
+server, so nobody was exposed. Updating the usual way leaves you nothing to do: the installer, and so
+`ghostfleet update`, installs the new packages before it builds. Only a bare `cf-sync` in a clone built with npm
+or an older pnpm stops, copies nothing and prints the command to run.
 
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
