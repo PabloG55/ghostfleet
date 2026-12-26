@@ -139,9 +139,9 @@ is('the terminal is loaded only when it is opened', true,
    /import\(\s*['"]\.\/term\.js['"]\s*\)/.test(JS['phone.js']) && !/from\s*['"]\.\/term\.js['"]/.test(JS['phone.js']));
 // THE TEAM'S PARTS STAY OFF THE PHONE (users, roles, owners, the company AI account, usage caps,
 // admin): one base is web/ui, and the phone bundles web/ and nothing of ee/. vite marks every
-// module it inlines with a `//#region <path>` line, so this reads what was actually bundled (its
+// module it inlines with a `// <path>` line of its own, so this reads what was actually bundled (its
 // own preload helper, for the lazy terminal, is named `\0vite/…`).
-const regions = [...JS['phone.js'].matchAll(/^\/\/#region (\S+)/gm)].map(m => m[1]);
+const regions = [...JS['phone.js'].matchAll(/^\/\/ (\S+\/\S+)$/gm)].map(m => m[1]);
 is('the bundle says what it is made of', true, regions.length > 10);
 // lib/ is the daemon's own code (the phone's automations are edited against lib/automations-model.mjs,
 // the shapes fleet-serve validates with), MIT core like web/; ee/ is what may never appear.
