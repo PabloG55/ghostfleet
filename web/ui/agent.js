@@ -180,10 +180,15 @@ export function submit(text, voice = false) {
 }
 // A task that was waiting for a place, and the place tapped for it: once, however often it is tapped. The row
 // went on asking until the list was next read, so a second tap found the same button and sent it again.
-const placing = new Set();
+//   FOR AS LONG AS THE LIST TAKES IT TO BE ON ITS WAY, and no longer (STUCK_S in tasks.js, and the team server's).
+// A send has no time limit, so one whose line died may never answer. The list asks again after three minutes, and
+// held until the answer, the tap on a button that looked ready did nothing: the request was never sent.
+const ON_ITS_WAY_MS = 180e3;
+const placing = new Map();     // task id -> when its last try began
 export async function place(task, project) {
-  if (placing.has(task.id)) return;
-  placing.add(task.id);
+  const began = Date.now();
+  if (began - (placing.get(task.id) ?? -Infinity) < ON_ITS_WAY_MS) return;
+  placing.set(task.id, began);
   // One that failed on its way to this same place may have got there, and only its answer was lost: it goes to the
   // session it was for, and is looked for there from when it was first sent.
   const before = task.status === 'failed' && task.project === project;
@@ -192,9 +197,9 @@ export async function place(task, project) {
     setTarget(project);
     set({ tasks: S.tasks.map(x => (x.id === t.id ? t : x)) });
     const who = await deliver(t, false, before ? task.from : 0);
-    say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
+    if (placing.get(task.id) === began) say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
   } catch (e) { push({ kind: 'event', text: tr('agent.missed', { why: e.message }), bad: true }); }
-  finally { placing.delete(task.id); }
+  finally { if (placing.get(task.id) === began) placing.delete(task.id); }
   pollTasks();
 }
 // With no id, the answered ones: the ones that are answered on this screen, each by its name. Asked of the list as
@@ -281,13 +286,18 @@ async function decide(text, voice) {
 
 // Sends one task. Answers who got it, or nothing if it did not get there: it stays on the list
 // either way, with what went wrong. `since` is when it was first sent, for one that may have arrived.
+//   Only the last try of a request says that it failed: one given up on may fail long after the next one arrived.
+const tries = new Map();       // task id -> its last try
 async function deliver(t, quiet = false, since = 0) {
+  const mine = {};
+  tries.set(t.id, mine);
   const { project, session, text, voice, context: earlier, why } = t;
   const who = session ? tr('agent.toSession', { session, project }) : tr('agent.toLead', { project });
   if (!quiet && !waitsHere() && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
   push({ kind: 'event', text: why ? tr('agent.goingWhy', { who, why }) : tr('agent.going', { who }) });
   set({ phase: 'starting', focus: session || 'master' });
   const failed = (message) => {
+    if (tries.get(t.id) !== mine) return '';
     set({ phase: 'idle' });
     push({ kind: 'event', text: message, bad: true });
     api.taskSent({ id: t.id, project, error: message }).catch(() => {});
