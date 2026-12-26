@@ -37,11 +37,21 @@
 //     whether what they answer is on top;
 //   - a question ("Stop the session") waits 1.5 s too once what was over it goes, for y and for a tap, and not
 //     as it comes up: the owner's own press opened it, and the next one is taken at once;
-//   - Esc closes the one on top, and only that one, in whichever order they came.
+//   - Esc closes the one on top, and only that one, in whichever order they came. From the moment it is in the
+//     page, with nothing let through to what is under it.
+//
+// AND OF WHAT A PAGE HEARS AND KEEPS (PART=page):
+//   - the Requests page: one tap on an option answers for good, so a card that comes up, moves up into the
+//     place of the one just answered, or is pushed down by one that comes above it, waits as a request does,
+//     and the person's own scroll starts no wait. So do the Explain sheet's options, once more when the
+//     explanation arrives over them. The Reply window's Send, which the person opened, waits only after a cover;
+//   - a letter goes into a chat's message only when nothing is drawn over it, and a review's a, r and q answer
+//     however the review was opened;
+//   - a note on a review with no mark is there at the next visit, and marks nothing.
 //
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
-// width. PART=sheets, PART=panels: one half.
+// width. PART=sheets, PART=panels, PART=page: one part.
 import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,7 +101,9 @@ const PROPOSAL = { id: 'under', tool: 'fleet_stop', summary: 'stop toolbox/maste
 const OFFER = { id: 'under', from: { id: 'u2', name: 'Robin' }, ghost: { slug: 'under', name: 'Invoice Wren' }, expires: LATER, what: { skills: [], routines: [], rules: [], allows: [] } };
 const HOLD = { id: 'under', at: T0 + 600, state: null, ran: false, acts: [{ kind: 'http', method: 'POST', host: 'acme-api.example', path: '/v1/invoices', reasons: ['send'] }] };
 const ASK = { id: 'under', at: T0 + 600, q: 'Which day should the summary go out?', choices: ['Monday', 'Friday'] };
-const CHAT = '/p/acme-api/s/api-fix', GHOST = '/ghosts/steady-heron';
+// An item on the Requests page whose options are buttons, each of one height.
+const item = (id, text = 'Turn off the old v1 API routes this Friday, or wait a month?') => ({ id, project: 'acme-api', session: 'master', source: 'question', state: 'question', text, options: [{ key: 'a', text: 'this Friday' }, { key: 'b', text: 'in a month' }], recommended: 'a', since_ago: 600, at_ago: 600, explain_demo: Array(6).fill('Two toolbox scripts still call them, and stop working until they are moved.').join('\n\n') });
+const CHAT = '/p/acme-api/s/api-fix', GHOST = '/ghosts/steady-heron', CARD = '.foryou-choices .btn';
 // `on`: its answers, the first being the one pressed; `gives`: what that one sends.
 const UNDER = {
   chat: { said: "a chat's permission request", route: CHAT, stub: { prompt: prompt(3) }, on: '.session [role=dialog] .ask .opt', gives: 'under=1' },
@@ -101,12 +113,13 @@ const UNDER = {
   offer: { said: 'a shared ghost', route: GHOST, stub: { offers: [OFFER] }, on: '.ghost-share > footer button', last: true, gives: 'under=accept' },
   hold: { said: "a ghost's held call", route: GHOST, stub: { holds: [HOLD] }, on: '.ghost-hold-answers button', gives: 'under=once' },
   ask: { said: "a ghost's question", route: GHOST, stub: { ghostAsks: [ASK] }, on: '.ghost-picks button', gives: 'under=Monday' },
+  page: { said: 'a card on the Requests page', route: '/queue', stub: { waiting: [item('under')] }, on: CARD, gives: 'under=a' },
   secret: { said: 'a session that needs a secret, under a picture', route: CHAT, picture: true, stub: { keys: [{ ...SECRET, id: 'under' }] }, on: '.secret-decline', gives: 'under=decline' },
 };
 
 const install = () => {
   const real = window.fetch.bind(window), wait = (ms) => new Promise(r => setTimeout(r, ms));
-  const S = window.__top = { prompt: null, asks: [], pending: [], passkeys: [], keys: [], offers: [], holds: [], ghostAsks: [], hold: {}, sent: [], presses: [], on: null, lost: 0 };
+  const S = window.__top = { prompt: null, waiting: null, asks: [], pending: [], passkeys: [], keys: [], offers: [], holds: [], ghostAsks: [], hold: {}, sent: [], presses: [], on: null, lost: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('top.stub') || '{}')); } catch {}
   const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
   const read = async (key) => { while (S.hold[key]) await wait(20); return S[key].slice(); };
@@ -123,9 +136,12 @@ const install = () => {
   S.team = { share: { offers: async () => ({ incoming: await read('offers'), sent: [] }), accept: (id) => S.answer(id, 'accept'), decline: (id) => S.answer(id, 'decline') } };
   // Everything that was answered, whichever way it left.
   S.all = () => { const log = (tool) => (window.__fixtureAudit?.() || []).filter(r => r.tool === tool).map(r => r.args).reverse();
-    return [...log('fleet_answer').map(a => `${a.expect}=${a.text}`), ...log('jarvis_confirm').map(a => `${a.id}=${a.answer}`), ...S.sent]; };
+    return [...log('fleet_answer').map(a => `${a.expect}=${a.text}`), ...log('jarvis_confirm').map(a => `${a.id}=${a.answer}`),
+      ...log('fleet_ledger').filter(a => a.verb === 'answer').map(a => `${a.id}=${a.option || a.text}`), ...S.sent]; };
   window.fetch = async (url, opts) => {
     const u = String(url), base = async () => (await real(url, opts)).json();
+    while (S.still && /fixtures\//.test(u)) await wait(20);
+    if (S.waiting && /fixtures\/waiting\.json/.test(u)) return json({ items: await read('waiting') });
     if (/fixtures\/asks\.json/.test(u)) return json({ ok: true, asks: S.asks });
     if (/fixtures\/jarvis\.json/.test(u)) return json({ ...await base(), pending: await read('pending') });
     if (/fixtures\/pane-acme-api-api-fix\.json/.test(u)) return json({ ...await base(), prompt: S.all().some(x => x.startsWith('under=')) ? null : S.prompt });
@@ -214,14 +230,17 @@ try {
     };
     const cover = async (secret = SECRET) => { await b.evaluate((x) => { __top.keys = [x]; __top.hold = {}; return true; }, secret); await secretUp(); };
     // A picture of the owner's own, attached and opened: the one thing drawn over a secret's sheet everywhere.
-    const picture = async () => {
+    const attached = async () => {
       await must('the box', () => !!document.querySelector('.composer textarea'));
       await b.evaluate(async () => {
         const c = document.createElement('canvas'); c.width = 40; c.height = 30; c.getContext('2d').fillRect(0, 0, 40, 30);
         const d = new DataTransfer(); d.items.add(new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'plan.png', { type: 'image/png' }));
         document.querySelector('.composer textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return true;
       });
-      await must('the attached picture', () => !!document.querySelector('.composer .att-view:not(.att-why)')); await b.evaluate(() => { document.querySelector('.composer .att-view').click(); return true; });
+      await must('the attached picture', () => !!document.querySelector('.composer .att-view:not(.att-why)'));
+    };
+    const picture = async () => {
+      await attached(); await b.evaluate(() => { document.querySelector('.composer .att-view').click(); return true; });
       await must('the picture, open', () => !!document.querySelector('.viewer')); await settled();
     };
     const covered = async (k, more = {}) => {
@@ -256,18 +275,124 @@ try {
         tasks: { said: 'the list of tasks', at: '.rail', by: ['.menu-btn', '.tk-entry'], shut: '.rail-head .x' },
       };
       const show = async (p) => { for (const q of w <= 900 ? p.by : p.by.slice(-1)) { await tap(await middle(q)); await settled(); } await must(p.said, (q) => !!document.querySelector(q), p.at); await settled(); };
+      const quiet = async (more = {}) => { await load({ on: chat.on, ...more }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); };
+      if (!PART || PART === 'page') {
+        // ── the Requests page ────────────────────────────────────────────────────────────────────
+        const P = `${w}, the Requests page`, A = item('under'), B = item('next'), all = async () => (await b.evaluate(() => __top.all())).filter(x => !x.startsWith('top='));
+        const requests = async (items, more = {}) => { await load({ waiting: items, on: CARD, ...more }, '/queue'); if (!more.hold?.waiting) { await must('the cards', (q) => !!document.querySelector(q), CARD); await settled(); } };
+        const between = async (from, least) => { const ms = await until((k) => (__top[k] && __top.liveAt > __top[k] ? Math.round(__top.liveAt - __top[k]) : 0), from); return ms >= least - 50 && ms < least + 1100 ? 'yes' : `no: ${ms} ms`; };
+        const once = async () => { if (!await ready()) return 'never ready'; await settled(); const was = (await all()).length; await tap(await middle(await b.evaluate(() => __top.on))); await sleep(400); return (await all()).slice(was); };
+        // What the first frame that has them draws, by the time each row starts from.
+        const drawn = () => until(() => __top.first && [__top.first.length > 0, __top.first.some(Boolean)]);
+        const from = (more = {}) => b.evaluate((x) => { Object.assign(__top, { cameAt: 0, liveAt: 0, goneAt: 0, first: null, lost: 0 }, x); const f = () => (__top.cameAt ? (__top.first = __top.buttons().map(__top.live)) : requestAnimationFrame(f)); f(); return true; }, more);
+
+        await requests([A], { hold: { waiting: true } }); await must('the page', () => !!document.querySelector('.main h1')); await from({ hold: {} });
+        is(`${P}, a card that comes up: the first frame draws its options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
+        await requests([A, B]); await ready(); await settled(); const spot = await middle(CARD);
+        const r = await steady(async () => {
+          await requests([A, B], { hold: { waiting: true } }); if (!await drum(spot, () => { __top.hold = {}; return true; })) return null;
+          const early = await all(); if (early.length) return { early };
+          // The first tap is meant, and the finger goes on.
+          if (!await ready()) return { early: 'never ready' }; await settled(); if (!await drum(await middle(CARD))) return null;
+          const answered = await all(); return { early, answered, next: await once() };
+        });
+        is(`${P}, a card that comes up under a finger already tapping: 45 taps answer nothing`, [], r.early ?? r.answered);
+        is(`${P}, a card answered by a finger that taps on: the one that takes its place is not, and one tap after a pause answers it, once`, [['under=a'], ['next=a']], [r.answered, r.next]);
+        await requests([A, B]); await ready(); await settled(); await b.evaluate((q) => { __top.goes(); __top.lost = 0; document.querySelector(q).click(); return true; }, CARD);
+        is(`${P}, a card that moves up as the one before it is answered: the first frame draws it waiting, and it waits 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
+        await requests([A]); await ready(); await settled(); await from({ waiting: [B] }); await b.evaluate((q) => { document.querySelector(q).click(); return true; }, CARD);
+        is(`${P}, a card that comes into the place of the one just answered: it waits 1.5 s, and one tap answers it, once`, ['yes', ['next=a']], [await between('cameAt', 1500), await once()]);
+        if (shots) { await requests([A, B]); await ready(); await settled(); await shot(`page-${w}-ready`); await b.evaluate((q) => { document.querySelector(q).click(); __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; }, CARD); await sleep(400); await settled(); await shot(`page-${w}-waiting`); }
+        await requests([A]); await ready(); await settled(); await from({ waiting: [B, A] }); await must('the card above', () => __top.cameAt);
+        is(`${P}, a card that comes above another: the one it pushed away waits 1.5 s, and one tap answers one of them, once`, ['yes', ['next=a']], [await between('cameAt', 1500), await once()]);
+        {
+          await requests(Array.from({ length: 12 }, (_, i) => item(i === 11 ? 'under' : `more-${i}`))); await ready(); await settled(); await b.evaluate(() => { __top.lost = 0; return true; });
+          await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: w / 2, y: 500, deltaX: 0, deltaY: 6000 }); await sleep(600);
+          const [far, lost, at] = await b.evaluate((q) => { const r = [...document.querySelectorAll(q)].at(-2).getBoundingClientRect(); return [document.querySelector('.main').scrollTop > 100, __top.lost, { x: r.x + r.width / 2, y: r.y + r.height / 2 }]; }, CARD);
+          await tap(at); await sleep(400); is(`${P}, scrolled by hand: nothing waits for that, and a tap answers at once`, [true, 0, ['under=a']], [far, lost, await all()]);
+        }
+        // The Explain sheet: opened by the person's own press, with the answers to another question in it.
+        const ASKED = '.explain-options .btn', explain = () => b.evaluate(() => { __top.on = '.explain-options .btn'; document.querySelector('.foryou-actions .btn').click(); return true; });
+        await requests([A]); await ready(); await from({ on: ASKED }); await explain();
+        is(`${P}, Explain: the first frame draws its sheet's options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
+        await requests([A]); await ready(); await explain(); await ready(); await b.evaluate(() => { const o = new MutationObserver(() => { if (document.querySelector('.explain-text')) { o.disconnect(); __top.goes(); } }); o.observe(document, { childList: true, subtree: true }); return true; });
+        is(`${P}, Explain: the explanation arrives over the options, the first frame with it draws them waiting, and they wait 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
+        await requests([A]); await ready(); await explain(); await ready(); await settled(); const option = await middle(ASKED);
+        const x = await steady(async () => {
+          // From when the option's place is the sheet's: on a phone it slides up, and a tap before that is on the
+          // dark, which closes it. An answer closes it too, and is said as one, not as a finger with nothing under it.
+          await requests([A]); await ready(); await explain(); await until((p) => !!document.elementFromPoint(p.x, p.y)?.closest('.modal'), option);
+          for (let i = 0; i < 4 && !(i && await there('.explain-text')); i++) if (!await drum(option)) { const early = await all(); return early.length ? { answered: early, one: 'answered by then' } : null; }
+          return { answered: await all(), one: await there('.explain-text') ? await once() : 'no explanation' };
+        });
+        is(`${P}, Explain: 45 taps where an option stands, from when the sheet is there and as the explanation arrives, answer nothing, and one after a pause answers, once`, [[], ['under=a']], [x.answered, x.one]);
+        // The Reply window's Send, with something to send.
+        const SEND = '.modal footer .btn', reply = async (words) => { await b.evaluate(() => { [...document.querySelectorAll('.foryou-actions .btn')].at(-1).click(); return true; }); await must('the box', () => !!document.querySelector('.modal textarea'));
+          if (words) await b.evaluate((v) => { const n = document.querySelector('.modal textarea'); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); return true; }, words); };
+        await requests([A]); await reply('yes'); await b.evaluate(() => { document.querySelector('.modal .x').click(); return true; }); await until(() => !document.querySelector('.modal')); await from({ on: SEND }); await reply();
+        is(`${P}, Reply with words kept from before: Send is live in the first frame, and one tap sends them, once`, [[true, true], ['under=yes']], [await drawn(), await once()]);
+        const y = await steady(async () => {
+          await requests([A], { hold: { keys: true } }); await reply('yes'); await b.evaluate((q) => { __top.on = q; return true; }, SEND); await settled(); const at = await middle(SEND);
+          await cover(); return await drum(at, save) ? { answered: await all(), one: await once() } : null;
+        });
+        is(`${P}, Reply under a request for a secret: 45 taps where Send stands, while that goes, send nothing, and one after a pause sends, once`, [[], ['under=yes']], [y.answered, y.one]);
+
+        // ── a letter, with something over the chat ────────────────────────────────────────────────
+        const wrote = () => b.evaluate(() => { const n = document.querySelector('.session .composer textarea'); return [n ? n.value : 'the chat was left', !!n && document.activeElement === n, location.hash]; }), blur = () => b.evaluate(() => { document.activeElement?.blur(); return true; });
+        for (const p of Object.values(PANELS).slice(w <= 900 ? 0 : 1)) {
+          await quiet(); const at = (await wrote())[2]; await show(p); await blur();
+          for (const k of ['h', 'Enter', 'Q', 'Space']) { await key(k); await blur(); } const over = await wrote();
+          if (w <= 900) {
+            await does(closes(p.shut)); await settled(); await blur(); await key('h'); await key('i');
+            is(`${w}, a letter, Enter, Q and Space with ${p.said} over a chat go nowhere, and a letter goes into the message once it goes`, [['', false, at], ['hi', true, at]], [over, await wrote()]);
+          } else is(`${w}, a letter, Q and Space beside ${p.said}, a column: they go into the message`, ['hQ ', false, at], over);
+        }
+
+        // ── a review's keys, however it was opened ───────────────────────────────────────────────
+        const REVIEW = '/reviews/-/work/2026-03-05_14-02-11', stands = () => must('the review', () => !!document.querySelector('.review-verdict .btn')).then(settled);
+        const WAYS = {
+          'from the list': async () => { await load({}, '/reviews'); await must('the reviews', () => !!document.querySelector('.extra-card')); await b.evaluate((r) => { location.hash = `#${r}`; return true; }, REVIEW); },
+          'by its address': () => load({}, REVIEW),
+          'and loaded again': async () => { await load({}, REVIEW); await stands(); await b.evaluate(() => { window.__old = true; return true; }); await b.call('Page.reload'); await until((l) => { if (window.__old) return false; const n = [...document.querySelectorAll('.auth-card button')].find(e => e.textContent.includes(l)); n?.click(); return !!n; }, en['lock.bypass']); },
+        };
+        for (const [how, go] of Object.entries(WAYS)) {
+          await go(); await stands(); await sleep(200); const said = [];
+          for (const k of ['a', 'r']) { await key(k); await sleep(150); said.push(await b.evaluate(() => [...document.querySelectorAll('.review-verdict .btn')].map(n => n.getAttribute('aria-pressed')).join())); }
+          await key('q'); await sleep(300); is(`${w}, a review opened ${how}: a approves it, r rejects it, and q goes back`, ['true,false', 'false,true', '#/reviews'], [...said, await b.evaluate(() => location.hash)]);
+        }
+        await load({}, '/search'); await must('the search', () => document.activeElement?.matches('.main input')); await blur(); await key('/'); const found = await b.evaluate(() => !!document.activeElement?.matches('.main input')); await blur(); await key('q'); await sleep(300);
+        is(`${w}, Search: / goes to its box, and q goes back`, [true, false], [found, await b.evaluate(() => location.hash.startsWith('#/search'))]);
+
+        // ── a note with no mark ──────────────────────────────────────────────────────────────────
+        // Its first step has a mark already, and is left alone.
+        const STILLS = '/reviews/-/work/2026-03-05_09-30-00';
+        for (const [what, run, n, NOTES] of [['a run of stills', STILLS, 1, '.review-step:nth-of-type(n+2) textarea'], ['a recording', REVIEW, 2, '.review-verdict textarea, .review-step textarea']]) {
+          const notes = () => b.evaluate((q) => [...document.querySelectorAll(q)].map(x => x.value), NOTES);
+          await load({}, run); await must('the notes', (q) => !!document.querySelector(q), NOTES);
+          await b.evaluate((q, k) => { [...document.querySelectorAll(q)].slice(0, k).forEach((x, i) => { x.value = `note ${i + 1}`; x.dispatchEvent(new Event('input', { bubbles: true })); }); return true; }, NOTES, n);
+          const said = await until((l) => [...document.querySelectorAll('.main p[role=status]')].some(x => x.textContent === l), en['phone.saved']), stop = await b.evaluate((q) => document.querySelector(q).maxLength, NOTES);
+          await b.evaluate(() => { location.hash = '#/reviews'; return true; }); await must('the reviews', () => !!document.querySelector('.extra-card')); await b.evaluate((r) => { location.hash = `#${r}`; return true; }, run); await must('the notes', (q) => !!document.querySelector(q), NOTES); await sleep(200);
+          is(`${w}, a note on ${what} with no mark: "Saved", there at the next visit, and still not reviewed; its box stops where the server does`, [true, Array.from({ length: n }, (_, i) => `note ${i + 1}`), en['phone.unreviewed'], 2000],
+            [said, (await notes()).filter(Boolean), await b.evaluate(() => document.querySelector('.main .pill.says').textContent), stop]);
+        }
+      }
+      if (PART === 'page') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
       // The chat's request comes up under the panel; a held call is there, and the panel is opened over it.
+      // READY UNDER THE PANEL, before anything is pressed. A phone's panels are opened from the menu, and the menu
+      // starts a wait as it goes: pressed inside it, a card took nothing under a panel that covered nothing either.
+      const readyUnder = async (k, p) => { if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready under ${p.said}`); await settled(); };
       const beneath = async (k, p) => {
         if (k === chat) { await load({ on: k.on }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); await show(p); await comes(); }
         else { await load({ ...k.stub, on: k.on }, k.route); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready`); await settled(); await show(p); }
+        await readyUnder(k, p);
       };
       // The other sheets that open by themselves, each coming up under the panel.
       const LATE = { passkey: 'passkeys', offer: 'offers', secret: 'keys' };
       const late = async (id, p) => {
         const k = UNDER[id]; if (!LATE[id]) return beneath(k, p);
         await load({ ...k.stub, on: k.on, hold: { [LATE[id]]: true } }, k.route); await sleep(300); await settled(); await show(p);
-        await b.evaluate(() => { __top.hold = {}; return true; }); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready under ${p.said}`); await settled();
+        await b.evaluate(() => { __top.hold = {}; return true; }); await readyUnder(k, p);
       };
       const search = async () => { await b.evaluate(() => { document.querySelector('.side .search').focus(); return true; }); await key('Escape'); };
       const aKey = async () => { if (!await ready()) return 'never ready'; const was = (await under()).length; await key('1'); await sleep(300); return (await under()).slice(was); };
@@ -309,7 +434,7 @@ try {
         // Never stuck, however the panel went. No swipe closes one.
         const turned = (x, y) => async () => { await b.evaluate(() => { __top.goes(); return true; }); await size(x, y); };
         const WAYS = [
-          ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await does(closes('.as-head .x')); }],
+          ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await readyUnder(chat, PANELS.assistant); await does(closes('.as-head .x')); }],
           ['menu', 'as the phone is turned', turned(932, 430)], ['menu', 'as the window is made wider', turned(1280, 800)],
           ['assistant', 'as the phone is turned', turned(932, 430)], ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
         ];
@@ -346,12 +471,23 @@ try {
         await b.evaluate(() => { __top.prompt = null; return true; }); await must('the request gone', (q) => !document.querySelector(q), chat.on); await sleep(200); await key('c');
         is(`${w}, typing in ${what} as a request comes up under it: the focus stays, a 1 is a letter, and it stays as the request goes`, ['a', 'ab1', [], 'ab1c'], [came, with1, said, await focused()]);
       };
-      const quiet = async (more = {}) => { await load({ on: chat.on, ...more }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); };
       if (w <= 900) {
         await quiet(); await show(PANELS.assistant); await typed('.as-controls form input', "the assistant's panel");
         await quiet(); await show(PANELS.menu); await typed('.side .search', "the menu's search");
         await beneath(chat, PANELS.assistant); await tap(await middle('.as-controls form input')); const was = await focused(); await does(closes('.as-head .x')); await sleep(300);
         is(`${w}, the panel goes with the box that had the focus: the request takes it`, ['', 'the sheet'], [was, await focused()]);
+      }
+      if (w <= 900) {
+        // WHOM A SHEET THAT GOES GIVES THE FOCUS TO. The rows above cannot say: a chat's request gives it to its own
+        // button, which the panel hides, so the focus stayed in the box whether or not the sheet asked where it was.
+        const has = () => b.evaluate(() => { const n = document.activeElement; return n.matches('.as-head .x') ? "the panel's button" : n.matches('.as-controls input') ? "the panel's box" : n.matches('.composer textarea') ? "the chat's box" : n.tagName; });
+        const gone = async () => { await b.evaluate(() => { __top.keys = []; return true; }); await must('the secret gone', () => !document.querySelector('.secret-decline')); await sleep(200); };
+        await quiet({ keys: [SECRET], hold: { keys: true } }); await show(PANELS.assistant); await tap(await middle('.as-controls form input')); await cover();
+        const typing = await has(); await b.evaluate(() => { document.querySelector('.as-head .x').focus(); return true; }); const moved = await has(); await gone();
+        is(`${w}, a request for a secret that goes from under the assistant's panel leaves the focus where the person has put it since`, ["the panel's box", "the panel's button", "the panel's button"], [typing, moved, await has()]);
+        await quiet({ keys: [SECRET], hold: { keys: true } }); await tap(await middle('.composer textarea')); const chatting = await has(); await cover();
+        await b.evaluate(() => { document.querySelector('.as-entry').click(); return true; }); await must('the panel', () => !!document.querySelector('.assistant')); await settled(); await b.evaluate(() => { document.activeElement?.blur(); return true; }); await gone();
+        is(`${w}, a request for a secret that goes from under the assistant's panel, with the focus nowhere: the chat's box, under the panel too, does not take it`, ["the chat's box", 'BODY'], [chatting, await has()]);
       }
       await quiet({ keys: [SECRET] }); await secretUp(); await typed('#fleet-secret-value', "a secret's box");
       await quiet(); await comes(); is(`${w}, a request that comes up with nothing over it takes the focus`, 'the sheet', await focused());
@@ -407,17 +543,48 @@ try {
       }
 
       // ── Esc ────────────────────────────────────────────────────────────────────────────────────
+      // THE ONE UNDER HEARS THE KEY FIRST. A chat draws itself at every read, and its sheet then signs up again as the
+      // last to hear a key. So where any sheet took Esc that heard it, the one on top was closed by luck. Nothing is
+      // read from here on, and the sheet that comes up next is the last to sign up.
+      const still = async () => { await b.evaluate(() => { __top.still = true; return true; }); await sleep(300); };
       const two = async (n, on, up, wantTop) => {
         await up(); const both = await open(); await key('Escape'); await sleep(400); const one = await open(), sent = await b.evaluate(() => __top.all()); await key('Escape'); await sleep(400);
         is(`${w}, ${n}: Esc closes the one on top, and the next one the other`, [[CHAT_ASKS, on], [CHAT_ASKS], wantTop, []], [both, one, sent, await open()]);
       };
       const NOTICE = en['notice.title'], KEYS = en['secrets.request'];
-      await two('a request for a secret over a chat\'s request', KEYS, async () => { await uncovered(chat); await cover(); await secretReady(); }, ['top=decline']);
-      await two('a passkey notice over a chat\'s request', NOTICE, async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.notice-answers')); await settled(); }, []);
+      await two('a request for a secret over a chat\'s request', KEYS, async () => { await uncovered(chat); await still(); await cover(); await secretReady(); }, ['top=decline']);
+      await two('a passkey notice over a chat\'s request', NOTICE, async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await still(); await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.notice-answers')); await settled(); }, []);
       await two('a passkey notice that was there before the chat\'s request', NOTICE, async () => { await quiet({ passkeys: [{ ...PASSKEY, id: 'top' }] }); await must('the notice', () => !!document.querySelector('.notice-answers')); await comes(); }, []);
       {
-        await uncovered(chat); await cover(); await key('Escape'); await sleep(200);
+        await uncovered(chat); await still(); await cover(); await key('Escape'); await sleep(200);
         is(`${w}, Esc on a request for a secret that has just come up: it still waits, and nothing under it closes either`, [[CHAT_ASKS, KEYS], []], [await open(), await b.evaluate(() => __top.all())]);
+      }
+      {
+        // IN THE MOMENT IT IS IN THE PAGE, before a frame or a timer: a press by the clock lands there now and then,
+        // where nothing moves (reduced motion) and the first frame is late. So it is made from the page, as the node
+        // comes in. What is under it is covered from that step on, and it hears its own key from there too.
+        const inTheMoment = async (sel, keys, go, ...a) => {
+          await b.evaluate((q, ks) => {
+            __top.pressed = false; const o = new MutationObserver(() => {
+              if (!document.querySelector(q)) return; o.disconnect();
+              for (const k of ks) (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+              __top.pressed = true;
+            }); o.observe(document, { childList: true, subtree: true }); return true;
+          }, sel, keys);
+          await b.evaluate(go, ...a); await must(`${sel}, and the press in that moment`, () => __top.pressed); await sleep(300);
+        };
+        await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await inTheMoment('.notice-answers', ['1', 'Escape'], () => { __top.hold = {}; return true; });
+        is(`${w}, a passkey notice in the moment it comes up over a chat's request: 1 answers nothing, and Esc closes the notice and not the request`, [[CHAT_ASKS], []], [await open(), await under()]);
+        await load({}, '/p/acme-api'); const NEW = en['project.newSession']; await must('New session', (x) => [...document.querySelectorAll('.page button')].some(n => n.textContent.trim() === x), NEW);
+        await b.evaluate((x) => { [...document.querySelectorAll('.page button')].find(n => n.textContent.trim() === x).click(); return true; }, NEW); await must('its list', () => !!document.querySelector('.modal button.select')); await settled();
+        await b.evaluate(() => { const n = document.querySelector('.modal textarea'); n.value = 'a task'; n.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelector('.modal button.select'); s.focus(); return true; });
+        await inTheMoment('.select-list', ['Escape'], () => { document.querySelector('.modal button.select').click(); return true; });
+        is(`${w}, a list in the moment it opens in New session: Esc closes the list, and the sheet stays with what was typed in it`, [false, 'a task'], [await there('.select-list'), await b.evaluate(() => document.querySelector('.modal textarea')?.value ?? 'no sheet')]);
+        await load({ on: STOP }, '/p/acme-api/s/docs-pass'); await must('More', () => !!document.querySelector('.more-btn')); await settled(); await tap(await middle('.more-btn')); await must('the menu', (x) => [...document.querySelectorAll('.menu button')].some(n => n.textContent.trim() === x), en['sess.stopMenu']);
+        await inTheMoment(STOP, ['y'], (x) => { [...document.querySelectorAll('.menu button')].find(n => n.textContent.trim() === x).click(); return true; }, en['sess.stopMenu']);
+        is(`${w}, "Stop the session" in the moment it opens: y stops it, once`, 1, await stops());
+        await quiet(); await attached(); await inTheMoment('.viewer', ['Escape'], () => { document.querySelector('.composer .att-view').click(); return true; });
+        is(`${w}, a picture in the moment it opens: Esc closes it`, false, await there('.viewer:not([data-leaving])'));
       }
       if (w <= 900) {
         await beneath(chat, PANELS.assistant); await b.evaluate(() => { document.activeElement?.blur(); return true; }); await key('Escape'); await sleep(300);
