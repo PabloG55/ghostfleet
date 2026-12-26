@@ -6,6 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
+properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
+checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
+back in its own folder on its own conversation. When a folder really is missing it names it, after looking in
+the snapshots a restart keeps.
+
 **A second tap no longer answers a request you have not read.** When one request was answered, the next moved
 up under your finger with its Yes live at once, and a chat's sheet that opened by itself did the same: tapping
 on gave a yes to a command nobody had looked at. Now what has just come up waits before it takes an answer,
