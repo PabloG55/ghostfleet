@@ -186,7 +186,10 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // What each Claude account has left: one read, for the line in the menu and the menu button's badge.
   const usage = useUsage(fleet);
   // The assistant lives above the pages; it needs to know where the person is.
-  bind({ go, me, projects: projects || [], route, fleet, app: name });
+  // `show`: the page itself, where the assistant and the requests cover it (ui.css, the same width). At a desk they are
+  // columns beside it, and stay.
+  const show = () => { if (matchMedia('(max-width: 900px)').matches) { setAsOpen(false); setRailOpen(false); setPeek(false); } };
+  bind({ go, show, me, projects: projects || [], route, fleet, app: name });
   useEffect(() => () => unbind(), []);
 
   const offers = (view) => {

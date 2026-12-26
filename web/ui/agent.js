@@ -64,6 +64,10 @@ const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn();
 const push = (e) => set({ feed: [...S.feed.slice(-60), { id: Math.random(), at: Date.now(), ...e }] });
 const projects = () => ctx?.projects || [];
 const go = (to) => ctx?.go(to);
+// A page the PERSON asked for, by a tap in the assistant or its list, or in words. At a phone's width those two are the
+// whole screen, and they stayed up over the page that was tapped for: `show` puts them away there (app.jsx), also when
+// it was the page behind them already. A page the assistant opens by itself leaves them: the talk goes on.
+export const visit = (to) => { go(to); ctx?.show?.(); };
 // The adapter, or nothing yet: a call made before bind() fails like any call to a server that is down.
 const api = new Proxy({}, { get: (_, k) => ctx?.fleet?.[k] || (() => Promise.reject(new Error(tr('agent.noServer')))) });
 
@@ -209,7 +213,7 @@ function heard(text, voice) {
   push({ kind: 'me', text, voice });
   const c = command(text, projects(), context());
   if (c) {
-    if (c.go) go(c.go);
+    if (c.go) visit(c.go);
     if (c.project) setTarget(c.project, false);
     if (c.session) set({ focus: c.session });
     push({ kind: 'event', text: c.say });
@@ -251,7 +255,7 @@ async function decide(text, voice) {
   }
   if (r.action === 'go') {
     setTarget(r.project);
-    go(`/p/${encodeURIComponent(r.project)}${r.session ? `/s/${encodeURIComponent(r.session)}` : ''}`);
+    visit(`/p/${encodeURIComponent(r.project)}${r.session ? `/s/${encodeURIComponent(r.session)}` : ''}`);
     const here = tr('agent.here', { project: r.project });
     push({ kind: 'event', text: here });
     say(here, again);

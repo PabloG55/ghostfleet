@@ -1,7 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
-import { useAgent, place, tickOff } from './agent.js';
+import { useAgent, place, tickOff, visit } from './agent.js';
 import { plainText } from './voice.js';
-import { go } from './history.js';
 import { t, locale } from './i18n.js';
 import { Icon } from './icon.jsx';
 import { useCover, useStill } from './ui.jsx';
@@ -46,7 +45,7 @@ function Task({ task, projects, asks }) {
   const last = task.replies[task.replies.length - 1];
   const where = task.session || t('common.lead');
   const waiting = task.status === 'ask' || task.status === 'failed';
-  const goTo = () => go(`/p/${encodeURIComponent(task.project)}${task.session ? `/s/${encodeURIComponent(task.session)}` : ''}`);
+  const goTo = () => visit(`/p/${encodeURIComponent(task.project)}${task.session ? `/s/${encodeURIComponent(task.session)}` : ''}`);
   return (
     <li class={`tk c-${st.color}`}>
       <div class="tk-top">
