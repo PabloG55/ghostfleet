@@ -58,6 +58,7 @@ import { fileURLToPath } from 'node:url';
 import { projects } from '../lib/projects.mjs';
 import { storePhoto, storeAudio, storeFile, sniffImage, ATTACH_MAX_BYTES, ATTACH_FILE_MAX_BYTES } from '../lib/attach.mjs';
 import { telegramChunks } from '../lib/telegram-format.mjs';
+import { durablePath, launchdLoad } from '../lib/service-unit.mjs';
 import { state as codexHookState } from '../lib/codex-hooks.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as J from '../lib/jarvis.mjs';
@@ -1101,7 +1102,7 @@ const unitPath = () => path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, 
 // Only what the daemon needs to find its tools and its state — and never a secret: the
 // unit file is a plain file on disk, which is exactly where the token must not be.
 const unitEnv = () => Object.fromEntries(Object.entries({
-  HOME, PATH: process.env.PATH || '/usr/bin:/bin',
+  HOME, PATH: durablePath(),
   GHOSTFLEET_TELEGRAM_DIR: process.env.GHOSTFLEET_TELEGRAM_DIR, GHOSTFLEET_TELEGRAM_API: process.env.GHOSTFLEET_TELEGRAM_API,
 }).filter(([, v]) => v));
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1166,10 +1167,8 @@ async function start(args) {
   if (mode === 'launchd') {
     fs.mkdirSync(agentsDir(), { recursive: true });
     fs.writeFileSync(plistPath(), plist(), { mode: 0o644 });
-    const dom = `gui/${process.getuid()}`;
-    spawnSync('launchctl', ['bootout', `${dom}/${LABEL}`], { stdio: 'ignore' });
-    const r = spawnSync('launchctl', ['bootstrap', dom, plistPath()], { encoding: 'utf8' });
-    if (r.status !== 0) fail(`launchctl bootstrap failed: ${String(r.stderr || '').trim() || r.status}`);
+    const why = await launchdLoad({ label: LABEL, plist: plistPath() });
+    if (why) fail(`${why} — try again: fleet-telegram start`);
     return say(`started ${LABEL} (launchd) — ${plistPath()}`);
   }
   if (mode === 'systemd') {

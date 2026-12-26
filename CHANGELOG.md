@@ -130,6 +130,12 @@ and at once when it refuses the connection. A slow one keeps its projects and gh
 last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
 ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
 
+**Installing no longer leaves the shared MCP server stopped.** On a Mac, an update could leave every session's
+fleet tools failing to connect until something happened to start the server again, and said nothing. The service
+now keeps the same file whichever session installs it, so an install that changes nothing restarts nothing; a
+restart waits for the old server to go and tries again if refused; and if it still does not answer, the install
+says so in one line with the command that starts it. The Telegram service gets the same two fixes.
+
 **Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
 or a send and a scheduled message, could cross: one session got the other's message and the other got
 none. Now each message travels on its own, and its text is not left behind in tmux when a send fails or
