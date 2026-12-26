@@ -43,9 +43,9 @@ try {
     localStorage.setItem('gf.base','fixtures');
     const q = new URLSearchParams(location.search);
     window.__account = q.get('account'); window.__calls = []; window.__opens = 0;
-    // What was on the screen as the device was written down as offered.
+    // What was on the screen the FIRST time the device was written down as offered: written again in time hides nothing.
     const put = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (k, v) { if (k === '${OFFERED}') window.__offeredOver = document.querySelector('.modal.sheet h2')?.textContent || 'no sheet'; return put.call(this, k, v); };
+    Storage.prototype.setItem = function (k, v) { if (k === '${OFFERED}') window.__offeredOver ??= document.querySelector('.modal.sheet h2')?.textContent || 'no sheet'; return put.call(this, k, v); };
     if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
     // signin=hold: the sign-in never answers (the sheet's "starting"); signin=no-start and the other
     // reasons: refused as the machine refuses, 409 with its reason; signin=other: refused with none.

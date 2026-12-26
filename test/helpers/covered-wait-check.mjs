@@ -338,7 +338,7 @@ try {
         is(`${P}, Reply under a request for a secret: 45 taps where Send stands, while that goes, send nothing, and one after a pause sends, once`, [[], ['under=yes']], [y.answered, y.one]);
 
         // ── a letter, with something over the chat ────────────────────────────────────────────────
-        const wrote = () => b.evaluate(() => { const n = document.querySelector('.session .composer textarea'); return [n.value, document.activeElement === n, location.hash]; }), blur = () => b.evaluate(() => { document.activeElement?.blur(); return true; });
+        const wrote = () => b.evaluate(() => { const n = document.querySelector('.session .composer textarea'); return [n ? n.value : 'the chat was left', !!n && document.activeElement === n, location.hash]; }), blur = () => b.evaluate(() => { document.activeElement?.blur(); return true; });
         for (const p of Object.values(PANELS).slice(w <= 900 ? 0 : 1)) {
           await quiet(); const at = (await wrote())[2]; await show(p); await blur();
           for (const k of ['h', 'Enter', 'Q', 'Space']) { await key(k); await blur(); } const over = await wrote();
