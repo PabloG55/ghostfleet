@@ -56,7 +56,9 @@ reviewed", so whoever waits for the review reads it.
 
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
-Search. And a letter typed with a panel open over a chat no longer goes into the message under it.
+Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from
+the moment a sheet, a picture or a list is there: before, one pressed that early was lost, or closed the sheet a list
+was open in.
 
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
