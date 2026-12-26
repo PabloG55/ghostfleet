@@ -381,8 +381,8 @@ off with it: the next time that one is turned on, this one starts off.
 
 | With Skip permissions on | |
 |---|---|
-| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, pays, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
-| Still asks | taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
+| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
+| Still asks | anything that pays: a button that does, on the screen or in a browser; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
@@ -632,7 +632,8 @@ none. Skip permissions covers all three while it is on, and they come back as th
 | Can't be checked first | something with no name (an icon-only button with no tooltip), a click at a point with nothing readable under it, Enter or a shortcut typed into a field |
 
 **A button that spends money is held too, always**: Pay, Pay now, Pay $20, Buy now, Place order,
-Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own.
+Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own,
+and Skip permissions does not cover it: with nobody there to answer, it waits.
 The words are the ones the ghost's own browser already holds paying by, in one list both read
 (`lib/ghost-guard.mjs`, `PAY_WORDS`). A name that only has those letters, or only names a thing, is not
 held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar. Neither

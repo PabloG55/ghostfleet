@@ -81,8 +81,8 @@ is('… and one that sends as it pays is held for both', 'hold issue,pay', verdi
   is('an Always given to it is that button in that program: it is not held again, and Pay in another program, or another button, still is', ['allow', 'hold pay', 'hold pay'],
      [verdict(click('Pay'), always), verdict({ ...click('Pay'), window: { title: 'Acme Shop', process: 'acme-shop' } }, always), verdict(click('Buy'), always)]);
   is('… and an Always for the person\'s mouse in that program is not one for the button', 'hold pay', verdict(click('Pay'), { allows: [{ id: 'aaaaaa', at: 1, kind: 'screen', hands: true, process: 'powershell' }] }));
-  is('Skip permissions lets it through as it does Send and Delete, and says what it was', ['allow', ['pay'], 'allow', ['issue']],
-     ['Pay', 'Send'].flatMap(n => { const d = G.screenDecide(click(n), {}, { skip: true }); return [d.verdict, d.ran?.[0].reasons]; }));
+  is('Skip permissions does not let it through, as it does Send: it is held as without it, and so is one that sends as it pays', ['hold', ['pay'], 'hold', ['issue', 'pay'], 'allow', ['issue']],
+     ['Pay', 'Submit payment', 'Send'].flatMap(n => { const d = G.screenDecide(click(n), {}, { skip: true }); return [d.verdict, (d.ran || d.acts)?.[0].reasons]; }));
   is('the box and the audit say why in words', 'Click "Pay" in "Stand-in invoices" (spends money)', M.holdPlain({ acts: [G.actOf(act)] }));
 }
 is('Guardar, Nuevo and Buscar are not held', ['allow', 'allow', 'allow'], ['Guardar', 'Nuevo', 'Buscar'].map(n => verdict(click(n))));

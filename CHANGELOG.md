@@ -140,8 +140,13 @@ page, is listed in [A password manager is never looked into](docs/ghosts.md#a-pa
 
 **A button that spends money waits for you on the screen too.** Send and Delete did, and a button called only
 Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, Comprar and the like, as they
-already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not. With Skip permissions on
-it goes through and is recorded, as Send does.
+already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not.
+
+**What pays always waits for you, also with Skip permissions on.** With that switch on, a ghost pressed Pay on
+the screen without asking, as it does Send. Now a button that pays is held whatever the switches say, in an app,
+in your own browser and in the ghost's, and with nobody there to answer it stays held. Skip permissions still
+covers sending, deleting and what can't be checked first. An Always you gave such a button still counts. A ghost
+with either switch on restarts once after the update, on the same chat, to learn it.
 
 **Jarvis is back, smaller, and off until you turn it on for one profile.** It says how your projects
 are and passes your words to the right project's lead, and that is all it can do. It has no terminal

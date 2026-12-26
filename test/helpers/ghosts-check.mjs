@@ -2326,9 +2326,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await docShot('desk-1440-skip-confirm'); await docShot('phone-393-skip-confirm');
       is('Skip permissions, tapped with Use this computer on, asks first in a sheet: what goes through, that a script nobody can read runs, and what is still asked; the switch is still off under it',
          ['Let Steady Heron skip permissions?', [
-           "Steady Heron sends, submits, pays, deletes and voids on the screen without asking you, and presses what can't be checked first.",
+           "Steady Heron sends, submits, deletes and voids on the screen without asking you, and presses what can't be checked first.",
            "A script Ghostfleet can't read also runs without asking, so nobody can promise what is inside it.",
-           "It still asks before it takes your mouse and keyboard, before it reaches the browsers' sign-ins, and for your own rules. Passwords and its own settings stay closed to it.",
+           "It still asks before anything that pays, before it takes your mouse and keyboard, before it reaches the browsers' sign-ins, and for your own rules. Passwords and its own settings stay closed to it.",
            'Everything it would have asked about is recorded. Turn it off here at any time; it also goes off with Use this computer.'], ['Cancel', 'Turn on'], [true, false, false], false],
          [k0?.[0], k0?.[1], k0?.[2], pk.skip, await listedSkip()]);
       await pressIn('Turn on');
@@ -2742,7 +2742,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('...with it on, a tap asks first, as on Windows, in what is true on a Mac: behind your windows through each app\'s accessibility, and Esc only for your own mouse and keyboard',
          ['Let Steady Heron use the screen?',
           "Steady Heron can see the windows on this Mac and click and type in its apps, through each app's accessibility. It works behind your windows: your cursor doesn't move and no window comes to the front.",
-          'A banner says so while it does. It asks you first before it would need your mouse and keyboard; if you let it, Esc stops it. Unless Skip permissions is on, it also asks before anything that issues, sends, pays, deletes or voids, and before pressing something it cannot read.',
+          'A banner says so while it does. It asks you first before it would need your mouse and keyboard; if you let it, Esc stops it. It always asks before anything that pays. Unless Skip permissions is on, it also asks before anything that issues, sends, deletes or voids, and before pressing something it cannot read.',
           true, ['Cancel', 'Turn on'], false],
          [a2?.[0], a2?.[1]?.[0], a2?.[1]?.[1], /except into a password field/.test(a2?.[1]?.[2] || ''), a2?.[2], await usesScreen()]);
       await macShots('mac-confirm', ASK);

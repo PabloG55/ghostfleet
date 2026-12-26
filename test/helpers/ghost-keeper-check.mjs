@@ -810,6 +810,15 @@ try {
     await craneRestarted('steps');
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
+  {
+    // And one whose block says what is still asked and leaves out what pays: the same way.
+    fs.writeFileSync(MD, newMd.replace(MD2.BLOCK_CLOSE, `Still asked: a press on the screen that sends or deletes, a script Ghostfleet cannot read, anything\nthat reaches the browsers' sign-ins, and their own rules.\n${MD2.BLOCK_CLOSE}`));
+    const before = MD2.oldPays(fs.readFileSync(MD, 'utf8')), did = ofCrane(await keep3(5));
+    is('a ghost whose block leaves out that what pays is asked is given the new one, and asked to restart for it',
+       [true, [{ slug: 'sage-crane', pays: true }], false, ['computer']], [before, did, MD2.oldPays(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]);
+    await craneRestarted('computer');
+    is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
+  }
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
   // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
   // After a screen hold resumes its turn, the latest input is the note below, in English. The

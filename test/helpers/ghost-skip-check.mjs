@@ -97,6 +97,9 @@ try {
   is('on: a send, a submit, a delete, a void and what cannot be checked go through, each with why it would have asked',
      ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `goes through, would ask ${k}`), PRESSES.map(p => press(p, true)));
   is('off: the same presses ask', ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `asks ${k}`), PRESSES.map(p => press(p, false)));
+  const PAYING = [click('Pagar'), click('Buy now'), click('Pagar y enviar'), { action: 'click', target: { name: '', help: 'Pay', type: 'Button' }, window: { title: 'Acme Shop', process: 'Google Chrome' } }];
+  is('on: a press that spends money asks as it does with it off, in a program and in the owner\'s own browser', Array(2).fill(['asks pay', 'asks pay', 'asks issue,pay', 'asks pay']), [true, false].map(skip => PAYING.map(p => press(p, skip))));
+  is('on: what only names it goes through as before', ['allow', 'allow'], [press(click('Payment history'), true), press({ ...click('Payment'), target: { name: 'Payment', type: 'TabItem' } }, true)]);
   const mouse = { action: 'hands', window: W, press: click('Emitir') };
   is('on: the person\'s mouse and keyboard still ask', ['asks hands', 'asks hands'], [press(mouse, true), press(mouse, false)]);
   const clickRule = { rules: [rule('cccccc', { click: 'emitir*' }), rule('dddddd', { click: 'guardar*' })] };
@@ -177,6 +180,23 @@ try {
      [['ghost_skip_ran', 'went through under Skip permissions: Click "Emitir" in "Stand-in invoices" (issues, authorizes or sends)'],
        ['ghost_skip_ran', true], ['ghost_screen_check', 'Click "Guardar" in "Stand-in invoices"']]],
      [sent.verdict, ran.verdict, plain.verdict, audits.slice(n1).map((r, i) => [r.verb, i === 1 ? /^went through under Skip permissions: /.test(r.output || '') && !/iex/.test(r.output) : r.output])]);
+  {
+    // Nobody answers: asked again it is the same box, still waiting, and never a yes; a No leaves it held, and a Once is one press.
+    const n = audits.length, h0 = heldNow(), id = () => (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1)?.id;
+    const first = await check(click('Pagar')), again = await check(click('Pagar')), one = heldNow() - h0;
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    const after = await check(click('Pagar'));
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'once' });
+    const once = await check(click('Pagar')), then = await check(click('Pagar'));
+    is('on: a button that pays waits for the owner: unanswered it stays held, one box; a No holds, a Once is for one press; none is said to go through',
+       ['hold', 'hold', 1, 'hold', 'allow', 'hold', 0], [first.verdict, again.verdict, one, after.verdict, once.verdict, then.verdict, audits.slice(n).filter(r => /_ran$/.test(r.verb)).length]);
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    fs.writeFileSync(path.join(GH, GG.BROWSER_FILE), JSON.stringify({ [SG]: { created, at: 1, by: 'local' } }));
+    const own = async (name) => (await sv('browser-check', { dir: sdir, action: 'click', url: 'https://shop.acme-api.example/basket', origin: 'https://shop.acme-api.example', target: { name, role: 'button', tag: 'button', type: 'button' } })).json?.verdict;
+    is('on: in the ghost\'s own browser a button that pays is held too, and one that says nothing of it is not', ['hold', 'hold', 'allow'], [await own('Pay now'), await own('Finalizar compra'), await own('Show more')]);
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' }); await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    fs.rmSync(path.join(GH, GG.BROWSER_FILE), { force: true });
+  }
   const h = await check({ ...mouse }), pw = await tool('powershell -Command \'iex $x; vaultcmd /list\'');
   is('on: the person\'s mouse is still held for the owner, and a password still refused', ['hold', 'deny'], [h.verdict, pw.verdict]);
   {
@@ -224,10 +244,15 @@ try {
      [428, 200, 200, { issue: true, void: true, unknown: true }, 403, 200, false],
      [loosen.status, tighten.status, four.status, before, byGhost.status, done.status, (await listed()).screen?.issue]);
   const md = (x) => M.claudeMd({ name: 'Steady Heron', screen: true, ...x });
-  is('a ghost is told what is asked, and only one with the switch on is told of it', [true, false, true, true],
+  is('a ghost is told what is asked, what pays included, and only one with the switch on is told of it', [true, false, true, true, true],
      [/a press that issues, sends, pays, deletes or voids, or one/i.test(md({ computer: true })), /Skip permissions/.test(md({ computer: true })),
-       /turned on Skip permissions,\s+so a press that issues, sends, pays, deletes or voids is not asked/.test(md({ computer: true, skip: true })),
-       /Still asked: their mouse and keyboard/.test(md({ computer: true, skip: true }))]);
+       /turned on Skip permissions,\s+so a press that issues, sends, deletes or voids is not asked first, and one that pays still is/.test(md({ computer: true, skip: true })),
+       /Still asked: their mouse and keyboard, anything that pays,/.test(md({ computer: true, skip: true })), /Still asked: anything that pays,/.test(md({ computer: true }))]);
+  // What a block said before: a session that has it is given the new one (lib/ghosts.mjs decide), and it is done once.
+  const WAS = ['They also turned on Skip permissions: a press on the screen that sends or deletes, and a script\nGhostfleet cannot read, go through too. Still asked: their mouse and keyboard, anything that reaches\nthe browsers\' sign-ins, and their own rules.',
+    'Still asked: a press on the screen that sends or deletes, a script Ghostfleet cannot read, anything\nthat reaches the browsers\' sign-ins, and their own rules.'];
+  is('a block from before this is known by what it says, and no other is: the new ones, one with neither switch, or the owner\'s own words outside it', [true, true, false, false, false, false],
+     [...WAS.map(t => M.oldPays(`${M.BLOCK_OPEN}\n${t}\n${M.BLOCK_CLOSE}`)), ...[{ computer: true, skip: true }, { computer: true }, {}].map(x => M.oldPays(md(x))), M.oldPays(`${md({ computer: true })}\n${WAS[0]}`)]);
 } catch (e) {
   is('the skip check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 }
