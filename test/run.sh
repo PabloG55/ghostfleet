@@ -47532,12 +47532,20 @@ fi
 #   AND A PAGE THAT IS BUSY TAKES A PRESS LATE. The second of quiet was counted from when the press was sent, so
 # a page busy for longer sent its POST after it, with nobody asked. Now it is counted from when the page has
 # taken the press, and the time it is too busy after to answer the engine is not quiet either. In a real browser,
-# 12 of 12 such writes had reached the server. Taken out: the wait for the press to be taken (20), the second
-# after it (11), a deadline on it (4), an untaken press's writes stopped though the owner said yes (5), a new page
-# ending it (1) and an address the page changes itself not ending it (1), the time left for one taken late (1),
-# the time with no answer not counted (5), the question holding the window (7), asked over and over (7) and in the
-# button's own frame (1), a page still busy at the limit told as not known (2) and its writes stopped after the
-# owner's yes (2), and a page that is not busy waited for no longer (4).
+# 12 of 12 such writes had reached the server. Taken out: the wait for the press to be taken (30), the second
+# after it (13), a deadline on it (4), an untaken press's writes stopped though the owner said yes (5), a new page
+# ending it (3) and an address the page changes itself not ending it (1), the time left for one taken late (1),
+# the time with no answer not counted (15), the question holding the window (16), asked over and over (11) and in
+# the button's own frame (1), a page still busy at the limit told as not known (2) and its writes stopped after the
+# owner's yes (5), and a page that is not busy waited for no longer (6).
+#   AND ANOTHER PAGE CAN COME IN ITS PLACE. One that was busy and then replaced left a question, or the press
+# itself, with no answer, and whether the page that came was watched hung on which of two messages of the browser
+# was first: with the old one's error 20 ms after the new page its POST left unasked, 20 ms before it was asked
+# about. So each is a row in both orders, and with no answer ever. 9 of the 12 new rows are red on the engine
+# before. Taken out: going on with the page that came (3), the question ended by it (1), the press ended by it (3),
+# a second from when it came (2), a page watched whose press failed (5), or past the press's own answer (1) or its
+# ten seconds (2), a press that failed since the page went told as that (1), a choice too (1), and only a page a
+# second without an answer taken for a busy one (1).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
@@ -47545,7 +47553,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

@@ -135,10 +135,18 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   - **A connection that was already open before the press** sends on it unseen: a socket, a
     WebRTC data channel, or a stream the page started earlier.
   - **A write that waits.** One sent after the page has been quiet for 1 s, or more than 10 s after
-    the press, is outside the window, and so is anything the page sends on its own, with no press. So a
-    page that waits by itself before it sends, a "sending in 3 seconds" with an undo, is not asked about
-    (measured: 6 of 6 left at 2 and 3 s, 3 of 3 held at half a second). Not to be mixed up with a
-    page that is busy (§3), which is.
+    the press, is outside the window, and so is anything the page sends on its own, with no press. So
+    none of these is asked about, each measured with a wait of 2 and of 3 s:
+    - a page that waits by itself before it sends, a "sending in 3 seconds" with an undo (6 of 6 left,
+      in a real browser; at half a second, 3 of 3 were held);
+    - work done in a worker, which then sends, while the page itself stays free (6 of 6 left);
+    - work in a frame of another site than the one the press was in, which then sends, while the page
+      stays free (6 of 6 left);
+    - a press that goes to another page whose server takes that long to answer, where the page that
+      comes sends as it loads (6 of 6 left).
+
+    The last three were measured on the engine alone, with a stand-in for the browser. Not to be mixed
+    up with a page that is busy (§3), which is asked about.
   - **A write by something that is not a press.** `type` (an autosave on each key), `open` (a page
     that POSTs as it loads) and a sign-in's fill are not presses, and their writes are not asked.
   - **A write as a read.** A GET that changes something passes like any other GET, unless the
@@ -408,8 +416,11 @@ owner's rules and Always:
   - The window opens as the press's input events are sent, and closes once the page has taken them
     and then sent nothing for 1 s, or at 10 s. A page busy with its own work takes a press late: that
     second is counted from when it does, past the 10 s too. Nor is the time quiet in which the page is
-    too busy to answer the engine at all: a page that hands the work to a timer sends its write after. A write's answer that is still being asked keeps it open, past the
-    press's own answer too when that takes too long (§1, how long a press takes at most).
+    too busy to answer the engine at all: a page that hands the work to a timer sends its write after.
+    Another page that comes in its place while the window is open is watched in the same way from that
+    moment, whether or not the old one had answered: a page that says "taking you to the payment" can
+    be as busy before it sends. A write's answer that is still being asked keeps the window open, past
+    the press's own answer too when that takes too long (§1, how long a press takes at most).
   - In that window, every request whose method is not GET, HEAD or OPTIONS is paused, from every
     frame, worker and target the press reached, to any origin.
   - A press let through by the owner's Once (`by: once`) or by a sign-in's grant (`by: signin`)

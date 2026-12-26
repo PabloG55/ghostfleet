@@ -500,6 +500,73 @@ row(async () => {
   is('a page that never takes it, its address changed by its own script: still not taken. Loaded again: the next press is made', [true, false], [same.error, r.error]);
 });
 
+// ── another page in its place ────────────────────────────────────────────────────────────────────
+// The page that was pressed goes somewhere `at` ms after, and the one that comes is busy for 3 s, then sends
+// its form by itself. `waiting`: what the old page had not answered by then, the engine's question or the
+// press itself; `ends`: when that ends, in ms from the new page, or null for never. The browser's messages
+// come in either order, so each is held to the same.
+const replacing = async ({ waiting = '', ends = null, at = 900, type = 'Fetch' }) => {
+  const pick = waiting === 'a choice', e = await engine({ check: held, target: pick ? { tag: 'select', type: 'select-one', options: ['One', 'Two'] } : {} }), { stand } = e;
+  let begun;
+  const from = new Promise((r) => { begun = r; }), end = ends === null ? never : from.then(() => sleep(at + ends)), no = 'Inspected target navigated or closed';
+  let id = '';
+  const goes = () => {
+    begun();
+    setTimeout(() => { leaves(stand); stand.request('GET', `${SITE}/pay`, 'Document'); }, Math.max(0, at - 300));
+    setTimeout(() => {
+      stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/pay` } }, 'S0');
+      stand.hold(asks0('S0'), sleep(3000));
+      setTimeout(() => stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'), 100);
+      if (type) setTimeout(() => { id = stand.request('POST', `${SITE}/order`, type); }, 3300);
+    }, at);
+  };
+  if (waiting === 'the question') stand.hold(asks0('S0'), end, { times: 1, no });
+  const press = pick ? (m, p) => /'selectedIndex'/.test(p.functionDeclaration || '') : released;
+  stand.hold(press, waiting && waiting !== 'the question' ? end : 0, { times: 1, no: waiting && waiting !== 'the question' ? no : '', then: goes });
+  const r = await e.press(...(pick ? ['type', { ref: 'e1', text: 'Two' }] : []));
+  while (type && !id) await sleep(50);
+  await sleep(200);
+  return { r, asked: e.sents().length, became: stand.became(id) };
+};
+for (const [say, o] of [
+  ['the old page had answered everything', {}],
+  ['the engine\'s question to the old page ends just before', { waiting: 'the question', ends: -20 }],
+  ['the engine\'s question to the old page ends just after', { waiting: 'the question', ends: 20 }],
+  ['the engine\'s question to the old page never ends', { waiting: 'the question' }],
+  ['the press itself is answered by the old page just before', { waiting: 'the press', ends: -20 }],
+  ['the press itself is answered by the old page just after', { waiting: 'the press', ends: 20 }],
+  ['the press itself is never answered', { waiting: 'the press' }],
+  ['the press, a choice of a list, is never answered', { waiting: 'a choice' }]]) {
+  row(async () => {
+    const both = await Promise.all(['Fetch', 'Document'].map((type) => replacing({ ...o, type })));
+    is(`the page is replaced by one that is busy for 3 s and then sends its form by itself, ${say}: asked about, and held on a no`,
+       both.map(() => [1, 'stopped', true, true]), both.map((x) => [x.asked, x.became, /stopped before it left\. HELD/.test(x.r.text), x.r.ms < MOST]));
+  });
+}
+row(async () => {
+  const each = await Promise.all([-20, 20, null].map((ends) => replacing({ waiting: 'the press', ends, type: '' })));
+  is('… and that sends nothing, the press itself answered just before, just after or never: said to have gone there, and not to have failed',
+     each.map(() => [false, true]), each.map((x) => [x.r.error, /The page went to \S+\/pay\./.test(x.r.text)]));
+});
+for (const [say, o] of [['past the ten seconds', { waiting: 'the question', ends: 20, at: 10600 }], ['past the press\'s own answer, which it had never taken', { waiting: 'the press', at: 15000 }]]) {
+  row(async () => {
+    const x = await replacing(o);
+    is(`… and replaced ${say}: stopped, with nobody asked`, [0, 'stopped', true], [x.asked, x.became, x.r.ms < MOST]);
+  });
+}
+row(async () => {
+  const e = await engine({ check: () => ({ verdict: 'allow', by: 'once' }) }), { stand } = e;
+  e.gb.reaches = () => sleep(8000).then(() => null);
+  const ids = [];
+  stand.hold(released, 0, { then: () => {
+    for (const at of [900, 6000]) setTimeout(() => ids.push(stand.request('POST', `${SITE}/order`)), at);
+    setTimeout(() => stand.hold(asks0('S0'), 900), 10300);        // one is on its way as the limit comes
+  } });
+  const r = await e.press(), then = stand.became(ids[1]);
+  while (!stand.became(ids[1])) await sleep(50);
+  is('a write the owner said yes to, on its way out at the limit, and the page a little slow to answer just then: it goes, for that is not a page still busy', [false, '', 0, ['sent', 'sent'], false], [r.error, then, e.sents().length, ids.map((x) => stand.became(x)), /still busy/.test(r.text)]);
+});
+
 await Promise.all(checks.map((f) => f().catch((e) => is('the row ran to its end', '', `${f.toString().slice(0, 120)}: ${String(e && e.stack || e).slice(0, 300)}`))));
 process.stdout.write(`${rows.join('\n')}\n`);
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
