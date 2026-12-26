@@ -374,9 +374,11 @@ row(async () => {
 const leaves = (stand) => { stand.event('Page.frameRequestedNavigation', { frameId: 'F0', disposition: 'currentTab', url: `${SITE}/next` }, 'S0'); stand.event('Page.frameStartedLoading', { frameId: 'F0' }, 'S0'); };
 row(async () => {
   const e = await engine();
-  e.stand.hold(released, 0, { then: () => { leaves(e.stand); setTimeout(() => { e.stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/next` } }, 'S0'); e.stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'); }, 22000); } });
+  let at = Infinity;
+  e.stand.hold(released, 0, { then: () => { leaves(e.stand); setTimeout(() => { at = Date.now(); e.stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/next` } }, 'S0'); e.stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'); }, 22000); } });
   const r = await e.press();
   is('a page that takes 22 s to go somewhere: waited for, and where it went is said', [false, true, true, 'navigated'], [r.error, r.ms >= 22000 && r.ms < LAST, r.text.includes(`The page went to ${SITE}/next.`), e.did()?.effect]);
+  is('… and that page is still read after, for whether the session has ended', true, e.stand.sent.some((x) => x.p.functionDeclaration === SESSION_FN && x.at >= at));
 });
 row(async () => {
   const e = await engine();
@@ -450,6 +452,12 @@ for (const by of ['', 'once']) {
     is('… and what it sends after that is stopped, with nobody asked', [['stopped', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
   });
 }
+row(async () => {
+  const e = await engine();
+  e.stand.hold(isRead, 5000, { times: 1 }).hold(released, 0, { times: 1, then: () => e.stand.hold(() => true) });
+  const r = await e.press();
+  is('… five seconds to read, and then a browser that answers nothing at all: still within the 18 s, and not known', [true, true, false], [r.ms < 18000, UNKNOWN.test(r.text), NOTHING.test(r.text)]);
+});
 row(async () => {
   const e = await engine(), r = await e.press();
   is('… and a page that is not busy: the press takes its second of quiet, and no more', [false, true, true], [r.error, r.ms >= 1000, r.ms < 1700]);

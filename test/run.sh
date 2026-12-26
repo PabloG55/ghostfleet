@@ -47526,7 +47526,8 @@ fi
 # a swapped frame (3), a write at the limit let through (5), a late yes taken (2), the window closed with the
 # answer (4) or never (1), the next press not waiting for it (2), the owner's yes cut off (1), a page not read
 # whole pressed (1), asked about (2) or said not to have changed (2), one still loading said so too (1), one on
-# its way given no longer (1), the time to ask counted as the page's (1), what the page asks for under the
+# its way given no longer (1) or not read once it is there (1), any other given two seconds more (1), no second
+# kept to read what was pressed (1), the time to ask counted as the page's (1), what the page asks for under the
 # press's limit (3), a press that failed not waited out (1), and frames read one after another (1).
 #   AND A PAGE THAT IS BUSY TAKES A PRESS LATE. The second of quiet was counted from when the press was sent, so
 # a page busy for longer sent its POST after it, with nobody asked. Now it is counted from when the page has
@@ -47544,7 +47545,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
