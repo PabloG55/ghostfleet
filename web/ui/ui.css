@@ -1540,11 +1540,16 @@ button.nav:hover { background: var(--panel2); }
 .as-ask .grow { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
 .as-ask-btns { display: inline-flex; gap: 6px; }
 /* An answer that has just come up waits (ui.jsx useStill): aria-disabled, looking as a disabled one
-   does. Here and not on every .btn: a ghost's answered choice is aria-disabled and stays lit. */
-.as-ask .btn[aria-disabled=true] { opacity: .45; }
-.as-ask .btn[aria-disabled=true]:hover { border-color: var(--line); background: var(--panel2); }
+   does: here, in a new passkey's notice and in a session's request for a secret, whose ✕ is an answer
+   too. Not on every .btn, because aria-disabled is not always a wait: the colour chosen in a ghost's
+   introduction carries it as a choice already made, and is the one of its row that stays lit
+   (ghosts.css, which dims a ghost's own answers that wait). */
+:is(.as-ask, .enrol-notice, .secret-request) .btn[aria-disabled=true], .modal .x[aria-disabled=true] { opacity: .45; }
+:is(.as-ask, .enrol-notice, .secret-request) .btn[aria-disabled=true]:hover { border-color: var(--line); background: var(--panel2); }
+.secret-request .btn.ghost[aria-disabled=true]:hover { background: transparent; }
 .as-ask .btn.primary[aria-disabled=true]:hover { border-color: var(--cyan); background: var(--cyan); }
-.as-ask .btn[aria-disabled=true]:active { transform: none; }
+:is(.as-ask, .enrol-notice, .secret-request) .btn[aria-disabled=true]:active { transform: none; }
+.modal .x[aria-disabled=true]:hover { color: var(--dim); background: none; }
 .console { display: flex; flex-direction: column; gap: 10px; }
 .console-row { display: flex; gap: 8px; }
 .console-row .mic { flex: 1 1 auto; }

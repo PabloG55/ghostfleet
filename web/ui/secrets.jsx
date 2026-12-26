@@ -2,16 +2,20 @@
 // arguments, or keep them in usePoll/useKeptReads, storage, a toast or a chat draft.
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { Modal, Btn, usePoll, Confirm, toast } from './ui.jsx';
+import { Modal, Btn, usePoll, Confirm, toast, useStill } from './ui.jsx';
 import { t, locale } from './i18n.js';
 
-function SecretAnswer({ row, part, onDone }) {
+// CLOSING THE SHEET IS A DECLINE, so its ✕, Esc and a tap anywhere beside it are answers as much as the
+// button is, and none is taken from a request that has just come up (`wait`, ui.jsx useStill): it opens by
+// itself, and with its dark over the whole page the next tap on anything told the session no. What is typed
+// does not wait: a Save with nothing in the box sends nothing.
+function SecretAnswer({ row, part, wait, onDone }) {
   const input = useRef(null);
   const working = useRef(false);
   const [show, setShow] = useState(false), [busy, setBusy] = useState(''), [error, setError] = useState('');
   useEffect(() => { const field = input.current; return () => { if (field) field.value = ''; }; }, []);
   const finish = async (decline) => {
-    if (working.current) return;
+    if (working.current || (decline && !wait.take())) return;
     const value = decline ? undefined : input.current?.value;
     if (!decline && !value) { setError('required'); input.current?.focus(); return; }
     working.current = true;
@@ -21,7 +25,8 @@ function SecretAnswer({ row, part, onDone }) {
     catch { setError('failed'); }
     finally { working.current = false; setBusy(''); }
   };
-  return <div class="secret-request"><Modal sheet title={t('secrets.request')} onClose={() => finish(true)}>
+  const notReady = wait.still ? undefined : 'true';
+  return <div class="secret-request"><Modal sheet title={t('secrets.request')} notReady={notReady} onClose={() => finish(true)}>
     <form class="secret-form" onSubmit={e => { e.preventDefault(); finish(false); }} autoComplete="off" aria-busy={!!busy}>
       <div class="secret-body">
         <div><code class="secret-name">{row.name}</code><p class="secret-meta">{t('secrets.asker', { session: row.sock ? `${row.sock}/${row.session}` : row.session })}{row.host_key ? ` · ${row.host}` : ''}</p></div>
@@ -37,7 +42,7 @@ function SecretAnswer({ row, part, onDone }) {
         <p id="secret-feedback" class={`secret-feedback${error ? ' err' : ''}`} role="status">{error ? t(`secrets.${error}`) : ''}</p>
       </div>
       <footer class="row">
-        <Btn type="button" kind="ghost secret-decline" onClick={() => finish(true)} disabled={!!busy}>{t(busy === 'decline' ? 'secrets.declining' : 'secrets.decline')}</Btn>
+        <Btn type="button" kind="ghost secret-decline" onClick={() => finish(true)} disabled={!!busy} aria-disabled={notReady}>{t(busy === 'decline' ? 'secrets.declining' : 'secrets.decline')}</Btn>
         <Btn type="submit" kind="primary" disabled={!!busy}>{t(busy === 'save' ? 'secrets.saving' : 'common.save')}</Btn>
       </footer>
     </form>
@@ -48,7 +53,9 @@ function Requests({ part }) {
   const [done, setDone] = useState([]);
   const key = r => `${r.host_key || ''}/${r.id}`;
   const row = data?.pending?.find(r => !done.includes(key(r)) && r.expires > Date.now());
-  return row ? <SecretAnswer key={key(row)} row={row} part={part} onDone={() => { setDone(a => [...a, key(row)]); reload(); }} /> : null;
+  // Counted here, which stays, and not in the sheet, which is a new one for each request.
+  const wait = useStill(row ? key(row) : null);
+  return row ? <SecretAnswer key={key(row)} row={row} part={part} wait={wait} onDone={() => { setDone(a => [...a, key(row)]); reload(); }} /> : null;
 }
 export function SecretRequests() {
   const part = useFleet().secrets;

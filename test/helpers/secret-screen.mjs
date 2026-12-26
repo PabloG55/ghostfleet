@@ -196,6 +196,8 @@ try {
     return Math.abs(footer.getBoundingClientRect().top - top) < 1 && page === document.scrollingElement.scrollTop && field.top >= 0 && field.bottom <= top && top < innerHeight;
   });
   await capture('375-long-request');
+  // Once it takes an answer (web/ui/ui.jsx useStill, which sheets-wait-check.mjs asks about).
+  await until(() => browser.evaluate(() => document.querySelector('.secret-decline').getAttribute('aria-disabled') !== 'true'));
   await browser.evaluate(() => document.querySelector('.secret-decline').click());
   results.set(labels[1], results.get(labels[1]) && pinned && (await long).code === 3);
 } catch (e) { console.error(e.message); }

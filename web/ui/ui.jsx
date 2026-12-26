@@ -258,8 +258,9 @@ export function useRequest(scope, key, active = true) {
 // place, one that moves up because the one above it was answered: each puts its Yes under a finger that
 // was already tapping something else. Live at once, that Yes was given to a command nobody had read:
 // 90 taps on one spot answered five requests in the list, one after the other. So every place that
-// takes an answer (asks.jsx, session.jsx, assistant.jsx, and a ghost's cards in ghosts.jsx) asks this
-// first. The native client has the same wait with the same two numbers.
+// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, and in ghosts.jsx a
+// ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
+// same two numbers.
 //   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
 // waits ARRIVE_MS, and SETTLE_MS when it takes the place of another one that was there a moment ago:
 // that finger was aiming at something. A moment, and not only the draw before, because a sheet whose
@@ -353,7 +354,9 @@ export function useStill(place, card = null) {
 // above its box, so the form stays where it is under it, comes back as it was when it is answered,
 // and leaves with it when both go at once (motion.js leaveFrom pictures the outer one, the inner
 // with it). Esc closes the top one only.
-export function Modal({ title, onClose, children, wide, sheet = false, over = null }) {
+//   `notReady` ('true') is a sheet whose closing is itself an answer, while it waits (secrets.jsx, useStill):
+// its ✕ is drawn and announced as every answer that waits is. What refuses the close is onClose.
+export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined }) {
   const box = useRef(null);
   useLayoutEffect(() => {
     if (!sheet) return;
@@ -389,7 +392,7 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
   return (
     <div ref={scrim} class={`scrim${sheet ? ' sheet-scrim' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} class={`modal${wide ? ' wide' : ''}${sheet ? ' sheet' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={sheet ? -1 : undefined}>
-        <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} onClick={onClose}><Icon name="close" /></button></header>
+        <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} aria-disabled={notReady} onClick={onClose}><Icon name="close" /></button></header>
         {children}
       </div>
       {over}

@@ -20,6 +20,8 @@ A request that comes up under a finger already tapping put its Yes under that fi
 
 So the answers wait (`useStill` in `web/ui/ui.jsx`): 0.7 s when a request arrives, and 1.5 s when it takes the place of another one, which includes a card in the list that moved because another was answered, arrived, or gained the line that says its answer was refused. A press during the wait does not answer and starts it again, wherever on the page it lands, so only a tap after a pause answers. The wait is decided in the render that draws the request, so there is no frame in which it takes a tap. It covers every answer, No included, and Enter on a focused one; waiting answers are dimmed and `aria-disabled`, so they keep the focus and are announced as unavailable. The native client waits the same way with the same two numbers.
 
+The other sheets that open by themselves wait the same way: a new passkey (*That was me*, *Remove it*), a session that needs a secret, and a ghost a teammate shares (*Accept*, *Decline*). Closing the secret's sheet declines it, so its ✕, Esc and a tap beside it wait too; closing the other two answers nothing and does not wait, nor does a secret that is typed and saved.
+
 The chat, the list and the assistant's proposals ask the same hook, and the team app gets it with the shared chat. `node test/helpers/asks-wait-check.mjs` runs the tapping finger against all of them.
 
 ### A card in a ghost's chat is moved by what is around it
