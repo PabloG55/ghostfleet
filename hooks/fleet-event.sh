@@ -128,14 +128,44 @@ if [ "$EVENT" = "SessionEnd" ]; then
   # whose sock and slot are the pane's own. Not on `clear`: /clear is the owner moving the slot
   # on to a new conversation in the same process, whose own record is written a moment later.
   # Not for a nested agent, whose end is not the slot's. Written whole and renamed into place.
-  if [ -f "$FLEET_DIR/$SESSION.json" ] && [ "$_se_reason" != clear ]; then
-    jq -c --arg ts "$(date +%s)" 'select((.nested_under // null) == null and (.sock // "") != "" and (.slot // "") != "")
-      | {id: .session_id, ts: ($ts | tonumber), agent: (.agent // "claude"), sock, slot, cwd: (.cwd // ""), transcript: (.transcript // "")}' \
-      "$FLEET_DIR/$SESSION.json" 2>/dev/null > "$FLEET_DIR/.last.$$" \
-    && _se_k="$(jq -r '"\(.sock).\(.slot)"' "$FLEET_DIR/.last.$$" 2>/dev/null)" \
-    && case "$_se_k" in ''|*/*|.*) false ;; *[!A-Za-z0-9._~+-]*) false ;; *) true ;; esac \
-    && mv -f "$FLEET_DIR/.last.$$" "$FLEET_DIR/$_se_k.last"
-    rm -f "$FLEET_DIR/.last.$$" 2>/dev/null
+  #   AND WHETHER ANYBODY ASKED FOR IT. A machine shut down with sessions open lets some of them
+  # run this hook and kills the rest: the killed ones kept their record and came back as lost
+  # cards, and the ones that ended cleanly were on no screen at all. <sock>.<slot>.ended is the
+  # record as it stood, kept for lib/fleet-scan.mjs lostSessions, which draws the same card from
+  # it. Never .last: that one is the slot's resume target, rewritten by a rotation and a copy.
+  #   THE REASON CANNOT SAY WHO. Measured on 2.1.354, idle and mid-turn: /exit, ctrl-D and ctrl-C
+  # are `prompt_input_exit`, and SIGTERM, SIGHUP, kill-session, kill-pane, kill-server and a tmux
+  # server that is itself killed are all `other`. So `other` is only the start of it:
+  #   - .asked, written by a tool just before it ends a session, or .asleep, written by a sleep:
+  #     somebody meant it, and nothing is kept
+  #   - is the tmux server the pane was on still there? Gone, it took the session with it. Up is
+  #     not yet an answer (a shutdown signals both at once), so it is written down as `up` and the
+  #     reader settles it by what the server did next.
+  # Every other end of the slot removes an older .ended: that card is answered by what came after.
+  #   One jq for all of it: Claude gives every SessionEnd hook together about 1.5 seconds.
+  if [ -f "$FLEET_DIR/$SESSION.json" ]; then
+    _se_k=""; _se_last=""; _se_rec=""
+    { IFS= read -r _se_k; IFS= read -r _se_last; IFS= read -r _se_rec; } < <(jq -r --arg ts "$(date +%s)" '
+      select((.nested_under // null) == null and (.sock // "") != "" and (.slot // "") != "")
+      | "\(.sock).\(.slot)\u001f\(.pane // "")",
+        ({id: .session_id, ts: ($ts | tonumber), agent: (.agent // "claude"), sock, slot, cwd: (.cwd // ""), transcript: (.transcript // "")} | tojson),
+        (. + {ended: ($ts | tonumber)} | tojson)' "$FLEET_DIR/$SESSION.json" 2>/dev/null)
+    _se_srv="${_se_k##*@}"; _se_k="${_se_k%%$'\x1f'*}"
+    case "$_se_k" in ''|*/*|.*|*[!A-Za-z0-9._~+-]*) ;; *)
+      _se_f="${FLEET_DIR:?}/$_se_k"
+      [ "$_se_reason" = clear ] || [ -z "$_se_last" ] || {
+        printf '%s\n' "$_se_last" > "$FLEET_DIR/.last.$$" && mv -f "$FLEET_DIR/.last.$$" "$_se_f.last"; } 2>/dev/null
+      case "$_se_srv" in ''|*[!0-9]*) _se_srv="" ;; esac       # no pane on record: nothing to tell it by
+      if [ "$_se_reason" = other ] && [ -n "$_se_srv" ] && [ -n "$_se_rec" ] && [ ! -e "$_se_f.asked" ] && [ ! -e "$_se_f.asleep" ]; then
+        if kill -0 "$_se_srv" 2>/dev/null; then _se_srv=up; else _se_srv=gone; fi
+        # before the record goes: a hook cut off between the two leaves the record, which is a card too
+        { printf '%s,"server":"%s"}\n' "${_se_rec%\}}" "$_se_srv" > "$FLEET_DIR/.ended.$$" && mv -f "$FLEET_DIR/.ended.$$" "$_se_f.ended"; } 2>/dev/null
+        _dbg "SessionEnd $SESSION: nobody asked for it, and its tmux server is $_se_srv"
+      else
+        rm -f "${_se_f:?}.ended" "${_se_f:?}.asked" 2>/dev/null
+      fi ;;
+    esac
+    rm -f "${FLEET_DIR:?}/.last.$$" "${FLEET_DIR:?}/.ended.$$" 2>/dev/null
   fi
   # .wait too: a watcher waiting on this session's background job (see _wait_watch) reads
   # the file going as "the session moved on", which an ended session has.
@@ -1254,6 +1284,19 @@ fi
 # is a row, a wake, a push or a popup, and each of those would be filed for the session whose
 # environment it inherited.
 [ -z "$NESTED" ] || exit 0
+
+# A START ANSWERS THE LAST END. The slot runs again, so an end recorded for it (.ended, above) is
+# no longer a card, and an .asked nobody consumed (a stop of a session that was already dead) is
+# not about the next end. And this CONVERSATION runs again, wherever: reopened under another name
+# and later stopped, its first slot would otherwise offer it back as lost.
+if [ "$EVENT" = SessionStart ] && [ -n "$SOCK" ] && [ -n "$SLOT" ]; then
+  rm -f "${FLEET_DIR:?}/${SOCK:?}.${SLOT:?}.ended" "${FLEET_DIR:?}/${SOCK:?}.${SLOT:?}.asked" 2>/dev/null
+  for _ef in "$FLEET_DIR"/*.ended; do
+    [ -f "$_ef" ] || continue
+    _el=""; IFS= read -r _el < "$_ef"
+    case "$_el" in *"\"session_id\":\"$SESSION\""*) rm -f "${_ef:?}" 2>/dev/null ;; esac
+  done
+fi
 
 # The pane as plain text with every DIM run removed — lib/undim.awk, shared with
 # fleet-hibernate's draft check, which the same suggestion fooled. Resolved through the hook's

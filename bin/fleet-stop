@@ -256,6 +256,9 @@ fi
 # stopped it is the failure this exists to prevent. Names are reused, so these stay few.
 mkdir -p "$FLEET_DIR" 2>/dev/null
 date +%s > "$FLEET_DIR/$SOCK.$SESSION.stopped" 2>/dev/null
+# ...and to the session's own SessionEnd, which cannot tell this kill from a computer shutting
+# down (hooks/fleet-event.sh): without it the stopped session came back as a lost card.
+: > "$FLEET_DIR/$SOCK.$SESSION.asked" 2>/dev/null
 
 # 2) kill the tmux session (this is what removes it from fleet-list / the grid)
 if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
@@ -290,6 +293,8 @@ if [ "$SESSION" != master ] && command -v node >/dev/null 2>&1 && [ -f "$LIB/led
 fi
 
 # 3) clear its fleet state so nothing stale lingers
+# .ended IS a lost card (lib/fleet-scan.mjs): dismissing one is this command, and it goes for good.
+rm -f "${FLEET_DIR:?}/${SOCK:?}.${SESSION:?}.ended" 2>/dev/null
 rm -f "$FLEET_DIR/$SOCK.$SESSION.parked" "$FLEET_DIR/$SESSION.parked" \
       "$FLEET_DIR/$SOCK.$SESSION.sched"  "$FLEET_DIR/$SESSION.sched"  \
       "$FLEET_DIR/$SOCK.$SESSION.owner" 2>/dev/null

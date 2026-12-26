@@ -6,11 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
-**Installing no longer leaves the shared MCP server stopped.** On a Mac, an update could leave every session's
-fleet tools failing to connect until something happened to start the server again, and said nothing. The service
-now keeps the same file whichever session installs it, so an install that changes nothing restarts nothing; a
-restart waits for the old server to go and tries again if refused; and if it still does not answer, the install
-says so in one line with the command that starts it. The Telegram service gets the same two fixes.
+**A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
+ends some sessions properly, and those had no card anywhere: not on the grid, not on the phone, not in
+`fleet-list`. You had to remember the name. They now get the same lost card, for the same seven days, and pressing
+it reopens them. A session you ended yourself does not: `/exit`, a stop, a sleep, a restart and a switch of agent
+leave no card, and neither does an end nobody can explain. It counts from this version on. And one status file cut
+short, by a power cut say, no longer stops `fleet-restart` from reading the others.
 
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
@@ -114,6 +115,12 @@ question, and only a computer that answers neither is shown as gone: some four s
 and at once when it refuses the connection. A slow one keeps its projects and ghosts on the screen from its
 last good answer. And fleet-serve no longer stops when its own computer is overloaded: a fleet-digest that
 ran out of time ended it, and so could an update check or a web terminal there was no memory to start.
+
+**Installing no longer leaves the shared MCP server stopped.** On a Mac, an update could leave every session's
+fleet tools failing to connect until something happened to start the server again, and said nothing. The service
+now keeps the same file whichever session installs it, so an install that changes nothing restarts nothing; a
+restart waits for the old server to go and tries again if refused; and if it still does not answer, the install
+says so in one line with the command that starts it. The Telegram service gets the same two fixes.
 
 **Two messages sent at the same moment can no longer swap.** Two sends to two sessions of one project,
 or a send and a scheduled message, could cross: one session got the other's message and the other got

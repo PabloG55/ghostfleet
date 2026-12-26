@@ -192,6 +192,7 @@ if [ -n "$INTO" ]; then
   old_cwd="$(tmux -u -L "$SOCK" display-message -t "$INTO" -p '#{pane_current_path}' 2>/dev/null)"
   [ "$old_cwd" = "$CWD" ] || echo "fleet-open: note — '$INTO' sits in $old_cwd but this conversation belongs to $CWD; opening it in $CWD" >&2
   name="$INTO"
+  : > "$FLEET_DIR/$SOCK.$INTO.asked" 2>/dev/null     # asked for, not a shutdown (hooks/fleet-event.sh)
   tmux -L "$SOCK" kill-session -t "$INTO" 2>/dev/null
   echo "fleet-open: replacing '$INTO' (its previous conversation is still on disk)"
 else
