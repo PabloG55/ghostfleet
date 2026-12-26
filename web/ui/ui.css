@@ -939,7 +939,9 @@ textarea { resize: vertical; }
 .modal.wide { max-width: 640px; }
 .modal > .ask { margin: 0; padding: 16px 18px; border: 0; background: none; }
 .modal header { display: flex; justify-content: space-between; align-items: center; padding: 16px 18px 0; }
-.modal header h2 { font-size: 17px; }
+/* Its margin is said here because a sheet can be opened from inside a page that spaces its own headings: a stack's
+   and the Requests page's (.fleet-extra h2) made the head of a request 64 px high, against 41 in a chat. */
+.modal header h2 { margin: 0; font-size: 17px; }
 .modal .x { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 16px; }
 /* The machine beside another machine's project, wherever its name is drawn (ProjectName). */
 small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing: 0; }

@@ -34331,6 +34331,8 @@ if [ -d "$ROOT/web" ]; then
   #   - stackChecks: all 13 rows failed on the original source: groups were cards with messages,
   #     the picker scrolled its action away, desktop kept a member bar, columns said No data,
   #     and Terminal/Editor navigated away instead of pausing and resuming inside a column.
+  #     Its later rows, on the client before them: a request's sheet had a head 64 px high in a stack and 41 in
+  #     a chat.
   #   - realStackChecks: the real phone client left three rows red before the follow-up fixes:
   #     metadata spread across the row, no project at the scroll edge, and wrapped composer hints.
   #   - a message sent from up a conversation (send-scroll.mjs): on the client before it, the
@@ -34366,7 +34368,7 @@ if [ -d "$ROOT/web" ]; then
     # 278 rows when the rebuilt features above were added, 283 with the empty pages, 286 with
     # the session's tab row, 296 with the chat's end and the project's header, 297 with the
     # row that says the cold open is a load of its own.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PHC/out")" -ge 590 ] && echo yes || echo "no: $(wc -l < "$PHC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PHC/out")" -ge 592 ] && echo yes || echo "no: $(wc -l < "$PHC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PHC/out"

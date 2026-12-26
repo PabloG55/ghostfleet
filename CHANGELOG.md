@@ -69,6 +69,8 @@ went to the end.
 as closed, in red, and as opened when it came back. Now nothing is said until it is known. The ghost ship stands at
 a project that is on the map, under its name: it used to stay over nothing once a project's last session closed.
 
+**A request in a stack has the head it has in a chat.** It was half as high again.
+
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
 Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from

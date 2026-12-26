@@ -39,13 +39,16 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
         fleet.grid=async()=>({cards:cards()});
         fleet.session=async()=>({messages:[{role:'user',text:'Check the queue',ts:Date.now()/1000}]});
         fleet.pane=async()=>({pane:'Ready for the next task'});
+        window.fleet=fleet;
         fleet.canTerm=()=>true;
         fleet.termOpen=async(project,kind)=>{log('termOpen',project,kind);return {ticket:'fixture',session:'_'+kind+'-'+project};};
         fleet.termSocket=()=>{log('termSocket');const ws={readyState:0,send(){},close(){log('termClose');this.readyState=3;}};setTimeout(()=>{if(ws.readyState===3)return;ws.readyState=1;ws.onopen?.();for(const t of ['hello','ready'])ws.onmessage?.({data:JSON.stringify({t,session:'_term-acme-web'})});ws.onmessage?.({data:new TextEncoder().encode('Fixture terminal ready').buffer});},20);return ws;};
       });
     };
     const shot = async name => { if (shots) { fs.mkdirSync(shots,{recursive:true}); const r=await b.call('Page.captureScreenshot',{format:'png'}); fs.writeFileSync(path.join(shots,name+'.png'),Buffer.from(r.data,'base64')); } };
-    for (const width of [390,1280]) {
+    // STACKS_PART=sheet asks only those rows, while working on them; without it, all of them.
+    const only = process.env.STACKS_PART || '';
+    if (!only) for (const width of [390,1280]) {
       await b.viewport(width,844);
       await boot();
       await go('picker');
@@ -79,6 +82,24 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
         return groups.length===5 && groups.every(g=>g.open && g.querySelectorAll('.stack-choice').length===1 && g.querySelector('summary').textContent.includes('18 sessions'));
       }));
     }
+    // ── a sheet inside a stack is the sheet of a chat ──
+    const ASK={kind:'permission',tool:'Bash',command:'npm publish --dry-run',question:'Do you want to proceed?',options:[{n:'1',label:'Yes'},{n:'2',label:'No'}],fingerprint:''};
+    const away=()=>b.evaluate(()=>{location.hash='/';});
+    if (!only || only==='sheet') for (const width of [390,1280]) {
+      await b.viewport(width,844); await boot();
+      const head=async route=>{
+        // A request of its own for each: one already seen is not opened again by itself, it is offered by a button.
+        await away(); await sleep(200); await b.evaluate(ask=>{window.fleet.pane=async()=>({pane:'',prompt:ask});},{...ASK,fingerprint:route}); await go(route);
+        await until(()=>!!document.querySelector('.modal > header'));
+        await until(()=>document.getAnimations().every(a=>a.effect.getTiming().iterations===Infinity || a.playState==='finished'));
+        return b.evaluate(()=>{const h=document.querySelector('.modal > header'),t=h?.querySelector('h2');return h?[Math.round(h.getBoundingClientRect().height),getComputedStyle(t).margin,getComputedStyle(t).fontSize]:'no sheet';});
+      };
+      const chat=await head('session'), stacked=await head('stack');
+      is(width+' stack: a request\'s sheet has the head it has in a chat, as high',[true,chat],[chat[0]>20,stacked]);
+      await shot(width+'-stack-sheet');
+    }
+    if (only) return rows;
+    await boot();
     await b.viewport(1280,844);
     await go('session');
     const status=await b.evaluate(()=>document.querySelector('.sess-title .pill')?.textContent.trim() || '(missing status)');
