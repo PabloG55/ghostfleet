@@ -14501,7 +14501,7 @@ is "...nor one in a comment"                     "0" "$(printf '# %s=1 was the b
 # ── what made the suite green on a developer's Mac stays made ────────────────
 # A MERGE UNDID IT AND NOTHING SAID SO. A branch resolved against an old base put back the
 # version of three files from before a fix landed: the process-table read lost its buffer,
-# the build's region-comment rewrite lost the symlinked layout, and the park rows went back
+# the build's module-label rewrite lost the symlinked layout, and the park rows went back
 # to fixed sleeps. CI stayed green through all of it, because every one of those failures
 # needs a busy machine or a worktree to show, and CI is neither. So these rows pin the
 # fixes THEMSELVES, in a form that fails on a quiet runner too — each one was watched red
@@ -14521,7 +14521,7 @@ is "slot-claim reads the process table with a buffer of at least 64 MB" "yes" \
       const v = m[1].split("*").reduce((a, b) => a * Number(b.trim()), 1);
       console.log(v >= 64 * 1024 * 1024 ? "yes" : `${v} bytes`);' "$ROOT/lib/slot-claim.mjs" 2>&1)"
 # 2. The rewrite. A worktree's node_modules is a symlink, vite follows it and labels each
-# region by the path relative to the root, so the committed bundle and a rebuild in a
+# module by the path relative to the root, so the committed bundle and a rebuild in a
 # worktree differ in comment lines only — and the row that compares them is red in every
 # worktree and green on CI, which has no symlink. Asked of the plugin itself, on the three
 # layouts, plus a code line that mentions node_modules and must be left alone.
@@ -14530,19 +14530,19 @@ VREG="$(cd "$ROOT" && node --input-type=module -e '
   const p = cfg.plugins.flat().find((x) => x && x.name === "normalise-node-modules-paths");
   if (!p) { console.log("no normalise-node-modules-paths plugin"); process.exit(); }
   const code = [
-    "//#region ../acme-api/node_modules/preact/dist/preact.module.js",
-    "//#region node_modules/.pnpm/preact@10.29.8/node_modules/preact/hooks/dist/hooks.module.js",
-    "//#region node_modules/preact/dist/preact.module.js",
+    "// ../acme-api/node_modules/preact/dist/preact.module.js",
+    "// node_modules/.pnpm/preact@10.29.8/node_modules/preact/hooks/dist/hooks.module.js",
+    "// node_modules/preact/dist/preact.module.js",
     "const where = \"../acme-api/node_modules/preact\";",
   ].join("\n");
   const r = p.renderChunk(code);
   console.log(r === null ? code : r.code);' 2>&1)"
-is "vite: a symlinked node_modules region is written as the flat path" \
-   "//#region node_modules/preact/dist/preact.module.js" "$(sed -n 1p <<< "$VREG")"
+is "vite: a symlinked node_modules label is written as the flat path" \
+   "// node_modules/preact/dist/preact.module.js" "$(sed -n 1p <<< "$VREG")"
 is "vite: ...and so is pnpm's store path" \
-   "//#region node_modules/preact/hooks/dist/hooks.module.js" "$(sed -n 2p <<< "$VREG")"
+   "// node_modules/preact/hooks/dist/hooks.module.js" "$(sed -n 2p <<< "$VREG")"
 is "vite: ...the flat one is left as it is" \
-   "//#region node_modules/preact/dist/preact.module.js" "$(sed -n 3p <<< "$VREG")"
+   "// node_modules/preact/dist/preact.module.js" "$(sed -n 3p <<< "$VREG")"
 is "vite: ...and code that names node_modules is never touched" \
    'const where = "../acme-api/node_modules/preact";' "$(sed -n 4p <<< "$VREG")"
 # 3. The park rows wait on what they assert. A fixed sleep before a capture loses the race
@@ -34597,6 +34597,29 @@ HOLLOW
       wt_out="$(node "$BOUT/tree-link/lib/client-build.mjs" --check "$BOUT/tree-link" 2>&1)"; wt_rc=$?
       is "...and refused through a symlinked path too" "1|yes" \
          "$wt_rc|$(grep -qF 'and the bytes it precaches hash to' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
+
+      # ── what the bundle says it is made of ──────────────────────────────────────────
+      # The lib/ modules phone.js bundles are build inputs, and the only list of them is the
+      # bundler's labels. A reader that no longer matches them reads an empty list: the build
+      # stands, a changed lib/ file rebuilds nothing, and the old client is served as current.
+      ( cd "$WT" && node scripts/build-client.mjs ) > "$BOUT/re3.log" 2>&1
+      wt_libs="$(sed -n 's|^// \(lib/[^ ]*\)$|\1|p' "$WT/web/phone.js")"
+      is "the bundle names the lib/ modules it was built from" "yes" "$([ -n "$wt_libs" ] && echo yes || echo no)"
+      is "...and the build is current" "fresh" "$(node "$WT/lib/client-build.mjs" --fresh "$WT" 2>&1)"
+      for f in $wt_libs; do
+        ( cd "$WT" && node scripts/build-client.mjs ) > "$BOUT/re4.log" 2>&1
+        touch -t 203001010000 "$WT/$f"
+        is "...until $f changes" "stale: $f is newer than the build" "$(node "$WT/lib/client-build.mjs" --fresh "$WT" 2>&1)"
+        touch -t 200001010000 "$WT/$f"
+      done
+      # An installed vite older than the pin (a node_modules kept across an update) labels the
+      # modules the old way. Refused, with the command that fixes it, and never called current.
+      sed 's|^// \([^ ]*/[^ ]*\)$|//#region \1|' "$WT/web/phone.js" > "$BOUT/old.js" && cp "$BOUT/old.js" "$WT/web/phone.js"
+      wt_out="$(node "$WT/lib/client-build.mjs" --check "$WT" 2>&1)"; wt_rc=$?
+      is "a bundle labelled by an older vite is refused" "1" "$wt_rc"
+      is "...saying what to install" "yes" "$(grep -qF 'older vite than package.json pins' <<< "$wt_out" && grep -qF 'pnpm install --dir' <<< "$wt_out" && echo yes || echo "no: $wt_out")"
+      is "...and is never current" "stale: web/phone.js does not say what it bundled" \
+         "$(node "$WT/lib/client-build.mjs" --fresh "$WT" 2>&1)"
     else
       bad "$WB" "a build" "refused: $(tail -3 "$BOUT.log" 2>/dev/null | tr '\n' ' ')"
     fi
