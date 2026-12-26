@@ -469,7 +469,10 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
   // a Cancel or a Save inside it, or the screen that drew it. It is gone from the page at the close,
   // so the next tap reaches what was under it; only its picture is still going.
   useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
-  useEffect(() => {
+  // IT HEARS ITS KEY FROM THE STEP THAT DRAWS IT, as it covers from there. An ordinary effect runs after the next
+  // frame, or 35 ms: for that long a sheet was in the page, had the focus, and an Esc went nowhere. So do the y of
+  // a Confirm, a picture's Esc (viewer.jsx) and a list's (select.jsx).
+  useLayoutEffect(() => {
     const k = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && onTop(scrim.current)) { e.preventDefault(); onClose(); } };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
@@ -502,7 +505,7 @@ export function Confirm({ title, body, action, danger, typed, sheet, onYes, onCl
   const yes = async () => { setBusy(true); try { await onYes(); onClose(); } finally { setBusy(false); } };
   const wait = useStill('question', null, false);
   const live = useRef(); live.current = { yes, busy, take: wait.take };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typed) return;
     const k = (e) => {
       if ((e.key !== 'y' && e.key !== 'Y') || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || typingIn(e.target)) return;

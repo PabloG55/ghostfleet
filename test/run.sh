@@ -32530,7 +32530,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
 else
   is "covered panels helper ran headlessly" "0" "$rc"
   cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
-  is "...and produced its rows (it prints 94)" "yes" "$([ "${cwp_n:-0}" -ge 94 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 102)" "yes" "$([ "${cwp_n:-0}" -ge 102 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWP_D/rows"

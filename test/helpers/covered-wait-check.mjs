@@ -37,7 +37,8 @@
 //     whether what they answer is on top;
 //   - a question ("Stop the session") waits 1.5 s too once what was over it goes, for y and for a tap, and not
 //     as it comes up: the owner's own press opened it, and the next one is taken at once;
-//   - Esc closes the one on top, and only that one, in whichever order they came.
+//   - Esc closes the one on top, and only that one, in whichever order they came. From the moment it is in the
+//     page, with nothing let through to what is under it.
 //
 // AND OF WHAT A PAGE HEARS AND KEEPS (PART=page):
 //   - the Requests page: one tap on an option answers for good, so a card that comes up, moves up into the
@@ -229,14 +230,17 @@ try {
     };
     const cover = async (secret = SECRET) => { await b.evaluate((x) => { __top.keys = [x]; __top.hold = {}; return true; }, secret); await secretUp(); };
     // A picture of the owner's own, attached and opened: the one thing drawn over a secret's sheet everywhere.
-    const picture = async () => {
+    const attached = async () => {
       await must('the box', () => !!document.querySelector('.composer textarea'));
       await b.evaluate(async () => {
         const c = document.createElement('canvas'); c.width = 40; c.height = 30; c.getContext('2d').fillRect(0, 0, 40, 30);
         const d = new DataTransfer(); d.items.add(new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'plan.png', { type: 'image/png' }));
         document.querySelector('.composer textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return true;
       });
-      await must('the attached picture', () => !!document.querySelector('.composer .att-view:not(.att-why)')); await b.evaluate(() => { document.querySelector('.composer .att-view').click(); return true; });
+      await must('the attached picture', () => !!document.querySelector('.composer .att-view:not(.att-why)'));
+    };
+    const picture = async () => {
+      await attached(); await b.evaluate(() => { document.querySelector('.composer .att-view').click(); return true; });
       await must('the picture, open', () => !!document.querySelector('.viewer')); await settled();
     };
     const covered = async (k, more = {}) => {
@@ -552,6 +556,33 @@ try {
       {
         await uncovered(chat); await still(); await cover(); await key('Escape'); await sleep(200);
         is(`${w}, Esc on a request for a secret that has just come up: it still waits, and nothing under it closes either`, [[CHAT_ASKS, KEYS], []], [await open(), await b.evaluate(() => __top.all())]);
+      }
+      {
+        // IN THE MOMENT IT IS IN THE PAGE, before a frame or a timer: a press by the clock lands there now and then,
+        // where nothing moves (reduced motion) and the first frame is late. So it is made from the page, as the node
+        // comes in. What is under it is covered from that step on, and it hears its own key from there too.
+        const inTheMoment = async (sel, keys, go, ...a) => {
+          await b.evaluate((q, ks) => {
+            __top.pressed = false; const o = new MutationObserver(() => {
+              if (!document.querySelector(q)) return; o.disconnect();
+              for (const k of ks) (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+              __top.pressed = true;
+            }); o.observe(document, { childList: true, subtree: true }); return true;
+          }, sel, keys);
+          await b.evaluate(go, ...a); await must(`${sel}, and the press in that moment`, () => __top.pressed); await sleep(300);
+        };
+        await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await inTheMoment('.notice-answers', ['1', 'Escape'], () => { __top.hold = {}; return true; });
+        is(`${w}, a passkey notice in the moment it comes up over a chat's request: 1 answers nothing, and Esc closes the notice and not the request`, [[CHAT_ASKS], []], [await open(), await under()]);
+        await load({}, '/p/acme-api'); const NEW = en['project.newSession']; await must('New session', (x) => [...document.querySelectorAll('.page button')].some(n => n.textContent.trim() === x), NEW);
+        await b.evaluate((x) => { [...document.querySelectorAll('.page button')].find(n => n.textContent.trim() === x).click(); return true; }, NEW); await must('its list', () => !!document.querySelector('.modal button.select')); await settled();
+        await b.evaluate(() => { const n = document.querySelector('.modal textarea'); n.value = 'a task'; n.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelector('.modal button.select'); s.focus(); return true; });
+        await inTheMoment('.select-list', ['Escape'], () => { document.querySelector('.modal button.select').click(); return true; });
+        is(`${w}, a list in the moment it opens in New session: Esc closes the list, and the sheet stays with what was typed in it`, [false, 'a task'], [await there('.select-list'), await b.evaluate(() => document.querySelector('.modal textarea')?.value ?? 'no sheet')]);
+        await load({ on: STOP }, '/p/acme-api/s/docs-pass'); await must('More', () => !!document.querySelector('.more-btn')); await settled(); await tap(await middle('.more-btn')); await must('the menu', (x) => [...document.querySelectorAll('.menu button')].some(n => n.textContent.trim() === x), en['sess.stopMenu']);
+        await inTheMoment(STOP, ['y'], (x) => { [...document.querySelectorAll('.menu button')].find(n => n.textContent.trim() === x).click(); return true; }, en['sess.stopMenu']);
+        is(`${w}, "Stop the session" in the moment it opens: y stops it, once`, 1, await stops());
+        await quiet(); await attached(); await inTheMoment('.viewer', ['Escape'], () => { document.querySelector('.composer .att-view').click(); return true; });
+        is(`${w}, a picture in the moment it opens: Esc closes it`, false, await there('.viewer:not([data-leaving])'));
       }
       if (w <= 900) {
         await beneath(chat, PANELS.assistant); await b.evaluate(() => { document.activeElement?.blur(); return true; }); await key('Escape'); await sleep(300);
