@@ -31,6 +31,11 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
+closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
+way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
+closes at once, and so does the first tap on a sheet you opened yourself.
+
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
@@ -52,7 +57,20 @@ explanation arrives over them.
 **A note on a review is kept, marked or not.** A note typed before Approve, Reject or a step's mark showed "Saved"
 and was gone at the next visit. It is kept now, on a computer connected to this one too once both are updated, and
 the review still counts as not reviewed until you mark it. `fleet-shots --check` prints the note beside "not
-reviewed", so whoever waits for the review reads it.
+reviewed", so whoever waits for the review reads it. And when the other computer is not updated yet and drops the
+note, the page says it was not kept, and why, where it said "Saved".
+
+**A file that did not reach the computer is not lost without a word.** A message whose attached file had failed to
+upload came back after a reload with no note about it, and Send sent the words "[Image 1]". It is told now, like any
+file a reload loses. And a file you attach again stays where you put it when you leave the chat and come back; it
+went to the end.
+
+**The live map tells only what happened.** When a paired computer stopped answering, each of its sessions was told
+as closed, in red, and as opened when it came back. Now nothing is said until it is known. The ghost ship stands at
+a project that is on the map, under its name: it used to stay over nothing once a project's last session closed.
+
+**Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
+400". And a request in a stack has the same head as in a chat: it was half as high again.
 
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in

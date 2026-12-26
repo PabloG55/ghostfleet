@@ -49,9 +49,19 @@
 //     however the review was opened;
 //   - a note on a review with no mark is there at the next visit, and marks nothing.
 //
+// AND OF WHAT IS NOT LOST OR SAID WRONGLY (PART=said):
+//   - a new passkey's notice opens by itself, so a finger already tapping beside it or where its cross comes does
+//     not close it unread: both wait as its answers do, and Esc, which is no stray tap, closes it at once;
+//   - a file that never went up is told after a reload as one that did, and its marker is not sent as words; a
+//     file attached again keeps its place in the message when the chat is left and come back to;
+//   - a review says "Saved" only of what the other computer kept, and a mark taken off that still stands there
+//     could not be saved, whatever became of a note;
+//   - the map says a session closed or opened when it did, not when its computer stopped answering or came back,
+//     and its ghost ship stands at a project that is on it, under that project's name.
+//
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
-// width. PART=sheets, PART=panels, PART=page: one part.
+// width. PART=sheets, PART=panels, PART=page, PART=said: one part.
 import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -73,7 +83,9 @@ const LINES = {
     ['export async function answerNotice(id, answer, assertion = null) {', 'if (window.__top) return window.__top.answer(id, answer);'],
     ['export async function getSecrets() {', 'if (window.__top) return window.__top.secrets();'],
     ['export async function answerSecret(body) {', "if (window.__top) return window.__top.answer(body.id, body.decline ? 'decline' : body.value);"],
-    ['export async function attach(project, session, file) {', "if (window.__top) return { ok: true, path: '/tmp/plan.png' };"],
+    ['export async function attach(project, session, file) {', "if (window.__top) return window.__top.attach();"],
+    ["export async function getGrid(project, sub = '', { fresh = false } = {}) {", 'if (window.__top?.grids) return { project, sub: null, counts: {}, cards: window.__top.grids[project] || [], free_worktrees: [] };'],
+    ['export async function postShotsVerdict(body) {', 'if (window.__top?.older) return window.__top.older(body);'],
     ['export async function ghostVerb(verb, body, assertion = null) {', 'if (window.__top) return window.__top.verb(verb, body);'],
   ],
   'phone.js': [['passkeySetup: {', null, '...window.__top?.team,']],
@@ -121,6 +133,19 @@ const install = () => {
   const real = window.fetch.bind(window), wait = (ms) => new Promise(r => setTimeout(r, ms));
   const S = window.__top = { prompt: null, waiting: null, asks: [], pending: [], passkeys: [], keys: [], offers: [], holds: [], ghostAsks: [], hold: {}, sent: [], presses: [], on: null, lost: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('top.stub') || '{}')); } catch {}
+  // A second computer, paired and answering ('online') or silent ('offline'): api.js reads which at every read.
+  if (S.paired) try { localStorage.setItem('gf.fixture.paired', S.paired); } catch {}
+  // An upload the server took, or one that did not get there.
+  S.attach = async () => { if (S.refuse) throw new Error('Failed to fetch'); return { ok: true, path: '/tmp/plan.png' }; };
+  // A computer from before #509 (lib/shots.mjs cleanVerdict as it was): a note with no mark is dropped, the answer
+  // says what it kept, and a state with nothing left in it is refused.
+  if (S.older) S.older = async (body) => {
+    S.sent.push(body);
+    if (body.flow) return { ok: true, verdict: { flow: body.flow.v ? body.flow : null, chapters: body.chapters }, state: { label: 'NOT REVIEWED' } };
+    const kept = Object.fromEntries(Object.entries(body.state).filter(([, x]) => x.v));
+    if (Object.keys(body.state).length && !Object.keys(kept).length) throw Object.assign(new Error('no usable verdicts in that state'), { body: { ok: false, text: 'no usable verdicts in that state' } });
+    return { ok: true, verdict: kept, state: { label: 'NOT REVIEWED' } };
+  };
   const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
   const read = async (key) => { while (S.hold[key]) await wait(20); return S[key].slice(); };
   S.answer = async (id, answer) => { S.sent.push(`${id}=${answer}`); await wait(60); for (const k of ['passkeys', 'keys', 'offers']) S[k] = S[k].filter(x => x.id !== id); return { ok: true, text: 'Done.' }; };
@@ -377,6 +402,116 @@ try {
         }
       }
       if (PART === 'page') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
+      if (!PART || PART === 'said') {
+        // ── a sheet that opens by itself, under a finger already tapping ─────────────────────────
+        const NOTICE = en['notice.title'], CROSS = '[role=dialog]:has(.enrol-notice) > header .x', KEY = [{ ...PASSKEY, id: 'top' }];
+        const arriving = async () => { await load({ passkeys: KEY, hold: { passkeys: true }, on: CROSS }, '/'); await sleep(300); await settled(); };
+        const lands = async () => { await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); };
+        const crossReady = () => until((q) => { const n = document.querySelector(q); return !!n && __top.live(n); }, CROSS);
+        const beside = touch ? { x: w / 2, y: 60 } : { x: 60, y: h - 60 };
+        await arriving(); await lands(); const cross = await middle(CROSS); if (shots) await shot(`said-notice-${w}-waiting`);
+        // Where the sheet's facts come: on a phone it slides up from the foot, and for that long a tap there is beside it.
+        const facts = await middle('.enrol-notice .notice-facts');
+        for (const [where, p] of [['where it comes to stand', facts], ['beside it', beside], ['where its cross comes', cross]]) {
+          const r = await steady(async () => { await arriving(); return await drum(p, () => { __top.hold = {}; return true; }) ? { left: [await open(), await b.evaluate(() => __top.all())] } : null; });
+          is(`${w}, a new passkey's notice that comes up under a finger tapping ${where}: 45 taps neither close nor answer it`, [[NOTICE], []], r.left ?? r.answered);
+        }
+        for (const [where, p] of [['beside it', beside], ['on its cross', cross]]) {
+          await arriving(); await lands(); const live = !!await crossReady(); await tap(p); await sleep(400);
+          is(`${w}, ...and one tap ${where} after a pause closes it, and answers nothing`, [true, [], []], [live, await open(), await b.evaluate(() => __top.all())]);
+        }
+        await arriving(); await b.evaluate((q) => { const f = () => { const n = document.querySelector(q); if (n) __top.first = __top.live(n); else requestAnimationFrame(f); }; f(); return true; }, CROSS); await b.evaluate(() => { __top.hold = {}; return true; });
+        await must('the notice', () => __top.first != null); const drawnLive = await b.evaluate(() => __top.first); await key('Escape'); await sleep(300);
+        is(`${w}, ...its cross is drawn waiting in the first frame, and Esc closes it at once`, [false, []], [drawnLive, await open()]);
+        await arriving(); await lands(); await until(() => [...document.querySelectorAll('.notice-answers button')].every(__top.live)); await tap(await middle('.notice-answers button')); await must('the answer', (l) => [...document.querySelectorAll('.enrol-notice footer .btn')].some(n => n.textContent === l), en['common.close']);
+        await settled(); await tap(await middle(CROSS)); await sleep(400); is(`${w}, ...and once it is answered its cross closes it at the first tap`, [['top=mine'], []], [await b.evaluate(() => __top.all()), await open()]);
+
+        // ── a draft whose files a reload dropped ─────────────────────────────────────────────────
+        const BOX = '.session .composer textarea', words = () => b.evaluate((q) => document.querySelector(q)?.value, BOX);
+        const note = () => b.evaluate(() => (document.querySelector('.composer .att-lost')?.textContent || '').replace(/\s+/g, ' ').trim());
+        const write = (text, at) => b.evaluate((q, v, i) => { const n = document.querySelector(q); n.focus(); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); n.setSelectionRange(i, i); return true; }, BOX, text, at);
+        const paste = (state) => b.evaluate(async (q) => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; c.getContext('2d').fillRect(0, 0, 40, 30); const d = new DataTransfer(); d.items.add(new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'plan.png', { type: 'image/png' }));
+          document.querySelector(q).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return true; }, BOX).then(() => must(`a file that reads ${state}`, (x) => !!document.querySelector(`.composer .att-${x}`), state));
+        const again = async (stub = {}) => {
+          await b.evaluate((s) => { window.__old = true; sessionStorage.setItem('top.stub', s); return true; }, JSON.stringify({ on: chat.on, ...stub })); await b.call('Page.reload');
+          await until((l) => { if (window.__old) return false; const n = [...document.querySelectorAll('.auth-card button')].find(e => e.textContent.includes(l)); n?.click(); return !!n; }, en['lock.bypass']);
+          await must('the box', (q) => !!document.querySelector(q), BOX); await settled();
+        };
+        const away = async () => { await b.evaluate(() => { location.hash = '#/queue'; return true; }); await must('another page', () => !document.querySelector('.session')); await b.evaluate((r) => { location.hash = `#${r}`; return true; }, CHAT); await must('the box', (q) => !!document.querySelector(q), BOX); await settled(); };
+        const sends = async () => { await b.evaluate(() => { document.querySelector('.composer button[type=submit]').click(); return true; }); await sleep(500); return b.evaluate(() => (window.__fixtureAudit?.() || []).filter(r => r.tool === 'fleet_send').map(r => r.args.prompt)); };
+        const LOST = `${en['sess.filesLost.one']} ${en['common.ok']}`;
+        await quiet({ refuse: true }); await write('look at this', 12); await paste('err'); const had = await words(); await again();
+        if (shots) await shot(`said-draft-${w}-lost`);
+        is(`${w}, a message whose only file did not go up, after a reload: the lost file is told, and its marker is no longer in the box nor in what is sent`,
+          ['look at this [Image 1] ', 'look at this', LOST, ['look at this']], [had, await words(), await note(), await sends()]);
+        await quiet(); await write('look at this now', 12); await paste('ok'); await again(); await write(await words(), 12); await paste('ok');
+        const put = await words(); if (shots) await shot(`said-draft-${w}-again`); await away();
+        is(`${w}, a file attached again with the lost one still told, the chat left and come back to: its marker stays where it was put, and the file goes there`,
+          ['look at this [Image 1] now', 'look at this [Image 1] now', LOST, ['look at this [Image 1: /tmp/plan.png] now']], [put, await words(), await note(), await sends()]);
+
+        // ── a review on a computer that did not keep the note ────────────────────────────────────
+        const status = () => b.evaluate(() => [...document.querySelectorAll('.main p[role=status]')].map(x => x.textContent).join(' '));
+        const KEPT = en['phone.saved'], NOT = en['phone.noteNotKept'], WHY = en['phone.noteNeedsMark'];
+        const toasts = () => b.evaluate(() => [...document.querySelectorAll('.toast')].map(n => n.textContent.trim()).join(' | '));
+        const under = (q) => b.evaluate((x) => document.getElementById(document.querySelector(x)?.getAttribute('aria-describedby'))?.textContent || '', q);
+        const says = () => until((l) => { const s = [...document.querySelectorAll('.main p[role=status]')].map(x => x.textContent).join(' '); return s && s !== l ? s : null; }, en['phone.saving']);
+        // The stills have one step marked, so what goes has something to keep; with that mark taken back it has nothing, and is refused.
+        // The note alone goes on a step that never had a mark.
+        const RECORDED = '/reviews/vm/work/2026-03-05_13-20-00', STILLS = '/reviews/-/work/2026-03-05_09-30-00', FIRST = '.review-step:nth-of-type(1)', SECOND = '.review-step:nth-of-type(2)';
+        const press = (q) => b.evaluate((x) => { document.querySelector(x).click(); return true; }, q);
+        const jot = (q, v) => b.evaluate((x, text) => { const n = document.querySelector(x); n.focus(); n.value = text; n.dispatchEvent(new Event('input', { bubbles: true })); return true; }, q, v);
+        for (const [what, run, NOTE, MARK, bare] of [['a recording', RECORDED, '.review-verdict textarea', '.review-verdict .btn'], ['a run of stills', STILLS, `${SECOND} textarea`, `${SECOND} .row .btn`], ['a run of stills with no step marked', STILLS, `${SECOND} textarea`, `${SECOND} .row .btn`, true]]) {
+          await load({ paired: 'online', older: true }, run); await must('the review', (q) => !!document.querySelector(q), NOTE); await settled();
+          if (bare) { await press(`${FIRST} .row .btn`); await says(); }
+          await b.evaluate((q) => { const x = document.querySelector(q); x.focus(); x.value = 'the menu is cut'; x.dispatchEvent(new Event('input', { bubbles: true })); return true; }, NOTE); const first = await says();
+          const alert = await b.evaluate(() => document.querySelector('.main p.err[role=alert]')?.textContent || ''), kept = await b.evaluate((q) => document.querySelector(q).value, NOTE), line = await under(NOTE);
+          if (shots) await shot(`said-review-${w}-${bare ? 'bare' : run === STILLS ? 'stills' : 'recording'}`);
+          await b.evaluate((q) => { document.querySelector(q).click(); return true; }, MARK); await until((l) => [...document.querySelectorAll('.main p[role=status]')].some(x => x.textContent === l), KEPT);
+          is(`${w}, a note with no mark on ${what} of a computer that drops it: it says so and not "Saved", why is under the box, the words stay in it, and with a mark it is saved`,
+            [NOT, WHY, '', 'the menu is cut', KEPT, ''], [first, line, alert, kept, await status(), await under(NOTE)]);
+        }
+        await load({ paired: 'online', older: true }, RECORDED); await must('the review', (q) => !!document.querySelector(q), '.review-verdict textarea');
+        await b.evaluate((q) => { const x = document.querySelector(q); x.focus(); x.value = 'the menu is cut'; x.dispatchEvent(new Event('input', { bubbles: true })); location.hash = '#/queue'; return true; }, '.review-verdict textarea');
+        await must('another page', () => !document.querySelector('.review-verdict')); await sleep(600);
+        is(`${w}, ...and with the page left before the answer, the next page says it was not kept`, [1, NOT], [await b.evaluate(() => __top.sent.length), await toasts()]);
+        // THE SAME REFUSAL WITH AN OK STILL STANDING THERE. It wrote nothing, so that computer has the OK it kept last,
+        // and one of those can let a worker call itself done: it is a mark that could not be saved, not a note.
+        const FAILED = en['phone.saveFailed'], REFUSED = 'no usable verdicts in that state', OK = `${FIRST} .row .btn`;
+        const after = async (was) => { await until((x, l) => { const s = document.querySelector('.main p[role=status]')?.textContent; return s && s !== x && s !== l; }, was, en['phone.saving']); return [await status(), await b.evaluate((l) => [...document.querySelectorAll('.main .btn')].some(n => n.textContent.trim() === l), en['phone.retry']), await b.evaluate(() => document.querySelector('.main p.err[role=alert]')?.textContent || '')]; };
+        await load({ older: true }, STILLS); await must('the review', (q) => !!document.querySelector(q), OK); await jot(`${FIRST} textarea`, 'the menu is cut'); const noted = await says();
+        await press(OK); const off = [...await after(KEPT), await under(`${FIRST} textarea`)]; if (shots) await shot(`said-review-${w}-standing`); await press(OK); const on = await after(FAILED);
+        is(`${w}, an OK with a note that is taken off, on a computer that refuses it and still has the OK: it could not be saved, with Try again, and nothing is said of the note; put back, it is saved`,
+          [KEPT, [FAILED, true, REFUSED, ''], [KEPT, false, '']], [noted, off, on]);
+        await load({ older: true }, STILLS); await must('the review', (q) => !!document.querySelector(q), OK); await jot(`${SECOND} textarea`, 'the menu is cut'); const alone = await says();
+        await press(OK); is(`${w}, ...and an OK with no note, taken off with a note alone on another step: the same, and that note still says it needs a mark`, [NOT, [FAILED, true, REFUSED, WHY]], [alone, [...await after(NOT), await under(`${SECOND} textarea`)]]);
+        await b.evaluate(() => { location.hash = '#/queue'; return true; }); await must('another page', () => !document.querySelector('.review-step')); await sleep(600);
+        is(`${w}, ...and with the page left like that, the next page says it could not be saved`, FAILED, await toasts());
+
+        // ── the map, and a computer that stops answering ─────────────────────────────────────────
+        const card = (name, age, more = {}) => ({ name, status: 'working', age, ...more });
+        const GRIDS = { 'acme-api': [card('api-fix', 600), card('docs-pass', 900)], toolbox: [card('playground', 300)], 'acme-api@vm': [card('import', 5), card('types', 60)] };
+        const map = async (stub) => { await load({ grids: GRIDS, ...stub }, '/map'); await must('the map', () => !!document.querySelector('.island')); await must('the ghost ship', () => !!document.querySelector('.ghostship')); await settled(); };
+        const ticks = () => b.evaluate(() => [...document.querySelectorAll('.ticker .tick span')].map(n => n.textContent));
+        const now = async (stub, there) => { await b.evaluate((x) => { if (x.paired) localStorage.setItem('gf.fixture.paired', x.paired); Object.assign(__top, x); return true; }, stub); await must(`the map with ${there.join(', ') || 'nothing'}`, (want) => [...document.querySelectorAll('.island')].map(n => n.dataset.island).join() === want, there.join()); await settled(); await sleep(150); };
+        // What the ship says and where it stands: the panel whose top its foot is at, under the middle of it.
+        const ship = async () => { await sleep(200); await settled(); return b.evaluate(() => { const s = document.querySelector('.ghostship'); if (!s) return null; const m = new DOMMatrix(getComputedStyle(s).transform), o = document.querySelector('.ocean').getBoundingClientRect(), r = s.getBoundingClientRect(), x = r.left + r.width / 2, y = o.top + m.f + 64;
+          const over = [...document.querySelectorAll('.island')].find(n => { const i = n.getBoundingClientRect(); return x >= i.left && x <= i.right && Math.abs(i.top - y) < 3; });
+          return [s.querySelector('.ghost-tag')?.textContent, over?.dataset.island || 'nothing']; }); };
+        const ALL = ['acme-api', 'toolbox', 'acme-api@vm'], HERE = ['acme-api', 'toolbox'];
+        await map({ paired: 'online' }); await now({}, ALL); const at0 = await ship();
+        await now({ paired: 'offline' }, HERE); const gone = await ticks(), at1 = await ship(); if (shots) await shot(`said-map-${w}-silent`);
+        await now({ paired: 'online' }, ALL); const back = await ticks(), at2 = await ship();
+        is(`${w}, the map as a paired computer stops answering and answers again: none of its sessions is told as closed, nor as opened`, [[], []], [gone, back]);
+        is(`${w}, ...and the ghost ship, which was there, goes to a project that is on the map, by its name, and stays`, [['acme-api@vm · import', 'acme-api@vm'], ['toolbox · playground', 'toolbox'], ['toolbox · playground', 'toolbox']], [at0, at1, at2]);
+        await map({ paired: 'online' }); await now({}, ALL); await now({ grids: { ...GRIDS, 'acme-api': [card('docs-pass', 900)] } }, ALL); await must('a line', () => document.querySelector('.tick'));
+        is(`${w}, the map, a session that closes on a computer that answers: it is told, once, and the ship goes to its project`, [['acme-api: api-fix closed'], ['acme-api', 'acme-api']], [await ticks(), await ship()]);
+        await map({}); const last = await ship(); await now({ grids: { 'acme-api': GRIDS['acme-api'] } }, ['acme-api']); const moved = [await ticks(), await ship()]; if (shots) await shot(`said-map-${w}-closed`);
+        is(`${w}, the map as a project's last session closes: it is told, and the ghost ship stands at a project that is on the map, by its name`, [['toolbox · playground', 'toolbox'], [['toolbox: playground closed'], ['acme-api · api-fix', 'acme-api']]], [last, moved]);
+        await b.evaluate(() => { document.querySelector('.tick').click(); return true; }); await sleep(200); const pressed = await ship();
+        await now({ grids: {} }, []);
+        is(`${w}, ...a press on that line moves it nowhere, and with nothing left on the map there is no ship`, [['acme-api · api-fix', 'acme-api'], null], [pressed, await ship()]);
+      }
+      if (PART === 'said') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
       // The chat's request comes up under the panel; a held call is there, and the panel is opened over it.
       // READY UNDER THE PANEL, before anything is pressed. A phone's panels are opened from the menu, and the menu
@@ -669,7 +804,7 @@ try {
       saved: async () => { await covered(chat); await type('v'); await key('Enter'); },
       expired: async () => { await uncovered(chat); await cover({ ...SECRET, expires: Date.now() + 2500 }); },
       'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); },
-      'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); await tap(await middle('[role=dialog]:has(.enrol-notice) > header .x')); },
+      'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); const x = '[role=dialog]:has(.enrol-notice) > header .x'; await must('its cross, ready', (q) => __top.live(document.querySelector(q)), x); await tap(await middle(x)); },
     };
     for (const [how, go] of Object.entries(WAYS)) {
       await go(); await until(() => document.querySelectorAll('.scrim:not([data-leaving])').length === 1);

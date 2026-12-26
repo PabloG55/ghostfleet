@@ -11,8 +11,9 @@
 // Each is asked by the same finger, 45 presses, 65 ms apart, on one spot: as the sheet arrives, and as the
 // next one takes the place of the one just answered. What is read is the list of answers that left the page.
 //   - and the other direction each time: the finger stops, the owner reads, and ONE tap gives exactly one
-//     answer, the right one. What answers nothing (the notice's ✕) and what is typed (a secret, Enter)
-//     does not wait;
+//     answer, the right one. What is typed (a secret, Enter) does not wait;
+//   - the notice's ✕ answers nothing and WAITS ALL THE SAME: it did not, by a rule of this file, and a finger
+//     already tapping put the warning away unread until the app was opened again;
 //   - the answers are not ready in the very commit that draws them, read by a MutationObserver (which runs
 //     before the paint), and they look and announce as not ready, the secret sheet's ✕ with them;
 //   - the next one waits 1.5 s and not the 0.7 s of one that arrives on its own: the count is kept by what
@@ -290,8 +291,15 @@ try {
       }
 
       if (kind === 'passkey') {
-        await open([one, two]); await settled(); await tap(await middle(en['common.close'])); await sleep(200);
-        is(`${w}, ${k.said}: its ✕ answers nothing, so it does not wait`, [false, []], [await b.evaluate(() => !!document.querySelector('[role=dialog]')), await sent()]);
+        // Its ✕ closes it unread, so it waits as the answers do. Held in its first moment as a finger that taps on
+        // holds it, so a slow computer cannot turn the first press into one after a pause.
+        const there = async () => [await b.evaluate(() => !!document.querySelector('[role=dialog]')), await sent()];
+        await open([one, two]); await b.evaluate(() => { __sheets.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; });
+        await tap(await spot(en['common.close'])); await sleep(200); const early = await there();
+        await b.evaluate(() => { clearInterval(__sheets.keep); return true; });
+        await until((l) => { const n = [...document.querySelectorAll('[role=dialog] button')].find(x => x.getAttribute('aria-label') === l); return !!n && __sheets.live(n); }, en['common.close']);
+        await tap(await spot(en['common.close'])); await sleep(300);
+        is(`${w}, ${k.said}: its ✕ pressed as it comes up leaves it open, and once it is ready closes it; neither press answers`, [[true, []], [false, []]], [early, await there()]);
       }
 
       if (kind === 'secret') {

@@ -15,6 +15,9 @@
 // whatever was being tapped, and one stray "That was me" cleared the warning on every device; the next
 // notice then came up under the same finger. The count is the host's, which stays while each notice is
 // a sheet of its own.
+//   NOR IS IT CLOSED BY ONE. Closed, it stays away until the app is opened again, so the tap that was meant for the
+// page put the warning away unread: its cross and a press beside it wait too (ui.jsx Modal `wait`), until it is
+// answered. Esc closes it at once.
 //
 // THIS COMPUTER'S OWN APP answers with its own passkey, touched for it inside the tap (the server
 // never takes local trust alone for this: it is what could have made the passkey in question), so
@@ -91,7 +94,7 @@ export function EnrolNotice({ part, n, wait, last = true, onNext, onClose }) {
   const bad = BAD.has(st);
   const quiet = !st, notReady = wait.still ? undefined : 'true';
   return (
-    <Modal title={t('notice.title')} at={wait.at} onClose={onClose} sheet>
+    <Modal title={t('notice.title')} at={wait.at} wait={answered ? null : wait} onClose={onClose} sheet>
       <div class="modal-body enrol-notice">
         <p>{t('notice.body')}</p>
         <dl class="notice-facts">

@@ -258,7 +258,7 @@ export function useRequest(scope, key, active = true) {
 // place, one that moves up because the one above it was answered: each puts its Yes under a finger that
 // was already tapping something else. Live at once, that Yes was given to a command nobody had read:
 // 90 taps on one spot answered five requests in the list, one after the other. So every place that
-// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, queue.jsx, and in
+// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, claude-signin.jsx, secrets.jsx, queue.jsx, and in
 // ghosts.jsx a ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
 // same two numbers.
 //   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
@@ -429,9 +429,14 @@ export function useStill(place, card = null, arrives = true) {
 //   `notReady` ('true') is a sheet whose closing is itself an answer, while it waits (secrets.jsx, useStill):
 // its ✕ is drawn and announced as every answer that waits is. What refuses the close is onClose.
 //   `at` is given by a sheet whose answers ask what lies over them (the `at` of its useStill).
-export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined, at = null }) {
+//   `wait` (its useStill) is given by a sheet that OPENED BY ITSELF and can be closed without an answer. A finger
+// that was already tapping is beside it while it slides up, and one press there closed it before anybody had read
+// it. So its ✕ and a press beside it wait as its answers do. ESC DOES NOT: a finger on the glass presses no key, and
+// an Esc that is lost, or that goes to what is under, is the fault this file already had.
+export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined, at = null, wait = null }) {
   const box = useRef(null);
   const own = useRef(null), scrim = at || own;
+  const pressed = () => { if (!wait || wait.take()) onClose(); };
   // Before the focus, so that a sheet that goes no longer lies over what the focus goes back to.
   useCover(scrim);
   useLayoutEffect(() => {
@@ -478,9 +483,9 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
     return () => removeEventListener('keydown', k);
   }, [onClose]);
   return (
-    <div ref={scrim} class={`scrim${sheet ? ' sheet-scrim' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div ref={scrim} class={`scrim${sheet ? ' sheet-scrim' : ''}`} onMouseDown={(e) => { if (e.target === e.currentTarget) pressed(); }}>
       <div ref={box} class={`modal${wide ? ' wide' : ''}${sheet ? ' sheet' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={sheet ? -1 : undefined}>
-        <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} aria-disabled={notReady} onClick={onClose}><Icon name="close" /></button></header>
+        <header><h2>{title}</h2><button class="x" aria-label={t('common.close')} aria-disabled={notReady || (wait && !wait.still ? 'true' : undefined)} onClick={pressed}><Icon name="close" /></button></header>
         {children}
       </div>
       {over}

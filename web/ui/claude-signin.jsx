@@ -14,7 +14,7 @@
 // Signed in, or unknown (no daemon route, the demo), it never opens by itself.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { Btn, Modal } from './ui.jsx';
+import { Btn, Modal, useStill } from './ui.jsx';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import './claude-signin.css';
@@ -73,8 +73,11 @@ const FAILED = { 'no-start': 'claudeSignin.failedStart', 'other-screen': 'claude
 // state: 'starting' (Claude coming up for the sign-in), 'code' (its page to open, the code to
 // paste), 'sending', 'checking' (the code is in; waiting for Claude to read signed in), 'done',
 // 'failed'. One primary at a time: Open until it is opened, then Finish, then Done.
+//   `first`: IT OPENED BY ITSELF, and is offered only this once. A tap that was meant for the page closed it as it
+// slid up, unread, and it never came back. So Later, the cross and a press beside it wait as any answer does (ui.jsx
+// useStill), until it is signed in. One the person opened closes at the first tap, and Esc closes either at once.
 const ACCOUNT_POLL = 4000;
-export function ClaudeSigninSheet({ name = null, onClose }) {
+export function ClaudeSigninSheet({ name = null, first = false, onClose }) {
   const fleet = useFleet(), input = useRef(null);
   const [st, setSt] = useState('starting');
   const [rec, setRec] = useState(null);
@@ -161,6 +164,7 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
     setSt('failed');
   };
   const done = st === 'done';
+  const still = useStill(first && !done ? 'offer' : null), wait = first && !done ? still : null;
   const at = done ? 3 : st === 'checking' || st === 'sending' ? 2 : st === 'code' && (opened || typed) ? 2 : 0;
   const url = rec && safeUrl(rec.url);
   const status = st === 'starting' ? t('claudeSignin.starting')
@@ -192,7 +196,7 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
     ) },
   ];
   return (
-    <Modal sheet title={t('claudeSignin.title')} onClose={onClose}>
+    <Modal sheet title={t('claudeSignin.title')} at={still.at} wait={wait} onClose={onClose}>
       <div class="modal-body cs">
         <p>{name ? t('claudeSignin.leadGhost', { name }) : t('claudeSignin.leadFirst')}</p>
         <p class="muted small">{t('claudeSignin.plan')}</p>
@@ -202,7 +206,7 @@ export function ClaudeSigninSheet({ name = null, onClose }) {
         </p>
         <footer>
           {done ? <Btn kind="primary" onClick={onClose}>{t('claudeSignin.doneBtn')}</Btn> : <>
-            <Btn onClick={onClose}>{t('claudeSignin.later')}</Btn>
+            <Btn aria-disabled={wait && !wait.still ? 'true' : undefined} onClick={() => { if (!wait || wait.take()) onClose(); }}>{t('claudeSignin.later')}</Btn>
             {st === 'failed' ? <Btn kind="primary" onClick={begin}>{t('claudeSignin.again')}</Btn> : null}
           </>}
         </footer>
@@ -230,5 +234,5 @@ export function ClaudeSigninHost() {
   const up = !!s.open && !!fleet.openClaudeSignin, first = up && !!s.open.first;
   useEffect(() => { if (first) markOffered(); }, [first]);
   if (!up) return null;
-  return <ClaudeSigninSheet name={s.open.name || null} onClose={() => claudeSignin.close()} />;
+  return <ClaudeSigninSheet name={s.open.name || null} first={first} onClose={() => claudeSignin.close()} />;
 }
