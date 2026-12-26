@@ -192,7 +192,13 @@ export async function place(task, project) {
   finally { placing.delete(task.id); }
   pollTasks();
 }
-export function tickOff(id) { set({ tasks: S.tasks.filter(t => (id ? t.id !== id : t.status !== 'replied')) }); api.taskDone(id).catch(() => {}); }
+// With no id, the answered ones: the ones that are answered on this screen, each by its name. Asked of the list as
+// "every answered one", it also took one that had been answered since, with an answer nobody had read.
+export function tickOff(id) {
+  const off = id ? [id] : S.tasks.filter(t => t.status === 'replied').map(t => t.id);
+  set({ tasks: S.tasks.filter(t => !off.includes(t.id)) });
+  for (const one of off) api.taskDone(one).catch(() => {});
+}
 
 // One decision at a time, in the order things were said: each one has to see where the last went.
 let line = Promise.resolve();
