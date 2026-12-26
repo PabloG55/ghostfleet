@@ -71,15 +71,21 @@ export function createTasks(fleet, tr) {
     save(all);
     return t;
   }
+  // Given again to the place it failed on its way to, it is the same request, for the same session, and may be there
+  // already: `from` goes on being when it was first sent, which is where agent.js looks from, until it is known when it
+  // went. `tried` is this time.
   const place = async (tid, project) => {
-    const t = edit(tid, (x) => Object.assign(x, { project, session: '', status: 'sending', question: '', options: [], error: '', from: now() }));
+    const t = edit(tid, (x) => {
+      const again = x.status === 'failed' && x.project === project;
+      Object.assign(x, { project, session: again ? x.session : '', status: 'sending', question: '', options: [], error: '', from: again ? x.from : now(), tried: now() });
+    });
     if (!t) throw new Error(tr('task.gone'));
     return t;
   };
   const sent = async ({ id: tid, project, session, error }) => {
     edit(tid, (x) => (error
       ? Object.assign(x, { status: 'failed', error: String(error).slice(0, 300), question: tr('task.missed', { project }), options: [project] })
-      : Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session })));
+      : Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session, from: x.tried || x.from })));
     return { ok: true };
   };
   const done = async (tid) => {
@@ -94,7 +100,7 @@ export function createTasks(fleet, tr) {
   async function watch() {
     const all = load();
     let changed = false;
-    for (const t of all) if (!t.done && t.status === 'sending' && now() - t.from > STUCK_S) {
+    for (const t of all) if (!t.done && t.status === 'sending' && now() - (t.tried || t.from) > STUCK_S) {
       Object.assign(t, { status: 'failed', error: tr('task.unsent'), question: '', options: [t.project] });
       changed = true;
     }

@@ -16,6 +16,8 @@ import { STATUS, statusOf } from './ui.jsx';
 import { voiceStatus, voiceBackend, listenLocal, listenBrowser, browserCanHear, speak, stopSpeaking, warmVad, PAUSES,
          unlockSpeech, voiceMissing, chooseDictation, dictationChosen } from './voice.js';
 import { command } from './resolve.js';
+import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
+import { whyRead } from './why.js';
 // `t` is a task or a transcript all through this file, so the words come in as `tr`.
 import { t as tr } from './i18n.js';
 
@@ -177,11 +179,14 @@ const placing = new Set();
 export async function place(task, project) {
   if (placing.has(task.id)) return;
   placing.add(task.id);
+  // One that failed on its way to this same place may have got there, and only its answer was lost: it goes to the
+  // session it was for, and is looked for there from when it was first sent.
+  const before = task.status === 'failed' && task.project === project;
   try {
-    const t = await api.taskPlace(task.id, project);
+    const placed = await api.taskPlace(task.id, project), t = before ? { ...placed, session: task.session } : placed;
     setTarget(project);
     set({ tasks: S.tasks.map(x => (x.id === t.id ? t : x)) });
-    const who = await deliver(t);
+    const who = await deliver(t, false, before ? task.from : 0);
     say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
   } catch (e) { push({ kind: 'event', text: tr('agent.missed', { why: e.message }), bad: true }); }
   finally { placing.delete(task.id); }
@@ -264,8 +269,8 @@ async function decide(text, voice) {
 }
 
 // Sends one task. Answers who got it, or nothing if it did not get there: it stays on the list
-// either way, with what went wrong.
-async function deliver(t, quiet = false) {
+// either way, with what went wrong. `since` is when it was first sent, for one that may have arrived.
+async function deliver(t, quiet = false, since = 0) {
   const { project, session, text, voice, context: earlier, why } = t;
   const who = session ? tr('agent.toSession', { session, project }) : tr('agent.toLead', { project });
   if (!quiet && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
@@ -289,12 +294,21 @@ async function deliver(t, quiet = false) {
   try {
     sentAt = Math.floor(Date.now() / 1000);
     const words = earlier ? `${tr('agent.earlier', { earlier })}\n\n${text}` : text;
-    const r = await api.act('fleet_send', { project, session: lead, prompt: frame(words, voice) });
-    if (r.queued) push({ kind: 'event', text: r.queued === 'question' ? tr('agent.queuedQ') : tr('agent.queuedTurn') });
+    let there = 0;
+    if (since) {
+      try { there = Math.floor(await arrivedAt(api, project, lead, words, { since: since - SKEW_S }, unframe)); }
+      catch (e) { return failed(lookFailed(e)); }
+    }
+    if (!there) {
+      const r = await api.act('fleet_send', { project, session: lead, prompt: frame(words, voice) });
+      if (r.queued) push({ kind: 'event', text: r.queued === 'question' ? tr('agent.queuedQ') : tr('agent.queuedTurn') });
+    }
     set({ phase: 'idle' });
     await api.taskSent({ id: t.id, project, session: lead });
     return who;
-  } catch (e) { return failed(tr('agent.missedAt', { project, why: e.message })); }
+  } catch (e) {
+    return failed(e.unconfirmed ? tr('agent.unsureAt', { project, why: e.body ? e.message : whyRead(e) }) : tr('agent.missedAt', { project, why: e.message }));
+  }
 }
 
 // ── the list, and what comes back from it ───────────────────────────────────────────────
