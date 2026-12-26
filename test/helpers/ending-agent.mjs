@@ -30,14 +30,25 @@ fs.mkdirSync(projects, { recursive: true });
 fs.appendFileSync(transcript, JSON.stringify({ type: 'user', cwd, message: { role: 'user', content: 'go on' } }) + '\n'
   + JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `said by ${slot}` }] } }) + '\n');
 // Claude's own note of which process has which conversation open: fleet-restart believes nothing
-// else, and checks its start time. `slot` is for the rows, which wait for it to go.
+// else, and checks its start time. `slot` and `ready` are for the rows, which wait for them to
+// come and for the note to go.
 const note = path.join(cfg, 'sessions', `${process.pid}.json`);
 fs.mkdirSync(path.dirname(note), { recursive: true });
 const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...env, LC_ALL: 'C', TZ: 'UTC' } }).trim();
-fs.writeFileSync(note, JSON.stringify({ pid: process.pid, sessionId: id, cwd, procStart, kind: 'interactive', slot }));
+const say = (ready) => {
+  fs.writeFileSync(`${note}.tmp`, JSON.stringify({ pid: process.pid, sessionId: id, cwd, procStart, kind: 'interactive', slot, ready }));
+  fs.renameSync(`${note}.tmp`, note);
+};
+say(false);
 
-const hook = (o) => spawnSync(env.ENDING_HOOK, { input: JSON.stringify({ session_id: id, cwd, transcript_path: transcript, ...o }),
-  env: { ...env, CLAUDE_FLEET_SLOT: slot }, stdio: ['pipe', 'ignore', 'ignore'] });
+// A hook a signal ended was cut short by the end of its pane, which hangs up on everything in it.
+// Written down for the row that says no session was ended that early.
+const hook = (o) => {
+  const r = spawnSync(env.ENDING_HOOK, { input: JSON.stringify({ session_id: id, cwd, transcript_path: transcript, ...o }),
+    env: { ...env, CLAUDE_FLEET_SLOT: slot }, stdio: ['pipe', 'ignore', 'ignore'] });
+  const by = r.signal || (r.status > 128 ? r.status : '');
+  if (by) fs.appendFileSync(path.join(cfg, 'hooks-cut'), `${slot}:${o.hook_event_name}:${by}\n`);
+};
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const up = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 let over = false;
@@ -61,5 +72,6 @@ process.stdin.on('data', (d) => { if (/^\/exit\s*$/m.test(String(d))) bye('promp
 
 hook({ hook_event_name: 'SessionStart', source: env.CLAUDE_FLEET_RESUME ? 'resume' : 'startup' });
 hook({ hook_event_name: 'Stop' });
+say(true);                              // its hooks are over: it can be ended without cutting one
 console.log(`${slot} is ready on ${id}`);
 setInterval(() => {}, 1000);

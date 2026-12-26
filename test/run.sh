@@ -38448,8 +38448,8 @@ fi
 # mark would pass.
 #   WATCHED GOING RED, each part taken out alone in a copy: the reading of .ended, or the writing of
 # it (every row that expects a card); each tool's .asked (that tool's row); a start clearing what
-# its slot left; the two dismissals; and endedWithServer answering yes to everything (the rows of
-# the table that expect none).
+# its slot left; the two dismissals; endedWithServer answering yes to everything (the rows of the
+# table that expect none); and edready going by the record alone (the last row).
 group "a session a shutdown closed shows as lost, and one somebody ended does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   ED="$(cd "$(mktemp -d "$TEST_RUNS.$$.ended.XXXXXX")" && pwd -P)"
@@ -38467,7 +38467,9 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
   done
   # edup <project> <session> [cwd]: a session as a launcher starts one, the real agent-here in it
   edup() { edr tmux -L "$(edk "$1")" -f /dev/null new-session -d -s "$2" -x 100 -y 24 -c "${3:-$ED/$1}" -e "CLAUDE_FLEET_SOCK=$(edk "$1")" "exec agent-here $2"; }
-  edready() { wait_for 20 "$2 to be up" "grep -q '\"slot\": *\"$2\"' '$EDF'/e*.json"; }
+  # Up is AFTER ITS STOP HOOK, and not at its record, which its start writes: a session ended in
+  # between takes the hook down with its pane. One `ps` of a hook outlived a whole run that way.
+  edready() { wait_for 20 "$2 to be up" "grep -q '\"slot\":\"$2\",\"ready\":true' '$EDC'/sessions/*.json"; }
   # its process says so last, after its SessionEnd: x on the grid takes the record itself
   edgone() { wait_for 20 "$1/$2 to have ended" "! grep -q '\"slot\": *\"$2\"' '$EDC'/sessions/*.json '$EDF'/e*.json"; }
   edlost() { edr node "$ROOT/bin/fleet-grid.mjs" "$(edk "$1")" --json 2>/dev/null \
@@ -38607,7 +38609,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
   for s in "acme-web strayed" "acme-docs astray"; do
     edr tmux -L "$(edk "${s% *}")" -f /dev/null new-session -d -s "${s#* }" -x 100 -y 24 -c "$ED/${s% *}" \
       -e "CLAUDE_FLEET_SOCK=$(edk "${s% *}")" -e "CLAUDE_FLEET_DIR=$EDO" "exec claude-here ${s#* }"
-    wait_for 20 "${s#* } to be up" "grep -q '\"slot\": *\"${s#* }\"' '$EDO'/e*.json"
+    edready $s
   done
   edr "$ROOT/bin/fleet-stop" -s "$(edk acme-web)" strayed >/dev/null 2>&1; edgone acme-web strayed
   is "another profile's dir: fleet-stop leaves no lost card of one that ran there" "none yes" \
@@ -38706,6 +38708,8 @@ WANT
   is "every tool that kills a session leaves .asked" "yes " "$(grep -qx bin/fleet-stop <<< "$EDT" && echo yes) $(edmute "$EDT")"
 
   for p in acme-api acme-web toolbox billing-svc scratch acme-app acme-docs acme-billing; do tmux -L "$(edk $p)" kill-server 2>/dev/null; done
+  edgone acme-app restarted                       # the one still up: its last hook writes in $ED
+  is "no session was ended while a hook of its own still ran" "" "$(sort -u "$EDC/hooks-cut" 2>/dev/null | tr '\n' ' ')"
   rm -rf "${ED:?}"
 else
   skip "a session a shutdown closed shows as lost" "node, tmux, git or jq missing"
