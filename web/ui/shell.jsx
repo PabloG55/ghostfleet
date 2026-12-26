@@ -21,7 +21,7 @@
 // The frame also mounts the keyboard (keyboard.jsx), so every page has the desk's keys.
 import { Fragment, createContext } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { Logo, Toasts } from './ui.jsx';
+import { Logo, Toasts, useCover } from './ui.jsx';
 import { VoiceSetup } from './voicesetup.jsx';
 import { SecretRequests } from './secrets.jsx';
 import { Skeleton } from './skeleton.jsx';
@@ -213,6 +213,9 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, me
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
   const close = () => setMenu(false), open = () => setMenu(true);
+  // The drawer lies over a request as a sheet does (ui.jsx useStill). Its dark is what fills the screen.
+  const dark = useRef(null);
+  useCover(dark, menu);
   return (
     <div class={`app${extra}`}>
       <div class="topbar">
@@ -224,7 +227,7 @@ export function Frame({ name, sub, title = name, route, projects, hosts, nav, me
         <span class="topbar-end">{topEnd ? topEnd(open) : null}<span class="topbar-need">{need ? <a class="badge need" href="#/">{need}</a> : null}</span></span>
       </div>
       {/* Always there, so its dark can fade out as the drawer slides away as well as in (ui.css). */}
-      <div class={`side-scrim${menu ? ' open' : ''}`} onClick={close} aria-hidden="true" />
+      <div ref={dark} class={`side-scrim${menu ? ' open' : ''}`} onClick={close} aria-hidden="true" />
       <Sidebar name={name} sub={sub} route={route} projects={projects} hosts={hosts} open={menu} onClose={close} nav={nav} below={below} foot={foot} listNote={listNote} lean={lean} />
       <main class="main">
         {banner}

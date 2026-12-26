@@ -32499,7 +32499,7 @@ rm -rf "${SWC_D:?}"
 # one on top takes its answer; and nothing waits for a sheet that covered nothing.
 group "a request under another sheet takes no answer, and waits again when the sheet goes"
 CWC_D="$(mktemp -d "$TEST_RUNS.$$.coveredwait.XXXXXX")"
-node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWC_D/rows" 2> "$CWC_D/err"; rc=$?
+PART=sheets node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWC_D/rows" 2> "$CWC_D/err"; rc=$?
 if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
   skip "a request under another sheet" "no chrome to render it in"
 else
@@ -32511,6 +32511,29 @@ else
   done < "$CWC_D/rows"
 fi
 rm -rf "${CWC_D:?}"
+
+# A PANEL IS NO SHEET, AND HID A REQUEST ALL THE SAME. On a phone the menu, the assistant and the list of tasks
+# are drawn over the page, and over a request that comes up under them. The menu is shut by a tap on the dark at
+# any height: the next tap on that spot said Yes to a command out of sight, and the key 1 did with any of the
+# three open. The request also took the focus from the box being typed in; `y` stopped a session whose question
+# was under another sheet; and one Esc closed every sheet there was, unread. One question answers the four: is
+# this one on top (ui.jsx onTop). Watched red on the client before, 74 of these 92 rows; the ones it
+# passed are the other direction: at a desk the panels are columns and hide nothing, what is on top takes its
+# answer, its key and the focus, and nothing is stuck.
+group "a request under the menu, the assistant or the list of tasks takes no answer, key or focus, and Esc closes the one on top"
+CWP_D="$(mktemp -d "$TEST_RUNS.$$.coveredpanels.XXXXXX")"
+PART=panels node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWP_D/rows" 2> "$CWP_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
+  skip "a request under a panel" "no chrome to render it in"
+else
+  is "covered panels helper ran headlessly" "0" "$rc"
+  cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
+  is "...and produced its rows (it prints 92)" "yes" "$([ "${cwp_n:-0}" -ge 92 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CWP_D/rows"
+fi
+rm -rf "${CWP_D:?}"
 
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
@@ -38435,6 +38458,286 @@ else
   skip "a session killed by a crash shows as lost" "node, tmux or git missing"
 fi
 
+# ── ...and so does one a shutdown closed properly, unless somebody asked for it ──
+# The group above is about sessions that were KILLED: their record stays and the card is drawn
+# from it. A computer that shuts down also lets some of them end cleanly, and SessionEnd deletes
+# the record. After one restart with 24 sessions open six had no card on any screen, and a person
+# without a list of names would not have known they existed.
+#   THE HARD HALF IS THE OTHER DIRECTION. fleet-stop, a sleep, a restart and a switch end a session
+# with the very signal a shutdown does, and a false card on a clean screen is worse than a missing
+# one. Each of them is run here for real, ALONE on its tmux server: tmux exits with its last
+# session, so the server is gone when the session's hook looks, exactly as in a shutdown, and only
+# the tool's own word (.asked) tells the two apart. With other sessions on the server a missing
+# mark would pass.
+#   WATCHED GOING RED, each part taken out alone in a copy: the reading of .ended, or the writing of
+# it (every row that expects a card); each tool's .asked (that tool's row); a start clearing what
+# its slot left; the two dismissals; endedWithServer answering yes to everything (the rows of the
+# table that expect none); and edready going by the record alone (the last row).
+group "a session a shutdown closed shows as lost, and one somebody ended does not"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  ED="$(cd "$(mktemp -d "$TEST_RUNS.$$.ended.XXXXXX")" && pwd -P)"
+  EDH="$ED/home"; EDC="$EDH/.claude-personal"; EDF="$EDC/fleet"
+  mkdir -p "$ED/stub" "$EDF" "$EDH/.config/ghostfleet"
+  ln -s "$ROOT/test/helpers/ending-agent.mjs" "$ED/stub/claude-here"
+  edr() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_SLOT -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH -u CLAUDE_FLEET_AGENT \
+            -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_SCOPE -u CLAUDE_FLEET_ROOT -u CLAUDE_FLEET_MODEL HOME="$EDH" CLAUDE_CONFIG_DIR="$EDC" CLAUDE_FLEET_DIR="$EDF" \
+            CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off CLAUDE_FLEET_MIN_RUN=0 CLAUDE_FLEET_RESTART_SETTLE=0 \
+            ENDING_HOOK="$ROOT/hooks/fleet-event.sh" PATH="$ED/stub:$ROOT/bin:$PATH" "$@"; }
+  edk() { printf 'cf-personal-%s' "$1"; }
+  for p in acme-api acme-web toolbox billing-svc scratch acme-app acme-docs acme-billing; do
+    mkdir -p "$ED/$p"; printf '%s\t%s\tpersonal\n' "$p" "$ED/$p" >> "$EDH/.config/ghostfleet/projects"
+    tmux -L "$(edk $p)" kill-server 2>/dev/null
+  done
+  # edup <project> <session> [cwd]: a session as a launcher starts one, the real agent-here in it
+  edup() { edr tmux -L "$(edk "$1")" -f /dev/null new-session -d -s "$2" -x 100 -y 24 -c "${3:-$ED/$1}" -e "CLAUDE_FLEET_SOCK=$(edk "$1")" "exec agent-here $2"; }
+  # Up is AFTER ITS STOP HOOK, and not at its record, which its start writes: a session ended in
+  # between takes the hook down with its pane. One `ps` of a hook outlived a whole run that way.
+  edready() { wait_for 20 "$2 to be up" "grep -q '\"slot\":\"$2\",\"ready\":true' '$EDC'/sessions/*.json"; }
+  # its process says so last, after its SessionEnd: x on the grid takes the record itself
+  edgone() { wait_for 20 "$1/$2 to have ended" "! grep -q '\"slot\": *\"$2\"' '$EDC'/sessions/*.json '$EDF'/e*.json"; }
+  edlost() { edr node "$ROOT/bin/fleet-grid.mjs" "$(edk "$1")" --json 2>/dev/null \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write((JSON.parse(s).cards||[]).filter(c=>c.lost).map(c=>c.name).sort().join(",")||"none"))'; }
+  # edx <project> <session> <question>: x and y on its card, on the real grid in a pane of its own
+  edx() {
+    edr tmux -L ed-desk -f /dev/null new-session -d -s desk -x 110 -y 30 "exec node '$ROOT/bin/fleet-grid.mjs' $(edk "$1")"
+    wait_for 15 "the grid to draw $2" "pane_has ed-desk '$2' desk"; tmux -L ed-desk send-keys -t desk x
+    wait_for 10 "the question about $2" "pane_has ed-desk \"$3 '$2'\" desk"; tmux -L ed-desk send-keys -t desk y
+    wait_for 10 "the card to go" "! grep -qE '[0-9] $2 ' <<< \"\$(tmux -L ed-desk capture-pane -p -t desk)\""
+    tmux -L ed-desk kill-server 2>/dev/null
+  }
+  mkdir -p "$ED/elsewhere"; printf 'elsewhere\t%s\twork\n' "$ED/elsewhere" >> "$EDH/.config/ghostfleet/projects"
+  # One project with two sessions in worktrees, and one session alone on each other server.
+  git init -q "$ED/acme-api" 2>/dev/null; git -C "$ED/acme-api" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init 2>/dev/null
+  for s in api-tree docs-tree; do git -C "$ED/acme-api" worktree add -q "$ED/w-$s" -b "$s" 2>/dev/null; done
+  edup acme-api api-fix; edup acme-api typed; edup acme-api docs-pass; edup acme-api api-tree "$ED/w-api-tree"; edup acme-api docs-tree "$ED/w-docs-tree"
+  edup acme-web stopped; edup toolbox crossed; edup billing-svc slept; edup scratch switched; edup acme-docs replaced; edup acme-billing haunted
+  ENDING_LINGER_MS=6000 edup acme-app restarted
+  for s in "acme-api api-fix" "acme-api typed" "acme-api docs-pass" "acme-api api-tree" "acme-api docs-tree" "acme-web stopped" "toolbox crossed" \
+           "billing-svc slept" "scratch switched" "acme-docs replaced" "acme-app restarted" "acme-billing haunted"; do edready $s; done
+
+  # ── ENDED BY SOMEBODY, each alone on its server ──
+  edr "$ROOT/bin/fleet-stop" -s "$(edk acme-web)" stopped >/dev/null 2>&1; edgone acme-web stopped
+  is "asked for: fleet-stop leaves no lost card" "none" "$(edlost acme-web)"
+  edx toolbox crossed "kill session"; edgone toolbox crossed
+  is "asked for: x on the grid leaves none" "none" "$(edlost toolbox)"
+  eval "$(sed -n '/^sleep_one() {/,/^}/p' "$ROOT/bin/fleet-hibernate")"
+  ( FLEET_DIR="$EDF"; is_work_fleet_dir() { return 1; }; now() { date +%s; }
+    sleep_one "$(edk billing-svc)" slept "$(jq -r 'select(.slot=="slept").session_id' "$EDF"/e*.json)" "$ED/billing-svc" 90000 )
+  edgone billing-svc slept
+  is "asked for: a session put to sleep is asleep and not lost" "none true" "$(edlost billing-svc) $([ -f "$EDF/$(edk billing-svc).slept.asleep" ] && echo true)"
+  # ...nor when that card is cleared: the marker was the only thing standing between the two.
+  edr "$ROOT/bin/fleet-stop" -s "$(edk billing-svc)" slept >/dev/null 2>&1
+  is "asked for: ...nor once its asleep card is cleared" "none" "$(edlost billing-svc)"
+  ( SOCK="$(edk scratch)"; SLOT=switched; K="$EDF/$SOCK.$SLOT"
+    eval "$(sed -n -e '/^alive() {/p' -e '/^kill_slot() {/,/^}/p' "$ROOT/lib/agent-switch.sh")"; kill_slot )
+  edgone scratch switched
+  is "asked for: an agent switch leaves none" "none" "$(edlost scratch)"
+  # A ghost's pane, ended by fleet-serve or by a reload of it: ghosts.mjs's own function, lifted.
+  { printf "import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';\n"
+    sed -n '/^function killHeld(/,/^}/p' "$ROOT/lib/ghosts.mjs"
+    printf 'const [sock, fleetDir, slug] = process.argv.slice(2); killHeld({ sock, fleetDir }, `=${slug}`, slug);\n'; } > "$ED/held.mjs"
+  edr node "$ED/held.mjs" "$(edk acme-billing)" "$EDF" haunted; edgone acme-billing haunted
+  is "asked for: a ghost's pane ended by its keeper leaves none" "no none" \
+     "$(tmux -L "$(edk acme-billing)" has-session -t =haunted 2>/dev/null && echo yes || echo no) $(edlost acme-billing)"
+  # A conversation placed over a session, whose agent then never comes up. Only then does the mark
+  # matter: an agent that starts clears what its slot left (the reopen rows below).
+  EDO=e0000000-0000-4000-8000-00000000d0c5; EDT="$EDC/projects/docs/$EDO.jsonl"; mkdir -p "${EDT%/*}"
+  jq -nc --arg c "$ED/acme-docs" '{type:"user", cwd:$c, message:{role:"user", content:"hi"}}' > "$EDT"
+  ENDING_DIES=1 edr env CLAUDE_FLEET_MIN_RUN=5 "$ROOT/bin/fleet-open" "$EDO" --into replaced > "$ED/open.out" 2>&1; edgone acme-docs replaced
+  wait_for 10 "the replacement to be gone" "! tmux -L $(edk acme-docs) has-session -t =replaced"
+  is "asked for: fleet-open --into leaves none of the one it replaced" "replacing none" \
+     "$(grep -o "replacing 'replaced'" "$ED/open.out" | cut -d' ' -f1) $(edlost acme-docs)"
+
+  # A RESTART PASSES THROUGH "no session of that name", for as long as the old process takes to go.
+  # This one goes on for 6 s after its SessionEnd, and nobody may read the gap as a loss.
+  EDI="$(jq -r 'select(.slot=="restarted").session_id' "$EDF"/e*.json)"
+  edr "$ROOT/bin/fleet-restart" -s "$(edk acme-app)" --session restarted --no-continue --yes > "$ED/restart.out" 2>&1 & EDP=$!
+  edgone acme-app restarted
+  is "asked for: a restart in progress shows no lost card" "none no" \
+     "$(edlost acme-app) $(tmux -L "$(edk acme-app)" has-session -t =restarted 2>/dev/null && echo "yes: it was already back" || echo no)"
+  wait "$EDP"; edready acme-app restarted
+  is "asked for: ...and it comes back on its own conversation" "$EDI none" \
+     "$(jq -r 'select(.slot=="restarted").session_id' "$EDF"/e*.json) $(edlost acme-app)"
+
+  # ── ENDED BY A SHUTDOWN: one stopped and one typed /exit into, minutes before it ──
+  edr "$ROOT/bin/fleet-stop" -s "$(edk acme-api)" docs-pass >/dev/null 2>&1; edgone acme-api docs-pass
+  tmux -L "$(edk acme-api)" send-keys -t typed '/exit' Enter; edgone acme-api typed
+  EDI="$(jq -r 'select(.slot=="api-fix").session_id' "$EDF"/e*.json)"
+  tmux -L "$(edk acme-api)" kill-server; edgone acme-api api-fix; edgone acme-api api-tree; edgone acme-api docs-tree
+  is "shutdown: the session ended cleanly, with no record left" "no" "$([ -f "$EDF/$EDI.json" ] && echo yes || echo no)"
+  is "shutdown: it is lost, and what was stopped or typed /exit into is not" "api-fix,api-tree,docs-tree" "$(edlost acme-api)"
+  is "shutdown: the desk table says so" "yes" \
+     "$(grep -qE '^api-fix +.* lost ' <<< "$(edr node "$ROOT/bin/fleet-grid.mjs" "$(edk acme-api)" --plain 2>/dev/null)" && echo yes || echo no)"
+  is "shutdown: fleet-list says so, with the way back" "yes" \
+     "$(grep -qE '^api-fix +lost .*--reopen api-fix' <<< "$(edr "$ROOT/bin/fleet-list" -s "$(edk acme-api)" 2>/dev/null)" && echo yes || echo no)"
+  is "shutdown: so does the digest" "api-fix,api-tree,docs-tree" \
+     "$(edr node "$ROOT/bin/fleet-digest.mjs" --json --peek 2>/dev/null | jq -r '[.. | objects | select(.status? == "lost") | .name] | sort | unique | join(",")')"
+  is "shutdown: and what the ports are tied to" "api-fix,api-tree,docs-tree" \
+     "$(edr node --input-type=module -e 'const { scan } = await import(process.argv[2]); console.log(scan({ dir: process.env.CLAUDE_FLEET_DIR }).sessions.filter(s => s.state === "lost").map(s => s.session).sort().join(","))' - "$ROOT/lib/ports.mjs" 2>&1)"
+  # THE SAME CARD A KILLED SESSION GETS, field for field: the record is put back as a kill leaves it.
+  edcard() { edr node "$ROOT/bin/fleet-grid.mjs" "$(edk acme-api)" --json 2>/dev/null | jq -cS '.cards[] | select(.name == "api-fix") | del(.age)'; }
+  EDA="$(edcard)"; jq -c 'del(.ended, .server)' "$EDF/$(edk acme-api).api-fix.ended" > "$EDF/$EDI.json"
+  mv "$EDF/$(edk acme-api).api-fix.ended" "$ED/kept"
+  is "shutdown: it is the card a killed session gets" "$(edcard)" "$EDA"
+  mv "$ED/kept" "$EDF/$(edk acme-api).api-fix.ended"
+  rm -f "${EDF:?}/${EDI:?}.json"
+
+  # ITS FOLDER TAKEN BY fleet-clean: nothing to come back to, so no card.
+  ( cd "$ED/acme-api" && edr "$ROOT/bin/fleet-clean" -s "$(edk acme-api)" --only "$ED/w-api-tree" --go --force ) >/dev/null 2>&1
+  is "shutdown: a worktree fleet-clean took leaves no card behind" "no api-fix,docs-tree" "$([ -d "$ED/w-api-tree" ] && echo yes || echo no) $(edlost acme-api)"
+
+  # ⏎ and the phone's tap are both this command.
+  edr "$ROOT/bin/fleet-restart" -s "$(edk acme-api)" --reopen api-fix >/dev/null 2>&1; edrc=$?; edready acme-api api-fix
+  is "shutdown: reopening it brings back its own conversation" "0 $EDI docs-tree" \
+     "$edrc $(jq -r 'select(.slot=="api-fix").session_id' "$EDF"/e*.json) $(edlost acme-api)"
+  # REOPENED UNDER ANOTHER NAME AND STOPPED: the first name must not offer it again.
+  edr env CLAUDE_FLEET_SOCK="$(edk acme-api)" "$ROOT/bin/fleet-open" "$(jq -r .session_id "$EDF/$(edk acme-api).docs-tree.ended")" --as docs-again >/dev/null 2>&1; edrc=$?; edready acme-api docs-again
+  edr "$ROOT/bin/fleet-stop" -s "$(edk acme-api)" docs-again >/dev/null 2>&1; edgone acme-api docs-again
+  is "shutdown: once it ran again under another name, stopping that leaves none under the first" "0 none" "$edrc $(edlost acme-api)"
+
+  # ── CLEARED STAYS CLEARED, by both hands that can clear it, with .last still there ──
+  edup acme-api docs-pass; edready acme-api docs-pass
+  tmux -L "$(edk acme-api)" kill-server; edgone acme-api api-fix; edgone acme-api docs-pass
+  is "cleared: two lost cards to clear" "api-fix,docs-pass" "$(edlost acme-api)"
+  edr "$ROOT/bin/fleet-stop" -s "$(edk acme-api)" api-fix >/dev/null 2>&1
+  is "cleared: fleet-stop (the phone's dismiss) forgets it, and keeps what it resumes" "docs-pass yes" \
+     "$(edlost acme-api) $([ -s "$EDF/$(edk acme-api).api-fix.last" ] && echo yes || echo no)"
+  edx acme-api docs-pass "dismiss lost session"
+  is "cleared: x on the grid forgets it" "none yes" "$(edlost acme-api) $([ -s "$EDF/$(edk acme-api).docs-pass.last" ] && echo yes || echo no)"
+  find "$EDF" -name '*.asked' -exec touch -t 202601010000 {} +
+  is "cleared: ...and it is still forgotten later, whatever marks have aged" "none" "$(edlost acme-api)"
+
+  # ...and a dismissal is about that one end: a session opened under the name since is its own.
+  edup acme-api docs-pass; edready acme-api docs-pass; tmux -L "$(edk acme-api)" kill-server; edgone acme-api docs-pass
+  touch "$EDF/$(edk acme-api).api-fix.asked"
+  is "cleared: a new session of that name is lost again when its machine goes" "docs-pass" "$(edlost acme-api)"
+
+  # A SESSION THAT RAN UNDER ANOTHER PROFILE'S DIR left all of it there. Its card is drawn, so
+  # pressing it has to work, and .last in the fleet's own dir knows nothing of it.
+  EDO="$EDH/.claude/fleet"; mkdir -p "$EDO"; EDX=e0000000-0000-4000-8000-00000000abcd
+  EDT="$EDC/projects/x/$EDX.jsonl"; mkdir -p "${EDT%/*}"; printf '{"type":"user","message":{"role":"user","content":"hi"}}\n' > "$EDT"
+  jq -nc --arg id "$EDX" --arg k "$(edk toolbox)" --arg cwd "$ED/toolbox" --arg tr "$EDT" --argjson t "$(( $(date +%s) - 3600 ))" \
+    '{session_id:$id, sock:$k, slot:"stray", pane:"%0@999999", cwd:$cwd, transcript:$tr, status:"ready", ts:$t, ended:$t, server:"gone"}' > "$EDO/$(edk toolbox).stray.ended"
+  jq -c '{id:.session_id, ts, agent:"claude", sock, slot, cwd, transcript}' "$EDO/$(edk toolbox).stray.ended" > "$EDO/$(edk toolbox).stray.last"
+  is "another profile's dir: its card is drawn" "stray" "$(edlost toolbox)"
+  edr "$ROOT/bin/fleet-restart" -s "$(edk toolbox)" --reopen stray > "$ED/stray.out" 2>&1; edrc=$?; edready toolbox stray
+  is "another profile's dir: ...and it reopens" "0 $EDX" "$edrc $(jq -r 'select(.slot=="stray").session_id' "$EDF"/e*.json)"
+  tmux -L "$(edk toolbox)" send-keys -t stray '/exit' Enter; edgone toolbox stray; tmux -L "$(edk toolbox)" kill-server 2>/dev/null
+  is "another profile's dir: ...and typing /exit into it then is the end of it" "none yes" \
+     "$(edlost toolbox) $([ -f "$EDO/$(edk toolbox).stray.ended" ] && echo yes || echo no)"
+
+  # Its hook looks for the mark in that dir and the tool leaves it in its own, so the hook writes
+  # the card down, and the mark has to stand against it in the reader. Started without agent-here,
+  # which puts the dir right: these are the ones from before it did, and whatever goes round it.
+  for s in "acme-web strayed" "acme-docs astray"; do
+    edr tmux -L "$(edk "${s% *}")" -f /dev/null new-session -d -s "${s#* }" -x 100 -y 24 -c "$ED/${s% *}" \
+      -e "CLAUDE_FLEET_SOCK=$(edk "${s% *}")" -e "CLAUDE_FLEET_DIR=$EDO" "exec claude-here ${s#* }"
+    edready $s
+  done
+  edr "$ROOT/bin/fleet-stop" -s "$(edk acme-web)" strayed >/dev/null 2>&1; edgone acme-web strayed
+  is "another profile's dir: fleet-stop leaves no lost card of one that ran there" "none yes" \
+     "$(edlost acme-web) $([ -f "$EDO/$(edk acme-web).strayed.ended" ] && echo yes || echo no)"
+  edx acme-docs astray "kill session"; edgone acme-docs astray
+  is "another profile's dir: ...nor does x on the grid" "none yes" \
+     "$(edlost acme-docs) $([ -f "$EDO/$(edk acme-docs).astray.ended" ] && echo yes || echo no)"
+
+  # ── WHAT DECIDES IT, one piece of evidence at a time ──
+  cat > "$ED/rule.mjs" <<'JS'
+import fs from 'node:fs';
+import path from 'node:path';
+const [lib, root] = process.argv.slice(2);
+const { lostSessions } = await import(lib);
+const now = 1800000000, tr = path.join(root, 'rule.jsonl');
+fs.writeFileSync(tr, '{}\n');
+let n = 0;
+// The session ended `ago` seconds back; the server's last stamp is `seen` seconds before that end.
+function ask({ server = 'up', ago = 3600, seen = null, holds = true, live = [], panes = [], started = 0, extra = () => {} } = {}) {
+  const d = path.join(root, `rule${++n}`), k = path.join(d, 'cf-p.w1'), ended = now - ago;
+  fs.mkdirSync(path.join(d, 'alive'), { recursive: true });
+  const rec = { session_id: 'id-1', sock: 'cf-p', slot: 'w1', pane: '%3@4242', cwd: d, transcript: tr, status: 'ready', ts: ended - 500 };
+  fs.writeFileSync(`${k}.ended`, JSON.stringify({ ...rec, ended, server }));
+  if (seen !== null) fs.writeFileSync(path.join(d, 'alive', 'cf-p.1700000000.4242.json'),
+    JSON.stringify({ sock: 'cf-p', pid: 4242, start: 1700000000, seen: ended - seen, panes: holds ? { '%3@4242': 'w1' } : { '%4@4242': 'w2' } }));
+  extra({ d, k, rec, ended });
+  return lostSessions({ dir: d, sock: 'cf-p', live: live && new Set(live), panes: new Set(panes), started, now, records: undefined }).length;
+}
+const touch = (f, at) => { fs.writeFileSync(f, ''); fs.utimesSync(f, at, at); };
+const put = (d, o) => fs.writeFileSync(path.join(d, 'r.json'), JSON.stringify(o));
+const rows = {
+  gone: ask({ server: 'gone' }),
+  'gone, 8 days ago': ask({ server: 'gone', ago: 8 * 86400 }),
+  'gone, live again': ask({ server: 'gone', live: ['w1'] }),
+  'gone, tmux not asked': ask({ server: 'gone', live: null }),
+  'gone, asleep since': ask({ server: 'gone', extra: ({ k }) => touch(`${k}.asleep`, now) }),
+  'gone, and its pane was held on the exit': ask({ server: 'gone', extra: ({ k }) => touch(`${k}.exited`, now) }),
+  'gone, stopped by a tool that marked another dir': ask({ server: 'gone', extra: ({ k, ended }) => touch(`${k}.asked`, ended - 5) }),
+  'gone, dismissed an hour later': ask({ server: 'gone', ago: 9000, extra: ({ k, ended }) => touch(`${k}.asked`, ended + 3600) }),
+  'gone, and a mark from an hour before': ask({ server: 'gone', extra: ({ k, ended }) => touch(`${k}.asked`, ended - 3600) }),
+  'gone, and its slot has ended again since': ask({ server: 'gone', extra: ({ k, ended }) => fs.writeFileSync(`${k}.last`, JSON.stringify({ id: 'id-1', ts: ended + 60 })) }),
+  'gone, pid reused by a later server': ask({ server: 'gone', panes: ['%9@4242'], started: now - 60 }),
+  'up, last seen 30s before': ask({ seen: 30 }),
+  'up, last seen 20s after': ask({ seen: -20 }),
+  'up, still running': ask({ seen: 30, panes: ['%9@4242'], started: 1700000000 }),
+  'up, seen 2 min after': ask({ seen: -120 }),
+  'up, seen without it': ask({ seen: 30, holds: false }),
+  'up, last seen an hour before': ask({ seen: 3600 }),
+  'up, never seen': ask(),
+  'gone, and the conversation has a record elsewhere': ask({ server: 'gone', extra: ({ d, rec }) => put(d, { ...rec, sock: 'cf-q', slot: 'w7' }) }),
+  'only .last': ask({ extra: ({ k, rec }) => { fs.unlinkSync(`${k}.ended`); fs.writeFileSync(`${k}.last`, JSON.stringify({ id: 'id-1', ts: rec.ts, sock: 'cf-p', slot: 'w1', cwd: rec.cwd, transcript: tr })); } }),
+  'cut short': ask({ server: 'gone', extra: ({ k }) => fs.writeFileSync(`${k}.ended`, '{"session_id":"id-1","sock":"cf-') }),
+  // a KILLED session's record, with somebody's kill under way, and long after one that never finished
+  'record, asked for just now': ask({ extra: ({ d, k, rec }) => { fs.unlinkSync(`${k}.ended`); put(d, rec); touch(`${k}.asked`, now - 5); } }),
+  'record, asked for 10 min ago': ask({ extra: ({ d, k, rec }) => { fs.unlinkSync(`${k}.ended`); put(d, rec); touch(`${k}.asked`, now - 600); } }),
+};
+for (const [k, v] of Object.entries(rows)) console.log(`${k}=${v}`);
+JS
+  EDR="$(node "$ED/rule.mjs" "$ROOT/lib/fleet-scan.mjs" "$ED" 2>&1)"
+  while IFS='=' read -r edwhat edwant; do
+    is "rule: $edwhat" "$edwant" "$(awk -F= -v k="$edwhat" '$1==k {print $2}' <<< "$EDR")"
+  done <<'WANT'
+gone=1
+gone, 8 days ago=0
+gone, live again=0
+gone, tmux not asked=0
+gone, asleep since=0
+gone, and its pane was held on the exit=1
+gone, stopped by a tool that marked another dir=0
+gone, dismissed an hour later=0
+gone, and a mark from an hour before=1
+gone, and its slot has ended again since=0
+gone, pid reused by a later server=1
+up, last seen 30s before=1
+up, last seen 20s after=1
+up, still running=0
+up, seen 2 min after=0
+up, seen without it=0
+up, last seen an hour before=0
+up, never seen=0
+gone, and the conversation has a record elsewhere=0
+only .last=0
+cut short=0
+record, asked for just now=0
+record, asked for 10 min ago=1
+WANT
+
+  # EVERY TOOL THAT ENDS A SESSION SAYS SO. A new one that does not is a lost card after each use
+  # on a one-session fleet, and nothing else would notice. Not agents' sessions, or not an end:
+  #   fleet-stack is the dev stack's own server; fleet-companion ends one that never got past the
+  #   trust question, with no conversation; fleet-hibernate's word is .asleep.
+  edmute() { local f; while IFS= read -r f; do
+      case "$f" in bin/fleet-stack|bin/fleet-companion|bin/fleet-hibernate) continue ;; esac
+      grep -qF '.asked' "$ROOT/$f" || printf '%s ' "$f"; done <<< "$1"; }
+  EDT="$(cd "$ROOT" && grep -lE "kill-session'?,? '?-t" bin/* lib/*.mjs lib/*.sh 2>/dev/null)"
+  is "every tool that kills a session leaves .asked" "yes " "$(grep -qx bin/fleet-stop <<< "$EDT" && echo yes) $(edmute "$EDT")"
+
+  for p in acme-api acme-web toolbox billing-svc scratch acme-app acme-docs acme-billing; do tmux -L "$(edk $p)" kill-server 2>/dev/null; done
+  edgone acme-app restarted                       # the one still up: its last hook writes in $ED
+  is "no session was ended while a hook of its own still ran" "" "$(sort -u "$EDC/hooks-cut" 2>/dev/null | tr '\n' ' ')"
+  rm -rf "${ED:?}"
+else
+  skip "a session a shutdown closed shows as lost" "node, tmux, git or jq missing"
+fi
+
 # ── 6b. every command is actually installed ──────────────────────────────────
 # A new command that never reaches the install list is invisible until someone hits
 # "command not found" — and worse, the SUMMARY line was hand-maintained separately from
@@ -39277,14 +39580,39 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   rsr -s "$RSK" --session w1 --no-continue --yes >/dev/null; rsr -s "$RSK" --session w1 --no-continue --yes >/dev/null
   is "snapshot: two in one second are two files" "2" "$(ls "$RSF"/restart-20261109-170000*.tsv 2>/dev/null | wc -l | tr -d ' ')"
 
-  # ANOTHER CONVERSATION'S LAST EXIT IS NOT THIS ONE'S. A record cut short stops jq before the ones
-  # after it, while slot-claim reads each by itself: the id is known, its folder is not, and .last
-  # is about the conversation before it. Last, because the cut record blinds every later lookup.
+  # ANOTHER CONVERSATION'S LAST EXIT IS NOT THIS ONE'S. The slot's own .last is about a conversation
+  # that is gone from disk, so the id comes from the exit in another profile's dir, and the folder
+  # has to come from there with it.
+  #   WATCHED GOING RED without the id check: it came back in w12/before.
+  RSO="$RSH/.claude-personal/fleet"
   mkdir -p "$RS/wt/w12/before"; rsended w12 "$SOLD" "$RS/wt/w12/before"
-  rsrecord w12 "$S12" "$RS/wt/w12" "$(( $(date +%s) + 60 ))"; rssnap "$RSF" 20261109-162000 "$RSK" w12 "$S12"
-  printf '{"session_id":"cut sho' > "$RSF/0cut.json"
+  rm -f "$RSC/projects/$(printf '%s' "$RS/wt/w12" | sed 's/[^A-Za-z0-9]/-/g')/$SOLD.jsonl"
+  rstr w12 "$S12"
+  jq -nc --arg id "$S12" --arg sock "$RSK" --arg cwd "$RS/wt/w12" '{id:$id, ts:2, agent:"claude", sock:$sock, slot:"w12", cwd:$cwd, transcript:""}' > "$RSO/$RSK.w12.last"
   out="$(rsr -s "$RSK" --reopen w12)"; rc=$?
   is "clean end: a last exit naming another conversation is not used" "0 w12 $S12 w12|$RS/wt/w12|claude" "$rc $(rslaunched w12) $(rswhere w12)"
+
+  # ONE RECORD CUT SHORT COSTS ITSELF. A power cut leaves them, and jq reads its files as one
+  # stream: everything after the cut one was gone, so a reopen knew the conversation (slot-claim
+  # reads each file by itself) and not its folder, and refused. The cut one sorts first in each
+  # dir, names a slot of its own, and has no newline at its end, like a real one.
+  #   WATCHED GOING RED with the records read by one jq again: w14, w15 and the plan's status.
+  S14=dddddddd-2222-4222-8222-000000000014; S15=dddddddd-2222-4222-8222-000000000015
+  S16=dddddddd-2222-4222-8222-000000000016
+  for d in "$RSF" "$RSO"; do
+    printf '{\n  "session_id": "%s",\n  "sock": "%s",\n  "slot": "w16",\n  "cwd": "%s/wt/w1' "$S16" "$RSK" "$RS" > "$d/0cut.json"
+  done
+  mkdir -p "$RS/wt/w14/moved" "$RS/wt/w16"; rsrecord w14 "$S14" "$RS/wt/w14/moved" 5
+  out="$(rsr -s "$RSK" --reopen w14)"; rc=$?
+  is "cut record: the ones after it are still read" "0 w14 $S14 w14|$RS/wt/w14/moved|claude" "$rc $(rslaunched w14) $(rswhere w14)"
+  rsrecord w15 "$S15" "$RS/wt/w15" 5; mv "$RSF/$S15.json" "$RSO/$S15.json"
+  out="$(rsr -s "$RSK" --reopen w15)"; rc=$?
+  is "cut record: ...in another profile's dir too" "0 w15 $S15 w15|$RS/wt/w15|claude" "$rc $(rslaunched w15) $(rswhere w15)"
+  is "cut record: ...and by the plan, which says what each one was doing" "ready" \
+     "$(rsr -s "$RSK" --session w14 --dry-run | awk '$2 == "w14" {print $4; exit}')"
+  out="$(rsr -s "$RSK" --reopen w16)"; rc=$?
+  is "cut record: only its own session is not known" "1 no yes" \
+     "$rc $(rsup w16) $(grep -q "no recorded conversation for 'w16'" <<< "$out" && echo yes || echo "no: $out")"
 
   tmux -L "$RSK" kill-server 2>/dev/null
   rm -rf "${RS:?}"

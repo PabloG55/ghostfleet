@@ -97,20 +97,34 @@ SELF_SLOT="${CLAUDE_FLEET_SLOT:-}"
 # of jq processes and a --dry-run that had not finished a fifth of the fleet in two
 # minutes. One jq over all of them, into one table, and the lookups become awk over
 # a string. Measured on this machine: 88 records, 20 fleets.
-RECORDS=""
+#   AND A BAD ONE COSTS ITSELF. jq reads its files as one stream, so a record cut short by a
+# power cut ended the read there: every record after it was gone, and with it the folder a
+# reopen needs. awk puts each file on a line of its own and jq parses line by line, dropping the
+# line that does not parse. Still two processes, whatever the number of files. getline in BEGIN
+# and not awk's own file loop, which stops at a file that a SessionEnd deleted meanwhile.
+record_lines() {
+  LC_ALL=C awk 'BEGIN { for (i = 1; i < ARGC; i++) { s = ""; while ((getline l < ARGV[i]) > 0) s = s l " "; close(ARGV[i]); if (s != "") print s } }' "$@" 2>/dev/null
+}
+RECORDS=""; LASTS=""
 load_records() {
   command -v jq >/dev/null 2>&1 || return 0
-  RECORDS="$(jq -r '[(.sock // ""), (.slot // ""), (.ts // 0), (.session_id // ""), (.status // "")] | @tsv' \
-    "$FLEET_DIR"/*.json 2>/dev/null)"
+  RECORDS="$(record_lines "$FLEET_DIR"/*.json | jq -rR 'fromjson? | objects
+    | [(.sock // ""), (.slot // ""), (.ts // 0), (.session_id // ""), (.status // "")] | @tsv' 2>/dev/null)"
   # ...AND THIS FLEET'S RECORDS WHEREVER THEY LANDED. A session whose process ran with another
   # profile's fleet dir wrote its records there (lib/fleet-env.mjs), and its lost card is drawn
   # from there (lib/fleet-scan.mjs lostSessions), so a reopen that read only this dir refused
   # the very card it was pressed on. Only records that name a socket: one without predates
   # scoping, and the no-socket fallback in sid_for is for this fleet's own dir alone.
+  #   And what a slot there last EXITED (LASTS, for sid_for): a session that ended with the machine
+  # left no record, and its lost card is drawn from that dir as well. This fleet's own dir is
+  # lib/slot-claim.mjs's to read.
   local d extra=""
+  LASTS=""
   while IFS= read -r d; do
-    extra="$extra$(jq -r 'select((.sock // "") != "") | [.sock, (.slot // ""), (.ts // 0), (.session_id // ""), (.status // "")] | @tsv' \
-      "$d"/*.json 2>/dev/null)"$'\n'
+    extra="$extra$(record_lines "$d"/*.json | jq -rR 'fromjson? | objects
+      | select((.sock // "") != "") | [.sock, (.slot // ""), (.ts // 0), (.session_id // ""), (.status // "")] | @tsv' 2>/dev/null)"$'\n'
+    LASTS="$LASTS$(record_lines "$d"/*.last | jq -rR 'fromjson? | objects
+      | select((.sock // "") != "") | [.sock, (.slot // ""), (.ts // 0), (.id // "")] | @tsv' 2>/dev/null)"$'\n'
   done < <(other_dirs)
   [ -n "${extra//$'\n'/}" ] && RECORDS="$RECORDS"$'\n'"$extra"
   return 0
@@ -142,6 +156,8 @@ sid_for() {
     out="${out%%"$US"*}"
   fi
   [ -n "$out" ] || out="$(printf '%s\n' "$RECORDS" | awk -F'\t' -v s="$slot" -v k="$sock" \
+         '$2==s && $1==k && $4!="" {print $3"\t"$4}' | sort -rn | head -1 | cut -f2)"
+  [ -n "$out" ] || out="$(printf '%s\n' "$LASTS" | awk -F'\t' -v s="$slot" -v k="$sock" \
          '$2==s && $1==k && $4!="" {print $3"\t"$4}' | sort -rn | head -1 | cut -f2)"
   if [ -z "$out" ] && [ "$slot" != master ]; then
     out="$(printf '%s\n' "$RECORDS" | awk -F'\t' -v s="$slot" \
@@ -562,6 +578,9 @@ relaunch() {
   [ -n "$cwd" ] || cwd="$HOME"
   [ -n "$RCFG" ] || return 1
   capture_old "$sock" "$slot" "$id" "$agent"
+  # Asked for, not a shutdown (hooks/fleet-event.sh, SessionEnd). Only with a session there to
+  # end: a reopen comes through here too, and one that fails has to leave its lost card up.
+  [ -z "$OLD_PID" ] || : > "$FLEET_DIR/$sock.$slot.asked" 2>/dev/null
   tmux -L "$sock" kill-session -t "=$slot" 2>/dev/null
   outlast_old "$slot"
   # a stale park marker would boot the fresh session "parked" (same guard fleet-open
@@ -576,6 +595,11 @@ relaunch() {
   [ -f "$LIB/fleet-env.mjs" ] && node "$LIB/fleet-env.mjs" heal "$sock" 2>/dev/null | sed 's/^/fleet-restart: /' >&2
   return 0
 }
+
+# IT DID NOT COME BACK, so nothing is in progress and the mark relaunch left has done its work: from
+# here the session is lost and its card says so, beside the Failed: row. Left there, it hid that card
+# for three minutes (lib/fleet-scan.mjs ASKED_FOR). One that did come back cleared it as it started.
+not_back() { rm -f "${FLEET_DIR:?}/${1:?}.${2:?}.asked" 2>/dev/null; }
 
 # The one command that starts a session, in RL_CMD, so what a Failed: row prints is what ran.
 RL_CMD=()
@@ -636,12 +660,12 @@ run_plan() {
         [ "$sock" = "$RSOCK" ] || { use_fleet "$sock"; RSOCK="$sock"; }
         since="$(date +%s)"
         if ! relaunch "$sock" "$slot" "$id" "$cwd" "$agent"; then
-          n_fail=$((n_fail+1))
+          not_back "$sock" "$slot"; n_fail=$((n_fail+1))
           failed="$failed  $sock/$slot — relaunch failed (conversation $id)
     → $(way_back "$sock" "$slot" "$id" "$cwd" "$agent")
 "
         elif ! confirm_resumed "$sock" "$slot" "$id" "$agent" "$since"; then
-          n_fail=$((n_fail+1))
+          not_back "$sock" "$slot"; n_fail=$((n_fail+1))
           failed="$failed  $sock/$slot — $CONFIRM_WHY
     → $(way_back "$sock" "$slot" "$id" "$cwd" "$agent")
 "
@@ -872,16 +896,18 @@ resolve_reopen() {
     # This fleet's dir as it always was; another profile's only under this socket by name.
     local rf='[(.cwd // ""), (.transcript // ""), (.agent // "")] | join("\u001f")'
     row="$(
-      { jq -r --arg i "$id" "select(.session_id==\$i) | $rf" "$FLEET_DIR"/*.json 2>/dev/null
+      { record_lines "$FLEET_DIR"/*.json | jq -rR --arg i "$id" "fromjson? | objects | select(.session_id==\$i) | $rf" 2>/dev/null
         while IFS= read -r f; do
-          jq -r --arg i "$id" --arg s "$sock" "select(.session_id==\$i and .sock==\$s) | $rf" "$f"/*.json 2>/dev/null
+          record_lines "$f"/*.json | jq -rR --arg i "$id" --arg s "$sock" "fromjson? | objects | select(.session_id==\$i and .sock==\$s) | $rf" 2>/dev/null
         done < <(other_dirs); } | head -1)"
     # A SESSION THAT ENDED CLEANLY HAS NO RECORD. SessionEnd deletes it and leaves <sock>.<slot>.last
     # (hooks/fleet-event.sh), so after a machine was shut down with its sessions open the id came
     # from there (sid_for) and the folder from nowhere: six of 24 were refused over a checkout that
     # was still on disk. Only when it is about THIS id: a slot's last exit can be an older one.
+    # In this fleet's dir first, then wherever the session's process had it (LASTS).
     if [ -z "$row" ]; then
-      row="$(jq -r --arg i "$id" "select(.id==\$i) | $rf" "$FLEET_DIR/$sock.$name.last" 2>/dev/null)"
+      row="$({ printf '%s\n' "$FLEET_DIR"; other_dirs; } | while IFS= read -r f; do
+        jq -r --arg i "$id" "select(.id==\$i) | $rf" "$f/$sock.$name.last" 2>/dev/null; done | head -1)"
       [ -z "$row" ] || src="the slot's last exit ($sock.$name.last)"
     fi
     IFS="$US" read -r cwd tr ragent <<< "$row"
@@ -1014,6 +1040,7 @@ reopen_one() {
   if relaunch "$sock" "$name" "$id" "$cwd" "$agent"; then
     echo "fleet-restart: reopened '$name' on $sock, resuming ${id%%-*} in $cwd, id from $RO_SRC"
   else
+    not_back "$sock" "$name"
     echo "fleet-restart: failed to reopen '$name'" >&2; return 1
   fi
 }

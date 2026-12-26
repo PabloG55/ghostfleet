@@ -25,8 +25,23 @@
 // The client is the one built, with a few lines more (sheets-wait-check.mjs says how), the presses are real,
 // and their gaps are measured in the page: a run in which the finger paused is made again.
 //
+// AND OF THE PANELS (PART=panels), which are no sheets: on a phone the menu, the assistant and the list of
+// tasks are drawn over the page, and over a request that comes up under them. The tap that shut the menu and
+// the next one on the same spot said Yes, and so did the key 1 with any of the three open.
+//   - the same of each: covered it takes nothing, it waits when the panel goes, and it is never stuck, however
+//     it went (its button, the dark, Esc, another panel, the phone turned, the window made wider). At a desk
+//     they are columns, and an answer that can be seen is taken;
+//   - a request that comes up under something leaves the focus in the box being typed in, and so does one
+//     that goes. On top, it takes the focus;
+//   - the other keys that say yes from anywhere on the page (y to a question, a and r to a review) ask first
+//     whether what they answer is on top;
+//   - a question ("Stop the session") waits 1.5 s too once what was over it goes, for y and for a tap, and not
+//     as it comes up: the owner's own press opened it, and the next one is taken at once;
+//   - Esc closes the one on top, and only that one, in whichever order they came.
+//
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
-// screenshots (<chat|hold>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one width.
+// screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
+// width. PART=sheets, PART=panels: one half.
 import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,7 +51,7 @@ import en from '../../web/ui/words/en.js';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
-const shots = process.argv[3];
+const shots = process.argv[3], PART = process.env.PART || '';
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const rows = [];
 const is = (name, want, got) => rows.push([name, JSON.stringify(want), JSON.stringify(got)].join('\x1f'));
@@ -117,6 +132,8 @@ const install = () => {
     if (/fixtures\/ghosts\.json/.test(u) && (S.holds.length || S.ghostAsks.length)) { const j = await base(), g = j.ghosts[0]; Object.assign(g, { status: 'ready', holds: S.holds, asks: S.ghostAsks }); g.card.status = 'ready'; return json(j); }
     return real(url, opts);
   };
+  // A panel goes: from now, and what the first frame without it draws.
+  S.goes = () => { S.goneAt = performance.now(); S.liveAt = 0; requestAnimationFrame(() => { S.first = S.buttons().map(S.live); }); };
   S.live = (n) => !n.disabled && n.getAttribute('aria-disabled') !== 'true';
   S.buttons = () => (S.on ? [...document.querySelectorAll(S.on)].filter(n => !n.closest('[data-leaving]')) : []);
   // THE FINGER IS HELD UP WHERE IT WOULD LEAVE THE PAGE (asks-wait-check.mjs): on neither a sheet, a picture
@@ -187,7 +204,7 @@ try {
     const secretReady = () => until(() => { const n = document.querySelector('.secret-decline'); return !!n && __top.live(n); });
     const type = async (text) => { await tap(await middle('#fleet-secret-value')); await until(() => document.activeElement?.id === 'fleet-secret-value'); for (const c of text) await key(c); };
     // Saved from the page: no press of its own, so the finger that is tapping somewhere else is the only one.
-    const save = () => { const n = document.querySelector('#fleet-secret-value'); n.value = 'v'; n.form.requestSubmit(); return true; };
+    const save = () => { const n = document.querySelector('#fleet-secret-value'); if (n) { n.value = 'v'; n.form.requestSubmit(); } return true; };
 
     // The request up and ready, with nothing over it: then covered, by a secret's sheet unless it says else.
     const uncovered = async (k, more = {}) => {
@@ -216,7 +233,7 @@ try {
     const going = (k) => (k.picture ? () => { document.querySelector('.viewer-x')?.click(); return true; } : save);
     const drum = async (p, during = null) => {
       await b.evaluate(() => { __top.presses.length = 0; __top.drumming = true; return true; });
-      for (let i = 0; i < TAPS; i++) { const t0 = Date.now(); if (during && i === 15) await b.evaluate(during); await tap(p); await sleep(Math.max(0, EVERY_MS - (Date.now() - t0))); }
+      for (let i = 0; i < TAPS; i++) { const t0 = Date.now(); if (during && i === 15) await b.evaluate(...[during].flat()); await tap(p); await sleep(Math.max(0, EVERY_MS - (Date.now() - t0))); }
       return b.evaluate((max) => { __top.drumming = false; const at = __top.presses; return at.length > 0 && at.every((t, i) => !i || t - at[i - 1] < max); }, PAUSED_MS);
     };
     const steady = async (go) => { for (let i = 0; i < 3; i++) { const r = await go(); if (r) return r; } return { answered: 'three runs, and the finger paused in each' }; };
@@ -225,6 +242,191 @@ try {
     const watch = () => b.evaluate(() => { Object.assign(__top, { watch: true, goneAt: 0, liveAt: 0, first: null, lost: 0 }); return true; });
     // Ready so long after the cover went; the first frame without it.
     const waited = async () => { const ms = await until(() => (__top.goneAt && __top.liveAt > __top.goneAt ? Math.round(__top.liveAt - __top.goneAt) : 0)); return ms >= 1450 && ms < 2600 ? 'yes' : `no: ${ms} ms`; };
+
+    if (PART !== 'sheets') {
+      // ── under a panel ──────────────────────────────────────────────────────────────────────────
+      const chat = UNDER.chat, hold = UNDER.hold, size = (x, y) => b.call('Emulation.setDeviceMetricsOverride', { width: x, height: y, deviceScaleFactor: 2, mobile: touch });
+      const there = (sel) => b.evaluate((q) => !!document.querySelector(q), sel), focused = () => b.evaluate(() => { const n = document.activeElement; return n?.matches('.modal') ? 'the sheet' : n?.matches('input, textarea') ? n.value : n?.tagName; });
+      // Closed from the page, past the filter that holds the finger up: that click is no finger.
+      const closes = (sel) => [(s) => { const d = __top.drumming; __top.drumming = false; __top.goes(); document.querySelector(s)?.click(); __top.drumming = d; return true; }, sel], does = (what) => b.evaluate(...what);
+      const open = () => b.evaluate(() => [...document.querySelectorAll('.scrim:not([data-leaving]) h2')].map(n => n.textContent)), CHAT_ASKS = en['sess.asksPermission'];
+      const PANELS = {
+        menu: { said: 'the menu', at: '.side.open', by: ['.menu-btn'], shut: '.side-scrim' },
+        assistant: { said: "the assistant's panel", at: '.assistant', by: ['.menu-btn', '.as-entry'], shut: '.as-head .x' },
+        tasks: { said: 'the list of tasks', at: '.rail', by: ['.menu-btn', '.tk-entry'], shut: '.rail-head .x' },
+      };
+      const show = async (p) => { for (const q of w <= 900 ? p.by : p.by.slice(-1)) { await tap(await middle(q)); await settled(); } await must(p.said, (q) => !!document.querySelector(q), p.at); await settled(); };
+      const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
+      // The chat's request comes up under the panel; a held call is there, and the panel is opened over it.
+      const beneath = async (k, p) => {
+        if (k === chat) { await load({ on: k.on }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); await show(p); await comes(); }
+        else { await load({ ...k.stub, on: k.on }, k.route); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready`); await settled(); await show(p); }
+      };
+      // The other sheets that open by themselves, each coming up under the panel.
+      const LATE = { passkey: 'passkeys', offer: 'offers', secret: 'keys' };
+      const late = async (id, p) => {
+        const k = UNDER[id]; if (!LATE[id]) return beneath(k, p);
+        await load({ ...k.stub, on: k.on, hold: { [LATE[id]]: true } }, k.route); await sleep(300); await settled(); await show(p);
+        await b.evaluate(() => { __top.hold = {}; return true; }); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready under ${p.said}`); await settled();
+      };
+      const search = async () => { await b.evaluate(() => { document.querySelector('.side .search').focus(); return true; }); await key('Escape'); };
+      const aKey = async () => { if (!await ready()) return 'never ready'; const was = (await under()).length; await key('1'); await sleep(300); return (await under()).slice(was); };
+
+      if (w <= 900) for (const [name, p] of Object.entries(PANELS)) {
+        for (const k of [chat, hold]) {
+          const n = `${w}, ${k.said} under ${p.said}`;
+          await beneath(k, p); if (shots && k === chat) await shot(`${name}-${w}-covered`);
+          if (k === chat) { for (const c of ['1', '2', '3']) await key(c); await sleep(200); is(`${n}: the keys 1, 2 and 3 answer nothing`, [], await under()); }
+          if ((await under()).length) await beneath(k, p);
+          await b.evaluate((q) => { document.querySelector(q)?.focus(); return true; }, k.on); await key('Enter'); await key('Space'); await sleep(300);
+          is(`${n}: Enter and Space with the focus on its answer answer nothing`, [], await under());
+          const r = await steady(async () => {
+            await beneath(k, p); const at = await middle(k.on, k === hold);
+            // The menu's dark is tapped where the answer is under it, and goes with the first of the taps.
+            if (name === 'menu') { at.x = k === hold ? 310 : 336; await tap(at); }
+            if (!await drum(at, name === 'menu' ? null : closes(p.shut))) return null;
+            return { gone: !await there(p.at), answered: await under(), one: await deliberate(k) };
+          });
+          is(`${n}: 45 taps where its answer stands, while it goes, answer nothing`, [true, []], [r.gone, r.answered]);
+          is(`${n}: ...then one tap after a pause answers it, once`, [k.gives], r.one);
+          await beneath(k, p); await does(closes(p.shut)); if (shots && k === chat) { await sleep(300); await shot(`${name}-${w}-uncovered`); }
+          is(`${n}: it goes, and the first frame already draws the answers waiting`, false, await until(() => __top.first && { some: __top.first.some(Boolean) }).then(x => x?.some));
+          is(`${n}: it goes, and the answers wait 1.5 s`, 'yes', await waited());
+        }
+        await beneath(chat, p); await does(closes(p.shut)); for (let i = 0; i < 12; i++) await key('1');
+        const pressed = await under();
+        is(`${w}, ${chat.said} under ${p.said}: it goes, and the key 1 answers nothing until a pause, then once`, [[], ['under=1']], [pressed, await aKey()]);
+      }
+      if (w <= 900) {
+        for (const id of ['passkey', 'offer', 'secret', 'ask']) {
+          const k = UNDER[id], n = `${w}, ${k.said.split(',')[0]} under the assistant's panel`;
+          await late(id, PANELS.assistant); const both = await open();
+          await b.evaluate((q, l) => { const all = document.querySelectorAll(q); all[l ? all.length - 1 : 0]?.focus(); return true; }, k.on, !!k.last); await key('Enter'); await key('Escape'); await sleep(300);
+          is(`${n}: Enter on its answer and Esc answer nothing, and it stays`, [[], both], [await under(), await open()]);
+          if ((await under()).length) await late(id, PANELS.assistant);
+          await does(closes('.as-head .x')); is(`${n}: the panel goes, it waits 1.5 s, and one tap answers it, once`, ['yes', [k.gives]], [await waited(), await deliberate(k)]);
+        }
+        // Never stuck, however the panel went. No swipe closes one.
+        const turned = (x, y) => async () => { await b.evaluate(() => { __top.goes(); return true; }); await size(x, y); };
+        const WAYS = [
+          ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await does(closes('.as-head .x')); }],
+          ['menu', 'as the phone is turned', turned(932, 430)], ['menu', 'as the window is made wider', turned(1280, 800)],
+          ['assistant', 'as the phone is turned', turned(932, 430)], ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
+        ];
+        for (const [name, how, go] of WAYS) {
+          await beneath(chat, PANELS[name]); await go(); for (let i = 0; i < 6; i++) await key('1');
+          const n = `${w}, ${chat.said} under ${PANELS[name].said}, which goes ${how}`;
+          is(`${n}: the key 1 at once answers nothing, and after a pause once`, [[], ['under=1']], [await under(), await aKey()]);
+          await size(w, h);
+        }
+        await load({ on: chat.on }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); await show(PANELS.assistant); await does(closes('.as-head .x'));
+        await b.evaluate((x) => { __top.prompt = x; __top.cameAt = 0; __top.liveAt = 0; return true; }, chat.stub.prompt); await ready();
+        const ms = await b.evaluate(() => Math.round(__top.liveAt - __top.cameAt));
+        is(`${w}, a panel that goes with no request under it: the one that comes next waits 0.7 s`, 'yes', ms >= 650 && ms < 1300 ? 'yes' : `no: ${ms} ms`);
+      } else {
+        // A column lies over nothing: the request is on top of it, takes the focus and takes its answer.
+        for (const p of [PANELS.assistant, PANELS.tasks]) {
+          await beneath(chat, p); const has = await focused();
+          is(`${w}, ${chat.said} beside ${p.said}: it takes the focus, and the key 1 answers it, once`, ['the sheet', ['under=1']], [has, await aKey()]);
+          // It comes up beside a column that is there already: opening one moves the card, and what moved waits.
+          await load({ on: hold.on }, hold.route); await sleep(300); await settled(); await show(p); await b.evaluate((x) => { __top.holds = [x]; return true; }, HOLD);
+          is(`${w}, ${hold.said} beside ${p.said}: one tap answers it, once`, [hold.gives], await deliberate(hold));
+        }
+        await beneath(chat, PANELS.assistant); await b.evaluate(() => { __top.lost = 0; return true; }); await does(closes('.as-head .x')); await sleep(300);
+        is(`${w}, a column that goes from beside a request that is ready: it starts no wait`, [false, 0], [await there('.assistant'), await b.evaluate(() => __top.lost)]);
+        await beneath(chat, PANELS.assistant); await size(390, 844); await settled(); await key('1'); await sleep(200); const hid = await under(); await does(closes('.as-head .x'));
+        is(`${w}, the window made narrow, and the assistant's column is over the request: the key 1 answers nothing, and once after it goes`, [[], ['under=1']], [hid, await aKey()]);
+        await size(w, h);
+      }
+
+      // ── the focus ──────────────────────────────────────────────────────────────────────────────
+      const typed = async (box, what) => {
+        await tap(await middle(box)); await until((q) => document.activeElement?.matches(q), box); await key('a');
+        await comes(); const came = await focused(); await key('b'); await key('1'); const with1 = await focused(), said = await under();
+        await b.evaluate(() => { __top.prompt = null; return true; }); await must('the request gone', (q) => !document.querySelector(q), chat.on); await sleep(200); await key('c');
+        is(`${w}, typing in ${what} as a request comes up under it: the focus stays, a 1 is a letter, and it stays as the request goes`, ['a', 'ab1', [], 'ab1c'], [came, with1, said, await focused()]);
+      };
+      const quiet = async (more = {}) => { await load({ on: chat.on, ...more }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); };
+      if (w <= 900) {
+        await quiet(); await show(PANELS.assistant); await typed('.as-controls form input', "the assistant's panel");
+        await quiet(); await show(PANELS.menu); await typed('.side .search', "the menu's search");
+        await beneath(chat, PANELS.assistant); await tap(await middle('.as-controls form input')); const was = await focused(); await does(closes('.as-head .x')); await sleep(300);
+        is(`${w}, the panel goes with the box that had the focus: the request takes it`, ['', 'the sheet'], [was, await focused()]);
+      }
+      await quiet({ keys: [SECRET] }); await secretUp(); await typed('#fleet-secret-value', "a secret's box");
+      await quiet(); await comes(); is(`${w}, a request that comes up with nothing over it takes the focus`, 'the sheet', await focused());
+      if (w <= 900) {
+        // In a panel that floats: a sheet under the panel is not over what stands in it.
+        await load({ keys: [SECRET], pending: [PROPOSAL], hold: { pending: true }, on: '.as-ask-btns button' }, CHAT); await secretUp();
+        await b.evaluate(() => { document.querySelector('.as-entry').click(); return true; }); await must('the panel', () => !!document.querySelector('.assistant')); await b.evaluate(() => { __top.hold = {}; return true; }); await ready(); await settled();
+        await tap(await middle('.assistant [role=dialog] > header .x')); await until(() => !document.querySelector('.assistant [role=dialog]')); await sleep(300);
+        is(`${w}, a proposal in the assistant's panel is put away, with a secret's sheet under the panel: the focus goes back to its button`, true, await b.evaluate(() => !!document.activeElement?.matches('.assistant .proposal-return')));
+      }
+
+      // ── the other keys that say yes from anywhere ──────────────────────────────────────────────
+      const stops = () => b.evaluate(() => (window.__fixtureAudit?.() || []).filter(r => r.tool === 'fleet_stop').length);
+      const STOP = '.modal footer .btn.danger';
+      const stopAsked = async (at = settled) => {
+        await load({ keys: [SECRET], hold: { keys: true }, on: STOP }, '/p/acme-api/s/docs-pass'); await must('More', () => !!document.querySelector('.more-btn')); await settled();
+        await tap(await middle('.more-btn')); await must('the menu', (x) => [...document.querySelectorAll('.menu button')].some(n => n.textContent.trim() === x), en['sess.stopMenu']);
+        // What the first frame with the question draws, and when the press that opened it was.
+        const drawn = await b.evaluate(async (x, on) => { __top.openedAt = performance.now(); [...document.querySelectorAll('.menu button')].find(n => n.textContent.trim() === x).click(); for (let i = 0; i < 60 && !document.querySelector(on); i++) await new Promise(requestAnimationFrame); return !!document.querySelector(on) && __top.live(document.querySelector(on)); }, en['sess.stopMenu'], STOP);
+        await must('the question', (x) => document.querySelector('.scrim h2')?.textContent === x, en['sess.stopTitle']); await at(); return drawn;
+      };
+      {
+        await stopAsked(); await cover(); await key('y'); await key('Y'); await sleep(300); const hid = [await stops(), await open()];
+        await b.evaluate(save); await until(() => !document.querySelector('.secret-decline')); for (let i = 0; i < 6; i++) await key('y'); await sleep(300); const left = [await open(), await stops()]; if (await ready()) await key('y'); await sleep(400);
+        is(`${w}, "Stop the session" under a request for a secret: y stops nothing, nor as that goes, and after a pause stops it, once`, [0, [en['sess.stopTitle'], en['secrets.request']], [en['sess.stopTitle']], 0, 1], [...hid, ...left, await stops()]);
+        const r = await steady(async () => { await stopAsked(); await cover(); if (!await drum(await middle(STOP), save)) return null; const n = [await stops(), await open()]; if (await ready()) { await settled(); await tap(await middle(STOP)); } await sleep(400); return { n, one: await stops() }; });
+        is(`${w}, "Stop the session" under a request for a secret: 45 taps where its button stands, while that goes, stop nothing, and one after a pause stops it, once`, [[0, [en['sess.stopTitle']]], 1], [r.n, r.one]);
+        await stopAsked(); await cover(); await watch(); await b.evaluate(save); await must('the first frame without the cover', () => __top.first);
+        const first = await b.evaluate(() => __top.first); if (shots) { await b.evaluate(() => { __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; }); await settled(); await sleep(250); await shot(`question-${w}-uncovered`); await b.evaluate(() => { clearInterval(__top.keep); return true; }); await stopAsked(); await cover(); await watch(); await b.evaluate(save); }
+        is(`${w}, "Stop the session", uncovered: the first frame draws its button waiting, and it waits 1.5 s`, [[false], 'yes'], [first, await waited()]);
+        for (const [how, press] of [['y', () => key('y')], ['a tap', async () => tap(await middle(STOP))]]) {
+          const q = await steady(async () => { const drawn = await stopAsked(how === 'y' ? async () => {} : settled); await press(); const ms = await b.evaluate(() => performance.now() - __top.openedAt); await sleep(400); return ms < 650 ? { got: [drawn, await stops()] } : null; });
+          is(`${w}, "Stop the session" just opened: its button is live in the first frame, and ${how} within 0.65 s stops it, once`, [true, 1], q.got ?? q.answered);
+        }
+      }
+      {
+        const REVIEW = '/reviews/-/work/2026-03-05_14-02-11', verdict = () => b.evaluate(() => document.querySelector('.review-verdict .btn')?.getAttribute('aria-pressed'));
+        // From the list, as it is opened by hand: a review opened by its address takes neither key.
+        const review = async () => { await load({ on: '.review-verdict .btn' }, '/reviews'); await must('the reviews', () => !!document.querySelector('.extra-card')); await b.evaluate((r) => { location.hash = `#${r}`; return true; }, REVIEW); await must('the review', () => !!document.querySelector('.review-verdict .btn')); await settled(); };
+        if (w <= 900) {
+          const got = [];
+          for (const p of Object.values(PANELS)) { await review(); await show(p); await key('a'); await sleep(150); got.push(await verdict()); }
+          await b.evaluate(() => { const m = document.querySelector('.main'); m.scrollTop = m.scrollHeight; return true; }); await sleep(200); await key('a'); await sleep(150); got.push(await verdict());
+          await does(closes('.rail-head .x')); await sleep(200); await key('a'); await sleep(150);
+          is(`${w}, a review under each panel: a approves nothing, nor with the verdict scrolled away, and does once the panel goes`, ['false', 'false', 'false', 'false', 'true'], [...got, await verdict()]);
+        } else {
+          await review(); await show(PANELS.assistant); await key('a'); await sleep(150); is(`${w}, a review beside the assistant's column: a approves it`, 'true', await verdict());
+          // With both open and less room, the list of tasks floats over the middle of the page, and not over the verdict.
+          await review(); await show(PANELS.assistant); await show(PANELS.tasks); await size(1100, 800); await settled(); await sleep(200);
+          const lies = await b.evaluate(() => document.elementsFromPoint(innerWidth / 2, innerHeight / 2).some(n => n.matches('.rail'))); await key('a'); await sleep(150);
+          is(`1100, a review with the list of tasks over the middle of the page and its verdict in view: a approves it`, [true, 'true'], [lies, await verdict()]); await size(w, h);
+        }
+      }
+
+      // ── Esc ────────────────────────────────────────────────────────────────────────────────────
+      const two = async (n, on, up, wantTop) => {
+        await up(); const both = await open(); await key('Escape'); await sleep(400); const one = await open(), sent = await b.evaluate(() => __top.all()); await key('Escape'); await sleep(400);
+        is(`${w}, ${n}: Esc closes the one on top, and the next one the other`, [[CHAT_ASKS, on], [CHAT_ASKS], wantTop, []], [both, one, sent, await open()]);
+      };
+      const NOTICE = en['notice.title'], KEYS = en['secrets.request'];
+      await two('a request for a secret over a chat\'s request', KEYS, async () => { await uncovered(chat); await cover(); await secretReady(); }, ['top=decline']);
+      await two('a passkey notice over a chat\'s request', NOTICE, async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.notice-answers')); await settled(); }, []);
+      await two('a passkey notice that was there before the chat\'s request', NOTICE, async () => { await quiet({ passkeys: [{ ...PASSKEY, id: 'top' }] }); await must('the notice', () => !!document.querySelector('.notice-answers')); await comes(); }, []);
+      {
+        await uncovered(chat); await cover(); await key('Escape'); await sleep(200);
+        is(`${w}, Esc on a request for a secret that has just come up: it still waits, and nothing under it closes either`, [[CHAT_ASKS, KEYS], []], [await open(), await b.evaluate(() => __top.all())]);
+      }
+      if (w <= 900) {
+        await beneath(chat, PANELS.assistant); await b.evaluate(() => { document.activeElement?.blur(); return true; }); await key('Escape'); await sleep(300);
+        is(`${w}, Esc with the assistant's panel over a request: the request stays`, [[CHAT_ASKS], []], [await open(), await under()]);
+        await beneath(chat, PANELS.menu); await search(); await sleep(300);
+        is(`${w}, Esc in the menu's search: the menu goes, and the request under it stays`, [false, [CHAT_ASKS], []], [await there('.side.open'), await open(), await under()]);
+      }
+    }
+    if (PART === 'panels') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
 
     // ── every place that holds a request ─────────────────────────────────────────────────────────
     for (const [kind, k] of Object.entries(UNDER)) {

@@ -6,19 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
-**A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
-time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
-seconds at most, and 40 when the page is going to another one or your computer is slow to say whether it may.
-Nothing it sends goes out sooner or unasked for that: what a press sends is watched for just as long, and if your
-answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
-does not know, where it could say that nothing had changed.
-
-**What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
-press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
-is watched for now until the page has taken the press, however long that takes. If that is more than 10 seconds,
-the ghost says that it does not know what the press did, and nothing the press sends after that goes out. If
-another page comes in its place meanwhile, such as one that says it is taking you to the payment, that one is
-watched in the same way.
+**A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
+ends some sessions properly, and those had no card anywhere: not on the grid, not on the phone, not in
+`fleet-list`. You had to remember the name. They now get the same lost card, for the same seven days, and pressing
+it reopens them. A session you ended yourself does not: `/exit`, a stop, a sleep, a restart and a switch of agent
+leave no card, and neither does an end nobody can explain. It counts from this version on. And one status file cut
+short, by a power cut say, no longer stops `fleet-restart` from reading the others.
 
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
@@ -43,8 +36,30 @@ request, a second tap on Decline or Save landed on the Yes underneath, and so di
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
 sheet over it goes, however it goes, it waits 1.5 seconds like one that has just come up.
 
+**Nor does one under the menu, the assistant or the list of tasks.** On a phone those three are drawn over the
+page, and a permission request can come up under them: the tap that shut the menu and one more on the same spot
+said yes to it, and so did the key 1. Now it takes nothing until the panel goes, and then waits 1.5 seconds. It
+no longer takes the keyboard from the box you are typing in either: it takes it once it is on top. A question such
+as "Stop the session" that another sheet comes up over takes neither `y` nor a tap until that goes and 1.5 seconds
+more; one you have just opened still takes both at once. `a` and `r` answer a review only when no panel hides it,
+and Esc closes the one on top and leaves the one under it for you to read.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
+
+**A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
+time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
+seconds at most, and 40 when the page is going to another one or your computer is slow to say whether it may.
+Nothing it sends goes out sooner or unasked for that: what a press sends is watched for just as long, and if your
+answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
+does not know, where it could say that nothing had changed.
+
+**What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
+press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
+is watched for now until the page has taken the press, however long that takes. If that is more than 10 seconds,
+the ghost says that it does not know what the press did, and nothing the press sends after that goes out. If
+another page comes in its place meanwhile, such as one that says it is taking you to the payment, that one is
+watched in the same way.
 
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
