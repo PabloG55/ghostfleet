@@ -821,6 +821,8 @@ register_mcp() {
   fi
   if [ -x "$FLEET_HOME/bin/fleet-mcp" ] && out="$("$FLEET_HOME/bin/fleet-mcp" wire --config "$dir" 2>&1)"; then
     vsay "$out"
+    # Wired, but the server did not come up: said without --verbose, and the install goes on.
+    [ "${VERBOSE:-0}" = 1 ] || grep '^! ' <<< "$out" || true
     return 0
   fi
   [ -n "${out:-}" ] && echo "! the shared MCP server could not be wired for $dir — each session gets its own: ${out##*$'\n'}"

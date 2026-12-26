@@ -3867,6 +3867,142 @@ else
   rm -rf "$SM"
 fi
 
+# ── an install must not leave the shared server stopped (lib/service-unit.mjs) ──
+# Seen three times in one night: the unit was written with the installing session's PATH, so
+# every install from another session "changed" it, and the reload asked launchd to load the job
+# while the old one was still going, once, and said so only under --verbose. launchctl and
+# systemctl here are stubs that keep a job in files: no real job is ever made or touched.
+group "an install leaves the shared MCP server running, and says when it did not"
+if ! command -v node >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+  skip "the shared MCP server across an install" "node or jq is not installed"
+else
+  SU="$(cd "$(mktemp -d)" && pwd -P)"
+  UH="$SU/h"; US="$SU/stub"; UF="$SU/job"; UCFG="$UH/.claude-personal"; UNODE="$(command -v node)"
+  mkdir -p "$US" "$UF" "$UCFG" "$UH/.local/bin" "$UH/.claude/local" "$UH/tools/fnm/v22/bin" "$UH/fnm_multishells" "$SU/passing"
+  ln -s "$UH/tools/fnm/v22" "$UH/fnm_multishells/101_202"
+  for c in tmux git jq fleet-list; do printf '#!/bin/sh\n' > "$UH/.local/bin/$c"; done
+  printf '#!/bin/sh\n' > "$UH/.claude/local/claude"; printf '#!/bin/sh\n' > "$UH/tools/fnm/v22/bin/npx"
+  ln -s "$UNODE" "$UH/.local/bin/node"
+  chmod +x "$UH/.local/bin/"* "$UH/.claude/local/claude" "$UH/tools/fnm/v22/bin/npx"
+  cat > "$US/launchctl" <<'STUB'
+#!/bin/sh
+# A job is $FK/loaded. $FK/linger = how many `print`s still find it after a bootout;
+# $FK/refuse = how many bootstraps are refused; $FK/never = loaded, but nothing ever listens.
+echo "$1" >> "$FK/calls"
+n() { cat "$FK/$1" 2>/dev/null || echo 0; }
+case "$1" in
+  print) [ -f "$FK/loaded" ] || exit 113
+         if [ -f "$FK/going" ]; then
+           if [ "$(n going)" -gt 0 ]; then echo $(($(n going) - 1)) > "$FK/going"; exit 0; fi
+           rm -f "$FK/loaded" "$FK/going"; exit 113
+         fi ;;
+  bootout) [ -f "$FK/loaded" ] || exit 3
+           rm -f "$FK/up"
+           if [ "$(n linger)" -gt 0 ]; then n linger > "$FK/going"; else rm -f "$FK/loaded"; fi ;;
+  bootstrap) if [ -f "$FK/loaded" ] || [ "$(n refuse)" -gt 0 ]; then
+               [ "$(n refuse)" -gt 0 ] && echo $(($(n refuse) - 1)) > "$FK/refuse"
+               echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5
+             fi
+             : > "$FK/loaded"; [ -f "$FK/never" ] || : > "$FK/up" ;;
+  kickstart) [ -f "$FK/never" ] || : > "$FK/up" ;;
+esac
+exit 0
+STUB
+  cat > "$US/systemctl" <<'STUB'
+#!/bin/sh
+echo "$2" >> "$FK/calls"
+case "$2" in enable|restart) [ -f "$FK/never" ] || : > "$FK/up" ;; esac
+exit 0
+STUB
+  chmod +x "$US/launchctl" "$US/systemctl"
+  # What a session puts in front of its PATH, two sessions' worth.
+  upath() { printf '%s:' "$UCFG/rm-guard/$1" "$UCFG/rm-guard/$1" "$UCFG/plugins/cache/acme/toolbox/$1/bin" "$UH/.codex/tmp/$1" \
+              "$SU/passing/$1" "$UH/w/acme-web/node_modules/.bin" . "$UH/fnm_multishells/101_202/bin"
+            printf '%s' "$US:$UH/.local/bin:$UH/.claude/local:/usr/bin:/bin"; }
+  # $1 session, $2 launchd|systemd, then the verb.
+  ux() { local s="$1" m="$2"; shift 2
+         env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
+             -u XDG_CONFIG_HOME -u CODEX_HOME HOME="$UH" FK="$UF" PATH="$(upath "$s")" CLAUDE_FLEET_MCP_NO_CLI=1 \
+             CLAUDE_FLEET_MCP_SERVICE="$m" GHOSTFLEET_LAUNCH_AGENTS="$SU/agents" CLAUDE_FLEET_MCP_START_MS="${UMS:-8000}" \
+             "$UNODE" "$ROOT/mcp/fleet-mcp-shared.mjs" "$@" 2>&1; }
+  ucalls() { grep -E "$1" "$UF/calls" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
+  ureset() { rm -f "$UF/calls" "$UF/linger" "$UF/refuse" "$UF/never" "$UF/going"; }
+  printf '{"mcpServers":{}}\n' > "$UCFG/.claude.json"
+  ux aaa launchd wire --config "$UCFG" --no-start >/dev/null
+  UPORT="$(jq -r .port "$UH/.config/ghostfleet/mcp/personal/state.json" 2>/dev/null)"
+  # /health answers 200 only while the stubbed job says something is listening.
+  "$UNODE" -e 'require("http").createServer((q,r)=>{r.statusCode=require("fs").existsSync(process.argv[2])?200:503;r.end()}).listen(+process.argv[1],"127.0.0.1")' "$UPORT" "$UF/up" &
+  UHPID=$!
+  for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$UPORT/health" && break; sleep 0.1; done
+  # Asked for by name before anything runs: without the stub first, these rows would be
+  # talking to the machine's own launchd.
+  is "the launchctl these rows run is the stub" "$US/launchctl" "$(PATH="$(upath aaa)"; command -v launchctl)"
+
+  ureset; out="$(ux aaa launchd wire --config "$UCFG")"
+  UPL="$(find "$SU/agents" -name '*.plist' 2>/dev/null)"
+  is "a first install loads the job"                  "bootstrap" "$(ucalls '^(bootout|bootstrap|kickstart)$')"
+  cp "$UPL" "$SU/first.plist"; ureset; out="$(ux bbb launchd wire --config "$UCFG")"
+  is "another session's install writes the same unit" "same" "$(cmp -s "$SU/first.plist" "$UPL" && echo same || echo changed)"
+  is "...and restarts nothing"                        "" "$(ucalls '^(bootout|bootstrap|kickstart)$')"
+  UP_="$(sed -n 's/.*<key>PATH<\/key><string>\(.*\)<\/string>.*/\1/p' "$UPL")"
+  is "...its PATH holds nothing of either session"    "0" "$(tr ':' '\n' <<< "$UP_" | grep -cE "rm-guard|plugins|\.codex|/passing/|node_modules|multishells|^\.$|^$US\$" || true)"
+  for c in node tmux git jq claude fleet-list npx; do
+    is "...and still finds $c"                        "yes" "$(env PATH="$UP_" /bin/sh -c "command -v $c" >/dev/null 2>&1 && echo yes || echo no)"
+  done
+
+  # A job that takes a moment to go is waited for.
+  ureset; echo stale >> "$UPL"; echo 4 > "$UF/linger"
+  out="$(ux aaa launchd ensure --profile personal)"
+  is "a job that is slow to go is waited for"         "bootout bootstrap" "$(ucalls '^(bootout|bootstrap)$')"
+  is "...and the server comes up"                     "1 yes" "$(grep -c '^✓ shared MCP server' <<< "$out" || true) $([ -f "$UF/up" ] && echo yes || echo no)"
+  ureset; echo stale >> "$UPL"; echo 2 > "$UF/refuse"
+  out="$(ux aaa launchd ensure --profile personal)"
+  is "refused twice, it loads on the third try"       "bootstrap bootstrap bootstrap" "$(ucalls '^bootstrap$')"
+  is "...and is said to have started"                 "1" "$(grep -c '^✓ shared MCP server' <<< "$out" || true)"
+  # Loaded and listening are different things.
+  ureset; echo stale >> "$UPL"; : > "$UF/never"
+  out="$(UMS=1500 ux aaa launchd ensure --profile personal)"
+  is "a job that loads and never answers is not 'started'" "0 1" "$(grep -c '^✓ shared MCP server' <<< "$out" || true) $(grep -c "^! .*did not come up.*fleet-mcp ensure --profile personal\$" <<< "$out" || true)"
+  ureset; echo stale >> "$UPL"; echo 99 > "$UF/refuse"
+  out="$(UMS=1500 ux aaa launchd ensure --profile personal)"
+  is "one launchd never takes is one line, with why and the command" "1" "$(grep -c "^! .*did not come up (launchctl bootstrap: Bootstrap failed: 5.*fleet-mcp ensure --profile personal\$" <<< "$out" || true)"
+
+  # systemd: the same PATH, so the same unit.
+  rm -f "$UF/up"; ureset; ux aaa systemd ensure --profile personal >/dev/null
+  UU="$UH/.config/systemd/user/ghostfleet-mcp-personal.service"
+  cp "$UU" "$SU/first.service"; ureset; out="$(ux bbb systemd ensure --profile personal)"
+  is "systemd: another session writes the same unit"  "same" "$(cmp -s "$SU/first.service" "$UU" && echo same || echo changed)"
+  is "...and restarts nothing"                        "" "$(ucalls '^restart$')"
+  rm -f "$UF/up"; ureset; : > "$UF/never"
+  out="$(UMS=1500 ux aaa systemd ensure --profile personal)"
+  is "systemd: one that never answers is not 'running'" "0 1" "$(grep -c '^✓' <<< "$out" || true) $(grep -c '^! .*fleet-mcp ensure --profile personal$' <<< "$out" || true)"
+
+  # The other unit with the same PATH.
+  tpl="$(env -u CODEX_HOME HOME="$UH" PATH="$(upath aaa)" GHOSTFLEET_TELEGRAM_DIR="$SU/tg" GHOSTFLEET_TELEGRAM_SERVICE=launchd \
+           "$UNODE" "$ROOT/bin/fleet-telegram.mjs" start --dry-run 2>&1)"
+  is "the Telegram unit's PATH leaves the session's out too" "1 0" "$(grep -c '<key>PATH</key>' <<< "$tpl" || true) $(grep -cE 'rm-guard|/plugins/|/passing/' <<< "$tpl" || true)"
+
+  # ── and a plain install says so ──
+  mkdir -p "$SU/src" "$SU/i/.claude"
+  cp -Rp "$ROOT"/bin "$ROOT"/lib "$ROOT"/tmux "$ROOT"/hooks "$ROOT"/mcp "$ROOT"/skill \
+         "$ROOT"/layouts "$ROOT"/web "$ROOT"/mods "$ROOT"/.claude-plugin "$ROOT"/install.sh "$SU/src/" 2>/dev/null
+  rm -f "$UF/up" "$UF/loaded"; ureset; : > "$UF/never"
+  uinst() { env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
+              HOME="$SU/i" XDG_CONFIG_HOME="$SU/i/.config" CLAUDE_FLEET_HOME="$SU/i/rt" CLAUDE_FLEET_BIN="$SU/i/bin" CLAUDE_FLEET_MCP_NO_CLI=1 \
+              FK="$UF" CLAUDE_FLEET_MCP_SERVICE=launchd GHOSTFLEET_LAUNCH_AGENTS="$SU/iagents" CLAUDE_FLEET_MCP_START_MS=1500 \
+              PATH="$US:$SU/i/bin:$PATH" "$SU/src/install.sh" 2>&1; }
+  out="$(uinst)"; rc=$?
+  is "a plain install names the server that did not come up" "1" "$(grep -c "^! the shared MCP server for 'work' did not come up.*fleet-mcp ensure --profile work\$" <<< "$out" || true)"
+  is "...and goes on to the end"                      "0" "$rc"
+  rm -f "$UF/never"
+  "$UNODE" -e 'require("http").createServer((q,r)=>{r.end()}).listen(+process.argv[1],"127.0.0.1")' "$(jq -r .port "$SU/i/.config/ghostfleet/mcp/work/state.json" 2>/dev/null)" &
+  UIPID=$!; sleep 0.5
+  out="$(uinst)"
+  is "...and says nothing of the kind when it is up"  "0" "$(grep -c 'did not come up' <<< "$out" || true)"
+  kill "$UHPID" "$UIPID" 2>/dev/null; wait "$UHPID" "$UIPID" 2>/dev/null
+  rm -rf "$SU"
+fi
+
 # ── install: a profile marked off keeps its MCP config, byte for byte ─────────
 # No path is special: ~/.claude is the work profile on one machine and the ONLY profile on a
 # stock one, where it gets the shared server like any other. What keeps a profile out is its

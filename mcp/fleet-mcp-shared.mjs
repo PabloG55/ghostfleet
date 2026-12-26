@@ -73,6 +73,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { cfgFor, projectForSock } from '../lib/projects.mjs';
+import { durablePath, launchdLoad } from '../lib/service-unit.mjs';
 
 const HOME = os.homedir();
 const SELF = (() => { try { return fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return fileURLToPath(import.meta.url); } })();
@@ -760,7 +761,7 @@ const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 // Only what the daemon needs: never the key (a unit file is a plain file), never a session's
 // identity (the daemon must have none of its own).
 const unitEnv = () => Object.fromEntries(Object.entries({
-  HOME, PATH: process.env.PATH || '/usr/bin:/bin', LANG: process.env.LANG || 'en_US.UTF-8',
+  HOME, PATH: durablePath(), LANG: process.env.LANG || 'en_US.UTF-8',
   CLAUDE_FLEET_MCP_DIR: process.env.CLAUDE_FLEET_MCP_DIR,
 }).filter(([, v]) => v));
 function plist(p) {
@@ -820,7 +821,18 @@ async function health(p) {
   });
 }
 
-export async function service(p, verb) {
+// How long a start may take before it is given up on: the wait for the old job plus the tries.
+const startLimit = () => Number(process.env.CLAUDE_FLEET_MCP_START_MS) || 15000;
+async function answers(p, ms) {
+  for (const end = Date.now() + ms; ; await sleep(150)) {
+    if (await health(p)) return true;
+    if (Date.now() >= end) return false;
+  }
+}
+// One line, and it is the one install.sh shows without --verbose (its `! ` says so).
+const notUp = (p, why) => `! the shared MCP server for '${p}' did not come up${why ? ` (${why})` : ''} — start it with: fleet-mcp ensure --profile ${p}`;
+
+export async function service(p, verb, { limit = startLimit() } = {}) {
   const mode = serviceMode();
   if (verb === 'stop') {
     let did = [];
@@ -832,27 +844,29 @@ export async function service(p, verb) {
   }
   if (mode === 'none') return `· not started: ${process.env.CLAUDE_FLEET_MCP_SERVICE ? 'CLAUDE_FLEET_MCP_SERVICE=none' : `$HOME (${HOME}) is not your home directory`} — run it with: fleet-mcp serve --profile ${p}`;
   fs.mkdirSync(profDir(p), { recursive: true, mode: 0o700 });
+  // "Started" is said only when the server answers: a supervisor accepting a job says nothing
+  // about whether it listens.
+  const end = Date.now() + limit;
+  const up = () => answers(p, Math.max(end - Date.now(), limit / 3));
   if (mode === 'launchd') {
     fs.mkdirSync(path.dirname(plistPath(p)), { recursive: true });
     const want = plist(p);
     const have = (() => { try { return fs.readFileSync(plistPath(p), 'utf8'); } catch { return ''; } })();
-    const dom = `gui/${process.getuid()}`;
-    const loaded = spawnSync('launchctl', ['print', `${dom}/${label(p)}`], { stdio: 'ignore' }).status === 0;
+    const job = `gui/${process.getuid()}/${label(p)}`;
+    const loaded = spawnSync('launchctl', ['print', job], { stdio: 'ignore' }).status === 0;
+    const kick = async () => { spawnSync('launchctl', ['kickstart', '-k', job], { stdio: 'ignore' }); await sleep(300); };
     if (verb === 'ensure' && loaded && have === want) {
       // Loaded is not the same as answering: a wedged or crash-looping job stays loaded. Kick
       // one that does not answer rather than report it running.
       if (await health(p)) return `running (launchd ${label(p)})`;
-      spawnSync('launchctl', ['kickstart', '-k', `${dom}/${label(p)}`], { stdio: 'ignore' });
-      return `✓ shared MCP server for '${p}' restarted (launchd ${label(p)}): it was loaded but not answering`;
+      await kick();
+      return await up() ? `✓ shared MCP server for '${p}' restarted (launchd ${label(p)}): it was loaded but not answering` : notUp(p);
     }
     fs.writeFileSync(plistPath(p), want, { mode: 0o644 });
-    if (loaded && have === want && verb === 'restart') {
-      spawnSync('launchctl', ['kickstart', '-k', `${dom}/${label(p)}`], { stdio: 'ignore' });
-    } else {
-      spawnSync('launchctl', ['bootout', `${dom}/${label(p)}`], { stdio: 'ignore' });
-      const r = spawnSync('launchctl', ['bootstrap', dom, plistPath(p)], { encoding: 'utf8' });
-      if (r.status !== 0) return `! launchctl bootstrap failed for ${label(p)}: ${String(r.stderr || '').trim() || r.status}`;
-    }
+    let why = '';
+    if (loaded && have === want && verb === 'restart') await kick();
+    else why = await launchdLoad({ label: label(p), plist: plistPath(p), limit, answers: () => health(p) });
+    if (why || !(await up())) return notUp(p, why);
     return `✓ shared MCP server for '${p}' ${verb === 'ensure' ? 'started' : 'running'} (launchd ${label(p)})`;
   }
   if (mode === 'systemd') {
@@ -860,9 +874,9 @@ export async function service(p, verb) {
     fs.writeFileSync(unitPath(p), systemdUnit(p), { mode: 0o644 });
     spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
     const r = spawnSync('systemctl', ['--user', 'enable', '--now', unitName(p)], { encoding: 'utf8' });
-    if (r.status !== 0) return `! systemctl --user enable --now ${unitName(p)} failed: ${String(r.stderr || '').trim() || r.status}`;
+    if (r.status !== 0) return notUp(p, `systemctl enable: ${String(r.stderr || '').trim().split('\n')[0] || `exit ${r.status}`}`);
     if (verb === 'restart' || !(await health(p))) spawnSync('systemctl', ['--user', 'restart', unitName(p)], { stdio: 'ignore' });
-    return `✓ shared MCP server for '${p}' running (systemd ${unitName(p)})`;
+    return await up() ? `✓ shared MCP server for '${p}' running (systemd ${unitName(p)})` : notUp(p);
   }
   // pidfile: nothing restarts it but this. `ensure` is called where ghostfleet enters a project.
   const was = daemonPid(p);
@@ -873,7 +887,7 @@ export async function service(p, verb) {
   const child = spawn(process.execPath, [SELF, 'serve', '--profile', p], { detached: true, stdio: ['ignore', out, out], env, cwd: HOME });
   child.unref();
   for (let i = 0; i < 50 && daemonPid(p) !== child.pid; i++) await sleep(100);
-  return daemonPid(p) === child.pid ? `✓ shared MCP server for '${p}' running (pid ${child.pid})` : `! the shared MCP server for '${p}' did not come up — see ${logFile(p)}`;
+  return daemonPid(p) === child.pid && await answers(p, 5000) ? `✓ shared MCP server for '${p}' running (pid ${child.pid})` : notUp(p, `log: ${logFile(p)}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -911,6 +925,9 @@ const UNREACHABLE = /ECONNREFUSED|Unable to connect|fetch failed|ECONNRESET|sock
 // waited 2 s before starting the daemon still got every tool). So at start, a daemon that does
 // not answer is started and waited for, which is the window a cf-sync opens: the daemon exits
 // on its new code and launchd starts it again a few hundred ms later. Silent when it answers.
+// A hook is killed at 15 s (mods/ghostfleet/hooks/hooks.json) and then says nothing, so the
+// start it asks for gets less than that.
+const HOOK_LIMIT = 7000;
 export async function downHook(input, cfg = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude')) {
   if (input?.hook_event_name === 'SessionStart') return startHook(cfg);
   if (!UNREACHABLE.test(String(input?.error || ''))) return null;
@@ -921,7 +938,7 @@ export async function downHook(input, cfg = process.env.CLAUDE_CONFIG_DIR || pat
   if (server !== 'ghostfleet' && !st.servers[server]) return null;
   let up = await health(p), how = '';
   if (!up) {
-    how = await service(p, 'ensure');
+    how = await service(p, 'ensure', { limit: HOOK_LIMIT });
     // A service that refused or is not there will not answer in six seconds either.
     for (let i = 0; i < 40 && !/^[!·]/.test(how) && !(up = await health(p)); i++) await sleep(150);
   }
@@ -938,7 +955,7 @@ async function startHook(cfg) {
   const st = state(p);
   if (!settings(p).shared || !st.port || !readKey(p)) return null;
   if (await health(p)) return null;
-  const how = await service(p, 'ensure');
+  const how = await service(p, 'ensure', { limit: HOOK_LIMIT });
   let up = false;
   for (let i = 0; i < 40 && !/^[!·]/.test(how) && !(up = await health(p)); i++) await sleep(150);
   if (up) return null;

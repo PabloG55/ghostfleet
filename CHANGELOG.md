@@ -6,6 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**Installing no longer leaves the shared MCP server stopped.** On a Mac, an update could leave every session's
+fleet tools failing to connect until something happened to start the server again, and said nothing. The service
+now keeps the same file whichever session installs it, so an install that changes nothing restarts nothing; a
+restart waits for the old server to go and tries again if refused; and if it still does not answer, the install
+says so in one line with the command that starts it. The Telegram service gets the same two fixes.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
