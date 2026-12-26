@@ -31428,6 +31428,8 @@ rm -rf "${ACL:?}"
 # `claude` is signed in is told its ghosts need a sign-in of their own; and a sign-in finished in
 # the browser Claude opens by itself, with no code pasted, is seen and said as done. Watched red on
 # staging's client (16: one old line for every reason, no own-sign-in line, done never seen).
+#   Offered only once, it was closed unread by a finger already tapping where Later or its cross comes, or
+# beside it: those six rows were red on the client whose closing did not wait.
 group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
 CSS_D="$(mktemp -d "$TEST_RUNS.$$.signin.XXXXXX")"
 node "$ROOT/test/helpers/claude-signin-check.mjs" "$ROOT/web" > "$CSS_D/rows" 2> "$CSS_D/err"; rc=$?
@@ -31435,7 +31437,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 57 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 75)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 75 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -32685,7 +32687,8 @@ rm -rf "${GWC_D:?}"
 # answer that waits is, and stays lit. Watched red on the client before the wait, 87 of these 104 rows: a
 # finger on "Remove it" removed one device and then the next, and one tap on the page told a session no.
 # The rows it passed, and the reasons for the others, were then asked of this client broken on purpose:
-# only a secret's button waiting and not its closing; a notice's close waiting though it answers nothing;
+# only a secret's button waiting and not its closing; a notice's close that does not wait, so it is put away
+# unread (this row asked the opposite until that was seen to lose the warning);
 # the count kept by each sheet and not by what draws them (0.7 s where another was answered); what is typed
 # waiting too; an Accept in the place of its lock not counted; a wait that never ends; and the row of
 # colours not set back, or its ring lost under a mouse.
@@ -32769,6 +32772,25 @@ else
   done < "$CWH_D/rows"
 fi
 rm -rf "${CWH_D:?}"
+
+# WHAT IS CLOSED UNREAD, LOST, OR SAID WHEN IT DID NOT HAPPEN (test/helpers/covered-wait-check.mjs, its fourth part).
+# A new passkey's notice slid up beside a finger already tapping, which closed it. Watched red on
+# the client before, at both widths, every row but the ones that are the other direction: one tap after a pause closes
+# the notice, an answered one closes at once, and 45 taps where the notice's own text comes to stand never closed it.
+group "a sheet that opens by itself is not closed unread, a lost file is told, and nothing is said that did not happen"
+CWS_D="$(mktemp -d "$TEST_RUNS.$$.saidwrongly.XXXXXX")"
+PART=said node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWS_D/rows" 2> "$CWS_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWS_D/err"; then
+  skip "what is closed unread, lost or said wrongly" "no chrome to render it in"
+else
+  is "said helper ran headlessly" "0" "$rc"
+  cws_n="$(grep -c "$US" "$CWS_D/rows" || true)"
+  is "...and produced its rows (it prints 17)" "yes" "$([ "${cws_n:-0}" -ge 17 ] && echo yes || echo "no: ${cws_n:-0} rows; $(head -c 300 "$CWS_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CWS_D/rows"
+fi
+rm -rf "${CWS_D:?}"
 
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the

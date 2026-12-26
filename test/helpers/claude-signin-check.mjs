@@ -4,6 +4,9 @@
 // Claude and every call is counted. What it holds:
 //   - opened on a machine where Claude says it is NOT signed in, the sheet is raised by itself, as a
 //     sheet, and once: closed with Later, the next open draws nothing;
+//   - opened by itself it is offered only that once, so a finger already tapping beside it or where Later or its
+//     cross comes does not close it unread: the three wait as an answer does. After a pause each closes it at one
+//     tap, Esc closes it at once, and so does the first tap on one the person opened, or once Claude is signed in;
 //   - signed in, or not known (no route to ask, the demo), it never opens by itself;
 //   - a ghost that needs a sign-in has Sign in to Claude as its one button, where Start was, and it
 //     opens the sheet without moving the page under it;
@@ -51,12 +54,17 @@ try {
     // reasons: refused as the machine refuses, 409 with its reason; signin=other: refused with none.
     const signin = q.get('signin');
     const finishOk = q.get('finish') !== 'fail';
+    // While a row's finger taps on, a press that would leave the page goes nowhere: only the sheet hears it.
+    for (const type of ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click'])
+      addEventListener(type, (e) => { if (window.__drum && !e.target.closest?.('.scrim')) { e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); } }, { capture: true, passive: false });
     const real = window.fetch.bind(window);
     const json = (v, ms = 0) => new Promise(res => setTimeout(() => res(new Response(JSON.stringify(v), { status: 200 })), ms));
     window.fetch = (url, opts) => {
       const u = String(url);
       if (u.includes('/fixtures/claude-account.json')) {
         window.__asked = (window.__asked || 0) + 1;
+        // hold=1: the answer that raises the sheet comes when the row says so (window.__go).
+        if (q.get('hold') && !window.__go) return new Promise(res => { window.__raise = () => { window.__go = true; res(window.fetch(url, opts)); }; });
         return json({ signedIn: window.__account === 'true' ? true : window.__account === 'false' ? false : null, waiting: [] });
       }
       if (u.includes('/fixtures/claude-signin.json')) {
@@ -136,6 +144,7 @@ try {
        [true, '_blank', true, true, false], [/^https:\/\/claude\.com\/cai\/oauth\/authorize\?/.test(read.href || ''), read.target, /noopener/.test(read.rel || ''), read.later, read.overflow]);
     await shot(`${width}-first-open`);
     is(`${width}: ...and it is written down as offered on this device, once it is on the screen and not before`, ['1', 'Sign in to Claude'], [read.offered, await browser.evaluate(() => window.__offeredOver)]);
+    await until(() => [...document.querySelectorAll('.modal.sheet button')].some(b => b.textContent.trim() === 'Later' && b.getAttribute('aria-disabled') !== 'true'));
     await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet button')].find(b => b.textContent.trim() === 'Later').click());
     await sleep(400);
     is(`${width}: Later closes it`, null, await sheet());
@@ -143,6 +152,47 @@ try {
     await sleep(2500);
     is(`${width}: ...and the next open, ghosts drawn, does not raise it again or even ask`, [true, null, 0, 0],
        [drawn, await sheet(), await browser.evaluate(() => window.__opens), await browser.evaluate(() => window.__asked || 0)]);
+
+    // ── it opens under a finger that is already tapping ──
+    const touch = width === 390, SHEET = 'Sign in to Claude', up = () => until(() => !!document.querySelector('.modal.sheet'), 80);
+    const tap = async (p) => {
+      if (touch) { await browser.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await browser.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+      else for (const type of ['mousePressed', 'mouseReleased']) await browser.call('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
+    };
+    const spot = (which) => browser.evaluate((w) => {
+      const m = document.querySelector('.modal.sheet'), n = w === 'cross' ? m?.querySelector('header .x') : [...(m?.querySelectorAll('footer button') || [])].find(b => b.textContent.trim() === 'Later');
+      const r = n?.getBoundingClientRect(); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+    }, which);
+    const live = () => until(() => { const m = document.querySelector('.modal.sheet'); return !!m && ![...m.querySelectorAll('header .x, footer button')].some(b => b.getAttribute('aria-disabled') === 'true'); });
+    const offer = async () => { await open('account=false&hold=1', '/ghosts'); await until(() => !!window.__raise); await sleep(200); };
+    const raised = async () => { await offer(); await browser.evaluate(() => window.__raise()); await up(); };
+    if (touch) await browser.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await raised(); await sleep(600);
+    const SPOTS = { 'beside it': { x: 40, y: 40 }, 'where Later comes': await spot('later'), 'where its cross comes': await spot('cross') };
+    for (const [where, p] of Object.entries(SPOTS)) {
+      await offer(); await browser.evaluate(() => { window.__drum = true; });
+      for (let i = 0; i < 45; i++) { const t0 = Date.now(); if (i === 15) await browser.evaluate(() => window.__raise()); await tap(p); await sleep(Math.max(0, 65 - (Date.now() - t0))); }
+      is(`${width}: it comes up by itself under a finger tapping ${where}: 45 taps leave it there`, SHEET, (await sheet())?.title ?? 'closed');
+      if (where === 'where Later comes') await shot(`${width}-first-open-waiting`);
+      await browser.evaluate(() => { window.__drum = false; });
+      if (await sheet()) { await live(); await tap(p); await sleep(300); }
+      is(`${width}: ...and one tap there after a pause closes it`, null, await sheet());
+    }
+    await raised();
+    for (const type of ['keyDown', 'keyUp']) await browser.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(300);
+    is(`${width}: ...Esc closes it at once`, null, await sheet());
+    await raised(); await browser.evaluate(() => { window.__account = 'true'; });
+    const signed = await until(() => /signed in/.test(document.querySelector('.modal.sheet .cs-ok')?.textContent || ''), 120);
+    await tap(SPOTS['beside it']); await sleep(300);
+    is(`${width}: ...and once Claude is signed in, the first tap beside it closes it`, [true, null], [signed, await sheet()]);
+    await open('account=false', '/ghosts/pale-finch', { offered: true });
+    await until(() => [...document.querySelectorAll('.ghost-stopped button')].some(b => b.textContent.trim() === 'Sign in to Claude'), 80);
+    await browser.evaluate(() => { window.__openedAt = performance.now(); [...document.querySelectorAll('.ghost-stopped button')].find(b => b.textContent.trim() === 'Sign in to Claude').click(); });
+    await up(); await tap(SPOTS['beside it']);
+    const soon = await browser.evaluate(() => performance.now() - window.__openedAt); await sleep(300);
+    is(`${width}: one the person opened closes at the first tap, within 0.7 s of opening`, [true, null], [soon < 700 ? true : `${Math.round(soon)} ms`, await sheet()]);
+    if (touch) await browser.call('Emulation.setTouchEmulationEnabled', { enabled: false });
 
     // ── signed in, or not known: never by itself ──
     for (const [account, label] of [['true', 'signed in'], ['null', 'not known']]) {

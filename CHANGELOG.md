@@ -31,6 +31,11 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
+closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
+way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
+closes at once, and so does the first tap on a sheet you opened yourself.
+
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the

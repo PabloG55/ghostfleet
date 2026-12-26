@@ -1031,6 +1031,8 @@ try {
   const LATER = (ES ? es : en)['claudeSignin.later'];
   const sheetUp = await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 15000);
   is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, !!sheetUp);
+  // As a reader would, once it takes a press (web/ui/ui.jsx useStill): a click before that starts its wait again.
+  await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l && b.getAttribute('aria-disabled') !== 'true'), LATER), 5000);
   await frameEval((l) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === l)?.click(); }, LATER);
   is('...and Later puts it off', true, !!(await until(() => frameTrue((l) => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 5000)));
   // AND LETS GO OF THE START IT SENT. The stub never draws a sign-in, so the machine looks at it for

@@ -49,9 +49,13 @@
 //     however the review was opened;
 //   - a note on a review with no mark is there at the next visit, and marks nothing.
 //
+// AND OF WHAT IS NOT LOST OR SAID WRONGLY (PART=said):
+//   - a new passkey's notice opens by itself, so a finger already tapping beside it or where its cross comes does
+//     not close it unread: both wait as its answers do, and Esc, which is no stray tap, closes it at once;
+//
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
-// width. PART=sheets, PART=panels, PART=page: one part.
+// width. PART=sheets, PART=panels, PART=page, PART=said: one part.
 import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -377,6 +381,31 @@ try {
         }
       }
       if (PART === 'page') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
+      if (!PART || PART === 'said') {
+        // ── a sheet that opens by itself, under a finger already tapping ─────────────────────────
+        const NOTICE = en['notice.title'], CROSS = '[role=dialog]:has(.enrol-notice) > header .x', KEY = [{ ...PASSKEY, id: 'top' }];
+        const arriving = async () => { await load({ passkeys: KEY, hold: { passkeys: true }, on: CROSS }, '/'); await sleep(300); await settled(); };
+        const lands = async () => { await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); };
+        const crossReady = () => until((q) => { const n = document.querySelector(q); return !!n && __top.live(n); }, CROSS);
+        const beside = touch ? { x: w / 2, y: 60 } : { x: 60, y: h - 60 };
+        await arriving(); await lands(); const cross = await middle(CROSS); if (shots) await shot(`said-notice-${w}-waiting`);
+        // Where the sheet's facts come: on a phone it slides up from the foot, and for that long a tap there is beside it.
+        const facts = await middle('.enrol-notice .notice-facts');
+        for (const [where, p] of [['where it comes to stand', facts], ['beside it', beside], ['where its cross comes', cross]]) {
+          const r = await steady(async () => { await arriving(); return await drum(p, () => { __top.hold = {}; return true; }) ? { left: [await open(), await b.evaluate(() => __top.all())] } : null; });
+          is(`${w}, a new passkey's notice that comes up under a finger tapping ${where}: 45 taps neither close nor answer it`, [[NOTICE], []], r.left ?? r.answered);
+        }
+        for (const [where, p] of [['beside it', beside], ['on its cross', cross]]) {
+          await arriving(); await lands(); const live = !!await crossReady(); await tap(p); await sleep(400);
+          is(`${w}, ...and one tap ${where} after a pause closes it, and answers nothing`, [true, [], []], [live, await open(), await b.evaluate(() => __top.all())]);
+        }
+        await arriving(); await b.evaluate((q) => { const f = () => { const n = document.querySelector(q); if (n) __top.first = __top.live(n); else requestAnimationFrame(f); }; f(); return true; }, CROSS); await b.evaluate(() => { __top.hold = {}; return true; });
+        await must('the notice', () => __top.first != null); const drawnLive = await b.evaluate(() => __top.first); await key('Escape'); await sleep(300);
+        is(`${w}, ...its cross is drawn waiting in the first frame, and Esc closes it at once`, [false, []], [drawnLive, await open()]);
+        await arriving(); await lands(); await until(() => [...document.querySelectorAll('.notice-answers button')].every(__top.live)); await tap(await middle('.notice-answers button')); await must('the answer', (l) => [...document.querySelectorAll('.enrol-notice footer .btn')].some(n => n.textContent === l), en['common.close']);
+        await settled(); await tap(await middle(CROSS)); await sleep(400); is(`${w}, ...and once it is answered its cross closes it at the first tap`, [['top=mine'], []], [await b.evaluate(() => __top.all()), await open()]);
+      }
+      if (PART === 'said') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
       // The chat's request comes up under the panel; a held call is there, and the panel is opened over it.
       // READY UNDER THE PANEL, before anything is pressed. A phone's panels are opened from the menu, and the menu
@@ -669,7 +698,7 @@ try {
       saved: async () => { await covered(chat); await type('v'); await key('Enter'); },
       expired: async () => { await uncovered(chat); await cover({ ...SECRET, expires: Date.now() + 2500 }); },
       'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); },
-      'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); await tap(await middle('[role=dialog]:has(.enrol-notice) > header .x')); },
+      'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); const x = '[role=dialog]:has(.enrol-notice) > header .x'; await must('its cross, ready', (q) => __top.live(document.querySelector(q)), x); await tap(await middle(x)); },
     };
     for (const [how, go] of Object.entries(WAYS)) {
       await go(); await until(() => document.querySelectorAll('.scrim:not([data-leaving])').length === 1);
