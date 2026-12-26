@@ -91,7 +91,7 @@ export function EnrolNotice({ part, n, wait, last = true, onNext, onClose }) {
   const bad = BAD.has(st);
   const quiet = !st, notReady = wait.still ? undefined : 'true';
   return (
-    <Modal title={t('notice.title')} onClose={onClose} sheet>
+    <Modal title={t('notice.title')} at={wait.at} onClose={onClose} sheet>
       <div class="modal-body enrol-notice">
         <p>{t('notice.body')}</p>
         <dl class="notice-facts">

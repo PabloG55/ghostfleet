@@ -6,6 +6,7 @@ import { Icon } from './icon.jsx';
 import { finePointer } from './keys.js';
 import { t } from './i18n.js';
 import { leaveFrom } from './motion.js';
+import { useCover } from './ui.jsx';
 
 const MAX = 4, DOUBLE_MS = 300, SLOP = 10, CLOSE_PX = 90;
 
@@ -17,6 +18,7 @@ export function ImageViewer({ src, alt, onClose }) {
   // picture: the dark fades and the picture shrinks a little as it goes. It is gone from the page
   // at the close, so a tap right after it reaches the chat.
   const leave = () => onClose();
+  useCover(root);
   useLayoutEffect(() => { const node = root.current; return () => leaveFrom(node); }, []);
   // Its own Esc, taken first: it is over everything, so nothing under it hears this one.
   const shutNow = useRef(leave); shutNow.current = leave;
