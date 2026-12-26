@@ -329,6 +329,8 @@ async function look(at, size, srv, rows) {
     if (process.env.STEPS && !new RegExp(process.env.STEPS).test(name)) return;
     try { await fn(); } catch (e) { is(`${name}: ran to the end`, 'yes', String((e && e.message) || e).slice(0, 160)); }
   }
+  // An option once it takes an answer: one that has just come up or moved waits (ui.jsx useStill).
+  const READY = '.foryou-choices .btn:not([aria-disabled=true])';
   const to = (h) => ev((x) => { location.hash = x; return null; }, h);
   const settled = async (count) => { await until(async () => (await queue()).cards === count); await sleep(150); return queue(); };
 
@@ -464,7 +466,7 @@ async function look(at, size, srv, rows) {
 
     // ANSWERED IN ONE, GONE FROM BOTH, with every read after the answer held back: what the other
     // screen draws first is the read kept from before it.
-    const option = () => press('.foryou-choices .btn');
+    const option = () => until(() => press(READY));
     const heldBack = () => ev(() => { window.__go = 0; window.__hold = 1; return null; });
     await open(size, 'lang=en', '#/p/acme-api/queue');
     is(`${at} · tab · a decision's card is whole here, its options buttons`, '1 2', await shows(1).then(async p => `${p.cards} ${await ev(() => document.querySelectorAll('.project-queue .foryou-choices .btn').length)}`));
@@ -634,9 +636,8 @@ async function look(at, size, srv, rows) {
     await open(size, 'lang=en', '#/queue');
     await settled(11);
     await store('gf.fixture.delay', '4000');
-    const option = () => ev(() => { document.querySelector('.foryou-choices .btn').click(); return null; });
     await openReply('toolbox'); await write('yes'); await pressSend();
-    await sleep(500); await option();
+    await until(() => press(READY));
     await sleep(200);
     is(`${at} · send · a second item is answered while the first is on its way`, 'All 9', (await queue()).chips[0]);
     await to('#/p/toolbox/queue');
@@ -675,6 +676,7 @@ async function look(at, size, srv, rows) {
     await settled(12);
     await store('gf.fixture.delay', '1000');
     // The second lands on whatever option is there by then.
+    await until(() => ev((s) => !!document.querySelector(s), READY));
     await ev(async () => { const tap = () => document.querySelector('.foryou-choices .btn')?.click(); tap(); await new Promise(r => setTimeout(r, 60)); tap(); return null; });
     await until(async () => (await calls()).includes('answer'));
     is(`${at} · send · ...the card under it keeping its buttons`, true, await has('acme-mobile'));

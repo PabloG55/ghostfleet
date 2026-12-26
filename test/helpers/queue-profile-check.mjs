@@ -122,6 +122,7 @@ function screen(waiting, act) {
     usePoll: (_f, _ms, _deps, o) => ({ data: o?.key === 'waiting' ? waiting : null, error: null, loading: false, reload() {} }),
     useSignIns: () => ({ data: null }), ghostWaits: () => [],
     useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useRef: (v) => ({ current: v }), useEffect() {}, useLayoutEffect() {},
+    useStill: () => ({ still: true, take: () => true }), useMoved: () => ({ around: {} }),
     toast: (s, kind) => { if (kind === 'bad') out.push(s); }, t: (k, a) => (a?.why ? `${k}: ${a.why}` : k) };
   const { useQueue, QueueList } = new Function(...Object.keys(have), parts)(...Object.values(have));
   const q = useQueue();

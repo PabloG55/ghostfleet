@@ -281,7 +281,7 @@ Digits count in the fleet's own order (the desk's), not the board's order of urg
 | a session | Ctrl-s | its project's sessions |
 | a session | Ctrl-a then g, d, s, p, f, ←, → | the desk's prefix table: back, back, sessions, home, jump, previous, next |
 | an automation, the automations list | q, `` ` `` | back: the list it was opened from, as it was; home from the list (team app) |
-| a session | any letter, ⏎ | goes to the composer, as every unbound key goes to the agent at the desk |
+| a session | any letter, ⏎ | goes to the composer, as every unbound key goes to the agent at the desk; nowhere while something is drawn over the composer |
 | the composer | ⏎, ⇧⏎, Esc | send (with a keyboard), new line, leave the box |
 | a question | y | yes, unless it asks you to type a name |
 
@@ -335,7 +335,7 @@ same names the apps show.
 | `projectStatus()` | optional, → `{ at, rows, machines, totals }`, or null from a server older than it | Status: `lib/status-rows.mjs` says what a row is and which state it is in; an app without the member has no link to the page | `GET /api/status` |
 | `reviews()` | → `{ groups, multi?, missing? }` or `null` when disabled; a group has `{ key, project, profile, branch, host_key?, host?, latest, earlier }` | One newest run per branch, with earlier runs folded below it | `GET /api/shots` |
 | `review(profile, run, host?)` | → `{ run: { id, project, profile?, branch, kind, provenance?, videoSrc?, steps: [{ n, name, src?, start?, notes?, requests? }], verdict, state? } }` | One recording or set of stills; adapter prepares media URLs | `GET /api/shots/run?profile=&run=&host=` and `GET /api/shots/media` with the run's media ticket |
-| `saveReview(body)` | `{ profile, run, host?, flow?, chapters?, state? }` → `{ ok, state? }` | Autosave the whole verdict, serialized; notes flush on blur or leaving the run | `POST /api/shots/verdict` (paired host retained in body) |
+| `saveReview(body)` | `{ profile, run, host?, flow?, chapters?, state? }` → `{ ok, state? }` | Autosave the whole verdict, serialized; notes flush on blur or leaving the run. A note with no mark goes with an empty `v`, is kept, and is no verdict | `POST /api/shots/verdict` (paired host retained in body) |
 | `pendingSignIns()` | → `{ items: [{ id, kind, provider, server, project, session, host?, status, expires?, authorize?, profile?, sock?, connector?, first_site? }], stopped?: [{ id, profile, host?, host_key?, sessions: [{ project, session, sock?, row?, from?, to? }] }], disk?: [{ id, host?, host_key?, free, total, lead?, items: [{ kind, project, name, bytes, state, pr?, containers?, volumes? }] }] }` | MCP authorization and Claude account cards, and one card per profile whose sessions are stopped on Claude Code's other-organization dialog, and one per machine whose disk is filling up (`bytes: null` is a size that was not measured in time); the team returns no cards to non-admins | `GET /api/logins` (includes paired hosts) |
 | `startAccountLogin(project, session, sock?)` | → `{ ok }` | Start one session's Claude account login | `POST /api/verb`, `fleet_account_login_start` |
 | `finishLogin(project, id, callback)` | → `{ ok }` | Submit an MCP callback through the unrecorded request path after a fresh passkey | `POST /api/verb`, `fleet_login_finish` |

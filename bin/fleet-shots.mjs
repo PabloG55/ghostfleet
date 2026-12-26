@@ -522,8 +522,9 @@ if (has('--check')) {
         (nFlags ? `, ${nFlags} flagged chapter${nFlags === 1 ? '' : 's'} accepted by the approve` : ''));
       process.exit(0);
     }
-    console.log(fv.v === 'reject' ? `fleet-shots: NOT approved — the flow was rejected${fv.note ? ` — ${fv.note}` : ''}`
-      : 'fleet-shots: NOT approved — the flow has not been reviewed');
+    // A note with neither approve nor reject is no verdict, and is said all the same: the app told whoever
+    // wrote it that it was saved, and this is where the one it was written for reads it.
+    console.log(`fleet-shots: NOT approved — the flow ${fv.v === 'reject' ? 'was rejected' : 'has not been reviewed'}${(fv.note || '').trim() ? ` — ${fv.note.trim()}` : ''}`);
     process.exit(1);
   }
   const problems = [], unreviewed = [];
@@ -535,7 +536,8 @@ if (has('--check')) {
     // apply. Treating it as unreviewed would make the honest answer impossible to give.
   }
   for (const { st, note } of problems) console.log(`problem  ${st.n}. ${st.name}${note ? ` — ${note}` : ''}`);
-  for (const st of unreviewed) console.log(`unreviewed  ${st.n}. ${st.name}`);
+  // With the note of one that has a note and no mark, as the flow's is above. It counts as unreviewed still.
+  for (const st of unreviewed) { const note = ((v[String(st.n)] || {}).note || '').trim(); console.log(`unreviewed  ${st.n}. ${st.name}${note ? ` — ${note}` : ''}`); }
   // THE FLOW'S OWN FINDINGS COUNT TOO, and they are OVERRIDABLE — but only on the record.
   // A step nobody marked whose POST answered 404 is not approved by silence. Yet a flag
   // that can never be cleared makes this un-passable, and a gate nobody can get past is a

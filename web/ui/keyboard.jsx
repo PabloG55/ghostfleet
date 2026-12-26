@@ -3,8 +3,8 @@
 //
 // <DeskKeys> is mounted once, by <Frame>. It owns what lasts longer than one key: the Ctrl-f
 // chord (and its prompt) and Ctrl-a's prefix. Each screen hands it the keys that mean
-// something there with useKeys(handler); the screen mounted last is the one on top, and gets
-// the key first. A handler is (key, event, layer) → true when it took the key:
+// something there with useKeys(handler): the one mounted last is asked first, then the ones
+// before it. A handler is (key, event, layer) → true when it took the key:
 //   key     keys.js's deskKey(): { k, lk, ctrl, shift, alt }
 //   layer   { prefix, startJump(), go(to), toLead(project, cards?), focusSearch(), held() }
 // What no screen takes falls to the keys every screen shares: Ctrl-f, Ctrl-p and Q, and `,`
@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { typingIn, noteKeyboard, deskKey, deskKeyInComposer, jumpStep, stepIndex, DIRS } from './keys.js';
 import { useFleet } from './adapter.jsx';
+import { onTop } from './ui.jsx';
 import { t } from './i18n.js';
 
 const screens = [];
@@ -135,8 +136,10 @@ export function DeskKeys({ route, projects, settings, openMenu }) {
         if (r.go) follow(r.go);
         return;
       }
-      const top = screens[screens.length - 1];
-      if ((top && top(key, e, layer)) || shared(key)) e.preventDefault();
+      // EVERY ONE THAT IS MOUNTED, the last first, until one takes it. A review has keys of its own and is drawn
+      // in a frame that has q, and which of the two came last hung on how the page was opened: from the list, a
+      // and r answered and q did nothing; by its address or after a reload, the other way round.
+      if (screens.slice().reverse().some(h => h(key, e, layer)) || shared(key)) e.preventDefault();
     };
     addEventListener('keydown', noteKeyboard, true);
     addEventListener('keydown', onKey);
@@ -152,9 +155,14 @@ export function DeskKeys({ route, projects, settings, openMenu }) {
 
 // Types into the session's composer, at its caret, and leaves the focus there so the rest of
 // the sentence follows: at the desk every key a session does not bind goes to the agent.
+//   WITH SOMETHING DRAWN OVER THE COMPOSER THE KEY GOES NOWHERE. With the assistant's panel over a chat a letter
+// went into the message under it, unseen, took the focus there, and was sent with the next one. The key is
+// taken all the same, so that a Q is not the screen's own Q either.
+const composer = () => document.querySelector('.composer textarea');
 export function typeIntoComposer(text) {
-  const box = document.querySelector('.composer textarea');
+  const box = composer();
   if (!box) return false;
+  if (!onTop(box)) return true;
   box.focus();
   const a = Number.isInteger(box.selectionStart) ? box.selectionStart : box.value.length;
   const b = Number.isInteger(box.selectionEnd) ? box.selectionEnd : a;
@@ -163,8 +171,8 @@ export function typeIntoComposer(text) {
   return true;
 }
 export function focusComposer() {
-  const box = document.querySelector('.composer textarea');
+  const box = composer();
   if (!box) return false;
-  box.focus();
+  if (onTop(box)) box.focus();
   return true;
 }

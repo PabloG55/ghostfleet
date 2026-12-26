@@ -69,7 +69,9 @@ export function useLayer(open, contains, close) {
   const me = useRef({});
   me.current.contains = contains;
   me.current.close = close;
-  useEffect(() => {
+  // In the step that draws it. After the next frame, which is when an ordinary effect runs, was late: until then
+  // an Esc went to the modal the list is open in, and closed that with what had been typed in it.
+  useLayoutEffect(() => {
     if (!open) return undefined;
     const layer = { contains: (n) => !!me.current.contains(n), close: (f) => me.current.close(f) };
     stack.push(layer);

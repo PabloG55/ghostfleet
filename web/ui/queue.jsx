@@ -12,6 +12,10 @@
 // the question, cut to a few lines, and whole at the top of the Reply window, which is where it is
 // answered. It is in the row the list is drawn from, so it is there on the first paint and moves
 // nothing. An item nobody said anything about has none, and nothing is drawn in its place.
+//   NO ANSWER TAKES A STRAY TAP (ui.jsx useStill). One tap on an option answers for good, and a card comes up
+// by itself, or moves up into the place of the one just answered: the options wait then, and so do the
+// Explain sheet's when the explanation arrives over them. Send waits only after something was over it, as a
+// question the person opened does.
 //   A DECISION CARD (fleet-ledger ask, askOwner) also names the option its asker recommends: each
 // option is a button, that one marked, and one tap answers it, the way the sheet's options do, with
 // no explanation to wait for. Explain stays, for more depth. A question asked in the chat recommends
@@ -21,7 +25,7 @@
 //   THE CHIPS narrow the list to one project (queue-filter.js), one tap, remembered on this device.
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useFleet, useKeptReads } from './adapter.jsx';
-import { usePoll, Btn, Modal, Markdown, ProjectName, splitAddr, ago, toast } from './ui.jsx';
+import { usePoll, Btn, Modal, Markdown, ProjectName, splitAddr, ago, toast, useStill, Around } from './ui.jsx';
 import { PendingSignIns, useSignIns } from './sign-ins.jsx';
 import { HeldCard } from './held.jsx';
 import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
@@ -57,8 +61,8 @@ const sendingIn = (store) => slot(store, 'queue.sending', () => new Map());
 const draftsIn = (store) => slot(store, 'queue.drafts', () => new Map());
 const watchersIn = (store) => slot(store, 'queue.watchers', () => new Set());
 const NO_DRAFT = { typed: '', error: '' };
-// A second tap this soon after one that sent something lands on whatever slid into its place.
-const TAP_MS = 400;
+// What an item's answers stand for (useStill): its words too, as above.
+const askOf = (r) => `${keyOf(r)} ${r.text}`;
 
 // THE QUEUE'S READS, and the one way an item is answered: for the Queue screen, and for the Queue tab of a
 // project's page, whose count needs them while its list is not on the screen (project.jsx).
@@ -192,13 +196,12 @@ function QueueList({ q, rows, waits, logins, stopped, disk = [], children }) {
   const fleet = useFleet(), { answer, reload, chips, sending, draft, keep } = q;
   const [row, setRow] = useState(null);
   const [explaining, setExplaining] = useState(null), [asked, setAsked] = useState({});
-  const tapped = useRef(0);
-  // One answer per tap: the screen moves on at once, and the next card is under the same finger.
-  const once = () => { if (Date.now() - tapped.current < TAP_MS) return false; tapped.current = Date.now(); return true; };
+  const reply = useStill(row ? askOf(row) : null, null, false);
+  const { grid, around } = useMoved();
   const go = (r, said, option) => answer(r, said, option).then(ok => { if (ok && (option || r === explaining)) toast(t('phone.answered')); });
   const send = () => {
     const { typed } = draft(row);
-    if (!typed.trim() || sending(row) || !once()) return;
+    if (!typed.trim() || sending(row) || !reply.take()) return;
     setRow(null); answer(row, typed);
   };
   const explain = async (r) => {
@@ -211,18 +214,19 @@ function QueueList({ q, rows, waits, logins, stopped, disk = [], children }) {
       reload();
     } catch (e) { setAsked(a => ({ ...a, [keyOf(r)]: { at: Date.now(), failed: e.message } })); }
   };
-  const choose = (r, o) => { if (once()) go(r, optionLine(o), o); };
+  // The card that takes this one's place in a moment waits as one that moved does.
+  const choose = (r, o) => { around.last = askOf(r); around.leftAt = performance.now(); go(r, optionLine(o), o); };
   // The sheet's row is the ledger's own, answered here or not: gone from it the moment an answer went in,
   // the sheet would say the item had left the list on its way to closing.
   const live = explaining ? (q.data?.items || []).find(x => keyOf(x) === keyOf(explaining)) || null : null;
   return <>
     <PendingSignIns read={q.signIns} only={logins && ((r) => logins.some(x => x.id === r.id && x.project === r.project))} stopped={stopped} disk={disk} />
-    <div class="extra-grid">{rows.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
+    <Around.Provider value={around}><div class="extra-grid" ref={grid}>{rows.map(r => r.state === 'held' ? <HeldCard key={keyOf(r)} row={r} />
     : <ForYouCard key={keyOf(r)} r={r} onReply={() => setRow(r)} onExplain={() => explain(r)}
         onChoose={(o) => choose(r, o)}
-        profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{waits.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
+        profile={chips.find(c => c.key === projectKey(r))?.profile} />)}{waits.map(w => <GhostWaitCard key={w.key} w={w} />)}</div></Around.Provider>
     {children}
-    {row ? <Modal title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => setRow(null)}>
+    {row ? <Modal at={reply.at} title={joinMeta(t('phone.reply'), row.project, row.id == null ? null : `#${row.id}`)} onClose={() => setRow(null)}>
       <div class="modal-body">
         <p>{row.text}</p>
         <About r={row} />
@@ -230,14 +234,35 @@ function QueueList({ q, rows, waits, logins, stopped, disk = [], children }) {
         <label class="field"><span>{t('phone.reply')}</span><textarea rows={4} value={draft(row).typed} onInput={e => keep(row, { typed: e.currentTarget.value })} /></label>
         {draft(row).error ? <p class="err" role="alert">{draft(row).error}</p> : null}
       </div>
-      <footer><Btn kind="primary" disabled={sending(row) || !draft(row).typed.trim()} onClick={send}>{t('common.send')}</Btn></footer>
+      <footer class="foryou-send"><Btn kind="primary" disabled={sending(row) || !draft(row).typed.trim()} aria-disabled={reply.still ? undefined : 'true'} onClick={send}>{t('common.send')}</Btn></footer>
     </Modal> : null}
     {explaining ? <ExplainSheet row={live} was={explaining} asked={asked[keyOf(explaining)]} reload={reload}
       draft={draft(explaining).typed} setDraft={(v) => keep(explaining, { typed: v })} failure={draft(explaining).error}
-      onAnswer={(said, option) => { if (!once()) return; setExplaining(null); go(explaining, said, option); }}
+      onAnswer={(said, option) => { setExplaining(null); go(explaining, said, option); }}
       onAgain={() => { setAsked(a => ({ ...a, [keyOf(explaining)]: null })); explain({ ...explaining, explain: null }); }}
       onClose={() => setExplaining(null)} /> : null}
   </>;
+}
+
+// WHAT IS AROUND THE CARDS HAS MOVED THEM: one answered above, a sign-in read late, the row of chips, a
+// text that wraps. They are told as a chat's are (ui.jsx Around), in the page's own scroller. Nothing here
+// sets its scroll, so any other offset is the person's hand (`ours`).
+function useMoved() {
+  const grid = useRef(null), box = useRef(null), made = useRef(null);
+  if (!made.current) made.current = { box, ours: { current: -Infinity }, cards: new Set(), last: null, leftAt: 0 };
+  const around = made.current;
+  const stirred = () => { for (const look of around.cards) look(); };
+  useLayoutEffect(() => {
+    box.current = grid.current.closest('.main');
+    const page = grid.current.closest('.page');
+    if (!page || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(stirred);
+    ro.observe(page);
+    return () => ro.disconnect();
+  }, []);
+  // The order of the cards can change with the page as tall as before.
+  useLayoutEffect(stirred);
+  return { grid, around };
 }
 
 // All, one per project with something in the list, then the ghosts. The row scrolls sideways by
@@ -264,13 +289,14 @@ function ForYouCard({ r, onReply, onExplain, onChoose, profile = '' }) {
   // step is about, quoted right above (ledger.js stepPlain), and is not said twice.
   const reason = r.plain?.by === 'turn' ? '' : typeof r.reason === 'string' ? r.reason : r.reason?.text;
   const card = !!(r.recommended && r.options?.length && yours(r));
-  return <article class={`card extra-card s-yellow foryou-card${card ? ' decision-card' : ''}`}><span class="pill c-yellow">{label}</span>
+  const self = useRef(null), wait = useStill(card ? askOf(r) : null, self);
+  return <article ref={self} class={`card extra-card s-yellow foryou-card${card ? ' decision-card' : ''}`}><span class="pill c-yellow">{label}</span>
     <h3>{joinMeta(splitAddr(r.project)[0], r.id == null ? null : `#${r.id}`, r.n ? t('phone.questionN', { num: r.n }) : null)}</h3>
     <p>{r.text}</p>
     <About r={r} />
     {card ? <div class="foryou-choices" role="group" aria-label={t('phone.answerIt')}>{r.options.map(o => {
         const rec = o.key === r.recommended;
-        return <Btn key={o.key} kind={rec ? 'primary' : ''} onClick={() => onChoose(o)}>
+        return <Btn key={o.key} kind={rec ? 'primary' : ''} aria-disabled={wait.still ? undefined : 'true'} onClick={() => { if (wait.take()) onChoose(o); }}>
           <span class="foryou-choice">{optionLine(o)}</span>{rec ? ' ' : null}{rec ? <span class="foryou-rec">{t('phone.recommended')}</span> : null}</Btn>;
       })}</div>
       : r.options?.length ? <ul class="foryou-options">{r.options.map(o => <li key={o.key}>{optionLine(o)}</li>)}</ul> : null}
@@ -292,22 +318,25 @@ function ExplainSheet({ row, was, asked, reload, draft, setDraft, failure, onAns
     const iv = setInterval(() => { if (!document.hidden) reload(); }, PENDING_POLL_MS);
     return () => clearInterval(iv);
   }, [pending, reload]);
-  const go = (said, option) => { if (String(said || '').trim()) onAnswer(String(said).trim(), option); };
+  // What stands over the answers is part of what they stand for: the explanation arrives there and pushes
+  // them down the sheet, under a finger that was coming down on something else.
+  const wait = useStill(row ? [askOf(r), ex?.text, failed, asked?.queued ? 'queued' : ''].join('\x1f') : null), notReady = wait.still ? undefined : 'true';
+  const go = (said, option) => { if (String(said || '').trim() && wait.take()) onAnswer(String(said).trim(), option); };
   const status = !row ? <p class="muted">{t('phone.explainGone')}</p>
     : ex && ex.text ? <div class="explain-text"><Markdown text={ex.text} /><p class="muted">{joinMeta(t('phone.explainedBy', { session }), ex.at ? ago((Date.now() - ex.at) / 1000) : '')}</p></div>
     : failed ? <div class="explain-wait"><p class="err" role="alert">{t('phone.explainFailed', { why: failed })}</p><Btn onClick={onAgain}>{t('phone.explainRetry')}</Btn></div>
     : <div class="explain-wait" role="status"><span class="explain-dots" aria-hidden="true" /><p>{asked && asked.queued ? t('phone.explainQueued', { session }) : t('phone.explainAsking', { session })}</p></div>;
-  return <Modal sheet title={joinMeta(t('phone.explain'), splitAddr(r.project)[0], r.id == null ? null : `#${r.id}`)} onClose={onClose}>
+  return <Modal sheet at={wait.at} title={joinMeta(t('phone.explain'), splitAddr(r.project)[0], r.id == null ? null : `#${r.id}`)} onClose={onClose}>
     <div class="modal-body explain-sheet">
       <blockquote class="explain-ask">{r.text}</blockquote>
       {status}
       {row && ex && ex.text ? <button type="button" class="link-btn" onClick={onAgain}>{t('phone.explainAgain')}</button> : null}
       {row ? <section class="explain-answer" aria-label={t('phone.answerIt')}>
         <h4>{t('phone.answerIt')}</h4>
-        {r.options?.length ? <div class="explain-options">{r.options.map(o => <Btn key={o.key} onClick={() => go(optionLine(o), o)}>{optionLine(o)}</Btn>)}</div> : null}
+        {r.options?.length ? <div class="explain-options">{r.options.map(o => <Btn key={o.key} aria-disabled={notReady} onClick={() => go(optionLine(o), o)}>{optionLine(o)}</Btn>)}</div> : null}
         <label class="field"><span>{r.options?.length ? t('phone.answerOwnWords') : t('phone.answerWords')}</span><textarea rows={3} value={draft} onInput={e => setDraft(e.currentTarget.value)} /></label>
         {failure ? <p class="err" role="alert">{failure}</p> : null}
-        <Btn kind="primary" disabled={!draft.trim()} onClick={() => go(draft)}>{t('common.send')}</Btn>
+        <Btn kind="primary" disabled={!draft.trim()} aria-disabled={notReady} onClick={() => go(draft)}>{t('common.send')}</Btn>
       </section> : null}
     </div>
   </Modal>;

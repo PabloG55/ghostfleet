@@ -6,6 +6,7 @@ import { useKeys } from './keyboard.jsx';
 import { usePoll, Btn, ago, onTop } from './ui.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
+const NOTE_MAX = 2000;                    // what the server keeps of one (lib/shots.mjs CAP): the field stops there too
 const commitOf = run => run.commit ? `${run.commit}${run.dirty ? '*' : ''}` : null;
 export const reviewRoute = (host, profile, run) => `/reviews/${[host || '-', profile, run].map(encodeURIComponent).join('/')}`;
 export function Reviews() {
@@ -37,8 +38,10 @@ export function Review({ host = '', profile, run: id }) {
       clearTimeout(w.timer); w.timer = 0;
       if (w.busy || !w.dirty || !w.run) return;
       w.busy = true; w.dirty = false;
+      // A note goes with a mark or without one. Left out for want of a mark, it was gone at the next visit,
+      // with "Saved" on the screen since it was typed.
       const v = w.verdict;
-      const body = { host, profile, run:id, ...(w.run.kind === 'recorded' ? { flow:v.flow?.v ? v.flow : { v:'' }, chapters:v.chapters || {} } : { state:Object.fromEntries(Object.entries(v).filter(([,x]) => x?.v)) }) };
+      const body = { host, profile, run:id, ...(w.run.kind === 'recorded' ? { flow:{ v:'', ...v.flow }, chapters:v.chapters || {} } : { state:Object.fromEntries(Object.entries(v).filter(([,x]) => x?.v || x?.note?.trim())) }) };
       try { await fleet.saveReview(body); if (w.live) { setSave(t('phone.saved')); setError(null); } }
       catch (e) { w.dirty = true; if (w.live) { setSave(t('phone.saveFailed')); setError(e); } w.busy = false; return; }
       w.busy = false; if (w.dirty) return w.flush();
@@ -56,7 +59,7 @@ export function Review({ host = '', profile, run: id }) {
     // Only while the verdict is on top: a panel over a phone's page hides it, and is no dialog (keyboard.jsx).
     if(run.kind === 'recorded' && ['a','r'].includes(key.k) && onTop(verdictRow.current)) { flow(key.k === 'a' ? 'approve' : 'reject'); return true; } return false;
   });
-  const note = (label, value, change) => <label class="field"><span>{label}</span><textarea rows={2} value={value || ''} onInput={e => change(e.currentTarget.value)} onBlur={() => writer.current.flush()} /></label>;
+  const note = (label, value, change) => <label class="field"><span>{label}</span><textarea rows={2} maxLength={NOTE_MAX} value={value || ''} onInput={e => change(e.currentTarget.value)} onBlur={() => writer.current.flush()} /></label>;
   const stepEdit = (n, patch, delay = 0) => edit(x => ({ ...x, [n]:{ ...x[n], ...patch } }), delay);
   const steps = run?.steps || [];
   const problem = steps.filter(s => verdict[s.n]?.v === 'problem').length;

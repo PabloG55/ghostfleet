@@ -894,9 +894,9 @@ export async function postShotsVerdict(body) {
   }
   const { run } = await shotsFixtureRun(body.run, body.host || '');
   const v = run.kind === 'recorded'
-    ? { flow: body.flow && body.flow.v ? { v: body.flow.v, note: String(body.flow.note || '') } : null,
+    ? { flow: body.flow && (body.flow.v || String(body.flow.note || '').trim()) ? { v: body.flow.v || '', note: String(body.flow.note || '') } : null,
         chapters: Object.fromEntries(Object.entries(body.chapters || {}).filter(([, t]) => String(t || '').trim())) }
-    : Object.fromEntries(Object.entries(body.state || {}).filter(([, x]) => x && x.v));
+    : Object.fromEntries(Object.entries(body.state || {}).filter(([, x]) => x && (x.v || String(x.note || '').trim())));
   overlay.shots.set(`${body.host || ''}/${run.profile}/${body.run}`, v);
   const state = shotsState(run, v);
   record('shots_verdict', { profile: body.profile, run: body.run }, `ok (fixture — recorded, not written): ${state.label}`);

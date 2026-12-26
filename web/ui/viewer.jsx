@@ -22,7 +22,7 @@ export function ImageViewer({ src, alt, onClose }) {
   useLayoutEffect(() => { const node = root.current; return () => leaveFrom(node); }, []);
   // Its own Esc, taken first: it is over everything, so nothing under it hears this one.
   const shutNow = useRef(leave); shutNow.current = leave;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const esc = (e) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopImmediatePropagation(); shutNow.current(); };
     addEventListener('keydown', esc, true);
     return () => removeEventListener('keydown', esc, true);

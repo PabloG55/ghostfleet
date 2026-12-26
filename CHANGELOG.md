@@ -44,6 +44,25 @@ as "Stop the session" that another sheet comes up over takes neither `y` nor a t
 more; one you have just opened still takes both at once. `a` and `r` answer a review only when no panel hides it,
 and Esc closes the one on top and leaves the one under it for you to read.
 
+**The Requests page waits for a tap that is meant, too.** One tap on an option there answers for good, and the
+next card moved up into its place with its options live after 0.4 seconds. Now a card that comes up waits 0.7
+seconds and one that moved 1.5, dimmed while it does, and so do the options in the Explain sheet, again when the
+explanation arrives over them.
+
+**A note on a review is kept, marked or not.** A note typed before Approve, Reject or a step's mark showed "Saved"
+and was gone at the next visit. It is kept now, on a computer connected to this one too once both are updated, and
+the review still counts as not reviewed until you mark it. `fleet-shots --check` prints the note beside "not
+reviewed", so whoever waits for the review reads it.
+
+**The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
+did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
+Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from
+the moment a sheet, a picture or a list is there: before, one pressed that early was lost, or closed the sheet a list
+was open in.
+
+**The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
+before the sheet opened, so an app closed in that moment never offered it again.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 

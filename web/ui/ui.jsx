@@ -258,8 +258,8 @@ export function useRequest(scope, key, active = true) {
 // place, one that moves up because the one above it was answered: each puts its Yes under a finger that
 // was already tapping something else. Live at once, that Yes was given to a command nobody had read:
 // 90 taps on one spot answered five requests in the list, one after the other. So every place that
-// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, and in ghosts.jsx a
-// ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
+// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, queue.jsx, and in
+// ghosts.jsx a ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
 // same two numbers.
 //   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
 // waits ARRIVE_MS, and SETTLE_MS when it takes the place of another one that was there a moment ago:
@@ -297,7 +297,7 @@ const ARRIVE_MS = 700, SETTLE_MS = 1500;
 // Less than this is a font landing or a rounding, and puts no other button under a finger. It adds up:
 // a card is measured from where it stood when it last moved.
 const STIR_PX = 4;
-/** What a chat gives the cards in it: `box` its scroller, `ours` the offset it last set itself, `cards`
+/** What a chat, or the Requests page, gives the cards in it: `box` its scroller, `ours` the offset it last set itself, `cards`
  *  the ones that want to hear that something may have moved them, `last` the card answered last. */
 export const Around = createContext(null);
 // Where a card's buttons stand on the screen, as laid out: a row that is easing in, or swiped, is drawn a
@@ -469,7 +469,10 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
   // a Cancel or a Save inside it, or the screen that drew it. It is gone from the page at the close,
   // so the next tap reaches what was under it; only its picture is still going.
   useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
-  useEffect(() => {
+  // IT HEARS ITS KEY FROM THE STEP THAT DRAWS IT, as it covers from there. An ordinary effect runs after the next
+  // frame, or 35 ms: for that long a sheet was in the page, had the focus, and an Esc went nowhere. So do the y of
+  // a Confirm, a picture's Esc (viewer.jsx) and a list's (select.jsx).
+  useLayoutEffect(() => {
     const k = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && onTop(scrim.current)) { e.preventDefault(); onClose(); } };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
@@ -502,7 +505,7 @@ export function Confirm({ title, body, action, danger, typed, sheet, onYes, onCl
   const yes = async () => { setBusy(true); try { await onYes(); onClose(); } finally { setBusy(false); } };
   const wait = useStill('question', null, false);
   const live = useRef(); live.current = { yes, busy, take: wait.take };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typed) return;
     const k = (e) => {
       if ((e.key !== 'y' && e.key !== 'Y') || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || typingIn(e.target)) return;

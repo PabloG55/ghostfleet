@@ -221,11 +221,14 @@ export function ClaudeSigninHost() {
     let on = true;
     fleet.claudeAccount().then((a) => {
       if (!on || !a || a.signedIn !== false || offered() || S.open) return;
-      markOffered();
       claudeSignin.open({ first: true });
     }).catch(() => {});
     return () => { on = false; };
   }, []);
-  if (!s.open || !fleet.openClaudeSignin) return null;
+  // WRITTEN DOWN ONCE IT IS ON THE SCREEN, and not on the way there: written first, an app closed or loaded
+  // again in between, or one that cannot open this sheet, had offered what nobody saw, and never did again.
+  const up = !!s.open && !!fleet.openClaudeSignin, first = up && !!s.open.first;
+  useEffect(() => { if (first) markOffered(); }, [first]);
+  if (!up) return null;
   return <ClaudeSigninSheet name={s.open.name || null} onClose={() => claudeSignin.close()} />;
 }
