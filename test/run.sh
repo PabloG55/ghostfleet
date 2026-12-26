@@ -47528,6 +47528,15 @@ fi
 # whole pressed (1), asked about (2) or said not to have changed (2), one still loading said so too (1), one on
 # its way given no longer (1), the time to ask counted as the page's (1), what the page asks for under the
 # press's limit (3), a press that failed not waited out (1), and frames read one after another (1).
+#   AND A PAGE THAT IS BUSY TAKES A PRESS LATE. The second of quiet was counted from when the press was sent, so
+# a page busy for longer sent its POST after it, with nobody asked. Now it is counted from when the page has
+# taken the press, and the time it is too busy after to answer the engine is not quiet either. In a real browser,
+# 12 of 12 such writes had reached the server. Taken out: the wait for the press to be taken (20), the second
+# after it (11), a deadline on it (4), an untaken press's writes stopped though the owner said yes (5), a new page
+# ending it (1) and an address the page changes itself not ending it (1), the time left for one taken late (1),
+# the time with no answer not counted (5), the question holding the window (7), asked over and over (7) and in the
+# button's own frame (1), a page still busy at the limit told as not known (2) and its writes stopped after the
+# owner's yes (2), and a page that is not busy waited for no longer (4).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
@@ -47535,7 +47544,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 46 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -47826,7 +47835,9 @@ fi
 # (docs/ghosts/browser.md §2). Watched red: that yes kept (4 rows), a box still open not dated anew (1), its
 # reason not said (1), every yes dropped once a page is new, the new page's own too (1), and a private
 # field's row not saying it was not kept (1).
-# 107 rows with no browser here (the engine's are one skip), 137 with.
+#   A PAGE TOO BUSY TO SEND ITS WRITE WITHIN THE SECOND sent it after, with nobody asked
+# (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
+# 107 rows with no browser here (the engine's are one skip), 138 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"

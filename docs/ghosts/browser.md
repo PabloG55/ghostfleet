@@ -135,7 +135,10 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   - **A connection that was already open before the press** sends on it unseen: a socket, a
     WebRTC data channel, or a stream the page started earlier.
   - **A write that waits.** One sent after the page has been quiet for 1 s, or more than 10 s after
-    the press, is outside the window, and so is anything the page sends on its own, with no press.
+    the press, is outside the window, and so is anything the page sends on its own, with no press. So a
+    page that waits by itself before it sends, a "sending in 3 seconds" with an undo, is not asked about
+    (measured: 6 of 6 left at 2 and 3 s, 3 of 3 held at half a second). Not to be mixed up with a
+    page that is busy (§3), which is.
   - **A write by something that is not a press.** `type` (an autosave on each key), `open` (a page
     that POSTs as it loads) and a sign-in's fill are not presses, and their writes are not asked.
   - **A write as a read.** A GET that changes something passes like any other GET, unless the
@@ -255,6 +258,9 @@ What a press says when a limit comes:
 - The page was not read in 6 s: nothing was pressed.
 - A write was still being asked about: it was stopped, and so is every later one of that press, a yes
   that comes late included. The next press waits for that to be over, or says that nothing was pressed.
+- The page had not taken the press in those 10 s, being busy or stuck: what it did is not known, and
+  whatever it still sends because of it is stopped, however late, the owner's Once or not. The next
+  press is not made until the page has taken that one, or is loaded again.
 - The page could not be read whole after, or a part of it was still loading: what changed is not known.
   It says "nothing readable on the page changed" only of a page it read whole.
 
@@ -399,8 +405,10 @@ owner's rules and Always:
   show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another
   site, or a worker's POST. So the engine watches what the page sends after a press
   (`lib/ghost-browser.mjs`, THE PRESS'S WRITES):
-  - The window opens as the press's input events are sent, and closes once the page has sent
-    nothing for 1 s, or at 10 s. A write's answer that is still being asked keeps it open, past the
+  - The window opens as the press's input events are sent, and closes once the page has taken them
+    and then sent nothing for 1 s, or at 10 s. A page busy with its own work takes a press late: that
+    second is counted from when it does, past the 10 s too. Nor is the time quiet in which the page is
+    too busy to answer the engine at all: a page that hands the work to a timer sends its write after. A write's answer that is still being asked keeps it open, past the
     press's own answer too when that takes too long (§1, how long a press takes at most).
   - In that window, every request whose method is not GET, HEAD or OPTIONS is paused, from every
     frame, worker and target the press reached, to any origin.

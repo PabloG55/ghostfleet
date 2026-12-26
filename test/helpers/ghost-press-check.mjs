@@ -29,7 +29,7 @@ const SITE = 'https://shop.example.com', AD = 'https://ads.example.net';
 // ── the browser that is not one ────────────────────────────────────────────────────────────────
 class Stand {
   constructor({ frames = 0, target = {} } = {}) {
-    this.sent = []; this.answers = []; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was';
+    this.sent = []; this.answers = []; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.options = target.options || []; this.chosen = this.options[0];
     this.target = { tag: 'button', type: 'button', submits: false, password: false, otp: false, editable: false, disabled: false, connected: true, called: { attrs: ['save', 'save'], hint: '', autocomplete: '' }, ...target };
     this.sessions = new Map([['S0', { frame: 'F0', url: `${SITE}/quote`, origin: SITE }]]);
     for (let i = 1; i <= frames; i++) this.sessions.set(`S${i}`, { frame: `F${i}`, url: `${AD}/part?i=${i}`, origin: AD });
@@ -78,6 +78,8 @@ class Stand {
     if (method === 'DOM.resolveNode') return { object: { objectId: `o${p.backendNodeId}` } };
     if (method === 'DOM.describeNode') return { node: { localName: this.target.tag, backendNodeId: 10 } };
     if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ backendDOMNodeId: p.backendNodeId, role: { value: this.target.type === 'radio' ? 'radio' : this.target.editable ? 'textbox' : 'button' }, name: { value: 'Save' } }] };
+    if (method === 'DOM.getFrameOwner') return { backendNodeId: 20 };
+    if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 300, 0, 300, 200, 0, 200] } };
     if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 50, 10, 50, 30, 10, 30]] };
     if (method === 'Runtime.callFunctionOn') {
       const f = p.functionDeclaration, value = (v) => ({ result: { value: v } });
@@ -86,6 +88,9 @@ class Stand {
       if (/getElementsByTagName\('\*'\)/.test(f)) return value(sid === 'S0' ? this.text : s.frame);
       if (/indeterminate/.test(f)) return value(this.target.type === 'radio' ? 'on' : null);
       if (/^function \(\) \{\s*let a = document\.activeElement;[\s\S]*return a;\s*\}$/.test(f)) return { result: this.focused ? { objectId: 'o10' } : {} };
+      if (/\[\.\.\.this\.options\]/.test(f)) return value(this.options.map((text) => ({ text, value: text, disabled: false })));
+      if (/'selectedIndex'/.test(f)) { this.chosen = p.arguments[1].value; return value(true); }
+      if (/this\.selectedOptions/.test(f)) return value(this.chosen);
       if (f === SESSION_FN) return value(null);
       if (f === DOC_FN) return value('d1');
       if (/return a === this/.test(f)) return value(true);
@@ -400,6 +405,92 @@ for (const ms of [120, 400]) {
     is(`a machine where every answer takes ${ms} ms, and frames come and go: bounded, and either pressed or said not to be`, [true, true], [r.ms < MOST, made ? !r.error && /It is now checked/.test(r.text) : e.stand.inputs().length === 0 && /nothing was pressed/.test(r.text)]);
   });
 }
+
+// ── until the page has taken it ──────────────────────────────────────────────────────────────────
+// A page busy when the press arrives answers it late, and does what it does only then.
+const inputOf = (type) => (m, p) => p.type === type;
+const held = (x) => (x.sent ? { verdict: 'hold', text: 'HELD submit' } : { verdict: 'allow' });
+for (const [what, which, tool, args, target] of [
+  ['the pointer', inputOf('mouseMoved'), 'click', { ref: 'e1' }, {}], ['the button going down', inputOf('mousePressed'), 'click', { ref: 'e1' }, {}],
+  ['the button coming up', released, 'click', { ref: 'e1' }, {}], ['a key', (m) => m === 'Input.dispatchKeyEvent', 'key', { key: 'enter' }, {}],
+  ['a choice of a list', (m, p) => /'selectedIndex'/.test(p.functionDeclaration || ''), 'type', { ref: 'e1', text: 'Two' }, { tag: 'select', type: 'select-one', options: ['One', 'Two'] }]]) {
+  row(async () => {
+    const e = await engine({ check: held, target });
+    let id = '';
+    e.stand.hold(which, 3000, { times: 1, then: () => setTimeout(() => { id = e.stand.request('POST', `${SITE}/order`); }, 3800) });
+    const r = await e.press(tool, args);
+    is(`a page busy for 3 s with ${what}, and a write 0.8 s after: asked about, and held on a no`, [1, 'stopped', true, true], [e.sents().length, e.stand.became(id), /stopped before it left\. HELD/.test(r.text), r.ms < MOST]);
+  });
+}
+// … or takes it at once, and is busy after: with what a timer of its own does, at once or a little later.
+const asks0 = (sid) => (m, p, s) => m === 'Runtime.evaluate' && s === sid;
+for (const [what, at, sid] of [['at once', 0, 'S0'], ['half a second later', 500, 'S0'], ['at once, in the frame of the button', 0, 'S1']]) {
+  row(async () => {
+    const e = await engine({ frames: 2, check: held, at: sid });
+    let id = '';
+    e.stand.hold(released, 0, { then: () => {
+      setTimeout(() => e.stand.hold(asks0(sid), 3000, { times: 1 }), at);
+      setTimeout(() => { id = e.stand.request('POST', `${SITE}/order`, 'Fetch', sid); }, at + 3900);
+    } });
+    const r = await e.press();
+    is(`a page that takes the press and is busy for 3 s after it, ${what}, and then a write: asked about, and held on a no`, [1, 'stopped', true, true], [e.sents().length, e.stand.became(id), /stopped before it left\. HELD/.test(r.text), r.ms < MOST]);
+  });
+}
+for (const by of ['', 'once']) {
+  row(async () => {
+    const e = await engine({ check: (x) => (x.sent ? { verdict: 'allow' } : { verdict: 'allow', by }) }), ids = [];
+    e.stand.hold(released, 0, { times: 1, then: () => {
+      setTimeout(() => e.stand.hold(asks0('S0'), 14000, { times: 1 }), 900);      // read by then, and found as it was
+      for (const at of [13000, 15500]) setTimeout(() => ids.push(e.stand.request('POST', `${SITE}/order`)), at);
+    } });
+    const r = await e.press();
+    is(`… one still busy when the limit comes${by ? ', its press one the owner said yes to' : ''}: what it did is not known, never that nothing changed`, [true, true, false], [r.ms < MOST, /was still busy, and answered nothing/.test(r.text), NOTHING.test(r.text)]);
+    while (ids.length < 2) await sleep(50);
+    await sleep(100);
+    is('… and what it sends after that is stopped, with nobody asked', [['stopped', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+  });
+}
+row(async () => {
+  const e = await engine(), r = await e.press();
+  is('… and a page that is not busy: the press takes its second of quiet, and no more', [false, true, true], [r.error, r.ms >= 1000, r.ms < 1700]);
+});
+row(async () => {
+  const e = await engine({ check: held });
+  let id = '';
+  e.stand.hold(released, 9700, { then: () => setTimeout(() => { id = e.stand.request('POST', `${SITE}/order`); }, 10400) });
+  const r = await e.press();
+  is('… taken 9.7 s after it was sent, and a write past the ten seconds: asked about all the same', [1, 'stopped', true], [e.sents().length, e.stand.became(id), r.ms < MOST]);
+});
+row(async () => {
+  const e = await engine();
+  e.stand.hold(released, 9700);
+  const r = await e.press();
+  is('… and with no write: it is still read after, and said', [false, true, true], [r.error, NOTHING.test(r.text), r.ms < MOST]);
+});
+for (const by of ['', 'once']) {
+  row(async () => {
+    const e = await engine({ check: (x) => (x.sent ? { verdict: 'allow' } : { verdict: 'allow', by }) }), ids = [], post = () => ids.push(e.stand.request('POST', `${SITE}/order/${ids.length}`));
+    e.stand.hold(released, 33000, { times: 1, then: () => { for (const at of [14000, 33300, 33900]) setTimeout(post, at); } });   // past the 30 s any other call is given
+    const r = await e.press(), at = Date.now();
+    is(`a page that has not taken the press in 10 s${by ? ', one the owner said yes to' : ''}: what it did is not known`, [true, true, true, false], [r.error, r.ms < MOST, /was sent, but the page had not taken it/.test(r.text), NOTHING.test(r.text)]);
+    const n = e.stand.inputs().length, next = await e.press();
+    is('… the next press is not made while it has not, and says so, and what was stopped meanwhile', [true, true, true, n], [next.error, /has not taken the last press yet, so nothing was pressed/.test(next.text), /the press before this one still sent a POST to .*\/order\/0:/.test(next.text), e.stand.inputs().length]);
+    while (Date.now() - at < 25000) await sleep(100);
+    is('… and every write of it after that is stopped, with nobody asked', [['stopped', 'stopped', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+    const then = await e.press();
+    is('… then the next press is made, and says what else was stopped', [false, true, n + 3], [then.error, /After its answer, the press before this one still sent a POST/.test(then.text), e.stand.inputs().length]);
+  });
+}
+row(async () => {
+  const e = await engine();
+  e.stand.hold(released, never, { times: 1 });
+  await e.press();
+  e.stand.event('Page.navigatedWithinDocument', { frameId: 'F0', url: `${SITE}/quote#a` }, 'S0');
+  const same = await e.press();
+  e.stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/quote` } }, 'S0');
+  const r = await e.press();
+  is('a page that never takes it, its address changed by its own script: still not taken. Loaded again: the next press is made', [true, false], [same.error, r.error]);
+});
 
 await Promise.all(checks.map((f) => f().catch((e) => is('the row ran to its end', '', `${f.toString().slice(0, 120)}: ${String(e && e.stack || e).slice(0, 300)}`))));
 process.stdout.write(`${rows.join('\n')}\n`);

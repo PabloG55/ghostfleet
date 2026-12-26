@@ -80,7 +80,9 @@
 //                  fetch, a form's "Confirm" whose onsubmit sends by fetch and stays, Enter in the one
 //                  field of a form with no button ("Quick amount"), a beacon ("Done"), a POST to the
 //                  other site ("Finish"), a worker's ("Close"), and a type=button "Continue" that submits
-//                  a POST form ("Payee") by script, which is a page load. Beside them, what is only a read: a
+//                  a POST form ("Payee") by script, which is a page load. Two of them keep the page busy for
+//                  1.5 s before they POST: as it takes the press ("Check dates"), and from a timer once it
+//                  has ("Check times"). Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story
@@ -318,6 +320,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
         <form id="sf"><label>Reference <input name="ref" value="rent"></label><button>Confirm</button></form>
         <form id="lf"><label>Quick amount <input name="amount" value="10"></label></form>
         <button type="button" id="bc">Done</button> <button type="button" id="xo">Finish</button> <button type="button" id="wk">Close</button>
+        <button type="button" id="bz">Check dates</button> <button type="button" id="bt">Check times</button>
         <form id="nf" method="post" action="/transfer-do"><label>Payee <input name="payee" value="nav"></label></form><button type="button" id="go">Continue</button>
         <p><a href="/press/next">Next</a></p>
         <form action="/press/search" method="get"><label>Search <input name="q" value="invoices"></label><button>Search</button></form>
@@ -336,6 +339,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
             const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
             w.onmessage = (m) => { out.textContent = m.data; };
           };
+          const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+          document.getElementById('bz').onclick = () => { busy(1500); post('/transfer-do', 'busy'); };
+          document.getElementById('bt').onclick = () => { setTimeout(() => { busy(1500); post('/transfer-do', 'busy after'); }, 0); };
           document.getElementById('pf').onsubmit = (e) => { e.preventDefault(); out.textContent = 'Paid'; };
         </script>`));
     }

@@ -13,6 +13,11 @@ Nothing it sends goes out sooner or unasked for that: what a press sends is watc
 answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
 does not know, where it could say that nothing had changed.
 
+**What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
+press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
+is watched for now until the page has taken the press, however long that takes. If that is more than 10 seconds,
+the ghost says that it does not know what the press did, and nothing the press sends after that goes out.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
