@@ -8,6 +8,15 @@
 // numbered the same in each was one item to the screen.
 export const ALL = 'all', GHOSTS = 'ghosts';
 export const projectKey = (r) => `p/${r.profile || ''}/${r.project || ''}`;
+// WHAT AN ANSWER TO AN ITEM NAMES AS ITS PROJECT: the fleet the item is on, by its socket, since the
+// server takes the first project of a name (fleet-serve resolveProject). A paired machine's socket is
+// its own, so it goes with that machine's key, read off the item's address. An item that carries no
+// socket (a server from before it did, the team app) is answered by its project's name.
+export const itemProject = (r) => {
+  if (!r.sock) return r.project;
+  const at = String(r.project || '').lastIndexOf('@');
+  return at > 0 ? r.sock + r.project.slice(at) : r.sock;
+};
 
 // One chip per project with something in the list. By name, so a chip stays where it is as items come
 // and go: in the list's own order, answering the oldest item moved every chip under the finger.

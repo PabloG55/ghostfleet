@@ -33,7 +33,7 @@ is('...and its reply is testable', 'function', typeof replyText);
 // ...and it is what the screen SENDS: a reply built one way and sent another is the same silence.
 // To the session that holds the item, which is the master unless the row names another.
 is('...and it is what the screen sends to the session that holds the item', true,
-   /act\('fleet_send', \{ project: r\.project, session, prompt: replyText\(r, said\) \}\)/.test(src)
+   /act\('fleet_send', \{ project: itemProject\(r\), session, prompt: replyText\(r, said\) \}\)/.test(src)
    && /const session = r\.session \|\| 'master'/.test(src));
 
 const L = await import(new URL('../../mods/ghostfleet/hooks/ledger.js', import.meta.url).href);
@@ -69,7 +69,7 @@ const settled = L.settleQuestions(asked, said, { at: now, choiceTurn: '' })
 const st = (l) => l ? l.items.map(i => `${i.id}:${i.state}${i.answer && i.answer.option ? '/' + i.answer.option : ''}`).join(',') : 'nothing settled';
 is('a reply to a question settles that question, with its option, and no other', '9:done/b,10:open', st(settled && settled.ledger));
 is('...and the screen marks it answered in the ledger too', true,
-   /act\('fleet_ledger', \{ project: r\.project, session, verb: 'answer', id: String\(r\.id\)/.test(src));
+   /act\('fleet_ledger', \{ project: itemProject\(r\), session, verb: 'answer', id: String\(r\.id\)/.test(src));
 const other = L.settleQuestions(asked, replyText ? replyText({ ...q, id: '77' }, 'b') : '', { at: now, choiceTurn: '' });
 is('...while a reply naming no open question settles nothing', 'nothing settled', st(other && other.ledger));
 
