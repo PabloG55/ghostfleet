@@ -304,7 +304,8 @@ async function deliver(t, quiet = false, since = 0) {
       if (r.queued) push({ kind: 'event', text: r.queued === 'question' ? tr('agent.queuedQ') : tr('agent.queuedTurn') });
     }
     set({ phase: 'idle' });
-    await api.taskSent({ id: t.id, project, session: lead });
+    // When it got there, if that was before now: what was said since is its answer (tasks.js).
+    await api.taskSent({ id: t.id, project, session: lead, ...(there ? { from: there } : {}) });
     return who;
   } catch (e) {
     return failed(e.unconfirmed ? tr('agent.unsureAt', { project, why: e.body ? e.message : whyRead(e) }) : tr('agent.missedAt', { project, why: e.message }));

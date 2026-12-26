@@ -38,6 +38,7 @@ const title = (text) => {
 // session(project, name) → { messages }, grid(project) → { cards } }. `tr` is the words.
 export function createTasks(fleet, tr) {
   const open = () => load().filter(t => !t.done);
+  const where = (t) => `${t.project}\x1f${t.session || t.lead || 'master'}`;      // the session a request went to
 
   function add(d) {
     const all = load();
@@ -67,7 +68,7 @@ export function createTasks(fleet, tr) {
     const all = load();
     const t = all.find(x => x.id === tid && !x.done);
     if (!t) return null;
-    fn(t);
+    fn(t, all);
     save(all);
     return t;
   }
@@ -82,10 +83,24 @@ export function createTasks(fleet, tr) {
     if (!t) throw new Error(tr('task.gone'));
     return t;
   };
-  const sent = async ({ id: tid, project, session, error }) => {
-    edit(tid, (x) => (error
-      ? Object.assign(x, { status: 'failed', error: String(error).slice(0, 300), question: tr('task.missed', { project }), options: [project] })
-      : Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session, from: x.tried || x.from })));
+  // `from`, when the session had it already: when it arrived there, which is before this try (agent.js).
+  //   ITS ANSWERS MAY BE FILED ALREADY, under the request before it at that place, which was the last one known to have
+  // got there. What was written since it arrived is its own, and is moved.
+  const sent = async ({ id: tid, project, session, error, from }) => {
+    edit(tid, (x, all) => {
+      if (error) return Object.assign(x, { status: 'failed', error: String(error).slice(0, 300), question: tr('task.missed', { project }), options: [project] });
+      Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session, from: from || x.tried || x.from });
+      if (!from) return x;
+      for (const y of all.filter(y => y !== x && y.project && where(y) === where(x) && y.from <= from)) {
+        const mine = y.replies.filter(r => r.ts >= from);
+        if (!mine.length) continue;
+        y.replies = y.replies.filter(r => r.ts < from);
+        x.replies = [...x.replies.filter(r => !mine.some(z => z.ts === r.ts)), ...mine].sort((a, b) => a.ts - b.ts).slice(-REPLIES);
+        if (!y.replies.length && y.status === 'replied') y.status = 'sent';
+        if (x.status === 'sent') x.status = 'replied';
+      }
+      return x;
+    });
     return { ok: true };
   };
   const done = async (tid) => {
@@ -101,7 +116,6 @@ export function createTasks(fleet, tr) {
   // in it, and what a read brings is put on the requests that are there when it comes.
   const step = (change) => { const all = load(); if (change(all)) save(all); };
   const followed = (t) => !t.done && !!t.project && ['sent', 'working', 'need-you', 'replied'].includes(t.status) && now() - t.from < FOLLOW_S;
-  const where = (t) => `${t.project}\x1f${t.session || t.lead || 'master'}`;
 
   // Each place read at most every ten seconds: agent.js asks for the list every three.
   const lastRead = new Map();
