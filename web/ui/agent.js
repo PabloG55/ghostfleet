@@ -171,14 +171,20 @@ export function submit(text, voice = false) {
   const t = String(text || '').trim();
   if (t) heard(t, voice);
 }
-// A task that was waiting for a place, and the place tapped for it.
+// A task that was waiting for a place, and the place tapped for it: once, however often it is tapped. The row
+// went on asking until the list was next read, so a second tap found the same button and sent it again.
+const placing = new Set();
 export async function place(task, project) {
+  if (placing.has(task.id)) return;
+  placing.add(task.id);
   try {
     const t = await api.taskPlace(task.id, project);
     setTarget(project);
+    set({ tasks: S.tasks.map(x => (x.id === t.id ? t : x)) });
     const who = await deliver(t);
     say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
   } catch (e) { push({ kind: 'event', text: tr('agent.missed', { why: e.message }), bad: true }); }
+  finally { placing.delete(task.id); }
   pollTasks();
 }
 export function tickOff(id) { set({ tasks: S.tasks.filter(t => (id ? t.id !== id : t.status !== 'replied')) }); api.taskDone(id).catch(() => {}); }
