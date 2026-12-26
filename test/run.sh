@@ -48163,6 +48163,22 @@ fi
 # a second from when it came (2), a page watched whose press failed (5), or past the press's own answer (1) or its
 # ten seconds (2), a press that failed since the page went told as that (1), a choice too (1), and only a page a
 # second without an answer taken for a busy one (1).
+#   AND A PAGE CAN SEND LONG AFTER IT TOOK THE PRESS: from a timer, a worker, another site's frame, or as a slow next
+# page loads. Each left with nobody asked at 2 and at 3 s. A press is watched for ten seconds now, behind its answer
+# (lib/ghost-browser.mjs WATCHED), and what the page was sending before it is let through. 67 rows, 50 of them red on
+# the engine before; the others hold what must not change: a keep-alive, analytics, a yes already given, a read, the
+# time a press takes. Taken out: the watch (47), ten seconds made three (12) or no end (2), counted from when the press
+# was sent (1). The page's own held too (18), a number or an id in its path read as it is (2), not known on the page a
+# press leads to (2), forgotten when the same page loads again (1) or kept for another (1), a press's write (4) or the
+# owner's (1) learned as the page's own. The names in a body not read (13), a body not read passed (3) or always asked
+# about (1), one known name enough for a batch (1), a search's words a name (1). With more presses than one: only the
+# newest asked (1), the oldest first (2), a new press ending the older watch (1), a yes not good for the same press
+# before it (1), the page a newer press led to (1) or the ghost opened (1) still the older one's. The owner's own
+# writes watched (1), or the watch ended before they press (1). A late write opening the window again (1). What is
+# said: the press (1) or the next answer (2) not waiting for the question, or for good (2), nothing said (26), said
+# twice (1), lost with the browser (3), the owner not told (1). A write not stopped as the browser goes (1), or let
+# through after (2); one whose tab closed said to be stopped (3), or before the browser has said that it is (1). And a
+# page that went somewhere after it was read said not to have changed (1), or not said to be on its way (1).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
@@ -48170,7 +48186,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 151 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -48463,7 +48479,14 @@ fi
 # field's row not saying it was not kept (1).
 #   A PAGE TOO BUSY TO SEND ITS WRITE WITHIN THE SECOND sent it after, with nobody asked
 # (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
-# 107 rows with no browser here (the engine's are one skip), 138 with.
+#   A WRITE THAT COMES LATE (WATCHED): 2 and 3 s after the press, from a timer and as the next page loads, held and
+# asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
+# keep-alive every 3 s and analytics from before the press all arrive; and at one address for everything, bodies as
+# Chrome gives them (JSON, a form, a form of parts, a beacon's blob) are told apart by what they name.
+#   KNOWN TO LEAVE: a window that sends and closes itself takes its write with it, in the same breath
+# or while the question is open. Their rows say how many got out, and want only that none of those is said to have
+# been stopped; one that closes 2 s after its write is held.
+# 107 rows with no browser here (the engine's are one skip), 147 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"

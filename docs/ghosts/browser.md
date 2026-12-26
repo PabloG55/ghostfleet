@@ -134,19 +134,46 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
     GET, which passes.
   - **A connection that was already open before the press** sends on it unseen: a socket, a
     WebRTC data channel, or a stream the page started earlier.
-  - **A write that waits.** One sent after the page has been quiet for 1 s, or more than 10 s after
-    the press, is outside the window, and so is anything the page sends on its own, with no press. So
-    none of these is asked about, each measured with a wait of 2 and of 3 s:
-    - a page that waits by itself before it sends, a "sending in 3 seconds" with an undo (6 of 6 left,
-      in a real browser; at half a second, 3 of 3 were held);
-    - work done in a worker, which then sends, while the page itself stays free (6 of 6 left);
-    - work in a frame of another site than the one the press was in, which then sends, while the page
-      stays free (6 of 6 left);
-    - a press that goes to another page whose server takes that long to answer, where the page that
-      comes sends as it loads (6 of 6 left).
-
-    The last three were measured on the engine alone, with a stand-in for the browser. Not to be mixed
-    up with a page that is busy (§3), which is asked about.
+  - **A write whose page closes its own tab.** A write is held by the session of the tab it came from, and a
+    page that sends and then closes itself, as many pop-ups do, ends that session. Measured in headless
+    Chromium 159.0.8154.113, by a `keepalive` fetch and by a beacon, a late write and one in the press's first
+    second, on this engine and on the one before the watch:
+    - closed in the same breath: every one reached the server, with nobody asked and the ghost not told. The
+      engine hears nothing of such a write: the tab's session ends, and it arrives 1 to 5 ms later.
+    - closed while the question is open: every one reached the server too. The ghost is told that it may have
+      reached the site, and to tell the owner before it presses again. The server answers in milliseconds, so
+      this one is rare.
+    - closed 2 s after the write: held, and none arrived.
+    Two ways to close it, neither built: holding from the browser's own session, which no tab ends (not
+    tried); and holding `window.close` back in the page while a press is watched (tried by hand, 1.5 s: 8 of 8
+    were asked about and stopped, but a page can get around what runs inside it).
+  - **A write that waits longer than the watch.** A press is watched for 10 s from when the page took it
+    (§3, a write that comes late). One sent after that is not asked about, and neither is one from a page
+    whose server took more than those 10 s to answer.
+  - **A write that looks like the page's own.** During the watch, what the page was sending before the press
+    is let through, told by its method, site and path, and by the operation its body names (§3). So a late
+    write is not asked about when it goes to an address the page had used by itself and names nothing new:
+    a site with one address for everything whose bodies name no operation, or name it somewhere other than
+    `operationName`, a GraphQL `query`, `method` or `action`.
+  - **A late write in the first second of a later press the owner allowed.** In a press's own window all is
+    taken for that press's, so it goes with that one's yes. The same for a page that comes while the later
+    press is being answered.
+  - **After the owner's own first press** in a browser they took (§5), nothing the ghost's last press still
+    sends is asked about: from there on it cannot be told from theirs.
+  - **And what is asked about, or stopped, that no press sent:**
+    - **A keep-alive in a press's own window.** The page's own writes are only let through by the watch. In
+      the window (about a second, and as long as the page goes on asking for things) every write is still
+      the press's. Measured on a page that keeps itself alive every second: an ordinary press took 10 s, was
+      asked about, and 10 of 10 beats were stopped. One every 3 s, pressed between two: never. Letting a
+      write go there when it is the same to the byte (address, query and body) as one the page had sent by
+      itself would end that, and still ask about an order sent to the one address; it asks about less than
+      today in that first second, so it is a decision, and is not made.
+    - **The analytics of the page a press goes to, sent as it loads.** The same question. While a page is on
+      its way the browser answers nothing the engine asks of the tab, so the press's window stays open until
+      the new page is there and a second more, however slow its server, and what it sends then is the press's.
+      What it sends later is told from the page's own by what the page before had sent.
+    - **The first of a new kind** within 10 s of a press, whoever caused it: analytics for something new, or
+      a page that saves or checks a field as the ghost types in it. One question, and it is stopped.
   - **A write by something that is not a press.** `type` (an autosave on each key), `open` (a page
     that POSTs as it loads) and a sign-in's fill are not presses, and their writes are not asked.
   - **A write as a read.** A GET that changes something passes like any other GET, unless the
@@ -441,6 +468,32 @@ owner's rules and Always:
     that what it sent was stopped before it left, and a hold waits for the owner. Their Once lets
     the ghost press it again, and that press is let through whole. Deny: none leaves either, with
     nothing to ask.
+  - **A write that comes late.** A page can take the press, answer, and send only later: from a timer
+    ("sending in 3 seconds", with an undo), from a worker, from a frame of another site, or from the page it
+    goes to, some time after that has loaded. (One sent as the page loads was held before too, however slow its
+    server: measured in Chromium. That it left had been seen only on a stand-in for the browser.) The press's answer does not wait for that, and is as quick as it
+    was. The engine goes on watching (`WATCHED`), for 10 s from when the page took the press, and a write
+    that comes then has the verdict it would have had in the window: it goes where the owner's Once or a
+    sign-in's grant let the press through, or its first write was allowed; it is stopped where one of it
+    was held; and it is asked about with that press otherwise. A write that is stopped is said with the
+    ghost's next answer, whatever it calls, and which press it was of: "After its answer, your click on
+    button "Save" still sent a POST to …: it was stopped before it left".
+    - **What the page was sending before the press is let through**: a keep-alive that is stopped could sign
+      the ghost out. Each page keeps what it has sent by itself since it was loaded, by method, site and
+      path (a number or an id that changes each time counts as the same), and by the operation the body
+      names, since some sites have one address for everything: GraphQL's `operationName`, or its query's
+      text when it has none, JSON-RPC's `method`, an `action` in a form or in JSON, and each entry of a batch.
+      An operation the page has not sent by itself is asked about, and so is a body that cannot be read (or
+      is over 256 kB) at an address where names were seen. Bodies are read in the tool's memory, and only
+      the names are kept. The list holds for the page a press leads to, and for the same page loaded again.
+      What came of a press, let through or stopped, is never on it, and nothing the owner sent by hand is.
+    - **Two presses within 10 s** are both watched. A write that may be of either goes only if both are
+      allowed; else it is asked about, with the newest that is not. The same press made again with the
+      owner's yes counts for the one before it. A page that comes while a newer press is being answered is
+      taken for that one's alone, and one the ghost opens is no press's.
+    - **The browser goes meanwhile**: a write still being asked about is stopped before the browser is told to
+      close, and the ghost is still told. A tab that goes takes its write with it (§1). The owner taking the browser does not end the
+      watch; their first press or key in it does.
   - How a write is stopped. A script's write (`fetch`, a beacon, a worker's) is failed with
     `BlockedByClient`, which the page sees as a network error. A page load, such as a form's POST,
     is answered `204 No Content`, which cancels it: the page stays as it was, with the form still

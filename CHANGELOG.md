@@ -98,6 +98,16 @@ the ghost says that it does not know what the press did, and nothing the press s
 another page comes in its place meanwhile, such as one that says it is taking you to the payment, that one is
 watched in the same way.
 
+**So is what it sends a few seconds later.** A page that says "sending in 3 seconds", one that works on it in
+the background, or a next page that sends by itself a little after it has come: each went without your yes,
+since the press had been answered by then. A press is as quick as before, and is now watched for ten seconds:
+what comes of it in that time waits for you as it would have at once, and the ghost is told with its next
+answer. What you had allowed goes without a second question, and what the page was already sending by itself, to
+keep you signed in say, is left alone. The first of something new on a page may cost you one question more. A
+window that sends something and closes itself at once still gets it out without your yes, as before. What else
+can still go unasked is listed in [the browser's limits](docs/ghosts/browser.md). And a ghost no longer says
+that nothing on the page changed when the page had gone somewhere else.
+
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
 waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you
