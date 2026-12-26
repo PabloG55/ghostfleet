@@ -18,6 +18,7 @@ import { voiceStatus, voiceBackend, listenLocal, listenBrowser, browserCanHear, 
 import { command } from './resolve.js';
 import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
 import { whyRead } from './why.js';
+import { typingIn } from './keys.js';
 // `t` is a task or a transcript all through this file, so the words come in as `tr`.
 import { t as tr } from './i18n.js';
 
@@ -279,7 +280,7 @@ async function decide(text, voice) {
 async function deliver(t, quiet = false, since = 0) {
   const { project, session, text, voice, context: earlier, why } = t;
   const who = session ? tr('agent.toSession', { session, project }) : tr('agent.toLead', { project });
-  if (!quiet && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
+  if (!quiet && !waitsHere() && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
   push({ kind: 'event', text: why ? tr('agent.goingWhy', { who, why }) : tr('agent.going', { who }) });
   set({ phase: 'starting', focus: session || 'master' });
   const failed = (message) => {
@@ -298,7 +299,7 @@ async function deliver(t, quiet = false, since = 0) {
   }
   set({ phase: 'sending' });
   try {
-    sentAt = Math.floor(Date.now() / 1000);
+    sentAt = Math.floor(Date.now() / 1000); typedAt = 0;      // the words that were being written are the ones going now
     const words = earlier ? `${tr('agent.earlier', { earlier })}\n\n${text}` : text;
     let there = 0;
     if (since) {
@@ -354,6 +355,21 @@ function readNext() {
 let prev = null, sentAt = 0, lastGo = 0, loop = null, taskLoop = null;
 function resetWatch() { prev = null; }
 
+// WHEN THE PAGE MAY MOVE BY ITSELF. It follows a session that starts to work, which is the one the person just asked
+// for: within a quarter of an hour of a request, and not on any other day the project is the last one talked to. Never
+// from under a sentence: words in the box that has the focus, a terminal that has it, or a key in the last few
+// seconds. And never from under a sheet, or a session's question whose sheet was put away to be answered later.
+//   Not Jarvis's own calls that wait for a yes, once their sheet is put away: their button goes along to any page.
+const RECENT_S = 900, WRITING_MS = 5000;
+let typedAt = 0;
+const typed = () => { typedAt = Date.now(); };
+const recent = () => sentAt && Date.now() / 1000 - sentAt < RECENT_S;
+const waitsHere = () => !!document.querySelector('.scrim, .viewer, .request-return');
+function writing() {
+  const box = document.activeElement;
+  if (Date.now() - typedAt < WRITING_MS || box?.closest?.('.xterm')) return true;
+  return typingIn(box) && !/^(checkbox|radio|range|button|submit|select-one)$/.test(box.type) && !!String(box.value ?? box.textContent ?? '').trim();
+}
 async function tick() {
   if (!S.target || document.hidden) return;
   const project = S.target;
@@ -372,9 +388,9 @@ async function tick() {
       push({ kind: 'event', text: was == null ? tr('agent.opened', { name: c.name }) : c.lead ? tr('agent.leadIs', { word }) : `${c.name}: ${word}`, session: c.name, project });
       set({ focus: c.name });
       // A session the lead opened because of what this person asked is that person's.
-      if (was == null && !c.lead && !c.owner && sentAt && Date.now() / 1000 - sentAt < 900 && ctx?.fleet?.assign && ctx.me?.id) ctx.fleet.assign(project, c.name, ctx.me.id).catch(() => {});
+      if (was == null && !c.lead && !c.owner && recent() && ctx?.fleet?.assign && ctx.me?.id) ctx.fleet.assign(project, c.name, ctx.me.id).catch(() => {});
       const worth = was == null || now === 'need-you' || (now === 'working' && !c.lead);
-      if (S.follow && worth && !c.lead && Date.now() - lastGo > 3000) { lastGo = Date.now(); go(`/p/${encodeURIComponent(project)}/s/${encodeURIComponent(c.name)}`); }
+      if (S.follow && worth && !c.lead && recent() && Date.now() - lastGo > 3000 && !writing() && !waitsHere()) { lastGo = Date.now(); go(`/p/${encodeURIComponent(project)}/s/${encodeURIComponent(c.name)}`); }
     }
   }
 }
@@ -384,6 +400,7 @@ export function bind(next) {
   ctx = next;
   if (!loop) {
     loop = setInterval(tick, 2500);
+    for (const e of ['keydown', 'input']) document.addEventListener(e, typed, true);
     // Not while nobody is looking, as tick above: a read is use, and with one task open these kept
     // the phone signed in for as long as the app sat behind another.
     taskLoop = setInterval(() => { if (!document.hidden) pollTasks(); }, 3000);
@@ -392,4 +409,4 @@ export function bind(next) {
     voiceStatus(true).then(vs => { set({ vs }); if (vs.hear?.ready) warmVad(); });
   }
 }
-export function unbind() { stop(); clearInterval(loop); clearInterval(taskLoop); loop = null; heardUpTo = null; toRead = []; ctx = null; }
+export function unbind() { stop(); for (const e of ['keydown', 'input']) document.removeEventListener(e, typed, true); clearInterval(loop); clearInterval(taskLoop); loop = null; heardUpTo = null; toRead = []; ctx = null; }
