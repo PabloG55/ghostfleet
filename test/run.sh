@@ -47504,6 +47504,36 @@ else
   skip "Ghosts: a browser of its own fills real forms" "node missing"
 fi
 
+# ── Ghosts: how long a press takes, and what it says when it does not know ──
+# test/helpers/ghost-press-check.mjs: lib/ghost-browser.mjs on a stand-in for the browser, over the same
+# wire (lib/browser.mjs cdpOver), so no Chrome runs here and nothing is left to a machine's luck: a call
+# that is never answered, a frame that goes while it is read, a server that says nothing, each on purpose.
+#   A FRAME THAT GOES WHILE IT IS READ. A press on a page that swaps its frames took 10 s on a quiet
+# machine, and on a slow one 18 of 80 took 30 s more: one call to a frame of another site, made as the page
+# took that frame away, is never answered, and waited its whole deadline. Such a call fails at once now.
+#   AND NO ANSWER IS NOT A YES. The same silence reached what the owner is asked: a button whose frame had
+# gone was asked about with no site at all, and Enter in a field that had gone was asked about as a key on
+# nothing, let through, and pressed. Watched red on the code before: 10 of these 17 rows. One break at
+# a time after it: a gone session waiting its deadline (4), every call failed when any session goes (1), a
+# frame that is not in the page asked about with no site (1), a lost field a key on nothing (1), a page
+# that has gone still pressed (2), one that could not be read holding no filled value (1), and one that has
+# gone said not to have changed (1).
+group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
+if command -v node >/dev/null 2>&1; then
+  GPC="$(mktemp -d "$TEST_RUNS.$$.gpc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
+  is "press helper exits cleanly" "0" "$?"
+  is "press helper: no errors" "" "$(cat "$GPC/err")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 17 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GPC/rows"
+  rm -rf "$GPC"
+else
+  skip "Ghosts: a press waits for nothing that has gone" "node missing"
+fi
+
 # ── Ghosts: a long form, its session and its fields ──
 # test/helpers/ghost-long-form-check.mjs: lib/ghost-forms.mjs by itself, then lib/ghost-browser.mjs in the
 # helper's own process, with a real headless browser and the real guard's verdict on every call, on a
