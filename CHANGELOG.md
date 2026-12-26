@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
+time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
+seconds at most, and 40 when the page is going to another one or your computer is slow to say whether it may.
+Nothing it sends goes out sooner or unasked for that: what a press sends is watched for just as long, and if your
+answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
+does not know, where it could say that nothing had changed.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes

@@ -47518,13 +47518,24 @@ fi
 # frame that is not in the page asked about with no site (1), a lost field a key on nothing (1), a page
 # that has gone still pressed (2), one that could not be read holding no filled value (1), and one that has
 # gone said not to have changed (1).
+#   A PRESS HAS A LIMIT, 18 s, or 40 for a page on its way somewhere (lib/ghost-browser.mjs Limit). The rows
+# hold both sides of it: it ends on a page that never answers or never stops, and what its writes are watched
+# for is no shorter: one sent 9.5 s after the press, while frames come and go, is asked about and held on a no.
+# Each part taken out alone, and the rows it turns red: calls with no limit (7), a server's answer with none
+# (the helper never ends), what is still asked with none (7), the window closed at 9 s (3) or not kept open by
+# a swapped frame (3), a write at the limit let through (5), a late yes taken (2), the window closed with the
+# answer (4) or never (1), the next press not waiting for it (2), the owner's yes cut off (1), a page not read
+# whole pressed (1), asked about (2) or said not to have changed (2), one still loading said so too (1), one on
+# its way given no longer (1), the time to ask counted as the page's (1), what the page asks for under the
+# press's limit (3), a press that failed not waited out (1), and frames read one after another (1).
+#   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
   GPC="$(mktemp -d "$TEST_RUNS.$$.gpc.XXXXXX")"
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 17 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 46 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
