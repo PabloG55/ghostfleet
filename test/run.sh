@@ -47832,6 +47832,65 @@ else
   skip "Ghosts: a browser of its own fills real forms" "node missing"
 fi
 
+# ── Ghosts: how long a press takes, and what it says when it does not know ──
+# test/helpers/ghost-press-check.mjs: lib/ghost-browser.mjs on a stand-in for the browser, over the same
+# wire (lib/browser.mjs cdpOver), so no Chrome runs here and nothing is left to a machine's luck: a call
+# that is never answered, a frame that goes while it is read, a server that says nothing, each on purpose.
+#   A FRAME THAT GOES WHILE IT IS READ. A press on a page that swaps its frames took 10 s on a quiet
+# machine, and on a slow one 18 of 80 took 30 s more: one call to a frame of another site, made as the page
+# took that frame away, is never answered, and waited its whole deadline. Such a call fails at once now.
+#   AND NO ANSWER IS NOT A YES. The same silence reached what the owner is asked: a button whose frame had
+# gone was asked about with no site at all, and Enter in a field that had gone was asked about as a key on
+# nothing, let through, and pressed. Watched red on the code before: 10 of these 17 rows. One break at
+# a time after it: a gone session waiting its deadline (4), every call failed when any session goes (1), a
+# frame that is not in the page asked about with no site (1), a lost field a key on nothing (1), a page
+# that has gone still pressed (2), one that could not be read holding no filled value (1), and one that has
+# gone said not to have changed (1).
+#   A PRESS HAS A LIMIT, 18 s, or 40 for a page on its way somewhere (lib/ghost-browser.mjs Limit). The rows
+# hold both sides of it: it ends on a page that never answers or never stops, and what its writes are watched
+# for is no shorter: one sent 9.5 s after the press, while frames come and go, is asked about and held on a no.
+# Each part taken out alone, and the rows it turns red: calls with no limit (7), a server's answer with none
+# (the helper never ends), what is still asked with none (7), the window closed at 9 s (3) or not kept open by
+# a swapped frame (3), a write at the limit let through (5), a late yes taken (2), the window closed with the
+# answer (4) or never (1), the next press not waiting for it (2), the owner's yes cut off (1), a page not read
+# whole pressed (1), asked about (2) or said not to have changed (2), one still loading said so too (1), one on
+# its way given no longer (1) or not read once it is there (1), any other given two seconds more (1), no second
+# kept to read what was pressed (1), the time to ask counted as the page's (1), what the page asks for under the
+# press's limit (3), a press that failed not waited out (1), and frames read one after another (1).
+#   AND A PAGE THAT IS BUSY TAKES A PRESS LATE. The second of quiet was counted from when the press was sent, so
+# a page busy for longer sent its POST after it, with nobody asked. Now it is counted from when the page has
+# taken the press, and the time it is too busy after to answer the engine is not quiet either. In a real browser,
+# 12 of 12 such writes had reached the server. Taken out: the wait for the press to be taken (30), the second
+# after it (13), a deadline on it (4), an untaken press's writes stopped though the owner said yes (5), a new page
+# ending it (3) and an address the page changes itself not ending it (1), the time left for one taken late (1),
+# the time with no answer not counted (15), the question holding the window (16), asked over and over (11) and in
+# the button's own frame (1), a page still busy at the limit told as not known (2) and its writes stopped after the
+# owner's yes (5), and a page that is not busy waited for no longer (6).
+#   AND ANOTHER PAGE CAN COME IN ITS PLACE. One that was busy and then replaced left a question, or the press
+# itself, with no answer, and whether the page that came was watched hung on which of two messages of the browser
+# was first: with the old one's error 20 ms after the new page its POST left unasked, 20 ms before it was asked
+# about. So each is a row in both orders, and with no answer ever. 9 of the 12 new rows are red on the engine
+# before. Taken out: going on with the page that came (3), the question ended by it (1), the press ended by it (3),
+# a second from when it came (2), a page watched whose press failed (5), or past the press's own answer (1) or its
+# ten seconds (2), a press that failed since the page went told as that (1), a choice too (1), and only a page a
+# second without an answer taken for a busy one (1).
+#   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
+group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
+if command -v node >/dev/null 2>&1; then
+  GPC="$(mktemp -d "$TEST_RUNS.$$.gpc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
+  is "press helper exits cleanly" "0" "$?"
+  is "press helper: no errors" "" "$(cat "$GPC/err")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GPC/rows"
+  rm -rf "$GPC"
+else
+  skip "Ghosts: a press waits for nothing that has gone" "node missing"
+fi
+
 # ── Ghosts: a long form, its session and its fields ──
 # test/helpers/ghost-long-form-check.mjs: lib/ghost-forms.mjs by itself, then lib/ghost-browser.mjs in the
 # helper's own process, with a real headless browser and the real guard's verdict on every call, on a
@@ -48113,7 +48172,9 @@ fi
 # (docs/ghosts/browser.md §2). Watched red: that yes kept (4 rows), a box still open not dated anew (1), its
 # reason not said (1), every yes dropped once a page is new, the new page's own too (1), and a private
 # field's row not saying it was not kept (1).
-# 107 rows with no browser here (the engine's are one skip), 137 with.
+#   A PAGE TOO BUSY TO SEND ITS WRITE WITHIN THE SECOND sent it after, with nobody asked
+# (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
+# 107 rows with no browser here (the engine's are one skip), 138 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"

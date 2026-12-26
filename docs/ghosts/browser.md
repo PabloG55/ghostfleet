@@ -135,15 +135,26 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   - **A connection that was already open before the press** sends on it unseen: a socket, a
     WebRTC data channel, or a stream the page started earlier.
   - **A write that waits.** One sent after the page has been quiet for 1 s, or more than 10 s after
-    the press, is outside the window, and so is anything the page sends on its own, with no press.
+    the press, is outside the window, and so is anything the page sends on its own, with no press. So
+    none of these is asked about, each measured with a wait of 2 and of 3 s:
+    - a page that waits by itself before it sends, a "sending in 3 seconds" with an undo (6 of 6 left,
+      in a real browser; at half a second, 3 of 3 were held);
+    - work done in a worker, which then sends, while the page itself stays free (6 of 6 left);
+    - work in a frame of another site than the one the press was in, which then sends, while the page
+      stays free (6 of 6 left);
+    - a press that goes to another page whose server takes that long to answer, where the page that
+      comes sends as it loads (6 of 6 left).
+
+    The last three were measured on the engine alone, with a stand-in for the browser. Not to be mixed
+    up with a page that is busy (§3), which is asked about.
   - **A write by something that is not a press.** `type` (an autosave on each key), `open` (a page
     that POSTs as it loads) and a sign-in's fill are not presses, and their writes are not asked.
   - **A write as a read.** A GET that changes something passes like any other GET, unless the
     words of the press that sent it hold it. And the other way: a search or a query sent as a POST, as GraphQL sends one, is
     held as a submit, and so is an analytics POST after an ordinary press, until the owner gives
     Always for submit on that site.
-  - Each press now takes about 1 s longer, the quiet it waits for, and up to 10 s on a page that
-    never goes quiet. The owner taking the browser (§5) waits out that window too.
+  - Each press takes about 1 s longer, the quiet it waits for, and up to 10 s on a page that
+    never goes quiet. The owner taking the browser (§5) waits out that window too, 6 s at most.
 - **Downloads are denied** (`Browser.setDownloadBehavior`, `deny`), and were one ever let through,
   the profile sends it to `<ghost>/.browser/downloads`, never to the owner's Downloads.
 - **A file chooser is never shown and never filled** (`Page.setInterceptFileChooserDialog`, in
@@ -244,6 +255,26 @@ A press waits for what it started loading, not for a frame that was loading alre
 begins later, so an ad that never answers costs `open` its 30 s once and a press nothing. Two
 things stay slow or refused on a page that swaps its frames without a pause: a press takes the 10 s
 its writes are watched for (§3), and `look` takes no picture when a frame could not be covered.
+Those 10 s are not made shorter for it: a frame that was just put there is new to the engine whoever
+put it there, so nothing tells an ad's from one the press added until it writes.
+
+**How long a press takes at most.** 18 s from the call to the answer, on any machine (`Limit` in
+`lib/ghost-browser.mjs`): 6 to read the page and check it, the 10 its writes are watched for, and 2 to
+finish. A press had no limit before. One call to a frame that goes as it is read is never answered by
+Chrome, and each such call waited 30 s; it fails at once now, and the limit holds whatever else is slow.
+What a press says when a limit comes:
+- The page was not read in 6 s: nothing was pressed.
+- A write was still being asked about: it was stopped, and so is every later one of that press, a yes
+  that comes late included. The next press waits for that to be over, or says that nothing was pressed.
+- The page had not taken the press in those 10 s, being busy or stuck: what it did is not known, and
+  whatever it still sends because of it is stopped, however late, the owner's Once or not. The next
+  press is not made until the page has taken that one, or is loaded again.
+- The page could not be read whole after, or a part of it was still loading: what changed is not known.
+  It says "nothing readable on the page changed" only of a page it read whole.
+
+Two things may take longer, 40 s in all at the very most: the page itself on its way somewhere, waited for
+30 s as `open` does, and the owner's server asked whether the press may be made, 20 s, since a yes
+that came to a press already given up on would be their Once spent on nothing.
 
 **A site that turns the browser away.** `open` and `tree` add a line when the page is a 403 or a 429,
 when its title or a heading says access is denied, or when it shows a captcha: stop, and ask the
@@ -382,8 +413,14 @@ owner's rules and Always:
   show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another
   site, or a worker's POST. So the engine watches what the page sends after a press
   (`lib/ghost-browser.mjs`, THE PRESS'S WRITES):
-  - The window opens as the press's input events are sent, and closes once the page has sent
-    nothing for 1 s, or at 10 s. A write's answer that is still being asked keeps it open.
+  - The window opens as the press's input events are sent, and closes once the page has taken them
+    and then sent nothing for 1 s, or at 10 s. A page busy with its own work takes a press late: that
+    second is counted from when it does, past the 10 s too. Nor is the time quiet in which the page is
+    too busy to answer the engine at all: a page that hands the work to a timer sends its write after.
+    Another page that comes in its place while the window is open is watched in the same way from that
+    moment, whether or not the old one had answered: a page that says "taking you to the payment" can
+    be as busy before it sends. A write's answer that is still being asked keeps the window open, past
+    the press's own answer too when that takes too long (§1, how long a press takes at most).
   - In that window, every request whose method is not GET, HEAD or OPTIONS is paused, from every
     frame, worker and target the press reached, to any origin.
   - A press let through by the owner's Once (`by: once`) or by a sign-in's grant (`by: signin`)

@@ -47,6 +47,20 @@ and Esc closes the one on top and leaves the one under it for you to read.
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 
+**A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
+time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
+seconds at most, and 40 when the page is going to another one or your computer is slow to say whether it may.
+Nothing it sends goes out sooner or unasked for that: what a press sends is watched for just as long, and if your
+answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
+does not know, where it could say that nothing had changed.
+
+**What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
+press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
+is watched for now until the page has taken the press, however long that takes. If that is more than 10 seconds,
+the ghost says that it does not know what the press did, and nothing the press sends after that goes out. If
+another page comes in its place meanwhile, such as one that says it is taking you to the payment, that one is
+watched in the same way.
+
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
 waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you

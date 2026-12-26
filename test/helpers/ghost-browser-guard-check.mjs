@@ -1010,6 +1010,12 @@ try {
       await quiet(n2);
       is('…and so is a beacon, a POST to another site and a worker\'s POST, each after a press: held, and the stub received none of them',
          [[true, true], [true, true], [true, true], n2], [...more.map(r => [r.error, /stopped before it left/.test(r.text)]), got()]);
+      // The second of quiet that ends the window is not one the page was too busy to send anything in.
+      const slow = [];
+      for (const re of [/button "Check dates"/, /button "Check times"/]) { slow.push(await tool('click', { ref: await fresh(re) })); await settle(); }
+      await quiet(n2);
+      is('…and a page busy for 1.5 s before it POSTs, as it takes the press or from a timer after: held, and the stub received neither',
+         [[true, true], [true, true], n2], [...slow.map(r => [r.error, /stopped before it left/.test(r.text)]), got()]);
       const p5 = await tool('click', { ref: await fresh(/link "Next"/) });
       await tool('open', { url: `${BANK}/press` });
       const p6 = await tool('key', { key: 'enter', ref: await fresh(/textbox "Search"/) });
