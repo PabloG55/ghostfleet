@@ -40114,6 +40114,40 @@ else
   skip "an open chat converges" "node missing"
 fi
 
+# ── a request reaches a session once, and the assistant leaves the page alone ────────────
+# Nine faults that were read in the code and then seen in the real client, against a server that
+# counts what ARRIVES: a place tapped twice sent its request twice; a request, a message and a
+# Queue answer whose own answer was lost were sent again to a session that had them; the list of
+# requests was written back as it was before a read, so one made meanwhile disappeared and one just
+# placed asked again; an answer was filed under the request before; "clear" took one answered at
+# that moment; the assistant moved the page with nothing asked, in mid-sentence, and from under a
+# question; a phone's panels stayed over the page tapped in them; and a chat's Voice mode waited for
+# a button it does not have. Every row was red on the client before its fix, but for the calm ones
+# beside them: one tap still sends once, one that never left still goes, a session that starts
+# soon after a request is still opened. A look that cannot tell sends nothing, in four ways.
+#   Several tabs of ONE browser at a time, a server each: it is about a minute, nearly all of it
+# waiting for the app's own clocks. The floor is a little under the rows there are.
+group "phone client: a request reaches a session once, and the page moves only when it was asked to"
+if command -v node >/dev/null 2>&1; then
+  SOC="$(mktemp -d "$TEST_RUNS.$$.sendsonce.XXXXXX")"
+  node "$ROOT/test/helpers/sends-once-check.mjs" > "$SOC/out" 2> "$SOC/err"
+  socrc=$?
+  if grep -q '^#SKIP' "$SOC/out" 2>/dev/null; then
+    skip "a request reaches a session once" "no chrome to run the client in"
+  else
+    is "sends-once-check ran"           "0" "$socrc"
+    is "...without complaining"         ""  "$(head -2 "$SOC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 64 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
+      is "$name" "$want" "$got"
+    done < "$SOC/out"
+  fi
+  rm -rf "$SOC"
+else
+  skip "a request reaches a session once" "node missing"
+fi
+
 # ── what an agent is doing, step by step ─────────────────────────────────────────────────
 # "Lets add steps here to know that is doing smth": the chat said only that it was working, with
 # the ship. Now the ship's row says the step and its number while a turn runs, and each answer
