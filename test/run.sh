@@ -40126,7 +40126,9 @@ fi
 # a button it does not have. Every row was red on the client before its fix, but for the calm ones
 # beside them: one tap still sends once, one that never left still goes, a session that starts
 # soon after a request is still opened. A look that cannot tell sends nothing, in four ways.
-#   Several tabs of ONE browser at a time, a server each: it is about a minute, nearly all of it
+#   And a place clicked before the page beside it had drawn its change was given to nobody. A red row here ends
+# in what its page saw: where each press landed, and how often the page draws.
+#   Several windows of ONE browser at a time, a server each: it is about a minute, nearly all of it
 # waiting for the app's own clocks. The floor is a little under the rows there are.
 group "phone client: a request reaches a session once, and the page moves only when it was asked to"
 if command -v node >/dev/null 2>&1; then
@@ -40138,7 +40140,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "sends-once-check ran"           "0" "$socrc"
     is "...without complaining"         ""  "$(head -2 "$SOC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 77 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
       is "$name" "$want" "$got"

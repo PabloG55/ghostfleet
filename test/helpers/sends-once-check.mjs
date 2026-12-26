@@ -15,7 +15,7 @@
 // a session that starts to work soon after a request is still opened, a desk's panels still stay. A client that did
 // nothing at all would pass the other half.
 //
-// Scenarios: place (a place tapped twice), look (a request whose answer was lost), chat and queue ("Try again"),
+// Scenarios: place (a place tapped twice), early (one tapped while the page beside it changes), look (a request whose answer was lost), chat and queue ("Try again"),
 // list (what is done to the list while it is being read), filed (whose answer it was), clear (the answered ones
 // taken away), follow (when the page may move), panels (a session tapped from a panel), voice (Voice mode's turn).
 import fs from 'node:fs';
@@ -118,10 +118,20 @@ async function server() {
   return { st, say, card, base: `http://127.0.0.1:${s.address().port}`, close: () => { try { s.closeAllConnections?.(); s.close(); } catch {} } };
 }
 
-// ── one browser, and a tab and a server per scenario ────────────────────────
+// ── one browser, and a window and a server per scenario ────────────────────────
 //   SEVERAL AT ONCE: most of this check is waiting for the app's own clocks (an answer's pause, a list read every ten
 // seconds, a session looked at every three), and one after another they were four minutes. Each server has a port of its
-// own, so each tab has a storage of its own. Every tab is told it is the one in front: one behind draws no frames.
+// own, so each has a storage of its own.
+//   IN A WINDOW OF ITS OWN, and not in a tab: tabs of one window are behind each other, and told that it is in front or
+// not, one of those was drawn once a second as others opened and closed. The page called itself visible all the while. Red
+// on Linux only: a change of screen waited 1.6 s for its first frame, and until then a page takes no tap (motion.js).
+const windowOfItsOwn = async () => {
+  const { targetId } = await browser.call('Target.createTarget', { url: 'about:blank', newWindow: true });
+  const { sessionId } = await browser.call('Target.attachToTarget', { targetId, flatten: true });
+  const w = browser.session(sessionId);
+  for (const m of ['Page.enable', 'Runtime.enable', 'Log.enable']) await w.call(m);
+  return { ...w, sessionId, targetId };
+};
 const AT_ONCE = Number(opt('--at-once')) || 5, SLOW = Number(opt('--slow')) || 1;
 const PLANNED = [];
 const scenario = (...a) => { PLANNED.push(a); };
@@ -135,6 +145,20 @@ const init = (keep) => `(() => {
     if (!localStorage.getItem('sends-once')) { localStorage.setItem('sends-once', '1');
       for (const [k, v] of Object.entries(${JSON.stringify(keep)})) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }
   } catch {}
+  // WHAT A RED ROW NEEDS TO SAY WHY (why, below): where each press landed and what was drawn there, what the row of the
+  // request showed and when, what was written to the list, and whether the page draws at all.
+  const T = window.__log = [], at = () => Math.round(performance.now()), ids = new WeakMap(); let n = 0, frames = 0, last = 0;
+  const id = (x) => { if (!ids.has(x)) ids.set(x, ++n); return '#' + ids.get(x); };
+  window.__called = (x) => { if (!x) return 'nothing'; const c = x.closest('.pchip') || x; return c.tagName.toLowerCase() + '.' + String(c.getAttribute('class') || '').trim().split(/\\s+/).join('.') + id(c) + (c.matches('.pchip') ? (c.getAttribute('aria-disabled') ? ' dimmed' : ' live') : ''); };
+  window.__state = () => 'the browser says ' + Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get.call(document) + ', ' + frames + ' frames, the last ' + Math.round(performance.now() - last) + ' ms ago';
+  window.__drawn = () => frames;
+  const tick = () => { frames++; last = performance.now(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  for (const e of ['pointerdown', 'pointerup', 'pointercancel', 'click']) addEventListener(e, (x) => T.push(at() + ' ' + e + ' at ' + window.__called(x.target) + (x.isTrusted ? '' : ' (passed on)')), true);
+  let was = ''; new MutationObserver(() => { const li = document.querySelector('.rail .tk'), c = li?.querySelector('.pchip'), v = li ? (li.querySelector('.tk-state')?.textContent || '') + ', ' + (c ? window.__called(c) + ' at y ' + Math.round(c.getBoundingClientRect().y) : 'no places') : 'no request'; if (v !== was) { was = v; T.push(at() + ' the row: ' + v); } }).observe(document, { subtree: true, childList: true, attributes: true });
+  const put = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'gf.tasks') try { T.push(at() + ' the list: ' + JSON.parse(v).map(t => t.status).join(' ')); } catch {} return put.call(this, k, v); };
+  // A first frame that is late, as on a phone that draws slowly: __late ms more until a change of screen is drawn.
+  const start = Document.prototype.startViewTransition;
+  if (start) Document.prototype.startViewTransition = function (f) { return start.call(this, async () => { await f(); if (window.__late) await new Promise(r => setTimeout(r, window.__late)); }); };
   let hidden = false;
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
@@ -156,7 +180,7 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
   let b = null;
   try {
     const phone = size[0] < 900;
-    b = await browser.newTab();
+    b = await windowOfItsOwn();
     await b.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: phone });
     await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
     if (SLOW > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: SLOW });
@@ -166,7 +190,16 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
     const wait = async (f, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await f(); if (v) return v; await sleep(40); } return null; };
     if (!await until(() => !!document.querySelector('.app .main'), null, 20000)) { is(`${name}: the app opened`, true, false); return; }
     // A press at a place, as a finger or a mouse makes it: whatever is drawn there takes it.
-    const press = async (p) => { if (!p) return; const [x, y] = p; for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
+    const press = async (p, finger = false, between = null) => {
+      if (!p) return;
+      const [x, y] = p;
+      for (const type of finger ? ['touchStart', 'touchEnd'] : ['mousePressed', 'mouseReleased']) {
+        await b.evaluate(([w, u, v]) => __log.push(`${Math.round(performance.now())} ${w} ${Math.round(u)},${Math.round(v)} on ${__called(document.elementFromPoint(u, v))}; ${__state()}`), [type, x, y]);
+        if (finger) await b.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchStart' ? [{ x, y }] : [] });
+        else await b.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+        if (between) { await between(); between = null; }
+      }
+    };
     const spot = (sel, text) => b.evaluate(([s, w]) => { const n = [...document.querySelectorAll(s)].find(x => !w || x.textContent.includes(w)); if (!n) return null; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [sel, text]);
     const tap = async (sel, text) => { let was = ''; const at = await wait(async () => { const p = await spot(sel, text), same = p && String(p) === was; was = String(p); return same && p; }); if (!at) return false; await press(at); return true; };
     const kept = () => b.evaluate(() => JSON.parse(localStorage.getItem('gf.tasks') || '[]').filter(x => !x.done));
@@ -175,10 +208,18 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
     const hash = () => b.evaluate(() => location.hash);
     const to = (x) => d.st.sent.filter(s => s.to === x);
     await run({ b, d, st: d.st, until, wait, press, spot, tap, kept, one, type, hash, to });
+    await why(b);
   } catch (e) {
     if (/no chrome/i.test(String(e && e.message))) throw e;
     is(`${name}: ran`, 'yes', `no: ${String((e && e.stack) || e).split('\n').slice(0, 2).join(' ')}`);
   } finally { if (b) await browser.call('Target.closeTarget', { targetId: b.targetId }).catch(() => {}); d.close(); }
+}
+// A red row ends in what its page saw: a tap that was lost here and not on another machine cannot be asked again.
+async function why(b) {
+  const mine = rowsOf.getStore(), red = mine.map((l, i) => [i, l.split(US)]).filter(([, [, want, got]]) => want !== got).map(([i]) => i);
+  if (!red.length) return;
+  const saw = await b.evaluate(async () => { const f = __drawn(); await new Promise(r => setTimeout(r, 1000)); return `${__drawn() - f} frames a second; ${__state()}; in the page: ${[...document.querySelector('.app')?.children || []].map(__called).join(' ') || 'nothing'}; ${__log.slice(-40).join(' | ')}`; }).catch(e => `the page does not say: ${e.message}`);
+  for (const i of red) mine[i] += ` ... ${saw.replace(/\s+/g, ' ')}`;
 }
 const RAIL = { 'gfw.rail': '1' };
 const openRail = (o) => o.until(() => !!document.querySelector('.rail .tk'));
@@ -225,6 +266,42 @@ const RUN = {
       await o.press(at); await sleep(330); await o.press(at);
       await sleep(3000);
       is('two quick taps never give a place to the request that moves up', ['check the invoice export'], o.st.sent.map(x => plain(x.prompt)));
+    });
+  },
+
+  // ── 1b. a place tapped while the page beside it changes ───────────────────
+  //   Until a change of screen has drawn its first frame the browser gives every tap to <html>. That is two frames, or as
+  // long as a slow machine takes, so it is held open here (__late) and tapped in the middle.
+  async early() {
+    const list = [task('check the invoice export')];
+    const away = async (o, hash, p) => {
+      await o.b.evaluate((h) => { window.__late = 700; location.hash = h; }, hash);
+      return !!(await o.until(([x, y]) => document.elementFromPoint(x, y) === document.documentElement, p, 3000));
+    };
+    //   Chrome keeps a finger's click until the first frame, so that row is not red for a lost one (WebKit does lose it). It
+    // is red when the button gets two: the browser's and the one motion.js passes on.
+    for (const [name, size, finger, straddles] of [['a mouse at a desk', [1500, 850]], ['a press that began before the change', [1500, 850], false, true], ['a finger on a phone', [390, 844], true]]) {
+      await scenario(`early, ${name}`, { size, at: '#/p/acme-api', keep: { ...RAIL, 'gf.tasks': list } }, async (o) => {
+        if (finger) await o.b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await openRail(o);
+        const at = await ready(o, 'check the invoice', 'acme-web');
+        let shut = false;
+        const go = async () => { shut = await away(o, '#/activity', at); };
+        if (!straddles) await go();
+        await o.press(at, finger, straddles ? go : null);
+        await o.wait(() => o.st.sent.length, 5000); await sleep(900);
+        is(`${name}: a place tapped before the page beside it has drawn its change is one click on it, and sends the request, once`, [true, 1, ['acme-web/master']], [shut, await o.b.evaluate(() => __log.filter(x => / click at button\.pchip/.test(x)).length), o.st.sent.map(x => x.to)]);
+      });
+    }
+    // The home page's line about notifications is drawn with the change, and "Not now" takes it away.
+    await scenario('early, the page itself', { size: [1500, 850], at: '#/activity', keep: RAIL }, async (o) => {
+      const line = () => o.spot('.main .btn', 'Not now');
+      await sleep(900);
+      const shut = await away(o, '#/', [700, 300]), at = await line();
+      await o.press(at); await sleep(1500);
+      is('...and one on the screen that is changing presses nothing the person had not seen', [true, true, true], [shut, !!at, !!(await line())]);
+      await o.press(await line());
+      is('...which takes the tap once it is there', true, !!(await o.wait(async () => !(await line()), 3000)));
     });
   },
 
@@ -547,9 +624,9 @@ const RUN = {
     const open = { 'gfw.target': JSON.stringify('acme-api'), 'gf.tasks': list };
     // What a tap in the middle of the page would land on: the page, or what is drawn over it.
     const front = (o) => o.b.evaluate(() => { const n = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return n?.closest('.assistant') ? 'the assistant' : n?.closest('.rail') ? 'the requests' : n?.closest('.main') ? 'the page' : 'nothing'; });
-    // Waited for, with a limit, and then said as it is: between the tap and the page that slow machines draw a second
-    // later there is nothing in the middle, or the panel still.
-    const lands = async (o, hash) => { await o.wait(async () => (await o.hash()) === hash && (await front(o)) === 'the page', 6000); return [await o.hash(), await front(o)]; };
+    // Waited for, with a limit, and what is said is the reading that ended the wait. Asked again after it, the same page
+    // said "nothing": its change of screen had begun in between, and until that is drawn a page has nothing in front.
+    const lands = async (o, hash) => { let saw; await o.wait(async () => { saw = [await o.hash(), await front(o)]; return saw[0] === hash && saw[1] === 'the page'; }, 6000); return saw; };
     await scenario('panels, a phone', { keep: { ...open, 'gfw.asOpen': '1' } }, async (o) => {
       await o.tap('.assistant .buoy', 'api-fix');
       is('a phone: a session tapped in the assistant is what is in front', ['#/p/acme-api/s/api-fix', 'the page'], await lands(o, '#/p/acme-api/s/api-fix'));
@@ -573,7 +650,7 @@ const RUN = {
       await o.type('.console input', 'run the tests');
       await o.b.evaluate(() => document.querySelector('.console form button[type=submit]')?.click());
       await o.wait(() => o.st.sent.length); await sleep(900);
-      is('a request made in the assistant leaves it up: the talk goes on', 'the assistant', await front(o));
+      is('a request made in the assistant leaves it up: the talk goes on', 'the assistant', await o.wait(async () => { const f = await front(o); return f !== 'nothing' && f; }));
     });
     await scenario('panels, a desk', { size: [1500, 850], keep: { ...open, 'gfw.asOpen': '1', 'gfw.rail': '1' } }, async (o) => {
       await o.tap('.assistant .buoy', 'api-fix'); await sleep(700);
