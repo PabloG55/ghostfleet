@@ -174,6 +174,12 @@ using that one, and yours only when you ask for it. **This one changes the scree
 after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
 switches off and on, once.
 
+**vite, which builds the phone's client, moves to 8.3.8.** That closes a critical advisory against its development
+server (remote code execution when the server can be reached from the network). ghostfleet never starts that
+server, so nobody was exposed. Updating the usual way leaves you nothing to do: the installer, and so
+`ghostfleet update`, installs the new packages before it builds. Only a bare `cf-sync` in a clone built with npm
+or an older pnpm stops, copies nothing and prints the command to run.
+
 **Several reviewed PRs through one CI run.** `fleet-batch 11 12 13` says which of them can go together,
 and `--go` tests them as one, on a throwaway branch and a draft PR, so a queue of small PRs no longer
 costs a round each and two that only break together are found before they are merged. When it is green,

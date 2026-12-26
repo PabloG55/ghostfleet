@@ -60,11 +60,12 @@ pick_pm() {
 # `cf-sync --pm` prints that choice and exits, so the suite asks this rule instead of
 # keeping a copy of it that would drift.
 if [ "${1:-}" = --pm ]; then pick_pm && printf '%s\n' "$PM"; exit 0; fi
-# `--deps`: install the build's dependencies when node_modules is missing, instead of
-# refusing. install.sh passes it — somebody who ran the installer from a fresh clone asked
-# for a working install, and "run pnpm install, then re-run" is a step it can take itself.
-# A bare `cf-sync` keeps refusing: there it is a developer's checkout, and a sync that
-# quietly reaches the network is not what that command is for.
+# `--deps`: install the build's dependencies when node_modules is missing, or holds another
+# vite than package.json pins, instead of refusing. install.sh passes it, and `ghostfleet
+# update` runs install.sh — somebody who installed or updated asked for a working install,
+# and "run pnpm install, then re-run" is a step it can take itself.
+# A bare `cf-sync` installs nothing of its own: there it is a developer's checkout, and a
+# sync that quietly reaches the network is not what that command is for.
 DEPS=0; [ "${1:-}" = --deps ] && { DEPS=1; shift; }
 
 # figure out the SOURCE repo: arg > recorded .source > give up with guidance
@@ -199,28 +200,62 @@ if [ -f "$REPO/vite.config.mjs" ] && [ -d "$REPO/web/src" ]; then
     echo "cf-sync: install pnpm (https://pnpm.io/installation), then re-run. Nothing was copied." >&2
     exit 1
   fi
-  if [ ! -d "$REPO/node_modules" ] && [ "$DEPS" = 1 ]; then
+  # The flags differ: pnpm takes --dir, npm takes --prefix. Printing the wrong one is
+  # worse than printing none, because it is a command that looks right and fails.
+  if [ "$PM" = pnpm ]; then _inst="pnpm install --dir $REPO"; else _inst="npm install --prefix $REPO"; fi
+  # WHAT IS INSTALLED AGAINST WHAT IS PINNED. A node_modules kept across an update holds the
+  # previous vite, and npm and an older pnpm run the build with it (pnpm 11 installs first, by
+  # itself). The build refuses a bundle it cannot read, so without this an update stops and
+  # asks somebody for a command. An exact pin only: a range names no one version to compare.
+  _pin="$(sed -n 's/^ *"vite": *"\([0-9][0-9.]*\)".*/\1/p' "$REPO/package.json" 2>/dev/null | head -1)"
+  _vite() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$REPO/node_modules/vite/package.json" 2>/dev/null | head -1; }
+  _have="$(_vite)"
+  _stale=""; [ -d "$REPO/node_modules" ] && [ -n "$_pin" ] && [ "$_have" != "$_pin" ] && _stale=1
+  # A LINKED node_modules IS ANOTHER CHECKOUT'S (a worktree's is). Installing through the link
+  # rewrites that checkout's packages under it, so it is never done here, with --deps or not.
+  if [ -L "$REPO/node_modules" ] && { [ -n "$_stale" ] || [ ! -d "$REPO/node_modules" ]; }; then
+    echo "cf-sync: NOT SYNCED — $REPO/node_modules is a link to another checkout's, which holds vite ${_have:-(none)} where package.json pins ${_pin:-one}." >&2
+    echo "cf-sync: not installing through it: that would change the other checkout. Give this one its own:" >&2
+    echo "cf-sync: run:  rm $REPO/node_modules && $_inst" >&2
+    echo "cf-sync: nothing was copied; the runtime at $DEST is untouched." >&2
+    exit 1
+  fi
+  if [ "$DEPS" = 1 ] && { [ ! -d "$REPO/node_modules" ] || [ -n "$_stale" ]; }; then
     echo "cf-sync: installing the phone client's build dependencies with ${PM}…"
-    if [ "$PM" = pnpm ]; then ( cd "$REPO" && "$PM_BIN" install --silent ) || true
+    _irc=0
+    # --frozen-lockfile: the lockfile is tracked, and an install that rewrote it would leave
+    # a clone with an edit, which the next `ghostfleet update` refuses to move.
+    if [ "$PM" = pnpm ]; then ( cd "$REPO" && "$PM_BIN" install --silent --frozen-lockfile ) || _irc=$?
     # --no-package-lock: pnpm-lock.yaml is the committed lock; an npm one would be a stray
     # untracked file in somebody's clone.
-    else                      ( cd "$REPO" && "$PM_BIN" install --silent --no-audit --no-fund --no-package-lock ) || true; fi
+    else                      ( cd "$REPO" && "$PM_BIN" install --silent --no-audit --no-fund --no-package-lock ) || _irc=$?; fi
+    # Judged by the exit AND by what is now on disk: an install that exits 0 and leaves the
+    # old vite has not done what it was run for.
+    _have="$(_vite)"
+    if [ "$_irc" != 0 ] || { [ -n "$_pin" ] && [ "$_have" != "$_pin" ]; }; then
+      echo "cf-sync: NOT SYNCED — could not install the phone client's build dependencies (${PM} exit $_irc; vite installed: ${_have:-none}, pinned: ${_pin:-any})." >&2
+      echo "cf-sync: run:  $_inst" >&2
+      echo "cf-sync: nothing was copied; the runtime at $DEST is untouched." >&2
+      exit 1
+    fi
   fi
   if [ ! -d "$REPO/node_modules" ]; then
     # The single likeliest failure, and the one an exit code cannot spell. Name the
     # directory and the one command, the way the TCC branch below names its cause.
     echo "cf-sync: NOT SYNCED — $REPO/node_modules is missing, so the phone client cannot be built." >&2
-    # The flags differ: pnpm takes --dir, npm takes --prefix. Printing the wrong one is
-    # worse than printing none, because it is a command that looks right and fails.
-    if [ "$PM" = pnpm ]; then _inst="pnpm install --dir $REPO"; else _inst="npm install --prefix $REPO"; fi
     echo "cf-sync: run:  $_inst" >&2
     echo "cf-sync: nothing was copied; the runtime at $DEST is untouched." >&2
     exit 1
   fi
+  # pnpm 11 installs before `run` when the packages do not match the lockfile (its
+  # verifyDepsBeforeRun default). Through a link that is the other checkout's install, so it
+  # is told not to; in a checkout with its own node_modules it is left to do it.
+  _verify=""
+  [ -L "$REPO/node_modules" ] && _verify=false
   echo "cf-sync: building the phone client (web/src -> web/) with ${PM}…"
   # A subshell `cd`, not a --prefix/--dir flag: the build writes RELATIVE to the working
   # directory, and this script is run from wherever you happen to be standing.
-  if ! ( cd "$REPO" && "$PM_BIN" run --silent build ); then
+  if ! ( cd "$REPO" && { [ -z "$_verify" ] || export pnpm_config_verify_deps_before_run="$_verify" npm_config_verify_deps_before_run="$_verify"; } && "$PM_BIN" run --silent build ); then
     echo "cf-sync: FAILED to build the phone client" >&2
     echo "cf-sync: NOT SYNCED — nothing was copied; the runtime at $DEST is untouched." >&2
     exit 1

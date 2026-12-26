@@ -88,13 +88,14 @@ export default {
     //     and the main checkout's directory name written into a file that ships. Measured:
     //     identical code, three differing lines, and so a different stamp, in every
     //     worktree, for a client nobody changed.
-    // Anchored on vite's own `//#region` lines, so it can only ever touch a comment it
-    // emitted, never code.
+    // Anchored on the bundler's own module labels — a whole line, `// ` and then a path that
+    // starts at node_modules or climbs out with `../` — so it only ever touches a comment the
+    // bundler emitted, never code.
     {
       name: 'normalise-node-modules-paths',
       renderChunk(code) {
         const out = code.replace(
-          /^(\/\/#region )(?:[^\n]*?\/)?node_modules\/(?:\.pnpm\/[^/\n]+\/node_modules\/)?/gm,
+          /^(\/\/ )(?=node_modules\/|\.\.\/)(?:[^\n]*?\/)?node_modules\/(?:\.pnpm\/[^/\n]+\/node_modules\/)?/gm,
           '$1node_modules/');
         return out === code ? null : { code: out, map: null };
       },
@@ -150,7 +151,7 @@ export default {
         // The three names that would otherwise carry a content hash. Entry and chunk
         // names are what sw.js's SHELL list spells out by hand; an asset name would be
         // too, if this build ever emitted one.
-        // BUILT BYTES MUST NOT DEPEND ON WHERE node_modules LIVES. vite labels each region
+        // BUILT BYTES MUST NOT DEPEND ON WHERE node_modules LIVES. vite labels each module
         // of the bundle with the source file's path, and that path is the INSTALL layout:
         // npm writes `node_modules/preact/…` and pnpm writes
         // `node_modules/.pnpm/preact@10.29.8/node_modules/preact/…`, and a worktree whose
