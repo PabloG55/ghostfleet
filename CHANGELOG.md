@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
+ends some sessions properly, and those had no card anywhere: not on the grid, not on the phone, not in
+`fleet-list`. You had to remember the name. They now get the same lost card, for the same seven days, and pressing
+it reopens them. A session you ended yourself does not: `/exit`, a stop, a sleep, a restart and a switch of agent
+leave no card, and neither does an end nobody can explain. It counts from this version on. And one status file cut
+short, by a power cut say, no longer stops `fleet-restart` from reading the others.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes

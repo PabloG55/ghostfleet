@@ -275,6 +275,7 @@ hold_on()  { tmux -L "$SOCK" new-session -d -s "$HOLD" "sleep 600" 2>/dev/null |
 hold_off() { tmux -L "$SOCK" kill-session -t "=$HOLD" 2>/dev/null || true; }
 kill_slot() {
   local i=0
+  : > "$K.asked" 2>/dev/null       # asked for, not a shutdown (hooks/fleet-event.sh, SessionEnd)
   tmux -L "$SOCK" kill-session -t "=$SLOT" 2>/dev/null
   while alive && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i+1)); done
 }

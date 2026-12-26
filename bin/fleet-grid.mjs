@@ -1417,6 +1417,9 @@ function stopSubLead(name) {
   } catch {}
 }
 function killSession(name) {
+  // Said before the kill, for the session's own SessionEnd: it cannot tell this from a computer
+  // shutting down (hooks/fleet-event.sh), and would leave a lost card for what was just closed.
+  try { fs.writeFileSync(path.join(FLEET_DIR, `${SOCK}.${name}.asked`), ''); } catch {}
   try {
     execFileSync('tmux', ['-L', SOCK, ...(CONF ? ['-f', CONF] : []), 'kill-session', '-t', name], { stdio: 'ignore' });
   } catch {}
@@ -1431,6 +1434,8 @@ function killSession(name) {
   // IS the card, so leaving it kept a stopped session on the grid. Same list as fleet-stop.
   try { fs.unlinkSync(asleepFile(name)); } catch {}
   try { fs.unlinkSync(exitedFile(name)); } catch {}
+  // A lost card can be this file and nothing else (lib/fleet-scan.mjs): dismissed, it goes for good.
+  try { fs.unlinkSync(path.join(FLEET_DIR, `${SOCK}.${name}.ended`)); } catch {}
   // drop its status file(s) so the card disappears (the conversation history in
   // ~/.claude/projects is untouched — you can re-open it later from `new`).
   let files = [];

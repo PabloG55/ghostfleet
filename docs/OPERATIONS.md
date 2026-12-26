@@ -349,6 +349,25 @@ moment a send can go through the mod, so ending sooner would only turn the send 
 Tapping an asleep card on the phone starts the wake before the session opens, and opens it
 once the wake has worked.
 
+## Sessions that were lost
+
+A session that went down with its machine, its tmux server or its terminal keeps a card marked
+**lost**, for seven days. Pressing it, or `fleet-restart -s <sock> --reopen <name>`, brings it back on
+its own conversation; `x` on the grid or `fleet-stop` forgets it.
+
+| in the fleet dir | who writes it | what it says |
+|---|---|---|
+| `<session id>.json`, with no such session running | the hooks, all along | it was killed: nothing had time to tidy up |
+| `<sock>.<name>.ended` | the session's own SessionEnd | it ended cleanly and nobody asked it to. `server` says whether its tmux server had already gone |
+| `<sock>.<name>.asked` | the tool that is about to end it | somebody meant it, so no card |
+
+**Claude cannot say which it was.** A stop, a restart and a shutdown all reach it as the same signal, and
+it reports `other` for each. So a tool that ends a session writes `.asked` first, and one you write yourself
+should too, or a fleet with that one session on it shows a lost card after each use. With the tmux server
+still up when the session ended, the card appears only if the governor had seen that server until then and
+not since. Closing a pane by hand shows none. `tmux kill-session` typed by hand on a fleet's only session
+does show one, since tmux goes down with its last session and that looks the same as a shutdown.
+
 ## The fleet from a phone (`fleet-serve`)
 
 `fleet-serve` puts the fleet on a phone: an HTTP endpoint over **Tailscale**, serving the
