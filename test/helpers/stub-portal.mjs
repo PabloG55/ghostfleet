@@ -82,7 +82,16 @@
 //                  other site ("Finish"), a worker's ("Close"), and a type=button "Continue" that submits
 //                  a POST form ("Payee") by script, which is a page load. Two of them keep the page busy for
 //                  1.5 s before they POST: as it takes the press ("Check dates"), and from a timer once it
-//                  has ("Check times"). Beside them, what is only a read: a
+//                  has ("Check times"). Three send after a wait of <late> ms (?late=, 2000 if none): from a timer
+//                  ("Confirm later"), from the page it goes to, whose server takes that long to answer
+//                  ("Take me on", /press/after: as it loads, or ?then= ms after, and with ?own it sends the
+//                  analytics 100 ms later), and to one address for everything ("Check it all", /one, which
+//                  the page has sent to by itself: ones() keeps each body). "Look again" sends no order. With
+//                  ?alive=<ms> the page keeps itself alive that often (POST /alive), and sends its analytics as it
+//                  loads and 2.5 s after "Look again" (POST /collect), and says so if one is refused.
+//                  "Another window" opens this page again in a tab of its own, which with ?closes=beacon or
+//                  =fetch (keepalive) sends from "Confirm later" and closes itself: in the same breath, or ?shut= ms after.
+//                  Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
 //   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story
@@ -91,7 +100,7 @@
 //                  a long application whose session ends, and fields that do not take text the plain way:
 //                  test/helpers/stub-apply.mjs says what each is
 //
-// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), slow(), forms, apply, close() }. `code`
+// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), ones(), slow(), forms, apply, close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists: the one of this moment or the one of the 30 s before it, by
 // `now` (milliseconds; Date.now if not given).
@@ -160,7 +169,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   const slowed = { asked: 0, answered: 0 };
   // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
   // typed reached the page (ghost-view-check.mjs).
-  const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [];
+  const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [], ones = [];
   // /flip-login's page waits on /flip/wait, answered when flip() is called; it says it flipped on /flip/done.
   let flipWaiting = [], flipAsked = false, flipDone = null;
   const flipped = new Promise(r => { flipDone = r; });
@@ -315,12 +324,14 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     }
     if (u.pathname === '/press') {
       const alt = `http://localhost:${server.address().port}`;
+      const ms = (k, d) => Math.max(0, Math.min(Number(u.searchParams.get(k) ?? d) || 0, 20000)), late = ms('late', 2000), alive = ms('alive', 0);
       return send(200, page('Bank', `<h1>Transfer</h1><p id="out">Ready</p>
         <button type="button" id="ct">Confirm transfer</button>
         <form id="sf"><label>Reference <input name="ref" value="rent"></label><button>Confirm</button></form>
         <form id="lf"><label>Quick amount <input name="amount" value="10"></label></form>
         <button type="button" id="bc">Done</button> <button type="button" id="xo">Finish</button> <button type="button" id="wk">Close</button>
         <button type="button" id="bz">Check dates</button> <button type="button" id="bt">Check times</button>
+        <button type="button" id="sl">Confirm later</button> <button type="button" id="aw">Take me on</button> <button type="button" id="on">Check it all</button> <button type="button" id="la">Look again</button> <button type="button" id="an">Another window</button>
         <form id="nf" method="post" action="/transfer-do"><label>Payee <input name="payee" value="nav"></label></form><button type="button" id="go">Continue</button>
         <p><a href="/press/next">Next</a></p>
         <form action="/press/search" method="get"><label>Search <input name="q" value="invoices"></label><button>Search</button></form>
@@ -342,9 +353,32 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
           document.getElementById('bz').onclick = () => { busy(1500); post('/transfer-do', 'busy'); };
           document.getElementById('bt').onclick = () => { setTimeout(() => { busy(1500); post('/transfer-do', 'busy after'); }, 0); };
+          const closes = ${JSON.stringify(['beacon', 'fetch'].find((x) => x === u.searchParams.get('closes')) || '')};
+          document.getElementById('an').onclick = () => { window.open('/press' + location.search); };
+          document.getElementById('sl').onclick = () => { setTimeout(() => {
+            if (!closes) return post('/transfer-do', 'later');
+            if (closes === 'beacon') navigator.sendBeacon('/transfer-do', 'closing'); else fetch('/transfer-do', { method: 'POST', body: 'closing', keepalive: true }).catch(() => {});
+            if (${ms('shut', 0)}) setTimeout(() => window.close(), ${ms('shut', 0)}); else window.close();
+          }, ${late}); };
+          document.getElementById('aw').onclick = () => { location.href = '/press/after?hold=${late}&then=${ms('then', 0)}${u.searchParams.has('own') ? '&own=1' : ''}'; };
+          // The three ways a body is made, and one that a page gives as a file.
+          const parts = (o) => { const f = new FormData(); for (const k in o) f.append(k, o[k]); return f; };
+          const one = (op, action) => { for (const body of [JSON.stringify({ operationName: op, variables: { at: Date.now() } }), new URLSearchParams({ at: Date.now(), action }), parts({ at: Date.now(), action })]) fetch('/one', { method: 'POST', body }).catch(() => {}); };
+          if (${u.searchParams.has('one')}) one('Status', 'heartbeat');
+          document.getElementById('on').onclick = () => { setTimeout(() => { one('PlaceOrder', 'order'); navigator.sendBeacon('/one', new Blob(['{"action":"order"}'], { type: 'text/plain' })); one('Status', 'heartbeat'); }, ${late}); };
+          const own = (to) => fetch(to, { method: 'POST', body: 'at ' + Date.now(), keepalive: true }).catch(() => { document.title = 'One of its own was refused'; });
+          document.getElementById('la').onclick = () => { out.textContent = 'Looked at ' + Date.now(); if (${alive}) setTimeout(() => own('/collect'), 2500); };
+          if (${alive}) { own('/collect'); setInterval(() => own('/alive'), ${alive}); }
           document.getElementById('pf').onsubmit = (e) => { e.preventDefault(); out.textContent = 'Paid'; };
         </script>`));
     }
+    if (u.pathname === '/press/after') {
+      const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold')) || 0, 20000));
+      const then = Math.max(0, Math.min(Number(u.searchParams.get('then')) || 0, 20000)), go = "fetch('/transfer-do', { method: 'POST', body: 'arrived' }).catch(() => {});";
+      const own = u.searchParams.has('own') ? `setTimeout(() => navigator.sendBeacon('/collect', 'at ' + Date.now()), ${then + 100});` : '';
+      return setTimeout(() => { if (!req.socket.destroyed) send(200, page('Payment', `<h1>Taking your payment</h1><script>${then ? `setTimeout(() => { ${go} }, ${then});` : go}${own}</script>`)); }, hold);
+    }
+    if (['/one', '/alive', '/collect'].includes(u.pathname) && req.method === 'POST') return body0().then((b) => { if (u.pathname === '/one') ones.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));
     if (u.pathname === '/press/search') return send(200, page('Results', `<h1>Results for ${esc(u.searchParams.get('q') || '')}</h1>`));
     if (u.pathname === '/transfer-do' && req.method === 'POST') return body0().then((b) => { transfers.push(b); res.writeHead(204); res.end(); });
@@ -538,7 +572,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), slow: () => ({ ...slowed }), forms, apply,
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), ones: () => ones.slice(), slow: () => ({ ...slowed }), forms, apply,
     // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
     flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),

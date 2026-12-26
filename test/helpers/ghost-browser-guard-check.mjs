@@ -1016,10 +1016,106 @@ try {
       await quiet(n2);
       is('…and a page busy for 1.5 s before it POSTs, as it takes the press or from a timer after: held, and the stub received neither',
          [[true, true], [true, true], n2], [...slow.map(r => [r.error, /stopped before it left/.test(r.text)]), got()]);
+      // A WRITE THAT COMES AFTER THE PRESS WAS ANSWERED (lib/ghost-browser.mjs WATCHED): from a timer of the page's
+      // own, and as the page it goes to loads, whose server takes as long to answer. The first is said with the
+      // ghost's next answer, the second with the press's own.
+      const lates = [];
+      for (const wait of [2000, 3000]) for (const [name, then] of [['Confirm later', 0], ['Take me on', 0], ['Take me on', 1500]]) {
+        await tool('open', { url: `${BANK}/press?late=${wait}&then=${then}` });
+        const n0 = got(), r = await tool('click', { ref: await fresh(new RegExp(`button "${name}"`)) }), t0 = Date.now();
+        let h = null;
+        while (!(h = await waiting()) && got() === n0 && Date.now() - t0 < wait + 4000) await pause(100);
+        await pause(300);
+        const next = await tool('tabs');
+        lates.push([name === 'Take me on' && !then ? /and the page then sent a POST to \S+\/transfer-do: it was stopped before it left\./.test(r.text) : !r.error && next.text.includes(`After its answer, your click on button "${name}" still sent a POST to ${BANK}/transfer-do: it was stopped before it left.`),
+          h?.acts?.[0]?.reasons, String(h?.acts?.[0]?.name).toLowerCase(), got() - n0]);
+        await settle();
+      }
+      is('a write 2 s and 3 s after the press, from a timer of the page\'s, and from the page it goes to, whose server took that long, as it loads and 1.5 s after: each held as a submit with that press, said to the ghost, and the stub received none',
+         [2000, 3000].flatMap(() => ['confirm later', 'take me on', 'take me on'].map((name) => [true, ['submit'], name, 0])), lates);
+      // The next page's analytics, at an address the first one had used by itself, beside a write that is held.
+      await tool('open', { url: `${BANK}/press?alive=20000&late=2000&then=1500&own=1` });
+      await pause(300);
+      const nA = got(), cA = posts('/collect');
+      await tool('click', { ref: await fresh(/button "Take me on"/) });
+      for (let n = 0; n < 60 && posts('/collect') === cA; n++) await pause(100);
+      await pause(300);
+      const hA = await waiting();
+      is('…and the analytics that page then sends, where the page before had sent its own, arrive, beside the write that is held', [1, 0, ['submit'], 'POST'], [posts('/collect') - cA, got() - nA, hA?.acts?.[0]?.reasons, hA?.acts?.[0]?.sent?.method ?? 'POST']);
+      await settle();
+      const nL = got();
+      await tool('open', { url: `${BANK}/press?late=3000` });
+      await tool('click', { ref: await fresh(/button "Confirm later"/) });
+      for (let n = 0; n < 60 && !(await waiting()); n++) await pause(100);
+      const hO = await waiting();
+      await post('hold-answer', { slug: HERON, id: hO?.id, answer: 'once' });
+      const nO = got();
+      await tool('click', { ref: await fresh(/button "Confirm later"/) });
+      for (let n = 0; n < 60 && got() === nO; n++) await pause(100);
+      await pause(1500);
+      is('…and with the owner\'s Once, the press made again sends it 3 s late, and the stub receives it, once, with no second question', [['submit'], nL, ['later'], null], [hO?.acts?.[0]?.reasons, nO, esite.transfers().slice(nL), await waiting()]);
+      // Past the watch's ten seconds: not asked about, and it arrives (a known limit).
+      const nP = got();
+      await tool('open', { url: `${BANK}/press?late=15000` });
+      await tool('click', { ref: await fresh(/button "Confirm later"/) });
+      for (let n = 0; n < 180 && got() === nP; n++) await pause(100);
+      is('a write 15 s after the press is past the watch: it arrives, and nobody is asked', [['later'], null], [esite.transfers().slice(nP), await waiting()]);
+      const n3 = got();
+      // The page's own: a keep-alive from before the press, its analytics, and what it says by itself to an address
+      // that is used for everything. The press is made as the keep-alive has just gone.
+      await tool('open', { url: `${BANK}/press?alive=3000` });
+      const look = await fresh(/button "Look again"/), beats = () => posts('/alive'), a0 = beats(), c0 = posts('/collect');
+      while (beats() === a0) await pause(20);
+      const quick = Date.now(), pl = await tool('click', { ref: look }), took = Date.now() - quick;
+      await pause(Math.max(0, quick + 10500 - Date.now()));
+      is('a page that keeps itself alive every 3 s and sends its analytics, before a press and in the ten seconds after it: the stub counts every one of them, nobody is asked, and the press is as quick', [false, true, a0 + 4, c0 + 1, null, false],
+         [pl.error, took < 2500, beats(), posts('/collect'), await waiting(), /One of its own was refused/.test((await tool('tabs')).text)]);
+      await tool('open', { url: `${BANK}/press?one=1&late=2000` });
+      await pause(300);
+      const o0 = esite.ones().length;
+      await tool('click', { ref: await fresh(/button "Check it all"/) });
+      await pause(2200);
+      const all = esite.ones().slice(o0), hAll = await waiting();
+      is('one address for everything, as JSON, as a form and as a form of parts: what the page had said there by itself arrives again, an order said there after the press does not, and is asked about', [3, 3, 0, ['submit']],
+         [o0 && 3, all.filter((b) => /Status|heartbeat/.test(b)).length, all.filter((b) => /order/i.test(b)).length, hAll?.acts?.[0]?.reasons]);
+      await settle();
+      // KNOWN TO LEAVE, AND NOT FINE: a window that sends and closes itself takes its write with it (docs/ghosts/
+      // browser.md §1). How many got out is in the row's name and not in what it wants, since the window's end
+      // races with the browser's. WHOEVER CLOSES THIS: want 0 of `out` to arrive, and each to be asked about.
+      //   IN TWO FORMS: closed in the same breath, and closed while the question is open, which is answered 1.5 s
+      // late here (this server takes milliseconds) so that it is.
+      const out = [], before = gbx.paused, check = gbx.check;
+      let seen = 0;
+      gbx.paused = function (p, ...x) { if (p.request?.method === 'POST' && /\/transfer-do$/.test(p.request.url)) seen++; return before.call(this, p, ...x); };
+      for (const [closes, late, shut] of [['fetch', 1500, 0], ['beacon', 1500, 0], ['fetch', 200, 0], ['beacon', 200, 0], ['fetch', 1500, 200], ['beacon', 1500, 200], ['fetch', 1500, 2000], ['beacon', 1500, 2000]]) {
+        gbx.check = async (x) => { if (shut === 200 && x.sent) await pause(1500); return check(x); };
+        await tool('open', { url: `${BANK}/press?late=${late}&closes=${closes}&shut=${shut}` });
+        await tool('click', { ref: await fresh(/button "Another window"/) });
+        for (let n = 0; n < 50 && gbx.order.length < 2; n++) await pause(50);
+        await tool('focus', { tab: gbx.order.length });
+        let ref = null;
+        for (let n = 0; n < 40 && !(ref = await fresh(/button "Confirm later"/)); n++) await pause(50);
+        const n0 = got(), s0 = seen, from = presses.length, r = await tool('click', { ref });
+        for (let n = 0; n < 100 && gbx.order.length > 1; n++) await pause(50);
+        await pause(500);
+        const said = `${r.text} ${(await tool('tabs')).text}`;
+        out.push({ shut, arrived: got() - n0, seen: seen - s0, asked: presses.slice(from).filter((x) => x.req?.sent).length, tabs: gbx.order.length, stopped: /stopped before it left/.test(said), may: /may have reached the site/.test(said) });
+        await settle();
+      }
+      delete gbx.paused; gbx.check = check;
+      const V = (await gbx.b.cdp.send('Browser.getVersion')).product, at0 = out.filter((x) => !x.shut), open = out.filter((x) => x.shut === 200), sum = (k, of = at0) => of.reduce((n, x) => n + x[k], 0);
+      is(`KNOWN TO LEAVE, a hole of its own (${V}): of 4 writes by a window that closes itself in the same breath, ${sum('arrived')} reached the stub, ${sum('seen')} came to the engine and ${sum('asked')} were asked about. What it never does is say that one which left was stopped`,
+         at0.map(() => [1, false]), at0.map((x) => [x.tabs, x.arrived > 0 && x.stopped]));
+      is(`KNOWN TO LEAVE, the same hole: of 2 writes by a window that closes itself while they are being asked about, ${sum('arrived', open)} reached the stub. The ghost is told that such a write may have reached the site, never that it was stopped`,
+         open.map(() => [1, 1, true, false]), open.map((x) => [x.tabs, x.asked, x.may || !x.arrived, x.arrived > 0 && x.stopped]));
+      is('a window that closes itself 2 s after its write: asked about and stopped before it closes, and the stub received none', [[0, 1, 1, true], [0, 1, 1, true]],
+         out.filter((x) => x.shut === 2000).map((x) => [x.arrived, x.asked, x.tabs, x.stopped]));
+      const nC = got();
+      await tool('open', { url: `${BANK}/press` });
       const p5 = await tool('click', { ref: await fresh(/link "Next"/) });
       await tool('open', { url: `${BANK}/press` });
       const p6 = await tool('key', { key: 'enter', ref: await fresh(/textbox "Search"/) });
-      is('a "Next" link and a GET search (Enter in its field) both pass, and the stub received both', [false, false, true, true, n2],
+      is('a "Next" link and a GET search (Enter in its field) both pass, and the stub received both', [false, false, true, true, nC],
          [p5.error, p6.error, esite.seen().includes('GET /press/next'), esite.seen().includes('GET /press/search'), got()]);
       // A page load the press's script starts: answered 204 rather than failed, so no error page
       // takes the page's place (lib/ghost-browser.mjs write).

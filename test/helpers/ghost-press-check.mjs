@@ -29,7 +29,7 @@ const SITE = 'https://shop.example.com', AD = 'https://ads.example.net';
 // ── the browser that is not one ────────────────────────────────────────────────────────────────
 class Stand {
   constructor({ frames = 0, target = {} } = {}) {
-    this.sent = []; this.answers = []; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.options = target.options || []; this.chosen = this.options[0];
+    this.sent = []; this.answers = []; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.name = 'Save'; this.options = target.options || []; this.chosen = this.options[0];
     this.target = { tag: 'button', type: 'button', submits: false, password: false, otp: false, editable: false, disabled: false, connected: true, called: { attrs: ['save', 'save'], hint: '', autocomplete: '' }, ...target };
     this.sessions = new Map([['S0', { frame: 'F0', url: `${SITE}/quote`, origin: SITE }]]);
     for (let i = 1; i <= frames; i++) this.sessions.set(`S${i}`, { frame: `F${i}`, url: `${AD}/part?i=${i}`, origin: AD });
@@ -77,7 +77,7 @@ class Stand {
     if (method === 'Page.createIsolatedWorld') return { executionContextId: ++this.n };
     if (method === 'DOM.resolveNode') return { object: { objectId: `o${p.backendNodeId}` } };
     if (method === 'DOM.describeNode') return { node: { localName: this.target.tag, backendNodeId: 10 } };
-    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ backendDOMNodeId: p.backendNodeId, role: { value: this.target.type === 'radio' ? 'radio' : this.target.editable ? 'textbox' : 'button' }, name: { value: 'Save' } }] };
+    if (method === 'Accessibility.getPartialAXTree') return { nodes: [{ backendDOMNodeId: p.backendNodeId, role: { value: this.target.type === 'radio' ? 'radio' : this.target.editable ? 'textbox' : 'button' }, name: { value: this.name } }] };
     if (method === 'DOM.getFrameOwner') return { backendNodeId: 20 };
     if (method === 'DOM.getBoxModel') return { model: { content: [0, 0, 300, 0, 300, 200, 0, 200] } };
     if (method === 'DOM.getContentQuads') return { quads: [[10, 10, 50, 10, 50, 30, 10, 30]] };
@@ -99,8 +99,8 @@ class Stand {
     }
     return {};
   }
-  // A request of the page's, as Chrome pauses it.
-  request(method, url, type = 'Fetch', sid = 'S0') { const requestId = `r${++this.n}`; this.event('Fetch.requestPaused', { requestId, request: { url, method }, resourceType: type, frameId: this.sessions.get(sid)?.frame }, sid); return requestId; }
+  // A request of the page's, as Chrome pauses it. `body`: what it says of the request's body.
+  request(method, url, type = 'Fetch', sid = 'S0', body = {}) { const requestId = `r${++this.n}`; this.event('Fetch.requestPaused', { requestId, request: { url, method, ...body }, resourceType: type, frameId: this.sessions.get(sid)?.frame }, sid); return requestId; }
   // What became of it: 'sent', 'stopped', or '' while neither.
   became(id) { const x = this.sent.find((y) => y.p.requestId === id && /^Fetch\.(continue|fail|fulfill)Request$/.test(y.method)); return !x ? '' : x.method === 'Fetch.continueRequest' ? 'sent' : 'stopped'; }
   inputs() { return this.sent.filter((x) => /^Input\.dispatch/.test(x.method)).map((x) => x.p.type); }
@@ -275,7 +275,7 @@ row(async () => {
   await sleep(400); post(); await sleep(50);
   is('… and the next press is not made until that is over: a write in between is still the last one\'s, stopped and not asked about as its own', ['stopped', 1, made], [e.stand.became(ids[4]), e.sents().length, e.stand.inputs().length]);
   const next = await soon;
-  is('… then it is made, and says what was stopped', [false, true, made + 3], [next.error, /After its answer, the press before this one still sent a POST to .*: it was stopped before it left\./.test(next.text), e.stand.inputs().length]);
+  is('… then it is made, and says what was stopped', [false, true, made + 3], [next.error, /After its answer, your click on button "Save" still sent a POST to .*: it was stopped before it left\./.test(next.text), e.stand.inputs().length]);
 });
 row(async () => {
   const e = await engine({ check: (x) => (x.sent ? { verdict: 'hold', text: 'HELD submit' } : { verdict: 'allow' }) });
@@ -482,11 +482,11 @@ for (const by of ['', 'once']) {
     const r = await e.press(), at = Date.now();
     is(`a page that has not taken the press in 10 s${by ? ', one the owner said yes to' : ''}: what it did is not known`, [true, true, true, false], [r.error, r.ms < MOST, /was sent, but the page had not taken it/.test(r.text), NOTHING.test(r.text)]);
     const n = e.stand.inputs().length, next = await e.press();
-    is('… the next press is not made while it has not, and says so, and what was stopped meanwhile', [true, true, true, n], [next.error, /has not taken the last press yet, so nothing was pressed/.test(next.text), /the press before this one still sent a POST to .*\/order\/0:/.test(next.text), e.stand.inputs().length]);
+    is('… the next press is not made while it has not, and says so, and what was stopped meanwhile', [true, true, true, n], [next.error, /has not taken the last press yet, so nothing was pressed/.test(next.text), /your click on button "Save" still sent a POST to .*\/order\/0:/.test(next.text), e.stand.inputs().length]);
     while (Date.now() - at < 25000) await sleep(100);
     is('… and every write of it after that is stopped, with nobody asked', [['stopped', 'stopped', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
     const then = await e.press();
-    is('… then the next press is made, and says what else was stopped', [false, true, n + 3], [then.error, /After its answer, the press before this one still sent a POST/.test(then.text), e.stand.inputs().length]);
+    is('… then the next press is made, and says what else was stopped', [false, true, n + 3], [then.error, /After its answer, your click on button "Save" still sent a POST/.test(then.text), e.stand.inputs().length]);
   });
 }
 row(async () => {
@@ -566,6 +566,373 @@ row(async () => {
   while (!stand.became(ids[1])) await sleep(50);
   is('a write the owner said yes to, on its way out at the limit, and the page a little slow to answer just then: it goes, for that is not a page still busy', [false, '', 0, ['sent', 'sent'], false], [r.error, then, e.sents().length, ids.map((x) => stand.became(x)), /still busy/.test(r.text)]);
 });
+
+// ── a write that comes late ──────────────────────────────────────────────────────────────────────
+// The page takes the press, is quiet and free, and sends only after the press has been answered: watched for
+// ten seconds from when it took it (lib/ghost-browser.mjs WATCHED). `tabs` is the ghost's next call, which
+// asks nothing of the page.
+const QUICK = 1700;              // a press on a quiet page, as above
+const LATER = /After its answer, your click on button "Save" still sent a POST to https:\/\/shop\.example\.com\/order: it was stopped before it left\. HELD submit/;
+const after = (e, ...plan) => e.stand.hold(released, 0, { times: 1, then: () => { for (const [ms, f] of plan) setTimeout(f, ms); } });
+const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f() && Date.now() - t0 < ms) await sleep(20); return f(); };
+const lands = (stand, url) => { stand.event('Page.frameNavigated', { frame: { id: 'F0', url } }, 'S0'); setTimeout(() => stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'), 200); };
+const order = (e, path = '/order', ...more) => e.stand.request('POST', `${SITE}${path}`, ...more);
+const starts = (stand, sid) => stand.sessions.set(sid, { frame: sid, url: `${SITE}/work.js`, origin: SITE });      // a shared worker: a session of its own, and of no page
+for (const ms of [2000, 3000]) {
+  for (const [what, o, sid] of [['the page itself, from a timer', {}, 'S0'], ['a worker of no page', {}, 'W1'], ['a frame of another site than the button\'s', { frames: 2 }, 'S2']]) {
+    row(async () => {
+      const e = await engine({ ...o, check: held });
+      let id = '';
+      if (sid === 'W1') starts(e.stand, sid);
+      after(e, [ms, () => { id = order(e, '/order', 'Fetch', sid); }]);
+      const r = await e.press();
+      await until(() => id && e.stand.became(id));
+      const next = await e.press('tabs', {});
+      is(`a write ${ms / 1000} s after the press, by ${what}: asked about with that press, held on a no, and the ghost's next answer says so and of which press`,
+         [false, true, 1, 'click', 'stopped', true], [r.error, r.ms < QUICK, e.sents().length, e.sents()[0]?.action, e.stand.became(id), LATER.test(next.text)]);
+    });
+  }
+  for (const [what, type, at] of [['by a script, as it loads', 'Fetch', 50], ['its form, by itself, as it loads', 'Document', 50], ['by a script, 1.5 s after it has loaded', 'Fetch', 1500]]) {
+    row(async () => {
+      const e = await engine({ check: held });
+      let id = '';
+      after(e, [0, () => { leaves(e.stand); e.stand.request('GET', `${SITE}/next`, 'Document'); }], [ms, () => lands(e.stand, `${SITE}/next`)], [ms + at, () => { id = order(e, '/order', type); }]);
+      const r = await e.press();
+      await until(() => id && e.stand.became(id));
+      const next = await e.press('tabs', {}), said = at < 1000 ? /and the page then sent a POST to \S+\/order: it was stopped before it left\. HELD/.test(r.text) : LATER.test(next.text);
+      is(`a press that goes to a page whose server takes ${ms / 1000} s, which then sends ${what}: asked about, held on a no, and said`, [1, 'stopped', true, true], [e.sents().length, e.stand.became(id), said, r.ms < ms + QUICK]);
+    });
+  }
+}
+row(async () => {
+  const each = await Promise.all([['once', held, 'sent', 0], ['signin', held, 'sent', 0], ['', () => ({ verdict: 'allow' }), 'sent', 1], ['', (x) => ({ verdict: x.sent ? 'deny' : 'allow', text: 'NEVER' }), 'stopped', 1]].map(async ([by, check]) => {
+    const e = await engine({ check: (x) => ({ ...check(x), ...(x.sent ? {} : { by }) }) }), ids = [];
+    after(e, [2000, () => ids.push(order(e))], [2600, () => ids.push(order(e, '/order/lines'))]);
+    await e.press();
+    await until(() => ids.length === 2 && e.stand.became(ids[1]));
+    return [ids.map((x) => e.stand.became(x)), e.sents().length, /After its answer/.test((await e.press('tabs', {})).text)];
+  }));
+  is('two late writes of a press the owner said yes to, or that signs in: both go, nobody is asked. Of one that is asked about then: one question for both, and they go on a yes and are stopped on a no',
+     [[['sent', 'sent'], 0, false], [['sent', 'sent'], 0, false], [['sent', 'sent'], 1, false], [['stopped', 'stopped'], 1, true]], each);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  after(e, [300, () => ids.push(order(e))], [3000, () => ids.push(order(e, '/order/again'))], [3100, () => ids.push(e.stand.request('GET', `${SITE}/news`))]);
+  const r = await e.press();
+  await until(() => ids.length === 3 && e.stand.became(ids[2]));
+  is('a write in the first second, held, and another at 3 s: that has the same answer, with no second question. A read goes', [true, 1, ['stopped', 'stopped', 'sent']], [r.error, e.sents().length, ids.map((x) => e.stand.became(x))]);
+});
+row(async () => {
+  const each = await Promise.all([[0, 9500], [0, 15000], [3000, 12000]].map(async ([taken, at]) => {
+    const e = await engine({ check: held });
+    let id = '';
+    e.stand.hold(released, taken, { times: 1, then: () => setTimeout(() => { id = order(e); }, at) });
+    await e.press();
+    await until(() => id && e.stand.became(id), 16000);
+    return [e.sents().length, e.stand.became(id)];
+  }));
+  is('the watch lasts ten seconds from when the page took the press: a write at 9.5 s is held, one at 15 s goes, and one at 12 s is held where the page took it at 3 s', [[1, 'stopped'], [0, 'sent'], [1, 'stopped']], each);
+});
+
+// ── what the page was sending by itself ──────────────────────────────────────────────────────────
+// `every` ms from before the press: how many went and how many were stopped, by how long after the press.
+const beats = (e, every, path = () => '/alive', body) => {
+  const all = [], t = setInterval(() => all.push({ at: Date.now(), id: order(e, path(all.length), 'Fetch', 'S0', body?.(all.length)) }), every);
+  return { all, stop: () => clearInterval(t), fates: (from = 0) => [...new Set(all.filter((x) => x.at >= from).map((x) => e.stand.became(x.id)))], since: (from) => all.filter((x) => x.at >= from).length };
+};
+for (const [what, path, body] of [['a keep-alive', () => '/alive'], ['one with another number in its address each time', (n) => `/session/${4100 + n}/alive`],
+  ['one with another id in it each time', (n) => `/s/${String(n).padStart(8, '0')}-1b2c-4d5e-8f90-a1b2c3d4e5f6/alive`],
+  ['its analytics, with the time in what they say', () => '/collect', (n) => ({ postData: JSON.stringify({ event: 'tick', at: 17000 + n, page: `/quote?${n}` }) })]]) {
+  row(async () => {
+    const e = await engine({ check: held }), b = beats(e, 3000, path, body);
+    await sleep(3200);
+    const t0 = Date.now(), r = await e.press();
+    await sleep(9500); b.stop();
+    is(`${what}, every 3 s from before the press: never held, never asked about, and the press is as quick`, [false, true, 0, ['sent'], true], [r.error, r.ms < QUICK, e.sents().length, b.fates(), b.since(t0) >= 3]);
+  });
+}
+row(async () => {
+  const e = await engine({ check: held });
+  const beacon = order(e, '/collect', 'Ping'), first = e.stand.became(beacon), ids = [];
+  after(e, [2500, () => ids.push(order(e, '/collect', 'Ping'))], [3000, () => ids.push(order(e))], [3500, () => ids.push(order(e, '/collect', 'Ping'))]);
+  await e.press();
+  await until(() => ids.length === 3 && e.stand.became(ids[2]));
+  is('a beacon the page sent once before the press, and again after it, around a write that is held: the beacon goes, both times', ['sent', ['sent', 'stopped', 'sent'], 1], [first, ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+row(async () => {
+  // Every 1 s holds the press's own window open, where all is the press's, as it was before there was a watch. The
+  // page takes this one late, so the watch goes on after the window has closed.
+  const e = await engine({ check: held }), b = beats(e, 1000);
+  await sleep(2200);
+  e.stand.hold(released, 4000, { times: 1 });
+  const t0 = Date.now(), r = await e.press(), end = t0 + r.ms;
+  await sleep(4500); b.stop();
+  is('a keep-alive every 1 s: the press\'s own window still takes it for the press\'s, a known limit; once that has closed the watch holds none', [true, 1, ['stopped'], ['sent'], true],
+     [r.error, e.sents().length, [...new Set(b.all.filter((x) => x.at > t0 + 200 && x.at < end - 1000).map((x) => e.stand.became(x.id)))], b.fates(end + 50), b.since(end + 50) >= 2]);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  order(e, '/collect', 'Ping');
+  after(e, [0, () => { leaves(e.stand); e.stand.request('GET', `${SITE}/next`, 'Document'); }], [2000, () => lands(e.stand, `${SITE}/next`)],
+    [2050, () => ids.push(order(e, '/collect', 'Ping'))], [2100, () => ids.push(order(e))], [5000, () => ids.push(order(e, '/collect', 'Ping'))]);
+  await e.press();
+  await until(() => ids.length === 3 && e.stand.became(ids[2]));
+  is('a press that leads to another page, which sends to the analytics the first one had used, and an order: only the order is held', [['sent', 'stopped', 'sent'], 1], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  lands(e.stand, `${SITE}/quote`); order(e, '/alive');
+  after(e, [2000, () => { leaves(e.stand); lands(e.stand, `${SITE}/quote`); }], [2500, () => ids.push(order(e, '/alive'))]);
+  await e.press();
+  await until(() => ids.length && e.stand.became(ids[0]));
+  after(e, [2500, () => ids.push(order(e, '/alive'))], [2800, () => ids.push(order(e))]);
+  await e.press();
+  await until(() => ids.length === 3 && e.stand.became(ids[2]));
+  is('a page that loads itself again during the watch keeps what it was sending: its keep-alive is held neither then nor after the next press', [['sent', 'sent', 'stopped'], 1], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+row(async () => {
+  // Loaded again and pressed at once, before its keep-alive has come round: the list is still that page's.
+  const e = await engine({ check: held }), ids = [];
+  lands(e.stand, `${SITE}/quote`); order(e, '/alive');
+  leaves(e.stand); lands(e.stand, `${SITE}/quote`); await sleep(300);
+  after(e, [2500, () => ids.push(order(e, '/alive'))]);
+  await e.press();
+  await until(() => ids.length && e.stand.became(ids[0]));
+  is('… nor after a press made before that page has sent it again', ['sent', 0], [e.stand.became(ids[0]), e.sents().length]);
+});
+row(async () => {
+  const each = await Promise.all([['', 'stopped'], ['once', 'sent']].map(async ([by]) => {
+    let n = 0;
+    const e = await engine({ check: (x) => (x.sent ? held(x) : { verdict: 'allow', by: n++ ? '' : by }) }), ids = [];
+    for (let i = 0; i < 2; i++) {
+      after(e, [2000, () => ids.push(order(e))]);
+      await e.press();
+      await until(() => ids.length > i && e.stand.became(ids[i]));
+      if (!i) await sleep(8500);
+    }
+    return [ids.map((x) => e.stand.became(x)), e.sents().length];
+  }));
+  is('the same button pressed twice, each time with its write 2 s late: what the first sent, stopped or with the owner\'s yes, is not the page\'s own, and the second is asked about', [[['stopped', 'stopped'], 2], [['sent', 'stopped'], 1]], each);
+});
+
+row(async () => {
+  const e = await engine({ check: held });
+  let id = '';
+  lands(e.stand, `${SITE}/quote`); order(e);
+  leaves(e.stand); lands(e.stand, `${SITE}/basket`); await sleep(300);
+  after(e, [2000, () => { id = order(e); }]);
+  await e.press();
+  await until(() => id && e.stand.became(id));
+  is('what the page before this one sent by itself is not this one\'s own: a press on this one that sends to the same address, late, is asked about', ['stopped', 1], [e.stand.became(id), e.sents().length]);
+});
+
+// ── one address for everything ───────────────────────────────────────────────────────────────────
+// The page sent `own` by itself to an address, and the press leads to `late` on the same one.
+const json = (x) => ({ hasPostData: true, postData: JSON.stringify(x) }), form = (s) => ({ hasPostData: true, postData: s }), blob = { hasPostData: true };
+const multi = (o) => form(`${Object.entries(o).map(([k, v]) => `--b0\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`).join('')}--b0--\r\n`);
+const bytes = (s) => ({ hasPostData: true, postDataEntries: [{ bytes: Buffer.from(s).toString('base64') }] });
+for (const [what, own, late, want] of [
+  ['GraphQL, another operation', json({ operationName: 'Status', query: 'query Status { a }' }), json({ operationName: 'PlaceOrder', query: 'mutation PlaceOrder { b }' }), 'stopped'],
+  ['GraphQL, the same operation about something else', json({ operationName: 'Status', variables: { n: 1 } }), json({ operationName: 'Status', variables: { n: 2 } }), 'sent'],
+  ['GraphQL with no name, another query', json({ query: '{ status }' }), json({ query: 'mutation { order }' }), 'stopped'],
+  ['GraphQL with no name, the same query', json({ query: '{ status  { a } }' }), json({ query: '{ status { a } }', variables: { n: 2 } }), 'sent'],
+  ['GraphQL as a form of parts, another operation', multi({ operations: JSON.stringify({ operationName: 'Status' }) }), multi({ operations: JSON.stringify({ operationName: 'PlaceOrder' }) }), 'stopped'],
+  ['JSON-RPC, another method', json({ jsonrpc: '2.0', method: 'status', id: 1 }), json({ jsonrpc: '2.0', method: 'order', id: 2 }), 'stopped'],
+  ['JSON-RPC, the same method', json({ jsonrpc: '2.0', method: 'status', id: 1 }), json({ jsonrpc: '2.0', method: 'status', id: 2 }), 'sent'],
+  ['a form\'s action, another one', form('action=heartbeat&n=1'), form('n=2&action=order'), 'stopped'],
+  ['a form\'s action, the same one', form('action=heartbeat&n=1'), form('n=2&action=heartbeat'), 'sent'],
+  ['the action of a form of parts, another one', multi({ n: 1, action: 'heartbeat' }), multi({ action: 'order', n: 2 }), 'stopped'],
+  ['the action of a form of parts, the same one', multi({ n: 1, action: 'heartbeat' }), multi({ action: 'heartbeat', n: 2 }), 'sent'],
+  ['an action in JSON, another one', json({ action: 'poll' }), json({ action: 'order' }), 'stopped'],
+  ['a batch with one that is new', json([{ operationName: 'Status' }, { operationName: 'Cart' }]), json([{ operationName: 'Cart' }, { operationName: 'PlaceOrder' }]), 'stopped'],
+  ['a batch of what it had sent', json([{ operationName: 'Status' }, { operationName: 'Cart' }]), json([{ operationName: 'Cart' }]), 'sent'],
+  ['a name where there was none', json({ n: 1 }), json({ action: 'order' }), 'stopped'],
+  ['a body given as bytes, another action', bytes('action=heartbeat'), bytes('action=order'), 'stopped'],
+  ['a body that cannot be read, where names were', json({ action: 'poll' }), blob, 'stopped'],
+  ['one too large to be read, where names were', json({ action: 'poll' }), json({ action: 'poll', x: 'x'.repeat(300000) }), 'stopped'],
+  ['one that is no longer JSON, where names were', json({ action: 'poll' }), form('{"action":"poll"'), 'stopped'],
+  ['a body that cannot be read, where no name ever was', blob, blob, 'sent'],
+  ['a search\'s words, which are no operation', json({ query: 'red shoes' }), json({ query: 'blue shoes' }), 'sent']]) {
+  row(async () => {
+    const e = await engine({ check: held });
+    order(e, '/api-all', 'Fetch', 'S0', own);
+    let id = '';
+    after(e, [2000, () => { id = order(e, '/api-all', 'Fetch', 'S0', late); }]);
+    await e.press();
+    await until(() => id && e.stand.became(id));
+    is(`one address for everything: ${what}: ${want === 'sent' ? 'the page\'s own, and it goes' : 'asked about, and held on a no'}`, [want, want === 'sent' ? 0 : 1], [e.stand.became(id), e.sents().length]);
+  });
+}
+
+// ── what else happens during the watch ───────────────────────────────────────────────────────────
+row(async () => {
+  // The page the press goes to sends as it loads, the owner's answer takes 3 s, and the page's own analytics go on.
+  const e = await engine({ check: async (x) => { if (x.sent) await sleep(3000); return x.sent ? held(x) : { verdict: 'allow' }; } }), ids = [];
+  order(e, '/collect', 'Ping');
+  after(e, [0, () => { leaves(e.stand); e.stand.request('GET', `${SITE}/next`, 'Document'); }], [2000, () => lands(e.stand, `${SITE}/next`)],
+    [2050, () => ids.push(order(e))], [3500, () => ids.push(order(e, '/collect', 'Ping'))]);
+  const r = await e.press(), fate = e.stand.became(ids[0]);
+  await until(() => ids.length === 2 && e.stand.became(ids[1]));
+  const more = [await e.press('tabs', {}), await e.press('tabs', {})].map((x) => /sent a POST/.test(x.text));
+  is('a write as the next page loads, whose question takes 3 s to answer: the press waits for that and says it, once, and what the page sends of its own meanwhile goes',
+     ['stopped', true, 'sent', [false, false], 1], [fate, /and the page then sent a POST to \S+\/order: it was stopped before it left\. HELD/.test(r.text), e.stand.became(ids[1]), more, e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ check: held });
+  after(e, [1500, () => order(e)], [3200, () => order(e, '/order')]);
+  await e.press();
+  const heard = [];
+  for (const ms of [1300, 0, 1700, 0]) { await sleep(ms); heard.push(((await e.press('tabs', {})).text.match(/still sent a POST/g) || []).length); }
+  is('two late writes, and the ghost\'s calls around them: each is said once, with the first answer after it', [1, 0, 1, 0], heard);
+});
+row(async () => {
+  let no;
+  const e = await engine({ check: (x) => (x.sent ? new Promise((r) => { no = () => r(held(x)); }) : { verdict: 'allow' }) });
+  let id = '';
+  after(e, [1500, () => { id = order(e); }]);
+  await e.press();
+  await until(() => no);
+  setTimeout(no, 500);
+  const next = await e.press('tabs', {});
+  is('the ghost\'s next call comes while a late write is being asked about: that answer waits for it, a second at most, and says it', ['stopped', true, true], [e.stand.became(id), LATER.test(next.text), next.ms < 1200]);
+});
+row(async () => {
+  let no;
+  const e = await engine({ check: (x) => (x.sent ? new Promise((r) => { no = () => r(held(x)); }) : { verdict: 'allow' }) });
+  let id = '';
+  after(e, [1500, () => { id = order(e); }]);
+  await e.press();
+  await until(() => no);
+  const next = await e.press('tabs', {}), kept = e.stand.became(id), second = await e.press();
+  no(); await until(() => e.stand.became(id));
+  const then = await e.press('tabs', {});
+  is('… and one not answered for in that time: the write is still kept back, the next press is made as ever, and the no is said when it has come', [false, '', false, true, 6, 'stopped', true, 1],
+     [/still sent/.test(next.text), kept, second.error, second.ms < QUICK + 1000, e.stand.inputs().length, e.stand.became(id), LATER.test(then.text), e.sents().length]);
+});
+// Two presses, the second 2 s after the first; the write 1.5 s after the second has been answered.
+for (const [what, by1, by2, sents, became, said] of [
+  ['neither with a yes: asked about once, with the newer', '', '', ['Two'], 'stopped', 'Two'], ['both with the owner\'s yes', 'once', 'once', [], 'sent', ''],
+  ['only the newer with a yes: asked about, with the older', '', 'once', ['One'], 'stopped', 'One'], ['only the older with a yes: asked about, with the newer', 'once', '', ['Two'], 'stopped', 'Two']]) {
+  row(async () => {
+    const e = await engine({ check: (x) => (x.sent ? held(x) : { verdict: 'allow', by: x.target.name === 'One' ? by1 : by2 }) });
+    e.stand.name = 'One'; await e.press();
+    e.stand.name = 'Two'; const r = await e.press();
+    await sleep(1500);
+    const id = order(e);
+    await until(() => e.stand.became(id));
+    const next = await e.press('tabs', {});
+    is(`two presses within ten seconds, and a write that may be of either, ${what}`, [sents, became, true, true],
+       [e.sents().map((x) => x.target.name), e.stand.became(id), said ? next.text.includes(`After its answer, your click on button "${said}" still sent a POST`) : !/still sent/.test(next.text), r.ms < QUICK]);
+  });
+}
+row(async () => {
+  let yes = false;
+  const e = await engine({ check: (x) => (x.sent ? held(x) : { verdict: 'allow', by: yes ? 'once' : '' }) }), ids = [];
+  after(e, [300, () => ids.push(order(e))]);
+  await e.press(); yes = true;
+  after(e, [2000, () => ids.push(order(e))]);
+  const r = await e.press();
+  await until(() => ids.length === 2 && e.stand.became(ids[1]));
+  is('a press whose write was held, and the same press again with the owner\'s yes, its write 2 s late: it goes, and nobody is asked a second time', [['stopped', 'sent'], false, 1], [ids.map((x) => e.stand.became(x)), r.error, e.sents().length]);
+});
+row(async () => {
+  // The shape of a sign-in: "Next", then a submit with the owner's yes that leads to a page which sends as it loads.
+  const e = await engine({ check: (x) => (x.sent ? held(x) : { verdict: 'allow', by: x.target.name === 'Sign in' ? 'signin' : '' }) }), ids = [];
+  e.stand.name = 'Next'; await e.press();
+  e.stand.name = 'Sign in';
+  after(e, [0, () => { leaves(e.stand); e.stand.request('GET', `${SITE}/in`, 'Document'); }], [2000, () => lands(e.stand, `${SITE}/in`)], [2100, () => ids.push(order(e, '/start'))], [4000, () => ids.push(order(e, '/start/2'))]);
+  const r = await e.press();
+  await until(() => ids.length === 2 && e.stand.became(ids[1]));
+  is('a press let through whole that leads to another page, soon after an ordinary one: what that page sends is not taken for the ordinary one\'s', [false, ['sent', 'sent'], 0], [r.error, ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+const opens = (e, url) => { e.gb.reaches = async () => null; e.stand.hold((m) => m === 'Page.navigate', 0, { times: 1, then: () => { e.stand.event('Page.frameStartedLoading', { frameId: 'F0' }, 'S0'); lands(e.stand, url); e.stand.event('Page.loadEventFired', {}, 'S0'); } }); return e.press('open', { url }); };
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  await e.press();
+  await sleep(500); ids.push(order(e, '/leaving'));
+  await until(() => e.stand.became(ids[0]));
+  const r = await opens(e, `${SITE}/other`);
+  ids.push(order(e, '/hello')); await sleep(500); ids.push(order(e, '/hello/2'));
+  await until(() => e.stand.became(ids[2]));
+  is('a page the ghost opens during the watch: what it sends is no press\'s, and goes; what the pressed page sent before is asked about', [false, ['stopped', 'sent', 'sent'], 1], [r.error, ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  await e.press();
+  const shown = await e.gb.show('view');
+  ids.push(order(e)); await until(() => e.stand.became(ids[0]));
+  await e.gb.input({ kind: 'mouse', type: 'mouseMoved', x: 5, y: 5 }); ids.push(order(e, '/b')); await until(() => e.stand.became(ids[1]));
+  await e.gb.input({ kind: 'mouse', type: 'mousePressed', x: 5, y: 5 }); ids.push(order(e, '/mine')); await until(() => e.stand.became(ids[2]));
+  await e.gb.hide(); await sleep(50);
+  after(e, [2000, () => ids.push(order(e, '/mine'))]);
+  const next = await e.press();
+  await until(() => ids.length === 4 && e.stand.became(ids[3]));
+  is('the owner takes the browser during the watch: until they press, what the page sends is still the ghost\'s; from then on it is theirs, goes, and is not the page\'s own after', [true, ['stopped', 'stopped', 'sent', 'stopped'], true], [shown.ok, ids.map((x) => e.stand.became(x)), LATER.test(next.text) || /still sent a POST to \S+\/order, a POST/.test(next.text)]);
+});
+for (const how of ['the ghost closes it', 'it is lost']) {
+  row(async () => {
+    let no, threw = '';
+    const e = await engine({ check: (x) => (x.sent ? new Promise((r) => { no = () => r(held(x)); }) : { verdict: 'allow' }) });
+    process.on('unhandledRejection', (x) => { threw = String(x); });
+    let id = '';
+    after(e, [1500, () => { id = order(e); }]);
+    await e.press();
+    await until(() => no);
+    const [r] = await Promise.all([how === 'it is lost' ? (e.gb.killAll = () => {}, e.gb.lost(), { text: '' }) : (e.gb.killAll = () => {}, e.press('done', {})), sleep(1300).then(() => (how === 'it is lost' ? '' : e.stand.became(id)))]);
+    const closing = e.stand.sent.findIndex((x) => x.method === 'Browser.close'), at = e.stand.sent.findIndex((x) => x.p.requestId === id);
+    no(); await sleep(100);
+    const gone = e.stand.sent.some((x) => x.method === 'Fetch.continueRequest' && x.p.requestId === id), later = await e.press('signins', {});
+    is(`the browser goes while a late write is being asked about, ${how}: it never leaves, ${how === 'it is lost' ? '' : 'it is stopped before the browser is told to close, '}nothing throws, and the no is still said`,
+       [false, true, '', true], [gone, how === 'it is lost' ? true : at > 0 && at < closing, threw, LATER.test(`${r.text} ${later.text}`)]);
+  });
+}
+for (const [ms, when] of [[1500, 'after the press was answered'], [300, 'in its first second']]) {
+  row(async () => {
+    // Chrome lets go what a tab held back when the tab goes: measured in a real one, and no answer of ours stops it.
+    let no, threw = '';
+    const e = await engine({ frames: 1, check: (x) => (x.sent ? new Promise((r) => { no = () => r(held(x)); }) : { verdict: 'allow' }) });
+    process.on('unhandledRejection', (x) => { threw = String(x); });
+    let id = '';
+    after(e, [ms, () => { id = order(e, '/order', 'Fetch', 'S1'); }]);
+    const press = e.press();
+    await until(() => no);
+    e.stand.gone('S1'); e.stand.gone('S0'); e.stand.event('Target.targetDestroyed', { targetId: 'T0' });
+    await sleep(50); no();
+    const said = `${(await press).text} ${(await e.press('tabs', {})).text}`;
+    is(`the page closes its tab while its write is being asked about, ${when}: nothing of ours lets it through, nothing throws, and it is said that it may have reached the site, never that it was stopped`,
+       [false, '', true, false], [e.stand.sent.some((x) => x.method === 'Fetch.continueRequest' && x.p.requestId === id), threw, /after your click on button "Save", closed while it was being asked about\. The browser lets such a write go, so it may have reached the site/.test(said), /stopped before it left/.test(said)]);
+  });
+}
+row(async () => {
+  const e = await engine({ check: held });
+  after(e, [2000, () => order(e)]);
+  await e.press();
+  await until(() => e.asked.some((x) => x.did?.stopped));
+  is('the owner is told of it as of one stopped in the press\'s own time', [[{ method: 'POST', where: `${SITE}/order` }], 'held'], [e.did()?.stopped, e.did()?.stop]);
+});
+
+row(async () => {
+  // The answer has come, and the tab goes before the browser has said that the write is stopped.
+  const e = await engine({ frames: 1, check: held });
+  e.stand.hold((m) => m === 'Fetch.failRequest', 300, { times: 1, then: () => { e.stand.gone('S1'); } });
+  after(e, [1500, () => order(e, '/order', 'Fetch', 'S1')]);
+  await e.press();
+  await sleep(1000);
+  const { text } = await e.press('tabs', {});
+  is('… nor when it closes after the answer, as the write is being stopped', [true, false], [/may have reached the site/.test(text), /stopped before it left/.test(text)]);
+});
+
+// ── a page that went somewhere after it was read ─────────────────────────────────────────────────
+// The window can stay open for longer than the second after which the page is read. It asks for something every
+// 0.4 s for 4 s here, and starts for another page at 2.5 s.
+for (const [what, lands1, words, effect] of [['arrives at 3 s', 3000, /The page went to \S+\/next\./, 'navigated'], ['has not arrived when the press is answered', 0, /on its way somewhere and had not arrived/, 'unknown']]) {
+  row(async () => {
+    const e = await engine();
+    after(e, ...Array.from({ length: 11 }, (_, i) => [i * 400, () => e.stand.request('GET', `${SITE}/part/${i}`)]), [2500, () => leaves(e.stand)], ...(lands1 ? [[lands1, () => lands(e.stand, `${SITE}/next`)]] : []));
+    const r = await e.press();
+    is(`a page that goes on asking for things, and starts for another page that ${what}: said, never that nothing changed`, [false, true, false, effect, true], [r.error, words.test(r.text), NOTHING.test(r.text), e.did()?.effect, r.ms < 6000]);
+  });
+}
 
 await Promise.all(checks.map((f) => f().catch((e) => is('the row ran to its end', '', `${f.toString().slice(0, 120)}: ${String(e && e.stack || e).slice(0, 300)}`))));
 process.stdout.write(`${rows.join('\n')}\n`);
