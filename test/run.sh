@@ -32491,7 +32491,7 @@ else
 fi
 rm -rf "${SWC_D:?}"
 
-# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at both widths, in each of the eight
+# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at both widths, in each of the nine
 # places that hold one: covered it takes no answer, by tap or by key, and it waits 1.5 s once what covered it
 # goes. Watched red on the client that only waited as a request came up, more than 90 of these 123 rows: the
 # second tap on a secret's Decline or Save gave the Yes under the button, and the key 1 gave it out of sight.
@@ -32505,7 +32505,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
 else
   is "covered wait helper ran headlessly" "0" "$rc"
   cwc_n="$(grep -c "$US" "$CWC_D/rows" || true)"
-  is "...and produced its rows (it prints 123)" "yes" "$([ "${cwc_n:-0}" -ge 123 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 133)" "yes" "$([ "${cwc_n:-0}" -ge 133 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWC_D/rows"
@@ -32534,6 +32534,26 @@ else
   done < "$CWP_D/rows"
 fi
 rm -rf "${CWP_D:?}"
+
+# WHAT A PAGE HEARS AND KEEPS (test/helpers/covered-wait-check.mjs, its third part). The Requests page answers
+# with one tap, and took the second tap of a finger on the card that slid under it. A review's a and r, or its q,
+# answered nothing, by how it was opened: only the handler mounted last was asked. A letter typed with a panel
+# over a chat went into the message under it. A note with no mark said Saved and was dropped, twice: by the
+# page and by the server (that half is reviews-api-check's).
+group "the Requests page answers only a tap that is meant, a review hears its keys however it was opened, and a note is kept"
+CWH_D="$(mktemp -d "$TEST_RUNS.$$.pagehears.XXXXXX")"
+PART=page node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWH_D/rows" 2> "$CWH_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWH_D/err"; then
+  skip "what a page hears and keeps" "no chrome to render it in"
+else
+  is "page helper ran headlessly" "0" "$rc"
+  cwh_n="$(grep -c "$US" "$CWH_D/rows" || true)"
+  is "...and produced its rows (it prints 44)" "yes" "$([ "${cwh_n:-0}" -ge 44 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CWH_D/rows"
+fi
+rm -rf "${CWH_D:?}"
 
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the

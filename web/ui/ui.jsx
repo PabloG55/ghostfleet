@@ -258,8 +258,8 @@ export function useRequest(scope, key, active = true) {
 // place, one that moves up because the one above it was answered: each puts its Yes under a finger that
 // was already tapping something else. Live at once, that Yes was given to a command nobody had read:
 // 90 taps on one spot answered five requests in the list, one after the other. So every place that
-// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, and in ghosts.jsx a
-// ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
+// takes an answer (asks.jsx, session.jsx, assistant.jsx, enrol-notice.jsx, secrets.jsx, queue.jsx, and in
+// ghosts.jsx a ghost's cards and the offer of a shared one) asks this first. The native client has the same wait with the
 // same two numbers.
 //   `place` is what the answers stand for and stand among; null while they are not on screen. A new one
 // waits ARRIVE_MS, and SETTLE_MS when it takes the place of another one that was there a moment ago:
@@ -297,7 +297,7 @@ const ARRIVE_MS = 700, SETTLE_MS = 1500;
 // Less than this is a font landing or a rounding, and puts no other button under a finger. It adds up:
 // a card is measured from where it stood when it last moved.
 const STIR_PX = 4;
-/** What a chat gives the cards in it: `box` its scroller, `ours` the offset it last set itself, `cards`
+/** What a chat, or the Requests page, gives the cards in it: `box` its scroller, `ours` the offset it last set itself, `cards`
  *  the ones that want to hear that something may have moved them, `last` the card answered last. */
 export const Around = createContext(null);
 // Where a card's buttons stand on the screen, as laid out: a row that is easing in, or swiped, is drawn a

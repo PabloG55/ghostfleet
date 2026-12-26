@@ -43,6 +43,9 @@ try {
     localStorage.setItem('gf.base','fixtures');
     const q = new URLSearchParams(location.search);
     window.__account = q.get('account'); window.__calls = []; window.__opens = 0;
+    // What was on the screen as the device was written down as offered.
+    const put = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) { if (k === '${OFFERED}') window.__offeredOver = document.querySelector('.modal.sheet h2')?.textContent || 'no sheet'; return put.call(this, k, v); };
     if (q.get('lang')) localStorage.setItem('gfw.lang', q.get('lang'));
     // signin=hold: the sign-in never answers (the sheet's "starting"); signin=no-start and the other
     // reasons: refused as the machine refuses, 409 with its reason; signin=other: refused with none.
@@ -132,7 +135,7 @@ try {
     is(`${width}: ...Open is Claude's own page, in a new tab, and Later puts it off`,
        [true, '_blank', true, true, false], [/^https:\/\/claude\.com\/cai\/oauth\/authorize\?/.test(read.href || ''), read.target, /noopener/.test(read.rel || ''), read.later, read.overflow]);
     await shot(`${width}-first-open`);
-    is(`${width}: ...and it is written down as offered on this device`, '1', read.offered);
+    is(`${width}: ...and it is written down as offered on this device, once it is on the screen and not before`, ['1', 'Sign in to Claude'], [read.offered, await browser.evaluate(() => window.__offeredOver)]);
     await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet button')].find(b => b.textContent.trim() === 'Later').click());
     await sleep(400);
     is(`${width}: Later closes it`, null, await sheet());

@@ -77,13 +77,14 @@ try {
     }
     await sleep(250);
   }
-  // The centre of the first `sel` inside a card whose text has `card`, whose own text starts with `text`.
+  // The centre of the first `sel` inside a card whose text has `card`, whose own text starts with `text`, once
+  // it takes a tap: an answer that has just come up waits (ui.jsx useStill).
   // A wheel before the scroll, as a hand would: until one, the page holds the place its entry was left
   // at (web/ui/history.js) and moves the button back out from under the tap.
   const centreOf = (sel, text = '', card = '') => b.evaluate((s, tx, cd) => {
     const scope = cd ? [...document.querySelectorAll('.foryou-card')].filter(c => c.textContent.includes(cd)) : [document];
     const n = scope.flatMap(c => [...c.querySelectorAll(s)]).find(x => !tx || x.textContent.trim().startsWith(tx));
-    if (!n) return null;
+    if (!n || n.getAttribute('aria-disabled') === 'true') return null;
     dispatchEvent(new Event('wheel'));
     n.scrollIntoView({ block: 'nearest' });
     const r = n.getBoundingClientRect();

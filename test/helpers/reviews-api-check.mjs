@@ -23,7 +23,7 @@
 import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const US = '\x1f';
@@ -102,7 +102,7 @@ const auth = { authorization: `Bearer ${a.token}` };
 const get = (p, headers = {}) => request(base, 'GET', p, { headers: { ...auth, ...headers } });
 const post = (p, body) => request(base, 'POST', p, { headers: { ...auth, origin: base }, body });
 const switchTo = (v) => fs.writeFileSync(path.join(expDir, 'shots.enabled'), v + '\n');
-const W = path.join(home, '.claude', 'fleet', 'shots');
+const W = path.join(home, '.claude', 'fleet', 'shots'), PP = path.join(home, '.claude-personal', 'fleet', 'shots');
 
 // ── off is gone ───────────────────────────────────────────────────────────────
 switchTo('off');
@@ -225,6 +225,32 @@ is('a flow verdict that is neither approve nor reject is a 400', 400,
    (await post('/api/shots/verdict', { profile: 'work', run: 'sign-in-flow', flow: { v: 'maybe' } })).status);
 const sv = await post('/api/shots/verdict', { profile: 'personal', run: '2026-03-04_09-00-00', state: { 1: { v: 'ok', note: '' }, 2: { v: 'problem', note: 'the link is dead' } } });
 is('a stills run takes a verdict per step', '200:1 problem', `${sv.status}:${sv.json?.state?.label}`);
+// A NOTE WITHOUT A MARK: the page has said "Saved" under it. In the file, in the next read, and no verdict.
+const noted = async (run, body) => {
+  const r = await post('/api/shots/verdict', { profile: 'personal', run, ...body });
+  const read = (await get(`/api/shots/run?profile=personal&run=${run}`)).json?.run;
+  return [r.status, r.json?.state?.text, JSON.parse(fs.readFileSync(path.join(PP, run, 'verdict.json'), 'utf8')), read?.verdict, read?.state?.text, check(path.join(PP, run))];
+};
+const STILLS = '2026-03-04_09-00-00', AS_NOTE = { v: '', note: 'the label is cut' };
+is('a note on a step without a mark is kept, read back, and marks nothing: --check still refuses',
+   [200, '2 unreviewed', { 2: AS_NOTE }, { 2: AS_NOTE }, '2 unreviewed', 1], await noted(STILLS, { state: { 2: AS_NOTE } }));
+is('...beside a step that has its mark', [200, '1 unreviewed', { 1: { v: 'ok', note: '' }, 2: AS_NOTE }],
+   (await noted(STILLS, { state: { 1: { v: 'ok', note: '' }, 2: AS_NOTE } })).slice(0, 3));
+is('...and a step with neither is not in the file', [200, { 2: AS_NOTE }],
+   (await noted(STILLS, { state: { 1: { v: '', note: ' ' }, 2: AS_NOTE } })).filter((_, i) => i === 0 || i === 2));
+// ...and whoever asks the gate reads it there, beside "not reviewed": the same exit code, with it and without.
+const gate = async (profile, run, body) => {
+  await post('/api/shots/verdict', { profile, run, ...body });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'fleet-shots.mjs'), '--check', path.join(profile === 'work' ? W : PP, run)],
+    { encoding: 'utf8', env: { ...process.env, CLAUDE_FLEET_EXPERIMENTAL_DIR: expDir } });
+  return [r.status, r.stdout.split('\n').filter(l => /^unreviewed|NOT approved/.test(l))];
+};
+const step2 = JSON.parse(fs.readFileSync(path.join(PP, STILLS, 'manifest.json'), 'utf8')).steps[1].name, LINE = `unreviewed  2. ${step2}`, FLOW = 'fleet-shots: NOT approved — the flow has not been reviewed';
+const one = { 1: { v: 'ok', note: '' } }, few = 'fleet-shots: NOT approved — 0 problem, 1 unreviewed, 0 flagged by the run itself';
+is('--check prints a note without a mark beside "not reviewed", of a step and of a recording, and nothing there without one; it refuses all four',
+   [[1, [`${LINE} — the label is cut`, few]], [1, [LINE, few]], [1, [`${FLOW} — too fast`]], [1, [FLOW]]],
+   [await gate('personal', STILLS, { state: { ...one, 2: AS_NOTE } }), await gate('personal', STILLS, { state: one }),
+    await gate('work', 'sign-in-flow', { flow: { v: '', note: 'too fast' }, chapters: {} }), await gate('work', 'sign-in-flow', { flow: { v: '' }, chapters: {} })]);
 is('...a state of nothing usable is refused', 400, (await post('/api/shots/verdict', { profile: 'personal', run: '2026-03-04_09-00-00', state: { 1: { v: 'yes' } } })).status);
 is('a verdict on a run that walks up is a 404', 404, (await post('/api/shots/verdict', { profile: 'work', run: '..', flow: { v: 'approve' } })).status);
 is('a GET is not a verdict', 405, (await get('/api/shots/verdict')).status);
@@ -233,7 +259,7 @@ is('a verdict from another origin is refused', 403,
 let audit = [];
 try { audit = fs.readFileSync(auditFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch {}
 const vrows = audit.filter(r => r.verb === 'shots_verdict');
-is('every saved verdict is on the audit chain, with who and which run', '3:work/sign-in-flow:yes',
+is('every saved verdict is on the audit chain, with who and which run', '10:work/sign-in-flow:yes',
    `${vrows.length}:${vrows[0]?.subject}:${vrows.every(r => r.client === a.clientId) ? 'yes' : 'no'}`);
 // THE TICKET DIES WITH THE CLIENT: asked of fleet-serve per request, so a revoke lands on a
 // running daemon. Last, because it takes the client with it.
