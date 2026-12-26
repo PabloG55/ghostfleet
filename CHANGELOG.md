@@ -6,11 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
-**vite, which builds the phone's client, moves to 8.3.8.** That closes a critical advisory against its development
-server (remote code execution when the server can be reached from the network). ghostfleet never starts that
-server, so nobody was exposed. Updating the usual way leaves you nothing to do: the installer, and so
-`ghostfleet update`, installs the new packages before it builds. Only a bare `cf-sync` in a clone built with npm
-or an older pnpm stops, copies nothing and prints the command to run.
+**A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
+ends some sessions properly, and those had no card anywhere: not on the grid, not on the phone, not in
+`fleet-list`. You had to remember the name. They now get the same lost card, for the same seven days, and pressing
+it reopens them. A session you ended yourself does not: `/exit`, a stop, a sleep, a restart and a switch of agent
+leave no card, and neither does an end nobody can explain. It counts from this version on. And one status file cut
+short, by a power cut say, no longer stops `fleet-restart` from reading the others.
 
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
@@ -34,6 +35,14 @@ a ghost a teammate shares.
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
 sheet over it goes, however it goes, it waits 1.5 seconds like one that has just come up.
+
+**Nor does one under the menu, the assistant or the list of tasks.** On a phone those three are drawn over the
+page, and a permission request can come up under them: the tap that shut the menu and one more on the same spot
+said yes to it, and so did the key 1. Now it takes nothing until the panel goes, and then waits 1.5 seconds. It
+no longer takes the keyboard from the box you are typing in either: it takes it once it is on top. A question such
+as "Stop the session" that another sheet comes up over takes neither `y` nor a tap until that goes and 1.5 seconds
+more; one you have just opened still takes both at once. `a` and `r` answer a review only when no panel hides it,
+and Esc closes the one on top and leaves the one under it for you to read.
 
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
@@ -164,6 +173,12 @@ never a reason to ask for your mouse; a drop-down still is. A ghost with a brows
 using that one, and yours only when you ask for it. **This one changes the screen helper**, so
 after the update each Mac with Use the screen sets up Ghostfleet Screen again, and turns its two macOS
 switches off and on, once.
+
+**vite, which builds the phone's client, moves to 8.3.8.** That closes a critical advisory against its development
+server (remote code execution when the server can be reached from the network). ghostfleet never starts that
+server, so nobody was exposed. Updating the usual way leaves you nothing to do: the installer, and so
+`ghostfleet update`, installs the new packages before it builds. Only a bare `cf-sync` in a clone built with npm
+or an older pnpm stops, copies nothing and prints the command to run.
 
 **Several reviewed PRs through one CI run.** `fleet-batch 11 12 13` says which of them can go together,
 and `--go` tests them as one, on a throwaway branch and a draft PR, so a queue of small PRs no longer

@@ -1,9 +1,10 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { useAgent, place, tickOff } from './agent.js';
 import { plainText } from './voice.js';
 import { go } from './history.js';
 import { t, locale } from './i18n.js';
 import { Icon } from './icon.jsx';
+import { useCover } from './ui.jsx';
 import { worded } from './i18n.js';
 
 // Everything asked of the assistant and where it stands. It is beside whatever page is open, so
@@ -64,8 +65,10 @@ export function TaskRail({ projects, onClose }) {
   const S = useAgent();
   const list = shown(S);
   const replied = list.filter(x => x.status === 'replied').length;
+  const panel = useRef(null);
+  useCover(panel);
   return (
-    <aside class="rail" aria-label={t('task.title')}>
+    <aside ref={panel} class="rail" aria-label={t('task.title')}>
       <header class="rail-head">
         <b>{t('task.title')}</b><span class="n">{list.length}</span>
         <span class="grow" />

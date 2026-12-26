@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Fragment, cloneElement } from 'preact';
 import { Ship } from './fleet.jsx';
-import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, useRequest, useStill, Around, sinceTs, ago } from './ui.jsx';
+import { STATUS, statusOf, StatusPill, Btn, SendBtn, usePoll, toast, Markdown, Confirm, Modal, onTop, useRequest, useStill, Around, sinceTs, ago } from './ui.jsx';
 import { Skeleton } from './skeleton.jsx';
 import { render as renderAnsi } from '../ansi.js';   // the phone client's own, not a copy
 import { useFleet, useSlot } from './adapter.jsx';
@@ -1178,11 +1178,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   useEffect(() => () => setReply(null), [dkey]);
   useEffect(() => {
     if (!reply) return undefined;
-    // Esc anywhere but another field or an open layer: a list (select.jsx) takes its own Esc
-    // first, and a sheet or dialog (ui.jsx Modal) closes on it without saying so, so its Esc is
-    // read here as the sheet's whenever one is up.
+    // Esc anywhere but another field or an open layer: a list (select.jsx) and a sheet or dialog
+    // (ui.jsx Modal) take their own Esc, and one drawn over the composer hides the reply it would drop.
     const key = (e) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('.scrim')) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !onTop(composer.current)) return;
       if (e.target !== composer.current && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
       e.preventDefault(); setReply(null);
     };
