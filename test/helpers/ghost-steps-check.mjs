@@ -456,7 +456,10 @@ const DRAWN = () => PAD(['Save', 'Draw', 'Draw 2'], { of: { Draw: { ways: [] }, 
     const put = (m) => p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
     const desk = () => { try { return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
     return { p, seen, desk, put, call: (id, name, args) => { put({ id, method: 'tools/call', params: { name, arguments: args } }); return new Promise(r => waiting.set(id, r)); },
-      list: (id) => { put({ id, method: 'tools/list' }); return new Promise(r => waiting.set(id, r)); }, bgs: () => desk().filter(j => j.op === 'bg').length, left: () => desk().findLast(j => j.left)?.left[0], exited: new Promise(r => p.on('exit', r)) };
+      list: (id) => { put({ id, method: 'tools/list' }); return new Promise(r => waiting.set(id, r)); }, bgs: () => desk().filter(j => j.op === 'bg').length, left: () => desk().findLast(j => j.left)?.left[0], exited: new Promise(r => p.on('exit', r)),
+      // The desk is the tool's child, not this check's, and it writes what it was left with as it goes: that can be
+      // after the tool has exited. Until its process is gone it can still write into the folder removed below.
+      deskGone: () => until(() => { const pid = desk()[0]?.pid; if (!pid) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }) };
   };
   const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise(r => setTimeout(r, 10)); };
   const w = { window: 'New client' };
@@ -470,19 +473,20 @@ const DRAWN = () => PAD(['Save', 'Draw', 'Draw 2'], { of: { Draw: { ways: [] }, 
     const n = m.bgs(), r = await m.call(4, 'tree', w);
     is('Stop in the ghost\'s chat takes its calls back: the steps end at the press that was on its way, a call waiting behind them is never made, and the next one is', [STEPS_MAX, true, false, true, true],
        [offered?.inputSchema.properties.steps.maxItems, m.bgs() - n <= 1, m.seen.includes(3), /step 1 of 2/.test(words(r)), m.desk().filter(j => j.op === 'bg').every(j => j.route !== 'invoke')]);
-    m.p.stdin.end(); await m.exited;
+    m.p.stdin.end(); await m.exited; await m.deskGone();
   })(), (async () => {
     const m = start('end');
     m.call(2, 'steps', { ...w, steps: [...FILL, click('Next'), TREE] });
     await until(() => m.bgs() >= 1);
     const n = m.bgs(); m.p.stdin.end(); const code = await m.exited;
-    // The desk writes what it was left with as it goes, which can be a moment after the tool has.
-    await until(() => m.left());
+    await m.deskGone();
     is('… and so does the end of its session: no step after it, and the screen given back', [0, true, 1, true], [code, m.bgs() - n <= 1, m.left()?.page, m.desk().some(j => j.op === 'release')]);
   })()]);
   server.close();
 }
 
-fs.rmSync(tmp, { recursive: true, force: true });
+// The rows first, and a removal that fails says nothing: they are what was measured, and test/run.sh removes
+// the folder these are in after it has read them. Thrown before the rows, one leftover file lost every one.
 console.log(rows.join('\n'));
+try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
 process.exit(0);

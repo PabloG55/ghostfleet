@@ -89,9 +89,11 @@ if (ask === 'at') {
   let was = sel(read()), said = 'kept';
   for (let n = 0; was !== title && said === 'kept'; n++) {
     tmux('send-keys', key);
-    // The selection and the frame are read from one capture, which may still be the frame before.
+    // The selection and the frame are read from one capture, which may still be the frame before, or one
+    // half drawn: the new selection on top and the old cards under it. So the capture taken is the first
+    // that moved AND fits, and one that moved and never fits is what the last capture of the six seconds says.
     const look = (s) => `${sel(s)}\n${fits(s)}`, moved = (g) => !g.startsWith(`${was}\n`) && !g.startsWith('none\n');
-    let got = await until(look, moved, 6000);
+    let got = await until(look, (g) => moved(g) && g.endsWith(`\nok ${count}`), 6000);
     if (!moved(got)) got = await settled() ? look(read()) : 'none\nno key is answered';
     const [now, fit] = got.split('\n');
     if (now === was || now === 'none' || fit !== `ok ${count}`) said = `after '${was}': selected ${now}, ${fit}`;
