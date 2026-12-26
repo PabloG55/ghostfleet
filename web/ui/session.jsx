@@ -15,6 +15,7 @@ import { useTranscript } from './transcript.js';
 import { useReading, toggleRead, stopRead, useSpeakMode } from './chatvoice.js';
 import { draftKey, draftText, draftFiles, lostFiles, keepDraft, seenLost, sentDraft } from './drafts.js';
 import { useWake, ASLEEP_FAILED } from './wake.jsx';
+import { arrivedAt, lookFailed } from './sent.js';
 import { outbox, onOutbox, post, retry, reconcile, settle, fill, discard, wasNote } from './outbox.js';
 import { hearNote } from './voice.js';
 import { useVoiceNote, keepNoteAudio, noteAudio, forgetNoteAudio, mmss } from './voicenote.jsx';
@@ -1340,9 +1341,19 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     sentAt.current = Date.now(); setSends(n => n + 1);
     return sent.done;
   };
+  // AGAIN ONLY IF IT IS NOT THERE: "not sent" is also what a message says when it arrived and its answer was
+  // lost. Looked for first (sent.js); a look that fails leaves it as it was, not sent, and says so. A voice
+  // note with no words yet never left.
+  const unlessThere = (run) => async (it) => {
+    try { if (await arrivedAt(fleet, project, name, it.message, it)) { refresh(); return {}; } }
+    catch (e) { toast(lookFailed(e), 'bad'); return null; }
+    return run(it);
+  };
   const resend = (id) => {
     const it = outbox(dkey).find(i => i.id === id);
-    if (it) retry(dkey, id, tr.page, it.voice ? noteRun : sender(it.message, it.after));
+    if (!it) return;
+    const run = it.voice ? noteRun : sender(it.message, it.after);
+    retry(dkey, id, tr.page, it.message ? unlessThere(run) : run);
   };
   // A VOICE NOTE: in the chat at once, heard by the machine, then sent as the words it heard — an
   // ordinary message, in its turn among the others (the outbox sends one at a time, in order). Its

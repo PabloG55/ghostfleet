@@ -32,6 +32,7 @@ import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
 import { ghostWaits, awayHosts } from './ghost-waits.js';
 import { ALL, GHOSTS, projectKey, itemProject, projectChips, projectShare, countedSignIns, stoppedIn, stoppedChips, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
 import { Icon } from './icon.jsx';
+import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
 import { t } from './i18n.js';
 import { PhoneScreen, ScreenRead, joinMeta } from './phone-screen.jsx';
 export const replyText = (row, text) => `Re your ledger item ${row.id}: "${row.text}"\n\n${String(text || '').trim()}`;
@@ -59,6 +60,8 @@ const answeredIn = (store) => slot(store, 'queue.answered', () => new Map());
 // numbers start again with a new master, and its 3 is another question.
 const sendingIn = (store) => slot(store, 'queue.sending', () => new Map());
 const draftsIn = (store) => slot(store, 'queue.drafts', () => new Map());
+// Answers whose own answer was lost, by item and words, and when each was first given.
+const lostIn = (store) => slot(store, 'queue.lost', () => new Map());
 const watchersIn = (store) => slot(store, 'queue.watchers', () => new Set());
 const NO_DRAFT = { typed: '', error: '' };
 // What an item's answers stand for (useStill): its words too, as above.
@@ -89,18 +92,28 @@ export function useQueue(live = true) {
   // list that its session never heard about.
   //   NOTHING WAITS FOR IT, AND NOTHING IS SENT AGAIN BY ITSELF. A send that fails brings the card back
   // with what was typed. One with no answer (`unconfirmed`: the line dropped, a timeout) may have been
-  // delivered, so it is said as that and not as a failure. True when it went and the list agrees.
+  // delivered, so it is said as that and not as a failure; and the same words given again are looked for in
+  // the session first (sent.js): there already, only the item is marked. A look that fails sends and marks
+  // nothing. True when it went and the list agrees.
   const answer = async (r, said, option) => {
     if (sending(r)) return false;
     const session = r.session || 'master', key = keyOf(r), typed = draft(r).typed;
     sendingIn(store).set(key, r.text); keep(r, { error: '' });
     toast(t('phone.answerSending'));
     const done = () => { sendingIn(store).delete(key); changed(); };
-    try { await fleet.act('fleet_send', { project: itemProject(r), session, prompt: replyText(r, said) }); }
-    catch (e) {
-      const error = t(e.unconfirmed ? 'phone.answerUnconfirmed' : 'phone.answerFailed', { why: e.message });
-      keep(r, { error }); toast(error, 'bad'); done(); return false;
+    const back = (error) => { keep(r, { error }); toast(error, 'bad'); done(); return false; };
+    const prompt = replyText(r, said), lost = lostIn(store), it = `${key} ${prompt}`, now = Math.floor(Date.now() / 1000);
+    let there = 0;
+    if (lost.has(it)) {
+      try { there = await arrivedAt(fleet, itemProject(r), session, prompt, { since: lost.get(it) - SKEW_S }); }
+      catch (e) { return back(lookFailed(e)); }
     }
+    try { if (!there) await fleet.act('fleet_send', { project: itemProject(r), session, prompt }); }
+    catch (e) {
+      if (e.unconfirmed && !lost.has(it)) lost.set(it, now);
+      return back(t(e.unconfirmed ? 'phone.answerUnconfirmed' : 'phone.answerFailed', { why: e.message }));
+    }
+    lost.delete(it);
     let marked = true;
     if (yours(r)) {
       try { await fleet.act('fleet_ledger', { project: itemProject(r), session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said }); }

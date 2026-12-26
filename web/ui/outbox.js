@@ -82,8 +82,12 @@ export function post(key, { message, after = false, page, voice = false, secs = 
 }
 export const fill = (key, id, message) => patch(key, id, { message });
 export const discard = (key, id) => put(key, outbox(key).filter(i => i.id !== id));
+// What the conversation held is still what it held at the FIRST try: written again here, a first try that did
+// arrive was counted among the older messages, and neither the chat nor the look before a second send (sent.js)
+// took it for this one.
 export function retry(key, id, page, run) {
-  patch(key, id, { state: 'sending', at: Date.now(), ...seenOf(page) });
+  const first = outbox(key).find(i => i.id === id);
+  patch(key, id, { state: 'sending', at: Date.now(), ...(first?.seen ? {} : seenOf(page)) });
   return deliver(key, id, run);
 }
 function deliver(key, id, run) {
