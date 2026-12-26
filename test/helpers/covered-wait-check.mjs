@@ -319,11 +319,13 @@ try {
         is(`${P}, Explain: the explanation arrives over the options, the first frame with it draws them waiting, and they wait 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
         await requests([A]); await ready(); await explain(); await ready(); await settled(); const option = await middle(ASKED);
         const x = await steady(async () => {
-          await requests([A]); await ready(); await explain();
-          for (let i = 0; i < 4 && !(i && await there('.explain-text')); i++) if (!await drum(option)) return null;
+          // From when the option's place is the sheet's: on a phone it slides up, and a tap before that is on the
+          // dark, which closes it. An answer closes it too, and is said as one, not as a finger with nothing under it.
+          await requests([A]); await ready(); await explain(); await until((p) => !!document.elementFromPoint(p.x, p.y)?.closest('.modal'), option);
+          for (let i = 0; i < 4 && !(i && await there('.explain-text')); i++) if (!await drum(option)) { const early = await all(); return early.length ? { answered: early, one: 'answered by then' } : null; }
           return { answered: await all(), one: await there('.explain-text') ? await once() : 'no explanation' };
         });
-        is(`${P}, Explain: 45 taps where an option stands, as the sheet comes up and the explanation arrives, answer nothing, and one after a pause answers, once`, [[], ['under=a']], [x.answered, x.one]);
+        is(`${P}, Explain: 45 taps where an option stands, from when the sheet is there and as the explanation arrives, answer nothing, and one after a pause answers, once`, [[], ['under=a']], [x.answered, x.one]);
         // The Reply window's Send, with something to send.
         const SEND = '.modal footer .btn', reply = async (words) => { await b.evaluate(() => { [...document.querySelectorAll('.foryou-actions .btn')].at(-1).click(); return true; }); await must('the box', () => !!document.querySelector('.modal textarea'));
           if (words) await b.evaluate((v) => { const n = document.querySelector('.modal textarea'); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); return true; }, words); };
