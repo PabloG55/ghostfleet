@@ -150,7 +150,7 @@ const init = (keep) => `(() => {
   const T = window.__log = [], at = () => Math.round(performance.now()), ids = new WeakMap(); let n = 0, frames = 0, last = 0;
   const id = (x) => { if (!ids.has(x)) ids.set(x, ++n); return '#' + ids.get(x); };
   window.__called = (x) => { if (!x) return 'nothing'; const c = x.closest('.pchip') || x; return c.tagName.toLowerCase() + '.' + String(c.getAttribute('class') || '').trim().split(/\\s+/).join('.') + id(c) + (c.matches('.pchip') ? (c.getAttribute('aria-disabled') ? ' dimmed' : ' live') : ''); };
-  window.__state = () => 'the browser says ' + Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get.call(document) + ', ' + frames + ' frames, the last ' + Math.round(performance.now() - last) + ' ms ago';
+  window.__state = () => 'the browser says ' + Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get.call(document) + ', ' + frames + ' frames, the last ' + Math.round(performance.now() - last) + ' ms ago' + (matchMedia('(prefers-reduced-motion: reduce)').matches ? ', less motion asked for' : '');
   window.__drawn = () => frames;
   const tick = () => { frames++; last = performance.now(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
   for (const e of ['pointerdown', 'pointerup', 'pointercancel', 'click']) addEventListener(e, (x) => T.push(at() + ' ' + e + ' at ' + window.__called(x.target) + (x.isTrusted ? '' : ' (passed on)')), true);
@@ -158,7 +158,7 @@ const init = (keep) => `(() => {
   const put = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'gf.tasks') try { T.push(at() + ' the list: ' + JSON.parse(v).map(t => t.status).join(' ')); } catch {} return put.call(this, k, v); };
   // A first frame that is late, as on a phone that draws slowly: __late ms more until a change of screen is drawn.
   const start = Document.prototype.startViewTransition;
-  if (start) Document.prototype.startViewTransition = function (f) { return start.call(this, async () => { await f(); if (window.__late) await new Promise(r => setTimeout(r, window.__late)); }); };
+  if (start) Document.prototype.startViewTransition = function (f) { window.__moves = (window.__moves || 0) + 1; return start.call(this, async () => { await f(); if (window.__late) await new Promise(r => setTimeout(r, window.__late)); }); };
   let hidden = false;
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
@@ -174,7 +174,10 @@ const init = (keep) => `(() => {
   };
 })();`;
 
-async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () => {} }, run) {
+//   MOTION IS ASKED FOR, NEVER INHERITED. A macOS runner's Chrome says that its reader wants less of it, motion.js then makes
+// a change of screen at once, and there is no first frame to wait for: four rows of `early` were red there on a client that
+// was right.
+async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () => {}, motion = 'no-preference' }, run) {
   const d = await server();
   setup(d.st, d);
   let b = null;
@@ -183,6 +186,7 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
     b = await windowOfItsOwn();
     await b.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: phone });
     await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
     if (SLOW > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: SLOW });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: init({ 'gfw.lang': 'en', 'gfw.rail': '0', 'gfw.asOpen': '0', 'gfw.voiceOut': 'false', ...keep }) });
     await b.call('Page.navigate', { url: `${d.base}/${at}` });
@@ -274,6 +278,7 @@ const RUN = {
   // long as a slow machine takes, so it is held open here (__late) and tapped in the middle.
   async early() {
     const list = [task('check the invoice export')];
+    const clicks = (o) => o.b.evaluate(() => __log.filter(x => / click at button\.pchip/.test(x)).length);
     const away = async (o, hash, p) => {
       await o.b.evaluate((h) => { window.__late = 700; location.hash = h; }, hash);
       return !!(await o.until(([x, y]) => document.elementFromPoint(x, y) === document.documentElement, p, 3000));
@@ -290,9 +295,19 @@ const RUN = {
         if (!straddles) await go();
         await o.press(at, finger, straddles ? go : null);
         await o.wait(() => o.st.sent.length, 5000); await sleep(900);
-        is(`${name}: a place tapped before the page beside it has drawn its change is one click on it, and sends the request, once`, [true, 1, ['acme-web/master']], [shut, await o.b.evaluate(() => __log.filter(x => / click at button\.pchip/.test(x)).length), o.st.sent.map(x => x.to)]);
+        is(`${name}: a place tapped before the page beside it has drawn its change is one click on it, and sends the request, once`, [true, 1, ['acme-web/master']], [shut, await clicks(o), o.st.sent.map(x => x.to)]);
       });
     }
+    // A reader who asked for less motion gets the change at once, with no moment closed to a tap: the page changes between
+    // the press and the release, nothing is animated, and there is nothing for motion.js to pass on.
+    await scenario('early, less motion', { size: [1500, 850], at: '#/p/acme-api', keep: { ...RAIL, 'gf.tasks': list }, motion: 'reduce' }, async (o) => {
+      await openRail(o);
+      const at = await ready(o, 'check the invoice', 'acme-web'), title = () => o.b.evaluate(() => document.querySelector('.main h1')?.textContent || '');
+      const was = await title(); let now = '';
+      await o.press(at, false, async () => { await o.b.evaluate(() => { location.hash = '#/activity'; }); now = await o.wait(async () => { const n = await title(); return n !== was && n; }, 3000); });
+      await o.wait(() => o.st.sent.length, 5000); await sleep(900);
+      is('less motion asked for: a place tapped as the page beside it changes, at once, is one click on it too, and sends the request, once', ['Activity', 0, 1, ['acme-web/master']], [now, await o.b.evaluate(() => window.__moves || 0), await clicks(o), o.st.sent.map(x => x.to)]);
+    });
     // The home page's line about notifications is drawn with the change, and "Not now" takes it away.
     await scenario('early, the page itself', { size: [1500, 850], at: '#/activity', keep: RAIL }, async (o) => {
       const line = () => o.spot('.main .btn', 'Not now');

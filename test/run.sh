@@ -40140,7 +40140,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "sends-once-check ran"           "0" "$socrc"
     is "...without complaining"         ""  "$(head -2 "$SOC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 77 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 78 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
       is "$name" "$want" "$got"
