@@ -10,7 +10,8 @@
 // Two ways in. As a module: `new Desk({ app, now, sleep })`, with the check's own clock, so four seconds
 // of waiting take none. As a program: the helper that mcp/ghost-screen.mjs starts
 // (GHOSTFLEET_SCREEN_HELPER), on the real clock, for test/helpers/ghost-speed.mjs. $DESK_APP names the app,
-// and $DESK_LOG, when set, gets each request and, at the end, what the app was left holding.
+// and $DESK_LOG, when set, gets each request and, at the end, what the app was left holding, each line with
+// this process's pid.
 //
 // It speaks as the Windows half does, so nothing here asks this machine about itself. WHAT A REQUEST COSTS
 // (COST) IS MADE UP: no real window was timed. Only the wait after a press is the helpers' own, read in
@@ -186,7 +187,7 @@ export class Desk {
 
 // ── as the helper itself ─────────────────────────────────────────────────────────────────────
 if (isMain(import.meta.url)) {
-  const LOG = process.env.DESK_LOG, put = (j) => { if (LOG) fs.appendFileSync(LOG, `${JSON.stringify(j)}\n`); };
+  const LOG = process.env.DESK_LOG, put = (j) => { if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, ...j })}\n`); };
   const desk = new Desk({ app: process.env.DESK_APP || 'form', log: (j) => put({ at: Date.now(), ...j }) });
   const ascii = (v) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   let buf = '', line = Promise.resolve();
