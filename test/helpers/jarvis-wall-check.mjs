@@ -75,7 +75,10 @@ const marker = (scope, profile = 'personal') => fs.writeFileSync(MARK, `name=jar
 marker('personal'); fs.writeFileSync(SW, 'on\n');
 
 // ── the panes ───────────────────────────────────────────────────────────────────────────────────
-const composer = 'printf "────────────────────────────\\n❯ \\n────────────────────────────\\n"; exec cat';
+// What is drawn under the box is the terminal's own echo of what was typed, and nothing else: with `cat`
+// writing each line back as well, two writers drew the message at once and cut into each other's lines.
+// Two copies also pushed the box's rules off the screen, so fleet-send could not see that its send had landed.
+const composer = 'printf "────────────────────────────\\n❯ \\n────────────────────────────\\n"; exec cat >/dev/null';
 for (const s of SOCKS) tx(s, 'new-session', '-d', '-s', 'master', '-x', '110', '-y', '45', s === 'cf-personal-jarvis' ? 'sleep 600' : composer);
 tx('cf-personal-jarvis', 'new-session', '-d', '-s', 'helper', 'sleep 600');
 const inside = (sock, sess) => ({ ...env, CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-personal'), CLAUDE_FLEET_DIR: path.join(HOME, '.claude-personal', 'fleet'),
