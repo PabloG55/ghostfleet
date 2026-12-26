@@ -834,10 +834,11 @@ if [ "$SELFTEST" = 1 ]; then self_test; exit $?; fi
 # the desk and the phone. This makes exit RECOVERABLE in one command, which is the
 # part that was actually lost.
 #
-# WHERE THE ID COMES FROM, IN ORDER, AND THE ORDER IS THE WHOLE RULE. The slot's records first.
-# When they name nothing, or name an id with no transcript, the restart's own snapshot: recovering
-# from a restart that lost sessions, three refused here while the snapshot written before its
-# first kill held the right id for each, with the transcripts there. A snapshot row is this
+# WHERE THE ID COMES FROM, IN ORDER, AND THE ORDER IS THE WHOLE RULE. The slot's records first,
+# then what it last exited (<sock>.<slot>.last), which is all a session that ended cleanly leaves.
+# When they name nothing, or an id with no folder or no transcript, the restart's own snapshot:
+# recovering from a restart that lost sessions, three refused here while the snapshot written
+# before its first kill held the right id for each, with the transcripts there. A snapshot row is this
 # socket's and this slot's own history, so reading it is not a guess. "The newest conversation in
 # this folder" is, and stays refused.
 #   --all keeps its snapshot with the caller rather than the fleet, so every profile's dir is
@@ -864,20 +865,41 @@ conversation_file() {
 # RO_CARRY: a claude conversation under another profile's account, to copy before the relaunch.
 RO_ID=""; RO_CWD=""; RO_TR=""; RO_AGENT=""; RO_SRC=""; RO_WHY=""; RO_CARRY=""
 resolve_reopen() {
-  local sock="$1" name="$2" id cwd="" tr="" ragent="" agent want rec f row sid scwd sagent str unusable="" nocx=""
+  local sock="$1" name="$2" id cwd="" tr="" ragent="" agent want rec f row sid scwd sagent str unusable="" nocx="" src="the slot's record"
   RO_ID=""; RO_CWD=""; RO_TR=""; RO_AGENT=""; RO_SRC=""; RO_WHY=""; RO_CARRY=""
   id="$(sid_for "$sock" "$name")"
   if [ -n "$id" ]; then
     # This fleet's dir as it always was; another profile's only under this socket by name.
     local rf='[(.cwd // ""), (.transcript // ""), (.agent // "")] | join("\u001f")'
-    IFS="$US" read -r cwd tr ragent < <(
+    row="$(
       { jq -r --arg i "$id" "select(.session_id==\$i) | $rf" "$FLEET_DIR"/*.json 2>/dev/null
         while IFS= read -r f; do
           jq -r --arg i "$id" --arg s "$sock" "select(.session_id==\$i and .sock==\$s) | $rf" "$f"/*.json 2>/dev/null
-        done < <(other_dirs); } | head -1)
+        done < <(other_dirs); } | head -1)"
+    # A SESSION THAT ENDED CLEANLY HAS NO RECORD. SessionEnd deletes it and leaves <sock>.<slot>.last
+    # (hooks/fleet-event.sh), so after a machine was shut down with its sessions open the id came
+    # from there (sid_for) and the folder from nowhere: six of 24 were refused over a checkout that
+    # was still on disk. Only when it is about THIS id: a slot's last exit can be an older one.
+    if [ -z "$row" ]; then
+      row="$(jq -r --arg i "$id" "select(.id==\$i) | $rf" "$FLEET_DIR/$sock.$name.last" 2>/dev/null)"
+      [ -z "$row" ] || src="the slot's last exit ($sock.$name.last)"
+    fi
+    IFS="$US" read -r cwd tr ragent <<< "$row"
     # The record knows its agent when the agent wrote it (codex's does); the marker otherwise.
     agent="${ragent:-$(agent_for "$sock" "$name")}"
-    if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then RO_WHY="the conversation's checkout ($cwd) is gone"; return 1; fi
+    # No folder is not a folder that is gone, and either way the snapshots may still know one.
+    if [ -z "$cwd" ]; then
+      rec="nothing recorded says which folder $id ran in"
+      RO_WHY="'$name''s conversation is $id, but nothing recorded for the slot says which folder it ran in, so it is not reopened"
+    elif [ ! -d "$cwd" ]; then
+      rec="$src names $id in $cwd, which is gone"
+      RO_WHY="the conversation's checkout ($cwd) is gone"
+    fi
+  else
+    rec="no record names this slot"
+    RO_WHY="no recorded conversation for '$name' on $sock — nothing to resume by id, and this will not guess with --continue"
+  fi
+  if [ -z "$RO_WHY" ]; then
     # A RECORD THAT DOES NOT SAY IT IS CODEX'S CAN STILL BE. A hook older than the codex bridge's
     # own fields rewrote codex records as claude ones, so the record says nothing and no switch
     # left a marker; resumed as claude it was a pane that said "no conversation found" and
@@ -913,15 +935,12 @@ resolve_reopen() {
       case "$tr" in "$HOME"/.claude/projects/*|"$HOME"/.claude-*/projects/*) RO_CARRY="$tr"; want="" ;; esac
     fi
     if [ -z "$nocx" ] && { [ -z "$want" ] || [ -f "$want" ]; }; then
-      RO_ID="$id"; RO_CWD="$cwd"; RO_TR="$tr"; RO_AGENT="$agent"; RO_SRC="the slot's record"
+      RO_ID="$id"; RO_CWD="$cwd"; RO_TR="$tr"; RO_AGENT="$agent"; RO_SRC="$src"
       return 0
     fi
-    rec="the slot's record names $id, which has no transcript"
+    rec="$src names $id, which has no transcript"
     RO_WHY="'$name''s conversation $id has no transcript under $RCFG (looked for $want) — resuming it would open a pane that exits, so it is not reopened"
     [ -z "$nocx" ] || RO_WHY="$nocx"
-  else
-    rec="no record names this slot"
-    RO_WHY="no recorded conversation for '$name' on $sock — nothing to resume by id, and this will not guess with --continue"
   fi
   while IFS= read -r f; do
     row="$(awk -F'\t' -v k="$sock" -v s="$name" '$1==k && $2==s && $6!="" {print $3 "\037" $6 "\037" $7; exit}' "$f" 2>/dev/null)"

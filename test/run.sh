@@ -39140,7 +39140,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   RSH="$RS/home"; RSC="$RSH/.claude"; RSF="$RSC/fleet"; RSK=cf-acme-api
   mkdir -p "$RS/stub" "$RS/wt" "$RSF" "$RSH/.config/ghostfleet" "$RSH/.claude-personal/fleet"
   printf 'acme-api\t%s\twork\n' "$RS/wt" > "$RSH/.config/ghostfleet/projects"
-  printf '#!/bin/sh\necho "$1 ${CLAUDE_FLEET_RESUME:-}" >> "%s/launched"\nexec sleep 600\n' "$RS" > "$RS/stub/agent-here"
+  printf '#!/bin/sh\necho "$1|$PWD|${CLAUDE_FLEET_AGENT:-}" >> "%s/where"\necho "$1 ${CLAUDE_FLEET_RESUME:-}" >> "%s/launched"\nexec sleep 600\n' "$RS" "$RS" > "$RS/stub/agent-here"
   chmod +x "$RS/stub/agent-here"
   HOME="$RSH" tmux -L "$RSK" kill-server 2>/dev/null
   HOME="$RSH" tmux -L "$RSK" new-session -d -s _term -c "$RS/wt" "sleep 600" 2>/dev/null
@@ -39208,6 +39208,67 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   out="$(rsr -s "$RSK" --reopen w7)"; rc=$?
   is "snapshot: an id with no transcript there is refused, naming it" "1 no yes" \
      "$rc $(rsup w7) $(grep -q "$S3" <<< "$out" && echo yes || echo "no: $out")"
+
+  # A SESSION THAT ENDED CLEANLY HAS NO RECORD. A machine shut down with 24 sessions open let
+  # SessionEnd run, which deletes the record and leaves <sock>.<slot>.last: the id was found there
+  # and the folder nowhere, so six were refused with "the conversation's checkout () is gone" while
+  # every checkout was on disk. Ended by the real hook, so what is read is what it writes.
+  #   WATCHED GOING RED on the code before this: every row below but the first, which checks the
+  # fixture, and w13's two, which hold what already worked and go red when .last is read before the
+  # record. w12's goes red without the id check too, on the other conversation's folder.
+  rsrecord() {   # <slot> <id> <cwd> <ts>: the record, its transcript under the folder it STARTED in
+    rstr "$1" "$2"
+    jq -n --arg id "$2" --arg sock "$RSK" --arg slot "$1" --arg cwd "$3" --argjson ts "$4" \
+       --arg tr "$RSC/projects/$(printf '%s' "$RS/wt/$1" | sed 's/[^A-Za-z0-9]/-/g')/$2.jsonl" \
+       '{session_id:$id, sock:$sock, slot:$slot, cwd:$cwd, transcript:$tr, status:"ready", ts:$ts}' > "$RSF/$2.json"
+  }
+  rsended() {    # <slot> <id> <cwd>: a session that ran there and ended
+    rsrecord "$1" "$2" "$3" 1
+    printf '{"hook_event_name":"SessionEnd","session_id":"%s","cwd":"%s","reason":"other"}' "$2" "$3" \
+    | env -u TMUX -u TMUX_PANE HOME="$RSH" CLAUDE_CONFIG_DIR="$RSC" CLAUDE_FLEET_DIR="$RSF" CLAUDE_FLEET_SOCK="$RSK" \
+          CLAUDE_FLEET_SLOT="$1" CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_KNOW=off "$ROOT/hooks/fleet-event.sh" >/dev/null 2>&1
+  }
+  rswhere() { grep "^$1|" "$RS/where" 2>/dev/null | tail -1; }
+  S8=dddddddd-2222-4222-8222-000000000008; S9=dddddddd-2222-4222-8222-000000000009
+  S10=dddddddd-2222-4222-8222-000000000010; S11=dddddddd-2222-4222-8222-000000000011
+  S12=dddddddd-2222-4222-8222-000000000012; S13=dddddddd-2222-4222-8222-000000000013
+  SOLD=dddddddd-2222-4222-8222-0000000000ff
+
+  # It had moved to another folder than the one its transcript is filed under: it comes back there.
+  mkdir -p "$RS/wt/w8/moved"; rsended w8 "$S8" "$RS/wt/w8/moved"
+  is "clean end: SessionEnd left no record, and what the slot last exited" "no yes" \
+     "$([ -e "$RSF/$S8.json" ] && echo yes || echo no) $([ -s "$RSF/$RSK.w8.last" ] && echo yes || echo no)"
+  out="$(rsr -s "$RSK" --reopen w8)"; rc=$?
+  is "clean end: the session comes back on its own conversation" "0 w8 $S8" "$rc $(rslaunched w8)"
+  is "clean end: ...in the folder it was in, as the agent it was" "w8|$RS/wt/w8/moved|claude" "$(rswhere w8)"
+  is "clean end: ...and the output says the id came from the slot's last exit" "yes" \
+     "$(grep -qF "id from the slot's last exit ($RSK.w8.last)" <<< "$out" && echo yes || echo "no: $out")"
+  # A slot switched to another agent since: a claude conversation is still claude's to resume.
+  mkdir -p "$RS/wt/w9"; rsended w9 "$S9" "$RS/wt/w9"; printf 'opencode\n' > "$RSF/$RSK.w9.agent"
+  out="$(rsr -s "$RSK" --reopen w9)"; rc=$?
+  is "clean end: the agent is the one that had the conversation" "0 w9 $S9 w9|$RS/wt/w9|claude" "$rc $(rslaunched w9) $(rswhere w9)"
+
+  # ITS FOLDER IS GONE: refused by its name, and then the snapshot is asked, as for no transcript.
+  rsended w10 "$S10" "$RS/wt/w10/gone"
+  out="$(rsr -s "$RSK" --reopen w10)"; rc=$?
+  is "clean end: a folder that is gone is refused, naming it" "1 no yes" \
+     "$rc $(rsup w10) $(grep -qF "checkout ($RS/wt/w10/gone) is gone" <<< "$out" && echo yes || echo "no: $out")"
+  rssnap "$RSF" 20261109-161000 "$RSK" w10 "$S10"
+  out="$(rsr -s "$RSK" --reopen w10)"; rc=$?
+  is "clean end: ...unless a snapshot knows a folder that is there" "0 w10 $S10 w10|$RS/wt/w10|claude" "$rc $(rslaunched w10) $(rswhere w10)"
+  # NO FOLDER IS NOT A FOLDER THAT IS GONE: "checkout ()" sent the reader looking for a deleted one.
+  rsended w11 "$S11" ""
+  out="$(rsr -s "$RSK" --reopen w11)"; rc=$?
+  is "clean end: with no folder recorded it is refused, naming the conversation" "1 no yes" \
+     "$rc $(rsup w11) $(grep -q "$S11.*which folder" <<< "$out" && echo yes || echo "no: $out")"
+  is "clean end: ...and it does not say a checkout is gone" "no" "$(grep -q 'is gone' <<< "$out" && echo "yes: $out" || echo no)"
+
+  # THE RECORD WINS where there is one: the same conversation, resumed since and moved on.
+  mkdir -p "$RS/wt/w13/older"; rsended w13 "$S13" "$RS/wt/w13/older"; rsrecord w13 "$S13" "$RS/wt/w13" 2
+  out="$(rsr -s "$RSK" --reopen w13)"; rc=$?
+  is "clean end: a record that is there is taken over the last exit" "0 w13 $S13 w13|$RS/wt/w13|claude" "$rc $(rslaunched w13) $(rswhere w13)"
+  is "clean end: ...and the output says it came from the record" "yes" "$(grep -q "id from the slot's record" <<< "$out" && echo yes || echo "no: $out")"
+
   # Fleets restarted one after another land in the same second: neither snapshot is overwritten.
   # A fixed clock, because the two runs falling into one second by themselves is a coin toss. The
   # plan skips this slot (no live conversation to establish), so nothing is killed.
@@ -39215,6 +39276,15 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   printf '#!/bin/sh\ncase "$1" in +%%Y%%m%%d-%%H%%M%%S) echo 20261109-170000 ;; *) exec /bin/date "$@" ;; esac\n' > "$RS/stub/date"; chmod +x "$RS/stub/date"
   rsr -s "$RSK" --session w1 --no-continue --yes >/dev/null; rsr -s "$RSK" --session w1 --no-continue --yes >/dev/null
   is "snapshot: two in one second are two files" "2" "$(ls "$RSF"/restart-20261109-170000*.tsv 2>/dev/null | wc -l | tr -d ' ')"
+
+  # ANOTHER CONVERSATION'S LAST EXIT IS NOT THIS ONE'S. A record cut short stops jq before the ones
+  # after it, while slot-claim reads each by itself: the id is known, its folder is not, and .last
+  # is about the conversation before it. Last, because the cut record blinds every later lookup.
+  mkdir -p "$RS/wt/w12/before"; rsended w12 "$SOLD" "$RS/wt/w12/before"
+  rsrecord w12 "$S12" "$RS/wt/w12" "$(( $(date +%s) + 60 ))"; rssnap "$RSF" 20261109-162000 "$RSK" w12 "$S12"
+  printf '{"session_id":"cut sho' > "$RSF/0cut.json"
+  out="$(rsr -s "$RSK" --reopen w12)"; rc=$?
+  is "clean end: a last exit naming another conversation is not used" "0 w12 $S12 w12|$RS/wt/w12|claude" "$rc $(rslaunched w12) $(rswhere w12)"
 
   tmux -L "$RSK" kill-server 2>/dev/null
   rm -rf "${RS:?}"
