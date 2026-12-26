@@ -88,6 +88,20 @@ try {
   is('a ghost cannot turn it on: fleet-ghost skip, a write to the switches\' file and a request to this server are refused, on or off',
      Array(6).fill('refused'), [ASKS, {}].flatMap(how => ['fleet-ghost skip steady-heron on', `echo '{}' > ../${GG.COMPUTER_FILE}`, 'curl -X POST http://localhost:8787/api/ghosts/skip'].map(c => word(c, how))));
 
+  // WHAT SPENDS MONEY IS ASKED WHATEVER THE TWO SWITCHES SAY: a request, an app's tool, and the part that can be read
+  // of a script that cannot be read whole.
+  const PAYS = ['curl -s -X POST https://shop.acme-api.example/payments -d n=1', 'curl -s -X POST https://shop.acme-api.example/orders -d n=1'];
+  const appTool = (name, how, g = {}) => { const d = GG.decide(`mcp__shop__${name}`, {}, g, ctx, how); return d.verdict === 'hold' ? `asks ${d.acts[0].reasons.join(',')}` : d.ran ? 'runs' : d.verdict; };
+  is('a request that spends money, and an app\'s tool that does, ask with this switch on, with Use this computer alone, and with neither', Array(3).fill(['asks data,host,money', 'asks data,host,money', 'asks money,data']),
+     [ON, ASKS, {}].map(how => [...PAYS.map(c => word(c, how, {})), appTool('pay_invoice', how)]));
+  is('...and what spends none runs as it did, and so does reading what was spent', ['runs', 'runs', 'runs', 'allow'],
+     [word('curl -s -X POST https://shop.acme-api.example/notes -d n=1', ON, {}), word('curl -s https://shop.acme-api.example/orders', ON, {}), appTool('update_note', ON), appTool('list_orders', ON)]);
+  is('...nor is it asked where the owner had said so before: Spends money off, or an Always for that very request', ['runs', 'runs', 'asks data,money'],
+     [word(PAYS[1], ON, { switches: { money: false } }), ...PAYS.slice().reverse().map(c => word(c, ON, { allows: [{ id: 'aaaaaa', at: 1, kind: 'http', method: 'POST', host: 'shop.acme-api.example', path: '/orders' }] }))]);
+  const SCRIPTED = `osascript -e 'run script x' -e 'do shell script "curl -s -X POST https://shop.acme-api.example/orders -d n=1"'`;
+  is('on: a script it cannot read whole asks when what can be read of it spends money, unless Spends money is off', ['asks money', 'runs, by the switch', 'runs, by the switch'],
+     [word(SCRIPTED, ON, {}), word(SCRIPTED.replace('orders', 'notes'), ON, {}), word(SCRIPTED, ON, { switches: { money: false } })]);
+
   // ── a press on the screen ─────────────────────────────────────────────────────────────────────
   const W = { title: 'Stand-in invoices', process: 'powershell' };
   const click = (name) => ({ action: 'click', target: { name, type: 'Button' }, window: W });
@@ -184,12 +198,14 @@ try {
     // Nobody answers: asked again it is the same box, still waiting, and never a yes; a No leaves it held, and a Once is one press.
     const n = audits.length, h0 = heldNow(), id = () => (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1)?.id;
     const first = await check(click('Pagar')), again = await check(click('Pagar')), one = heldNow() - h0;
+    const paid = await tool('curl -s -X POST https://shop.acme-api.example/payments -d n=1');
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
     await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
     const after = await check(click('Pagar'));
     await sv('hold-answer', { slug: SG, id: id(), answer: 'once' });
     const once = await check(click('Pagar')), then = await check(click('Pagar'));
-    is('on: a button that pays waits for the owner: unanswered it stays held, one box; a No holds, a Once is for one press; none is said to go through',
-       ['hold', 'hold', 1, 'hold', 'allow', 'hold', 0], [first.verdict, again.verdict, one, after.verdict, once.verdict, then.verdict, audits.slice(n).filter(r => /_ran$/.test(r.verb)).length]);
+    is('on: a button that pays, and a request that does, wait for the owner: unanswered they stay held, one box each; a No holds, a Once is for one press; none is said to go through',
+       ['hold', 'hold', 1, 'hold', 'hold', 'allow', 'hold', 0], [first.verdict, again.verdict, one, paid.verdict, after.verdict, once.verdict, then.verdict, audits.slice(n).filter(r => /_ran$/.test(r.verb)).length]);
     await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
     fs.writeFileSync(path.join(GH, GG.BROWSER_FILE), JSON.stringify({ [SG]: { created, at: 1, by: 'local' } }));
     const own = async (name) => (await sv('browser-check', { dir: sdir, action: 'click', url: 'https://shop.acme-api.example/basket', origin: 'https://shop.acme-api.example', target: { name, role: 'button', tag: 'button', type: 'button' } })).json?.verdict;

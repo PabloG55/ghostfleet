@@ -368,9 +368,9 @@ the first switch turned on with no passkey in that browser opens a sheet, **Set 
 computer; turning the switch on then asks for it once more, for the switch itself. Off needs none.
 On, a command, a file, a request or an app tool that a switch, or "it could not check", would have held
 runs, and each is one audit row in words, never the command line. **It still asks about** the owner's
-own confirmed rules, a press on the screen (below), a script handed to a script host that the guard
-cannot read, a search that would read the browsers' sign-ins, a browser's debugging port, and what the
-ghost does in its own browser. Two things it never loosens: everything in the paragraph above is still
+own confirmed rules, a request or an app tool that spends money, a press on the screen (below), a script
+handed to a script host that the guard cannot read, a search that would read the browsers' sign-ins, a
+browser's debugging port, and what the ghost does in its own browser. Two things it never loosens: everything in the paragraph above is still
 refused, and so are a ghost's own clicks, keys and screenshots.
 
 **Skip permissions** (**Sin pedir permiso**, in Spanish) is a second switch, under Use this computer and
@@ -382,7 +382,7 @@ off with it: the next time that one is turned on, this one starts off.
 | With Skip permissions on | |
 |---|---|
 | Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
-| Still asks | anything that pays: a button that does, on the screen or in a browser; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip

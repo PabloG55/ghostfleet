@@ -49044,11 +49044,12 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # loop's second file not read (1), the switch counted without Use this computer (2), its 409 (1), its
 # passkey (2), its owner check (1) or the press switches' passkey (1) gone, not kept when Use this
 # computer is turned on again (1), its row under another verb (1), and `fleet-ghost skip` let run (1).
-# What pays is asked with it on as with it off. Red with a paying press let through again (2), and
+# What pays is asked with it on as with it off. Red with a paying press let through again (2), a paying
+# call (3), what a script can be read to pay (1), the owner's Spends money off not honoured in it (1), and
 # with the ghost's own text silent about it or the older one not known (2 and 1).
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "37" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "41" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

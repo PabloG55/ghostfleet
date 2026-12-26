@@ -2259,7 +2259,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const asked = await sheet(), under = await pane();
       await docShot('desk-1440-computer-confirm'); await docShot('phone-393-computer-confirm');
       is('...tapped on, it asks first in a sheet over the form, saying what it hands over; under it the switch is still off and no row moved',
-         ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine, without asking. It still asks before it sends or deletes something on the screen, and before a script that can\'t be read.', true,
+         ['Let Steady Heron use this computer?', 'Steady Heron can read, change, delete and run anything this account can on this machine, without asking. It still asks before it spends money, before it sends or deletes something on the screen, and before a script that can\'t be read.', true,
           ['Cancel', 'Turn on'], false, p0.tops, false],
          [asked?.[0], asked?.[1]?.[0], /as trusted as the account it runs as/.test(asked?.[1]?.[1] || ''), asked?.[2], under.on, under.tops, await listedOn()]);
       // THIS BROWSER HAS NO PASSKEY YET, and local trust never stands in for one here (lib/ghosts.mjs
@@ -2298,7 +2298,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       const p1 = await pane(), h1 = await head();
       await docShot('desk-1440-computer-on'); await docShot('phone-393-computer-on');
       is('...Turn on: on, the four dimmed and still with their values kept, the line above them swapped in place, nothing moved, and the header marked',
-         [true, true, VALS, FOUR, ['While Use this computer is on, Steady Heron asks about these only in its own browser. Turn it off and they are back as you left them.', ONSCREEN],
+         [true, true, VALS, FOUR, ['While Use this computer is on, Steady Heron asks about these only in its own browser, but for spending money. Turn it off and they are back as you left them.', ONSCREEN],
           p0.tops, 'Uses this computer', [h0.height, h0.name, true]],
          [await listedOn(), p1.on, p1.vals, p1.shut, p1.lead, p1.tops, h1.badge, [h1.height, h1.name, h1.fits]]);
       // The mark, on its own: beside the name, one line, inside the header, at 393 and 1440.
