@@ -139,6 +139,7 @@ const install = () => {
       ...log('fleet_ledger').filter(a => a.verb === 'answer').map(a => `${a.id}=${a.option || a.text}`), ...S.sent]; };
   window.fetch = async (url, opts) => {
     const u = String(url), base = async () => (await real(url, opts)).json();
+    while (S.still && /fixtures\//.test(u)) await wait(20);
     if (S.waiting && /fixtures\/waiting\.json/.test(u)) return json({ items: await read('waiting') });
     if (/fixtures\/asks\.json/.test(u)) return json({ ok: true, asks: S.asks });
     if (/fixtures\/jarvis\.json/.test(u)) return json({ ...await base(), pending: await read('pending') });
@@ -372,16 +373,20 @@ try {
       if (PART === 'page') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
       // The chat's request comes up under the panel; a held call is there, and the panel is opened over it.
+      // READY UNDER THE PANEL, before anything is pressed. A phone's panels are opened from the menu, and the menu
+      // starts a wait as it goes: pressed inside it, a card took nothing under a panel that covered nothing either.
+      const readyUnder = async (k, p) => { if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready under ${p.said}`); await settled(); };
       const beneath = async (k, p) => {
         if (k === chat) { await load({ on: k.on }, CHAT); await must('the chat', () => !!document.querySelector('.composer textarea')); await settled(); await show(p); await comes(); }
         else { await load({ ...k.stub, on: k.on }, k.route); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready`); await settled(); await show(p); }
+        await readyUnder(k, p);
       };
       // The other sheets that open by themselves, each coming up under the panel.
       const LATE = { passkey: 'passkeys', offer: 'offers', secret: 'keys' };
       const late = async (id, p) => {
         const k = UNDER[id]; if (!LATE[id]) return beneath(k, p);
         await load({ ...k.stub, on: k.on, hold: { [LATE[id]]: true } }, k.route); await sleep(300); await settled(); await show(p);
-        await b.evaluate(() => { __top.hold = {}; return true; }); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready under ${p.said}`); await settled();
+        await b.evaluate(() => { __top.hold = {}; return true; }); await readyUnder(k, p);
       };
       const search = async () => { await b.evaluate(() => { document.querySelector('.side .search').focus(); return true; }); await key('Escape'); };
       const aKey = async () => { if (!await ready()) return 'never ready'; const was = (await under()).length; await key('1'); await sleep(300); return (await under()).slice(was); };
@@ -423,7 +428,7 @@ try {
         // Never stuck, however the panel went. No swipe closes one.
         const turned = (x, y) => async () => { await b.evaluate(() => { __top.goes(); return true; }); await size(x, y); };
         const WAYS = [
-          ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await does(closes('.as-head .x')); }],
+          ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await readyUnder(chat, PANELS.assistant); await does(closes('.as-head .x')); }],
           ['menu', 'as the phone is turned', turned(932, 430)], ['menu', 'as the window is made wider', turned(1280, 800)],
           ['assistant', 'as the phone is turned', turned(932, 430)], ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
         ];
@@ -465,6 +470,18 @@ try {
         await quiet(); await show(PANELS.menu); await typed('.side .search', "the menu's search");
         await beneath(chat, PANELS.assistant); await tap(await middle('.as-controls form input')); const was = await focused(); await does(closes('.as-head .x')); await sleep(300);
         is(`${w}, the panel goes with the box that had the focus: the request takes it`, ['', 'the sheet'], [was, await focused()]);
+      }
+      if (w <= 900) {
+        // WHOM A SHEET THAT GOES GIVES THE FOCUS TO. The rows above cannot say: a chat's request gives it to its own
+        // button, which the panel hides, so the focus stayed in the box whether or not the sheet asked where it was.
+        const has = () => b.evaluate(() => { const n = document.activeElement; return n.matches('.as-head .x') ? "the panel's button" : n.matches('.as-controls input') ? "the panel's box" : n.matches('.composer textarea') ? "the chat's box" : n.tagName; });
+        const gone = async () => { await b.evaluate(() => { __top.keys = []; return true; }); await must('the secret gone', () => !document.querySelector('.secret-decline')); await sleep(200); };
+        await quiet({ keys: [SECRET], hold: { keys: true } }); await show(PANELS.assistant); await tap(await middle('.as-controls form input')); await cover();
+        const typing = await has(); await b.evaluate(() => { document.querySelector('.as-head .x').focus(); return true; }); const moved = await has(); await gone();
+        is(`${w}, a request for a secret that goes from under the assistant's panel leaves the focus where the person has put it since`, ["the panel's box", "the panel's button", "the panel's button"], [typing, moved, await has()]);
+        await quiet({ keys: [SECRET], hold: { keys: true } }); await tap(await middle('.composer textarea')); const chatting = await has(); await cover();
+        await b.evaluate(() => { document.querySelector('.as-entry').click(); return true; }); await must('the panel', () => !!document.querySelector('.assistant')); await settled(); await b.evaluate(() => { document.activeElement?.blur(); return true; }); await gone();
+        is(`${w}, a request for a secret that goes from under the assistant's panel, with the focus nowhere: the chat's box, under the panel too, does not take it`, ["the chat's box", 'BODY'], [chatting, await has()]);
       }
       await quiet({ keys: [SECRET] }); await secretUp(); await typed('#fleet-secret-value', "a secret's box");
       await quiet(); await comes(); is(`${w}, a request that comes up with nothing over it takes the focus`, 'the sheet', await focused());
@@ -520,16 +537,20 @@ try {
       }
 
       // ── Esc ────────────────────────────────────────────────────────────────────────────────────
+      // THE ONE UNDER HEARS THE KEY FIRST. A chat draws itself at every read, and its sheet then signs up again as the
+      // last to hear a key. So where any sheet took Esc that heard it, the one on top was closed by luck. Nothing is
+      // read from here on, and the sheet that comes up next is the last to sign up.
+      const still = async () => { await b.evaluate(() => { __top.still = true; return true; }); await sleep(300); };
       const two = async (n, on, up, wantTop) => {
         await up(); const both = await open(); await key('Escape'); await sleep(400); const one = await open(), sent = await b.evaluate(() => __top.all()); await key('Escape'); await sleep(400);
         is(`${w}, ${n}: Esc closes the one on top, and the next one the other`, [[CHAT_ASKS, on], [CHAT_ASKS], wantTop, []], [both, one, sent, await open()]);
       };
       const NOTICE = en['notice.title'], KEYS = en['secrets.request'];
-      await two('a request for a secret over a chat\'s request', KEYS, async () => { await uncovered(chat); await cover(); await secretReady(); }, ['top=decline']);
-      await two('a passkey notice over a chat\'s request', NOTICE, async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.notice-answers')); await settled(); }, []);
+      await two('a request for a secret over a chat\'s request', KEYS, async () => { await uncovered(chat); await still(); await cover(); await secretReady(); }, ['top=decline']);
+      await two('a passkey notice over a chat\'s request', NOTICE, async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await still(); await b.evaluate(() => { __top.hold = {}; return true; }); await must('the notice', () => !!document.querySelector('.notice-answers')); await settled(); }, []);
       await two('a passkey notice that was there before the chat\'s request', NOTICE, async () => { await quiet({ passkeys: [{ ...PASSKEY, id: 'top' }] }); await must('the notice', () => !!document.querySelector('.notice-answers')); await comes(); }, []);
       {
-        await uncovered(chat); await cover(); await key('Escape'); await sleep(200);
+        await uncovered(chat); await still(); await cover(); await key('Escape'); await sleep(200);
         is(`${w}, Esc on a request for a secret that has just come up: it still waits, and nothing under it closes either`, [[CHAT_ASKS, KEYS], []], [await open(), await b.evaluate(() => __top.all())]);
       }
       if (w <= 900) {

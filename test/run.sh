@@ -32517,9 +32517,11 @@ rm -rf "${CWC_D:?}"
 # any height: the next tap on that spot said Yes to a command out of sight, and the key 1 did with any of the
 # three open. The request also took the focus from the box being typed in; `y` stopped a session whose question
 # was under another sheet; and one Esc closed every sheet there was, unread. One question answers the four: is
-# this one on top (ui.jsx onTop). Watched red on the client before, 74 of these 92 rows; the ones it
+# this one on top (ui.jsx onTop). Watched red on the client before, 74 of its first 92 rows; the ones it
 # passed are the other direction: at a desk the panels are columns and hide nothing, what is on top takes its
-# answer, its key and the focus, and nothing is stuck.
+# answer, its key and the focus, and nothing is stuck. Fifteen of the rows at 390 were green
+# on a client with their own fault in it too: a wait left by something else, a second rule or the order of two
+# listeners gave the same end. They wait that out now, or have a row beside them that tells the two apart.
 group "a request under the menu, the assistant or the list of tasks takes no answer, key or focus, and Esc closes the one on top"
 CWP_D="$(mktemp -d "$TEST_RUNS.$$.coveredpanels.XXXXXX")"
 PART=panels node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWP_D/rows" 2> "$CWP_D/err"; rc=$?
@@ -32528,7 +32530,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
 else
   is "covered panels helper ran headlessly" "0" "$rc"
   cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
-  is "...and produced its rows (it prints 92)" "yes" "$([ "${cwp_n:-0}" -ge 92 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 94)" "yes" "$([ "${cwp_n:-0}" -ge 94 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWP_D/rows"
