@@ -32776,9 +32776,10 @@ rm -rf "${CWH_D:?}"
 # WHAT IS CLOSED UNREAD, LOST, OR SAID WHEN IT DID NOT HAPPEN (test/helpers/covered-wait-check.mjs, its fourth part).
 # A new passkey's notice slid up beside a finger already tapping, which closed it. A draft whose one file never went
 # up lost it to a reload without a word, and sent "[Image 1]" as words; a file attached again lost its place. A
-# review said "Saved" of a note the other computer had dropped. Watched red on
-# the client before, at both widths, every row but the ones that are the other direction: one tap after a pause closes
-# the notice, an answered one closes at once, and 45 taps where the notice's own text comes to stand never closed it.
+# review said "Saved" of a note the other computer had dropped. The map told a silent computer's sessions as closed,
+# and left its ship over nothing. Watched red on the client before, at both widths, every row but the ones that are
+# the other direction: one tap after a pause closes the notice, an answered one closes at once, and 45 taps where
+# the notice's own text comes to stand never closed it.
 #   The three rows of an OK taken off here that still stands there were red on the first repair of the note, which
 # took a refusal for an empty verdict and spoke only of the note.
 group "a sheet that opens by itself is not closed unread, a lost file is told, and nothing is said that did not happen"
@@ -32789,7 +32790,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWS_D/err"; then
 else
   is "said helper ran headlessly" "0" "$rc"
   cws_n="$(grep -c "$US" "$CWS_D/rows" || true)"
-  is "...and produced its rows (it prints 35)" "yes" "$([ "${cws_n:-0}" -ge 35 ] && echo yes || echo "no: ${cws_n:-0} rows; $(head -c 300 "$CWS_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 45)" "yes" "$([ "${cws_n:-0}" -ge 45 ] && echo yes || echo "no: ${cws_n:-0} rows; $(head -c 300 "$CWS_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWS_D/rows"

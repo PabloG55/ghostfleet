@@ -56,6 +56,8 @@
 //     file attached again keeps its place in the message when the chat is left and come back to;
 //   - a review says "Saved" only of what the other computer kept, and a mark taken off that still stands there
 //     could not be saved, whatever became of a note;
+//   - the map says a session closed or opened when it did, not when its computer stopped answering or came back,
+//     and its ghost ship stands at a project that is on it, under that project's name.
 //
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
@@ -82,6 +84,7 @@ const LINES = {
     ['export async function getSecrets() {', 'if (window.__top) return window.__top.secrets();'],
     ['export async function answerSecret(body) {', "if (window.__top) return window.__top.answer(body.id, body.decline ? 'decline' : body.value);"],
     ['export async function attach(project, session, file) {', "if (window.__top) return window.__top.attach();"],
+    ["export async function getGrid(project, sub = '', { fresh = false } = {}) {", 'if (window.__top?.grids) return { project, sub: null, counts: {}, cards: window.__top.grids[project] || [], free_worktrees: [] };'],
     ['export async function postShotsVerdict(body) {', 'if (window.__top?.older) return window.__top.older(body);'],
     ['export async function ghostVerb(verb, body, assertion = null) {', 'if (window.__top) return window.__top.verb(verb, body);'],
   ],
@@ -483,6 +486,30 @@ try {
         await press(OK); is(`${w}, ...and an OK with no note, taken off with a note alone on another step: the same, and that note still says it needs a mark`, [NOT, [FAILED, true, REFUSED, WHY]], [alone, [...await after(NOT), await under(`${SECOND} textarea`)]]);
         await b.evaluate(() => { location.hash = '#/queue'; return true; }); await must('another page', () => !document.querySelector('.review-step')); await sleep(600);
         is(`${w}, ...and with the page left like that, the next page says it could not be saved`, FAILED, await toasts());
+
+        // ── the map, and a computer that stops answering ─────────────────────────────────────────
+        const card = (name, age, more = {}) => ({ name, status: 'working', age, ...more });
+        const GRIDS = { 'acme-api': [card('api-fix', 600), card('docs-pass', 900)], toolbox: [card('playground', 300)], 'acme-api@vm': [card('import', 5), card('types', 60)] };
+        const map = async (stub) => { await load({ grids: GRIDS, ...stub }, '/map'); await must('the map', () => !!document.querySelector('.island')); await must('the ghost ship', () => !!document.querySelector('.ghostship')); await settled(); };
+        const ticks = () => b.evaluate(() => [...document.querySelectorAll('.ticker .tick span')].map(n => n.textContent));
+        const now = async (stub, there) => { await b.evaluate((x) => { if (x.paired) localStorage.setItem('gf.fixture.paired', x.paired); Object.assign(__top, x); return true; }, stub); await must(`the map with ${there.join(', ') || 'nothing'}`, (want) => [...document.querySelectorAll('.island')].map(n => n.dataset.island).join() === want, there.join()); await settled(); await sleep(150); };
+        // What the ship says and where it stands: the panel whose top its foot is at, under the middle of it.
+        const ship = async () => { await sleep(200); await settled(); return b.evaluate(() => { const s = document.querySelector('.ghostship'); if (!s) return null; const m = new DOMMatrix(getComputedStyle(s).transform), o = document.querySelector('.ocean').getBoundingClientRect(), r = s.getBoundingClientRect(), x = r.left + r.width / 2, y = o.top + m.f + 64;
+          const over = [...document.querySelectorAll('.island')].find(n => { const i = n.getBoundingClientRect(); return x >= i.left && x <= i.right && Math.abs(i.top - y) < 3; });
+          return [s.querySelector('.ghost-tag')?.textContent, over?.dataset.island || 'nothing']; }); };
+        const ALL = ['acme-api', 'toolbox', 'acme-api@vm'], HERE = ['acme-api', 'toolbox'];
+        await map({ paired: 'online' }); await now({}, ALL); const at0 = await ship();
+        await now({ paired: 'offline' }, HERE); const gone = await ticks(), at1 = await ship(); if (shots) await shot(`said-map-${w}-silent`);
+        await now({ paired: 'online' }, ALL); const back = await ticks(), at2 = await ship();
+        is(`${w}, the map as a paired computer stops answering and answers again: none of its sessions is told as closed, nor as opened`, [[], []], [gone, back]);
+        is(`${w}, ...and the ghost ship, which was there, goes to a project that is on the map, by its name, and stays`, [['acme-api@vm · import', 'acme-api@vm'], ['toolbox · playground', 'toolbox'], ['toolbox · playground', 'toolbox']], [at0, at1, at2]);
+        await map({ paired: 'online' }); await now({}, ALL); await now({ grids: { ...GRIDS, 'acme-api': [card('docs-pass', 900)] } }, ALL); await must('a line', () => document.querySelector('.tick'));
+        is(`${w}, the map, a session that closes on a computer that answers: it is told, once, and the ship goes to its project`, [['acme-api: api-fix closed'], ['acme-api', 'acme-api']], [await ticks(), await ship()]);
+        await map({}); const last = await ship(); await now({ grids: { 'acme-api': GRIDS['acme-api'] } }, ['acme-api']); const moved = [await ticks(), await ship()]; if (shots) await shot(`said-map-${w}-closed`);
+        is(`${w}, the map as a project's last session closes: it is told, and the ghost ship stands at a project that is on the map, by its name`, [['toolbox · playground', 'toolbox'], [['toolbox: playground closed'], ['acme-api · api-fix', 'acme-api']]], [last, moved]);
+        await b.evaluate(() => { document.querySelector('.tick').click(); return true; }); await sleep(200); const pressed = await ship();
+        await now({ grids: {} }, []);
+        is(`${w}, ...a press on that line moves it nowhere, and with nothing left on the map there is no ship`, [['acme-api · api-fix', 'acme-api'], null], [pressed, await ship()]);
       }
       if (PART === 'said') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
