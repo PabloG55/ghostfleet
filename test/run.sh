@@ -34114,15 +34114,16 @@ if [ -d "$ROOT/web" ]; then
   # test/helpers/waiting-check.mjs: web/ui/queue.jsx's replyText against
   # mods/ghostfleet/hooks/ledger.js's addPrompt/heldItems — two files that never import each
   # other and must agree on one thing, that a reply quoting an item wakes it. Watched red
-  # with the quote taken out of replyText (the item stayed waiting). Six rows since the
+  # with the quote taken out of replyText (the item stayed waiting). Fewer rows since the
   # phone moved onto web/ui: the card's own rows went with the old client's waitingModel(),
-  # and the Queue is web/ui's screen in both apps now. Three more for a question asked of the
+  # and the Queue is web/ui's screen in both apps now. That the screen sends that reply, and to
+  # the item's own session, is sends-once-check.mjs's: it reads what arrived. Three more for a question asked of the
   # person: the same head settles THAT question with its option (red with the head's parse
   # broken), and the screen marks it answered in the ledger as well (red with the call gone).
   node "$ROOT/test/helpers/waiting-check.mjs" > "$PW/waiting" 2> "$PW/waiting.err"
   is "waiting-check ran"              "0" "$?"
   is "...without complaining"         ""  "$(head -2 "$PW/waiting.err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/waiting")" -ge 9 ] && echo yes || echo "no: $(wc -l < "$PW/waiting") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PW/waiting")" -ge 8 ] && echo yes || echo "no: $(wc -l < "$PW/waiting") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PW/waiting"
@@ -40137,7 +40138,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "sends-once-check ran"           "0" "$socrc"
     is "...without complaining"         ""  "$(head -2 "$SOC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 64 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SOC/out")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$SOC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
       is "$name" "$want" "$got"

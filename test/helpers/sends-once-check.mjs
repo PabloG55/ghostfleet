@@ -5,6 +5,7 @@
 //     node test/helpers/sends-once-check.mjs                    # one "name <US> want <US> got" row per check
 //     node test/helpers/sends-once-check.mjs --only place,look  # these, or one part of one: --only follow-late
 //     node test/helpers/sends-once-check.mjs --web <dir>        # another built client (how each row was seen red)
+//     node test/helpers/sends-once-check.mjs --slow 6           # every page's CPU that many times slower
 //
 // WHAT IS COUNTED IS WHAT ARRIVED. Every row about a send reads the server's own list of the fleet_send calls it
 // took, never what the page drew: a page that says "sent" once over two sends is the fault, not the proof. The
@@ -48,6 +49,9 @@ async function server() {
     ledger: [],                // every fleet_ledger call
     lose: () => false,         // (to, nth) → the words arrive and the answer does not
     refuse: () => false,       // (to, nth) → turned away before anything was typed
+    hang: () => '',            // (nth try) → 'before' or 'after' the words are in the session, no answer until letGo()
+    letGo: [],
+    tries: 0,
     slowSend: 0,               // ms before a send is answered
     slowRead: () => 0,         // (to) → ms before a conversation read is answered, with what it held when asked
     failRead: () => false,     // (to) → the read fails
@@ -97,10 +101,13 @@ async function server() {
         const { tool, args: a } = JSON.parse(raw);
         if (tool === 'fleet_ledger') { st.ledger.push(a); return json(res, 200, { ok: true, text: 'ok' }); }
         if (tool !== 'fleet_send') return json(res, 400, { ok: false, text: `unexpected ${tool}` });
-        const at = `${a.project}/${a.session}`, nth = st.sent.filter(x => x.to === at).length + 1;
+        const at = `${a.project}/${a.session}`, nth = st.sent.filter(x => x.to === at).length + 1, hung = st.hang(++st.tries);
+        if (hung) st.letGo.push(() => req.socket.destroy());
+        if (hung === 'before') return;
         if (st.refuse(at, nth)) return json(res, 400, { ok: false, text: 'the session is not there' });
         st.sent.push({ at: now(), to: at, prompt: a.prompt });
         say(at, 'user', a.prompt);
+        if (hung) return;
         if (st.lose(at, nth)) return setTimeout(() => req.socket.destroy(), 60);
         setTimeout(() => json(res, 200, { ok: true, text: 'sent' }), st.slowSend);
       });
@@ -115,7 +122,7 @@ async function server() {
 //   SEVERAL AT ONCE: most of this check is waiting for the app's own clocks (an answer's pause, a list read every ten
 // seconds, a session looked at every three), and one after another they were four minutes. Each server has a port of its
 // own, so each tab has a storage of its own. Every tab is told it is the one in front: one behind draws no frames.
-const AT_ONCE = Number(opt('--at-once')) || 5;
+const AT_ONCE = Number(opt('--at-once')) || 5, SLOW = Number(opt('--slow')) || 1;
 const PLANNED = [];
 const scenario = (...a) => { PLANNED.push(a); };
 let browser = null;
@@ -152,6 +159,7 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
     b = await browser.newTab();
     await b.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: phone });
     await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    if (SLOW > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: SLOW });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: init({ 'gfw.lang': 'en', 'gfw.rail': '0', 'gfw.asOpen': '0', 'gfw.voiceOut': 'false', ...keep }) });
     await b.call('Page.navigate', { url: `${d.base}/${at}` });
     const until = async (fn, a, ms = 8000) => { const end = Date.now() + ms; for (;;) { const v = await b.evaluate(fn, a).catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(40); } };
@@ -160,7 +168,7 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
     // A press at a place, as a finger or a mouse makes it: whatever is drawn there takes it.
     const press = async (p) => { if (!p) return; const [x, y] = p; for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
     const spot = (sel, text) => b.evaluate(([s, w]) => { const n = [...document.querySelectorAll(s)].find(x => !w || x.textContent.includes(w)); if (!n) return null; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [sel, text]);
-    const tap = async (sel, text) => { const at = await wait(() => spot(sel, text)); if (!at) return false; await press(at); return true; };
+    const tap = async (sel, text) => { let was = ''; const at = await wait(async () => { const p = await spot(sel, text), same = p && String(p) === was; was = String(p); return same && p; }); if (!at) return false; await press(at); return true; };
     const kept = () => b.evaluate(() => JSON.parse(localStorage.getItem('gf.tasks') || '[]').filter(x => !x.done));
     const one = async (id) => (await kept()).find(x => x.id === id) || null;
     const type = async (sel, text) => { await b.evaluate((s) => document.querySelector(s)?.focus(), sel); await b.call('Input.insertText', { text }); await sleep(60); };
@@ -175,8 +183,23 @@ async function play(name, { size = [390, 844], keep = {}, at = '#/', setup = () 
 const RAIL = { 'gfw.rail': '1' };
 const openRail = (o) => o.until(() => !!document.querySelector('.rail .tk'));
 // The place's button on the row of the request called `id`.
-const chip = (o, id, place) => o.b.evaluate(([w, p]) => { const li = [...document.querySelectorAll('.rail .tk')].find(x => x.textContent.includes(w)), n = li && [...li.querySelectorAll('.pchip')].find(x => x.textContent === p); if (!n) return null; const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [id, place]);
-const ready = async (o, id, place) => { const at = await o.wait(() => chip(o, id, place)); await sleep(1100); return at && chip(o, id, place); };
+// `live`: only once it takes a tap (ui.jsx useStill).
+const chip = (o, id, place, live = false) => o.b.evaluate(([w, p, l]) => { const li = [...document.querySelectorAll('.rail .tk')].find(x => x.textContent.includes(w)), n = li && [...li.querySelectorAll('.pchip')].find(x => x.textContent === p); if (!n || (l && n.getAttribute('aria-disabled') === 'true')) return null; const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [id, place, live]);
+// Until its button takes a tap, and not for a time: a page that froze for half a second hands over the tap before the
+// timer that was due, so the button is still dimmed under it, and rightly takes nothing. Red on a busy runner.
+const ready = (o, id, place) => o.wait(() => chip(o, id, place, true), 15000);
+// A tap on a button that takes one, and whether it was taken: its row stops asking. Never tapped again here, because a
+// live button that does nothing is a request that was not sent and looks as if it had been.
+const give = async (o, id, place) => {
+  const at = await ready(o, id, place);
+  await o.b.evaluate((w) => {
+    window.__taken = false;
+    const seen = new MutationObserver(() => { if (![...document.querySelectorAll('.rail .tk')].find(x => x.textContent.includes(w))?.querySelector('.pchip')) { window.__taken = true; seen.disconnect(); } });
+    seen.observe(document.body, { subtree: true, childList: true });
+  }, id);
+  await o.press(at);
+  return !!(await o.until(() => window.__taken, null, 5000));
+};
 
 const RUN = {
   // ── 1. a place tapped twice ───────────────────────────────────────────────
@@ -210,19 +233,20 @@ const RUN = {
     const list = [task('check the invoice export')];
     await scenario('look', { keep: { ...RAIL, 'gf.tasks': list }, setup: (st) => { st.lose = (to, n) => n === 1; } }, async (o) => {
       await openRail(o);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => (await o.one('check the invoice export'))?.status === 'failed');
       is('a request whose answer was lost did arrive, and is not known to have', [1, 'failed'], [o.st.sent.length, (await o.one('check the invoice export'))?.status]);
       const says = await o.b.evaluate(() => document.querySelector('.rail .tk')?.innerText.replace(/\s+/g, ' ') || '');
       is('...and its row does not say that it did not arrive, nor why in the browser\'s words', 'I do not know whether it reached acme-api', /did not (arrive|reach)|failed to fetch/i.test(says) ? says : says.match(/I do not know whether it reached acme-api/)?.[0] ?? says);
       // The look fails: nothing is sent, and it is said.
       o.st.failRead = () => true;
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
-      await sleep(2500);
+      await give(o, 'check the invoice', 'acme-api');
+      const told = !!(await o.until(() => /was not sent again/.test(document.querySelector('.rail .tk-q')?.textContent || '')));
+      await sleep(700);
       is('its place tapped while the session cannot be read: nothing is sent', 1, o.st.sent.length);
-      is('...and the row says that it was not', true, /was not sent again/.test(await o.b.evaluate(() => document.querySelector('.rail .tk-q')?.textContent || '')));
+      is('...and the row says that it was not', true, told);
       o.st.failRead = () => false;
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => !['failed', 'sending', 'ask'].includes((await o.one('check the invoice export'))?.status));
       await sleep(500);
       is('its place tapped again: the session is not sent it twice', 1, o.st.sent.length);
@@ -231,21 +255,38 @@ const RUN = {
     // The same words said an hour before are not this request, and one that never left is sent.
     await scenario('look, never left', { keep: { ...RAIL, 'gf.tasks': list }, setup: (st, d) => { let n = 0; st.refuse = () => ++n === 1; d.say('acme-api/master', 'user', '[typed] You, from ghostfleet.\n\ncheck the invoice export', now() - 3600); } }, async (o) => {
       await openRail(o);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => (await o.one('check the invoice export'))?.status === 'failed');
-      is('a request the session refused did not arrive', 0, o.st.sent.length);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      is('a request the session refused did not arrive', [1, 0], [o.st.tries, o.st.sent.length]);
+      const taken = await give(o, 'check the invoice', 'acme-api');
       await o.wait(() => o.st.sent.length);
       await sleep(1500);
-      is('...and its place tapped again sends it, once', 1, o.st.sent.length);
+      is('...and its place tapped again sends it, once', [true, 1], [taken, o.st.sent.length]);
     });
+    // A send has no time limit, and a line that died never answers it. The list gives up on it after three minutes and
+    // asks again, with its buttons live, so a tap on them has to do something.
+    for (const [where, name, want] of [['before', 'the words had not got there: they are sent, once', 1], ['after', 'the words had got there: nothing is sent again', 1]]) {
+      await scenario(`look, no answer ${where}`, { keep: { ...RAIL, 'gf.tasks': list }, setup: (st) => { st.hang = (n) => (n === 1 ? where : ''); } }, async (o) => {
+        await openRail(o);
+        await give(o, 'check the invoice', 'acme-api');
+        await o.wait(() => o.st.letGo.length);
+        await o.b.evaluate(() => { const n = Date.now.bind(Date); Date.now = () => n() + 185e3; });
+        await o.wait(async () => (await o.one('check the invoice export'))?.status === 'failed', 15000);
+        const taken = await give(o, 'check the invoice', 'acme-api');
+        await o.wait(async () => (await o.one('check the invoice export'))?.status === 'sent');
+        is(`no answer for three minutes, and its place tapped again: the tap is taken, and ${name}`, [true, want, 'sent'], [taken, o.st.sent.length, (await o.one('check the invoice export'))?.status]);
+        for (const f of o.st.letGo) f();
+        await sleep(1200);
+        is('...and the first try failing at last does not take that back', 'sent', (await o.one('check the invoice export'))?.status);
+      });
+    }
     // Waiting its turn in the session's queue is there too.
     await scenario('look, queued', { keep: { ...RAIL, 'gf.tasks': list }, setup: (st) => { st.lose = (to, n) => n === 1; } }, async (o) => {
       await openRail(o);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => (await o.one('check the invoice export'))?.status === 'failed');
       const x = o.st.sent[0]; o.st.convo['acme-api/master'] = []; o.st.queue['acme-api/master'] = [{ at: x.at, text: x.prompt }];
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await sleep(2500);
       is('one that waits its turn there is not sent again', 1, o.st.sent.length);
     });
@@ -321,9 +362,10 @@ const RUN = {
   },
   async queue() {
     const item = (over) => ({ project: 'acme-api', session: 'master', key: 'k21', id: '21', source: 'question', state: 'question', n: 1, text: 'Turn off the old routes?', options: [{ key: 'a', text: 'turn them off' }, { key: 'b', text: 'wait a month' }], recommended: 'a', reason: '', since: now() - 600, at: now() - 600, ...over });
+    const HEAD = 'Re your ledger item 21: "Turn off the old routes?"\n\n';
     const option = (o) => o.wait(() => o.b.evaluate(() => { const n = [...document.querySelectorAll('.foryou-choices button')].find(x => /turn them off/.test(x.textContent) && x.getAttribute('aria-disabled') !== 'true'); if (!n) return null; n.scrollIntoView({ block: 'center' }); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }));
     const answer = async (o) => { await option(o); await sleep(1700); await o.press(await option(o)); };
-    await scenario('queue', { at: '#/queue', setup: (st) => { st.items = [item()]; st.lose = (to, n) => n === 1; } }, async (o) => {
+    await scenario('queue', { at: '#/queue', setup: (st) => { st.items = [item({ session: undefined })]; st.lose = (to, n) => n === 1; } }, async (o) => {
       await answer(o);
       await o.wait(() => o.st.sent.length); await sleep(1200);
       is('an answer whose own answer was lost arrived, and the item is still there', [1, 0], [o.st.sent.length, o.st.ledger.length]);
@@ -332,14 +374,17 @@ const RUN = {
       is('given again while the session cannot be read: nothing is sent, nothing is marked', [1, 0], [o.st.sent.length, o.st.ledger.length]);
       is('...and it is said', true, !!(await o.until(() => /was not sent again/.test(document.querySelector('.toasts')?.textContent || ''), null, 3000)));
       o.st.failRead = () => false;
-      await answer(o); await sleep(1500);
+      await answer(o); await o.wait(() => o.st.ledger.length); await sleep(600);
       is('given again: the session is not told twice, and the item is marked answered', [1, 1], [o.st.sent.length, o.st.ledger.length]);
+      // The mod settles the item its head names (ledger.js), so an answer with no head, or in another session, is a silence.
+      is('what arrived quotes its item and then says the answer, and went to the master: the item names no session', [['acme-api/master', HEAD + 'a) turn them off']], o.st.sent.map(x => [x.to, x.prompt]));
     });
-    await scenario('queue, never left', { at: '#/queue', setup: (st) => { st.items = [item()]; let n = 0; st.refuse = () => ++n === 1; } }, async (o) => {
+    await scenario('queue, never left', { at: '#/queue', setup: (st) => { st.items = [item({ session: 'docs-pass' })]; let n = 0; st.refuse = () => ++n === 1; } }, async (o) => {
       await answer(o); await sleep(1500);
       is('an answer that was refused did not arrive', [0, 0], [o.st.sent.length, o.st.ledger.length]);
       await answer(o); await o.wait(() => o.st.ledger.length); await sleep(600);
       is('...and given again it is sent, once, and marked', [1, 1], [o.st.sent.length, o.st.ledger.length]);
+      is('...to the session that holds the item', [['acme-api/docs-pass', HEAD + 'a) turn them off', 'docs-pass']], o.st.sent.map((x, i) => [x.to, x.prompt, o.st.ledger[i]?.session]));
     });
   },
 
@@ -385,12 +430,12 @@ const RUN = {
     const first = task('the first one', { project: 'acme-api', status: 'sent', lead: 'master', question: '', options: [], from: now() - 600 });
     await scenario('filed', { keep: { ...RAIL, 'gf.tasks': [first, task('check the invoice export')] }, setup: (st, d) => { d.say('acme-api/master', 'user', 'the first one', now() - 600); d.say('acme-api/master', 'assistant', 'the first is done', now() - 500); st.lose = (to, n) => n === 1; } }, async (o) => {
       await openRail(o);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => (await o.one('check the invoice export'))?.status === 'failed');
       o.d.say('acme-api/master', 'assistant', 'the export is right', now() + 1);
       await o.wait(async () => (await o.one('the first one'))?.replies.some(r => r.text === 'the export is right'), 13000);
       await sleep(1500);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(async () => (await o.one('check the invoice export'))?.replies.length, 13000);
       await sleep(400);
       is('an answer given before the second tap is under the request it answers', ['the export is right'], ((await o.one('check the invoice export'))?.replies || []).map(r => r.text));
@@ -398,7 +443,7 @@ const RUN = {
     });
     await scenario('filed, calm', { keep: { ...RAIL, 'gf.tasks': [first, task('check the invoice export')] } }, async (o) => {
       await openRail(o);
-      await o.press(await ready(o, 'check the invoice', 'acme-api'));
+      await give(o, 'check the invoice', 'acme-api');
       await o.wait(() => o.st.sent.length); await sleep(1100);
       o.d.say('acme-api/master', 'assistant', 'the export is right');
       await o.wait(async () => (await o.one('check the invoice export'))?.replies.length, 13000);
@@ -484,7 +529,7 @@ const RUN = {
       starts(o, 'api-fix'); await sleep(4500);
       is('...and with its sheet closed and the question still there', [true, '#/p/acme-web/s/checkout'], [await o.b.evaluate(() => !document.querySelector('.scrim') && !!document.querySelector('.request-return')), await o.hash()]);
       // A request given its place from the list beside it goes, and does not take the question away either.
-      await o.press(await ready(o, 'check the invoice', 'acme-api')); await o.wait(() => o.st.sent.length > 1); await sleep(700);
+      await give(o, 'check the invoice', 'acme-api'); await o.wait(() => o.st.sent.length > 1); await sleep(700);
       is('...a request given its place there is sent, once, and the page stays', [2, '#/p/acme-web/s/checkout'], [o.st.sent.length, await o.hash()]);
     });
     await scenario('follow, late', { ...DESK, at: '#/p/acme-api' }, async (o) => {
@@ -502,23 +547,26 @@ const RUN = {
     const open = { 'gfw.target': JSON.stringify('acme-api'), 'gf.tasks': list };
     // What a tap in the middle of the page would land on: the page, or what is drawn over it.
     const front = (o) => o.b.evaluate(() => { const n = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return n?.closest('.assistant') ? 'the assistant' : n?.closest('.rail') ? 'the requests' : n?.closest('.main') ? 'the page' : 'nothing'; });
+    // Waited for, with a limit, and then said as it is: between the tap and the page that slow machines draw a second
+    // later there is nothing in the middle, or the panel still.
+    const lands = async (o, hash) => { await o.wait(async () => (await o.hash()) === hash && (await front(o)) === 'the page', 6000); return [await o.hash(), await front(o)]; };
     await scenario('panels, a phone', { keep: { ...open, 'gfw.asOpen': '1' } }, async (o) => {
-      await o.tap('.assistant .buoy', 'api-fix'); await sleep(900);
-      is('a phone: a session tapped in the assistant is what is in front', ['#/p/acme-api/s/api-fix', 'the page'], [await o.hash(), await front(o)]);
+      await o.tap('.assistant .buoy', 'api-fix');
+      is('a phone: a session tapped in the assistant is what is in front', ['#/p/acme-api/s/api-fix', 'the page'], await lands(o, '#/p/acme-api/s/api-fix'));
     });
     await scenario('panels, the requests on a phone', { keep: { ...open, 'gfw.rail': '1' } }, async (o) => {
-      await o.tap('.rail .tk-place'); await sleep(900);
-      is('...and so is one tapped in the requests', ['#/p/acme-web/s/checkout', 'the page'], [await o.hash(), await front(o)]);
+      await o.tap('.rail .tk-place');
+      is('...and so is one tapped in the requests', ['#/p/acme-web/s/checkout', 'the page'], await lands(o, '#/p/acme-web/s/checkout'));
     });
     await scenario('panels, already there', { at: '#/p/acme-api/s/api-fix', keep: { ...open, 'gfw.asOpen': '1' } }, async (o) => {
-      await o.tap('.assistant .buoy', 'api-fix'); await sleep(900);
-      is('...and one that was already the page behind it', ['#/p/acme-api/s/api-fix', 'the page'], [await o.hash(), await front(o)]);
+      await o.tap('.assistant .buoy', 'api-fix');
+      is('...and one that was already the page behind it', ['#/p/acme-api/s/api-fix', 'the page'], await lands(o, '#/p/acme-api/s/api-fix'));
     });
     await scenario('panels, in words', { at: '#/activity', keep: { ...open, 'gfw.asOpen': '1' } }, async (o) => {
       await o.until(() => !!document.querySelector('.console input')); await sleep(600);
       await o.type('.console input', 'open session checkout');
-      await o.b.evaluate(() => document.querySelector('.console form button[type=submit]')?.click()); await sleep(900);
-      is('...and one asked for in words, "open session checkout"', ['#/p/acme-web/s/checkout', 'the page'], [await o.hash(), await front(o)]);
+      await o.b.evaluate(() => document.querySelector('.console form button[type=submit]')?.click());
+      is('...and one asked for in words, "open session checkout"', ['#/p/acme-web/s/checkout', 'the page'], await lands(o, '#/p/acme-web/s/checkout'));
     });
     await scenario('panels, a phone, a request', { at: '#/p/acme-api', keep: { ...open, 'gfw.asOpen': '1' } }, async (o) => {
       await o.until(() => !!document.querySelector('.console input'));
