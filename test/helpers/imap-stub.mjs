@@ -50,7 +50,12 @@ const dlen = (n) => (n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81
 const tlv = (tag, body) => Buffer.concat([Buffer.from([tag]), dlen(body.length), body]);
 const seq = (...x) => tlv(0x30, Buffer.concat(x));
 const set = (...x) => tlv(0x31, Buffer.concat(x));
-const int = (buf) => tlv(0x02, buf[0] & 0x80 ? Buffer.concat([Buffer.from([0]), buf]) : buf);
+// The shortest form only: a leading 00 that no sign bit needs is illegal, and openssl refuses the
+// whole certificate over it. Eight random bytes for a serial start that way 1 time in 512.
+const int = (buf) => {
+  let i = 0; while (i < buf.length - 1 && buf[i] === 0 && !(buf[i + 1] & 0x80)) i++;
+  return tlv(0x02, buf[i] & 0x80 ? Buffer.concat([Buffer.from([0]), buf.subarray(i)]) : buf.subarray(i));
+};
 const oid = (s) => {
   const p = s.split('.').map(Number), out = [40 * p[0] + p[1]];
   for (const v of p.slice(2)) { const b = [v & 0x7f]; let x = v >>> 7; while (x) { b.unshift((x & 0x7f) | 0x80); x >>>= 7; } out.push(...b); }
