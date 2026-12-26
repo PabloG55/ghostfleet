@@ -11,6 +11,10 @@
 // device; "Remove it" is the revoke the terminal's `fleet-serve revoke` is, so that device's token,
 // its passkey, its push and its sessions are gone at once. Closing the sheet answers nothing: it
 // asks again next time the app opens.
+//   NEITHER IS TAKEN FROM A NOTICE THAT HAS JUST COME UP (ui.jsx useStill). It opens by itself, over
+// whatever was being tapped, and one stray "That was me" cleared the warning on every device; the next
+// notice then came up under the same finger. The count is the host's, which stays while each notice is
+// a sheet of its own.
 //
 // THIS COMPUTER'S OWN APP answers with its own passkey, touched for it inside the tap (the server
 // never takes local trust alone for this: it is what could have made the passkey in question), so
@@ -26,7 +30,7 @@
 // brings the room in.
 import { useState, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
-import { Btn, Modal } from './ui.jsx';
+import { Btn, Modal, useStill } from './ui.jsx';
 import { Icon } from './icon.jsx';
 import { t, locale } from './i18n.js';
 
@@ -54,13 +58,14 @@ export function EnrolNoticeHost() {
     part.list().then((l) => { if (on) setList(Array.isArray(l) ? l : []); }, () => {});
     return () => { on = false; };
   }, []);
-  if (!part || !list || !list.length) return null;
-  const n = list[0];
-  return <EnrolNotice key={n.id} part={part} n={n} last={list.length === 1}
+  const n = (part && list && list[0]) || null;
+  const wait = useStill(n ? n.id : null);
+  if (!n) return null;
+  return <EnrolNotice key={n.id} part={part} n={n} wait={wait} last={list.length === 1}
                       onNext={() => setList((l) => l.slice(1))} onClose={() => setList([])} />;
 }
 
-export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
+export function EnrolNotice({ part, n, wait, last = true, onNext, onClose }) {
   const [st, setSt] = useState('');            // '' | asking | mine | remove | gone | passkey | cancelled | failed
   const [busy, setBusy] = useState('');        // the answer in flight: 'mine' | 'remove'
   useEffect(() => { if (part.prepare) part.prepare().catch(() => {}); }, []);
@@ -68,7 +73,7 @@ export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
   // The answer goes inside the tap, with nothing awaited before it, so a passkey prompt it needs is
   // still the tap's own.
   const answer = (a) => {
-    if (busy || answered) return;
+    if (busy || answered || !wait.take()) return;
     let p;
     try { p = part.answer(n, a); } catch (e) { p = Promise.reject(e); }
     setBusy(a); setSt(part.asks ? 'asking' : '');
@@ -84,7 +89,7 @@ export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
   const said = (k) => (k ? t(SAID[k], { name: n.name }) : '');
   const kind = t(KIND[n.kind] || 'notice.kind.device');
   const bad = BAD.has(st);
-  const quiet = !st;
+  const quiet = !st, notReady = wait.still ? undefined : 'true';
   return (
     <Modal title={t('notice.title')} onClose={onClose} sheet>
       <div class="modal-body enrol-notice">
@@ -104,8 +109,8 @@ export function EnrolNotice({ part, n, last = true, onNext, onClose }) {
           {answered
             ? <Btn kind="primary" onClick={last ? onClose : onNext}>{t(last ? 'common.close' : 'notice.next')}</Btn>
             : <>
-                <Btn disabled={!!busy} aria-busy={busy === 'mine' ? 'true' : undefined} onClick={() => answer('mine')}>{t('notice.mine')}</Btn>
-                <Btn disabled={!!busy} aria-busy={busy === 'remove' ? 'true' : undefined} onClick={() => answer('remove')}>{t('notice.remove')}</Btn>
+                <Btn disabled={!!busy} aria-disabled={notReady} aria-busy={busy === 'mine' ? 'true' : undefined} onClick={() => answer('mine')}>{t('notice.mine')}</Btn>
+                <Btn disabled={!!busy} aria-disabled={notReady} aria-busy={busy === 'remove' ? 'true' : undefined} onClick={() => answer('remove')}>{t('notice.remove')}</Btn>
               </>}
         </footer>
       </div>

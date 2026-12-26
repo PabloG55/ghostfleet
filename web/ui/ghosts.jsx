@@ -536,6 +536,9 @@ export function Ghosts({ id, signin = null, openAt = null }) {
   // first asks which machine (NewGhost), this one already picked.
   const [adding, setAdding] = useState(false);
   const gate = useGhostGate(fleet);
+  // Neither Accept nor Decline is taken from an offer that has just come up, or from one whose lock has just
+  // given its place to Accept (ui.jsx useStill). Counted here, which stays from one offer to the next.
+  const offerWait = useStill(offer ? `${offer.id}${gate.blocked ? ' locked' : ''}` : null);
   const [picking, setPicking] = useState(false);
   const made = (r) => { setPicking(false); reload(); fleet.go(route(idOf({ ...r.ghost, host_key: r.host_key || '' }))); };
   const openNew = async () => {
@@ -644,7 +647,7 @@ export function Ghosts({ id, signin = null, openAt = null }) {
         </section>
       </div>
       {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
-      {offer ? <OfferSheet o={offer} onClose={() => setOffer(null)} onDone={answered} /> : null}
+      {offer ? <OfferSheet o={offer} wait={offerWait} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
                          browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
@@ -1460,14 +1463,15 @@ function ShareSheet({ g, onClose }) {
 // not, a name for the copy, then Accept or Decline. Accept waits for the person's Claude as New
 // ghost does (the same lock and the same stepper), and a refusal is said in the words the server
 // used for it: no Claude, no memory, or an offer that ended.
-function OfferSheet({ o, onClose, onDone }) {
+function OfferSheet({ o, wait, onClose, onDone }) {
   const fleet = useFleet();
   const gate = useGhostGate(fleet);
   const [name, setName] = useState(o.ghost.name);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
+  const notReady = wait.still ? undefined : 'true';
   const act = async (k) => {
-    if (busy) return;
+    if (busy || !wait.take()) return;
     setBusy(k); setErr('');
     try {
       const r = k === 'accept' ? await fleet.share.accept(o.id, name.trim()) : await fleet.share.decline(o.id);
@@ -1492,11 +1496,11 @@ function OfferSheet({ o, onClose, onDone }) {
         </div>
         <footer>
           {err ? <p class="err grow" role="alert">{err}</p> : <p class="muted grow small">{t('ghosts.offer.snapshot', { name: o.from.name })}</p>}
-          <Btn disabled={!!busy} aria-busy={busy === 'decline' ? 'true' : undefined} onClick={() => act('decline')}>
+          <Btn disabled={!!busy} aria-disabled={notReady} aria-busy={busy === 'decline' ? 'true' : undefined} onClick={() => act('decline')}>
             {busy === 'decline' ? t('common.wait') : t('ghosts.offer.decline')}</Btn>
           {gate.blocked
             ? <Btn kind="is-blocked" icon="lock" aria-disabled="true" onClick={() => gate.open('new', null)}>{gate.label}</Btn>
-            : <Btn kind="primary" type="submit" disabled={!!busy || !name.trim()} aria-busy={busy === 'accept' ? 'true' : undefined}>
+            : <Btn kind="primary" type="submit" disabled={!!busy || !name.trim()} aria-disabled={notReady} aria-busy={busy === 'accept' ? 'true' : undefined}>
                 {busy === 'accept' ? t('ghosts.offer.accepting') : t('ghosts.offer.accept')}</Btn>}
         </footer>
       </form>

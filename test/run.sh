@@ -32465,6 +32465,32 @@ else
 fi
 rm -rf "${GWC_D:?}"
 
+# THE SAME IN THE OTHER SHEETS THAT OPEN BY THEMSELVES (test/helpers/sheets-wait-check.mjs), at 390x844 with
+# touch and 1280x800 with a mouse: a new passkey ("That was me" clears its warning on every device), a
+# session that needs a secret, where closing the sheet declines it and its dark covers the page, and the
+# offer of a shared ghost. And the colour chosen in a ghost's introduction, which is aria-disabled as an
+# answer that waits is, and stays lit. Watched red on the client before the wait, 87 of these 104 rows: a
+# finger on "Remove it" removed one device and then the next, and one tap on the page told a session no.
+# The rows it passed, and the reasons for the others, were then asked of this client broken on purpose:
+# only a secret's button waiting and not its closing; a notice's close waiting though it answers nothing;
+# the count kept by each sheet and not by what draws them (0.7 s where another was answered); what is typed
+# waiting too; an Accept in the place of its lock not counted; a wait that never ends; and the row of
+# colours not set back, or its ring lost under a mouse.
+group "a passkey notice, a request for a secret and a shared ghost take no answer as they come up, and a chosen colour stays lit"
+SWC_D="$(mktemp -d "$TEST_RUNS.$$.sheetswait.XXXXXX")"
+node "$ROOT/test/helpers/sheets-wait-check.mjs" "$ROOT/web" > "$SWC_D/rows" 2> "$SWC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$SWC_D/err"; then
+  skip "the other sheets that open by themselves" "no chrome to render it in"
+else
+  is "sheets wait helper ran headlessly" "0" "$rc"
+  swc_n="$(grep -c "$US" "$SWC_D/rows" || true)"
+  is "...and produced its rows (it prints 104)" "yes" "$([ "${swc_n:-0}" -ge 104 ] && echo yes || echo "no: ${swc_n:-0} rows; $(head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$SWC_D/rows"
+fi
+rm -rf "${SWC_D:?}"
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not

@@ -429,7 +429,12 @@ try {
       if (!await goTo(`/ghosts/${OTTER}`, () => !!document.querySelector('.ghost-chat'))) throw new Error('the ghost\'s page never drew');
       return until(() => noticeSheet(), 10000);
     };
-    const pressIn = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l)?.click(), label);
+    // As a reader would, once the notice takes an answer (web/ui/ui.jsx useStill): what it does before is
+    // sheets-wait-check.mjs's to ask.
+    const pressIn = (label) => until(() => b.evaluate((l) => {
+      const n = [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l && x.getAttribute('aria-disabled') !== 'true');
+      n?.click(); return !!n;
+    }, label));
     const deskCred = () => (conf().clients || []).find(x => x.id === 'desk')?.creds?.[0]?.id;
     const phone2 = new Authenticator({ rpId: 'localhost', origin: base, host });
     await phone2.enroll(at, codeIn(cli('enroll', 'phone-2')));

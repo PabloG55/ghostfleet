@@ -51,9 +51,12 @@
 @media (hover: hover) { .ghosts .ghost-count:hover:not(:disabled) { color: var(--fg); } }
 .ghosts .ghost-count:focus-visible { outline: 2px solid var(--gf-teal); outline-offset: -2px; }
 /* New ghost with no room (ghosts.jsx createProps): it looks disabled and still answers a tap, with the
-   sheet. aria-disabled, not disabled: a disabled button takes no tap and says nothing. */
-.ghosts .btn[aria-disabled=true], .ghost-drawer .ghost-nav-new[aria-disabled=true] { opacity: .45; }
-.ghosts .btn[aria-disabled=true]:hover { border-color: var(--line); background: var(--panel2); }
+   sheet. aria-disabled, not disabled: a disabled button takes no tap and says nothing.
+   Not the choice that was made (.on, the introduction's colours): it is aria-disabled because it is
+   settled, and dimmed with the rest nothing in the row said which one was picked. :where, so leaving it
+   out makes these rules no stronger than they were. */
+.ghosts .btn[aria-disabled=true]:where(:not(.on)), .ghost-drawer .ghost-nav-new[aria-disabled=true] { opacity: .45; }
+.ghosts .btn[aria-disabled=true]:where(:not(.on)):hover { border-color: var(--line); background: var(--panel2); }
 .ghosts .btn.primary[aria-disabled=true]:hover { border-color: var(--cyan); background: var(--cyan); }
 .ghosts .btn[aria-disabled=true]:active { transform: none; }
 
@@ -270,7 +273,8 @@
 .ghost-form .ghost-swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 :is(.ghost-form, .ghost-chat) .ghost-swatch { display: grid; place-items: center; width: 56px; height: 44px; padding: 0; background: transparent; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
 :is(.ghost-form, .ghost-chat) .ghost-swatch:not([aria-disabled=true]):hover { border-color: var(--dim); }
-:is(.ghost-form, .ghost-chat) .ghost-swatch.on { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
+/* Under a mouse too: it is a .btn, whose hover would take the ring away. */
+:is(.ghost-form, .ghost-chat) .ghost-swatch.on, .ghosts .ghost-chat .ghost-swatch.on[aria-disabled=true]:hover { border-color: var(--hull); background: color-mix(in srgb, var(--hull) 12%, transparent); }
 .ghost-form .ghost-danger { padding-top: 6px; border-top: 1px solid var(--hair); }
 .ghost-form .ghost-danger p { margin: 0; }
 /* Edit's tabs, above the scrolling body so they never scroll away. The panes share one grid

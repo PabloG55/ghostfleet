@@ -14,7 +14,12 @@ time starts the wait again. Read it, tap once, and it goes through. It is the sa
 a chat and in what the assistant asks a yes for, on a phone and on a computer. A ghost's cards wait too, the call
 it was stopped at and the question it asks you, and theirs starts again when the chat moves them: a new line
 could push Allow once under a finger that was coming down on something else. Scrolling the chat yourself starts
-no wait.
+no wait. The other sheets that open by themselves wait too: a new passkey, where one stray "That was me" cleared
+the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
+a ghost a teammate shares.
+
+**The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
+ones you did not, so the row no longer said which it was.
 
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
