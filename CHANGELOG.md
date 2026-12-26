@@ -59,6 +59,11 @@ and was gone at the next visit. It is kept now, on a computer connected to this 
 the review still counts as not reviewed until you mark it. `fleet-shots --check` prints the note beside "not
 reviewed", so whoever waits for the review reads it.
 
+**A file that did not reach the computer is not lost without a word.** A message whose attached file had failed to
+upload came back after a reload with no note about it, and Send sent the words "[Image 1]". It is told now, like any
+file a reload loses. And a file you attach again stays where you put it when you leave the chat and come back; it
+went to the end.
+
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
 Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from

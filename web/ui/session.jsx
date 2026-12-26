@@ -19,7 +19,7 @@ import { outbox, onOutbox, post, retry, reconcile, settle, fill, discard, wasNot
 import { hearNote } from './voice.js';
 import { useVoiceNote, keepNoteAudio, noteAudio, forgetNoteAudio, mmss } from './voicenote.jsx';
 import { SwitchAgent } from './switch.jsx';
-import { markFor, numberOf, nextNumber, insertMark, removeMark, stripMarks, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
+import { markFor, numberOf, nextNumber, insertMark, removeMark, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
 import { permissionOption } from './permission-labels.js';
@@ -1107,7 +1107,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   // opened again, after a reload and after a relaunch, until a send of them succeeds. The view is
   // mounted per session (keyed by its parent), so the draft is read once, here.
   const dkey = draftKey(project, name);
-  const [draft, setDraftState] = useState(() => (lostFiles(dkey) ? stripMarks(draftText(dkey)) : draftText(dkey)));
+  const [draft, setDraftState] = useState(() => draftText(dkey));
   const setDraft = (v) => { setDraftState(v); keepDraft(dkey, v); };
   const [lost, setLost] = useState(() => lostFiles(dkey));
   const [busy, setBusy] = useState(false);

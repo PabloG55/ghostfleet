@@ -17,6 +17,13 @@
 // are picked, and the tile is what says so). A reload cannot keep a picked file, so the draft
 // remembers how many it had, and the composer says how many did not come back, instead of a send
 // quietly carrying fewer than the person attached.
+//   ONE THAT NEVER WENT UP COUNTS: its tile said so, and the reload took the tile. Left out, nothing
+// told of it, the box still said "[Image 1]", and a send sent those words.
+//   THEIR MARKERS GO WITH THEM, HERE AND ONCE, as the draft is read back. They were taken out of what
+// the box showed, each time it opened with the note still up: the next file attached was put beside
+// the old marker, and lost its own the next time the chat was opened.
+
+import { stripMarks } from './marks.js';
 
 const LS = 'gfw.drafts';
 const DAYS = 30;                       // a draft nobody has touched in a month is let go
@@ -34,8 +41,9 @@ function load() {
     const old = Date.now() / 1000 - DAYS * 86400;
     for (const [k, v] of Object.entries(o)) {
       if (!v || typeof v.text !== 'string' || (v.at || 0) < old) continue;
-      drafts.set(k, v);
-      if (v.files > 0) lost.set(k, v.files);       // this page never had them
+      const gone = v.files > 0;                    // this page never had them
+      drafts.set(k, gone ? { ...v, text: stripMarks(v.text) } : v);
+      if (gone) lost.set(k, v.files);
     }
   } catch {}
   return drafts;
@@ -52,7 +60,7 @@ export function lostFiles(key) { load(); return lost.get(key) || 0; }
 export function keepDraft(key, text, files = draftFiles(key)) {
   const m = load();
   if (files.length) kept.set(key, files); else kept.delete(key);
-  const n = files.filter(f => f.state !== 'err').length;
+  const n = files.length;
   if (!text && !n) m.delete(key);
   else m.set(key, { text: String(text || ''), files: n, at: Math.floor(Date.now() / 1000) });
   persist();

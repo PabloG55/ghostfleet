@@ -52,6 +52,8 @@
 // AND OF WHAT IS NOT LOST OR SAID WRONGLY (PART=said):
 //   - a new passkey's notice opens by itself, so a finger already tapping beside it or where its cross comes does
 //     not close it unread: both wait as its answers do, and Esc, which is no stray tap, closes it at once;
+//   - a file that never went up is told after a reload as one that did, and its marker is not sent as words; a
+//     file attached again keeps its place in the message when the chat is left and come back to;
 //
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
@@ -77,7 +79,7 @@ const LINES = {
     ['export async function answerNotice(id, answer, assertion = null) {', 'if (window.__top) return window.__top.answer(id, answer);'],
     ['export async function getSecrets() {', 'if (window.__top) return window.__top.secrets();'],
     ['export async function answerSecret(body) {', "if (window.__top) return window.__top.answer(body.id, body.decline ? 'decline' : body.value);"],
-    ['export async function attach(project, session, file) {', "if (window.__top) return { ok: true, path: '/tmp/plan.png' };"],
+    ['export async function attach(project, session, file) {', "if (window.__top) return window.__top.attach();"],
     ['export async function ghostVerb(verb, body, assertion = null) {', 'if (window.__top) return window.__top.verb(verb, body);'],
   ],
   'phone.js': [['passkeySetup: {', null, '...window.__top?.team,']],
@@ -125,6 +127,8 @@ const install = () => {
   const real = window.fetch.bind(window), wait = (ms) => new Promise(r => setTimeout(r, ms));
   const S = window.__top = { prompt: null, waiting: null, asks: [], pending: [], passkeys: [], keys: [], offers: [], holds: [], ghostAsks: [], hold: {}, sent: [], presses: [], on: null, lost: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('top.stub') || '{}')); } catch {}
+  // An upload the server took, or one that did not get there.
+  S.attach = async () => { if (S.refuse) throw new Error('Failed to fetch'); return { ok: true, path: '/tmp/plan.png' }; };
   const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
   const read = async (key) => { while (S.hold[key]) await wait(20); return S[key].slice(); };
   S.answer = async (id, answer) => { S.sent.push(`${id}=${answer}`); await wait(60); for (const k of ['passkeys', 'keys', 'offers']) S[k] = S[k].filter(x => x.id !== id); return { ok: true, text: 'Done.' }; };
@@ -404,6 +408,29 @@ try {
         is(`${w}, ...its cross is drawn waiting in the first frame, and Esc closes it at once`, [false, []], [drawnLive, await open()]);
         await arriving(); await lands(); await until(() => [...document.querySelectorAll('.notice-answers button')].every(__top.live)); await tap(await middle('.notice-answers button')); await must('the answer', (l) => [...document.querySelectorAll('.enrol-notice footer .btn')].some(n => n.textContent === l), en['common.close']);
         await settled(); await tap(await middle(CROSS)); await sleep(400); is(`${w}, ...and once it is answered its cross closes it at the first tap`, [['top=mine'], []], [await b.evaluate(() => __top.all()), await open()]);
+
+        // ── a draft whose files a reload dropped ─────────────────────────────────────────────────
+        const BOX = '.session .composer textarea', words = () => b.evaluate((q) => document.querySelector(q)?.value, BOX);
+        const note = () => b.evaluate(() => (document.querySelector('.composer .att-lost')?.textContent || '').replace(/\s+/g, ' ').trim());
+        const write = (text, at) => b.evaluate((q, v, i) => { const n = document.querySelector(q); n.focus(); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); n.setSelectionRange(i, i); return true; }, BOX, text, at);
+        const paste = (state) => b.evaluate(async (q) => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; c.getContext('2d').fillRect(0, 0, 40, 30); const d = new DataTransfer(); d.items.add(new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'plan.png', { type: 'image/png' }));
+          document.querySelector(q).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); return true; }, BOX).then(() => must(`a file that reads ${state}`, (x) => !!document.querySelector(`.composer .att-${x}`), state));
+        const again = async (stub = {}) => {
+          await b.evaluate((s) => { window.__old = true; sessionStorage.setItem('top.stub', s); return true; }, JSON.stringify({ on: chat.on, ...stub })); await b.call('Page.reload');
+          await until((l) => { if (window.__old) return false; const n = [...document.querySelectorAll('.auth-card button')].find(e => e.textContent.includes(l)); n?.click(); return !!n; }, en['lock.bypass']);
+          await must('the box', (q) => !!document.querySelector(q), BOX); await settled();
+        };
+        const away = async () => { await b.evaluate(() => { location.hash = '#/queue'; return true; }); await must('another page', () => !document.querySelector('.session')); await b.evaluate((r) => { location.hash = `#${r}`; return true; }, CHAT); await must('the box', (q) => !!document.querySelector(q), BOX); await settled(); };
+        const sends = async () => { await b.evaluate(() => { document.querySelector('.composer button[type=submit]').click(); return true; }); await sleep(500); return b.evaluate(() => (window.__fixtureAudit?.() || []).filter(r => r.tool === 'fleet_send').map(r => r.args.prompt)); };
+        const LOST = `${en['sess.filesLost.one']} ${en['common.ok']}`;
+        await quiet({ refuse: true }); await write('look at this', 12); await paste('err'); const had = await words(); await again();
+        if (shots) await shot(`said-draft-${w}-lost`);
+        is(`${w}, a message whose only file did not go up, after a reload: the lost file is told, and its marker is no longer in the box nor in what is sent`,
+          ['look at this [Image 1] ', 'look at this', LOST, ['look at this']], [had, await words(), await note(), await sends()]);
+        await quiet(); await write('look at this now', 12); await paste('ok'); await again(); await write(await words(), 12); await paste('ok');
+        const put = await words(); if (shots) await shot(`said-draft-${w}-again`); await away();
+        is(`${w}, a file attached again with the lost one still told, the chat left and come back to: its marker stays where it was put, and the file goes there`,
+          ['look at this [Image 1] now', 'look at this [Image 1] now', LOST, ['look at this [Image 1: /tmp/plan.png] now']], [put, await words(), await note(), await sends()]);
       }
       if (PART === 'said') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };
