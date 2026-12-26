@@ -283,6 +283,12 @@ export function useRequest(scope, key, active = true) {
 // starts no wait and an answer is there as soon as they stop. What tells the two apart is the chat's own
 // note of where it put its scroll (`ours`): any other offset is the owner's, unless what the chat holds
 // got shorter, when the browser pulled its end back.
+//   A REQUEST UNDER ANOTHER SHEET IS NOT BEING ANSWERED. A session's request for a secret comes up over
+// a permission request that has been ready for minutes: the tap that declined the secret, or saved it, was
+// followed by one on the Yes that had been under the button all along. So whatever fills the screen says
+// when it goes (useCover), and the one it was over waits again, SETTLE_MS, as if it had taken its place.
+// And while it is covered it takes nothing, however ready: the keys 1, 2 and 3 answer a chat's request from
+// anywhere on the page, and a secret typed before its box had the focus said Yes to a command out of sight.
 const ARRIVE_MS = 700, SETTLE_MS = 1500;
 // Less than this is a font landing or a rounding, and puts no other button under a finger. It adds up:
 // a card is measured from where it stood when it last moved.
@@ -300,8 +306,32 @@ const standing = (card, box) => ({
     return [x, y];
   }),
 });
+// The sheets, dialogs and pictures that fill the screen now, and what each request on it does when one goes.
+const covers = new Set(), uncovered = new Set();
+/** For what is drawn over the whole screen: `ref` its outermost node. */
+export function useCover(ref) {
+  useLayoutEffect(() => {
+    const node = ref.current;
+    covers.add(node);
+    return () => { covers.delete(node); for (const f of [...uncovered]) f(node); };
+  }, []);
+}
+// Whether `cover` lies over the answers in `el`. A card in a page is under every one of them. Of two sheets
+// it is asked of the screen and not of their order in the page: on a phone the assistant's panel is a layer
+// of its own, and a sheet in it stands over one that comes later. `unsure`: what to say when one of the two
+// is not seen there, as in the frames of a transition.
+const liesOver = (cover, el, unsure) => {
+  if (!el) return unsure;
+  if (cover.contains(el)) return false;
+  const sheet = el.closest('.scrim');
+  if (!sheet || sheet.contains(cover)) return true;
+  const seen = document.elementsFromPoint(innerWidth / 2, innerHeight / 2), a = seen.indexOf(cover), b = seen.indexOf(sheet);
+  return a < 0 || b < 0 ? unsure : a < b;
+};
+//   `at`, of what this returns, goes to the Modal the answers are in. A card in a chat has its row instead.
 export function useStill(place, card = null) {
   const around = useContext(Around);
+  const sheet = useRef(null), at = card || sheet;
   const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, waits: 0, again: null, look: null, stood: null }).current;
   const [, draw] = useState(0);
   if (w.place !== place) {
@@ -315,6 +345,11 @@ export function useStill(place, card = null) {
     if (place == null) return undefined;
     let timer = 0;
     const again = () => { clearTimeout(timer); timer = setTimeout(() => { w.ready = true; draw(n => n + 1); }, w.ms); };
+    const settle = () => {
+      const was = w.ready;
+      w.ms = SETTLE_MS; w.ready = false; again();
+      if (was) draw(n => n + 1);
+    };
     // `sure`: the chat is taking it elsewhere itself, by a scroll that would read as the owner's.
     const look = (sure = false) => {
       const a = w.stood, box = around?.box.current;
@@ -325,13 +360,13 @@ export function useStill(place, card = null) {
       const byHand = !!box && Math.abs(b.scroll - around.ours.current) > 1 && b.tall >= a.tall;
       w.stood = b;
       if (!sure && byHand && near(b.scroll - a.scroll)) return;
-      const was = w.ready;
-      w.ms = SETTLE_MS; w.ready = false; again();
-      if (was) draw(n => n + 1);
+      settle();
     };
+    const bared = (cover) => { if (liesOver(cover, at.current, true)) settle(); };
     const press = () => { if (!w.ready) again(); };
     w.again = again; w.look = look; again();
     addEventListener('pointerdown', press, true);
+    uncovered.add(bared);
     // A card is measured from its first paint: before it the chat is still putting it in its place, which
     // is its arrival and not a move.
     let frame = 0;
@@ -340,14 +375,15 @@ export function useStill(place, card = null) {
       around?.cards.add(look);
     }
     return () => {
-      clearTimeout(timer); cancelAnimationFrame(frame); around?.cards.delete(look);
+      clearTimeout(timer); cancelAnimationFrame(frame); around?.cards.delete(look); uncovered.delete(bared);
       w.again = null; w.look = null; removeEventListener('pointerdown', press, true);
     };
     // By the wait and not by its place. A state set while drawing draws again at once, so a place can go
     // and come back with nothing committed in between: the same place to this effect, so no timer, while
     // `ready` was taken away all the same. The answers stayed dim until somebody pressed.
   }, [w.waits]);
-  return { still: w.ready, take: () => { w.look?.(); if (!w.ready) w.again?.(); return w.ready; } };
+  const covered = () => [...covers].some(n => n.getClientRects().length && liesOver(n, at.current, false));
+  return { at, still: w.ready, take: () => { w.look?.(); if (!w.ready) w.again?.(); return w.ready && !covered(); } };
 }
 
 // `over` is a dialog asked from inside this one (a Confirm over a form): drawn in this one's dark,
@@ -356,7 +392,9 @@ export function useStill(place, card = null) {
 // with it). Esc closes the top one only.
 //   `notReady` ('true') is a sheet whose closing is itself an answer, while it waits (secrets.jsx, useStill):
 // its ✕ is drawn and announced as every answer that waits is. What refuses the close is onClose.
-export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined }) {
+//   `at` is given by a sheet that holds a request (the `at` of its useStill): where its answers are, so that
+// it is known when another sheet lies over them.
+export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined, at = null }) {
   const box = useRef(null);
   useLayoutEffect(() => {
     if (!sheet) return;
@@ -382,7 +420,8 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
   // HOWEVER IT IS CLOSED, IT LEAVES THE WAY IT CAME (motion.js leaveFrom): its ✕, a tap beside it,
   // a Cancel or a Save inside it, or the screen that drew it. It is gone from the page at the close,
   // so the next tap reaches what was under it; only its picture is still going.
-  const scrim = useRef(null);
+  const own = useRef(null), scrim = at || own;
+  useCover(scrim);
   useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape' && !scrim.current?.querySelector('.scrim')) onClose(); };

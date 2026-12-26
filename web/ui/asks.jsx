@@ -94,7 +94,7 @@ export function Asks() {
     </section>
     {/* Beside the line, not inside it: the line is a positioned layer of the sea, and a dialog drawn
         inside it would stack inside it. */}
-    {open ? <Modal sheet wide title={title} onClose={close}>
+    {open ? <Modal sheet wide title={title} at={wait.at} onClose={close}>
       <div class="modal-body asks-body">
         <ul class="asks-list">
           {asks.map(a => {

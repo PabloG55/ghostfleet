@@ -26,7 +26,7 @@ function SecretAnswer({ row, part, wait, onDone }) {
     finally { working.current = false; setBusy(''); }
   };
   const notReady = wait.still ? undefined : 'true';
-  return <div class="secret-request"><Modal sheet title={t('secrets.request')} notReady={notReady} onClose={() => finish(true)}>
+  return <div class="secret-request"><Modal sheet title={t('secrets.request')} at={wait.at} notReady={notReady} onClose={() => finish(true)}>
     <form class="secret-form" onSubmit={e => { e.preventDefault(); finish(false); }} autoComplete="off" aria-busy={!!busy}>
       <div class="secret-body">
         <div><code class="secret-name">{row.name}</code><p class="secret-meta">{t('secrets.asker', { session: row.sock ? `${row.sock}/${row.session}` : row.session })}{row.host_key ? ` · ${row.host}` : ''}</p></div>

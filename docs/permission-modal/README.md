@@ -22,6 +22,8 @@ So the answers wait (`useStill` in `web/ui/ui.jsx`): 0.7 s when a request arrive
 
 The other sheets that open by themselves wait the same way: a new passkey (*That was me*, *Remove it*), a session that needs a secret, and a ghost a teammate shares (*Accept*, *Decline*). Closing the secret's sheet declines it, so its ✕, Esc and a tap beside it wait too; closing the other two answers nothing and does not wait, nor does a secret that is typed and saved.
 
+A request with another sheet, a dialog or a picture drawn over it takes no answer, by tap or by key, and when what covers it goes it waits 1.5 s again, however it went: declined, saved, closed, expired or answered on another device. Covered means drawn above that request on the screen, so the one on top takes its answer with others under it. `node test/helpers/covered-wait-check.mjs` checks it in every place that holds a request.
+
 The chat, the list and the assistant's proposals ask the same hook, and the team app gets it with the shared chat. `node test/helpers/asks-wait-check.mjs` runs the tapping finger against all of them.
 
 ### A card in a ghost's chat is moved by what is around it

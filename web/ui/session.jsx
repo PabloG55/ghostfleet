@@ -1668,7 +1668,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
           </footer>
         </Modal>); })() : null}
 
-      {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} onClose={request.close}>
+      {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} at={wait.at} onClose={request.close}>
         <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} waiting={!wait.still} typed={typedAnswer} setTyped={setTypedAnswer}
                     ghost={simple ? speaker : null} said={answerSaid} />
         {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}

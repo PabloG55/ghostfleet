@@ -18,6 +18,11 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
+request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
+out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
+sheet over it goes, however it goes, it waits 1.5 seconds like one that has just come up.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 

@@ -222,7 +222,7 @@ export function Proposals({ compact = false }) {
           <span class="ask-long">{t('sess.answerRequest')}</span><span class="ask-short"><b>{list.length}</b> · {t('sess.answerShort')}</span>
         </Btn>
       : <Btn kind="sm proposal-return" onClick={request.show}>{t('sess.answerRequest')}</Btn>) : null}
-    {request.open ? <Modal sheet title={t('as.proposals')} onClose={request.close}>
+    {request.open ? <Modal sheet title={t('as.proposals')} at={wait.at} onClose={request.close}>
     <ul class="as-asks modal-body" aria-label={t('as.proposals')}>
       {list.map(p => (
         <li key={p.id} class="as-ask">

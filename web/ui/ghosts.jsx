@@ -1483,7 +1483,7 @@ function OfferSheet({ o, wait, onClose, onDone }) {
     }
   };
   return (
-    <Modal sheet wide title={t('ghosts.offer.title', { name: o.from.name, ghost: o.ghost.name })} onClose={onClose}>
+    <Modal sheet wide title={t('ghosts.offer.title', { name: o.from.name, ghost: o.ghost.name })} at={wait.at} onClose={onClose}>
       <form class="ghost-form ghost-share" onSubmit={(e) => { e.preventDefault(); if (!gate.blocked) act('accept'); }} noValidate>
         <div class="ghost-form-body">
           <p class="muted ghost-guard-lead">{t('ghosts.offer.lead', { name: o.from.name, date: dayWords(o.expires) })}</p>

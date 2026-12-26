@@ -32491,6 +32491,27 @@ else
 fi
 rm -rf "${SWC_D:?}"
 
+# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at both widths, in each of the eight
+# places that hold one: covered it takes no answer, by tap or by key, and it waits 1.5 s once what covered it
+# goes. Watched red on the client that only waited as a request came up, more than 90 of these 123 rows: the
+# second tap on a secret's Decline or Save gave the Yes under the button, and the key 1 gave it out of sight.
+#   The rows that client passed are the other direction: a request is never stuck, however its cover went; the
+# one on top takes its answer; and nothing waits for a sheet that covered nothing.
+group "a request under another sheet takes no answer, and waits again when the sheet goes"
+CWC_D="$(mktemp -d "$TEST_RUNS.$$.coveredwait.XXXXXX")"
+node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWC_D/rows" 2> "$CWC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
+  skip "a request under another sheet" "no chrome to render it in"
+else
+  is "covered wait helper ran headlessly" "0" "$rc"
+  cwc_n="$(grep -c "$US" "$CWC_D/rows" || true)"
+  is "...and produced its rows (it prints 123)" "yes" "$([ "${cwc_n:-0}" -ge 123 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CWC_D/rows"
+fi
+rm -rf "${CWC_D:?}"
+
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the
 # same absence it shows none; and the first key after a NEW absence wakes the card and is not
