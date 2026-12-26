@@ -60,15 +60,30 @@ The guard refuses the ghost's own `curl` to fleet-serve and its Read of a file; 
 them would undo both, and a top-level GET or a frame sends no Origin for fleet-serve to refuse. So
 the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/ghost-browser.mjs`:
 
-- **Where it is enforced: at the network layer, per target.** Every target is attached by the
-  browser itself (`Target.setAutoAttach` with `waitForDebuggerOnStart`, from the browser down
-  through each page and frame). Each one gets `Fetch.enable` at the Request stage before it runs a
-  line: every page (a tab a page opens included), every frame of another site in its own process,
-  every shared and service worker. A dedicated worker has no Fetch of its own; its requests are
-  paused in the session of the frame that started it, which is armed already. A refused request
-  is failed with `BlockedByClient`, which is what the page sees. A target that cannot be armed is
-  never let run: a page is closed, and anything else stays paused, which runs nothing and loads
-  nothing.
+- **Where it is enforced: at the network layer, in the browser's own session** (`guard` in
+  `lib/ghost-browser.mjs`). `Fetch.enable` is turned on there once, at the Request stage, before any tab
+  is reached, and every request of every target is paused in it: every page (a tab a page opens
+  included), every frame, every worker. A refused request is failed with `BlockedByClient`, which is
+  what the page sees.
+  - **Why not in each tab's session**, where it was: that session ends with the tab, the frame or the
+    worker, and Chromium then lets go what it held. A window that sent something and closed itself got it
+    out with nobody asked (measured, below). The browser's session ends only with the browser.
+  - **No hold, no tab.** If it cannot be turned on, the browser is not started; when that session drops,
+    every tab of it is dropped with it, and the next browser holds before it reaches one.
+  - **A page that was there before the hold is not under it** (measured: it goes on sending past it), so it
+    is loaded again, and a worker from before is ended. A ghost's browser starts on a blank page, so there
+    should be none.
+  - Every target is still attached by the browser itself (`Target.setAutoAttach` with
+    `waitForDebuggerOnStart`, from the browser down through each page and frame) and armed before it runs
+    a line. One that cannot be armed is never let run: a page is closed, and anything else stays
+    paused, which runs nothing and loads nothing.
+  - **Whose a request is** (`whose`). A paused request comes with no session, only with an id: the frame's,
+    or a shared or service worker's own; a page's own worker gives its page's frame. The engine keeps each
+    id with the tab it is in from when it first hears of it, and for a while after it has gone, since what
+    a window sends as it closes is paused when it is no longer there. A write, or a request that is to be
+    refused, that comes before its tab does is kept back until the tab is heard of, half a second at most. One
+    whose sender is never told is asked about, and never taken for something the page sends by itself.
+  - **What the browser starts by itself** (its own bars, a built-in extension's worker) is let be, as before.
 - **Refused: every scheme but `http`, `https`, `data` and `blob`.** That covers `file:`,
   `chrome:`, `chrome-extension:`, `devtools:`, `view-source:`, `filesystem:`, `ftp:` and
   `javascript:`, and a `data:` or `blob:` document is held to the rest. **One exception, as a part
@@ -134,19 +149,6 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
     GET, which passes.
   - **A connection that was already open before the press** sends on it unseen: a socket, a
     WebRTC data channel, or a stream the page started earlier.
-  - **A write whose page closes its own tab.** A write is held by the session of the tab it came from, and a
-    page that sends and then closes itself, as many pop-ups do, ends that session. Measured in headless
-    Chromium 159.0.8154.113, by a `keepalive` fetch and by a beacon, a late write and one in the press's first
-    second, on this engine and on the one before the watch:
-    - closed in the same breath: every one reached the server, with nobody asked and the ghost not told. The
-      engine hears nothing of such a write: the tab's session ends, and it arrives 1 to 5 ms later.
-    - closed while the question is open: every one reached the server too. The ghost is told that it may have
-      reached the site, and to tell the owner before it presses again. The server answers in milliseconds, so
-      this one is rare.
-    - closed 2 s after the write: held, and none arrived.
-    Two ways to close it, neither built: holding from the browser's own session, which no tab ends (not
-    tried); and holding `window.close` back in the page while a press is watched (tried by hand, 1.5 s: 8 of 8
-    were asked about and stopped, but a page can get around what runs inside it).
   - **A write that waits longer than the watch.** A press is watched for 10 s from when the page took it
     (§3, a write that comes late). One sent after that is not asked about, and neither is one from a page
     whose server took more than those 10 s to answer.
@@ -491,8 +493,18 @@ owner's rules and Always:
       allowed; else it is asked about, with the newest that is not. The same press made again with the
       owner's yes counts for the one before it. A page that comes while a newer press is being answered is
       taken for that one's alone, and one the ghost opens is no press's.
+    - **What sent it goes meanwhile**: a window that closes itself or is closed by the page that opened it, a
+      frame taken out of the page, a page that has gone to another site. The write is held all the same (§1),
+      and the question names the button, its site and where the write goes, so the owner knows what it is about
+      with the window gone. A yes sends it, once. A no stops it, and the ghost is told so. An ordinary `fetch`, and
+      what a worker sends, end with what sent them, so there is nothing left to send then, on a yes either.
+      Measured in headless Chromium 159.0.8154.113 with the real guard, by a `fetch` with `keepalive`, a beacon and a
+      `fetchLater`: none arrives unasked. Held in the tab's own session, each had left.
+      Only if the browser says that it was not holding the write is the ghost told that it may have reached the
+      site, and to tell the owner before it presses again.
     - **The browser goes meanwhile**: a write still being asked about is stopped before the browser is told to
-      close, and the ghost is still told. A tab that goes takes its write with it (§1). The owner taking the browser does not end the
+      close, and the ghost is still told. If the tool itself is killed, nothing it held leaves either: the proxy
+      every connection needs (§1) goes with it, and so does the browser. The owner taking the browser does not end the
       watch; their first press or key in it does.
   - How a write is stopped. A script's write (`fetch`, a beacon, a worker's) is failed with
     `BlockedByClient`, which the page sees as a network error. A page load, such as a form's POST,
