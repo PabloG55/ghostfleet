@@ -283,6 +283,7 @@ export async function applySwitch(on) {
     if (!running(m)) { console.log('  its session was not running'); return; }
     const id = resolveLive(m);
     if (id) J.writeMarker({ ...m, resume: id });
+    try { fs.writeFileSync(path.join(m.dir, `${m.sock}.master.asked`), ''); } catch {}   // asked for, not a shutdown (hooks/fleet-event.sh)
     const r = tmux(m.sock, 'kill-session', '-t', '=master');
     if (r.status !== 0 && running(m)) throw new Error(`Jarvis's session would not stop: ${(r.stderr || '').trim()} — stop it with: fleet-stop -s ${m.sock} master`);
     console.log('  its session is stopped');

@@ -58,7 +58,8 @@ done
 # A LOST SESSION HAS NEITHER — the machine killed it (a crash, a reboot) and left only its
 # status record and its conversation. The rule is lib/fleet-scan.mjs's lostSessions, the
 # one the grid and the digest ask, so this cannot list a different set than the cards show.
-# One line per session: name, then the record's epoch.
+# One line per session: name, when it died, and its conversation, which is all there is to read a
+# model from when the session ended with the machine and its record went with it.
 lost=""
 if command -v node >/dev/null 2>&1 && tmux -V >/dev/null 2>&1; then
   _lib="$LIB_DIR/fleet-scan.mjs"
@@ -72,7 +73,7 @@ if command -v node >/dev/null 2>&1 && tmux -V >/dev/null 2>&1; then
                                      sock: process.env.SOCK, live: set(process.env.NAMES),
                                      panes: set(process.env.PANES), cfg: process.env.CFG,
                                      started: serverStart(process.env.SOCK) }))
-        console.log(l.name + "\t" + l.at);
+        console.log(l.name + "\t" + l.at + "\t" + (l.transcript || "-"));
     ' 2>/dev/null)"
 fi
 LOSTNAMES=""
@@ -151,6 +152,7 @@ dormant_models() {
       IFS=$'\t' read -r _ id _ < "$FLEET_DIR/$SOCK.$n.asleep"
       case "$id" in ''|*[!A-Za-z0-9-]*) ;; *) for tr in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$id".jsonl; do [ -f "$tr" ] && break; tr=""; done ;; esac
     fi
+    [ -n "$tr" ] || tr="$(awk -F'\t' -v n="$n" '$1==n && $3!="-" {print $3; exit}' <<< "$lost")"
     batch="$batch$n"$'\t'"${tr:--}"$'\t-\n'
   done <<< "$recs"
   DORMANT_MODELS="$(printf '%s' "$batch" | node "$_sm_lib/session-model.mjs" current 2>/dev/null)"
@@ -358,7 +360,7 @@ done <<EOF
 $asleep
 EOF
 
-while IFS=$'\t' read -r name at; do
+while IFS=$'\t' read -r name at _; do
   [ -n "$name" ] || continue
   printf '%-22s %-10s %-12s %s\n' "$name" "lost" "$(dormant_row_model "$name")" \
     "$(age_of "$at") ago, no session · reopen: fleet-restart -s $SOCK --reopen $name · forget: fleet-stop -s $SOCK $name"
