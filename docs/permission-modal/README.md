@@ -24,6 +24,8 @@ The other sheets that open by themselves wait the same way: a new passkey (*That
 
 A request with another sheet, a dialog or a picture drawn over it takes no answer, by tap or by key, and when what covers it goes it waits 1.5 s again, however it went: declined, saved, closed, expired or answered on another device. Covered means drawn above that request on the screen, so the one on top takes its answer with others under it. `node test/helpers/covered-wait-check.mjs` checks it in every place that holds a request.
 
+The menu drawer, the assistant's panel and the list of tasks cover a request the same way while they float over the page (`useCover` in `web/ui/ui.jsx`): on a phone always, at a desk never, where they are columns, and in between only what the list of tasks really lies over. A panel that becomes a column while it is open, because the phone was turned or the window made wider, has gone from over the request, and it waits then too. The same question, `onTop`, decides three more things. A sheet that comes up under something leaves the focus where it is and takes it once it is on top, unless somebody is typing. `a` and `r` in a review count only when the verdict is on top. A `Confirm` takes `y` or a tap only when it is on top, and waits 1.5 s once what was over it goes; it does not wait as it comes up, because the owner's own press opened it. And Esc closes the sheet on top and marks the key as taken, so the one it uncovers does not close on the same press.
+
 The chat, the list and the assistant's proposals ask the same hook, and the team app gets it with the shared chat. `node test/helpers/asks-wait-check.mjs` runs the tapping finger against all of them.
 
 ### A card in a ghost's chat is moved by what is around it

@@ -3,7 +3,7 @@ import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { useKept } from './back.jsx';
 import { useKeys } from './keyboard.jsx';
-import { usePoll, Btn, ago } from './ui.jsx';
+import { usePoll, Btn, ago, onTop } from './ui.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
 const commitOf = run => run.commit ? `${run.commit}${run.dirty ? '*' : ''}` : null;
@@ -24,7 +24,7 @@ export function Reviews() {
   </PhoneScreen>;
 }
 export function Review({ host = '', profile, run: id }) {
-  const fleet = useFleet(), video = useRef(), writer = useRef({ busy:false, dirty:false, timer:0, run:null, verdict:{} });
+  const fleet = useFleet(), video = useRef(), verdictRow = useRef(null), writer = useRef({ busy:false, dirty:false, timer:0, run:null, verdict:{} });
   const [run, setRun] = useState(null), [error, setError] = useState(null), [save, setSave] = useState(''), [verdict, setVerdict] = useState({});
   const [chapter, setChapter] = useState(0);
   // Writes are serialized. A late answer cannot overwrite a newer choice; unmount flushes
@@ -53,7 +53,8 @@ export function Review({ host = '', profile, run: id }) {
     if(key.ctrl || key.alt || !run) return false;
     if(key.k === ' ' && video.current) { video.current.paused ? video.current.play().catch(() => {}) : video.current.pause(); return true; }
     if(key.k === 'ArrowLeft' || key.k === 'ArrowRight') { seek(chapter + (key.k === 'ArrowLeft' ? -1 : 1)); return true; }
-    if(run.kind === 'recorded' && ['a','r'].includes(key.k)) { flow(key.k === 'a' ? 'approve' : 'reject'); return true; } return false;
+    // Only while the verdict is on top: a panel over a phone's page hides it, and is no dialog (keyboard.jsx).
+    if(run.kind === 'recorded' && ['a','r'].includes(key.k) && onTop(verdictRow.current)) { flow(key.k === 'a' ? 'approve' : 'reject'); return true; } return false;
   });
   const note = (label, value, change) => <label class="field"><span>{label}</span><textarea rows={2} value={value || ''} onInput={e => change(e.currentTarget.value)} onBlur={() => writer.current.flush()} /></label>;
   const stepEdit = (n, patch, delay = 0) => edit(x => ({ ...x, [n]:{ ...x[n], ...patch } }), delay);
@@ -67,7 +68,7 @@ export function Review({ host = '', profile, run: id }) {
 
   return <PhoneScreen title={run?.branch || t('phone.review')} parent="/reviews" error={error} loading={!run && !error}>
     {run ? <><span class={`pill says c-${gate === 'approved' ? 'green' : ['rejected','changesNeeded'].includes(gate) ? 'red' : 'yellow'}`}>{t(`phone.${gate}`)}</span><p class="muted">{joinMeta(run.project, run.host, profile, run.provenance?.commit)}</p><p role="status">{save}</p>{save === t('phone.saveFailed') ? <Btn onClick={() => writer.current.flush()}>{t('phone.retry')}</Btn> : null}
-      {run.kind === 'recorded' ? <div class="stack review-verdict"><video ref={video} class="review-media" src={run.videoSrc} controls playsInline /><div class="row wrap">{['approve','reject'].map(v => <Btn kind={verdict.flow?.v === v ? 'primary' : ''} aria-pressed={verdict.flow?.v === v} onClick={() => flow(v)}>{t(`phone.${v}`)}</Btn>)}</div>{note(t('phone.reviewNote'), verdict.flow?.note, text => edit(x => ({...x, flow:{...x.flow, note:text}}), 700))}</div> : <Btn onClick={() => edit(x => ({...x, ...Object.fromEntries(run.steps.filter(s => !x[s.n]?.v).map(s => [s.n,{v:'ok',note:x[s.n]?.note || ''}]))}))}>{t('phone.restOk')}</Btn>}
+      {run.kind === 'recorded' ? <div class="stack review-verdict"><video ref={video} class="review-media" src={run.videoSrc} controls playsInline /><div ref={verdictRow} class="row wrap">{['approve','reject'].map(v => <Btn kind={verdict.flow?.v === v ? 'primary' : ''} aria-pressed={verdict.flow?.v === v} onClick={() => flow(v)}>{t(`phone.${v}`)}</Btn>)}</div>{note(t('phone.reviewNote'), verdict.flow?.note, text => edit(x => ({...x, flow:{...x.flow, note:text}}), 700))}</div> : <Btn onClick={() => edit(x => ({...x, ...Object.fromEntries(run.steps.filter(s => !x[s.n]?.v).map(s => [s.n,{v:'ok',note:x[s.n]?.note || ''}]))}))}>{t('phone.restOk')}</Btn>}
       {(run.steps || []).map((s,i) => <section class="review-step stack" key={s.n}><h2>{s.n}. {s.name}</h2>{run.kind === 'recorded' ? <Btn onClick={() => seek(i)}>{t('phone.chapter')}</Btn> : <img class="review-media" src={s.src} alt={s.name} />}<p class="muted">{s.url}</p>{(s.notes || []).map((n,j) => <p class="err" key={j}>{typeof n === 'string' ? n : JSON.stringify(n)}</p>)}
         {run.kind !== 'recorded' ? <div class="row wrap">{['ok','problem','skip'].map(v => <Btn aria-pressed={verdict[s.n]?.v === v} kind={verdict[s.n]?.v === v ? 'primary' : ''} onClick={() => stepEdit(s.n,{v:verdict[s.n]?.v === v ? '' : v})}>{t(`phone.${v}`)}</Btn>)}</div> : null}
         {note(t('phone.reviewNote'), run.kind === 'recorded' ? verdict.chapters?.[s.n] : verdict[s.n]?.note, text => run.kind === 'recorded' ? edit(x => ({...x, chapters:{...x.chapters,[s.n]:text}}),700) : stepEdit(s.n,{note:text},700))}

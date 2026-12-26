@@ -289,6 +289,10 @@ export function useRequest(scope, key, active = true) {
 // when it goes (useCover), and the one it was over waits again, SETTLE_MS, as if it had taken its place.
 // And while it is covered it takes nothing, however ready: the keys 1, 2 and 3 answer a chat's request from
 // anywhere on the page, and a secret typed before its box had the focus said Yes to a command out of sight.
+//   A PANEL COVERS AS A SHEET DOES WHILE IT FLOATS. On a phone the menu, the assistant and the list of tasks
+// are drawn over the page, and over the sheet of a request that comes up meanwhile. The menu is shut by a
+// tap on the dark beside it, at any height: the next tap on that spot was the request's Yes. At a desk the
+// same three are columns, and lie over nothing.
 const ARRIVE_MS = 700, SETTLE_MS = 1500;
 // Less than this is a font landing or a rounding, and puts no other button under a finger. It adds up:
 // a card is measured from where it stood when it last moved.
@@ -306,30 +310,55 @@ const standing = (card, box) => ({
     return [x, y];
   }),
 });
-// The sheets, dialogs and pictures that fill the screen now, and what each request on it does when one goes.
-const covers = new Set(), uncovered = new Set();
-/** For what is drawn over the whole screen: `ref` its outermost node. */
-export function useCover(ref) {
+// The sheets, dialogs, pictures and panels that can lie over a request now, and what each request does when
+// one of them goes.
+const covers = new Map(), uncovered = new Set();          // each with whether it floated when last asked
+const floats = (node) => node.getClientRects().length > 0 && getComputedStyle(node).position === 'fixed';
+const gone = (node, turned) => { for (const f of [...uncovered]) f(node, turned); };
+// A phone turned on its side, or a window made wider, makes a column of a panel that is still open. It has gone
+// from over the request all the same, and what it lay over can no longer be asked of the screen. An answer asks
+// too, for itself: a key can come before the page hears that it was resized.
+const turned = () => { for (const [node, was] of covers) { const now = floats(node); covers.set(node, now); if (was && !now) gone(node, true); } };
+if (typeof addEventListener === 'function') addEventListener('resize', turned);
+/** For what is drawn over the page: `ref` its outermost node, `open` whether it is there now. */
+export function useCover(ref, open = true) {
   useLayoutEffect(() => {
     const node = ref.current;
-    covers.add(node);
-    return () => { covers.delete(node); for (const f of [...uncovered]) f(node); };
-  }, []);
+    if (!open || !node) return undefined;
+    covers.set(node, floats(node));
+    return () => { covers.delete(node); gone(node, false); };
+  }, [open]);
 }
-// Whether `cover` lies over the answers in `el`. A card in a page is under every one of them. Of two sheets
-// it is asked of the screen and not of their order in the page: on a phone the assistant's panel is a layer
-// of its own, and a sheet in it stands over one that comes later. `unsure`: what to say when one of the two
-// is not seen there, as in the frames of a transition.
+// Whether `cover` lies over the answers in `el`. A card in a page is under every sheet and picture. The rest
+// is asked of the screen and not of the order in the page: on a phone the assistant's panel is a layer of its
+// own, and a sheet in it stands over one that comes later. A sheet is asked about at the middle of the screen,
+// which it fills, and so is what stands in a panel that floats; a card under a panel at each of its answers in
+// view, and one that can be seen can be given, because between a phone and a desk the list of tasks floats over
+// part of the page. With none in view it is the middle again: some keys answer from anywhere. `unsure`: what to
+// say when one of the two is not seen there, as in the frames of a transition.
 const liesOver = (cover, el, unsure) => {
   if (!el) return unsure;
-  if (cover.contains(el)) return false;
-  const sheet = el.closest('.scrim');
-  if (!sheet || sheet.contains(cover)) return true;
-  const seen = document.elementsFromPoint(innerWidth / 2, innerHeight / 2), a = seen.indexOf(cover), b = seen.indexOf(sheet);
-  return a < 0 || b < 0 ? unsure : a < b;
+  if (cover.contains(el) || !floats(cover)) return false;
+  const sheet = el.closest('.scrim') || [...covers.keys()].find((n) => n.contains(el) && floats(n));
+  if (cover.matches('.scrim, .viewer') && (!sheet || sheet.contains(cover))) return true;
+  const seen = (x, y) => document.elementsFromPoint(x, y), middle = [innerWidth / 2, innerHeight / 2];
+  if (sheet) {
+    const at = seen(...middle), a = at.indexOf(cover), b = at.indexOf(sheet);
+    return a < 0 || b < 0 ? unsure : a < b;
+  }
+  const answers = [...el.querySelectorAll('button')];
+  const asked = (answers.length ? answers : [el]).map((n) => {
+    const r = n.getBoundingClientRect(), at = seen(r.x + r.width / 2, r.y + r.height / 2);
+    return [at.indexOf(cover), at.findIndex((x) => el.contains(x))];
+  }).filter(([, b]) => b >= 0);
+  return asked.length ? asked.every(([a, b]) => (a < 0 ? unsure : a < b)) : unsure || seen(...middle).includes(cover);
 };
+/** Nothing is drawn over `el`: it may take an answer, a key heard from anywhere on the page, or the focus. */
+export const onTop = (el) => ![...covers.keys()].some((cover) => liesOver(cover, el, false));
 //   `at`, of what this returns, goes to the Modal the answers are in. A card in a chat has its row instead.
-export function useStill(place, card = null) {
+//   `arrives` is false for what the owner opened with their own press (Confirm): it takes its answer at once,
+// and waits only when something that was over it goes.
+export function useStill(place, card = null, arrives = true) {
   const around = useContext(Around);
   const sheet = useRef(null), at = card || sheet;
   const w = useRef({ place: null, last: null, leftAt: 0, ms: ARRIVE_MS, ready: false, waits: 0, again: null, look: null, stood: null }).current;
@@ -339,7 +368,7 @@ export function useStill(place, card = null) {
     const now = performance.now(), was = card && around ? around : w;
     if (w.place != null) { was.last = w.place; was.leftAt = now; }
     w.ms = was.last != null && was.last !== place && now - was.leftAt < SETTLE_MS ? SETTLE_MS : ARRIVE_MS;
-    w.place = place; w.ready = false; w.stood = null; w.waits++;
+    w.place = place; w.ready = !arrives; w.stood = null; w.waits++;
   }
   useLayoutEffect(() => {
     if (place == null) return undefined;
@@ -362,9 +391,9 @@ export function useStill(place, card = null) {
       if (!sure && byHand && near(b.scroll - a.scroll)) return;
       settle();
     };
-    const bared = (cover) => { if (liesOver(cover, at.current, true)) settle(); };
+    const bared = (cover, aside) => { if (aside || liesOver(cover, at.current, true)) settle(); };
     const press = () => { if (!w.ready) again(); };
-    w.again = again; w.look = look; again();
+    w.again = again; w.look = look; if (!w.ready) again();
     addEventListener('pointerdown', press, true);
     uncovered.add(bared);
     // A card is measured from its first paint: before it the chat is still putting it in its place, which
@@ -382,26 +411,43 @@ export function useStill(place, card = null) {
     // and come back with nothing committed in between: the same place to this effect, so no timer, while
     // `ready` was taken away all the same. The answers stayed dim until somebody pressed.
   }, [w.waits]);
-  const covered = () => [...covers].some(n => n.getClientRects().length && liesOver(n, at.current, false));
-  return { at, still: w.ready, take: () => { w.look?.(); if (!w.ready) w.again?.(); return w.ready && !covered(); } };
+  return { at, still: w.ready, take: () => { turned(); w.look?.(); if (!w.ready) w.again?.(); return w.ready && onTop(at.current); } };
 }
 
 // `over` is a dialog asked from inside this one (a Confirm over a form): drawn in this one's dark,
 // above its box, so the form stays where it is under it, comes back as it was when it is answered,
 // and leaves with it when both go at once (motion.js leaveFrom pictures the outer one, the inner
-// with it). Esc closes the top one only.
+// with it).
+//   ESC CLOSES THE ONE ON TOP, and nothing under it. Every open sheet hears the key, and each closed: a request
+// for a secret declined with Esc took the permission request under it away too, unread. The one that takes it
+// says so on the event, because the page is drawn again between one listener and the next, and the sheet just
+// uncovered would find itself on top.
+//   NOTHING UNDER ANOTHER TAKES THE FOCUS. A request came up under the assistant's panel while a sentence was
+// being typed there, and the rest of it went to a sheet nobody could see, where a 1 is Yes. It takes the focus
+// once it is on top, unless that would take it from a box; and one that goes leaves the focus where it is when
+// the focus is not in it.
 //   `notReady` ('true') is a sheet whose closing is itself an answer, while it waits (secrets.jsx, useStill):
 // its ✕ is drawn and announced as every answer that waits is. What refuses the close is onClose.
-//   `at` is given by a sheet that holds a request (the `at` of its useStill): where its answers are, so that
-// it is known when another sheet lies over them.
+//   `at` is given by a sheet whose answers ask what lies over them (the `at` of its useStill).
 export function Modal({ title, onClose, children, wide, sheet = false, over = null, notReady = undefined, at = null }) {
   const box = useRef(null);
+  const own = useRef(null), scrim = at || own;
+  // Before the focus, so that a sheet that goes no longer lies over what the focus goes back to.
+  useCover(scrim);
   useLayoutEffect(() => {
     if (!sheet) return;
     const previous = document.activeElement;
-    const dialog = box.current;
+    const dialog = box.current, all = scrim.current;
     const owner = dialog?.closest('.session, .proposal-slot');
-    dialog?.focus({ preventScroll: true });
+    let owed = !onTop(all);
+    if (!owed) dialog?.focus({ preventScroll: true });
+    // Asked once what was over it is out of the page, and the box that was typed in with it.
+    const bared = () => queueMicrotask(() => {
+      if (!owed || !all?.isConnected || !onTop(all)) return;
+      owed = false;
+      if (!typingIn(document.activeElement)) dialog?.focus({ preventScroll: true });
+    });
+    uncovered.add(bared);
     const trap = (e) => {
       if (e.key !== 'Tab') return;
       const items = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')].filter(n => n.getClientRects().length);
@@ -412,19 +458,19 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
     };
     dialog?.addEventListener('keydown', trap);
     return () => {
-      dialog?.removeEventListener('keydown', trap);
+      dialog?.removeEventListener('keydown', trap); uncovered.delete(bared);
+      const has = document.activeElement;
+      if (has && has !== document.body && !all?.contains(has)) return;
       const back = owner?.querySelector('.request-return, .proposal-return') || previous;
-      if (back?.isConnected && back.getClientRects().length && getComputedStyle(back).visibility !== 'hidden') back.focus({ preventScroll: true });
+      if (back?.isConnected && back.getClientRects().length && getComputedStyle(back).visibility !== 'hidden' && onTop(back)) back.focus({ preventScroll: true });
     };
   }, [sheet]);
   // HOWEVER IT IS CLOSED, IT LEAVES THE WAY IT CAME (motion.js leaveFrom): its ✕, a tap beside it,
   // a Cancel or a Save inside it, or the screen that drew it. It is gone from the page at the close,
   // so the next tap reaches what was under it; only its picture is still going.
-  const own = useRef(null), scrim = at || own;
-  useCover(scrim);
   useLayoutEffect(() => { const node = scrim.current; return () => leaveFrom(node); }, []);
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape' && !scrim.current?.querySelector('.scrim')) onClose(); };
+    const k = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && onTop(scrim.current)) { e.preventDefault(); onClose(); } };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [onClose]);
@@ -444,25 +490,31 @@ export function Modal({ title, onClose, children, wide, sheet = false, over = nu
 //   `y` is yes, as in the desk's question bar, unless the step wants its name typed: there the
 // typing is the deliberate act, as the desk's refused worktree removal takes `f` and never a
 // second `y`. Esc is no (Modal). Every other key stays the dialog's, so Tab still walks it.
+//   IT IS YES ONLY WHILE THE QUESTION IS ON TOP: `y` is heard from anywhere on the page, and with a session's
+// request for a secret drawn over "Stop the session", a secret that begins with y stopped it. Once that goes
+// the question waits as any answer does (useStill), or the second tap on the secret's button lands on its own.
+// As it comes up it does not: it is the owner's own press that opened it, and the next one is meant.
 //   `sheet`: a bottom sheet at a phone's width, the same dialog at a desk (Modal).
 export function Confirm({ title, body, action, danger, typed, sheet, onYes, onClose }) {
   const [busy, setBusy] = useState(false);
   const [txt, setTxt] = useState('');
   const ok = !typed || txt.trim() === typed;
   const yes = async () => { setBusy(true); try { await onYes(); onClose(); } finally { setBusy(false); } };
-  const live = useRef(); live.current = { yes, busy };
+  const wait = useStill('question', null, false);
+  const live = useRef(); live.current = { yes, busy, take: wait.take };
   useEffect(() => {
     if (typed) return;
     const k = (e) => {
       if ((e.key !== 'y' && e.key !== 'Y') || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || typingIn(e.target)) return;
+      if (live.current.busy || !live.current.take()) return;
       e.preventDefault();
-      if (!live.current.busy) live.current.yes();
+      live.current.yes();
     };
     addEventListener('keydown', k);
     return () => removeEventListener('keydown', k);
   }, [typed]);
   return (
-    <Modal title={title} onClose={onClose} sheet={sheet}>
+    <Modal title={title} onClose={onClose} sheet={sheet} at={wait.at}>
       <div class="modal-body">{body}</div>
       {typed ? (
         <label class="field">
@@ -470,10 +522,10 @@ export function Confirm({ title, body, action, danger, typed, sheet, onYes, onCl
           <input value={txt} onInput={(e) => setTxt(e.currentTarget.value)} autoFocus />
         </label>
       ) : null}
-      <footer>
+      <footer class="confirm-foot">
         <Btn onClick={onClose}>{t('common.cancel')}</Btn>
-        <Btn kind={danger ? 'danger' : 'primary'} disabled={!ok || busy}
-             onClick={yes}>
+        <Btn kind={danger ? 'danger' : 'primary'} disabled={!ok || busy} aria-disabled={wait.still ? undefined : 'true'}
+             onClick={() => { if (wait.take()) yes(); }}>
           {busy ? t('common.wait') : action}
         </Btn>
       </footer>

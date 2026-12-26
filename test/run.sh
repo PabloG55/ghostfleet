@@ -32499,7 +32499,7 @@ rm -rf "${SWC_D:?}"
 # one on top takes its answer; and nothing waits for a sheet that covered nothing.
 group "a request under another sheet takes no answer, and waits again when the sheet goes"
 CWC_D="$(mktemp -d "$TEST_RUNS.$$.coveredwait.XXXXXX")"
-node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWC_D/rows" 2> "$CWC_D/err"; rc=$?
+PART=sheets node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWC_D/rows" 2> "$CWC_D/err"; rc=$?
 if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
   skip "a request under another sheet" "no chrome to render it in"
 else
@@ -32511,6 +32511,29 @@ else
   done < "$CWC_D/rows"
 fi
 rm -rf "${CWC_D:?}"
+
+# A PANEL IS NO SHEET, AND HID A REQUEST ALL THE SAME. On a phone the menu, the assistant and the list of tasks
+# are drawn over the page, and over a request that comes up under them. The menu is shut by a tap on the dark at
+# any height: the next tap on that spot said Yes to a command out of sight, and the key 1 did with any of the
+# three open. The request also took the focus from the box being typed in; `y` stopped a session whose question
+# was under another sheet; and one Esc closed every sheet there was, unread. One question answers the four: is
+# this one on top (ui.jsx onTop). Watched red on the client before, 74 of these 92 rows; the ones it
+# passed are the other direction: at a desk the panels are columns and hide nothing, what is on top takes its
+# answer, its key and the focus, and nothing is stuck.
+group "a request under the menu, the assistant or the list of tasks takes no answer, key or focus, and Esc closes the one on top"
+CWP_D="$(mktemp -d "$TEST_RUNS.$$.coveredpanels.XXXXXX")"
+PART=panels node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWP_D/rows" 2> "$CWP_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
+  skip "a request under a panel" "no chrome to render it in"
+else
+  is "covered panels helper ran headlessly" "0" "$rc"
+  cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
+  is "...and produced its rows (it prints 92)" "yes" "$([ "${cwp_n:-0}" -ge 92 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$CWP_D/rows"
+fi
+rm -rf "${CWP_D:?}"
 
 # THE GRID'S HALF, driven in a real pane (never headless: it blocks on the tty). Opened after a
 # two-hour absence it shows the card with the held PR in it; Esc puts it away; opened again in the

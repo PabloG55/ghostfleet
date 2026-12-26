@@ -29,6 +29,14 @@ request, a second tap on Decline or Save landed on the Yes underneath, and so di
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
 sheet over it goes, however it goes, it waits 1.5 seconds like one that has just come up.
 
+**Nor does one under the menu, the assistant or the list of tasks.** On a phone those three are drawn over the
+page, and a permission request can come up under them: the tap that shut the menu and one more on the same spot
+said yes to it, and so did the key 1. Now it takes nothing until the panel goes, and then waits 1.5 seconds. It
+no longer takes the keyboard from the box you are typing in either: it takes it once it is on top. A question such
+as "Stop the session" that another sheet comes up over takes neither `y` nor a tap until that goes and 1.5 seconds
+more; one you have just opened still takes both at once. `a` and `r` answer a review only when no panel hides it,
+and Esc closes the one on top and leaves the one under it for you to read.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
-import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useRequest, useStill } from './ui.jsx';
+import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useCover, useRequest, useStill } from './ui.jsx';
 import { useRoom } from './skeleton.jsx';
 import { Select, Popover } from './select.jsx';
 import { plainText, browserCanHear, PAUSES } from './voice.js';
@@ -166,8 +166,10 @@ export function Assistant({ projects, onClose, chip }) {
   const [choosing, setChoosing] = useState(false);
   // A server that keeps no list of voices (fleet-serve picks its own) has nothing to choose from.
   const voices = !!useFleet().voices;
+  const panel = useRef(null);
+  useCover(panel);
   return (
-    <aside class="assistant" aria-label={t('as.name')}>
+    <aside ref={panel} class="assistant" aria-label={t('as.name')}>
       <header class="as-head">
         <div><b>{t('as.name')}</b><small>{t('as.sub')}</small></div>
         <span class="as-head-end">{chip}{voices ? <Btn kind="sm" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{choosing ? t('common.back') : t('as.pickVoice')}</Btn> : null}<button class="x" aria-label={t('as.close')} onClick={onClose}>✕</button></span>
