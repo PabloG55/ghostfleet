@@ -13,7 +13,7 @@
 //     the new one, so its picture plays out over a page whose every element can already be hit;
 //   - what ARRIVES is the live DOM, moved by an ordinary CSS animation (data-vt-in), so a tap on
 //     it while it moves reaches it.
-// A tap during any of it acts at once, on the new screen.
+// A tap during any of it acts at once, on the new screen. The frames before the first of it are the exception (held, below).
 //
 // Not at all, with the change made at once: without the API, under prefers-reduced-motion, and
 // for a change started from the keyboard (ui-design motion.md: what the keyboard starts is never
@@ -35,6 +35,34 @@ const canMove = () => typeof document !== 'undefined' && typeof document.startVi
 // as well as the pictures, since a desk's old pane goes quicker than the new one comes.
 const ENTERS = new Set(['from-right', 'from-aside', 'settle']);
 let seq = 0, busy = 0;
+
+// BEFORE THE FIRST FRAME OF A CHANGE THE BROWSER HITS NOTHING. From the capture of the old screen until the new one is
+// drawn, every tap goes to <html>, wherever it lands and whatever is captured. That is a frame or two, 19 to 35 ms
+// measured at 60 a second, and as long as a frame takes where they are slow: 1.6 s at one a second. A request's place
+// tapped then, in the list beside a page that was changing by itself, looked live and did nothing.
+//   So a press or a release that lands there ends the motion, which gives the page its taps back at once, and the click
+// is passed on to what was under the press. Only in the columns beside the page, which are the same before and after: of
+// the screen that is changing, the person cannot have seen what they would press. A finger's click finds its own way
+// once the page takes taps again; without that, Chrome kept it until the first frame and WebKit never sent one.
+const STAYS = '.rail, .assistant, .side';
+let held = null, pressed = null;      // the transition whose first frame is awaited; what the last press was on
+if (typeof document !== 'undefined') {
+  const root = document.documentElement, under = (e) => document.elementFromPoint(e.clientX, e.clientY);
+  const free = () => { if (held) { held.skipTransition(); held = null; } };
+  addEventListener('pointerdown', (e) => {
+    free();
+    const el = e.target === root ? under(e) : e.target;
+    pressed = el?.closest?.(STAYS) ? el : null;
+  }, true);
+  addEventListener('pointerup', free, true);
+  addEventListener('click', (e) => {
+    const el = pressed;
+    pressed = null;
+    if (!el || e.target !== root || under(e) !== el) return;
+    e.stopPropagation();
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, detail: e.detail, clientX: e.clientX, clientY: e.clientY }));
+  }, true);
+}
 
 // Run `update` (a state change Preact will draw) as a transition of `kind`. Three attributes on
 // <html> drive ui.css: data-vt is the kind, for as long as anything moves; data-vt-old is there
@@ -61,7 +89,9 @@ export function move(kind, update) {
       return new Promise(r => setTimeout(r, 0));
     });
   } catch { done(); update(); return false; }
-  vt.ready.catch(() => {});
+  held = vt;
+  const drawn = () => { if (held === vt) held = null; };
+  vt.ready.then(drawn, drawn);
   vt.finished.catch(() => {})
     .then(() => Promise.all(document.getAnimations().filter(a => ENTERS.has(a.animationName)).map(a => a.finished.catch(() => {}))))
     .finally(done);

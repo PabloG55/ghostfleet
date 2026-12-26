@@ -60,6 +60,7 @@ sent although the session had it, and trying again sent it a second time. Now it
 nothing is sent and it is marked as arrived, with what the session answered since; not found, it goes once. When
 that look fails nothing is sent, and it says so. A request made, placed or ticked off while the list was being read
 is no longer undone, and "clear" takes away only the answered ones you were looking at.
+And a project clicked at the moment the page beside the list was changing did nothing; the click counts now.
 
 **The assistant leaves the page alone unless you just asked for something.** It opened any session of the last
 project that started to work, hours after your last request, in the middle of a sentence or from under a question
