@@ -54,6 +54,8 @@
 //     not close it unread: both wait as its answers do, and Esc, which is no stray tap, closes it at once;
 //   - a file that never went up is told after a reload as one that did, and its marker is not sent as words; a
 //     file attached again keeps its place in the message when the chat is left and come back to;
+//   - a review says "Saved" only of what the other computer kept, and a mark taken off that still stands there
+//     could not be saved, whatever became of a note;
 //
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put the
 // screenshots (<chat|hold|menu|assistant|tasks>-<width>-<covered|uncovered>.png), if anywhere. ONLY_W=390: one
@@ -80,6 +82,7 @@ const LINES = {
     ['export async function getSecrets() {', 'if (window.__top) return window.__top.secrets();'],
     ['export async function answerSecret(body) {', "if (window.__top) return window.__top.answer(body.id, body.decline ? 'decline' : body.value);"],
     ['export async function attach(project, session, file) {', "if (window.__top) return window.__top.attach();"],
+    ['export async function postShotsVerdict(body) {', 'if (window.__top?.older) return window.__top.older(body);'],
     ['export async function ghostVerb(verb, body, assertion = null) {', 'if (window.__top) return window.__top.verb(verb, body);'],
   ],
   'phone.js': [['passkeySetup: {', null, '...window.__top?.team,']],
@@ -127,8 +130,19 @@ const install = () => {
   const real = window.fetch.bind(window), wait = (ms) => new Promise(r => setTimeout(r, ms));
   const S = window.__top = { prompt: null, waiting: null, asks: [], pending: [], passkeys: [], keys: [], offers: [], holds: [], ghostAsks: [], hold: {}, sent: [], presses: [], on: null, lost: 0 };
   try { Object.assign(S, JSON.parse(sessionStorage.getItem('top.stub') || '{}')); } catch {}
+  // A second computer, paired and answering ('online') or silent ('offline'): api.js reads which at every read.
+  if (S.paired) try { localStorage.setItem('gf.fixture.paired', S.paired); } catch {}
   // An upload the server took, or one that did not get there.
   S.attach = async () => { if (S.refuse) throw new Error('Failed to fetch'); return { ok: true, path: '/tmp/plan.png' }; };
+  // A computer from before #509 (lib/shots.mjs cleanVerdict as it was): a note with no mark is dropped, the answer
+  // says what it kept, and a state with nothing left in it is refused.
+  if (S.older) S.older = async (body) => {
+    S.sent.push(body);
+    if (body.flow) return { ok: true, verdict: { flow: body.flow.v ? body.flow : null, chapters: body.chapters }, state: { label: 'NOT REVIEWED' } };
+    const kept = Object.fromEntries(Object.entries(body.state).filter(([, x]) => x.v));
+    if (Object.keys(body.state).length && !Object.keys(kept).length) throw Object.assign(new Error('no usable verdicts in that state'), { body: { ok: false, text: 'no usable verdicts in that state' } });
+    return { ok: true, verdict: kept, state: { label: 'NOT REVIEWED' } };
+  };
   const json = (j) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
   const read = async (key) => { while (S.hold[key]) await wait(20); return S[key].slice(); };
   S.answer = async (id, answer) => { S.sent.push(`${id}=${answer}`); await wait(60); for (const k of ['passkeys', 'keys', 'offers']) S[k] = S[k].filter(x => x.id !== id); return { ok: true, text: 'Done.' }; };
@@ -431,6 +445,44 @@ try {
         const put = await words(); if (shots) await shot(`said-draft-${w}-again`); await away();
         is(`${w}, a file attached again with the lost one still told, the chat left and come back to: its marker stays where it was put, and the file goes there`,
           ['look at this [Image 1] now', 'look at this [Image 1] now', LOST, ['look at this [Image 1: /tmp/plan.png] now']], [put, await words(), await note(), await sends()]);
+
+        // ── a review on a computer that did not keep the note ────────────────────────────────────
+        const status = () => b.evaluate(() => [...document.querySelectorAll('.main p[role=status]')].map(x => x.textContent).join(' '));
+        const KEPT = en['phone.saved'], NOT = en['phone.noteNotKept'], WHY = en['phone.noteNeedsMark'];
+        const toasts = () => b.evaluate(() => [...document.querySelectorAll('.toast')].map(n => n.textContent.trim()).join(' | '));
+        const under = (q) => b.evaluate((x) => document.getElementById(document.querySelector(x)?.getAttribute('aria-describedby'))?.textContent || '', q);
+        const says = () => until((l) => { const s = [...document.querySelectorAll('.main p[role=status]')].map(x => x.textContent).join(' '); return s && s !== l ? s : null; }, en['phone.saving']);
+        // The stills have one step marked, so what goes has something to keep; with that mark taken back it has nothing, and is refused.
+        // The note alone goes on a step that never had a mark.
+        const RECORDED = '/reviews/vm/work/2026-03-05_13-20-00', STILLS = '/reviews/-/work/2026-03-05_09-30-00', FIRST = '.review-step:nth-of-type(1)', SECOND = '.review-step:nth-of-type(2)';
+        const press = (q) => b.evaluate((x) => { document.querySelector(x).click(); return true; }, q);
+        const jot = (q, v) => b.evaluate((x, text) => { const n = document.querySelector(x); n.focus(); n.value = text; n.dispatchEvent(new Event('input', { bubbles: true })); return true; }, q, v);
+        for (const [what, run, NOTE, MARK, bare] of [['a recording', RECORDED, '.review-verdict textarea', '.review-verdict .btn'], ['a run of stills', STILLS, `${SECOND} textarea`, `${SECOND} .row .btn`], ['a run of stills with no step marked', STILLS, `${SECOND} textarea`, `${SECOND} .row .btn`, true]]) {
+          await load({ paired: 'online', older: true }, run); await must('the review', (q) => !!document.querySelector(q), NOTE); await settled();
+          if (bare) { await press(`${FIRST} .row .btn`); await says(); }
+          await b.evaluate((q) => { const x = document.querySelector(q); x.focus(); x.value = 'the menu is cut'; x.dispatchEvent(new Event('input', { bubbles: true })); return true; }, NOTE); const first = await says();
+          const alert = await b.evaluate(() => document.querySelector('.main p.err[role=alert]')?.textContent || ''), kept = await b.evaluate((q) => document.querySelector(q).value, NOTE), line = await under(NOTE);
+          if (shots) await shot(`said-review-${w}-${bare ? 'bare' : run === STILLS ? 'stills' : 'recording'}`);
+          await b.evaluate((q) => { document.querySelector(q).click(); return true; }, MARK); await until((l) => [...document.querySelectorAll('.main p[role=status]')].some(x => x.textContent === l), KEPT);
+          is(`${w}, a note with no mark on ${what} of a computer that drops it: it says so and not "Saved", why is under the box, the words stay in it, and with a mark it is saved`,
+            [NOT, WHY, '', 'the menu is cut', KEPT, ''], [first, line, alert, kept, await status(), await under(NOTE)]);
+        }
+        await load({ paired: 'online', older: true }, RECORDED); await must('the review', (q) => !!document.querySelector(q), '.review-verdict textarea');
+        await b.evaluate((q) => { const x = document.querySelector(q); x.focus(); x.value = 'the menu is cut'; x.dispatchEvent(new Event('input', { bubbles: true })); location.hash = '#/queue'; return true; }, '.review-verdict textarea');
+        await must('another page', () => !document.querySelector('.review-verdict')); await sleep(600);
+        is(`${w}, ...and with the page left before the answer, the next page says it was not kept`, [1, NOT], [await b.evaluate(() => __top.sent.length), await toasts()]);
+        // THE SAME REFUSAL WITH AN OK STILL STANDING THERE. It wrote nothing, so that computer has the OK it kept last,
+        // and one of those can let a worker call itself done: it is a mark that could not be saved, not a note.
+        const FAILED = en['phone.saveFailed'], REFUSED = 'no usable verdicts in that state', OK = `${FIRST} .row .btn`;
+        const after = async (was) => { await until((x, l) => { const s = document.querySelector('.main p[role=status]')?.textContent; return s && s !== x && s !== l; }, was, en['phone.saving']); return [await status(), await b.evaluate((l) => [...document.querySelectorAll('.main .btn')].some(n => n.textContent.trim() === l), en['phone.retry']), await b.evaluate(() => document.querySelector('.main p.err[role=alert]')?.textContent || '')]; };
+        await load({ older: true }, STILLS); await must('the review', (q) => !!document.querySelector(q), OK); await jot(`${FIRST} textarea`, 'the menu is cut'); const noted = await says();
+        await press(OK); const off = [...await after(KEPT), await under(`${FIRST} textarea`)]; if (shots) await shot(`said-review-${w}-standing`); await press(OK); const on = await after(FAILED);
+        is(`${w}, an OK with a note that is taken off, on a computer that refuses it and still has the OK: it could not be saved, with Try again, and nothing is said of the note; put back, it is saved`,
+          [KEPT, [FAILED, true, REFUSED, ''], [KEPT, false, '']], [noted, off, on]);
+        await load({ older: true }, STILLS); await must('the review', (q) => !!document.querySelector(q), OK); await jot(`${SECOND} textarea`, 'the menu is cut'); const alone = await says();
+        await press(OK); is(`${w}, ...and an OK with no note, taken off with a note alone on another step: the same, and that note still says it needs a mark`, [NOT, [FAILED, true, REFUSED, WHY]], [alone, [...await after(NOT), await under(`${SECOND} textarea`)]]);
+        await b.evaluate(() => { location.hash = '#/queue'; return true; }); await must('another page', () => !document.querySelector('.review-step')); await sleep(600);
+        is(`${w}, ...and with the page left like that, the next page says it could not be saved`, FAILED, await toasts());
       }
       if (PART === 'said') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
       const comes = async (n = 3) => { await b.evaluate((x) => { __top.prompt = x; return true; }, prompt(n)); await must("the chat's request", () => !!document.querySelector('.session [role=dialog] .ask .opt')); if (!await ready()) throw new Error(`covered-wait-check: ${w}: the chat's request never came up ready`); await settled(); };

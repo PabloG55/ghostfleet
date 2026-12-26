@@ -1311,6 +1311,8 @@ export default {
   "phone.hostMissing": "{host} did not answer",
   "phone.saved": "Saved",
   "phone.saveFailed": "Could not save",
+  "phone.noteNotKept": "Your note was not kept",
+  "phone.noteNeedsMark": "Not kept: the computer this review is on keeps a note only with a mark. Choose one, or update ghostfleet there.",
   "phone.saving": "Saving…",
   "phone.retry": "Try again",
   "phone.approve": "Approve",

@@ -57,7 +57,8 @@ explanation arrives over them.
 **A note on a review is kept, marked or not.** A note typed before Approve, Reject or a step's mark showed "Saved"
 and was gone at the next visit. It is kept now, on a computer connected to this one too once both are updated, and
 the review still counts as not reviewed until you mark it. `fleet-shots --check` prints the note beside "not
-reviewed", so whoever waits for the review reads it.
+reviewed", so whoever waits for the review reads it. And when the other computer is not updated yet and drops the
+note, the page says it was not kept, and why, where it said "Saved".
 
 **A file that did not reach the computer is not lost without a word.** A message whose attached file had failed to
 upload came back after a reload with no note about it, and Send sent the words "[Image 1]". It is told now, like any

@@ -1307,6 +1307,8 @@ export default {
   "phone.hostMissing": "{host} no respondió",
   "phone.saved": "Guardado",
   "phone.saveFailed": "No se pudo guardar",
+  "phone.noteNotKept": "Tu nota no se guardó",
+  "phone.noteNeedsMark": "No se guardó: la computadora donde está esta revisión solo guarda una nota si lleva una marca. Elige una o actualiza ghostfleet en esa computadora.",
   "phone.saving": "Guardando…",
   "phone.retry": "Intentar de nuevo",
   "phone.approve": "Aprobar",
