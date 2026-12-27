@@ -49660,7 +49660,8 @@ fi
 # or not read. Watched red, one fault at a time: the memory line counting it, a ghost's own Edit for it, Stop sent as a
 # ghost's, the not-running box with its Start, a missed read losing the chat, the chat of its slug, New ghost shut
 # with the memory full, its page left open once turned back, nothing said of its permissions, the footer against its
-# line, and the payment promise kept for another agent or the mark put on every session.
+# line, the payment promise kept for another agent or the mark put on every session, and no way to its project in
+# Ghosts-only.
 group "Ghosts: a session made a ghost and turned back, as the screen draws it"
 GLW="$(mktemp -d "$TEST_RUNS.$$.glw.XXXXXX")"
 node "$ROOT/test/helpers/ghost-links-screen.mjs" "$ROOT/web" > "$GLW/rows" 2> "$GLW/err"; rc=$?
@@ -49668,7 +49669,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLW/err"; then
   skip "a session as a ghost, drawn" "no chrome to render it in"
 else
   is "ghost-links screen helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$GLW/rows")" -ge 57 ] && echo yes || echo "no: $(wc -l < "$GLW/rows") rows; $(head -c 300 "$GLW/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 59)" "yes" "$([ "$(grep -c "$US" "$GLW/rows")" -ge 59 ] && echo yes || echo "no: $(wc -l < "$GLW/rows") rows; $(head -c 300 "$GLW/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     [ -z "$name" ] || is "$name" "$want" "$got"
   done < "$GLW/rows"

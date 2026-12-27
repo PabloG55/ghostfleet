@@ -869,7 +869,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
                      // Opened at an item of the list, once: its address then goes back to the ghost's
                      // own, so a reload or a step back to it finds the chat where it was left.
                      openAt={openAt} onOpened={() => readdress(route(idOf(g)))} />
-      ) : g.linked ? <LinkedAway g={g} only={only} /> : showIntro ? (
+      ) : g.linked ? <LinkedAway g={g} /> : showIntro ? (
         <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
       ) : (
         // NOT RUNNING, and why: stopped; coming back on its own (lib/ghosts.mjs keep); waiting for
