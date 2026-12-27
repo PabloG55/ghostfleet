@@ -40799,16 +40799,20 @@ fi
 # address into the fleet landed on the ghosts without a word: the phone rang, the person tapped, and it was not there. With
 # Ghosts as what opens until a person chooses, that is everybody new who has projects. The push opens its request over the
 # ghosts, another address says it is in their projects and goes there on one press, and the row that leads to them has the
-# number that wait. None of it on a guess, and none for whoever has only ghosts. Red on the client before: 11 of a width's
-# 16 rows. The other five say what must not be there, and each was seen red on a client broken for it: the line of Home
+# number that wait. None of it on a guess, and none for whoever has only ghosts. Red on the client before: 13 of a width's
+# 18 rows. The other five say what must not be there, and each was seen red on a client broken for it: the line of Home
 # drawn too, a choice kept by answering, a number at none, the address left as it was, and the projects not asked for.
+# Once at each width, what a push does whose request is late, answered or already gone: the first opens it, and the other
+# two leave nothing that a later request of another session could open.
+# And the app redrawn between an address and the news of it, which took the new address for the page they were on: red in
+# one run of four by chance, and in every one with the news held back.
 group "Ghosts: a session's request, a link into a project and how many wait reach whoever has projects"
 if command -v node >/dev/null 2>&1; then
   FFG="$(mktemp -d "$TEST_RUNS.$$.fromghosts.XXXXXX")"
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 71 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 81 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"

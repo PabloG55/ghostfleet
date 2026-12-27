@@ -16,7 +16,7 @@
 //   canonical       rewrites an old link in place (useHashRoute)
 // Every view in VIEWS has its screen in SCREENS. There is no per-app copy and no placeholder,
 // so a page cannot be in one app and missing from the other.
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import './viewport.js'; // the on-screen keyboard: the app follows the visible area while it is up
 import { Frame, NavLink, sharedRoute, useHashRoute } from './shell.jsx';
 import { useFleet } from './adapter.jsx';
@@ -149,21 +149,30 @@ const keep = (k, on) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch
 
 export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical }) {
   const fleet = useFleet();
-  const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
+  // With the address it was read from. `location` is ahead of it until the app hears of a change, and a draw in between
+  // took the new address for the page they were on.
+  const asked = useHashRoute((h) => ({ ...parseRoute(h, extra), at: h.replace(/^#/, '') || '/' }), canonical);
   const ui = useUiMode(fleet);
   useEffect(() => () => resetUiMode(), []);
   const only = ui.mode === 'ghosts';
   const ownKept = extra?.keep || [];
-  const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
+  // An address into the fleet is told over the page they are on (Elsewhere, below), so that page stays up
+  // and is what the address goes back to. The first page is the ghosts' list, as a link to it means.
+  const stays = useRef(null);
+  const drawn = only ? ghostsOnlyRoute(asked, ownKept) : asked;
+  const back = drawn !== asked && asked.view !== 'home' ? stays.current : null;
+  const route = back || drawn;
+  useEffect(() => { if (!only) stays.current = null; else if (drawn === asked) stays.current = asked; });
   // Not on a guess (mode.jsx): the address is kept as it was asked for, so when the server says Ghostfleet
   // after all, the page a link or a notification named is the one that opens.
   const [elsewhere, setElsewhere] = useState(null);      // the address into the fleet that was asked for
   useEffect(() => {
     if (ui.state !== 'ready' || ui.guess) return;
     const home = homeAsked();
-    if (!only || route === asked) return;
-    if (asked.view !== 'home' || home) setElsewhere({ at: location.hash.slice(1) || '/', project: asked.project, session: asked.session });
-    go('/ghosts', { replace: true });
+    if (!only || drawn === asked) return;
+    const to = back ? back.at : '/ghosts';
+    if (asked.view !== 'home' || home) setElsewhere({ at: asked.at, from: to, project: asked.project, session: asked.session });
+    go(to, { replace: true });
   }, [ui.state, only, ui.guess, asked.view]);
   // Whoever has projects is told, at the foot of the ghosts' menu, that they are here too. The one
   // the ghosts themselves live in is none of theirs.
@@ -179,7 +188,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   useEffect(() => {
     if (!elsewhere || !projects || (way && !mine)) return;
     setElsewhere(null);
-    if (mine && elsewhere.session && route.view === 'ghosts' && !route.id) go(`/ghosts/${encodeURIComponent(elsewhere.session)}`, { replace: true });
+    if (mine && elsewhere.session && location.hash.slice(1) === elsewhere.from) go(`/ghosts/${encodeURIComponent(elsewhere.session)}`, { replace: true });
   }, [elsewhere, projects]);
   const [asOpen, setAsOpen] = useState(() => kept('gfw.asOpen', false));
   const [railOpen, setRailOpen] = useState(() => kept('gfw.rail', typeof innerWidth === 'number' && innerWidth > 900));

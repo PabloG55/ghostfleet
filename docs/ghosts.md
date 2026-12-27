@@ -63,8 +63,8 @@ What the projects have to say still reaches whoever has them, in Ghosts:
 
 - a push about a session that waits for an OK opens the request over the ghosts, or over the chat that
   was open. It is answered there, and nothing is chosen by answering;
-- any other address into the fleet, a link or a push about the queue, opens Ghosts with a small dialog:
-  "This is in your projects". **Open it** switches to the whole app and goes to that page; **Stay here**
+- any other address into the fleet, a link or a push about the queue, opens Ghosts with a small dialog
+  over the page they were on: "This is in your projects". **Open it** switches to the whole app and goes to that page; **Stay here**
   does neither. It does not come back by itself, a reload included; the same link pressed again asks again;
 - **Your projects and their work** carries the number of sessions that wait for an OK, a ghost's own not
   among them.

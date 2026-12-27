@@ -52,6 +52,9 @@ try {
   await b.call('Network.enable');
   await b.call('Network.setBypassServiceWorker', { bypass: true });
   await b.call('Fetch.enable', { patterns: ['asks', 'projects', 'ui-mode'].map(f => ({ urlPattern: `*/fixtures/${f}.json*` })) });
+  // The news of an address, held back for as long as a row says. Before the client's own listener: they hear it in turn.
+  await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `addEventListener('hashchange', (e) => { const ms = window.holdNews; if (!ms) return;
+    window.holdNews = 0; e.stopImmediatePropagation(); setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), ms); });` });
   const letGo = async () => { const h = held; held = []; says = { ...says, 'ui-mode.json': null }; for (const requestId of h) await b.call('Fetch.continueRequest', { requestId }).catch(() => {}); };
   const ev = (fn, ...a) => b.evaluate(fn, ...a);
   const until = async (fn, ms = 8000, ...a) => { const end = Date.now() + ms; for (;;) { const v = await ev(fn, ...a).catch(() => null); if (v || Date.now() > end) return v; await sleep(60); } };
@@ -113,6 +116,16 @@ try {
     await none();
     is(`${at}...in the middle of a ghost's chat: over it, and closed, the chat is there`, [3, null, '#/ghosts/steady-heron'], [over?.requests, await dialog(), await here()]);
 
+    // ── how many wait ──
+    await menu();
+    await until((p) => !!document.querySelector(p ? '.side .to-fleet .badge' : '.ghost-roster .to-fleet .badge'), 5000, phone);
+    is(`${at}the row to the projects says how many of their sessions wait, a ghost's own not among them, and its words are whole`, ['2', false], [await onRow(), await cut()]);
+    await shot('row');
+    await open('#/', { 'asks.json': { ...ASKS, asks: [] } });
+    await menu(); await until((p) => !!document.querySelector(p ? '.side .to-fleet' : '.ghost-roster .to-fleet'), 5000, phone); await sleep(300);
+    is(`${at}...and no number when none does`, '', await onRow());
+
+    const T = W['mode.elsewhere.title'] || 'no such words', GO = W['mode.elsewhere.go'] || 'no such words', STAY = W['mode.elsewhere.stay'] || 'no such words';
     // Slow, and with no words of their own: once at each width.
     if (lang === 'en') {
       const one = (fp, session) => ({ ...ASKS, asks: [{ ...ASKS.asks[0], session, prompt: { ...ASKS.asks[0].prompt, fingerprint: fp } }] }), nobody = { ...ASKS, asks: [] };
@@ -127,19 +140,15 @@ try {
       const gone = [await app(), await dialog(), await here()];
       says = { ...says, 'asks.json': one('another', 'docs-pass') }; await sleep(5500);
       is(`${at}...a push for a request that is already gone leaves nothing, then or later`, [['ghosts', null, '#/ghosts'], null, null], [gone, await dialog(), await chosen()]);
+      // The app hears of an address a moment after the browser has it. A redraw in between is one with the new address and the
+      // old page: the news is held here until the list of requests has changed, which redraws the app.
+      await open('#/ghosts/steady-heron'); await sleep(1500); says = { ...says, 'asks.json': one('another', 'docs-pass') };
+      await ev(() => { window.holdNews = 5500; location.hash = '#/queue'; return null; });
+      const told = await up(12000), stood = await here(); await press('button', GO); await until(() => !document.querySelector('.app.ghosts-only'), 5000); await sleep(300);
+      is(`${at}...the app redrawn between an address and the news of it: the page they are on is still that one`, [T, '#/ghosts/steady-heron', '#/queue'], [told?.name, stood, await here()]);
     }
 
-    // ── how many wait ──
-    await menu();
-    await until((p) => !!document.querySelector(p ? '.side .to-fleet .badge' : '.ghost-roster .to-fleet .badge'), 5000, phone);
-    is(`${at}the row to the projects says how many of their sessions wait, a ghost's own not among them, and its words are whole`, ['2', false], [await onRow(), await cut()]);
-    await shot('row');
-    await open('#/', { 'asks.json': { ...ASKS, asks: [] } });
-    await menu(); await until((p) => !!document.querySelector(p ? '.side .to-fleet' : '.ghost-roster .to-fleet'), 5000, phone); await sleep(300);
-    is(`${at}...and no number when none does`, '', await onRow());
-
     // ── an address into the fleet ──
-    const T = W['mode.elsewhere.title'] || 'no such words', GO = W['mode.elsewhere.go'] || 'no such words', STAY = W['mode.elsewhere.stay'] || 'no such words';
     await open('#/p/acme-api/s/api-fix');
     const l = await up(3000);
     is(`${at}a link to a session: Ghosts, and a dialog that says it is in their projects`, ['ghosts', T, stands], [await app(), l?.name, l?.stands]);
@@ -168,6 +177,16 @@ try {
       await until(() => !document.querySelector('.app.ghosts-only'), 5000); await sleep(300);
       is(`${at}a push that opens ${push === '#waiting' ? 'the queue' : 'the first page'}: the same, and there`, [T, 'fleet', to], [p?.name, await app(), await here()]);
     }
+
+    // The page they are on is not left for it, a chat in the middle of being read least of all.
+    await open('#/ghosts/steady-heron'); await until(() => !!document.querySelector('.ghost-chat, .ghost-head'));
+    await ev(() => { document.querySelector('.ghosts').dataset.seen = 'yes'; navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: 'waiting' } })); return null; });
+    const onChat = await up(3000), under = await here();
+    await shot('over-a-chat');
+    await press('button', STAY); await none();
+    is(`${at}...in the middle of a ghost's chat: over it, and staying is staying there`, [T, '#/ghosts/steady-heron', '#/ghosts/steady-heron', 'yes'], [onChat?.name, under, await here(), await ev(() => document.querySelector('.ghosts')?.dataset.seen)]);
+    await ev(() => { location.hash = '#/p/scratch/s/quiet-tern'; return null; }); await until(() => location.hash === '#/ghosts/quiet-tern', 4000); await sleep(300);
+    is(`${at}...and an address of another ghost's session goes to that ghost`, ['#/ghosts/quiet-tern', null], [await here(), await dialog()]);
 
     // ── a guess, and somebody with nothing over there ──
     await open('#/p/acme-api', { 'ui-mode.json': 'held' });
