@@ -574,7 +574,7 @@ async function as({ standalone }) {
     ${standalone ? "Object.defineProperty(Navigator.prototype, 'standalone', { get: () => true, configurable: true });" : ''}
     const G = window.__gf = { denyCreate: 0, denyGet: 0, holdGet: 0, sheet: null, capture: false, replay: false, creates: 0, clip: null, copied: null, reads: 0,
                               port: [], seen: [], fails: [], beatMs: 0, fired: 0, beats: new Set(), held: null, waits: new Map() };
-    // The tunnel's 15-second ping (tunnel.js PING_EVERY), counted, and as often as a row asks
+    // The tunnel's 15-second ping (tunnel.mjs PING_EVERY), counted, and as often as a row asks
     // (beatMs, read when a connection is made).
     const si = window.setInterval, ci = window.clearInterval;
     window.setInterval = (f, ms, ...a) => {
@@ -583,7 +583,7 @@ async function as({ standalone }) {
       G.beats.add(id); return id;
     };
     window.clearInterval = (id) => { G.beats.delete(id); return ci(id); };
-    // How long the page waits for each thing it asks of a connection (tunnel.js openTunnel, 12 s):
+    // How long the page waits for each thing it asks of a connection (tunnel.mjs openTunnel, 12 s):
     // giveUp() ends the waits there are now, as if that long had passed.
     const st = window.setTimeout, ct = window.clearTimeout;
     window.setTimeout = (f, ms, ...a) => {
@@ -1164,7 +1164,7 @@ try {
   // flood fast enough could all have been. None of it is read now, so it need be little over 1 MB.
   //   A longer clock was never the answer: the machine ends a session after 45 s with no record from
   // the phone (lib/relay/machine.mjs sessionSilence), and a held frame makes none of its polls. What
-  // keeps this one alive past that is the page's own ping (tunnel.js), on its real 15 seconds here.
+  // keeps this one alive past that is the page's own ping (tunnel.mjs), on its real 15 seconds here.
   //   RELAY_BOOT_FLOOD_KBPS=20 trickles the flood at about that rate, as a runner slow to move it
   // does: under a megabyte in 45 s, which the 45 s hold was red with and this is green with. So is a page
   // that does not ping.

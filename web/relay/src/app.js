@@ -8,7 +8,7 @@
 //     add the app to the Home Screen, and pairing finishes inside the installed app (decision 7).
 //     How the link gets there was measured on iOS 26.5, in the web clip (landing, below): the
 //     first machine's rides in on the address the app is added with, and a later one is pasted.
-//   - A wrong machine key sends nothing more and offers nothing to accept (tunnel.js; §11).
+//   - A wrong machine key sends nothing more and offers nothing to accept (lib/relay/tunnel.mjs; §11).
 //   - The passkey is asked for with a challenge already in hand: one automatic try, and if the
 //     system wants a tap (NotAllowedError) a button whose tap asks at once (web/src/lock.jsx's rule).
 //   - Anything raised opens as a sheet over the page; nothing is drawn inline where it would move
@@ -20,7 +20,7 @@
 //     destructive verb's assertion), opening a link, and a sheet when a stream hits a limit.
 import * as store from './store.js';
 import * as pk from './passkey.js';
-import { openTunnel, backend, socketOrigin, inFront, TunnelError } from './tunnel.js';
+import { openTunnel, backend, socketOrigin, inFront, TunnelError } from '../../../lib/relay/tunnel.mjs';
 import { takeLink, onLink, linkHash, fromText } from './link.js';
 import { uiDocument, mount } from './loader.js';
 import { FAIL, W, sensor, noName, language } from './words.js';

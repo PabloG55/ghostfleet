@@ -13,6 +13,7 @@
 // and that this class has no such method.
 import crypto from 'node:crypto';
 import * as N from '../../lib/relay/noise.mjs';
+import { defaultBackend } from '../../lib/relay/backend.mjs';
 import * as R from '../../lib/relay/records.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { wsConnect, inbox } from '../../lib/relay/ws.mjs';
@@ -26,7 +27,7 @@ export class PhoneError extends Error { constructor(code, msg) { super(msg || co
 export class TestPhone {
   static async create({ backend = null, rpId = 'client.invalid', origin = `https://${rpId}` } = {}) {
     const p = new TestPhone();
-    p.be = backend || await N.defaultBackend();
+    p.be = backend || await defaultBackend();
     p.device = await p.be.generateKeyPair();          // non-extractable where the backend can say so
     p.passkey = new Authenticator({ rpId, origin });
     return p;

@@ -689,8 +689,8 @@ tag `connect-v*` and on nothing else.
 **The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
 (set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,
 `web/api.js` sends everything it would have fetched over the port instead; without it, nothing
-changes. The bootstrap's half is `web/relay/src/loader.js`, and every rule below is enforced
-there, not in the frame:
+changes. The bootstrap's half is `web/relay/src/loader.js`, with the requests and streams that are
+out in `lib/relay/carry.mjs`, and every rule below is enforced there, not in the frame:
 
 - **One frame, one machine.** Each port message is answered for the frame's own machine or
   refused. A message that names any other machine is refused before it reaches a tunnel, and the

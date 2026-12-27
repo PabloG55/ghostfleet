@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as N from '../../lib/relay/noise.mjs';
+import { defaultBackend } from '../../lib/relay/backend.mjs';
 import { VECTORS, runVector, vectorName } from './vectors.mjs';
 
 const node = N.nodeBackend(crypto);
@@ -31,7 +32,7 @@ for (const be of backends) {
 }
 
 test('node\'s WebCrypto backend is tested too, where this node has X25519 in subtle', { skip: webOk ? false : 'no X25519 in this node\'s crypto.subtle: defaultBackend falls back to node:crypto' }, async () => {
-  assert.equal((await N.defaultBackend()).name, 'webcrypto');
+  assert.equal((await defaultBackend()).name, 'webcrypto');
 });
 
 // A real handshake with fresh keys, as the relay will run it, for the session rules below.

@@ -29,7 +29,8 @@
 //     an Authorization, a Cookie or an assertion header the frame wrote is dropped here. A
 //     destructive verb's assertion is made by this page (app.js) and handed to the request by an
 //     opaque handle, so the frame never sees a challenge or a signature either.
-//   - A CHANGE carries an idem this page makes (relay.md §6.4). If the tunnel drops after it went
+//   - A CHANGE carries an idem this page makes (relay.md §6.4; lib/relay/carry.mjs, which the phone
+//     app runs too). If the tunnel drops after it went
 //     out and before its answer, the page reconnects and asks the machine what it kept
 //     (`recheck`), and never sends the change again (§11, "Checking whether vm got it…").
 //   - STREAMS (the terminal's WebSocket) within the relay's limits (§10): at most eight open, and
@@ -38,9 +39,9 @@
 //   - SETTINGS: the frame's localStorage (frame.js) is kept here per machine, capped, and refused
 //     any name that could hold a secret; a machine's frame is seeded with its own and no other's.
 import { getDoc, putDoc, patchMachine, putSettings } from './store.js';
-import { TunnelError } from './tunnel.js';
+import { TunnelError } from '../../../lib/relay/tunnel.mjs';
+import { carrier, token16 } from '../../../lib/relay/carry.mjs';
 import { language } from './words.js';
-import * as R from '../../../lib/relay/records.mjs';
 
 const HASH_RE = /^[0-9a-f]{64}$/;
 async function sha256hex(bytes) {
@@ -109,8 +110,6 @@ export const LIMITS = Object.freeze({
   slow: 1024 * 1024,             // bytes handed to the frame and not yet acknowledged, per stream
   body: 16 * 1024 * 1024,        // a request's body, as the machine allows
   settings: 1024 * 1024,         // characters of names and values kept per machine (frame.js CAP)
-  wait: 120000,                  // a request with no answer at all
-  kept: 9 * 60000,               // how long the machine's word on a change is good: it keeps one 10 minutes (machine.mjs idemFor)
   handle: 100000,                // an assertion made for a request, before its challenge lapses
   alive: 10000,                  // a load of the frame unanswered for this long was a navigation (mount)
 });
@@ -124,14 +123,7 @@ const DROP = new Set(['authorization', 'cookie', 'host', 'origin', 'referer', 'x
 export const SECRET_NAME = /(^|[.:_-])(session|token|cred|credential|secret|passkey|key|push)([.:_-]|$)/i;
 const okId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id);
 const okPath = (p) => typeof p === 'string' && p.startsWith('/') && !p.startsWith('//') && p.length <= 4096 && !/[\s\0\\]/.test(p);
-const enc = new TextEncoder(), dec = new TextDecoder();
-const concat = (parts) => {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
-};
-const token16 = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const dec = new TextDecoder();
 const kvSize = (kv) => Object.entries(kv).reduce((n, [k, v]) => n + k.length + v.length, 0);
 
 // Mount `text` for machine `m` over tunnel `tun` inside `host`. Returns { frame, close, attach, dropped }.
@@ -165,11 +157,10 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   // asked.
   let state = 'boot', closed = false;
   const asked = new Map();                        // nonce -> the timer that takes the frame down
-  let cur = tun;                                  // requests go over this; a reconnect replaces it
-  const reqs = new Map();                         // the frame's id -> request
-  const streams = new Map();                      // the frame's id -> stream
+  const link = carrier(tun, { checking: (n) => ui.checking?.(n) });   // the requests and streams that are out
+  const unread = new Map();                       // the frame's stream id -> what it was handed and has not acknowledged
   const handles = new Map();                      // assertion handle -> { header, exp }
-  let tn = 0, pings = 0;
+  let pings = 0;
   let kv = {};
   for (const [k, v] of Object.entries(boot.settings || {})) if (typeof v === 'string' && !SECRET_NAME.test(k)) kv[k] = v;
   let saving = null;
@@ -186,9 +177,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     for (const t of asked.values()) clearTimeout(t);
     asked.clear();
     if (saving) save(true);
-    for (const s of [...streams.values()]) endStream(s, 1001, '', true);
-    for (const r of reqs.values()) { clearTimeout(r.timer); r.off?.(); }
-    reqs.clear();
+    link.close();
     try { port.close(); } catch {}
     frame.remove();
     if (why !== 'closed') onGone?.(why);
@@ -219,7 +208,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
 
   // ── requests ────────────────────────────────────────────────────────────
   function request(d) {
-    if (!okId(d.id) || reqs.has(d.id)) return refuse(d, 'bad_id');
+    if (!okId(d.id) || link.has(d.id)) return refuse(d, 'bad_id');
     // A path on this machine and nothing else: no URL, no host, nothing to route by.
     if (d.url !== undefined || d.host !== undefined || !okPath(d.path)) {
       log(`refused a request from ${m.name}'s frame that was not a path on ${m.name}`);
@@ -227,7 +216,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     }
     const method = String(d.method || 'GET').toUpperCase();
     if (!METHODS.has(method)) return post({ t: 'res', id: d.id, error: 'refused: not a method this machine answers', refused: 'method' });
-    if (reqs.size >= LIMITS.requests) return post({ t: 'res', id: d.id, status: 503, headers: { 'retry-after': '1' }, body: new ArrayBuffer(0) });
+    if (link.requests >= LIMITS.requests) return post({ t: 'res', id: d.id, status: 503, headers: { 'retry-after': '1' }, body: new ArrayBuffer(0) });
     const headers = {};
     if (d.headers && typeof d.headers === 'object' && !Array.isArray(d.headers)) {
       for (const [k, v] of Object.entries(d.headers)) {
@@ -244,179 +233,58 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     }
     const body = d.body instanceof ArrayBuffer ? new Uint8Array(d.body) : null;
     if (body && body.length > LIMITS.body) return post({ t: 'res', id: d.id, status: 413, headers: {}, body: new ArrayBuffer(0) });
-    const change = !(method === 'GET' || method === 'HEAD' || method === 'OPTIONS');
-    const r = { id: d.id, method, path: d.path, headers, body, change, idem: change ? token16() : null,
-                sent: false, left: 0, done: false, aborted: false, tid: null, off: null, timer: null };
-    reqs.set(d.id, r);
-    carry(r);
-  }
-  // Over the tunnel this page holds now. Its records are claimed as they arrive (tunnel.js claim),
-  // so they never pile up in the tunnel's inbox, whoever stops waiting for them.
-  function carry(r) {
-    const t = cur;
-    r.tid = `b${++tn}`; r.sent = false;
-    const parts = [];
-    let res = null;
-    r.off?.();
-    r.off = t.claim((h) => h.id === r.tid && (h.t === 'res' || h.t === 'data'), (rec) => {
-      const h = rec.header;
-      if (h.t === 'res') res = { status: h.status, headers: h.headers || {} };
-      if (rec.body?.length) parts.push(rec.body);
-      if (h.end) finish(r, { ...(res || { status: 502, headers: {} }), body: concat(parts) });
+    link.request({ id: d.id, method, path: d.path, headers, body }, (res, error) => {
+      if (error) return post({ t: 'res', id: d.id, error });
+      const x = Number(res.headers['x-session-expires']);
+      if (Number.isFinite(x) && x > 0) ui.slid?.(x);
+      const buf = res.body.slice().buffer;
+      post({ t: 'res', id: d.id, status: res.status, headers: res.headers, body: buf }, [buf]);
     });
-    clearTimeout(r.timer);
-    r.timer = setTimeout(() => finish(r, null, 'no answer in time'), LIMITS.wait);
-    (async () => {
-      let first = true;
-      for (const [hd, part] of R.chunked({ t: 'req', id: r.tid, method: r.method, path: r.path, headers: r.headers, ...(r.idem ? { idem: r.idem } : {}) }, r.body || new Uint8Array(0))) {
-        await t.send(hd, part);
-        // Once a record of it is on the wire the machine may have it: from here a change is asked
-        // about after a drop (recheck), never sent again.
-        if (first) { r.sent = true; r.left = Date.now(); first = false; }
-      }
-    })().catch(() => {});                          // the tunnel ended: dropped()/attach() decide
-  }
-  function finish(r, res, error = '') {
-    if (r.done) return;
-    r.done = true;
-    clearTimeout(r.timer); r.off?.(); r.off = null;
-    if (reqs.get(r.id) === r) reqs.delete(r.id);
-    if (r.aborted) return;
-    if (error) return post({ t: 'res', id: r.id, error });
-    const x = Number(res.headers['x-session-expires']);
-    if (Number.isFinite(x) && x > 0) ui.slid?.(x);
-    const buf = res.body.slice().buffer;
-    post({ t: 'res', id: r.id, status: res.status, headers: res.headers, body: buf }, [buf]);
-  }
-  function abort(d) {
-    const r = reqs.get(d.id);
-    if (!r) return;
-    // A read is let go. A change that has gone out is let finish: its answer is still the
-    // machine's record of what it did, only nobody here is waiting for it any more.
-    r.aborted = true;
-    reqs.delete(r.id);
-    if (!r.change || !r.sent) { r.done = true; clearTimeout(r.timer); r.off?.(); }
-  }
-
-  // ── after a drop: the tunnel is gone, and then (maybe) a new one ─────────
-  function dropped() {
-    for (const s of [...streams.values()]) endStream(s, 1006, '', false);
-    for (const r of reqs.values()) { clearTimeout(r.timer); r.timer = null; r.off?.(); r.off = null; }
-  }
-  function attach(t) {
-    cur = t;
-    const pending = [...reqs.values()].filter((r) => !r.done);
-    const asked = pending.filter((r) => r.change && r.sent);
-    // A read is sent again; so is a change none of which ever left.
-    for (const r of pending) if (!(r.change && r.sent)) carry(r);
-    if (!asked.length) return;
-    const sheet = ui.checking?.(asked.length);
-    for (const r of asked) recheck(r, sheet);
-  }
-  // "Checking whether vm got it…": the machine answers from what it kept for this idem, and runs
-  // nothing (machine.mjs _recheck). It ran: the answer it stored is the frame's answer. It did not:
-  // the frame is told so, and the client's own draft is still there to send deliberately.
-  function recheck(r, sheet) {
-    const t = cur, id = `c${++tn}`;
-    const parts = [];
-    let res = null;
-    r.off = t.claim((h) => h.id === id && (h.t === 'rechecked' || h.t === 'res' || h.t === 'data'), (rec) => {
-      const h = rec.header;
-      if (h.t === 'rechecked') {
-        if (h.ran) return;
-        // The machine forgets what it kept after 10 minutes, and then says `ran: false` of a change
-        // that ran. Whoever comes back later than that is told it is not known, not that it did not
-        // run: sent again on that word, it would run twice.
-        const known = Date.now() - r.left < LIMITS.kept;
-        sheet?.done(known ? 'not_run' : 'unsure');
-        finish(r, null, known ? 'it did not run' : 'not known whether it ran');
-        return;
-      }
-      if (h.t === 'res') res = { status: h.status, headers: h.headers || {} };
-      if (rec.body?.length) parts.push(rec.body);
-      if (h.end) { sheet?.done('ran_once'); finish(r, { ...(res || { status: 502, headers: {} }), body: concat(parts) }); }
-    });
-    clearTimeout(r.timer);
-    r.timer = setTimeout(() => { sheet?.done('timeout'); finish(r, null, 'no answer in time'); }, LIMITS.wait);
-    t.send({ t: 'recheck', id, idem: r.idem }).catch(() => {});
   }
 
   // ── streams ─────────────────────────────────────────────────────────────
   function openStream(d) {
-    if (!okId(d.id) || streams.has(d.id)) return refuse(d, 'bad_id');
+    if (!okId(d.id) || link.streaming(d.id)) return refuse(d, 'bad_id');
     if (d.url !== undefined || d.host !== undefined || !okPath(d.path)) {
       log(`refused a stream from ${m.name}'s frame that was not a path on ${m.name}`);
       return post({ t: 'wsclose', id: d.id, code: 1008, reason: 'refused: the relay carries a path on this machine, not an address' });
     }
-    if (streams.size >= LIMITS.streams) {
+    if (link.streams >= LIMITS.streams) {
       const f = ui.limit?.('streams');
       return post({ t: 'wsclose', id: d.id, code: 4008, reason: f ? `${f.title} ${f.text}` : 'too many streams' });
     }
-    const t = cur;
-    const s = { id: d.id, wid: `w${++tn}`, tun: t, open: false, n: 0, out: 0, sizes: new Map(), parts: null, bin: false, off: null };
-    streams.set(d.id, s);
-    s.off = t.claim((h) => h.id === s.wid && (h.t === 'wsopen' || h.t === 'wsmsg' || h.t === 'data' || h.t === 'wsclose' || h.t === 'res'), (rec) => fromMachine(s, rec));
-    t.send({ t: 'ws', id: s.wid, path: d.path }).catch(() => endStream(s, 1006, '', false));
+    const u = { n: 0, out: 0, sizes: new Map() };
+    unread.set(d.id, u);
+    link.open(d.id, d.path, {
+      open: () => post({ t: 'wsopen', id: d.id }),
+      message: (bin, bytes) => deliver(d.id, u, bin, bytes),
+      close: (code, reason) => { unread.delete(d.id); post({ t: 'wsclose', id: d.id, code, reason }); },
+    });
   }
-  function fromMachine(s, rec) {
-    const h = rec.header;
-    if (h.t === 'wsopen') { s.open = true; return post({ t: 'wsopen', id: s.id }); }
-    // A message over 32 KB arrives as `wsmsg {end: false}` and its `data` (machine.mjs _sendRecord).
-    if (h.t === 'wsmsg') { if (h.end === false) { s.parts = [rec.body]; s.bin = !!h.bin; return; } return deliver(s, !!h.bin, rec.body); }
-    if (h.t === 'data') {
-      if (!s.parts) return;
-      s.parts.push(rec.body);
-      if (h.end) { const b = concat(s.parts); s.parts = null; deliver(s, s.bin, b); }
-      return;
-    }
-    // The upgrade was refused (`res`), or the machine closed the socket.
-    return endStream(s, h.t === 'wsclose' ? Number(h.code) || 1006 : 1006, '', false);
-  }
-  function deliver(s, bin, bytes) {
-    const n = ++s.n;
-    s.sizes.set(n, bytes.length);
-    s.out += bytes.length;
-    if (s.out > LIMITS.slow) {
+  function deliver(id, u, bin, bytes) {
+    const n = ++u.n;
+    u.sizes.set(n, bytes.length);
+    u.out += bytes.length;
+    if (u.out > LIMITS.slow) {
       // The frame stopped reading: closed, both ways, rather than kept for it without bound.
-      log(`${m.name}: closed a stream its page had stopped reading (${s.out} bytes waiting)`);
+      log(`${m.name}: closed a stream its page had stopped reading (${u.out} bytes waiting)`);
       const f = ui.limit?.('slow');
-      return endStream(s, 4009, f ? `${f.title} ${f.text}` : 'the page stopped reading', true);
+      return link.end(id, 4009, f ? `${f.title} ${f.text}` : 'the page stopped reading');
     }
     const data = bin ? bytes.slice().buffer : dec.decode(bytes);
-    post({ t: 'wsmsg', id: s.id, n, bin, data }, bin ? [data] : []);
+    post({ t: 'wsmsg', id, n, bin, data }, bin ? [data] : []);
   }
   function ack(d) {
-    const s = streams.get(d.id);
-    if (!s) return;
-    const size = s.sizes.get(d.n);
+    const u = unread.get(d.id);
+    if (!u) return;
+    const size = u.sizes.get(d.n);
     if (size === undefined) return;                // only what was handed over can be acknowledged
-    s.sizes.delete(d.n);
-    s.out -= size;
+    u.sizes.delete(d.n);
+    u.out -= size;
   }
   function toMachine(d) {
-    const s = streams.get(d.id);
-    if (!s || !s.open) return;
-    if (d.bin) {
-      if (!(d.data instanceof ArrayBuffer)) return;
-      // Bytes typed into a terminal are a stream: a long paste goes as several records.
-      const b = new Uint8Array(d.data);
-      let at = 0;
-      do { s.tun.send({ t: 'wsmsg', id: s.wid, bin: true }, b.subarray(at, at + R.BODY_CHUNK)).catch(() => {}); at += R.BODY_CHUNK; }
-      while (at < b.length);
-      return;
-    }
-    if (typeof d.data !== 'string') return;
-    const b = enc.encode(d.data);
-    // A text message is one control message (the terminal's resize): it cannot be split.
-    if (b.length > R.BODY_CHUNK) return endStream(s, 1009, 'that message is too big for the relay', true);
-    s.tun.send({ t: 'wsmsg', id: s.wid, bin: false }, b).catch(() => {});
-  }
-  function endStream(s, code, reason, tellMachine) {
-    if (streams.get(s.id) !== s) return;
-    streams.delete(s.id);
-    s.off?.();
-    if (tellMachine && !s.tun.closed) s.tun.send({ t: 'wsclose', id: s.wid, code: code >= 4000 ? 1008 : code }).catch(() => {});
-    post({ t: 'wsclose', id: s.id, code, reason });
+    if (d.bin ? !(d.data instanceof ArrayBuffer) : typeof d.data !== 'string') return;
+    link.send(d.id, d.bin ? new Uint8Array(d.data) : d.data);
   }
 
   // ── settings ────────────────────────────────────────────────────────────
@@ -466,14 +334,14 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
       case 'hello': return post({ t: 'hello', machine: { id: m.id, name: m.name } });
       case 'ping': {
         const n = Number.isSafeInteger(d.n) ? d.n : ++pings;
-        cur.ping(n).then((ms) => post({ t: 'pong', n, ms }), (err) => post({ t: 'error', n, code: err.code || 'failed' }));
+        link.tunnel.ping(n).then((ms) => post({ t: 'pong', n, ms }), (err) => post({ t: 'error', n, code: err.code || 'failed' }));
         return;
       }
       case 'req': return request(d);
-      case 'abort': return abort(d);
+      case 'abort': return link.abort(d.id);
       case 'ws': return openStream(d);
       case 'wsmsg': return toMachine(d);
-      case 'wsclose': { const s = streams.get(d.id); if (s) endStream(s, Number.isInteger(d.code) ? d.code : 1000, '', true); return; }
+      case 'wsclose': return link.end(d.id, Number.isInteger(d.code) ? d.code : 1000);
       case 'ack': return ack(d);
       case 'store': return storeOp(d);
       case 'unlock': return okId(d.id) ? unlock(d) : refuse(d, 'bad_id');
@@ -500,5 +368,5 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   };
   frame.src = 'frame.html';
   host.append(frame);
-  return { frame, close, attach, dropped, get tunnel() { return cur; } };
+  return { frame, close, attach: link.attach, dropped: link.dropped, get tunnel() { return link.tunnel; } };
 }
