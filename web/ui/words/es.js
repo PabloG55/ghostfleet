@@ -1470,7 +1470,7 @@ export default {
   'ghosts.signinSay': '{name} necesita tu cuenta de Claude para poder ayudarte.',
   'ghosts.signinHint': 'Inicia sesión en Claude y podrá ponerse a trabajar.',
   // Sign in to Claude (web/ui/claude-signin.jsx), and an account sign-in's steps (sign-ins.jsx).
-  "claudeSignin.btn": "Iniciar sesión en Claude",
+  "claudeSignin.btn": "Conectar Claude",
   "claudeSignin.hint": "Inicia sesión en Claude aquí. Se vuelve a iniciar solo cuando termines.",
   "claudeSignin.title": "Iniciar sesión en Claude",
   "claudeSignin.leadFirst": "Tus ghosts funcionan con Claude. Inicia sesión una vez en esta computadora y podrán empezar a trabajar.",

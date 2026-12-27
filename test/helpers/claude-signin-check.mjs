@@ -87,7 +87,7 @@ try {
       if (u.includes('/fixtures/ghosts.json'))
         return real(url, opts).then(r => r.json()).then(j => {
           const base = j.ghosts.find(g => g.slug === 'amber-otter');
-          j.ghosts = [...j.ghosts, { ...base, name: 'Pale Finch', slug: 'pale-finch', color: 'teal', routines: [], status: 'signin', card: null,
+          j.ghosts = [...j.ghosts, { ...base, name: 'Pale Finch', slug: 'pale-finch', color: 'teal', routines: [], status: 'signin', card: q.get('up') ? { ...base.card, name: 'pale-finch', status: 'need-you' } : null,
             msg: '', role: 'Sorts the mail every morning.', about: 'Sorts the mail',
             ...(q.get('ran') ? { signin: { at: 1798300000, why: 'Claude account sign-in ran out', ran: true } } : {}) }];
           return new Response(JSON.stringify(j), { status: 200 });
@@ -407,6 +407,26 @@ try {
     is(`${width}: signed in already, it says so, with Sign in again beside Done and nothing begun`,
        [en['claudeSignin.already'], [[en['claudeSignin.renew'], false], [en['claudeSignin.doneBtn'], true]], 0], [await status(), await foot(), await browser.evaluate(() => window.__agains || 0)]);
     await shot(`${width}-already`);
+  }
+  // ITS STATE IS NEVER CUT, on the smallest phones: with its session up the ghost's one control is a link beside the state
+  // in the header, and in Spanish the two were wider than the row. What does not fit beside it goes under it, whole too.
+  for (const width of [375, 320]) for (const lang of ['en', 'es']) for (const ran of [false, true]) {
+    const W = lang === 'es' ? es : en;
+    await browser.call('Emulation.setDeviceMetricsOverride', { width, height: 667, deviceScaleFactor: 2, mobile: true });
+    await open(`account=false&up=1&lang=${lang}${ran ? '&ran=1' : ''}`, '/ghosts/pale-finch', { offered: true });
+    await until(() => !!document.querySelector('.ghost-head .ghost-turn'), 80);
+    const head = await browser.evaluate(() => {
+      const box = (n) => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect(); };
+      const st = document.querySelector('.ghost-head .ghost-st'), go = document.querySelector('.ghost-head .ghost-turn'), room = document.querySelector('.ghost-head-text').getBoundingClientRect(), a = box(st), b = box(go), h = document.querySelector('.ghost-head').getBoundingClientRect();
+      const inside = (x) => x.left >= room.left - 0.5 && x.right <= room.right + 0.5 && x.top >= h.top && x.bottom <= h.bottom;
+      return { words: [st.textContent, go.textContent], whole: [inside(a) && st.scrollWidth <= st.clientWidth, inside(b)], apart: b.left >= a.right || b.top >= a.bottom - 1, beside: b.top < a.bottom - 1, note: [Math.round(room.width), Math.round(a.width), Math.round(b.width), b.top >= a.bottom - 1 ? 'under' : 'beside'].join(' ') };
+    });
+    if (shots) console.error(`${width} ${lang}${ran ? ' ran' : ''}: ${head.note}`);
+    is(`${width} ${lang}${ran ? ', a sign-in that ran out' : ''}: the state and its link are both read whole, and neither lies over the other`,
+       [[W['ghosts.needsSignin'], W[ran ? 'claudeSignin.renew' : 'claudeSignin.btn']], [true, true], true], [head.words, head.whole, head.apart]);
+    // The short words are short enough for one row on a phone of 375, where the header is as low as it was.
+    if (width === 375 && !ran) is(`375 ${lang}: ...on one row`, true, head.beside);
+    await shot(`${width}-${lang}-head${ran ? '-ran' : ''}`);
   }
 } catch (e) { console.error(e.stack); process.exitCode = 1; }
 finally { if (browser) await browser.close(); await new Promise(r => (srv.close(), r())); console.log(rows.join('\n')); }
