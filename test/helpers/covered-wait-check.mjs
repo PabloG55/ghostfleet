@@ -211,6 +211,11 @@ try {
     b = await launch({ width: w, height: h, scale: 2, mobile: touch });
     if (touch) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(${install.toString()})()` });
+    // NOT THROUGH THE APP'S SERVICE WORKER, which no row here is about. A worker that goes while a page is loading
+    // takes one of its files with it, and that page stays blank: "the app never came", at whichever row was next.
+    // Chrome takes the second call and does nothing with it unless the first was made.
+    await b.call('Network.enable');
+    await b.call('Network.setBypassServiceWorker', { bypass: true });
     const errors = [];
     b.onEvent((m, p) => { if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]); });
     const until = async (fn, ...a) => { for (let i = 0; i < 200; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(40); } return null; };
