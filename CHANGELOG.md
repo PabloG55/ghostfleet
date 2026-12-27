@@ -447,6 +447,16 @@ passkey. The code is the same one-use, 15-minute code, carried after the `#` so 
 it in an address. The sheet opens for the app on the computer, or for an enrolled device that
 passes its passkey again; never for a paired machine. A running daemon needs a restart.
 
+**The QR in a terminal can be scanned in macOS's Terminal.** That terminal draws a block character shorter
+than its line, at its own default font, so the QR of `fleet-serve enroll` and `fleet-serve relay pair` came
+out cut into strips and no camera could read it. It is painted with background colours now, larger where the
+window has the room (about 90 columns by 57 lines). Where it has not, a smaller one is drawn that reads too,
+with the size that gets the larger one. It also says who scans it: the ghostfleet app if the phone has it,
+since the camera opens the browser and the page there may spend the one-use code, or else the camera. The
+ship over the Projects screen had the same lines through it there and has none now, and the picture card a
+session draws for a pasted image no longer starts each row with a strip of the pixel below. Every other
+terminal shows the ship exactly as before.
+
 **A session that compacts mid-turn no longer reads idle.** An auto-compaction in the middle of a
 turn marked the session `idle` until the turn ended, so `fleet-list` showed a working session as
 idle. A compaction now leaves the status as it found it. A running session picks this up at its

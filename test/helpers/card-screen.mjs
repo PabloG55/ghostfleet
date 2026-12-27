@@ -54,7 +54,7 @@ function read() {
 }
 const sel = ({ cards }) => cards.filter(c => c.sel).map(c => c.title).join('|') || 'none';
 function fits({ rows, text, cards }) {
-  const wrong = [], ship = /▄▄▄▄▄▄█/.test(text[0]);
+  const wrong = [], ship = /▄▄▄▄▄▄/.test(text[0]);      // its mast is a space on white in Apple's Terminal
   if (!/^ ghostfleet /.test(text[0]) && !(ship && text.slice(0, 8).some(l => /ghostfleet/.test(l)))) wrong.push('the header is not on the first row');
   const last = text.findLastIndex(l => l);
   if (!(/⏎\/1-9/.test(text[last]) && /(q\/` back|⌃C ⌃C quit)$/.test(text[last]))) wrong.push('the key help is not one line at the end');

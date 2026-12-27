@@ -7976,10 +7976,11 @@ async function relayCli(argv) {
     // As `fleet-serve enroll` draws its QR: on a terminal, or asked for with --qr.
     if (process.stdout.isTTY || argv.includes('--qr')) {
       let qr = null, why = '';
-      try { qr = terminalQr(w.link); } catch (e) { why = e.message; }
+      // `under`: the lines printed below it, wrapped, and a prompt. A QR whose top scrolled off reads nowhere.
+      try { qr = terminalQr(w.link, { columns: process.stdout.columns, rows: process.stdout.rows, under: 14 }); } catch (e) { why = e.message; }
       if (!qr) say(`No QR: ${why}.`);
       else if (process.stdout.columns && process.stdout.columns < qr.width) say(`No QR: this window is ${process.stdout.columns} columns wide and it needs ${qr.width}.`);
-      else say(`${qr.text}\nScan it with the phone's camera, within five minutes. It works once.\n`);
+      else say(`${qr.text}\nScan it with the phone's camera, within five minutes. It works once.${qr.large ? '' : `\nIf it does not read, open the link. A window of ${qr.needs.columns}x${qr.needs.rows} draws a larger one.`}\n`);
     }
     say('Open this on the phone, within five minutes. It works once:');
     say('');
@@ -8223,10 +8224,12 @@ async function main() {
     // whether the listener is up.
     if (process.stdout.isTTY || argv.includes('--qr')) {
       const at = phoneAt(c);
-      const qr = at.address ? terminalQr(pairLink(at.address, code)) : null;
+      const qr = at.address ? terminalQr(pairLink(at.address, code), { columns: process.stdout.columns, rows: process.stdout.rows, under: 12 }) : null;
       if (at.missing) console.log(`\nNo QR: ${MISSING[at.missing]}.`);
       else if (process.stdout.columns && process.stdout.columns < qr.width) console.log(`\nNo QR: this window is ${process.stdout.columns} columns wide and it needs ${qr.width}.`);
-      else console.log(`\n${qr.text}\nScan it with the phone's camera, or type the code.`);
+      // THE APP HAS TO SCAN IT ITSELF. The camera opens the link in the browser, and the page there
+      // makes a passkey with the code at once: the one use is gone, and the app still has no key.
+      else console.log(`\n${qr.text}\nScan it in the ghostfleet app if the phone has it, or else with its camera.${qr.large ? ' Or type the code.' : `\nIf it does not read, type the code. A window of ${qr.needs.columns}x${qr.needs.rows} draws a larger one.`}`);
     }
     console.log(`\n    code:  ${code}\n`);
     // A LOOPBACK SERVER IS NOT A PHONE'S. With rp_id localhost (`init --bind 127.0.0.1`, this

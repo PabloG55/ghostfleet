@@ -24,6 +24,7 @@ import en from '../../web/ui/words/en.js';
 import { fileURLToPath } from 'node:url';
 import { Authenticator, request } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
+import { qrIn } from './term-cells.mjs';
 
 const [serveJs, port, tailHost, tailOrigin] = process.argv.slice(2);
 const US = '\x1f';
@@ -48,16 +49,9 @@ function decode(m, quiet = 4, s = 4) {
   }
   return jsQR(px, n, n)?.data ?? null;
 }
-const INK = '\x1b[38;5;16m\x1b[48;5;231m';
-function fromTerminal(out) {
-  const lines = out.split('\n').filter(l => l.startsWith(INK) && l.endsWith('\x1b[0m')).map(l => l.slice(INK.length, -4));
-  const m = [];
-  for (const l of lines) {
-    m.push([...l].map(c => c === '█' || c === '▀'));
-    m.push([...l].map(c => c === '█' || c === '▄'));
-  }
-  return { lines, m: m.slice(0, lines.length ? [...lines[0]].length : 0) };
-}
+// The terminal's, as painted: term-cells.mjs reads the colours of every cell and not which characters
+// they were written with. The compact one has half a line under its last row of modules.
+const fromTerminal = (out) => { const q = qrIn(out); return { ...q, m: q.m.slice(0, q.width) }; };
 
 // ── the encoder, at every version it has ─────────────────────────────────────
 const wrong = [];
@@ -96,14 +90,39 @@ const out = cli('enroll', 'desk', '--qr');
 const code = codeIn(out);
 const term = fromTerminal(out);
 is('enroll --qr prints the QR and the code', true, term.lines.length > 10 && !!code);
-is('...the QR above the code', true, out.indexOf(INK) >= 0 && out.indexOf(INK) < out.indexOf('code:'));
+is('...the QR above the code', true, term.at[0] < out.split('\n').findIndex(l => l.includes('code:')));
 is('...which reads back as the link with that code', pairLink({ url: tailOrigin }, code), decode(term.m, 0));
-// The same on a dark terminal and a light one: both colours are named on every line, and the
-// margin a scanner needs is painted by them rather than left to the theme.
-is('...ink and paper are both set on every line', term.lines.length, out.split('\n').filter(l => l.startsWith(INK)).length);
+// The same on a dark terminal and a light one: every cell of every line names its colours (qrIn takes
+// no other line), and the margin a scanner needs is painted by them rather than left to the theme.
+is('...every line of it named its colours, one after another', term.lines.length, term.at.at(-1) - term.at[0] + 1);
 is('...with four light modules above and to the left', true,
    term.m.slice(0, 4).every(r => r.every(d => !d)) && term.m.every(r => r.slice(0, 4).every(d => !d) && r.slice(-4).every(d => !d)));
 is('a pipe that did not ask gets words and no escape codes', false, cli('enroll', 'desk').includes('\x1b['));
+
+// THE FONT'S BLOCKS ARE SHORTER THAN THE CELL in macOS's Terminal, and a QR drawn with them came out cut
+// into strips that no camera read. So: no block at all where the window has the room, and where it has
+// not, only the lower half, which stands on the cell's bottom edge.
+is('with no size to go by it is compact, and its only block is the lower half', ' ▄', term.glyphs);
+const need = (out.match(/A window of (\d+)x(\d+) draws a larger one/) || []).slice(1).map(Number);
+is('...it says to type the code, and which window gets a larger one', [true, term.width * 2], [/If it does not read, type the code\./.test(out), need[0]]);
+// The command itself in a window of that size: a pipe has none, so one is put on its stdout.
+const cliIn = (cols, rows, ...a) => execFileSync(process.execPath,
+  [`--import=data:text/javascript,process.stdout.columns=${cols};process.stdout.rows=${rows}`, serveJs, ...a], { encoding: 'utf8' });
+const big = cliIn(...need, 'enroll', 'desk', '--qr'), wide = fromTerminal(big);
+is('in that window it is drawn with no block glyph at all', ' ', wide.glyphs);
+is('...two columns and a line a module', [need[0], need[0] / 2], [wide.width, wide.lines.length]);
+is('...which reads back as the link with its code', pairLink({ url: tailOrigin }, codeIn(big)), decode(wide.m, 0));
+is('...and nothing about a larger one', false, /larger/.test(big));
+// All of it on the screen at once: the QR, every line under it as that window wraps it, and the prompt.
+const below = (o, q, cols) => o.replace(/\n$/, '').split('\n').slice(q.at[0]).reduce((n, l) => n + Math.max(1, Math.ceil(l.replace(/\x1b\[[0-9;]*m/g, '').length / cols)), 0) + 1;
+is('...with the lines under it and the prompt on the screen too', 'yes', below(big, wide, need[0]) <= need[1] ? 'yes' : `no: ${below(big, wide, need[0])} lines in ${need[1]}`);
+for (const [what, cols, rows] of [['a column', need[0] - 1, need[1]], ['a line', need[0], need[1] - 1]]) {
+  const o = cliIn(cols, rows, 'enroll', 'desk', '--qr'), q = fromTerminal(o);
+  is(`${what} short of it, the compact one, and it reads`, [' ▄', pairLink({ url: tailOrigin }, codeIn(o))], [q.glyphs, decode(q.m, 0)]);
+}
+// The camera opens the link in the browser, whose page spends the code: the app has to scan it itself.
+is('both say to scan it in the app where there is one, and else with the camera', [true, true],
+   [out, big].map(o => /Scan it in the ghostfleet app if the phone has it, or else with its camera\./.test(o)));
 
 const CONFIG = process.env.GHOSTFLEET_SERVE_CONFIG;
 const conf = () => JSON.parse(fs.readFileSync(CONFIG, 'utf8'));

@@ -518,7 +518,10 @@ proxy, nor carried in a Referer; the page reads it, takes it out of the address 
 and goes straight to creating the passkey. A code that was used or has expired says so.
 `lib/pair-qr.mjs` is the one place the link is built.
 
-`fleet-serve enroll <id>` prints it above the code. The app shows it in a sheet under
+`fleet-serve enroll <id>` prints it above the code, two columns and one line to a module where
+the window has room for all of it (about 90 by 57) and half that size where it has not. Neither
+is drawn with full blocks: macOS's Terminal draws those shorter than a line, which cut the code
+into strips no camera could read. The app shows it in a sheet under
 Settings, **Connect a phone**, to either:
 
 - the app on the computer itself, on local trust; or
