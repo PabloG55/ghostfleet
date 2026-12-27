@@ -31550,6 +31550,24 @@ else
   skip "MCP phone login" "node missing"
 fi
 
+# Knowing which sessions wait for a sign-in was one tmux process for each fleet and each live session, every
+# three seconds, and synchronous: 1020 a minute with 40 sessions, and a daemon that answered nobody meanwhile.
+# Both directions: what is no longer read, and what must still be told. It rests on tmux moving a window's
+# activity time when a pane prints, so a row asks the real tmux of whatever leg this runs on.
+group "the sign-ins' look: a pane is read when it changed, nothing is lost, and nobody waits behind it"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  SLK="$(mktemp -d "$TEST_RUNS.$$.look.XXXXXX")"
+  node "$ROOT/test/helpers/signin-look-check.mjs" > "$SLK/out" 2> "$SLK/err"
+  is "signin-look-check ran"          "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SLK/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$SLK/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SLK/err") $(tail -3 "$SLK/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$SLK/out"
+  rm -rf "${SLK:?}"
+else
+  skip "the sign-ins' look" "node or tmux missing"
+fi
+
 group "Claude account phone login: two hosts, refusals and secret hygiene"
 ACL="$(mktemp -d "$TEST_RUNS.$$.account.XXXXXX")"
 node "$ROOT/test/helpers/mcp-login-check.mjs" "$ROOT" account > "$ACL/out" 2> "$ACL/err"; rc=$?
@@ -32189,6 +32207,38 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${PG:?}"
 else
   skip "push to a native app, ghosts" "node missing"
+fi
+
+# A phone subscribed on one machine rings for the sessions of the one paired with it. First the rules with no
+# server: what a machine says of itself, what is dropped of what another one says, and who rings when both could.
+group "push for a paired machine: what crosses, what is dropped, and which of the two rings"
+if command -v node >/dev/null 2>&1; then
+  PR="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/paired-push-check.mjs" > "$PR/out" 2> "$PR/err"
+  is "paired-push-check ran"          "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PR/out")" -ge 36 ] && echo yes || echo "no: $(wc -l < "$PR/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PR/err") $(tail -3 "$PR/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PR/out"
+  rm -rf "${PR:?}"
+else
+  skip "push for a paired machine" "node missing"
+fi
+
+# Then two real, paired daemons, twice over and side by side: the phone subscribed on one of them, for every
+# kind of event and for what stays local; and on both, where one ring is right and none is the bug.
+group "push for a paired machine: two real fleet-serves, and a phone on one of them or on both"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  PB="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/paired-push-live-check.mjs" > "$PB/out" 2> "$PB/err"
+  is "paired-push-live-check ran"     "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PB/out")" -ge 51 ] && echo yes || echo "no: $(wc -l < "$PB/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PB/err") $(tail -3 "$PB/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PB/out"
+  rm -rf "${PB:?}"
+else
+  skip "push for a paired machine, live" "node or tmux missing"
 fi
 
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──

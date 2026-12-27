@@ -635,7 +635,7 @@ fleet-project set scratch pair default           # back to the profile's default
 - Stored beside the project's other settings: `<fleet-dir>/<sock>.pair`, and the profile's
   default in `<fleet-dir>/pair.default`. A value this version does not know reads as `hide`, so
   a later version can name machines one by one without an older one sharing a project with all
-  of them.
+  of them. So does a value that is there and cannot be read.
 
 **The credential.** Pairing leaves two secrets on each side, one per direction. Each side
 signs with the secret it uses to call the other, and checks the other's requests with the
@@ -1577,7 +1577,8 @@ always was.
   slowly, every ten minutes at the slowest, while it still waits.
 - **An alert answered somewhere else stays on the lock screen** until the app takes it away. A button
   pressed on it is refused with 409.
-- A phone subscribed on two paired machines is told by both.
+- A phone subscribed on two paired machines is told once when they can tell it is one phone:
+  [below](#for-the-sessions-of-a-paired-machine).
 
 **What the app does.** Behind the same sign-in as every other route:
 
@@ -1603,6 +1604,65 @@ always was.
 The server's environment has to match the build's: one run from Xcode has a `sandbox` device token,
 one from TestFlight or the App Store a `production` one. A mismatch reads as `BadDeviceToken`, so the
 device is removed.
+
+### For the sessions of a paired machine
+
+A phone is subscribed on one machine, and sessions run on both. The machine with the subscription rings
+for the other's too, on the app and in the browser (`lib/paired-push.mjs`). Both need this version. Paired
+with an older one, a machine says and hears what it did before: nothing new, and no error on either side.
+
+**State crosses, not events.** The push watch already asks each paired machine for its sign-ins. To that
+reader alone, `/api/logins` now also answers with:
+
+- `push.sessions`: project, session name, status word, and whether it is a ghost;
+- `push.leads`: for each lead, one digest for each item that waits on the owner;
+- `push.asks`: for each permission dialog, where it is, a digest, and whether its lead was told;
+- `rings`: the devices that machine rings itself, below.
+
+A digest says "the same one as before" and nothing else. No text, command or tool name crosses. The machine
+with the subscription runs the rules of this section over those rows as over its own, so the desk, the quiet
+window, the burst, the workers' switch and "already answered" count for them too. Its first look at a machine
+is a baseline. A machine that does not answer has said nothing: its last state is kept, and nothing rings
+again when it is back, which this machine notices within ten seconds. A session that started meanwhile and
+already waits by then does not ring: it is seen for the first time, as after a restart of `fleet-serve`.
+
+**Not read is not nothing.** When that machine cannot read its own sessions, its dialogs or its ghosts just
+now, the answer says so in `unread`, one word for each and never whose or why, and the other machine keeps
+what it knew of that half. It reads the same whether or not anything there is private. The dialogs have 1.5
+seconds of the 5 the whole answer has, so slow panes never cost it the sign-ins. A file that stays unreadable
+keeps that half silent for five minutes and no longer.
+
+**What it costs the machine that is asked**, every three seconds: its status files are read again, and no
+process is started while nothing waits. The pane of a session that waits is read when its record changes, for a
+minute after, and then every five minutes.
+
+- **A project kept from paired machines** sends neither its name nor a count, and a machine that keeps all
+  of them reads like one where nothing runs. Ghosts cross only where they are shared.
+- With the details on, the alert says "toolbox on vm", and a tap opens that session on that machine.
+- **A permission dialog there rings as "needs you"**, not as one to approve: it cannot be answered over a
+  pairing, so its own machine is where it is approved.
+- **Read on its own machine only:** a ghost that crashed, a ghost that lost its sign-in, and a wake that
+  never reached a lead. A phone that should ring for those is subscribed on that machine.
+- What comes in is checked field by field, and a row that is not exactly one is dropped. The lists end at
+  500 sessions, 100 leads with 100 items each, 100 dialogs and 40 devices.
+
+**A phone subscribed on both machines is told once**, by the machine it happened on. Each names in `rings`
+the devices it would really send to, and the other leaves those out for that machine's events. When in
+doubt, the phone rings twice; it is never left out:
+
+- **What makes two subscriptions one phone** is the app's own token or, when one of them is a browser, the
+  tailnet address both came from. A browser has another endpoint on each machine, so with no address (the
+  page opened through a relay, or on the computer itself) nothing can tell, and both ring. Neither the
+  token nor the address crosses, only a digest of each.
+- **It goes by kind of event.** With the workers' switch off there and on here, that machine would not send
+  a worker's end, so this one does.
+- **A device is left out of the list** when that machine has no key or a refused one, while Apple asks it to
+  wait, and after any send that did not surely arrive.
+- **What was left to the other machine is looked at again for two minutes.** If the phone is off its list by
+  then, the event is sent from here, and one from just before may be named in it again. A machine that goes
+  silent keeps its word for those two minutes; if it is still silent then, the event is sent from here.
+- **A third machine** paired with both does not know which of them rings, so both do. The three alerts a
+  ghost may have side by side are counted by each machine for itself.
 
 ## 10. What this does not do
 
