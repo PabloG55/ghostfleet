@@ -59,6 +59,10 @@ come back between two `pasted_content` tags. Scrolling up a long conversation go
 conversation began, and no longer leaves out one of two messages from the same second. And a chat over a very long
 conversation opens faster: a read of one of 1.8 GB took 1.4 seconds and takes 0.2.
 
+What you say to a session mid-turn now counts in three other places that read only what starts a turn. A ghost learns
+from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
+open item you answered that way. And a session that changes agent takes those messages over with it.
+
 **A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
 usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
 worked for a message scheduled from the grid, so the session got both.

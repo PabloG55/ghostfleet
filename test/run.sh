@@ -2387,6 +2387,20 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...and says it was interrupted"                    "interrupt" "$(jq -r 'select(.n==18) | .kind' <<< "$HCI")"
   is "...the ledger's gate, the plugin's own user message, is not read as the owner's" "present 0" \
      "$(hin 'The ghostfleet plugin sent a message:\\n\[ghostfleet ledger\]' "$HCF") $(hcnt 'ghostfleet ledger' "$HCI")"
+  # A message sent while a turn ran is a request like the others, where the turn read it. What another agent
+  # or a finished task put there is not.
+  hmid() { printf '{"type":"attachment","timestamp":"2026-10-01T10:00:0%s.000Z","attachment":{"type":"queued_command","prompt":%s,%s}}\n' "$1" "$2" "$3"; }
+  { printf '{"type":"user","timestamp":"2026-10-01T10:00:01.000Z","message":{"role":"user","content":"wire the acme-api store"}}\n'
+    printf '{"type":"assistant","timestamp":"2026-10-01T10:00:02.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"On it."}]}}\n'
+    hmid 3 '"postgres, not sqlite"' '"commandMode":"prompt","origin":{"kind":"human"}'
+    hmid 3 '[{"type":"text","text":"and see this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}}]' '"commandMode":"prompt","origin":{"kind":"human"}'
+    hmid 4 '"PEER-WORDS"' '"commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}'
+    hmid 4 '"<task-notification>TASK-WORDS</task-notification>"' '"commandMode":"task-notification","origin":{"kind":"task-notification"}'
+    printf '{"type":"assistant","timestamp":"2026-10-01T10:00:05.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Postgres it is."}]}}\n'
+  } > "$HL/mid.jsonl"
+  is "a message sent mid-turn goes over as a request, in its place, and nobody else's words with it" \
+     "request:wire the acme-api store|reply:On it.|request:postgres, not sqlite|request:and see this [attachment not copied: image (image/png)]|reply:Postgres it is." \
+     "$(hread claude "$HL/mid.jsonl" | jq -r '"\(.kind):\(.text | gsub("\n"; " "))"' | paste -sd'|' -)"
   # The codex capture is the far side of a real switch: the Claude thread above arrived as 20
   # injected items, codex's first turn was refused for a usage limit, and its second ran
   # commands. 0.170 ends a refused turn in task_complete.error, not in an error event.
@@ -24156,6 +24170,8 @@ const at = h => new Date(T + h * H).toISOString()
 const user = (h, content, origin, extra = {}) => ({ type: 'user', timestamp: at(h), ...(origin ? { origin } : {}), message: { role: 'user', content }, ...extra })
 const said = (h, text) => ({ type: 'assistant', timestamp: at(h), message: { role: 'assistant', content: [{ type: 'text', text }] } })
 const human = { kind: 'human' }, relay = { kind: 'plugin', name: 'ghostfleet', asUser: true }
+// One sent while a turn ran, as Claude Code files it (lib/midturn.mjs).
+const mid = (h, prompt, origin, more = {}) => ({ type: 'attachment', timestamp: at(h), attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin, timestamp: at(h), ...more } })
 const tx = [
   said(0, ASKED),
   user(1, 'use postgres for the webhook log, it is already backed up', human),
@@ -24166,7 +24182,9 @@ const tx = [
   user(2.5, 'From the owner, relayed by the toolbox master: keep the webhook log for 30 days', relay),
   user(2.6, '[fleet] billing-svc finished: keep the webhook log for 30 days is wired', human),
   user(3, '[telegram] ya está, rotated the staging key', relay),
-  user(3.5, 'also tag the acme-api release', human),
+  mid(3.4, 'keep the webhook log for 30 days', { kind: 'peer' }, { isMeta: true }),
+  mid(3.4, 'keep the webhook log for 30 days', human, { commandMode: 'bash' }),
+  mid(3.5, 'also tag the acme-api release', human),
 ]
 const lines = tx.map(e => JSON.stringify(e)).join('\n') + '\n'
 for (const id of ['sw-1', 'sw-2']) fs.writeFileSync(`${dir}/conf/projects/-work-acme-api/${id}.jsonl`, lines)
@@ -24192,7 +24210,7 @@ NODE
   is "a dry run changes nothing in the ledger and keeps its plan beside it" "same plan" "$swsame $swplan"
   # what the judge is shown: the person's typed words and their phone's, never a relay of them,
   # a worker's report, a tool's output, the harness's own, or a brief the ledger recorded as one
-  is "the judge is shown the person's typed and phone messages, the phone's mark taken off" \
+  is "the judge is shown the person's typed and phone messages, the phone's mark taken off, and what they said mid-turn" \
      "yyy" "$(for s in 'use postgres for the webhook log, it is already backed up' 'ya está, rotated the staging key' 'also tag the acme-api release'; do grep -qxF -- "$s" <<< "$swp" && printf y || printf n; done)"
   is "...and never a relay, a [fleet] report, a tool result, a meta entry, or a delivery the ledger recorded as the lead's" \
      "0" "$(grep -cE '^keep the webhook log for 30 days$|the lead says|relayed by|\[fleet\]|\[telegram\]' <<< "$swp" || true)"
