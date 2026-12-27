@@ -106,9 +106,10 @@ was open in.
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
 
-**A computer that does not answer no longer leaves the app an empty page.** The first thing the app asks is which app
-you use, Ghostfleet or Ghosts, and until that was answered it drew nothing, for as long as it took. After five seconds
-it now says that your computer isn't answering, with a Try again button, and opens by itself when the answer comes.
+**A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
+sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
+nothing at all, for as long as it took. After five seconds it now says that your computer isn't answering, with a Try
+again button, and opens by itself when the answer comes. You stay signed in meanwhile.
 
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.

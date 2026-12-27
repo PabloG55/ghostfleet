@@ -17,6 +17,8 @@ import { Toasts, usePoll, ago, Btn, toast } from '../ui/ui.jsx';
 import { SkelLine } from '../ui/skeleton.jsx';
 import { go } from '../ui/history.js';
 import { useLang } from '../ui/lang.js';
+import { LateGate, later } from '../ui/late.jsx';
+import { useModeLate, modeLateAlready, askModeAgain } from '../ui/mode.jsx';
 import { unbind } from '../ui/agent.js';
 import { t } from '../ui/i18n.js';
 import { phoneAdapter } from './adapter.js';
@@ -117,7 +119,7 @@ function Phone() {
   const old = !data && last ? last.at : 0;
   const asOf = old ? () => <AsOfLast at={old} /> : undefined;
   return (
-    <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
+    <FleetApp name="ghostfleet" sub={t('lock.tagline')} late={false} projects={shown?.projects} hosts={shown?.hosts}
               frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
                        topEnd: asOf, listNote: asOf }} />
   );
@@ -138,6 +140,8 @@ function Root() {
     setLocked(true);
   };
   const fleet = useMemo(() => phoneAdapter({ lock, go, place: () => null }), [ver]);
+  const [late, setLate] = useState(false);
+  const modeLate = useModeLate();
 
   // §5: a passkey whenever there is no live session. The token dies after 15 minutes without a
   // request, and that expiry is what brings the sensor back.
@@ -170,18 +174,34 @@ function Root() {
   };
   // A reload of this same page process can still have its session (the app took a new client):
   // that goes back to where it was. A cold launch has none and gets one automatic attempt.
+  //   NO ANSWER IS NOT "SIGNED OUT". That question has no time limit, and a slow computer left a grey line for as long
+  // as it hung. Past a few seconds the page says the computer isn't answering (ui/late.jsx), and that is all that changes:
+  // the sign-in is kept as it is, no face is asked for, and the answer still counts by what it says whenever it comes,
+  // the first one of however many tries. One that ends with no answer once that is said is asked again by itself.
+  const wait = useRef({ open: true, late: false }).current;
+  const askIn = (again) => api.ready().then(() => api.localTrusted() ? 'ok' : pk.resume()).then((r) => {
+    if (!wait.open) return;
+    if (r === 'offline' && wait.late) { if (again) later(() => askIn(true)); return; }
+    wait.open = false;
+    if (r === 'ok') { if (wait.late) modeLateAlready(); linkPlace = true; landed(); return; }
+    setAsking(false);
+    if (r !== 'offline') tryAuto();
+  }).catch(() => { if (wait.open) { wait.open = false; setAsking(false); } });
   useEffect(() => {
     pk.arm();
-    api.ready().then(() => api.localTrusted() ? 'ok' : pk.resume()).then((r) => {
-      if (r === 'ok') { linkPlace = true; landed(); return; }
-      setAsking(false);
-      if (r !== 'offline') tryAuto();
-    }).catch(() => setAsking(false));
+    askIn(true);
+    if (asking) later(() => { if (wait.open) { wait.late = true; setLate(true); } });
   }, []);
 
-  if (locked && asking) return <div class="auth" aria-busy="true"><SkelLine /></div>;
-  if (locked) return <><Lock onIn={landed} connection={fleet.settings.connection} /><Toasts /></>;
-  return <FleetProvider adapter={fleet}><Phone key={ver} /></FleetProvider>;
+  // The card is one element through both waits, this one and the app's own first read (ui/mode.jsx): drawn anew it would
+  // put its ship back, drop the focus on Try again and be read out twice.
+  const card = locked ? asking && late : modeLate;
+  return <>
+    {card ? <LateGate name="ghostfleet" sub={t('lock.tagline')} ask={() => locked ? askIn(false) : askModeAgain(fleet)} /> : null}
+    {!locked ? <FleetProvider adapter={fleet}><Phone key={ver} /></FleetProvider>
+      : !asking ? <><Lock onIn={landed} connection={fleet.settings.connection} /><Toasts /></>
+      : card ? null : <div class="auth" aria-busy="true"><SkelLine /></div>}
+  </>;
 }
 
 // THE SHELL IS CACHE-FIRST, so a deploy reaches a phone that already has the app only when

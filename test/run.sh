@@ -40191,12 +40191,13 @@ else
   skip "a send with no answer and a failed read" "node missing"
 fi
 
-# THE FIRST READ OF ALL, LATE (test/helpers/mode-late-check.mjs, its own server). Until the app knows which app the person
-# uses there is nothing to draw, and that read had no time limit: a computer that did not answer left an empty page with no
-# word, for as long as the request hung. The rows also hold what must not come of saying so: no sentence on an ordinary
-# start, and never the fleet, however short, for somebody who chose Ghosts. Red on the client before: every row but the
-# ordinary start, which is there for the other direction.
-group "phone client: a computer that does not answer the first read is said, and only an answer opens the app"
+# THE TWO READS THE APP CANNOT OPEN WITHOUT, LATE (test/helpers/mode-late-check.mjs, its own server): is the sign-in the
+# page holds still good, and which app does the person use. Neither has a time limit, so a computer that did not answer left
+# a grey line or an empty page, with no word, for as long as the request hung. The rows also hold what must not come of
+# saying so: no sentence on an ordinary start, never the fleet, however short, for somebody who chose Ghosts, and silence
+# never taken for "signed out" (the sign-in kept, no face asked for). Red on the client before: every row but the ordinary
+# starts, which are there for the other direction. A minute and a half, most of it the waits themselves.
+group "phone client: a computer that does not answer is said before the app opens, and only an answer opens it"
 if command -v node >/dev/null 2>&1; then
   MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
   node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
@@ -40206,7 +40207,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "mode-late-check ran"            "0" "$mlcrc"
     is "...without complaining"         ""  "$(head -2 "$MLC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 34 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$MLC/out"

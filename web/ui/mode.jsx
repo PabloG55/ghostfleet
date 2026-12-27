@@ -16,27 +16,25 @@
 import { useState, useEffect } from 'preact/hooks';
 import { Gate, LangToggle } from './gate.jsx';
 import { Ship } from './fleet.jsx';
-import { Unread } from './unread.jsx';
+import { LateGate, later } from './late.jsx';
 import { t } from './i18n.js';
 
 export const MODES = ['ghostfleet', 'ghosts'];
 export const offersMode = (fleet) => !fleet.fixedMode && typeof fleet.uiMode === 'function' && typeof fleet.setUiMode === 'function' && typeof fleet.ghosts === 'function';
 
-// state: 'idle' (not read yet) | 'loading' | 'ready'. mode: null until chosen. `late`: still loading, LATE_MS on.
+// state: 'idle' (not read yet) | 'loading' | 'ready'. mode: null until chosen. `late`: not read yet, and the page says so.
 let cur = { state: 'idle', mode: null };
 const subs = new Set();
 const emit = (next) => { cur = next; for (const f of subs) f(cur); };
 
 // A READ THAT IS NEVER ANSWERED IS SAID, AND OPENS NOTHING. Until this read is in there is no app to draw,
 // and it has no time limit: a computer asleep or far away left the page empty, with no word, for as long as
-// the request hung. So after LATE_MS the card says the computer isn't answering, with Try again (ModeLate).
+// the request hung. So after a few seconds the card says the computer isn't answering (late.jsx).
 //   The read goes on under it, and the first answer to come opens the app, whichever read it was of. Nothing
 // but an answer does: somebody who chose Ghosts must not be shown the fleet on a guess. A read that ends with
 // no answer once that is said is asked again by itself, so the app still opens when the computer is back.
 //   `of` is whose reading it is: an answer to somebody who has signed out decides nothing for the next one.
-const LATE_MS = 5000;
 let whose = 0;
-const later = (f) => setTimeout(f, LATE_MS);
 
 async function ask(fleet, of, again) {
   const open = () => of === whose && cur.state === 'loading';
@@ -59,18 +57,23 @@ async function ask(fleet, of, again) {
 
 function load(fleet) {
   const of = whose;
-  emit({ state: 'loading', mode: null });
+  emit({ state: 'loading', mode: null, late: cur.late });
   if (MODES.includes(fleet.fixedMode)) return emit({ state: 'ready', mode: fleet.fixedMode });
   if (!offersMode(fleet)) return emit({ state: 'ready', mode: 'ghostfleet' });
   later(() => { if (of === whose && cur.state === 'loading') emit({ ...cur, late: true }); });
   ask(fleet, of, true);
 }
 
-// The card in the gate's place while that read is late. Try again asks anew beside the one still out, and
-// gives its button back after LATE_MS: this one may never be answered either.
-export function ModeLate({ name, sub, fleet }) {
-  const retry = () => Promise.race([ask(fleet, whose, false), new Promise(later)]);
-  return <Gate name={name} sub={sub} top={<LangToggle />}><Unread say={t('phone.offlineNever')} retry={retry} /></Gate>;
+export const askModeAgain = (fleet) => ask(fleet, whose, false);
+export const ModeLate = ({ name, sub, fleet }) => <LateGate name={name} sub={sub} ask={() => askModeAgain(fleet)} />;
+
+// ONE CARD FOR TWO READS. An app whose sign-in was late too has the card up already (web/src/phone.jsx): it says so
+// here before it draws the app, draws that same card on while this read is late, and gives FleetApp `late={false}`.
+export function modeLateAlready() { cur = { ...cur, late: true }; }
+export function useModeLate() {
+  const [, redraw] = useState(0);
+  useEffect(() => { const f = () => redraw(n => n + 1); subs.add(f); return () => subs.delete(f); }, []);
+  return cur.state !== 'ready' && !!cur.late;
 }
 
 export function useUiMode(fleet) {
