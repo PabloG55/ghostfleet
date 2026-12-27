@@ -1,4 +1,4 @@
-// PLAIN WORDS (web/ui/words): what a person who has never opened a terminal reads. Three things,
+// PLAIN WORDS (web/ui/words): what a person who has never opened a terminal reads. Four things,
 // each asserted in both directions, because a check that can only pass proves nothing:
 //   1. the SWEEP: no string a Ghosts-mode screen can reach holds a word the owner's audit listed as
 //      never reaching this person (terminal, port, session, token, quota, passkey ...), in English
@@ -9,7 +9,8 @@
 //      exemption; it is checked to exist and to be opened by a button, not skipped silently.
 //   2. the PERMISSION LABELS (web/ui/permission-labels.js): each recognised Claude option maps to
 //      its plain sentence, an unknown one keeps its own label, and no label carries a key hint.
-//   3. WHICH APP, with nobody asked (lib/ui-mode.mjs): Ghosts for whoever has not chosen, the choice for whoever
+//   3. WHERE A REVIEW STANDS (web/ui/review-words.js): every label lib/shots.mjs can give, in both languages.
+//   4. WHICH APP, with nobody asked (lib/ui-mode.mjs): Ghosts for whoever has not chosen, the choice for whoever
 //      has, and on a read that says nothing the app this browser showed last, never the whole one on a guess.
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
@@ -20,6 +21,9 @@ import es from '../../web/ui/words/es.js';
 import { permissionNote, permissionOption, permissionOptions, permissionTitle } from '../../web/ui/permission-labels.js';
 import { promptOn, promptSummary } from '../../lib/permission-dialog.mjs';
 import { MODES, DEFAULT_MODE, saysMode, modeOf } from '../../lib/ui-mode.mjs';
+import { runState } from '../../lib/shots.mjs';
+import { runWords } from '../../web/ui/review-words.js';
+import { setLangSource } from '../../web/ui/i18n.js';
 
 const WEB = path.resolve(new URL('../../web', import.meta.url).pathname);
 const rows = [];
@@ -182,6 +186,20 @@ is('answers: the ones of Claude\'s that are still in its own words', [], [...own
 // EVERY CAPTURE THERE IS, of any agent: the ones whose title we do not know. A new one shows up here by name.
 is('title: the captures whose title is not known', [], asked.map(([f]) => [f, promptSummary(fs.readFileSync(path.join(FIX, f), 'utf8'))])
   .filter(([, p]) => p?.kind === 'permission' && permissionTitle(p, () => '') !== '').map(([f, p]) => `${f}: ${p.tool}`));
+
+// ── where a review stands ── the computer's own label for every way of marking a recording and three pictures, one of them
+// flagged by the run, as the list of reviews says it. A label it does not know would come out in English in both.
+const inWords = (l, label) => { setLangSource(() => l); try { return runWords(label); } finally { setLangSource(() => 'en'); } };
+const film = { video: 'flow.mp4', steps: [{ n: 1, notes: ['answered 404'] }] }, stills = { steps: [{ n: 1, notes: [] }, { n: 2, notes: [] }, { n: 3, notes: ['answered 404'] }] };
+const ways = ['', 'approve', 'reject'].map(v => [film, { flow: { v } }]), V = ['', 'ok', 'problem', 'skip'];
+for (const a of V) for (const b of V) for (const c of V) for (const note of ['', 'known']) ways.push([stills, { 1: { v: a }, 2: { v: b }, 3: { v: c, note } }]);
+const labels = [...new Set(ways.map(([m, v]) => runState(m, v).label))].sort();
+is('a review: each label the computer gives, in English', { '1 flagged': '1 flagged', '1 problem': '1 problem', '1 unreviewed': '1 not reviewed', '2 problem': '2 problems', '2 unreviewed': '2 not reviewed', '3 problem': '3 problems', approved: 'approved', rejected: 'rejected', unreviewed: 'not reviewed' },
+   Object.fromEntries(labels.map(x => [x, inWords('en', x)])));
+is('a review: ...and in Spanish', { '1 flagged': '1 con alerta', '1 problem': '1 problema', '1 unreviewed': '1 sin revisar', '2 problem': '2 problemas', '2 unreviewed': '2 sin revisar', '3 problem': '3 problemas', approved: 'aprobado', rejected: 'rechazado', unreviewed: 'sin revisar' },
+   Object.fromEntries(labels.map(x => [x, inWords('es', x)])));
+is('a review: a label nobody knows here is shown as it came, and none is no word', ['on hold', '2 on hold', 'constructor', '', ''], ['on hold', '2 on hold', 'constructor', '', undefined].map(x => inWords('es', x)));
+is('a review: the list shows no label of the computer as it came', [], [...fs.readFileSync(path.join(WEB, 'ui/reviews.jsx'), 'utf8').matchAll(/(.{9})\w+(?:\.latest)?\.state\?\.label/g)].map(m => m[1]).filter(x => x !== 'runWords('));
 
 // ── which app ──
 is('which app: the default is Ghosts, and it is one of the two', ['ghosts', true], [DEFAULT_MODE, MODES.includes(DEFAULT_MODE)]);
