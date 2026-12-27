@@ -16,7 +16,7 @@
 //   canonical       rewrites an old link in place (useHashRoute)
 // Every view in VIEWS has its screen in SCREENS. There is no per-app copy and no placeholder,
 // so a page cannot be in one app and missing from the other.
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import './viewport.js'; // the on-screen keyboard: the app follows the visible area while it is up
 import { Frame, NavLink, sharedRoute, useHashRoute } from './shell.jsx';
 import { useFleet } from './adapter.jsx';
@@ -180,10 +180,10 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // And what of theirs reaches them in Ghosts: a request for their OK, how many wait, and an address
   // into the fleet. Not on a guess: it is Home's to show if the server says Ghostfleet.
   const told = way && !ui.guess;
-  // A request's notification tapped before this is known is kept until it is (asks.jsx drawsAsks). The dialog has taken
-  // it by now where it is drawn: what is below is up before this runs.
+  // A request's notification tapped before this is known is kept until it is (asks.jsx drawsAsks). Said in the same step
+  // that puts the dialog on the page, and after it: where it is drawn, it has taken the tap and listens for the next.
   const known = ui.state === 'ready' && !ui.guess && (!only || !!projects);
-  useEffect(() => drawsAsks(known, () => go('/')), [known]);
+  useLayoutEffect(() => drawsAsks(known, () => go('/')), [known]);
   useEffect(() => noAsks, []);
   const [asks, setAsks] = useState([]), ghostly = new Set((projects || []).filter(p => p.ghosts).map(p => p.name));
   const waits = told ? asksWaiting(asks, ghostly) : 0;

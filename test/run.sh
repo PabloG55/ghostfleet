@@ -40988,13 +40988,16 @@ fi
 # And a notification tapped while the app is still opening, with the list of projects or the word on which app it is not in
 # yet: the page took "not known" for "none of this is yours" and left the ghost's chat for a Home with nothing on it. It
 # stays where it is until both are in. Found by a slow runner; here each read is held, so it is red in every run.
+# And one tapped between the change that puts the dialog on the page and the paint after it, where the dialog did not
+# listen yet: the chat was left for the list of ghosts, and nothing opened. Red three times on a runner under another
+# row's name; here the tap comes from inside that change, so it is red in every run on a client that listens late.
 group "Ghosts: a session's request, a link into a project and how many wait reach whoever has projects"
 if command -v node >/dev/null 2>&1; then
   FFG="$(mktemp -d "$TEST_RUNS.$$.fromghosts.XXXXXX")"
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 97 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 102 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"
@@ -43241,15 +43244,19 @@ else
   # Enter on the asleep card must produce the choice its consumer acts on. This is the
   # half that lives in the grid; the wake itself is bin/ghostfleet's and is driven below.
   # THE DIGIT. `2` is the jump key printed on the card itself.
-  tmux -L cfasleep send-keys -t _grid '2' 2>/dev/null; sleep 2
-  is "the digit on an asleep card emits its attach"  "yes" \
-     "$(grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null && echo yes || echo no)"
+  # WAITED FOR, AND SAID WHOLE. Two seconds were red once on a runner where the answer takes a tenth of one, and "no"
+  # said neither whether the grid was still up nor what it had chosen instead.
+  chose() { local n=0
+    until [ -s "$AS/choice" ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n+1)); done
+    if grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null; then echo yes
+    else echo "no: chose '$(tr '\037' '|' < "$AS/choice" 2>/dev/null)', on screen $(tmux -L cfasleep capture-pane -p -t _grid 2>/dev/null | grep -v '^ *$' | tail -2 | tr -s ' \n' ' ')"; fi; }
+  tmux -L cfasleep send-keys -t _grid '2' 2>/dev/null
+  is "the digit on an asleep card emits its attach"  "yes" "$(chose)"
   # ...AND ENTER, which is the key the report was about. Right moves onto the card first.
   drew2="$(ascr)"
   tmux -L cfasleep send-keys -t _grid Right 2>/dev/null; sleep 1
-  tmux -L cfasleep send-keys -t _grid Enter 2>/dev/null; sleep 2
-  is "Enter on an asleep card emits its attach"      "yes" \
-     "$(grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null && echo yes || echo no)"
+  tmux -L cfasleep send-keys -t _grid Enter 2>/dev/null
+  is "Enter on an asleep card emits its attach"      "yes" "$(chose)"
   is "...and the card it drew was still the asleep one" "yes" \
      "$(grep -q '☾ asleep' <<<"$drew2" && echo yes || echo no)"
   tmux -L cfasleep kill-server 2>/dev/null

@@ -26,7 +26,7 @@
 // close it, and the focus goes back to the line. It opens by itself when the app was opened FOR it
 // (the permission push: web/src/phone.jsx calls openAsks), the one time it is certainly what the
 // owner came for.
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
@@ -78,7 +78,9 @@ export function Asks({ line: withLine = true, onList = null }) {
   const line = useRef(null);
   const asks = waiting((has && Array.isArray(data) ? data : []).filter(a => a && a.prompt), gone, Date.now());
   const wait = useStill(open && asks.length ? `${refused} ${asks.map(keyOf).join(' ')}` : null);
-  useEffect(() => {
+  // It listens from the moment it is on the page (a layout effect). An ordinary effect runs after the browser has painted,
+  // and a notification tapped between the two was heard by nobody: sent Home, which these are not drawn on, and lost there.
+  useLayoutEffect(() => {
     // ...and reads at once, rather than at the card's next tick.
     const f = () => { wantOpen = false; setOpen(true); reload(); };
     addEventListener(OPEN_EVENT, f);

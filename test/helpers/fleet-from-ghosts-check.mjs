@@ -119,6 +119,16 @@ try {
     await none();
     is(`${at}...in the middle of a ghost's chat: over it, and closed, the chat is there`, [3, null, '#/ghosts/steady-heron'], [over?.requests, await dialog(), await here()]);
 
+    // Tapped in the very moment what draws the requests is put on the page, before the browser has painted it: from inside
+    // the change itself, which no wait of this check's could hit. On a slow machine that moment is long.
+    await open('#/ghosts/steady-heron', { 'projects.json': 'held' }); await until(() => !!document.querySelector('.app.ghosts-only')); await until(() => !!document.querySelector('.ghost-chat, .ghost-head'));
+    for (let i = 0; !held.length && i < 100; i++) await sleep(60);
+    await ev(() => { window.tapped = 0; const o = new MutationObserver(() => { if (!document.querySelector('.to-fleet')) return;
+      o.disconnect(); window.tapped++; navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: 'asks' } })); });
+      o.observe(document.body, { childList: true, subtree: true }); return null; });
+    await answer('projects.json', withGhosts);
+    is(`${at}...and in the moment they can first be shown`, [3, 1, '#/ghosts/steady-heron'], [(await up())?.requests, await ev(() => window.tapped), await here()]);
+
     // Tapped while the app is still opening, with one of its reads unanswered: which app this is, or what projects there are.
     const early = async (file, say) => { await open('#/ghosts/steady-heron', { [file]: 'held' }); await until(() => !!document.querySelector('.ghost-chat, .ghost-head'));
       await until(() => !!document.querySelector('.app.ghosts-only')); const n = held.length;
