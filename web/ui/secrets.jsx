@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { Modal, Btn, usePoll, Confirm, toast, useStill } from './ui.jsx';
+import { useLateRead, LateLine } from './late-read.jsx';
+import { Skeleton } from './skeleton.jsx';
 import { t, locale } from './i18n.js';
 
 // CLOSING THE SHEET IS A DECLINE, so its ✕, Esc and a tap anywhere beside it are answers as much as the
@@ -70,18 +72,23 @@ const savedOn = (at) => {
   const d = new Date(at);
   return d.toLocaleDateString(locale(), { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 };
-export function SecretSettings({ part, plain = false }) {
-  const { data, error, reload } = usePoll(() => part.list(), 5000, [part]);
+export function SecretSettings({ part, plain = false, late = false }) {
+  const { data, error, reload } = usePoll(() => part.list(), 5000, [part], { key: 'set.secrets' });
+  const wait = useLateRead(!!data || !!error, late);
+  const n = data?.secrets?.length || 0;
   const [forget, setForget] = useState(null);
   const shown = (r) => (plain ? readable(r.name) : r.name);
-  return <section class="panel">
+  return <section class="panel" data-reading={wait.reading}>
     <h2>{t(plain ? 'secrets.keys' : 'secrets.title')}</h2>
     {/* The list's failure borrows the scope line's space (skin.css): it comes and goes with the 5 s
         poll, across a restart of the server for one, and as a line of its own it pushed every row. */}
     <div class={`secret-intro${error ? ' unloaded' : ''}`}>
       <p class="muted small">{t(plain ? 'secrets.keysScope' : 'secrets.scope')}</p>
-      <p class="err small" role="status">{error ? t(plain ? 'secrets.keysUnloaded' : 'secrets.unloaded') : ''}</p>
+      <p class="err small" role="status">{error && !wait.folded ? t(plain ? 'secrets.keysUnloaded' : 'secrets.unloaded') : ''}</p>
     </div>
+    {wait.folded ? <LateLine answered={!!data || !!error} failed={!data && !!error} onShow={data && !n ? null : wait.show}
+        say={n ? t(plain ? 'late.keys' : 'late.secrets', { n }) : t(plain ? 'late.noKeys' : 'late.noSecrets')} /> : <>
+    {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
     {data && !data.secrets?.length ? <p class="muted">{t(plain ? 'secrets.keysEmpty' : 'secrets.empty')}</p> : null}
     {(data?.secrets || []).map(r => <div class="row secret-row" key={`${r.host_key || ''}/${r.store || ''}/${r.name}`}>
       <div class="grow"><b class="secret-name">{shown(r)}</b><p class="muted small secret-why">{plain
@@ -89,6 +96,7 @@ export function SecretSettings({ part, plain = false }) {
         : <>{t('secrets.asker', { session: r.sock ? `${r.sock}/${r.session}` : r.session })}{r.host_key ? ` · ${r.host}` : ''} · {new Date(r.at).toLocaleString(locale())}</>}</p></div>
       <Btn kind="danger" onClick={() => setForget(r)}>{t('secrets.forget')}</Btn>
     </div>)}
+    </>}
     {forget ? <Confirm title={t('secrets.forgetTitle', { name: shown(forget) })} body={t(plain ? 'secrets.keyForgetHint' : 'secrets.forgetHint')} action={t('secrets.forget')} danger onClose={() => setForget(null)} onYes={async () => {
       try { await part.forget(forget.name, forget.host_key, forget.store); setForget(null); reload(); } catch { toast(t(plain ? 'secrets.keyForgetFailed' : 'secrets.forgetFailed'), 'bad'); }
     }} /> : null}

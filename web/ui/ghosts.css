@@ -170,6 +170,25 @@
 .ghost-new .ghost-hosts button:disabled { opacity: .45; cursor: default; }
 .ghost-new .ghost-hosts button > span { max-width: 100%; }
 .ghost-new > footer { display: flex; justify-content: flex-end; gap: 8px; }
+/* From a session, in New ghost's sheet: a second way in, as Share a copy is in Edit. */
+.ghost-new p { margin: 0; }
+.ghost-new .ghost-from { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ghost-new .ghost-from .small { font-size: 12.5px; line-height: 1.35; }
+/* ── a session as a ghost (ghost-links.jsx): Edit's own shell, with rows that are pressed ── */
+.ghost-link .ghost-link-say { margin: 0; font-size: 13.5px; line-height: 1.45; max-width: 60ch; }
+.ghost-form .ghost-link-list li { padding: 0; }
+.ghost-link .ghost-link-row { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 0; border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { .ghost-link .ghost-link-row:hover { background: var(--panel2); } }
+.ghost-link .ghost-link-row:focus-visible { outline: 2px solid var(--gf-teal); outline-offset: -2px; }
+.ghost-link .ghost-link-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.ghost-link .ghost-link-st { flex: none; display: flex; gap: 8px; font-size: 12.5px; }
+.ghost-link .ghost-st { color: var(--c); }
+.ghost-link .ghost-link-say.is-off { color: var(--yellow); }
+.ghost-link .ghost-link-row > svg { flex: none; color: var(--dim); }
+.ghost-link .ghost-link-none { display: grid; gap: 4px; padding: 12px 0; }
+.ghost-link .ghost-link-none p { margin: 0; }
+.ghost-link .ghost-link-back { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 14px; }
+.ghost-link .ghost-link-back .small { font-size: 12.5px; line-height: 1.35; }
 .ghost-elsewhere p { max-width: 60ch; }
 .ghost-elsewhere .ghost-elsewhere-do { margin-bottom: 0; color: var(--white); }
 .ghost-elsewhere .ghost-elsewhere-do code { font-weight: 400; white-space: nowrap; }
@@ -264,7 +283,9 @@
 .modal:has(> .ghost-form) { display: flex; flex-direction: column; overflow: hidden; }
 .modal > .ghost-form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .ghost-form > .ghost-form-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
-.ghost-form > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--hair); }
+/* Under .modal, since .modal footer (ui.css) comes later and weighed the same: its 0 won over the 12px here, and
+   the buttons stood against the line. */
+.modal > .ghost-form > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--hair); }
 .ghost-form > footer .err, .ghost-form > footer .ghost-why { margin: 0; font-size: 13px; }
 .ghost-form .ghost-name-row { display: flex; gap: 8px; }
 .ghost-form .ghost-name-row input { flex: 1 1 auto; min-width: 0; font-family: var(--mono); }

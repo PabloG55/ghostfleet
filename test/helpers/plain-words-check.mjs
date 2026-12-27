@@ -16,8 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
-import { permissionOption, permissionOptions } from '../../web/ui/permission-labels.js';
-import { promptOn } from '../../lib/permission-dialog.mjs';
+import { permissionNote, permissionOption, permissionOptions, permissionTitle } from '../../web/ui/permission-labels.js';
+import { promptOn, promptSummary } from '../../lib/permission-dialog.mjs';
 import { skipsChooser, awaitsProjects } from '../../web/ui/mode-skip.js';
 
 const WEB = path.resolve(new URL('../../web', import.meta.url).pathname);
@@ -34,7 +34,7 @@ const keysIn = (f) => [...fs.readFileSync(path.join(WEB, f), 'utf8').matchAll(/\
 // The screens of the first-run path, and the keys the other screens share with it.
 const SCREENS = ['src/lock.jsx', 'ui/mode.jsx', 'ui/phonepair.jsx', 'ui/claude-signin.jsx', 'ui/gate.jsx'];
 const NAMED = ['ghosts.signinSay', 'ghosts.signinHint', 'ghosts.needsSignin', 'phone.offline', 'phone.offlineNever', 'chat.offline',
-  'sess.bypass.ghost', 'sess.bypass.agent', 'sess.bypass.more', 'sess.bypass.no', 'sess.bypass.yes', 'sess.checkCmd', 'sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesAuto', 'sess.opt.no', 'sess.asksPermission',
+  'sess.bypass.ghost', 'sess.bypass.agent', 'sess.bypass.more', 'sess.bypass.no', 'sess.bypass.yes', 'sess.checkCmd', 'sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesUse', 'sess.opt.yesRead', 'sess.opt.yesReadChat', 'sess.opt.yesFor', 'sess.opt.yesStarting', 'sess.opt.yesEditsIn', 'sess.opt.agents', 'sess.opt.script', 'sess.opt.summary', 'sess.opt.planFirst', 'sess.opt.yesAsk', 'sess.opt.planChange', 'sess.agentsSaved', 'sess.opt.yesAuto', 'sess.opt.no', 'sess.asksPermission',
   'lock.asking', 'lock.scan.again', 'lock.windowClosed', 'dev.mac.enrol', 'dev.phone.enrol', 'dev.mac.enrolBtn', 'dev.phone.enrolBtn',
   'pair.missing.name', 'pair.missing.tls', 'pair.missing.serve', 'pair.missing.down', 'pair.fixHow', 'pair.fix.title',
   'sea.empty', 'sea.emptyGhosts', 'secrets.scope', 'secrets.scopeHost', 'connect.hint', 'status.asleep.hint',
@@ -71,7 +71,8 @@ const OPTS = [
   ['Yes', 'sess.opt.yes'],
   ['Yes, allow all edits during this session (shift+tab)', 'sess.opt.yesEdits'],
   ['Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)', 'sess.opt.yesEdits'],
-  ["Yes, and don't ask again for npm commands in /work/acme-api", 'sess.opt.yesAlways'],
+  ["Yes, and don't ask again for npm commands in /work/acme-api", 'sess.opt.yesFor'],
+  ["Yes, and don't ask again for this tool in this project", 'sess.opt.yesAlways'],
   ['No, and tell Claude what to do differently (esc)', 'sess.opt.no'],
   ['No, and tell Codex what to do differently (esc)', 'sess.opt.no'],
   ['No', 'sess.opt.no'],
@@ -81,8 +82,8 @@ const OPTS = [
 ];
 for (const [label, key] of OPTS) is(`permission: "${label.slice(0, 48)}" is ${key}`, key, permissionOption(label).key);
 is('permission: an option it does not know keeps its own label (no key)', [null, ''], [permissionOption('Maybe later').key, permissionOption('Maybe later').kind]);
-is('permission: nothing in its sentences carries a key hint or a developer word', [], ['sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesAuto', 'sess.opt.no'].flatMap(k => [en[k], es[k]]).filter(s => /shift|tab\)|esc|accept edits|worktree|session/i.test(s)));
-is('permission: the three plain labels the brief names', ['Yes', "Yes, and don't ask again about file changes in this chat", 'No, tell it something else'],
+is('permission: nothing in its sentences carries a key hint or a developer word', [], ['sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesUse', 'sess.opt.yesRead', 'sess.opt.yesReadChat', 'sess.opt.yesFor', 'sess.opt.yesStarting', 'sess.opt.yesEditsIn', 'sess.opt.agents', 'sess.opt.script', 'sess.opt.summary', 'sess.opt.planFirst', 'sess.opt.yesAsk', 'sess.opt.planChange', 'sess.agentsSaved', 'sess.opt.yesAuto', 'sess.opt.no'].flatMap(k => [en[k], es[k]]).filter(s => /shift|tab\)|esc|accept edits|worktree|session/i.test(s)));
+is('permission: the three plain labels the brief names', ['Yes', "Yes, and don't ask again in this chat about changing or deleting files", 'No, tell it something else'],
    [en['sess.opt.yes'], en['sess.opt.yesEdits'], en['sess.opt.no']]);
 // A YES THAT DOES MORE NEVER READS AS A PLAIN ONE. "Yes, and switch to auto mode" was drawn as a second
 // "Yes", so one of two equal buttons stopped the questions for the rest of the session. The four are
@@ -91,28 +92,95 @@ const FOUR = ['Yes', "Yes, and don't ask again for npm install and npm test comm
 const drawn = (labels, table) => permissionOptions(labels.map((label, i) => ({ n: String(i + 1), label })), (k) => table[k]);
 for (const [lang, table] of [['en', en], ['es', es]])
   is(`permission: ${lang}: the four answers of a real question, each in its own words, numbered and tinted`,
-     [['1', table['sess.opt.yes'], 'yes'], ['2', table['sess.opt.yesAlways'], 'yes'], ['3', table['sess.opt.yesAuto'], 'yes'], ['4', table['sess.opt.no'], 'no']], drawn(FOUR, table).map(o => [o.n, o.text, o.kind]));
+     [['1', table['sess.opt.yes'], 'yes'], ['2', `${table['sess.opt.yesFor']} npm install and npm test`, 'yes'], ['3', table['sess.opt.yesAuto'], 'yes'], ['4', table['sess.opt.no'], 'no']], drawn(FOUR, table).map(o => [o.n, o.text, o.kind]));
 is('permission: the third says who decides from then on, and for how long', ['Yes, and let Claude decide by itself from now on in this chat', 'Sí, y que Claude decida por su cuenta desde ahora en este chat'], [en['sess.opt.yesAuto'], es['sess.opt.yesAuto']]);
-const WHOLE = ['Yes, and always allow access to ~/work/acme-api from this project', 'Yes, and switch to auto mode for every project', 'Yes (for every project)', "Yes, and don't ask again", 'Yes, proceed (y)', 'No, and stop the other sessions', 'No (and close it)', 'Not now'];
+const WHOLE = ['Yes, and always allow access to ~/work/acme-api from every project', 'Yes, allow all edits in ~/work during this session', 'Yes, and accept edits (everywhere)', 'Yes, and switch to auto mode for every project', 'Yes (for every project)', "Yes, and don't ask again", "Yes, and don't ask again for anything", "Yes, and don't ask again for this tool in every project", 'Yes, proceed (y)', 'No, and stop the other sessions', 'No (and close it)', 'Not now'];
 // One question each: beside one another the look-alike rule would show them whole and hide a loose match.
 for (const [lang, table] of [['en', en], ['es', es]])
   is(`permission: ${lang}: a yes or a no it does not know is shown whole, as Claude wrote it`, WHOLE, WHOLE.map(l => drawn([l], table)[0].text));
-is('...in the tint of a yes or a no, and of neither when it is neither', ['yes', 'yes', 'yes', 'yes', 'yes', 'no', 'no', ''], drawn(WHOLE, en).map(o => o.kind));
+is('...in the tint of a yes or a no, and of neither when it is neither', ['yes', 'yes', 'yes', 'yes', 'yes', 'yes', 'yes', 'yes', 'yes', 'no', 'no', ''], drawn(WHOLE, en).map(o => o.kind));
 // Two that would read the same are each shown whole, and the ones beside them keep our words.
-const TWO = ['Yes', "Yes, and don't ask again for npm install commands in ~/work/acme-api", "Yes, and don't ask again for npm commands in ~/work", 'No'];
+const TWO = ['Yes', "Yes, and don't ask again for npm commands in ~/work/acme-api", "Yes, and don't ask again for npm commands in ~/work", 'No'];
 for (const [lang, table] of [['en', en], ['es', es]])
   is(`permission: ${lang}: two answers that would read the same are both shown whole`, [table['sess.opt.yes'], TWO[1], TWO[2], table['sess.opt.no']], drawn(TWO, table).map(o => o.text));
 // Every permission question captured from a real pane: no two answers alike, and a bare word only for a bare label.
 const FIX = path.join(WEB, '../test/fixtures'), asked = fs.readdirSync(FIX).filter(f => f.endsWith('.txt')).map(f => [f, promptOn(fs.readFileSync(path.join(FIX, f), 'utf8'))]).filter(([, p]) => p && p.kind === 'permission' && !p.signin);
 is('permission: the captured questions are read (none would prove nothing)', true, asked.length >= 8);
 is('permission: ...and in none of them do two answers read the same, or does a longer Yes read as a plain one', [], asked.filter(([, p]) => [en, es].some(table => {
-  const out = permissionOptions(p.options, (k) => table[k]);
+  const out = permissionOptions(p.options, (k) => table[k], p.tool);
   return new Set(out.map(o => o.text)).size !== out.length || out.some((o, i) => o.text === table['sess.opt.yes'] && !/^Yes(?: \(\w\))?$/.test(p.options[i].label));
 })).map(([f]) => f));
 // The number each button sends is the option's own: session.jsx answers String(o.n) whatever the label.
 const sj = fs.readFileSync(path.join(WEB, 'ui/session.jsx'), 'utf8');
 is('permission: a tap still sends the option\'s own number', true, /onClick=\{\(\) => onAnswer\(String\(o\.n\), false\)\}/.test(sj));
 is('permission: the original label is no longer drawn under a recognised one', false, /op\.sub/.test(sj));
+// ── the card's title ──
+// WHAT WILL HAPPEN, and not what the tool is called. Each of Claude's titles, read off a pane that shows it.
+const said = (table) => (k, p = {}) => String(table[k] ?? `no ${k}`).replace(/\{(\w+)\}/g, (m, n) => p[n] ?? m);
+const onPane = (f) => promptSummary(fs.readFileSync(path.join(FIX, `${/^codex-/.test(f) ? '' : 'claude-'}${f}.txt`), 'utf8'));
+const TITLED = [
+  ['hook-ours-56col', 'Bash command', 'Run a command', 'Ejecutar un comando'],
+  ['permission-unsandboxed-56col', 'Bash command · unsandboxed', 'Run a command without its usual limits', 'Ejecutar un comando sin sus límites habituales'],
+  ['permission-create-56col', 'Create file', 'Make a new file', 'Crear un archivo'],
+  ['permission-overwrite-56col', 'Overwrite file', 'Replace a whole file', 'Reemplazar un archivo completo'],
+  ['permission-edit-56col', 'Edit file', 'Change a file', 'Cambiar un archivo'],
+  ['permission-notebook-56col', 'Edit notebook', 'Change a file', 'Cambiar un archivo'],
+  ['permission-read-56col', 'Read file', 'Read a file', 'Leer un archivo'],
+  ['permission-fetch-56col', 'Fetch', 'Read a web page', 'Leer una página web'],
+  ['permission-search-56col', 'Tool use', 'Search the web', 'Buscar en internet'],
+  ['permission-mcp-tool-120col', 'Tool use', 'Use a connected app', 'Usar una app conectada'],
+  ['permission-mcp-tool-30col', 'Tool use', 'Use a connected app', 'Usar una app conectada'],
+  ['hook-skill-56col', 'Use skill "release-notes"?', 'Use the skill “release-notes”', 'Usar la habilidad “release-notes”'],
+  ['permission-workflow-56col', 'Run a dynamic workflow', 'Put several agents to work at once', 'Poner a trabajar a varios agentes a la vez'],
+  ['permission-plan-enter-56col', 'Enter plan mode', 'Make a plan first, and change nothing yet', 'Hacer primero un plan, sin cambiar nada todavía'],
+  ['permission-plan-exit-56col', 'Ready to code?', 'Start on this plan', 'Empezar con este plan'],
+  ['permission-mcp-signin', 'mcp__acme_stub__complete_authentication', 'Sign in to a connected app', 'Iniciar sesión en una app conectada'],
+];
+for (const [f, theirs, inEn, inEs] of TITLED) { const p = onPane(f); is(`title: "${theirs}" (${f}) says what will happen, in both languages`, [theirs, inEn, inEs], [p?.tool, permissionTitle(p, said(en)), permissionTitle(p, said(es))]); }
+// One it does not know, or knows only the beginning of, is Claude's own.
+const STRANGE = ['Delete file', 'Bash command · as root', 'Create file and share it', 'constructor'];
+is('title: one it does not know stays as Claude wrote it', STRANGE, STRANGE.map(tool => permissionTitle({ tool }, said(es))));
+is('title: a tool that only mentions an app or a search is not taken for one', ['Use a tool', 'Use a tool', 'Use a tool'],
+   [{ about: 'Asks about (MCP) things' }, { command: 'Look up Web Search("x")' }, undefined].map(parts => permissionTitle({ tool: 'Tool use', parts }, said(en))));
+// THE ANSWERS OF ONE QUESTION, each off the pane that shows it, with its number and its tint.
+const ANSWERED = [
+  ['permission-workflow-56col', [['1', 'Yes, put them to work', 'Sí, ponlos a trabajar', 'yes'], ['2', 'Show the code it would run', 'Mostrar el código que ejecutaría', ''], ['3', 'No, tell it something else', 'No, dile otra cosa', 'no']]],
+  ['permission-workflow-script-56col', [['1', 'Yes, put them to work', 'Sí, ponlos a trabajar', 'yes'], ['2', 'Go back to the summary', 'Volver al resumen', ''], ['3', 'No, tell it something else', 'No, dile otra cosa', 'no']]],
+  ['permission-plan-enter-30col', [['1', 'Yes, and change nothing until I approve its plan', 'Sí, y que no cambie nada hasta que yo apruebe su plan', 'yes'], ['2', 'No, tell it something else', 'No, dile otra cosa', 'no']]],
+  ['permission-plan-exit-30col', [['1', en['sess.opt.yesAuto'], es['sess.opt.yesAuto'], 'yes'], ['2', 'Yes, but ask me before changing or deleting a file', 'Sí, pero pregúntame antes de cambiar o borrar un archivo', 'yes'],
+    ['3', 'No, tell it what to change in the plan', 'No, dile qué cambiar en el plan', 'no']]],
+];
+for (const [f, want] of ANSWERED) { const p = onPane(f), l = permissionOptions(p?.options, said(en), p?.tool), m = permissionOptions(p?.options, said(es), p?.tool);
+  is(`answers: ${f}: each says what follows from it, in both languages, on its own number`, want, l.map((o, i) => [o.n, o.text, m[i].text, o.kind])); }
+// AN ANSWER ABOUT ONE FOLDER OR ONE KIND OF COMMAND says what follows and names it, whole in its text for a page that
+// draws only that, and apart for one that draws it as code. A path broken at 30 columns keeps the break Claude made.
+const OUT = '/private/tmp/gf-cap/outside', NAMES = [
+  ['permission-folder-56col', '2', 'Yes, and let this project use this folder', 'Sí, y que este proyecto pueda usar esta carpeta', '/private/tmp/gf-cap/acme-api'],
+  ['permission-read-project-56col', '2', 'Yes, and let this project read this folder', 'Sí, y que este proyecto pueda leer esta carpeta', OUT],
+  ['permission-read-56col', '2', 'Yes, and let it read this folder for the rest of this chat', 'Sí, y que lea esta carpeta durante el resto de este chat', OUT],
+  ...[['permission-bash-30col', 'npm publish *'], ['permission-dashed', 'mkdir -p build/cache and rm -rf build/cache'], ['permission-fetch-56col', 'shop.example'], ['permission-mcp-tool-120col', 'shop — Place Order']]
+    .map(([f, what]) => [f, '2', "Yes, and don't ask again in this project for", 'Sí, y no vuelvas a preguntar en este proyecto por', what]),
+  ['codex-approval', '2', "Yes, and don't ask again when it starts with", 'Sí, y no vuelvas a preguntar cuando empiece por', 'touch /private/tmp/gf-cap/notes.txt'],
+  ...[['56', OUT], ['120', OUT], ['30', '/private/tmp/gf-cap/out side']].map(([w, at]) => [`permission-edit-outside-${w}col`, '2',
+    "Yes, and don't ask again in this chat about changing or deleting files, in this folder too", 'Sí, y no vuelvas a preguntar en este chat por cambiar o borrar archivos, tampoco en esta carpeta', at]),
+];
+for (const [f, n, inEn, inEs, what] of NAMES) { const p = onPane(f), one = (t) => { const o = permissionOptions(p?.options, said(t), p?.tool).find(x => x.n === n) || {}; return [o.said, o.what, o.text, o.kind]; };
+  is(`answers: ${f}: what follows, and the folder or the pattern as Claude wrote it`, [[inEn, what, `${inEn} ${what}`, 'yes'], [inEs, what, `${inEs} ${what}`, 'yes']], [one(en), one(es)]); }
+is('answers: two folders in one question are told apart by their names', ['a', 'b'].map(d => `${en['sess.opt.yesUse']} ~/work/${d}`),
+   permissionOptions(['a', 'b'].map((d, i) => ({ n: String(i + 1), label: `Yes, and always allow access to ~/work/${d} from this project` })), said(en)).map(o => o.text));
+const THEIRS = ['Yes, run it', 'View raw script', 'Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'], options = THEIRS.map((label, i) => ({ n: String(i + 1), label }));
+is('answers: under any other title the same labels stay as Claude wrote them', [THEIRS, THEIRS, THEIRS], ['Bash command', 'constructor', undefined].map(tool => permissionOptions(options, said(es), tool).map(o => o.text)));
+is('answers: ...and so does one that says a word more', ['Yes, run it every time', 'Yes, and use auto mode for every project'],
+   [['Yes, run it every time', 'Run a dynamic workflow'], ['Yes, and use auto mode for every project', 'Ready to code?']].map(([label, tool]) => permissionOptions([{ n: '1', label }], said(en), tool)[0].text));
+is('answers: what a yes to the agents leaves saved is said there, and nowhere else', [en['sess.agentsSaved'], es['sess.agentsSaved'], ''],
+   [permissionNote(onPane('permission-workflow-56col'), said(en)), permissionNote(onPane('permission-workflow-56col'), said(es)), permissionNote(onPane('hook-ours-56col'), said(en))]);
+// Claude's answers still in its own words, by name. None in the captures there are: a new one shows up here.
+const own = new Set(asked.filter(([f]) => /^claude-/.test(f)).flatMap(([f]) => { const p = promptSummary(fs.readFileSync(path.join(FIX, f), 'utf8')); return permissionOptions(p.options, (k) => k, p.tool).map(o => o.text).filter(l => !l.startsWith('sess.')); })
+  .map(l => l.replace(/(access to|reading from) .+ (from|during)/, '$1 … $2').replace(/(again for:) .+/, '$1 …')));
+is('answers: the ones of Claude\'s that are still in its own words', [], [...own].sort());
+// EVERY CAPTURE THERE IS, of any agent: the ones whose title we do not know. A new one shows up here by name.
+is('title: the captures whose title is not known', [], asked.map(([f]) => [f, promptSummary(fs.readFileSync(path.join(FIX, f), 'utf8'))])
+  .filter(([, p]) => p?.kind === 'permission' && permissionTitle(p, () => '') !== '').map(([f, p]) => `${f}: ${p.tool}`));
 
 // ── the chooser's skip ──
 is('chooser: an empty list skips it', true, skipsChooser([]));

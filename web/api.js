@@ -729,7 +729,9 @@ export async function getAsks() {
   let j;
   try { j = await fixture('asks.json'); } catch { return []; }
   const at = Math.floor(Date.now() / 1000);
-  return (j && Array.isArray(j.asks) ? j.asks : []).map(a => ({ ...a, since: at - (Number(a.since_ago) || 60) }));
+  // One answered in this page's life is gone from the demo, as it would be from a computer.
+  return (j && Array.isArray(j.asks) ? j.asks : []).filter(a => !overlay.askDone.has(`${a.session}/${a.prompt?.fingerprint}`))
+    .map(a => ({ ...a, since: at - (Number(a.since_ago) || 60) }));
 }
 
 export async function getWaiting() {
@@ -1387,13 +1389,14 @@ export async function setUiMode(mode) {
 export async function getGhosts() {
   if ((await ready()).mode !== 'server') {
     const j = await fixture('ghosts.json');
-    return { ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) };
+    return links.roster({ ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) });
   }
   return get('/api/ghosts');
 }
 export async function ghostVerb(verb, body, assertion = null) {
   if (LOGIN_VERBS.has(verb) && (await ready()).mode !== 'server') return logins.verb(verb, body || {});
   if ((verb === 'lesson' || verb === 'learn') && (await ready()).mode !== 'server') return lessons.verb(verb, body || {});
+  if (/^(link|link-edit|unlink)$/.test(verb) && (await ready()).mode !== 'server') return links.verb(verb, body || {});
   return autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
 }
 // WHAT A GHOST LEARNED, AS A FIXTURE: Keep, Undo and the switch answer in the server's shape
@@ -1422,6 +1425,40 @@ const lessons = (() => {
     return { ok: true, lessons: s };
   };
   return { roster, verb };
+})();
+// THE OPEN SESSIONS THAT CAN BECOME A GHOST (lib/ghost-links.mjs openLeads): each project's lead, with
+// its state and none of its words. Making one a ghost is the verb `link`, changing it `link-edit`, and
+// turning it back `unlink`, all by ghostVerb above; none starts or stops anything, so none takes a passkey.
+export async function getGhostSessions() {
+  if ((await ready()).mode !== 'server') return links.offer();
+  return get('/api/ghosts/sessions');
+}
+// ...and as a fixture: the three verbs in the server's shape, kept in this page. `acme-api` is the one whose
+// conversation the demo has.
+const links = (() => {
+  const mine = new Map();
+  const open = async () => (await fixture('ghost-sessions.json')).sessions;
+  const free = async () => (await open()).filter(s => ![...mine.values()].some(g => g.project === s.project));
+  const roster = async (j) => ({ ...j, ghosts: [...j.ghosts, ...mine.values()], ...((await free()).length ? { from_session: true } : {}) });
+  const verb = async (v, body) => {
+    record(`ghost_${v.replace('-', '_')}`, body, 'ok (fixture — recorded, not executed)');
+    const no = (status, text) => Object.assign(new Error(text), { status });
+    if (v === 'link') {
+      const s = (await free()).find(x => x.project === body.project);
+      if (!s) throw no(404, 'there is no open session of that project to make a ghost of');
+      const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'session';
+      if (mine.has(slug) || (await fixture('ghosts.json')).ghosts.some(g => g.slug === slug)) throw no(400, `there is already a ghost named ${body.name}`);
+      mine.set(slug, { name: body.name, slug, color: body.color, about: '', created: Math.floor(Date.now() / 1000), linked: true, msg: '', role: '', principal: false, heartbeat: 0, setup: null,
+        routines: [], asks: [], holds: [], skills: [], learned: [], lessons: null, project: s.project, project_name: s.project_name, session: s.session, status: s.status, age: s.age,
+        card: { name: s.session, status: s.status, agent: 'claude', age: s.age, asleep: false, lost: false, exited: false, lead: true } });
+      return { ok: true, ghost: mine.get(slug) };
+    }
+    const g = mine.get(body.slug);
+    if (!g) throw no(404, 'there is no such ghost made from a session');
+    if (v === 'unlink') mine.delete(body.slug); else mine.set(body.slug, { ...g, ...body.patch });
+    return { ok: true, ghost: mine.get(body.slug) || g };
+  };
+  return { offer: async () => ({ ok: true, sessions: await free() }), roster, verb };
 })();
 // ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
 // The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
@@ -2058,9 +2095,10 @@ export async function verb(tool, args, assertion = null) {
     }
     // No answer is not a refusal: the call may have run. Marked, so a screen can say which it was.
     catch (e) { throw Object.assign(new OfflineError(String(e && e.message || e)), { unconfirmed: true }); }
-    if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the verb'); }
+    if (r.status === 401 || r.status === 403) { refused(sent); throw Object.assign(new AuthError('the server refused the verb'), { body: await r.json().catch(() => null) }); }
     slid(r);
-    const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
+    // A body that is not JSON is something in between talking, so it carries no `ok` of the server's.
+    const j = await r.json().catch(() => ({ text: `HTTP ${r.status}` }));
     record(tool, args, j.ok ? 'ok' : `refused: ${j.text || r.status}`);
     // The body rides on the error: a refusal can carry a fact the caller acts on beyond
     // its sentence (fleet_unqueue's `delivered` — too late to edit, not a failure).
@@ -2082,7 +2120,7 @@ export async function verb(tool, args, assertion = null) {
 // Kept as an OVERLAY rather than by editing the fixture in memory, so reloading always
 // lands back on the shipped fixture and no test can pass because a previous tap left
 // something behind.
-const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), queue: new Map(), replied: new Map(),
+const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), askDone: new Set(), queue: new Map(), replied: new Map(),
                   explain: new Map(), ledgerAnswered: new Set(), explainBusy: new Set(),
                   shots: new Map(), unpaired: false, relabel: new Map(), woke: new Set(), agent: new Map(), switching: new Map(),
                   signin: new Map(), leads: new Set() };
@@ -2214,7 +2252,11 @@ function fixtureVerb(tool, a) {
       const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
       if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
       if (no === 'unknown') return { ok: false, unknown: true, text: `'${a.text}' went to '${a.session}', and whether it was taken is not known.` };
+      // ...and the two that are no refusal at all: a line that died, and an answer that is not this server's.
+      if (no === 'lost') throw Object.assign(new OfflineError('no answer (fixture)'), { unconfirmed: true });
+      if (no === 'page') return { text: 'HTTP 502' };
       if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
+      overlay.askDone.add(`${a.session}/${a.expect}`);
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
     }
     case 'fleet_stop':

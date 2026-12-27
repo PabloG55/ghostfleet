@@ -128,16 +128,16 @@ try {
     // ── the question with four answers (Claude 2.1.354, off a real pane), and one whose answers our words
     // cannot tell apart: no two buttons read the same, whichever language the page is in ──
     const FOUR = ['Yes', "Yes, and don't ask again for npm install and npm test commands in /Users/dev/src/billing-svc", 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No'];
-    const ALIKE = ['Yes', "Yes, and don't ask again for npm install commands in /Users/dev/src/billing-svc", "Yes, and don't ask again for npm commands in /Users/dev/src/billing-svc", 'No'];
+    const ALIKE = ['Yes', 'Yes, allow all edits during this session (shift+tab)', 'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session', 'No'];
     for (const lang of ['en', 'es']) for (const [name, four] of [['four', FOUR], ['alike', ALIKE]]) {
       const L = W[lang];
       await open(`extra=${encodeURIComponent(four.join('|'))}`, '/p/acme-api/s/api-fix', lang);
       await until(() => !!document.querySelector('.ask.permission .opt') || !!document.querySelector('button.request-return'), 80);
       await browser.evaluate(() => { const b = document.querySelector('button.request-return'); if (b && !document.querySelector('.ask.permission .opt')) b.click(); });
       await until(() => document.querySelectorAll('.ask.permission .opt').length === 4 && [...document.querySelectorAll('.ask.permission .opt')].every(o => o.getAttribute('aria-disabled') !== 'true'), 80);
-      const got = await browser.evaluate(() => [...document.querySelectorAll('.ask.permission .opt')].map(o => { const b = o.querySelector('b'), r = b.getBoundingClientRect(), k = o.getBoundingClientRect();
-        return { n: o.querySelector('.n').textContent, text: b.textContent, inside: r.left >= k.left && r.right <= k.right + 0.5 && b.scrollWidth <= b.clientWidth + 1 || getComputedStyle(b).display === 'inline' && r.right <= k.right + 0.5, seen: k.right <= innerWidth }; }));
-      const want = name === 'four' ? [L['sess.opt.yes'], L['sess.opt.yesAlways'], L['sess.opt.yesAuto'], L['sess.opt.no']] : [L['sess.opt.yes'], ALIKE[1], ALIKE[2], L['sess.opt.no']];
+      const got = await browser.evaluate(() => [...document.querySelectorAll('.ask.permission .opt')].map(o => { const b = o.querySelector('b'), c = o.querySelector('code'), r = b.getBoundingClientRect(), k = o.getBoundingClientRect(), z = c?.getBoundingClientRect();
+        return { n: o.querySelector('.n').textContent, text: b.parentElement.textContent, inside: (!z || z.top >= r.bottom - 1 && z.right <= k.right && z.bottom <= k.bottom && c.scrollWidth <= c.clientWidth + 1) && (r.left >= k.left && r.right <= k.right + 0.5 && b.scrollWidth <= b.clientWidth + 1 || getComputedStyle(b).display === 'inline' && r.right <= k.right + 0.5), seen: k.right <= innerWidth }; }));
+      const want = name === 'four' ? [L['sess.opt.yes'], `${L['sess.opt.yesFor']} npm install and npm test`, L['sess.opt.yesAuto'], L['sess.opt.no']] : [L['sess.opt.yes'], ALIKE[1], ALIKE[2], L['sess.opt.no']];
       is(`${width} ${lang}: ${name === 'four' ? 'four answers are four different buttons, and the third says it stops the questions in this chat' : 'two answers our words cannot tell apart are shown as Claude wrote them'}`,
          want.map((x, i) => [String(i + 1), x]), got.map(o => [o.n, o.text]));
       is(`${width} ${lang}: ...each whole inside its button`, true, got.length === 4 && got.every(o => o.inside && o.seen));

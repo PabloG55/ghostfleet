@@ -23,7 +23,7 @@ export const STATUS = {
   idle:        { glyph: '·' },
   starting:    { glyph: '…' },
   limit:       { icon: 'hourglass' },
-  interrupted: { icon: 'warning' },
+  interrupted: { glyph: '◐' },
   unknown:     { glyph: '?' },
   asleep:      { icon: 'moon' },
   lost:        { glyph: '✕' },

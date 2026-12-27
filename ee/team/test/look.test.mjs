@@ -11,7 +11,9 @@ const src = (p) => fs.readFileSync(new URL(`../../../web/ui/${p}`, import.meta.u
 test('the four lights the product promises: green working, amber waiting, red error, dark asleep', () => {
   assert.equal(colorOf('working'), 'green');
   assert.equal(colorOf('need-you'), 'yellow');           // xterm 221, the amber
-  for (const s of ['limit', 'interrupted', 'unknown', 'lost']) assert.equal(colorOf(s), 'red', s);
+  for (const s of ['limit', 'unknown', 'lost']) assert.equal(colorOf(s), 'red', s);
+  // A turn its person stopped, or told no, is unfinished and not broken.
+  assert.deepEqual([lightOf('interrupted'), colorOf('interrupted')], ['idle', 'grey']);
   for (const s of ['asleep', 'parked']) assert.equal(lightOf(s), 'off', s);
 });
 

@@ -321,9 +321,12 @@ try {
   // whole; the line in their place is for a phone on the relay (relay-boot-check.mjs).
   const both = () => b.evaluate((names) => names.map((n) => [...document.querySelectorAll('.settings-body > section.panel')]
     .find(p => p.querySelector('h2')?.textContent.trim() === n)?.textContent || '(no section)'), [en['connect.title'], en['pair.section']]);
-  await until(async () => (await both())[0].includes(en['connect.noClients']));
+  // Its list: what it holds, and here that may be only the paired computer that does not answer, which is when the
+  // panel does not say that no app is set up.
+  const listed = (c) => (c.includes(en['connect.noClients']) || c.includes(en['connect.offline'].replace('{hosts}', '').trim())) && !c.includes(en['connect.onComputer']);
+  await until(async () => listed((await both())[0]));
   is('...and Connected apps and Phones are the working sections, not the line a phone on the relay reads', ['its list', 'its button'],
-     await both().then(([c, p]) => [c.includes(en['connect.noClients']) && !c.includes(en['connect.onComputer']) ? 'its list' : c,
+     await both().then(([c, p]) => [listed(c) ? 'its list' : c,
        p.includes(en['pair.title']) && !p.includes(en['pair.onComputer']) ? 'its button' : p]));
   const signs = async () => (await b.call('WebAuthn.getCredentials', { authenticatorId })).credentials.reduce((n, x) => n + x.signCount, 0);
   const signed0 = await signs();

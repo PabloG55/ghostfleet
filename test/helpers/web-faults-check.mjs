@@ -53,6 +53,9 @@ async function server() {
       });
     }
     const project = q('project'), to = `${project}/${q('session')}`;
+    // A read answered when the scenario says, with what it says: [ms, body].
+    const late = st.answer?.(p, u.search);
+    if (late) { st.hits.push(p + u.search); return void setTimeout(() => json(res, 200, late[1]), late[0]); }
     if (p === '/api/verb') {
       let raw = '';
       req.on('data', c => { raw += c; });
@@ -118,6 +121,7 @@ async function play(name, { size = [390, 844], lang = 'en', scheme = 'dark', kee
     await b.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[0] < 900 });
     await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+    if (name.startsWith('settings')) await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PUSHED });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: init({ 'gfw.lang': lang, 'gfw.rail': '0', 'gfw.asOpen': '0', 'gfw.voiceOut': 'false', ...keep }) });
     await b.call('Page.navigate', { url: `${d.base}/${at}` });
     const wait = async (f, ms = 8000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) return null; await sleep(50); } };
@@ -327,7 +331,154 @@ async function unread() {
   });
 }
 
-const RUN = { send, queue, heads, unread };
+// ── 4. Settings holds still ──────────────────────────────────────────────────
+// Every control that can be pressed, seen each frame from the first one it is visible in: where it stands must not
+// change unless something is pressed. Each late panel gets each delay, at each size of list, at both widths.
+const PANELS = ['secrets', 'connect', 'push', 'hosts'], DELAYS = [200, 1000, 5000];
+const some = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1));
+const answers = (n, delay) => (p, s) => {
+  if (p === '/api/secrets') return [delay.secrets, { ok: true, pending: [], secrets: some(n, i => ({ name: `ACME_KEY_${i}`, session: 'api-fix', sock: 'cf-acme-api', at: Date.now() - 60000 })) }];
+  if (p === '/api/connect/apps') return [delay.connect, { ok: true, clients: [{ id: 'acme', name: 'Acme', host_key: '' }], sms: [], tokens: some(n, i => ({ id: `t${i}`, name: `Acme app ${i}`, session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), expired: false, approve_signin: { on: false } })) }];
+  if (p === '/__push') return [delay.push, { on: n > 0 }];
+  if (p === '/api/push/key') return [0, { ok: true, key: 'k', subscribed: true, devices: [] }];
+  if (p === '/api/projects' && s === '?rollup=0' && delay.on) return [delay.hosts, { ok: true, projects: [], hosts: some(n, i => ({ key: `vm${i}`, label: `vm ${i}`, online: true })) }];
+  return null;
+};
+// A browser that has notifications: its subscription is asked of the stand-in, which answers when it is told to.
+const PUSHED = `(() => {
+  const sub = { endpoint: 'https://push.example.com/acme', toJSON: () => ({ endpoint: 'https://push.example.com/acme', keys: {} }), unsubscribe: async () => true };
+  Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+  const reg = { pushManager: { getSubscription: async () => ((await (await fetch('/__push' + '')).json()).on ? sub : null) } };
+  Object.defineProperty(navigator.serviceWorker, 'ready', { get: () => Promise.resolve(reg) });
+})();`;
+const WATCH = () => {
+  window.__moved = []; const first = new Map();
+  const tick = () => {
+    const main = document.querySelector('.main'), body = document.querySelector('.settings-body');
+    if (body) {
+      const seen = new Map();
+      for (const n of document.querySelectorAll('.settings-body button, .settings-body input, .settings-body a[href], .settings-index button')) {
+        const box = n.matches('input[type="checkbox"]') ? n.closest('.switch') || n : n;
+        if (getComputedStyle(n).visibility === 'hidden' || !box.getClientRects().length) continue;
+        const r = box.getBoundingClientRect(), panel = n.closest('section')?.querySelector('h2')?.textContent.trim() || 'index';
+        const name = `${panel}: ${(n.getAttribute('aria-label') || n.textContent || n.closest('.set-row, .row-item')?.textContent || n.type || n.tagName).replace(/\s+/g, ' ').trim().slice(0, 40)}`;
+        const k = `${name} #${seen.set(name, (seen.get(name) || 0) + 1).get(name)}`;
+        const at = [Math.round(r.left), Math.round(r.top + main.scrollTop)];
+        const was = first.get(k);
+        if (!was) first.set(k, at);
+        else if ((Math.abs(was[0] - at[0]) > 1 || Math.abs(was[1] - at[1]) > 1) && !window.__moved.some(m => m.startsWith(k))) window.__moved.push(`${k} ${at[0] - was[0]},${at[1] - was[1]}`);
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+};
+const WORDS = { en: { reading: 'Still loading…', secrets: '6 saved secrets', none: 'No saved secrets', show: 'Show' }, es: { reading: 'Sigue cargando…', secrets: '6 secretos guardados', none: 'No hay secretos guardados', show: 'Ver' } };
+const room = (size, n, delay, name, run, lang = 'en') => play(name, { size, lang, at: '#/', setup: () => {} }, async (o) => {
+  await sleep(1000);
+  o.st.answer = answers(n, delay);
+  delay.on = true;
+  await o.b.evaluate(WATCH);
+  await o.b.evaluate(() => { location.hash = '#/settings'; });
+  await run(o);
+});
+async function settings() {
+  for (const size of [[390, 844], [1280, 850]]) {
+    for (const n of [0, 1, 6]) {
+      for (let k = 0; k < DELAYS.length; k++) {
+        const delay = Object.fromEntries(PANELS.map((x, i) => [x, DELAYS[(i + k) % DELAYS.length]]));
+        await room(size, n, delay, `settings ${size[0]} ${n} ${k}`, async (o) => {
+          await sleep(Math.max(...PANELS.map(x => delay[x])) + 900);
+          const moved = await o.b.evaluate(() => window.__moved);
+          is(`${size[0]}, lists of ${n}, ${PANELS.map(x => `${x} ${delay[x] / 1000} s`).join(', ')}: no control moves without a press`, [], moved.slice(0, 4));
+        });
+      }
+    }
+    for (const lang of ['en', 'es']) {
+      const W = WORDS[lang];
+      for (const n of [6, 0]) {
+        const delay = { secrets: 5000, connect: 200, push: 200, hosts: 200 };
+        await room(size, n, delay, `settings late ${size[0]} ${lang} ${n}`, async (o) => {
+          const tag = `${size[0]}-${lang}-${n}`;
+          await sleep(500);
+          is(`${size[0]} ${lang}, at 0.5 s: nothing under the panel being read is drawn`, false, await o.b.evaluate(() => [...document.querySelectorAll('.settings-body > [data-reading] ~ *, .settings-body > [data-reading] ~ * *')].some(x => getComputedStyle(x).visibility !== 'hidden') || !document.querySelector('.settings-body > [data-reading]')));
+          await o.shot(`room-${tag}-half`);
+          await sleep(3000);
+          is(`${size[0]} ${lang}, at 3.5 s: the panel still unanswered says it is still reading`, W.reading, await o.b.evaluate(() => document.querySelector('.late-read')?.innerText.trim() || ''));
+          await o.shot(`room-${tag}-late`);
+          await sleep(2200);
+          const said = await o.b.evaluate(() => document.querySelector('.late-read')?.innerText.replace(/\s+/g, ' ').trim() || '');
+          is(`${size[0]} ${lang}, its answer of ${n}: the line says ${n ? 'how many, with a button' : 'there are none, with no button'}`, n ? `${W.secrets} ${W.show}` : W.none, said);
+          is(`${size[0]} ${lang}, ...and no control has moved`, [], (await o.b.evaluate(() => window.__moved)).slice(0, 4));
+          if (n) {
+            await o.tap('.late-read button', W.show);
+            is(`${size[0]} ${lang}, Show unfolds the list`, 6, await o.until(() => document.querySelectorAll('.secret-row').length, null, 3000));
+            await o.shot(`room-${tag}-shown`);
+          }
+        }, lang);
+      }
+    }
+    // Back again: what was read is there at once, with every read held.
+    const delay = { secrets: 200, connect: 200, push: 200, hosts: 200 };
+    await room(size, 1, delay, `settings back ${size[0]}`, async (o) => {
+      await sleep(1500);
+      await o.b.evaluate(() => { location.hash = '#/'; });
+      await sleep(300);
+      for (const x of PANELS) delay[x] = 9000;
+      await o.b.evaluate(() => { location.hash = '#/settings'; });
+      await sleep(400);
+      is(`${size[0]}, back in Settings: what was read is shown at once`, [1, 0, false], await o.b.evaluate(() => [document.querySelectorAll('.secret-row').length, document.querySelectorAll('.late-read, .settings-body > [data-reading]').length, getComputedStyle(document.querySelector('.settings-body > section:last-child')).visibility === 'hidden']));
+    });
+    // "No app is set up" is said only when nothing is listed, and its command waits under How?.
+    for (const [what, got, want] of [['no app and none registered', {}, true], ['an app connected', { tokens: [{ id: 't1', name: 'Acme app', session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), approve_signin: { on: false } }] }, false],
+      ['a paired computer that did not answer', { offline: ['vm'] }, false]]) {
+      await play(`settings apps ${size[0]} ${what}`, { size, at: '#/', setup: () => {} }, async (o) => {
+        await sleep(1000);
+        o.st.answer = (p) => (p === '/api/connect/apps' ? [0, { ok: true, clients: [], tokens: [], sms: [], offline: [], ...got }] : null);
+        await o.b.evaluate(() => { location.hash = '#/settings'; });
+        await o.until(() => !document.querySelector('[data-reading]') && !!document.querySelector('.settings-body'), null, 9000);
+        await sleep(400);
+        const seen = () => o.b.evaluate(() => { const s = [...document.querySelectorAll('.settings-body > section')].find(x => x.querySelector('h2')?.textContent.includes('Connected apps')); s?.scrollIntoView(); return [!!s?.querySelector('.connect-none'), /fleet-connect/.test(s?.innerText || '')]; });
+        is(`${size[0]}, ${what}: ${want ? 'it says no app is set up, with no command in sight' : 'it does not say that no app is set up'}`, [want, false], await seen());
+        if (want) {
+          await o.shot(`apps-none-${size[0]}`);
+          await o.tap('.connect-how summary', 'How?');
+          await sleep(300);
+          is(`${size[0]}, How? shows the command`, [true, true], await seen());
+          await o.shot(`apps-how-${size[0]}`);
+        }
+      });
+    }
+    // A key for texts is not an app: the line counts it apart, and says nothing of apps where there are only keys.
+    for (const [lang, apps, keys, want] of [['en', 2, 1, '2 connected apps, 1 key for texts Show'], ['es', 2, 1, '2 apps conectadas, 1 clave para SMS Ver'], ['en', 0, 2, '2 keys for texts Show'], ['es', 0, 1, '1 clave para SMS Ver']]) {
+      await play(`settings keys ${size[0]} ${lang} ${apps} ${keys}`, { size, lang, at: '#/', setup: () => {} }, async (o) => {
+        await sleep(1000);
+        o.st.answer = (p) => (p === '/api/connect/apps' ? [3600, { ok: true, clients: [], offline: [],
+          tokens: some(apps, i => ({ id: `t${i}`, name: `Acme app ${i}`, session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), approve_signin: { on: false } })),
+          sms: some(keys, i => ({ id: `sm_${i}`, kind: 'sms', created: new Date().toISOString(), host: 'this machine', host_key: '' })) }] : null);
+        await o.b.evaluate(() => { location.hash = '#/settings'; });
+        await sleep(4300);
+        is(`${size[0]} ${lang}, ${apps} apps and ${keys} keys for texts, after 3 s`, want, await o.b.evaluate(() => [...document.querySelectorAll('.late-read')].map(x => x.innerText.replace(/\s+/g, ' ').trim()).join(' | ')));
+      });
+    }
+    // A link to the SMS sheet while the page above is being read.
+    await play(`settings sms ${size[0]}`, { size, at: '#/', setup: () => {} }, async (o) => {
+      await sleep(1000);
+      o.st.answer = answers(1, { secrets: 2500, connect: 2500, push: 200, hosts: 200, on: true });
+      await o.b.evaluate(() => { location.hash = '#/settings/sms'; });
+      await sleep(900);
+      is(`${size[0]}, a link to the SMS codes sheet opens it in sight, with the panels above still being read`, 'visible', await o.b.evaluate(() => { const x = document.querySelector('.settings-body .scrim h2, .scrim h2'); return x ? getComputedStyle(x).visibility : 'no sheet'; }));
+    });
+    // The index names a panel that is not there to see yet, and lands on it when it is.
+    if (size[0] >= 900) await room(size, 6, { secrets: 1500, connect: 1500, push: 200, hosts: 200 }, 'settings index', async (o) => {
+      await sleep(400);
+      await o.tap('.settings-index button', 'About');
+      await sleep(2200);
+      is('the index, pressed for a panel not yet drawn, lands on it when it is', true, await o.b.evaluate(() => { const p = [...document.querySelectorAll('.settings-body > section')].at(-1), r = p.getBoundingClientRect(); return getComputedStyle(p).visibility === 'visible' && r.top >= 0 && r.top < innerHeight; }));
+    });
+  }
+}
+const RUN = { send, queue, heads, unread, settings };
 try {
   browser = await launch({ width: 390, height: 844, scale: 1, args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] });
   for (const [k, f] of Object.entries(RUN)) if (!ONLY.length || ONLY.includes(k)) await f();

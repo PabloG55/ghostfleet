@@ -21,9 +21,11 @@ export const LIGHTS = worded({
 export const STATUS_LIGHT = {
   working: 'work', starting: 'start',
   'need-you': 'wait',
-  limit: 'error', interrupted: 'error', unknown: 'error', lost: 'error',
+  limit: 'error', unknown: 'error', lost: 'error',
   ready: 'done',
-  idle: 'idle',
+  // Its turn was stopped halfway, by a No to a permission question, Escape or Stop. Nothing is broken, and red
+  // told the person who had just said no that something was. The word says it is not done; nothing blinks.
+  idle: 'idle', interrupted: 'idle',
   parked: 'off', asleep: 'off',
 };
 

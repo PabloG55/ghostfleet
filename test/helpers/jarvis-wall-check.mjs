@@ -33,11 +33,11 @@ for (const k of Object.keys(process.env)) if (/^CLAUDE_|^TMUX$|^TMUX_PANE$/.test
 const HOME = path.join(T, 'home'), CONF = path.join(HOME, '.config', 'ghostfleet'), RAN = path.join(T, 'ran');
 const env = { ...process.env, HOME, CLAUDE_FLEET_NOTIFIER: 'off', RAN };
 const tx = (sock, ...a) => { try { return execFileSync('tmux', ['-u', '-f', '/dev/null', '-L', sock, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 8000 }); } catch { return ''; } };
-const SOCKS = ['cf-personal-jarvis', 'cf-personal-acme-api', 'cf-billing-svc', 'cf-toolbox'];
+const SOCKS = ['cf-personal-jarvis', 'cf-personal-acme-api', 'cf-billing-svc', 'cf-toolbox'], LATER = 'cf-personal-toolbox';
 const kids = [];
 function finish(code = 0) {
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
-  for (const s of SOCKS) tx(s, 'kill-server');
+  for (const s of [...SOCKS, LATER]) tx(s, 'kill-server');
   console.log(rows.join('\n'));
   try { rmDir(T); } catch {}
   process.exit(code);
@@ -208,6 +208,35 @@ is('the same words do not go twice', 'yes', yes((await tell('Change the login bu
 is('...and what was passed is on file', '1', fs.readFileSync(PASSED, 'utf8').split('\n').filter(Boolean).length);
 is('one thing they said is at most three messages to a project', 'yes yes yes no', (() => { const said = [{ ts: Date.now(), text: 'one two three four' }], log = [], out = [];
   for (const w of ['one', 'two', 'three', 'four']) { const t = lib.tellRefusal({ words: w, done: 'd' }, { heard: said, log, project: 'p' }); out.push(yes(!t.refuse)); if (!t.refuse) log.push({ heard: t.row.ts, project: 'p', words: w }); } return out.join(' '); })());
+// HANDED OVER, AND NO TURN SEEN TO START. This lead's pane draws no box, so the real fleet-send
+// pastes, looks for the turn, does not find it, warns and exits 0. The answer is an instruction to
+// an agent, so it is held to the letter.
+const NOT_SURE = (p) => `Not confirmed: the message for ${p}'s lead was handed over, but nothing showed that it was read, so it may not have arrived. Do not send it again. Tell the owner in one line that you could not confirm it and that they should look at ${p}'s lead, and end your turn.`;
+tx(LATER, 'new-session', '-d', '-s', 'master', '-x', '110', '-y', '45', 'printf "starting\\n"; exec cat >/dev/null');
+heard('In toolbox, sort the report by date');
+await J.call('fleet_know', { about: 'toolbox' });
+r = await tell('sort the report by date', 'toolbox');
+is('a message nobody saw read is answered as not confirmed', NOT_SURE('toolbox'), r.text);
+is('...and is not an error, which would invite a second one', 'no', yes(r.err));
+is('...the words did reach that pane', 'yes', yes(/sort the report by date/.test(pane(LATER))));
+is('...they are on file as passed', 'toolbox: sort the report by date', (() => { const x = JSON.parse(fs.readFileSync(PASSED, 'utf8').trim().split('\n').pop()); return `${x.name}: ${x.words}`; })());
+r = await tell('sort the report by date', 'toolbox');
+is('...and the same words sent again are refused', 'yes', yes(r.no && !/Not confirmed/.test(r.text)));
+// Its box drawn afresh: the first message scrolled it off, and with no box nothing can be confirmed.
+tx('cf-personal-acme-api', 'respawn-pane', '-k', '-t', 'master', composer('cf-personal-acme-api'));
+for (let i = 0; i < 40 && !/❯/.test(tx('cf-personal-acme-api', 'capture-pane', '-p', '-t', 'master')); i++) await sleep(100);
+heard('In acme-api, make the footer green');
+r = await tell('make the footer green');
+is('a confirmed one still answers "Sent to"', 'yes', yes(!r.err && /^Sent to acme-api's lead/.test(r.text)));
+// The warning is known by its words, and fleet-send prints them in more than one place: pasted with
+// no turn seen, and claimed by the mod and not started. Each is found by the outcome it records, not
+// by the words, so a change of the words in either is red here.
+const { NOT_CONFIRMED } = await import(pathToFileURL(path.join(RT, 'mcp', 'fleet-dispatch.mjs')).href);
+const sendSrc = fs.readFileSync(path.join(RT, 'bin', 'fleet-send'), 'utf8').split('\n');
+is('every place fleet-send could not confirm says it in the words that are looked for', 'claimed yes, unconfirmed yes', sendSrc.flatMap((l, i) => {
+  const o = /^\s*SENT_OUT=(claimed|unconfirmed)$/.exec(l); if (!o) return [];
+  const said = sendSrc.slice(i + 1, i + 4).map(x => /echo "(fleet-send: → .*)" >&2$/.exec(x)).find(Boolean);
+  return [`${o[1]} ${yes(said && NOT_CONFIRMED?.test(said[1].replace('$SESSION', 'master')))}`]; }).join(', '));
 is('nothing but the message ran', '', ran());
 // A PART CAN SAY THE OPPOSITE OF THE WHOLE. "do not delete the old jobs" holds "delete the old jobs",
 // so the lead always gets the owner's message as they said it, in their characters and not Jarvis's

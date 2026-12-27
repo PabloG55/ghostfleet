@@ -201,6 +201,16 @@ Examples: `3:50am`, `15:30`, `+2h`. Message defaults to `continue`; customize wi
 `<time> | <message>`. A scheduled card shows `@3:50a`. Under the hood a detached waiter runs
 `tmux send-keys` at that time, holding the machine awake for the wait.
 
+A session that is asking something at that time is left alone: the message ends with an Enter, and there an
+Enter is an answer. The message waits until you have answered, on every agent, and then goes in. Its lead's
+inbox says so once, and the card goes on showing it. `s` with an empty time cancels it, and a new time
+replaces it. The same words scheduled again meanwhile wait only once.
+
+One question is not waited for: Claude Code's own menu at a usage limit ("What do you want to do?", with "Stop
+and wait for limit to reset"). It opens when the reset is more than a day away, or when Claude's own automatic
+continue is off, and it stays up past the reset. The message closes it with Escape, which decides nothing, and
+goes in. It never picks an answer there, since the others change your plan or start to spend.
+
 *Caveat:* fires only if the machine is awake then — for a closed-lid guarantee also run
 `sudo pmset schedule wake "MM/dd/yy HH:mm:ss"`.
 
@@ -1755,6 +1765,7 @@ call is **refused**, with the reason:
 | Jarvis has no terminal | Bash commands the old confirm-list could act on, and every `fleet_*` call of an ordinary server, from Jarvis's master (docs/jarvis.md "What it can do, and what it cannot") | `lib/mod-gate.mjs` asks what the MCP door and `hooks/jarvis-guard.sh` ask: is this Jarvis's fleet, and is it on |
 | a worker does not merge its own PR | `gh pr merge`, the REST and GraphQL merges, any `merge_pull_request` MCP tool, and a worker changing its own boundary, from a linked worktree. Judged on what the command runs: the arguments of `fleet-ack`, `fleet-send`, `fleet-ledger` and `git commit` are data, so a message may name a merge; one chained after it, or inside its `$(…)` or backticks, is still refused | the rule from `hooks/fleet-guard.sh`, ported (`mods/ghostfleet/hooks/guard-shape.js`; the suite holds the two to the same verdicts) |
 | an agent does not approve another agent's tool call | an approving key from `fleet-answer` (Bash) or `fleet_answer` (MCP) into a permission dialog | `fleet-answer --check`: fleet-answer's own decision, sending nothing |
+| an agent does not change another session's permission mode | Shift+Tab, and ctrl+x, which starts Claude's own commands ("ctrl+x y" allows what the sandbox has just stopped), from `fleet-answer` or `fleet_answer`, with or without a dialog, in any spelling and as raw bytes in a text. `fleet-send` and `fleet-schedule` carry words only: they take every control byte but tab and newline out of a message before it is queued or pasted. "Agents can approve tool calls" does not lift it: the mode is your setting, not a tool call. `--human-approved` does | the same `--check` (lib/mode-keys.mjs) |
 
 Same switches, same defaults: "workers can merge" and "agents can approve tool calls" (off),
 per project or per session, and neither one changes anything for Jarvis. The shell versions stay
@@ -1954,6 +1965,15 @@ again, and presses Enter only if the same question is still there with that answ
 `--key`. It ends with 6, and says so, when the same question is still up afterwards: the number may have been
 taken a moment later, or the next question may ask for the very same thing. Read the pane before you answer
 again. opencode's and cursor's questions have no numbers: use `--key Enter`, the arrows, or cursor's letters.
+
+**A message is never the answer.** `fleet-send` reads the pane of a session that is not Claude before it types,
+`--now` included. While a question is up, codex gets the message in its own queue, as a turn after this one. The
+other agents have no queue, so it is refused with what they ask, and filed as failed for a sender that nobody
+reads. Claude holds a question back while words are in its box, and its Enter sends the words. `fleet-schedule`
+waits for the answer on every agent ([Scheduling a message](#scheduling-a-message)).
+Claude's own menu at a usage limit is the exception: both commands, and the limit resumer with them, close it
+with Escape first (`lib/limit-menu.mjs`). Typed there, a message was lost, and the send still said `→`. If the
+menu will not close, the message is refused and filed like the rest.
 
 **A delivery that fails is never silent.** `fleet-send` waits for the receipt, prints the
 mod's error and exits 1, and removes a failed receipt once it has reported it. Two senders

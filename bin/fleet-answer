@@ -49,6 +49,9 @@
 #   The setting "agents can approve tool calls" (lib/boundary.sh; `fleet-project set …
 # agents-approve on`, per project or per session) lifts this for fleets whose workers own
 # their task. Never for Jarvis — see below.
+#   TWO KEYS ARE REFUSED FROM AN AGENT WITH OR WITHOUT A DIALOG, whatever that setting says: Shift+Tab, which
+# changes the session's permission mode, and ctrl+x, which starts Claude's chords ("ctrl+x y" allows what the
+# sandbox stopped). In every spelling tmux takes, and as raw bytes in a text (lib/mode-keys.mjs).
 #   The fleet_answer MCP tool cannot set the flag: it passes its arguments after `--`, so
 # no text it is handed can parse as one. The one MCP path that does pass it is Jarvis's,
 # and only after its owner said yes to that exact call (mcp/fleet-dispatch.mjs).
@@ -135,6 +138,7 @@ org_stop() {                       # $1 = what did not happen
 org_stop "nothing is sent"
 dargs=()
 if [ "${#KEYS[@]}" -gt 0 ]; then for k in "${KEYS[@]}"; do dargs+=(--key "$k"); done; else dargs+=(--text "$TEXT"); fi
+margs=("${dargs[@]}")
 [ "$EXPECT_SET" = 1 ] && dargs+=(--expect "$EXPECT")
 # Read once, for the decision and for what the pane is held against after the first key.
 PANE="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null; printf x)"; PANE="${PANE%x}"
@@ -172,6 +176,29 @@ if [ "$drc" = 13 ]; then
     echo "  --human-approved does not change this, and neither does \"agents can approve tool calls\"."
     echo "  If you are an agent: tell the owner which session is asking, and leave the prompt alone."; } >&2
   exit 3
+fi
+# A KEY THAT CHANGES WHAT THE SESSION MAY DO WITHOUT ASKING IS NOT AN ANSWER, dialog or none
+# (lib/mode-keys.mjs): Shift+Tab on an idle pane turned another session's file edits free, and ctrl+x then y
+# allows what its sandbox has just stopped. Only a person's yes sends one. "Agents can approve tool calls"
+# does not: that is about tool calls, and a permission mode is a setting of the owner's. --check says the
+# same, so the mod does.
+MODE_UNKNOWN=0
+if [ "$HUMAN" != 1 ]; then
+  modekey="$(node "${DETECT%/*}/mode-keys.mjs" "${margs[@]}" 2>/dev/null)"
+  case $? in
+    20) ;;
+    21) { echo "fleet-answer: REFUSED — $modekey is not sent to '$SESSION' by an agent, and nothing was sent."
+          case "$modekey" in
+            ctrl+x) echo "  In Claude Code it starts a command of its own, such as allowing what the sandbox has just stopped." ;;
+            *)      echo "  It changes the session's permission mode: what it may do without asking anybody." ;;
+          esac
+          echo "  That is the owner's to set, and \"agents can approve tool calls\" does not change it."
+          echo "  If you are an agent: tell the owner which session needs it and why. They set it in the session"
+          echo "  itself, or run this command with --human-approved. Do not add the flag yourself."; } >&2
+        exit 3 ;;
+    # It cannot be told, so it is taken for one: refused below as an approval is, whatever the setting says.
+    *) MODE_UNKNOWN=1; case "$drc" in 0|10) drc=11; dialog="(could not check whether these keys change the session's permission mode — node or lib/mode-keys.mjs is missing, so they are treated as if they do)" ;; esac ;;
+  esac
 fi
 case "$drc" in
   0|10|11) ;;
@@ -223,7 +250,7 @@ IS_JARVIS=0
   && [ "$CSOCK" = "$(grep -m1 '^sock=' "$JMARK" 2>/dev/null | cut -d= -f2-)" ] && IS_JARVIS=1
 BOUNDARY="$(dirname "$DETECT")/boundary.sh"
 SETTING_OK=0
-if [ "$drc" = 11 ] && [ "$HUMAN" != 1 ] && [ "$IS_JARVIS" = 0 ] && . "$BOUNDARY" 2>/dev/null; then
+if [ "$drc" = 11 ] && [ "$HUMAN" != 1 ] && [ "$IS_JARVIS" = 0 ] && [ "$MODE_UNKNOWN" = 0 ] && . "$BOUNDARY" 2>/dev/null; then
   if [ "$CSOCK" = "$SOCK" ] && [ -n "$CSESS" ]; then
     boundary_on agents-approve "$FLEET_DIR" "$SOCK" "$CSESS" && SETTING_OK=1
   else

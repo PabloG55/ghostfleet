@@ -21,8 +21,8 @@ export function lookOf(s, now = Date.now() / 1000) {
     case 'need-you': return 'need';
     case 'working': case 'starting': return 'work';
     case 'ready': return s.ts && now - s.ts < FRESH_S ? 'fresh' : 'open';
-    case 'limit': case 'interrupted': case 'unknown': return 'warn';
-    case 'idle': return 'open';
+    case 'limit': case 'unknown': return 'warn';
+    case 'idle': case 'interrupted': return 'open';   // stopped halfway is not a fault (lights.js)
     default: return 'off';                     // lost, asleep, parked
   }
 }

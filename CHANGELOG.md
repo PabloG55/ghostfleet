@@ -13,6 +13,11 @@ it reopens them. A session you ended yourself does not: `/exit`, a stop, a sleep
 leave no card, and neither does an end nobody can explain. It counts from this version on. And one status file cut
 short, by a power cut say, no longer stops `fleet-restart` from reading the others.
 
+**A command asked for twice is asked twice.** After you answered a request, the same command asked for again never
+showed on the first page. And an answer lost on the way no longer says it did not reach Claude, which invited a
+second tap that could answer the next question. The dialog of requests now closes with its last one, so a later
+request no longer opens it by itself.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
@@ -39,6 +44,21 @@ workflow. The number now goes alone. An Enter follows only where the same reques
 answer picked. And when the same request is still there after your answer, the app says it cannot tell whether
 Claude took it, where before it said nothing. `fleet-answer` then ends with 6.
 
+**A message you send or schedule never answers a question.** A message ends with an Enter. If a codex or opencode
+session was asking for something at that moment, the Enter said yes to it: a `continue` scheduled hours before
+could run a command nobody had read. A scheduled message now waits until you have answered, on every agent. Its
+card goes on showing it, so you can still cancel it, and the same words scheduled five times go in once. A message
+sent to codex goes to its queue, and one to opencode, agy or cursor is refused with what they ask.
+
+**A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
+usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
+worked for a message scheduled from the grid, so the session got both.
+
+**A `continue` sent after a weekly limit arrives.** At a limit that resets more than a day later, Claude Code opens
+a menu and leaves it up past the reset. A message typed there chose "Stop and wait" and was lost, whether you had
+scheduled it, sent it, or left it to the fleet's own `continue`. The menu is now closed first, with the key that
+decides nothing. It never picks an upgrade or extra usage for you.
+
 **An agent could approve another session's request in a narrow window.** Only you may approve what another session
 wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
 a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the
@@ -49,10 +69,34 @@ start many agents at once, was not recognised as a request, so another agent cou
 show it. Entering plan mode was not either, and leaving it only in a wide window. All three are now in your list of
 requests, and only you can say yes.
 
+**An agent cannot change what another session may do without asking.** `fleet-answer` sent Shift+Tab, which moves a
+session to its next permission mode, and ctrl+x, which starts the keys that allow what its sandbox has just stopped.
+Both are refused from an agent now, also with "agents can approve tool calls" on. You still can. And a message one
+session sends another carries words only: any control key hidden in its text is taken out first.
+
 **A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
 closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
 closes at once, and so does the first tap on a sheet you opened yourself.
+
+**A request shows the command, and nothing else, as the command.** The box also held Claude's description, its tip
+about auto mode and the technical words around a rule that asked: "Hook PreToolUse:Bash requires confirmation for this
+command". Now the box is what would run. Why you are asked stands above it: "This spends money. Notes is a ghost, so
+you are asked every time.", or a rule in your own Claude settings, quoted. And the title says what will happen, in your
+language: "Run a command", "Change a file", "Use a connected app", where it was "Bash command" or "Tool use". A line or
+a title ghostfleet does not know stays as Claude wrote it, and so does everything a command draws to look like one.
+The answers to Claude's plans and to its workflows of many agents are in your language too, and each says what follows
+from it. Yes to a workflow is saved by Claude, so that in auto mode it is not asked again: the card says that as well.
+A yes that is about one folder, one site or one kind of command names it, on a line of its own. "Don't ask again for
+this kind of action" did not say which kind, and another left out that it covers a folder outside the project too.
+And the yes that lets Claude change files unasked says that it lets it delete them as well.
+
+**Claude's question about auto mode says what you are agreeing to.** Its Yes reads "let Claude decide by itself in every
+new session from now on", and that it is written into your Claude settings. A ghost that waits at that question says so
+now, where it said it was not ready and to try again.
+
+**Saying no is not an error.** A session you told no, or stopped halfway, said "Interrupted" in red. It is
+"Unfinished" now, in grey, and goes on when you write to it.
 
 **A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
 them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
@@ -125,6 +169,11 @@ a project that is on the map, under its name: it used to stay over nothing once 
 **A page that could not be read says why, in words.** Activity, the paired machines in Settings, Automations,
 Ghosts, a project's page, the Queue, held items, reviews, Status and Search printed what was thrown, such as
 "Failed to fetch". Each now says what it could not read and why, with a Try again button, and so do Stacks.
+
+**Settings no longer moves under your finger.** Saved secrets, Connected apps, Notifications and Paired machines
+each read for themselves, and each answer pushed everything under it down, so a press could land on another control.
+Now what is under a panel still being read appears once it has answered. After three seconds the page stops waiting:
+that panel keeps one line, which says how much there is when the answer comes, with a Show button.
 
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
@@ -204,6 +253,11 @@ not plainly done stops the rest, and what did not run never runs by itself, afte
 that is running gets it the next time it starts. The Mac's screen helper is the same, so your two switches
 stay as they are. See [Use the screen](docs/ghosts.md#use-the-screen).
 
+**A session at its 5-hour limit says so again.** Claude Code 2.1.354 calls it "your 5-hour limit" where it used to
+say "your session limit", and its card went on saying ready, with nothing to tell it from a session waiting for
+work. The card shows the limit and the time it resets, and with several Claude accounts the one that ran out is
+marked with the limit it hit. The old wording is still read.
+
 **A Status page says which project needs you.** One row per project, in the order they need you: waiting on
 you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many
 sessions are working, the PRs merged in eight weeks and how long they take, the open ones with their CI, and
@@ -245,6 +299,12 @@ project that asked. Only a session on its profile that is blocked on you wakes i
 after an hour of quiet. **If you had Jarvis on, it is off after this update.** Turn it on with
 `fleet-jarvis enable --profile <profile>`; it gets a new home with empty logs, and the old one is left as
 it was. The installer no longer asks about it. See [Jarvis](docs/jarvis.md).
+
+**Jarvis says so when it cannot confirm that a message reached a project.** It told you your words were
+passed on also when they had only been handed over and nothing showed that the project's lead had read them,
+so a request could sit unread with nobody looking. Now it tells you that it could not confirm it and to look
+at that lead, and it does not send the words twice. The same goes for a project on a paired computer, once
+that computer has this version too.
 
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
@@ -323,6 +383,13 @@ Windows for your own windows, and everywhere for a ghost's own browser. A ghost 
 question it no longer needs, and one you answered in the chat instead of in its box no longer stops it
 asking the next. Each ghost restarts once, when idle, to learn this, and keeps its chat. See
 [A step that is the owner's](docs/ghosts.md#a-step-that-is-the-owners).
+
+**A session you already have open can be a ghost.** New ghost now has From a session: pick the project, give it a
+name and a color, and its own session is on the Ghosts screen with the conversation it already had. Nothing is copied,
+restarted or written in its project, and it stays the lead it was. One press in its Edit turns it back. It keeps
+the permissions it had, so Ask me first does not cover it, but a purchase or a payment that can be read asks you
+every time. Only sessions of the ghosts' own profile that run Claude Code are offered. Other ghosts cannot ask it
+anything yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
 
 **A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
 it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what

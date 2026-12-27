@@ -1,0 +1,60 @@
+
+           Claude Code
+ ▐▛███▛█   v2.1.354
+▝▜██████▀  Haiku 5.5
+ ▝▝   ▝▝   API Usage Billing
+           /…/gf-cap/acme-api
+
+
+❯ please do it
+
+⏺ Skill(release-notes)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────
+ Use skill "release-notes"?
+ Claude may use instructions,
+ code, or files from this
+ Skill.
+ │ Hook PreToolUse:Skill
+ │ requires confirmation for
+ │ this tool:
+ │ Look at this one.
+ │ [settings]
+ settings.json to update
+ hooks
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · esc to cancel

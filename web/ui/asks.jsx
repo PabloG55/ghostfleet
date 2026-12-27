@@ -18,7 +18,7 @@
 // stands on the bottom of the screen moves even the ones above.
 //
 // A ONE-LINE SUMMARY ON THE PAGE, THE CARDS IN A DIALOG. At the foot of the sea, as an overlay that
-// moves nothing: "2 waiting for your OK · api-fix: Bash command". Tapping it opens the cards in the
+// moves nothing: "2 waiting for your OK · api-fix: Run a command". Tapping it opens the cards in the
 // app's own dialog (ui.jsx Modal, sheet): a centred modal on a desk, a bottom sheet on a phone, the
 // same one the Claude sign-in and the new-passkey notice open in. Anything raised to the owner
 // while they are on a screen opens that way and is never an inline card. Drawn in place, open on
@@ -30,38 +30,55 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
+import { permissionTitle } from './permission-labels.js';
 import { t } from './i18n.js';
+import { askKey as keyOf, answered, waiting, answerWords } from './asked.js';
 
 const span = (s) => (s < 90 ? `${Math.max(1, Math.round(s))}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`);
-const keyOf = (a) => `${a.project}/${a.session}/${a.prompt.fingerprint}`;
 // What the last tap on a session came to is kept by SESSION, not by dialog: a tap refused because the
 // dialog changed is followed by a read that brings the new dialog, with a new fingerprint, and the line
 // saying why nothing was sent has to stay beside it, or the card changes under the thumb unexplained.
 const whoOf = (a) => `${a.project}/${a.session}`;
 
+// How long a push's dialog waits for the request it was tapped for, before it gives it up as gone.
+const WAIT_MS = 15_000;
 let wantOpen = false;
 const OPEN_EVENT = 'fleet-asks-open';
 export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} }
 
-export function Asks() {
+// `line={false}` draws the dialog alone, for a screen that has no place for the line: only a push opens it there.
+export function Asks({ line: withLine = true }) {
   const fleet = useFleet();
   const has = typeof fleet.asks === 'function';
   const { data, reload } = usePoll(() => (has ? fleet.asks() : Promise.resolve([])), 4000, [has], { key: 'asks' });
   const [busy, setBusy] = useState('');
   const [said, setSaid] = useState({});
-  const [gone, setGone] = useState(() => new Set());
+  const [gone, setGone] = useState(() => new Map());
   const [open, setOpen] = useState(() => { const w = wantOpen; wantOpen = false; return w; });
   // Answers that were refused, counted: each puts a line in its card, which moves the others.
   const [refused, setRefused] = useState(0);
   const line = useRef(null);
-  const asks = (has && Array.isArray(data) ? data : []).filter(a => a && a.prompt && !gone.has(keyOf(a)));
+  const asks = waiting((has && Array.isArray(data) ? data : []).filter(a => a && a.prompt), gone, Date.now());
   const wait = useStill(open && asks.length ? `${refused} ${asks.map(keyOf).join(' ')}` : null);
   useEffect(() => {
-    const f = () => { wantOpen = false; setOpen(true); };
+    // ...and reads at once, rather than at the card's next tick.
+    const f = () => { wantOpen = false; setOpen(true); reload(); };
     addEventListener(OPEN_EVENT, f);
     return () => removeEventListener(OPEN_EVENT, f);
-  }, []);
-  if (!asks.length) return null;
+  }, [reload]);
+  // THE DIALOG CLOSES WITH ITS LAST REQUEST. Left `open` under a list that draws nothing, it came back by
+  // itself with the next request of any session. A push opens it before the list has arrived, so one that
+  // has shown nothing yet waits, and gives up when what it was tapped for does not come.
+  const shown = useRef(false);
+  const count = asks.length;
+  useEffect(() => {
+    if (!open) { shown.current = false; return undefined; }
+    if (count) { shown.current = true; return undefined; }
+    if (shown.current) { setOpen(false); return undefined; }
+    const give = setTimeout(() => setOpen(false), WAIT_MS);
+    return () => clearTimeout(give);
+  }, [open, count]);
+  if (!count) return null;
   const nowS = Math.floor(Date.now() / 1000);
   const answer = async (a, text) => {
     const k = keyOf(a);
@@ -71,10 +88,10 @@ export function Asks() {
       await fleet.act('fleet_answer', { project: a.project, session: a.session, text, no_enter: false, expect: a.prompt.fingerprint });
       // Answered: off the list now, rather than on the next read, so the next card moves up under
       // the thumb only once.
-      setGone(g => new Set(g).add(k));
+      setGone(g => answered(g, a, Date.now()));
       toast(t('asks.sent', { session: a.session }), 'good');
     } catch (e) {
-      setSaid(s => ({ ...s, [whoOf(a)]: t(e?.body?.changed ? 'asks.changed' : e?.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused') }));
+      setSaid(s => ({ ...s, [whoOf(a)]: t(e?.body?.changed ? 'asks.changed' : answerWords(e)) }));
       setRefused(n => n + 1);
     } finally { setBusy(''); reload(); }
   };
@@ -83,15 +100,17 @@ export function Asks() {
   // it, since there is nothing else on the page it came from).
   const close = () => { setOpen(false); requestAnimationFrame(() => line.current?.focus({ preventScroll: true })); };
   return (<>
-    <section class="asks-card folded" aria-label={title}>
-      <header class="asks-head">
-        <button ref={line} type="button" class="asks-fold" aria-haspopup="dialog" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(true)}>
-          <h2>{title}</h2>
-          <span class="asks-first muted">{first.session}: {first.prompt.tool || t('asks.tool')}</span>
-          <span class="asks-chev" aria-hidden="true">▸</span>
-        </button>
-      </header>
-    </section>
+    {withLine ? (
+      <section class="asks-card folded" aria-label={title}>
+        <header class="asks-head">
+          <button ref={line} type="button" class="asks-fold" aria-haspopup="dialog" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(true)}>
+            <h2>{title}</h2>
+            <span class="asks-first muted">{first.session}: {permissionTitle(first.prompt, t)}</span>
+            <span class="asks-chev" aria-hidden="true">▸</span>
+          </button>
+        </header>
+      </section>
+    ) : null}
     {/* Beside the line, not inside it: the line is a positioned layer of the sea, and a dialog drawn
         inside it would stack inside it. */}
     {open ? <Modal sheet wide title={title} at={wait.at} onClose={close}>

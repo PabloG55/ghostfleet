@@ -1338,8 +1338,11 @@ try {
   const openSettings = () => frameEval((names) => new Promise((res) => {
     const seen = [], t0 = performance.now();
     const panel = (name) => [...document.querySelectorAll('.settings-body > section.panel')].find((p) => p.querySelector('h2')?.textContent.trim() === name);
+    // Under a panel that is still being read the rest is laid out and not shown (ui.css data-reading), and innerText
+    // of what is not shown is empty: its words are read off the elements then. That it is shown in the end is asked below.
+    const words = (p) => (getComputedStyle(p).visibility === 'hidden' ? [...p.children].map((c) => c.textContent).join(' ') : p.innerText).replace(/\s+/g, ' ').trim();
     const look = () => {
-      const now = names.map((n) => { const p = panel(n); return p ? `${p.innerText.replace(/\s+/g, ' ').trim()} (${Math.round(p.getBoundingClientRect().height)} px)` : 'none'; }).join(' | ');
+      const now = names.map((n) => { const p = panel(n); return p ? `${words(p)} (${Math.round(p.getBoundingClientRect().height)} px)` : 'none'; }).join(' | ');
       if (document.querySelector('.settings-body') && seen[seen.length - 1] !== now) seen.push(now);
       if (performance.now() - t0 < 6000) requestAnimationFrame(look); else res(seen);
     };
@@ -1370,9 +1373,10 @@ try {
      `${upS.some((x) => x.startsWith('GET /api/')) ? 'asked' : 'asked nothing'}, ${refusedS || 'none refused'}`);
   const says = Array.isArray(drawn) ? drawn.map((x) => x.replace(/ \(\d+ px\)/g, '')) : [JSON.stringify(drawn)];
   is('...Connected apps and Phones each say, in one line, that it is done on the computer: no button, no error, nothing waiting',
-     `${W_['connect.title']} ${W_['connect.onComputer']} | ${W_['pair.section']} ${W_['pair.onComputer']}, 0 controls`,
+     `${W_['connect.title']} ${W_['connect.onComputer']} | ${W_['pair.section']} ${W_['pair.onComputer']}, 0 controls, 2 shown`,
      `${says[says.length - 1]}, ${await frameEval((names) => [...document.querySelectorAll('.settings-body > section.panel')].filter((p) => names.includes(p.querySelector('h2')?.textContent.trim()))
-       .reduce((n, p) => n + p.querySelectorAll('button, a, input, .err, [aria-busy=true], [class*=skel]').length, 0), [W_['connect.title'], W_['pair.section']])} controls`);
+       .reduce((n, p) => n + p.querySelectorAll('button, a, input, .err, [aria-busy=true], [class*=skel]').length, 0), [W_['connect.title'], W_['pair.section']])} controls, ${await frameEval((names) => [...document.querySelectorAll('.settings-body > section.panel')]
+       .filter((p) => names.includes(p.querySelector('h2')?.textContent.trim()) && getComputedStyle(p).visibility === 'visible').length, [W_['connect.title'], W_['pair.section']])} shown`);
   is('...from the first frame Settings is on, at the height they keep', 1, Array.isArray(drawn) && drawn.length === 1 ? 1 : drawn);
   if (!onSettings) await tell('Settings did not stay on the screen');
   await shot('08k-settings');

@@ -10612,6 +10612,25 @@ else
   skip "one answer, one question" "tmux or node missing"
 fi
 
+# A MESSAGE IS NOT AN ANSWER (test/helpers/message-waits-check.mjs). Every message ends with an Enter, and at a
+# question an Enter is an answer: a "continue" scheduled hours before ran a command nobody had approved, on a
+# real codex, and so did a send. Now a scheduled prompt waits on every agent until a person has answered, can be
+# cancelled or replaced from the grid while it waits, goes in once however often the same words were scheduled,
+# and never in one line with other words that waited too. A send is refused, or goes to codex's own queue (the
+# codex queue's group has that half). Watched red on the code before it: 34 of the first 38.
+#   Claude's own menu at a usage limit is the one it does not wait for (lib/limit-menu.mjs): "continue" is
+# scheduled for the reset, nobody is there, and the menu stays up. Escape and then the words, in a schedule and
+# in a send, and no Escape on any other question, where it is a No. Ten of those rows are red without it.
+group "a message waits for the answer to a question that is up, and is never the answer"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  mw_n=0
+  while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
+    < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
+  is "the check gave every row"               "54" "$mw_n"
+else
+  skip "a message waits for an answer" "tmux or node missing"
+fi
+
 # CLAUDE'S CONSENT TO BYPASS PERMISSIONS, read as what it is. On a fresh machine the first ghost
 # opened a box that said only "https://code.claude.com/docs/en/security" over "No, exit" and "Yes,
 # I accept": the paragraph above a menu's options is its question, and on this screen that is the
@@ -10975,6 +10994,7 @@ SH
   out="$(env -u TMUX CLAUDE_FLEET_DIR="$ASF" HOME="$AS" "$ROOT/bin/fleet-answer" -s cf-ansset t1 1 2>&1; echo "rc=$?")"
   is "project on: an approving key is sent"      "1" "$(grep -c 'agents can approve tool calls" is on' <<< "$out" || true)"
   is "...and reaches the pane"                   "1" "$(as_answered t1)"
+  is "...but no key that changes the permission mode (lib/mode-keys.mjs)" "rc=3 rc=3" "$(for k in BTab C-x; do env -u TMUX CLAUDE_FLEET_DIR="$ASF" HOME="$AS" "$ROOT/bin/fleet-answer" -s cf-ansset t1 --key $k 2>/dev/null; echo "rc=$?"; done | paste -sd' ' -)"
   rm -f "$ASF/cf-ansset.agents-approve"
   # session on — the sub-master may, its sibling may not
   : > "$ASF/cf-ansset.sub.agents-approve"
@@ -10994,6 +11014,80 @@ SH
   rm -rf "$AS"
 else
   skip "agents-approve setting" "tmux or node missing"
+fi
+
+# A PERMISSION MODE IS NOT A TOOL CALL (lib/mode-keys.mjs). Shift+Tab moves an idle session to the next mode, and
+# "ctrl+x y" allows what its sandbox has just stopped; fleet-answer sent both for any agent, since no dialog was
+# open. The spellings are checked against what the tmux of this run really sends for each: the pane writes down
+# its bytes. None that comes out as one of the two keys may be sent, on any tmux. One that does not is not refused,
+# but for a name this tmux does not know: 3.4 has no S-BTab, C-S-x or S-C-x and types the name out letter by
+# letter, where 3.7b presses the key, and the guard cannot tell which tmux will read it. (Of 638 spellings, 117 are
+# one of the keys on 3.7b and 47 on 3.4, and none of those is let through.) Then the verb, on a pane that is
+# idle, and with the reader gone. That the setting for tool calls does not matter is a row of the group above.
+group "fleet-answer sends no key that changes a permission mode, unless a person says so"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  MK="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MK/fleet"
+  cat > "$MK/bytes.cjs" <<'JS'
+const fs = require('fs'); process.stdin.setRawMode(true); process.stdout.write('READY\n'); process.stdin.on('data', (b) => fs.appendFileSync(process.argv[2], b.toString('hex')));
+JS
+  tmux -L cf-modekey kill-server 2>/dev/null
+  : > "$MK/log"; tmux -L cf-modekey new-session -d -s w1 -x 100 -y 30 "node $MK/bytes.cjs $MK/log" 2>/dev/null
+  i=0; while [ "$i" -lt 100 ] && ! grep -q READY <<< "$(tmux -L cf-modekey capture-pane -p -t w1 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done
+  # The log once it has stopped growing, emptied for the next.
+  mk_got() { local a="" b="" i=0; while [ "$i" -lt 30 ]; do sleep 0.05; b="$(cat "$MK/log")"; [ -n "$b" ] && [ "$a" = "$b" ] && break; a="$b"; i=$((i+1)); done; : > "$MK/log"; printf '%s' "$b"; }
+  mk_is() { node "$ROOT/lib/mode-keys.mjs" "$@" >/dev/null 2>&1; case $? in 21) printf refused ;; 20) printf sent ;; *) printf unknown ;; esac; }
+  let_by=""; over=""; mk_n=0
+  for k in BTab btab S-BTab M-BTab C-x c-x C-X ^X ^x C-S-x S-C-x M-C-x 0x18 Tab C-i Enter Escape Up Down Space BSpace x X M-x 1 y 0x78 C-c C-o C-r C-z F1 BackTab C-Tab; do
+    tmux -L cf-modekey send-keys -t w1 "$k"; b="$(mk_got)"; want=sent
+    case "$b" in "") want="no bytes" ;; *18*|*1b5b5a*) want=refused ;; esac
+    said="$(mk_is --key "$k")"; mk_n=$((mk_n+1))
+    case "$want:$said" in
+      "$want:$want") ;;
+      sent:refused) [ "${#k}" -gt 1 ] && [ "$b" = "$(printf '%s' "$k" | command od -An -v -tx1 | tr -d ' \n')" ] || over="$over $k($b)" ;;
+      *) let_by="$let_by $k($b $said)" ;;
+    esac
+  done
+  is "no spelling is sent that this tmux makes one of the two keys of" "34:" "$mk_n:$let_by"
+  is "...and none is refused for nothing, but a name this tmux does not know and types out" "" "$over"
+  is "in pieces, and as tmux writes them with extended keys on" "refused refused refused refused refused refused" \
+     "$(mk_is --key Escape --key '[' --key Z) $(mk_is --key M-[ --key Z) $(mk_is --key S-Tab) $(mk_is --text $'\x1b[9;2u') $(mk_is --text $'\x1b[27;5;120~') $(mk_is --text $'\x1b[120;133u')"
+  is "...and what only looks like one is sent" "sent sent sent sent sent" \
+     "$(mk_is --key Escape --key Z) $(mk_is --text $'\x1b[9;1u') $(mk_is --text 'press ctrl+x or shift+tab [Z') $(mk_is --text $'\x1b[120;1u') $(mk_is --key Escape)"
+  mk() { env -u TMUX CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" "$ROOT/bin/fleet-answer" -s cf-modekey "$@" 2>&1; echo "rc=$?"; }
+  : > "$MK/log"
+  out="$(mk w1 --key BTab)"
+  is "Shift+Tab from an agent is refused, by name" "1 1" "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'REFUSED — Shift+Tab is not sent' <<< "$out" || true)"
+  is "...saying what to do instead"          "1" "$(grep -c 'tell the owner which session needs it' <<< "$out" || true)"
+  out="$(mk w1 --key C-x --key y)"
+  is "ctrl+x, then y, the same"              "1 1" "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'REFUSED — ctrl+x is not sent' <<< "$out" || true)"
+  is "...in a text, with the -- and with --check" "rc=3 rc=3 rc=3" "$(mk --no-enter w1 $'\x1b[Z' | tail -1) $(mk -- w1 $'go on\x18y' | tail -1) $(mk --check w1 $'\x18' | tail -1)"
+  is "...and none of it reached the pane"    "" "$(sleep 0.3; cat "$MK/log")"
+  is "a person's yes sends it"               "rc=0 1b5b5a" "$(mk --human-approved w1 --key BTab | tail -1) $(mk_got)"
+  is "...and an agent's other keys go as before" "rc=0 1b5b42 rc=0 310d" "$(mk w1 --key Down | tail -1) $(mk_got) $(mk w1 1 | tail -1) $(mk_got)"
+  # A MESSAGE carries no key either: fleet-send and fleet-schedule take the control bytes out themselves. Read where
+  # they hand the words to tmux, by a tmux in front of the real one, because 3.7b cleans a paste on its own and the
+  # pane would look right either way.
+  mkdir -p "$MK/bin"; cat > "$MK/bin/tmux" <<SH
+#!/bin/bash
+case " \$* " in *" set-buffer "*) printf '%s' "\${!#}" > "$MK/handed" ;; esac
+exec "$(command -v tmux)" "\$@"
+SH
+  chmod +x "$MK/bin/tmux"
+  mk_send() { : > "$MK/handed"; env -u TMUX PATH="$MK/bin:$PATH" CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_SUBMIT_DELAY=0 "$@" >/dev/null 2>&1; cat "$MK/handed"; printf .; }
+  mk_raw=$'go\x1b[Z on\x18y\x7f\x01\x0c\ttab\r\nCR\rñ 你 ✻\x9b'; mk_words=$'go[Z ony\ttab\nCR\nñ 你 ✻\x9b.'
+  is "fleet-send hands tmux the words and no key" "$mk_words" "$(mk_send "$ROOT/bin/fleet-send" --now --anyway -s cf-modekey w1 -- "$mk_raw")"
+  is "...and so does fleet-schedule"        "$mk_words" "$(mk_send "$ROOT/bin/fleet-schedule" cf-modekey w1 0 "$mk_raw")"
+  is "...a text of plain words as it was, to its last blank line" "$mk_words" "$(mk_send "$ROOT/bin/fleet-schedule" cf-modekey w1 0 "${mk_words%.}")"
+  is "...and a message of nothing but keys is no message" "." "$(mk_send "$ROOT/bin/fleet-send" --now --anyway -s cf-modekey w1 -- $'\x18\x1b')"
+  mk_got >/dev/null
+  # The reader gone: node ends with 1 on its own then, and that must not read as "no such key".
+  mkdir -p "$MK/rt/bin"; cp "$ROOT/bin/fleet-answer" "$MK/rt/bin/"; cp -R "$ROOT/lib" "$MK/rt/lib"; rm -f "$MK/rt/lib/mode-keys.mjs"
+  out="$(env -u TMUX CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" "$MK/rt/bin/fleet-answer" -s cf-modekey w1 --key BTab 2>&1; echo "rc=$?")"
+  is "without the reader nothing is taken for harmless" "1 1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'could not check whether these keys' <<< "$out" || true) $(sleep 0.3; cat "$MK/log")"
+  tmux -L cf-modekey kill-server 2>/dev/null
+  rm -rf "$MK"
+else
+  skip "permission-mode keys" "tmux or node missing"
 fi
 
 # THE SETTINGS HAVE ONE WRITER AND FOLLOW THE SESSION: fleet-project writes them (the grid
@@ -17658,6 +17752,8 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   mkdir -p "$CQF" "$CQ/stub" "$CQ/cxh/sessions/2026/11/10" "$CQ/other/sessions/2026/11/10" "$CQ/flat"
   CXID=01a1c4ab-0000-7000-8000-00000000c0de; CXOLD=01a1c4ab-0000-7000-8000-0000000001d0; CXOTH=01a1c4ab-0000-7000-8000-000000000bad
   CXRO="$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T09-00-00-$CXID.jsonl"
+  CXASK=01a1c4ab-0000-7000-8000-000000000a5c; CXASKRO="$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T09-10-00-$CXASK.jsonl"
+  cp "$FIX/codex-rollout-0166.jsonl" "$CXASKRO"
   cp "$FIX/codex-rollout-0166.jsonl" "$CXRO"
   cp "$FIX/codex-rollout-0166.jsonl" "$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T08-00-00-$CXOLD.jsonl"
   cp "$FIX/codex-rollout-0166.jsonl" "$CQ/other/sessions/2026/11/10/rollout-2026-11-10T09-30-00-$CXOTH.jsonl"
@@ -17752,6 +17848,19 @@ PANE
   for _ in $(seq 1 20); do grep -q mike "$CQ/got.lost" 2>/dev/null && break; sleep 0.1; done
   is "a busy codex with no thread on record is pasted" "GOT task-mike" "$(grep mike "$CQ/got.lost" 2>/dev/null)"
   is "...and says it could not be queued"     "1" "$(grep -c "could not tell which codex thread 'cx-lost'" <<< "$o" || true)"
+  # AT A QUESTION the words go to codex's queue whatever way they were sent, and no key goes to the pane:
+  # the Enter behind them was a yes to the command it asks about.
+  tmux -L cf-cxq new-session -d -x 120 -y 40 -s cx-asks "cat '$FIX/codex-approval.txt'; stty raw -echo; cat > '$CQ/got.asks'" 2>/dev/null
+  printf 'codex\n' > "$CQF/cf-cxq.cx-asks.agent"; cxrec "$CXASK" cf-cxq cx-asks "$CXASKRO" 200
+  for _ in $(seq 1 30); do grep -q 'Press enter to confirm' <<< "$(tmux -L cf-cxq capture-pane -p -t cx-asks 2>/dev/null)" && break; sleep 0.1; done
+  for how in "" --now; do
+    o="$(CS ${how:+"$how"} cx-asks "task-oscar$how")"
+    is "a codex that asks something: a send${how:+ $how} goes to its queue" "<--thread=$CXASK> <--message=task-oscar$how>" "$(tail -1 "$CQ/codex.log" | grep -o '<--thread.*')"
+    is "...said as waiting behind a question"  "1" "$(grep -c '(queued #[0-9]* behind a question' <<< "$o" || true)"
+  done
+  o="$(CQ_FAIL=1 CS cx-asks "task-papa-two")"; rc=$?
+  is "...and what its queue will not take is not typed in either" "1|1" "$rc|$(grep -c "codex would not queue it (Error: no thread with that id.*not sent to 'cx-asks'" <<< "$o" || true)"
+  is "...so its pane got no key at all"      "" "$(cat "$CQ/got.asks" 2>/dev/null)"
   o="$(CS --after-turn cx-flat "task-november")"
   is "a rollout that names no home is not queued anywhere" "0" "$(grep -c 'november' "$CQ/codex.log" || true)"
   tmux -L cf-cxq kill-server 2>/dev/null; rm -rf "$CQ"
@@ -21279,6 +21388,13 @@ is "really limited -> limit"         "limit" "$(lim "$FIX/claude-limit-hit.txt")
 is "merely quoting  -> ready"        "ready" "$(lim "$FIX/claude-idle-quoting-limit.txt")"
 # and an ordinary idle pane, which mentions no limit at all, is untouched
 is "a plain idle pane -> ready"      "ready" "$(lim "$FIX/claude-idle.txt")"
+# THE SAME LIMIT UNDER ITS NEW NAME. Claude 2.1.354 says "5-hour limit" where it said "session
+# limit", and every session stopped on one read as ready. Captured from that version, in the
+# three states: Claude set to go on by itself, stopped for good, and a session quoting the line.
+is "\"5-hour limit\", set to go on by itself -> limit" "limit" "$(lim "$FIX/claude-limit-5-hour-120col.txt")"
+is "\"5-hour limit\", stopped -> limit"   "limit" "$(lim "$FIX/claude-limit-5-hour-stopped-120col.txt")"
+is "...the quoting pane carries the same sentence" "1" "$(matches "$LIM_RE" "$FIX/claude-idle-quoting-5-hour-limit.txt")"
+is "...and its own 15% keeps it ready"    "ready" "$(lim "$FIX/claude-idle-quoting-5-hour-limit.txt")"
 # the status must exist, be counted apart from ready, and never be folded into it
 is "the grid has a 'limit' status"   "1" "$(grep -ac '^  limit: ' "$ROOT/bin/fleet-grid.mjs" || true)"
 is "...counted apart from ready"     "1" "$(grep -acE "limit: +n\('limit'\)" "$ROOT/bin/fleet-grid.mjs" || true)"
@@ -21315,6 +21431,9 @@ for loc in utf8 C; do
 done
 is "claude's own limited pane reads as before"     "10:20pm" "$(node "$CXL" claude < "$FIX/claude-limit-hit.txt")"
 is "...and claude's quoting pane still does not"   "none"    "$(node "$CXL" claude < "$FIX/claude-idle-quoting-limit.txt" 2>/dev/null || echo none)"
+is "...and its \"5-hour limit\", with the reset it names" "7:34am 7:34am" \
+   "$(node "$CXL" claude < "$FIX/claude-limit-5-hour-120col.txt") $(node "$CXL" claude < "$FIX/claude-limit-5-hour-stopped-120col.txt")"
+is "...and not where that is quoted"               "none"    "$(node "$CXL" claude < "$FIX/claude-idle-quoting-5-hour-limit.txt" 2>/dev/null || echo none)"
 # the ERE twin used by bash readers answers the same in both locales on the marker line
 CXRE="$("$ROOT/bin/fleet-agent" field codex limit_re)"
 is "[C] the ERE finds the marker line"   "1" "$(LC_ALL=C grep -cE -- "$CXRE" "$FIX/codex-limit-hit-80col.txt" || true)"
@@ -21326,13 +21445,13 @@ if command -v tmux >/dev/null 2>&1; then
   CX="$(cd "$(mktemp -d)" && pwd -P)"; CXF="$CX/fleet"; mkdir -p "$CXF" "$CX/cfg"
   CXS=cfcodexlim
   tmux -L "$CXS" kill-server 2>/dev/null
-  cx_up() {   # $1=session $2=capture $3=columns
+  cx_up() {   # $1=session $2=capture $3=columns $4=rows
     mkdir -p "$CX/wt/$1"
     printf 'codex\n' > "$CXF/$CXS.$1.agent"
     # a hook status of `working`, stale on purpose: the pane must beat it
     printf '{"sock":"%s","slot":"%s","cwd":"%s","folder":"%s","branch":"main","status":"working","ts":%s}\n' \
       "$CXS" "$1" "$CX/wt/$1" "$1" "$(date +%s)" > "$CXF/$1.json"
-    tmux -L "$CXS" new-session -d -s "$1" -c "$CX/wt/$1" -x "$3" -y 30 "cat '$FIX/$2'; sleep 300" 2>/dev/null
+    tmux -L "$CXS" new-session -d -s "$1" -c "$CX/wt/$1" -x "$3" -y "${4:-30}" "cat '$FIX/$2'; sleep 300" 2>/dev/null
   }
   cx_up c-wide   codex-limit-hit-235col.txt     235
   cx_up c-narrow codex-limit-hit-80col.txt       80
@@ -21352,6 +21471,14 @@ if command -v tmux >/dev/null 2>&1; then
   # ONE inbox row per episode, however many readers look
   cxgrid >/dev/null; cxgrid >/dev/null
   is "one inbox row per limited session, filed once" "2" "$(grep -c 'need-you' "$CXF/$CXS.inbox" 2>/dev/null || true)"
+  # Claude's own card, on its "5-hour limit" (2.1.354) and on a pane that quotes one. Started
+  # after the rows above, which count codex's inbox rows alone.
+  cl_up() { cx_up "$1" "$2" 120 50; rm -f "$CXF/$CXS.$1.agent"; }
+  cl_up h-auto claude-limit-5-hour-120col.txt; cl_up h-stop claude-limit-5-hour-stopped-120col.txt
+  cl_up h-quote claude-idle-quoting-5-hour-limit.txt
+  wait_for 10 "the three panes to draw" '[ "$(for p in h-auto h-stop h-quote; do tmux -L "$CXS" capture-pane -p -t "$p" 2>/dev/null; done | grep -c "hit your 5-hour limit")" = 3 ]' || true
+  is "grid: claude at its \"5-hour limit\" reads limit with the reset, and the pane quoting one does not" \
+     "h-auto=limit/7:34am h-quote=idle/- h-stop=limit/7:34am" "$(cxgrid | cxst h-auto,h-stop,h-quote)"
   is "...and none for the healthy or the quoting pane" "0" "$(grep -cE 'c-(ok|quote|cut)' "$CXF/$CXS.inbox" 2>/dev/null || true)"
   is "...naming the reset"                           "1" "$([ "$(grep -c 'resets Nov 11 12:04am' "$CXF/$CXS.inbox" 2>/dev/null || true)" -ge 1 ] && echo 1 || echo 0)"
   # fleet-list reads the hook status, which says working
@@ -22414,6 +22541,9 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   LIM="limit: You've hit your session limit · resets 10:20pm (America/New_York)"
   is "a usage limit, when the notification said limit" "$LIM" "$(ny_ask claude-limit-hit.txt --limit)"
   is "...at 30 columns, wrapped over three lines"      "$LIM" "$(ny_ask claude-limit-hit-30col.txt --limit)"
+  is "...and under its new name, \"5-hour limit\", at both widths" \
+     "limit: You've hit your 5-hour limit · resets 7:34am (America/New_York)|limit: You've hit your 5-hour limit · resets 7:35am (America/New_York)" \
+     "$(ny_ask claude-limit-5-hour-stopped-120col.txt --limit)|$(ny_ask claude-limit-5-hour-stopped-30col.txt --limit)"
   # the other direction: a pane asking nothing gives nothing, and its status says so; and a
   # limit in the transcript is not an ask unless the notification was about one
   for f in claude-idle.txt claude-busy.txt claude-composer-typed.txt claude-limit-hit.txt; do
@@ -30977,7 +31107,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node "$ROOT/test/helpers/jarvis-wall-check.mjs" > "$JWC/out" 2> "$JWC/err"; jwrc=$?
   is "jarvis-wall-check ran"          "0" "$jwrc"
   is "...without complaining"         ""  "$(head -2 "$JWC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 106 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$JWC/out"
   rm -rf "${JWC:?}"
 else
@@ -31663,6 +31793,9 @@ rm -rf "${CSS_D:?}"
 # reach this person, in English and Spanish, with the pattern itself shown to catch the old words;
 # pins each recognised permission option to its plain sentence and an unknown one to its own label, and
 # no two answers of one question to the same words ("Yes, and switch to auto mode" was a second "Yes");
+# says of each title of Claude's what will happen, and names any capture whose title it does not know;
+# says what follows from the answers that are one question's own, under that question only, and names those still in
+# Claude's words;
 # and the chooser's skip (only an arrived, empty list skips). plain-words-browser.mjs draws it: a new
 # install opens on Ghosts with no chooser and a fleet with projects is still asked, the permission
 # card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31675,7 +31808,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 37)" "yes" "$([ "${pw_n:-0}" -ge 37 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 77)" "yes" "$([ "${pw_n:-0}" -ge 77 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -31915,7 +32048,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   ptcrc=$?
   is "pair-tools-check ran"           "0" "$ptcrc"
   is "...without complaining"         ""  "$(head -2 "$PTC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 144 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 150 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PTC/out"
@@ -32636,7 +32769,8 @@ fi
 
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
-# directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
+# directions (the four real limit panes, full width and 30 columns, say so, and so do the five with
+# Claude's own menu open over the composer, which is put away before anything is sent; the other captures, the
 # one that quotes the sentence and the expired login say nothing), what is done about one session
 # (the lead, a parked worker, a working one, an owner's scheduled message, no room), a bare reset
 # read from when it was SAID and not from now, one send per limit with an exclusive claim, and an
@@ -32952,6 +33086,48 @@ else
   skip "permission dialogs reach the phone" "tmux, node or curl missing"
 fi
 
+# WHAT WOULD RUN, APART FROM WHAT IS SAID ABOUT IT (test/helpers/ask-parts-check.mjs), on Claude's own questions
+# captured with a hook that asks for them. The app's command box held one run of words: the command, Claude's
+# description, its tip about auto mode, and "Hook PreToolUse:Bash requires confirmation for this command: ... [settings]
+# settings.json to update hooks". A person asked about a payment had to find the command in it. A line that goes
+# missing from such a question is worse than an ugly one, so the rows also ask, of every capture there is, whether each
+# word of it is still in one of the parts. Watched red with the reader broken one way at a time: the unplaced lines
+# dropped (3), a rule taken for one in any column, which lets a command write its own frame (7), any tip dropped (5),
+# a command's lines joined (1), the hook looked for inside the box (14).
+group "a permission question: the command apart from what is said about it, and no word of it lost"
+if command -v node >/dev/null 2>&1; then
+  APC_D="$(mktemp -d "$TEST_RUNS.$$.askparts.XXXXXX")"
+  node "$ROOT/test/helpers/ask-parts-check.mjs" > "$APC_D/rows" 2> "$APC_D/err"
+  is "ask parts helper exits cleanly" "0" "$?"
+  is "...and produced its rows (it prints 33)" "yes" "$([ "$(grep -c "$US" "$APC_D/rows")" -ge 33 ] && echo yes || echo "no: $(wc -l < "$APC_D/rows") rows; $(head -c 300 "$APC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$APC_D/rows"
+  rm -rf "${APC_D:?}"
+else
+  skip "a permission question's parts" "node missing"
+fi
+
+# THE SAME QUESTIONS AS THE APP DRAWS THEM (test/helpers/ask-card-check.mjs), at 390 and 1280 wide, in English and
+# Spanish: a title that says what will happen (Claude's is a tool's name), the box, the reason above it, "Make auto mode your default permission mode?" in the page's words on the
+# options they are about, and the state after a No, which was "Interrupted" in red to the person who had just said it.
+# Watched red on the card before this (42 rows), and with one thing broken at a time: the tool's name for a title (16), somebody's rule shown as
+# ghostfleet's own sentence (10), the start answers taken by position (4) or on any question (2), the old light (2),
+# a crashed ghost (2) or a failed sign-in (2) drawn as a stopped turn.
+group "a permission question, drawn: the command alone in its box, the start question in our words, a No that is no error"
+ACC_D="$(mktemp -d "$TEST_RUNS.$$.askcard.XXXXXX")"
+node "$ROOT/test/helpers/ask-card-check.mjs" "$ROOT/web" > "$ACC_D/rows" 2> "$ACC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$ACC_D/err"; then
+  skip "permission questions drawn" "no chrome to render it in"
+else
+  is "ask card helper ran headlessly" "0" "$rc"
+  is "...and produced its rows (it prints 135)" "yes" "$([ "$(grep -c "$US" "$ACC_D/rows")" -ge 135 ] && echo yes || echo "no: $(wc -l < "$ACC_D/rows") rows; $(head -c 300 "$ACC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$ACC_D/rows"
+fi
+rm -rf "${ACC_D:?}"
+
 # THE PERMISSION DIALOG'S CARDS AS THE APP DRAWS THEM FROM THE DEMO DATA (test/helpers/asks-dialog-check.mjs),
 # at 390x844 and 1280x800. The chat's card keeps two empty lines for a refusal so one appearing moves
 # no answer under the finger; inside the dialog that pair was a 56px hole between the last answer and
@@ -32971,6 +33147,8 @@ else
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$ADC_D/rows"
   is "...an answer nobody can say was taken among them, at both widths" "2" "$(grep -c "nobody can say was taken" "$ADC_D/rows" || true)"
+  # At each of its two widths. The count above is of the rows before these.
+  is "...and the folded line says what will happen, at both widths" "2" "$(grep -c "says of the first what will happen" "$ADC_D/rows")"
 fi
 rm -rf "${ADC_D:?}"
 
@@ -40510,7 +40688,10 @@ fi
 # seconds by the page's own timer. The send and Queue rows were red on the client before, but for the calm ones, and
 # the unread rows too. The rows for the head of a window opened from the Queue were already green there: they go red
 # (64 px against 41) with the margin of `.modal header h2` taken out.
-group "phone client: a send with no answer holds nothing up, and a read that failed is said in words"
+# The Settings rows (--only settings) stand every pressable control against where it was first seen, while each panel
+# that reads for itself answers at 0.2, 1 and 5 s with none, one and six items. 52 of their 60 were red on the client
+# before, with controls moving by up to 1279 px.
+group "phone client: a send with no answer holds nothing up, a failed read is said in words, and Settings holds still"
 if command -v node >/dev/null 2>&1; then
   WFC="$(mktemp -d "$TEST_RUNS.$$.webfaults.XXXXXX")"
   node "$ROOT/test/helpers/web-faults-check.mjs" > "$WFC/out" 2> "$WFC/err"
@@ -40520,7 +40701,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "web-faults-check ran"           "0" "$wfcrc"
     is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 140 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 204 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$WFC/out"
@@ -41603,6 +41784,11 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
      "$(lh "You've hit your weekly limit · resets Oct 29 at 1am (America/New_York)" $ON)|$(lh "You've hit your weekly limit · resets Oct 29, 1am (America/New_York)" $ON)|$(lh "You've hit your weekly limit · resets Jan 2, 2027 at 1:30am (UTC)" $ON)"
   is "out: a bare time is the next one after the failure, across midnight" "5h 1792808400" \
      "$(lh "You've hit your session limit · resets 10:20pm (America/New_York)" $(node -e 'console.log(Date.parse("2026-10-23T23:00:00Z")/1000)'))"
+  # 2.1.354 calls that window "5-hour limit". Without the name the account was still marked out
+  # until the right time, and which limit it was stayed empty.
+  is "out: the same window under its new name, in the sentence and on the panes that carry it" \
+     "5h 1792808400|5h 1798374840|5h 1798374840|5h 1798374900" \
+     "$(lh "You've hit your 5-hour limit · resets 10:20pm (America/New_York)" $(node -e 'console.log(Date.parse("2026-10-23T23:00:00Z")/1000)'))|$(F5=$(node -e 'console.log(Date.parse("2026-12-27T11:30:00Z")/1000)'); for f in 120col stopped-120col stopped-30col; do lh "$ROOT/test/fixtures/claude-limit-5-hour-$f.txt" "$F5"; done | paste -sd'|' -)"
   # The captured 5h panes and the weekly ones at 30 columns, where the sentence is three
   # lines. (The pane is not the signal — a session QUOTING the line reads the same — but it
   # is the same text, and this is where it was measured.)
@@ -41635,6 +41821,15 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   pfail 1 $((T + 120)) "$W5"
   is "out: main hits its 5h limit -> the stale backup, because that beats stopping" "backup $R5 null" \
      "$(ptick $((T + 180))) $(pst .accounts.main.out.until) $(pst .exhausted)"
+
+  # ...and under the new name: the same move, and the store says which limit it was
+  fresh main backup
+  rd backup 0 $((T + 70*H)) $((T - 72*H))
+  prec 10 $((T + 4*H)) 30 $((T + 130*H)) "$T"
+  ptick $((T + 60)) >/dev/null
+  pfail 1 $((T + 120)) "${W5/session limit/5-hour limit}"
+  is "out: main hits its \"5-hour limit\" -> backup too, marked as the 5h one" "backup $R5 5h 5-hour limit" \
+     "$(ptick $((T + 180))) $(pst .accounts.main.out.until) $(pst .accounts.main.out.limit) $(pst .accounts.main.out.why)"
 
   # ── (f) staleness is the 7d figure's own: a fresh 5h reading does not vouch for it ──
   # A session record keeps only the windows the binary reported, so one can bring a 5h
@@ -49331,6 +49526,65 @@ if command -v node >/dev/null 2>&1; then
 else
   skip "Ghosts across a pairing" "node missing"
 fi
+
+# ── A session as a ghost (lib/ghost-links.mjs) ──
+# test/helpers/ghost-links-check.mjs: a project's lead that is open is shown on the Ghosts screen under a name
+# of its own, and does not notice. The daemon, fleet-grid, fleet-send and fleet-ghost are the ones that ship,
+# and the session a real tmux session: photographed before, while it is a ghost and after (process, pane,
+# options, screen, every file of its project and its fleet), with its worker, another lead, Telegram and the
+# owner writing to it each time and arriving with the same words. What the list says of it has no word of its
+# conversation, which its own card does have. An entry that names the wrong project, socket or profile is not
+# listed; a session the owner closed is, as closed; a fleet that cannot be read is unknown.
+#   Watched red, one fault at a time, each turning the rows that name it: its last message on the row, the whole
+# card passed on, any profile offered, a marker left beside its fleet, a tmux option set on it, a file left in its
+# project by going back, its project found by name alone, closed ones left out, unread read as closed, the file
+# not protected from a ghost's writes, a broken file written over, and a ghost let make the link itself.
+#   What pays asks (lib/ghost-pays.mjs) through the hook as it ships, in the session's own pane. Watched red with its
+# worker asked too, with a check that cannot run saying nothing, with the question printed over a Telegram refusal,
+# with each reader taken out (a request or an app's tool, a button by name, a shell line in a script), with every
+# press asked, with the first link in the file taken for this session's, and in English whatever the app is in. And
+# with a new ghost let take its name, a paired machine given the owner's own list and routes, another agent offered or linked, and the offer hinted at for another
+# profile's lead or for a worker.
+#   Its sockets have a short folder of their own. Under the temp folder the other profile's server never
+# started (a Mac holds a socket path of 103 bytes), and "nothing of another profile is offered" passed with
+# nothing there to offer: the first row now asks that those sessions are up.
+group "Ghosts: a session that becomes a ghost does not notice, and the list has no word of its conversation"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GLK="$(mktemp -d "$TEST_RUNS.$$.glinks.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-links-check.mjs" > "$GLK/rows" 2> "$GLK/err"
+  is "ghost-links helper exits cleanly" "0" "$?"
+  is "...without complaining"           ""  "$(head -2 "$GLK/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 56 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 56 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GLK/rows"
+  rm -rf "$GLK"
+else
+  skip "A session as a ghost" "node or tmux missing"
+fi
+
+# ── A session as a ghost, on the screen (web/ui/ghost-links.jsx) ──
+# test/helpers/ghost-links-screen.mjs: New ghost, From a session, its chat, its Edit and the way back, pressed in the
+# demo at 390 and 1280 in English and Spanish, and what it shows when that session is closed, lost, at work
+# or not read. Watched red, one fault at a time: the memory line counting it, a ghost's own Edit for it, Stop sent as a
+# ghost's, the not-running box with its Start, a missed read losing the chat, the chat of its slug, New ghost shut
+# with the memory full, its page left open once turned back, nothing said of its permissions, the footer against its
+# line, and the payment promise kept for another agent or the mark put on every session.
+group "Ghosts: a session made a ghost and turned back, as the screen draws it"
+GLW="$(mktemp -d "$TEST_RUNS.$$.glw.XXXXXX")"
+node "$ROOT/test/helpers/ghost-links-screen.mjs" "$ROOT/web" > "$GLW/rows" 2> "$GLW/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLW/err"; then
+  skip "a session as a ghost, drawn" "no chrome to render it in"
+else
+  is "ghost-links screen helper ran headlessly" "0" "$rc"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$GLW/rows")" -ge 57 ] && echo yes || echo "no: $(wc -l < "$GLW/rows") rows; $(head -c 300 "$GLW/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -z "$name" ] || is "$name" "$want" "$got"
+  done < "$GLW/rows"
+fi
+rm -rf "${GLW:?}"
 
 group "a file's mtime is one epoch, under a GNU-shaped stat too"
 # bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right

@@ -26,6 +26,7 @@ then what moved. If nothing waits, say that and stop.
    whole message too). `done` is how anyone will know it is finished. One message to each project.
 5. Say in one line that you passed it on, and end your turn. The answer comes back by itself.
    Never wait for it and never check on it in a loop.
+   If the tool says it is not confirmed, say that, and never that it was passed on.
 
 When the answer comes, tell the owner what it says in a sentence or two. When they ask about a
 request and no answer has come, say exactly that: no answer yet, and since when. Never guess one.

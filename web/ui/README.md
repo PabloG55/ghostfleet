@@ -24,6 +24,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `shell.jsx` | `Frame` and `Sidebar`: the sidebar (a drawer on a phone), the tab title, the routes |
 | `home.jsx` | the first page: the board, and the Projects screen's keys |
 | `since.jsx` | since you left: the one card the first page opens on after an absence (lib/since-you-left.mjs) |
+| `asked.js` | what becomes of an answered permission request, and what a failed answer may say; no imports, so the phone app can take it too |
 | `asks.jsx` | the permission dialogs every session is waiting on the owner for, each answered with the chat's own card (lib/permission-asks.mjs) |
 | `board.jsx` | the board by state (needs you, working, ready, quiet) |
 | `project.jsx` | a project's sessions, its tree of worktrees, the new-session dialog |
@@ -44,6 +45,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `sent.js` | whether words are in a session already, asked before they are sent there again (a request's place, a chat's Try again, the Queue): a look that cannot tell sends nothing |
 | `why.js` | why a read failed, in words, for a page that would print what was thrown |
 | `unread.jsx` | that sentence on the page it was for, with a Try again button: every page that reads uses it |
+| `late-read.jsx` | Settings shows in order, so no control moves under a finger: what stands under a panel still being read is not drawn, and one unanswered after 3 s keeps one line and unfolds when asked |
 | `drafts.js` | a draft per session, kept through leaving it, a reload and a relaunch, until a send of it succeeds |
 | `agent.js`, `assistant.jsx`, `tasks.jsx`, `resolve.js` | the one assistant: the home card, the panel, what it was asked and where it stands, and Jarvis's calls waiting on a yes |
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |
@@ -51,6 +53,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `queue.jsx`, `held.jsx`, `sign-ins.jsx`, `org-stopped.jsx`, `disk-low.jsx` | what the leads hold for the person (the Queue screen, and the Queue tab on a project's page: one list, one answer path; what an item is about sits under its question, cut on the card and whole in the Reply window), a held wake, the sign-ins waiting on someone, the sessions stopped on Claude Code's other-organization dialog, and a machine whose disk is filling up |
 | `queue-filter.js` | the Queue's chips, framework-free: one per project (its address and its profile), what each counts, the choice kept on this device, and one project's share of it all for its own page |
 | `ghost-waits.js` | what waits on the owner across every ghost, framework-free: one list, read by the Ghosts page's own page for it, the count on the way in, and the Queue |
+| `ghost-links.jsx` | a session as a ghost: the sheet that makes one from a project's open session, its Edit, and what its chat says when that session is not open (an adapter with `ghostSessions`) |
 | `status.jsx`, `status.css` | Status, `#/status`: one row per project with what needs the owner first, and `#/status/sources`, where each number comes from and how old it is (an adapter with `projectStatus`) |
 | `reviews.jsx`, `stacks.jsx`, `search.jsx`, `automations.jsx` | recorded runs and their verdicts, several sessions at once, finding a project or a session, and automations |
 | `phone-screen.jsx`, `phone-places.js` | the frame those screens share, and their names for the back link |

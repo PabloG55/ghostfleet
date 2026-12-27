@@ -383,7 +383,7 @@ textarea { resize: vertical; }
    from a name already drawn; that made the bar two lines, which is not what was asked for. So the
    state follows the name at every width, never wraps and is never cut, and a name too long for
    what is left ends in an ellipsis. The cost is named here so nobody fixes it back: when the
-   state's word changes width ("Ready" to "Interrupted") a cut name is cut a little more or less,
+   state's word changes width ("Ready" to "Unfinished") a cut name is cut a little more or less,
    and the state slides along by that much. Nothing else in the bar moves, and its height never
    changes (phone-check.mjs, "nothing else it had drawn has moved"). */
 /* The controls' room on a desk (session.jsx .acts-room): the widest set, in the controls' own cell
@@ -472,11 +472,18 @@ textarea { resize: vertical; }
 .ask.question .ask-head b { color: var(--yellow); }
 .ask-head span { color: var(--dim); font-family: var(--mono); font-size: 12.5px; }
 .ask-cmd { margin: 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+/* What is said about a call, around the box that holds the call (session.jsx CallParts). */
+.ask-why, .ask-about, .ask-extra { margin: 0; overflow-wrap: anywhere; }
+.ask-why { color: var(--white); }
+.ask-about { color: var(--dim); }
+.ask-extra { color: var(--dim); font-size: 13px; white-space: pre-wrap; }
 .ask-q { margin: 0; color: var(--white); }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { display: flex; align-items: center; gap: .6em; text-align: left; cursor: pointer; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: .55em .9em; max-width: 100%; }
 .opt .n { font-family: var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: var(--r); padding: 0 .4em; font-size: 12px; }
 .opt small { display: block; color: var(--dim); font-size: 11.5px; font-weight: 400; }
+/* The folder or the command an answer is about, as Claude wrote it: a line of its own, with no box: in a button one reads as a field to type in. */
+.opt code { display: block; margin-top: 3px; padding: 0; border: 0; background: none; font-size: 13px; color: var(--white); overflow-wrap: anywhere; }
 .opt.yes { border-color: rgba(135,215,135,.5); } .opt.yes b { color: var(--green); }
 .opt.yes:hover:not(:disabled, [aria-disabled=true]) { background: rgba(135,215,135,.1); }
 .opt.no b { color: var(--red); } .opt.no:hover:not(:disabled, [aria-disabled=true]) { background: rgba(255,95,95,.08); }
@@ -1826,6 +1833,16 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
 .page.settings { max-width: 760px; }
 .settings-index { display: none; }
 .settings-body > .panel { scroll-margin-top: 20px; }
+/* SETTINGS SHOWS IN ORDER (late-read.jsx): what stands under a panel still being read is laid out and not drawn, so it
+ * takes no press, no focus and no word of a screen reader. `!important` for what says `visible` of itself (the
+ * skeleton's animation, the SMS panel's stacked words). A sheet opened from a link is drawn where it is written,
+ * among the panels, and is not one of them. */
+.settings-body > [data-reading] ~ :not(.scrim), .settings-body > [data-reading] ~ :not(.scrim) * { visibility: hidden !important; animation: none; }
+.late-read { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 44px; overflow: hidden; }
+.late-read > span { min-width: 0; color: var(--dim); font-size: 13px; line-height: 1.35; }
+.late-read > .btn { flex: none; }
+.connect-how summary { cursor: pointer; width: max-content; min-height: 44px; display: flex; align-items: center; color: var(--cyan); font-size: 13px; }
+.connect-how > :not(summary) { margin-top: 8px; }
 @media (min-width: 901px) {
   .page.settings { margin-inline: auto; }
   /* A choice of one word is as wide as its choices, as Connection's is beside its address: the

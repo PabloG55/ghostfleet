@@ -23,6 +23,8 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { Btn, usePoll, Confirm, Modal, toast, ago } from './ui.jsx';
 import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
+import { useLateRead, LateLine } from './late-read.jsx';
+import { Skeleton } from './skeleton.jsx';
 
 // Long enough for a phone to start switching to an app that is there (well under a second, cold),
 // short enough that a tap that went nowhere is answered while the person is still looking.
@@ -39,8 +41,9 @@ const used = (tk) => (tk.expired ? t('connect.expired') : tk.last_used ? t('conn
 // on stays a working switch whatever the pairing says.
 const mayTurnOn = (tk) => !tk.host_key || tk.remote_switch === 'allowed';
 
-export function ConnectSettings({ part }) {
-  const { data, error, reload } = usePoll(() => part.list(), 15000, [part]);
+export function ConnectSettings({ part, late = false }) {
+  const { data, error, reload } = usePoll(() => part.list(), 15000, [part], { key: 'set.connect' });
+  const wait = useLateRead(!!data || !!error, late);
   const [asking, setAsking] = useState(null);
   const [revokingSms, setRevokingSms] = useState(null); // a door for texts (lib/otp-sms.mjs) being asked about
   const [turning, setTurning] = useState(null);       // the app whose switch is being asked about
@@ -82,13 +85,26 @@ export function ConnectSettings({ part }) {
   const clients = data?.clients || [], tokens = data?.tokens || [], sms = data?.sms || [];
   const setups = clients.filter(c => c.setup);
   const last = (tk) => t('connect.signinLast', { time: clock(tk.approve_signin.last.at), server: tk.approve_signin.last.server });
+  const apps = tokens.length + sms.length;
+  const nothing = !!data && !apps && !setups.length && !data.offline?.length;
   return (
-    <section class="panel">
+    <section class="panel" data-reading={wait.reading}>
       <h2><Icon name="link" /> {t('connect.title')}</h2>
       <p class="muted small">{t('connect.hint')}</p>
+      {wait.folded ? <LateLine answered={!!data || !!error} failed={!data && !!error} onShow={nothing ? null : wait.show}
+          say={[tokens.length && t('late.apps', { n: tokens.length }), sms.length && t('late.textKeys', { n: sms.length })].filter(Boolean).join(', ') || t('late.noApps')} /> : <>
+      {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
       {error ? <p class="err">{t('connect.failed')}</p> : null}
       {data?.offline?.length ? <p class="muted small">{t('connect.offline', { hosts: data.offline.join(', ') })}</p> : null}
-      {data && !clients.length ? <p class="muted">{t('connect.noClients')}</p> : null}
+      {/* Only when it is true: nothing registered and nothing listed, and every paired computer answered. The one way to
+          add an app is a command, which stands under How? and not in the sentence. */}
+      {data && !clients.length && !tokens.length && !data.offline?.length ? (
+        <div class="connect-none">
+          <p class="muted">{t('connect.noClients')}</p>
+          <details class="connect-how"><summary>{t('connect.how')}</summary>
+            <p class="muted small">{t('connect.howSay')}</p><pre class="connect-cmd">fleet-connect client add</pre></details>
+        </div>
+      ) : null}
       {setups.length ? (
         <div class="connect-clients">
           {setups.map(c => <a class="btn" key={`${c.host_key}/${c.id}`} href={c.setup} rel="noopener noreferrer" onClick={() => watchSetup(c)}
@@ -151,6 +167,7 @@ export function ConnectSettings({ part }) {
           ))}
         </div>
       ) : null}
+      </>}
       {revokingSms ? (
         <Confirm sheet danger title={t('connect.smsRevokeTitle')} action={t('connect.revoke')}
                  body={t('connect.smsRevokeHint', { host: revokingSms.host || '' })}

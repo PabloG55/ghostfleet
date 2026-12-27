@@ -13,13 +13,15 @@ set -uo pipefail
 
 SOCK="${1:?socket}"; SESSION="${2:?session}"; TARGET="${3:?target-epoch}"; shift 3
 MSG="${*:-continue}"
+# Words and no keys, as in fleet-send, which says why.
+case "$MSG" in *$'\r'*) MSG="${MSG//$'\r\n'/$'\n'}"; MSG="${MSG//$'\r'/$'\n'}" ;; esac
+MSG="$(printf '%s.' "$MSG" | LC_ALL=C tr -d '\000-\010\013-\037\177')"; MSG="${MSG%.}"
 
 # resolve sibling helpers (works via the ~/.local/bin symlink or a direct path)
 src="${BASH_SOURCE[0]}"
 while [ -L "$src" ]; do t="$(readlink "$src")"; case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac; done
 BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
-MARK="$FLEET_DIR/$SESSION.sched"
 
 now="$(date +%s)"
 delay=$(( TARGET - now )); [ "$delay" -lt 0 ] && delay=0
@@ -43,6 +45,14 @@ if command -v node >/dev/null 2>&1 && [ -f "$BIN_DIR/../lib/fleet-env.mjs" ] \
   IFS=$'\x1f' read -r _ _d _ <<< "$_env"
   [ -n "$_d" ] && _pdir="$_d"
 fi
+# The marker the grid wrote for this process (lib/sched-marker.mjs has its name), and nobody else's: a
+# prompt scheduled by hand must not end the one that is on the card.
+_marker() {
+  local m="$_pdir/$SOCK.$SESSION.sched"
+  # A quote inside the message is written \" there, so only the marker's own field matches.
+  [ "$(sed -n 's/.*[,{]"pid":\([0-9][0-9]*\)[,}].*/\1/p' "$m" 2>/dev/null)" = "$$" ] && printf '%s' "$m"
+}
+_done() { local m; m="$(_marker)"; [ -z "$m" ] || rm -f "$m" 2>/dev/null; }
 _kind=""; [ "$MSG" = continue ] && _kind=nudge
 
 # ── A SESSION THAT FELL ASLEEP WHILE THIS WAITED ─────────────────────────────
@@ -58,7 +68,7 @@ if ! tmux -L "$SOCK" has-session -t "=$SESSION" 2>/dev/null && [ -f "$_pdir/$SOC
   _nf=(); [ "$_kind" = nudge ] && _nf=(--nudge)
   CLAUDE_FLEET_SEND_REPORT="a scheduled prompt" CLAUDE_FLEET_DIR="$_pdir" \
     "$BIN_DIR/fleet-send" -s "$SOCK" --now --anyway ${_nf[@]+"${_nf[@]}"} -- "$SESSION" "$MSG" </dev/null >/dev/null 2>&1
-  rm -f "$MARK" 2>/dev/null
+  _done
   exit 0
 fi
 
@@ -73,19 +83,82 @@ _org_stop() {
   [ -f "$_pdir/$SOCK.$SESSION.agent" ] && { IFS= read -r a < "$_pdir/$SOCK.$SESSION.agent" || true; }
   case "$a" in ""|claude) org_dialog_on "$SOCK" "$SESSION" ;; *) return 1 ;; esac
 }
-# Not sent, and filed for the session's lead the way fleet-send files a delivery nobody would see:
-# nobody reads this process's output, and a scheduled prompt that simply never ran says nothing.
-_refuse() {                        # $1 = why
+# For the session's lead, the way fleet-send files a delivery nobody would see: nobody reads this
+# process's output, and a scheduled prompt that simply never ran says nothing.
+_file() {                          # $1 = the kind of row, $2 = its words
   local p="" ib="$_pdir/$SOCK.inbox"
   [ -f "$_pdir/$SOCK.$SESSION.parent" ] && { IFS= read -r p < "$_pdir/$SOCK.$SESSION.parent" || true; }
   case "$p" in ''|master|*[!A-Za-z0-9._~-]*) ;; *)
     tmux -L "$SOCK" has-session -t "=$p" 2>/dev/null && ib="$_pdir/$SOCK.$p.inbox" ;;
   esac
-  printf '%s\t%s\tfailed\t%s\n' "$(date +%s)" "$SESSION" "a scheduled prompt not delivered — $1" >> "$ib" 2>/dev/null || true
-  rm -f "$MARK" 2>/dev/null
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$SESSION" "$1" "$(printf '%s' "$2" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$ib" 2>/dev/null || true
+}
+_refuse() {                        # $1 = why. Not sent, and filed
+  _file failed "a scheduled prompt not delivered — $1"
+  _done
   exit 1
 }
 _org_refuse() { _refuse "$ORG_DIALOG_WHY"; }
+
+# ── A QUESTION IS UP: THIS WAITS FOR ITS ANSWER ──────────────────────────────
+# The Enter that ends a paste is a yes to whatever question the pane shows. codex took it so: a
+# "continue" scheduled hours before approved a command nobody had read (0.170). opencode's Enter takes
+# the highlighted answer too. Claude keeps the words in its box and the question with it, so there the
+# prompt sat over a question it had nothing to do with. So on every agent this waits until no question is
+# on the pane, says so once to the session's lead, and only then types.
+#   Waiting, it can still be cancelled: the grid's cancel, a new time, and a stop all end this process
+# by the pid in the marker, and the marker says `held` so that the card goes on showing it.
+#   ONE MENU IS NOT WAITED FOR, and it is the one a prompt is scheduled for most: Claude's own at a usage
+# limit. Nobody is there to answer it, and it stays up past the reset. It is put away with the key that
+# decides nothing (lib/limit-menu.mjs) and the prompt goes in. Should it stay, it is a question like the rest.
+ONEKEY="$ORG_DIALOG_LIB/one-key.mjs"
+LIMIT_MENU_LIB="$ORG_DIALOG_LIB"
+. "$LIMIT_MENU_LIB/limit-menu.sh" 2>/dev/null || limit_menu_away() { :; }
+_menu_stays=""
+_asks() {                          # what the pane asks, on stdout; 1 when it asks nothing
+  [ -n "$_menu_stays" ] || limit_menu_away "$SOCK" "$SESSION" || _menu_stays=1   # tried once, not every pass
+  tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$ORG_DIALOG_LIB/permission-dialog.mjs" --ask 2>/dev/null
+}
+# One of these processes at a time has a claim on the session: 0 when this one has it, 1 when another that
+# still runs does. The pid is on the session itself, so it goes with it. Two that start together both find
+# nothing and both write, so what was written is read back a moment later.
+_claim() {                         # $1 = the claim's name
+  local p i
+  for i in 1 2; do
+    p="$(tmux -u -L "$SOCK" show-options -qv -t "$SESSION" "@fleet_sched_$1" 2>/dev/null)"
+    [ "$p" = "$$" ] && return 0
+    case "$p" in ''|*[!0-9]*) ;; *) case "$(ps -o args= -p "$p" 2>/dev/null)" in *fleet-schedule*) return 1 ;; esac ;; esac
+    [ "$i" = 2 ] && return 0       # no session to write it on, or nobody's
+    tmux -L "$SOCK" set-option -t "$SESSION" "@fleet_sched_$1" "$$" 2>/dev/null || true
+    sleep 0.2
+  done
+}
+# ONE OF THE SAME WORDS WAITS, however often they are scheduled: a command that repeats would otherwise
+# put five of them in the moment somebody answers.
+_only_one() {
+  _claim "$(printf '%s' "$MSG" | cksum | tr -cd '0-9')" && return 0
+  echo "fleet-schedule: '$SESSION' has a question up, and the same prompt already waits behind it" >&2
+  _done
+  exit 0
+}
+_hold() {                          # until the pane asks nothing; its session gone ends it too
+  local ask m
+  while ask="$(_asks)"; do
+    _only_one
+    if [ -z "${CLAUDE_FLEET_SCHED_HELD:-}" ]; then
+      export CLAUDE_FLEET_SCHED_HELD=1
+      _file need-you "a scheduled prompt waits until this is answered — $ask"
+      m="$(_marker)"
+      [ -z "$m" ] || { sed 's/}$/,"held":true}/' "$m" > "$m.$$" 2>/dev/null && mv -f "$m.$$" "$m"; } || rm -f "$m.$$"
+    fi
+    sleep "${CLAUDE_FLEET_SCHED_EVERY:-10}"
+    _org_stop && _org_refuse
+  done
+  _only_one
+  # Different words that waited behind one question all see it go at once, and two pastes in one box are
+  # one message with both in it. They go in one after the other.
+  until _claim turn; do sleep 1; done
+}
 # As fleet-send says it, and for its reason (_paste_refused there): no Enter follows a paste that
 # did not happen.
 _paste_refused() {
@@ -96,6 +169,8 @@ _paste_refused() {
 # only send if the session is still around
 if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   _org_stop && _org_refuse
+  # From the top once it has waited: hours may have passed, and the session can be asleep by now.
+  if _asks >/dev/null; then _hold; exec "$BASH" "$src" "$SOCK" "$SESSION" 0 "$MSG"; fi
   # bracketed paste (multi-line safe) + a beat before Enter, else the Enter lands
   # inside the paste instead of submitting the turn
   # Marked as the fleet's before it is pasted, as fleet-send marks a paste (its _paste_marker
@@ -136,7 +211,19 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   else tmux -L "$SOCK" paste-buffer -p -d -b "$_buf" -t "$SESSION"; fi || _paste_refused
   trap - EXIT HUP INT TERM
   sleep "${CLAUDE_FLEET_SUBMIT_DELAY:-0.5}"
-  _org_stop && _org_refuse
+  # A question can have come up under the words. The Enter goes where the pane, read again, still wants
+  # it (lib/one-key.mjs): with none up, or where Claude says that it sends the words. Otherwise the words
+  # stay in the box and the Enter waits.
+  while :; do
+    _org_stop && _org_refuse
+    case "$(command -v node >/dev/null 2>&1 && node "$ONEKEY" --settle "$SOCK" "$SESSION" --was "- - none -" 2>/dev/null || echo enter)" in
+      enter) break ;;
+      came)  _hold ;;
+      *)     _refuse "its pane could not be read, so the prompt was typed and not submitted" ;;
+    esac
+  done
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
+elif [ -n "${CLAUDE_FLEET_SCHED_HELD:-}" ]; then
+  _refuse "the session closed before its question was answered"
 fi
-rm -f "$MARK" 2>/dev/null
+_done

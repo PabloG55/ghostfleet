@@ -6,6 +6,7 @@ import { Skeleton } from './skeleton.jsx';
 import { render as renderAnsi } from '../ansi.js';   // the phone client's own, not a copy
 import { useFleet, useSlot } from './adapter.jsx';
 import { t, locale } from './i18n.js';
+import { answerWords } from './asked.js';
 import { Icon } from './icon.jsx';
 import { sendsOnEnter, finePointer } from './keys.js';
 import { ToolTabs, ToolPanel } from './terminal.jsx';
@@ -23,7 +24,7 @@ import { SwitchAgent } from './switch.jsx';
 import { markFor, numberOf, nextNumber, insertMark, removeMark, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
-import { permissionOptions } from './permission-labels.js';
+import { permissionNote, permissionOptions, permissionTitle } from './permission-labels.js';
 import { stepLabel, liveLine } from './steps.js';
 import { replyTo, withReply, parseReply, plainOf, quotes } from './reply.js';
 import { useChatDrop } from './filedrop.js';
@@ -36,10 +37,33 @@ const BYPASS_DOCS = 'https://code.claude.com/docs/en/security';
 // position, so a menu Claude reorders or rewords keeps Claude's words rather than putting
 // «Sí, acepto» on "No, exit". Shown only: the button still sends the option's number. Every other
 // menu keeps Claude's words, which the app cannot know the meaning of.
-const BYPASS_ANSWERS = { 'no, exit': 'sess.bypass.no', 'yes, i accept': 'sess.bypass.yes' };
+const SCREEN_ANSWERS = {
+  bypass: { 'no, exit': 'sess.bypass.no', 'yes, i accept': 'sess.bypass.yes' },
+  'default-mode': { 'yes, set auto mode as my default permission mode': 'sess.mode.yes', 'no, keep manual mode': 'sess.mode.no' },
+};
 function answerLabel(prompt, label) {
-  const key = prompt.screen === 'bypass' ? BYPASS_ANSWERS[String(label || '').trim().toLowerCase()] : null;
+  const key = SCREEN_ANSWERS[prompt.screen]?.[String(label || '').trim().toLowerCase()];
   return key ? t(key) : label;
+}
+// WHAT A TOOL CALL IS, APART FROM WHAT IS SAID ABOUT IT (lib/permission-dialog.mjs `parts`). The box used to
+// hold all of it in one run of small type: the command, Claude's own description, its tip about auto mode and
+// "Hook PreToolUse:Bash requires confirmation for this command: … [settings] settings.json to update hooks".
+// The box is what runs and nothing else. Why it is asked stands above it: a sentence of ghostfleet's as it is,
+// anybody else's as a quotation from a rule in the person's own settings, since those words are not the app's.
+// Whatever the server could not place stands under the box, as it was. A server from before `parts`, and a
+// drawing it does not know, get the whole of it in the box.
+const UNCHECKED = 'This session is a ghost, and whether this spends money could not be checked.';   // hooks/fleet-telegram-guard.sh
+function CallParts({ prompt }) {
+  const { parts } = prompt;
+  if (!parts) return prompt.command ? <pre class="ask-cmd">{prompt.command.replace(/╌+/g, '').trim()}</pre> : null;
+  const { command, about, reason, extra } = parts;
+  return <>
+    {reason ? <p class="ask-why">{reason.ours ? (reason.text === UNCHECKED ? t('sess.why.unchecked') : reason.text)
+      : reason.text ? t('sess.why.rule', { text: reason.text }) : t('sess.why.ruleOnly')}</p> : null}
+    {about ? <p class="ask-about">{about}</p> : null}
+    {command ? <pre class="ask-cmd">{command}</pre> : null}
+    {extra ? <p class="ask-extra">{extra}</p> : null}
+  </>;
 }
 // `ghost`: the ghost's name, when this is a ghost's chat (its words say whose rules apply).
 // `said`: why the last answer did not go in, in the page's words (SessionView `refused`), drawn in
@@ -63,7 +87,7 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
   if (prompt.kind === 'permission' && prompt.signin) {
     return (
       <div class="ask permission">
-        <div class="ask-head"><b>{prompt.tool || t('sess.aTool')}</b></div>
+        <div class="ask-head"><b>{permissionTitle(prompt, t)}</b></div>
         {prompt.command ? <pre class="ask-cmd">{prompt.command}</pre> : null}
         <p>{t('sess.signinOwnerOnly', { server: prompt.server || t('sess.aTool') })}</p>
       </div>
@@ -72,17 +96,18 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
   if (prompt.kind === 'permission') {
     return (
       <div class="ask permission">
-        <div class="ask-head"><b>{prompt.tool || t('sess.aTool')}</b></div>
-        {prompt.command ? <pre class="ask-cmd">{prompt.command.replace(/╌+/g, '').trim()}</pre> : null}
+        <div class="ask-head"><b>{permissionTitle(prompt, t)}</b></div>
+        <CallParts prompt={prompt} />
         <div class="ask-opts">
           {/* Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js). */}
-          {permissionOptions(prompt.options, t).map(o => (
+          {permissionOptions(prompt.options, t, prompt.tool).map(o => (
             <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${o.kind}`} onClick={() => onAnswer(String(o.n), false)}>
-              <span class="n">{o.n}</span><span><b>{o.text}</b></span>
+              <span class="n">{o.n}</span><span><b>{o.what ? o.said : o.text}</b>{o.what ? <>{' '}<code>{o.what}</code></> : null}</span>
             </button>
           ))}
         </div>
         {saidLine}
+        {permissionNote(prompt, t) ? <p class="muted small">{permissionNote(prompt, t)}</p> : null}
         <p class="muted small">{t('sess.checkCmd')}</p>
       </div>
     );
@@ -101,7 +126,7 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
       {prompt.screen === 'bypass' ? <>
         <p class="ask-q">{ghost ? t('sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent')}</p>
         <p class="muted small"><a href={BYPASS_DOCS} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('sess.bypass.more')}</a></p>
-      </> : <p class="ask-q">{prompt.question}</p>}
+      </> : <p class="ask-q">{prompt.screen === 'default-mode' ? t('sess.mode.ask') : prompt.question}</p>}
       {prompt.typing ? (
         <form class="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onAnswer(typed.trim(), false); }}>
           <input class="grow" disabled={busy} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} placeholder={t('sess.yourAnswer')} autoFocus />
@@ -116,6 +141,10 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           ))}
         </div>
       )}
+      {/* "MAKE AUTO MODE YOUR DEFAULT PERMISSION MODE?": what that mode is, in plain words, under the two answers.
+          Its Yes is written into the person's settings, for every session they start from then on, and Claude's
+          own label says neither. */}
+      {prompt.screen === 'default-mode' ? <p class="muted small">{t('sess.mode.what')}</p> : null}
       {saidLine}
     </div>
   );
@@ -1308,10 +1337,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     // (PromptCard `said`), and the answers are offered again (busy ends with this call).
     // fleet-answer's own sentence is about arrows, Enter and a session name, in English, under a
     // sheet that asked in Spanish; the server marks the cases worth telling apart: a menu that
-    // did not move to the answer (`unmoved`), one that went in with the same question still there after
-    // it (`unknown`), and the rest is that it did not reach Claude. The
-    // pane is read again, so the card shows what Claude shows now.
-    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : e.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused')); pane.reload(); }
+    // did not move to the answer (`unmoved`), one the server itself refused, and for anything else that
+    // nobody can tell whether it was taken (asked.js). The pane is read again, so the card shows what
+    // Claude shows now.
+    else if (tool === 'fleet_answer') { setAnswerSaid(t(answerWords(e))); pane.reload(); }
     else toast(e.message, 'bad');
   };
   // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and
@@ -1535,7 +1564,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
               More at the end. The branch, the PR, the label, the schedule, the agent and a pending
               switch are at the top of More (.menu-info). A stack's column (embedded) has no name
               of its own, so its line still holds them.
-                The state's width is the card's to say ("Interrupted" is half as wide again as
+                The state's width is the card's to say ("Unfinished" is half as wide again as
               "Ready"), so nothing the header draws stands after it but the free space. */}
           <span class="sess-meta">
             {shaped ? <span class="sk sk-ghost-row" role="status" aria-label={t('common.loading')}>
