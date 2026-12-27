@@ -475,8 +475,12 @@ async function settings() {
     if (size[0] >= 900) await room(size, 6, { secrets: 1500, connect: 1500, push: 200, hosts: 200 }, 'settings index', async (o) => {
       await sleep(400);
       await o.tap('.settings-index button', 'About');
-      await sleep(2200);
-      is('the index, pressed for a panel not yet drawn, lands on it when it is', true, await o.b.evaluate(() => { const p = [...document.querySelectorAll('.settings-body > section')].at(-1), r = p.getBoundingClientRect(); return getComputedStyle(p).visibility === 'visible' && r.top >= 0 && r.top < innerHeight; }));
+      // Waited for, and then still there: the reads and the smooth scroll take as long as the runner does,
+      // and a fixed 2.2 s was once not enough. A page that lands and is pushed away again is red here too.
+      const landed = () => o.b.evaluate(() => { const p = [...document.querySelectorAll('.settings-body > section')].at(-1), r = p.getBoundingClientRect(); return getComputedStyle(p).visibility === 'visible' && r.top >= 0 && r.top < innerHeight; });
+      await o.wait(landed, 9000);
+      await sleep(700);
+      is('the index, pressed for a panel not yet drawn, lands on it when it is', true, await landed());
     });
   }
 }

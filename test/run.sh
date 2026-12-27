@@ -29363,7 +29363,9 @@ if command -v caffeinate >/dev/null 2>&1 || command -v systemd-inhibit >/dev/nul
   i=0; while [ "$i" -lt 40 ] && ! grep -q 'awake:' "$SV/log.awakeoff" 2>/dev/null; do i=$((i+1)); sleep 0.2; done
   is "CLAUDE_FLEET_AWAKE=off holds none" "0" \
      "$( (pgrep -f "caffeinate .*-w $bpid" >/dev/null 2>&1 || pgrep -f "systemd-inhibit .*awake-$bpid " >/dev/null 2>&1) && echo 1 || echo 0)"
-  kill $bpid 2>/dev/null
+  # Not a bare kill: the next group starts its daemon on this very port, at once, and one that was not yet
+  # gone left it with EADDRINUSE and a red about web/ (seen once on a CI runner).
+  serve_stop
 else
   skip "fleet-serve inhibitor" "no caffeinate or systemd-inhibit on this platform"
 fi
