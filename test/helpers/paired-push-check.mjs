@@ -4,6 +4,7 @@
 //
 //     node test/helpers/paired-push-check.mjs [root]     one "name <US> want <US> got" row each
 import './isolated.mjs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -11,6 +12,7 @@ const ROOT = path.resolve(process.argv[2] || path.join(path.dirname(fileURLToPat
 const is = (name, want, got) => console.log([name, JSON.stringify(want), JSON.stringify(got)].join('\x1f'));
 const tried = (f) => { try { return f(); } catch (e) { return String(e); } };
 const PP = await import(pathToFileURL(path.join(ROOT, 'lib', 'paired-push.mjs')).href);
+const [SC, PA, PR] = await Promise.all(['fleet-scan', 'permission-asks', 'projects'].map(n => import(pathToFileURL(path.join(ROOT, 'lib', `${n}.mjs`)).href)));
 const FS = await import(pathToFileURL(path.join(ROOT, 'bin', 'fleet-serve.mjs')).href);
 
 // ── what goes ───────────────────────────────────────────────────────────────
@@ -42,6 +44,23 @@ is('a lead without a list is no lead', 0, one({ leads: [{ ...lead(), items: 'k1'
 is('a dialog has a place and a digest, and a word about its lead that is known or none', [['d1', 'landed'], ['d2', '']], one({ asks: [{ ...S, id: 'd1', lead: 'landed' }, { ...S, id: 'd2', lead: 'maybe' }, { ...S, id: 'a b' }, { ...S, id: 'd3', slot: 4 }] }).asks.map(a => [a.prompt.fingerprint, a.lead]));
 is('a longer list than any machine sends is cut', [PP.MOST.sessions, PP.MOST.items, PP.MOST.asks], ((r) => [r.rows.length, r.held.rows.length, r.asks.length])(one({ sessions: Array(900).fill(S), leads: [lead(Array(900).fill('k'))], asks: Array(900).fill({ ...S, id: 'd' }) })));
 is('a machine of an older version says none of it, and that is no error', [0, 0, 0, 0], [undefined, null, 'x', {}].map(j => tried(() => { const r = one(j); return r.rows.length + r.asks.length + r.held.rows.length + r.held.socks.size; })));
+
+// ── NOT READ IS NOT NOTHING ─────────────────────────────────────────────────
+is('of what a machine could not read, only a half that has a name counts', [['push', 'ghosts'], [], [], []], [['push', 'x', 5, 'ghosts'], 'push', undefined, 5].map(v => tried(() => [...PP.cleanUnread(v)])));
+{ const d = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'gf-ppc-')), put = (n, v) => fs.writeFileSync(path.join(d, n), v), look = (f, dirs) => { const m = []; f(dirs, e => m.push(e.code)); return m; };
+  fs.mkdirSync(path.join(d, 'ok')); put('ok/a.json', '{"sock":'); put('file', 'x'); fs.mkdirSync(path.join(d, 'rec', 'x.json'), { recursive: true });
+  is('a folder or a record that is there and cannot be read is told to the one that asked', [['ENOTDIR'], ['EISDIR'], ['ENOTDIR'], ['EISDIR']], [SC.scanStatus, SC.masterRecords].flatMap(f => [look(f, [path.join(d, 'file')]), look(f, [path.join(d, 'rec')])]));
+  is('...and one that does not exist, or is being written, is neither', [[], []], [SC.scanStatus, SC.masterRecords].map(f => look(f, [path.join(d, 'none'), path.join(d, 'ok')])));
+  is('a project whose setting cannot be read is not shared, and one with no setting is', ['hide', 'hide', 'share'], [PR.pairFor(path.join(d, 'file'), 'cf-x').mode, (fs.mkdirSync(path.join(d, 'ok', 'cf-x.pair')), PR.pairFor(path.join(d, 'ok'), 'cf-x').mode), PR.pairFor(path.join(d, 'ok'), 'cf-y').mode]);
+  fs.rmSync(d, { recursive: true }); }
+{ const pane = fs.readFileSync(new URL('../fixtures/claude-permission-bash.txt', import.meta.url), 'utf8'), cache = new Map(), projectOf = new Map([['cf-toolbox', 'toolbox']]);
+  let reads = 0, fails = false;
+  const at = async (t, ts) => (await PA.collectAsks([row('cf-toolbox', 'w1', 'need-you', { ts })], { projectOf, cache, now: t, keep: true, reread: r => PP.goodFor(r.ts, t), capture: async () => { reads++; return fails ? null : pane; } })).length;
+  const first = await at(1000, 1000); fails = true; const kept = [await at(1030, 1000), await at(1031, 1000)]; fails = false;
+  is('a pane that cannot be read has not closed its dialog', [1, [1, 1]], [first, kept]);
+  reads = 0; for (let t = 5000; t < 8600; t += 3) await at(t, 5000);
+  is('a dialog that stands for an hour is read 14 times, asked every three seconds', 14, reads);
+  reads = 0; await at(8601, 8600); await at(8602, 8602); is('...and at once when its record changes, a second after the last reading too', 2, reads); }
 
 // ── the rules there are, over those rows ────────────────────────────────────
 { const state = new Map(), at = (status, silent) => FS.pushEvents(status ? one({ sessions: [{ ...S, status }] }).rows : [], { state, silent: new Set(silent ? ['vm'] : []) }).map(e => `${e.kind} ${e.project}`);

@@ -632,7 +632,7 @@ fleet-project set scratch pair default           # back to the profile's default
 - Stored beside the project's other settings: `<fleet-dir>/<sock>.pair`, and the profile's
   default in `<fleet-dir>/pair.default`. A value this version does not know reads as `hide`, so
   a later version can name machines one by one without an older one sharing a project with all
-  of them.
+  of them. So does a value that is there and cannot be read.
 
 **The credential.** Pairing leaves two secrets on each side, one per direction. Each side
 signs with the secret it uses to call the other, and checks the other's requests with the
@@ -1621,6 +1621,16 @@ with the subscription runs the rules of this section over those rows as over its
 window, the burst, the workers' switch and "already answered" count for them too. Its first look at a machine
 is a baseline. A machine that does not answer has said nothing: its last state is kept, and nothing rings
 again when it is back.
+
+**Not read is not nothing.** When that machine cannot read its own sessions, its dialogs or its ghosts just
+now, the answer says so in `unread`, one word for each and never whose or why, and the other machine keeps
+what it knew of that half. It reads the same whether or not anything there is private. The dialogs have 1.5
+seconds of the 5 the whole answer has, so slow panes never cost it the sign-ins. A file that stays unreadable
+keeps that half silent for five minutes and no longer.
+
+**What it costs the machine that is asked**, every three seconds: its status files are read again, and no
+process is started while nothing waits. The pane of a session that waits is read when its record changes, for a
+minute after, and then every five minutes.
 
 - **A project kept from paired machines** sends neither its name nor a count, and a machine that keeps all
   of them reads like one where nothing runs. Ghosts cross only where they are shared.

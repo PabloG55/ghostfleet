@@ -203,7 +203,8 @@ they were. See [docs/mobile.md](docs/mobile.md#to-a-native-app-through-apple).
 a session, a lead or a permission dialog that waited on the other one rang nowhere. Now they ring by the same
 rules, in the web app and in a native one, and a tap opens the session where it runs. Only names and "it waits"
 cross, never what is asked, and nothing of a project you keep from paired computers. A phone subscribed on both
-is told once when they can tell it is one phone. Both computers need this version. See
+is told once when they can tell it is one phone. Both computers need this version. A project's "keep from paired
+computers" setting that cannot be read now counts as set. See
 [docs/mobile.md](docs/mobile.md#for-the-sessions-of-a-paired-machine).
 
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that

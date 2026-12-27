@@ -2600,13 +2600,13 @@ let L = null, ledgerWhy = '';
 try { L = await import('../mods/ghostfleet/hooks/ledger.js'); }
 catch (e) { ledgerWhy = `the mod's ledger.js could not be loaded (${String(e && e.message || e).split('\n')[0]})`; }
 const ledgerCache = new Map();    // ledger path -> { st, l }
-export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
+export function heldScan(list, nowMs = Date.now(), cache = ledgerCache, missed = undefined) {
   const bySock = new Map(list.map(t => [t.sock, t]));
   // `led`: the sockets whose lead has a ledger to read. `socks` is every lead there is.
   const rows = [], socks = new Set(), led = new Set(), live = new Set();
   if (!L) return { rows, socks, led };
   const { ledgerFile, parseLedger, forYouItems } = L;
-  for (const m of masterRecords(scanDirs(list))) {
+  for (const m of masterRecords(scanDirs(list), missed)) {
     const t = bySock.get(m.sock);
     if (!t) continue;
     socks.add(m.sock);
@@ -2617,7 +2617,7 @@ export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
     let hit = cache.get(file);
     if (!hit || hit.st !== st) {
       let text;
-      try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+      try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (missed && e.code !== 'ENOENT') missed(e); continue; }
       hit = { st, l: parseLedger(text) };
       cache.set(file, hit);
     }
@@ -2674,10 +2674,10 @@ function shownToPhone() {
 const askCache = new Map();
 const askSeen = new Map();
 const askWait = new Map();        // the workers' dialogs whose lead has not been heard to be told
-export async function fleetAsks(list = shownToPhone(), rows = scanFleet(), cache = askCache) {
+export async function fleetAsks(list = shownToPhone(), rows = scanFleet(), cache = askCache, more = {}) {
   const bySock = new Map(list.map(t => [t.sock, t]));
   const projectOf = new Map(list.map(t => [t.sock, t.name]));
-  return PA.collectAsks(rows, { projectOf, cache, now: now(),
+  return PA.collectAsks(rows, { projectOf, cache, now: now(), ...more,
     capture: async (sock, slot) => { const t = bySock.get(sock); if (!t) return null; const r = await paneCapture(t, slot, 0); return r.error ? null : r.pane; } });
 }
 
@@ -3026,10 +3026,13 @@ async function loginPushEvents() {
   const low = lowDisks(shownToPhone());
   for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
   // What the ghosts there wait on their owner for, by the same rule about a machine that did not answer.
-  peerRequests = { silent, rows: (fan || []).flatMap(({ peer, r }) => (r.status === 200 ? GA.cleanRows(r.json?.ghosts, peer.key) : [])), hosts: (fan || []).map(f => f.peer.key) };
+  // What a machine that did answer could not read (PP.HALVES) is kept in the same way, that half alone.
+  const unread = new Map((fan || []).filter(f => f.r.status === 200).map(({ peer, r }) => [peer.key, PP.cleanUnread(r.json?.unread)]));
+  const without = (half) => new Set([...silent, ...[...unread].filter(([, u]) => u.has(half)).map(([k]) => k)]);
+  peerRequests = { silent: without('ghosts'), rows: (fan || []).flatMap(({ peer, r }) => (r.status === 200 ? GA.cleanRows(r.json?.ghosts, peer.key) : [])), hosts: (fan || []).map(f => f.peer.key) };
   // Its sessions, its leads' items and its dialogs, and the devices it rings itself (lib/paired-push.mjs).
-  const said = (fan || []).filter(f => f.r.status === 200).map(({ peer, r }) => ({ key: peer.key, ...PP.incoming(r.json?.push, peer.key), rings: PP.cleanDevices(r.json?.rings) }));
-  peerPush = { silent, said };
+  const said = (fan || []).filter(f => f.r.status === 200).map(({ peer, r }) => ({ key: peer.key, ...PP.incoming(r.json?.push, peer.key), noAsks: unread.get(peer.key).has('push') || unread.get(peer.key).has('asks'), rings: PP.cleanDevices(r.json?.rings) }));
+  peerPush = { silent, unread: without('push'), said };
   return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
           ...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
           ...orgEventsFrom(stopped, orgSeen, silent)];
@@ -3113,14 +3116,15 @@ export function loginEventsFrom(items, seen, saidByGhost = new Set(), { signinPa
 // ── A PAIRED MACHINE'S SESSIONS RING HERE TOO (lib/paired-push.mjs) ───────────────────────────
 // The phone is subscribed on one machine and the sessions run on both. That machine's rows come with its
 // sign-ins (loginPushEvents), and the rules above run over them.
-let peerPush = { silent: new Set(), said: [] };
+//   `silent` gave no answer; `unread` is those and the ones that could not read their own sessions.
+let peerPush = { silent: new Set(), unread: new Set(), said: [] };
 let peerLeft = [];                                                    // left to the other machine: PP.recheck
 const peerState = new Map(), peerWaiting = new Map(), peerAsks = new Map(), peerHoldLook = GA.createLook();
 const statusOf = (k) => pushState.get(k) ?? peerState.get(k);
 function peerForget() { peerState.clear(); peerWaiting.clear(); peerAsks.clear(); peerHoldLook.clear(); peerLeft = []; }
 function pairedEvents({ filtering, worker, requests, grace }) {
-  const { silent, said } = peerPush, events = pushEvents(said.flatMap(p => p.rows), { state: peerState, silent });
-  events.push(...waitingEvents({ rows: said.flatMap(p => p.held.rows), socks: new Set(said.flatMap(p => [...p.held.socks])) }, peerWaiting, silent));
+  const { silent, unread, said } = peerPush, events = pushEvents(said.flatMap(p => p.rows), { state: peerState, silent: unread });
+  events.push(...waitingEvents({ rows: said.flatMap(p => p.held.rows), socks: new Set(said.flatMap(p => [...p.held.socks])) }, peerWaiting, unread));
   // A DIALOG THERE CANNOT BE ANSWERED FROM HERE (no fleet_answer in PAIR_VERBS, and /api/asks is not for a
   // paired machine), so it is a need-you and not "open to approve". The session's own need-you, when both
   // are news in one scan, is that same thing.
@@ -3128,6 +3132,7 @@ function pairedEvents({ filtering, worker, requests, grace }) {
   for (const k of [...peerAsks.keys()]) if (!silent.has(k) && !said.some(p => p.key === k)) peerAsks.delete(k);
   for (const p of said) {
     if (!peerAsks.has(p.key)) peerAsks.set(p.key, { seen: new Map(), wait: new Map() });
+    if (p.noAsks) continue;
     const { seen, wait } = peerAsks.get(p.key), at = new Map(p.asks.map(a => [`${a.sock}/${a.session}`, a]));
     const news = PA.askEvents(p.asks, seen).map(({ tool, ...e }) => ({ ...e, kind: 'needs-you', host: p.key, addr: at.get(`${e.sock}/${e.session}`).addr, ...(p.rows.some(r => r.ghost && r.sock === e.sock) ? { ghost: true } : {}) }));
     events.push(...news.filter(e => !rang.has(`needs-you/${e.sock}/${e.session}`)));
@@ -3135,7 +3140,7 @@ function pairedEvents({ filtering, worker, requests, grace }) {
   }
   // For a browser, a held act of a ghost there is what one of a ghost here is. The app has it from tellRequests.
   const holds = requests.rows.filter(r => r.host && r.what === 'hold');
-  events.push(...peerHoldLook.next(holds, { now: now(), silent, hosts: said.map(p => p.key) })
+  events.push(...peerHoldLook.next(holds, { now: now(), silent: peerRequests.silent, hosts: said.map(p => p.key) })
     .map(r => ({ kind: 'needs-you', ghostHold: GA.keyOf(r), request: r, host: r.host, sock: `${r.host}/ghosts`, session: r.ghost,
                  project: `${ghosts.projectName()} on ${r.host}`, addr: P.joinAddr(ghosts.projectName(), r.host) })));
   return events;
@@ -3162,14 +3167,42 @@ function ringsHere() {
     }).filter(d => d && (d.app || d.from)).slice(0, PP.MOST.devices);
   } catch { return []; }
 }
-const pairAskCache = new Map(), pairLedgerCache = new Map();
+// What waits here for the one that asks, and which halves of it could not be read (PP.HALVES). Whether the
+// ghosts are shared is set in the same folders, so without them nothing can be said of the ghosts either.
+//   FOR FIVE MINUTES AND NO LONGER: a file that nobody will ever be able to read must not keep a whole machine
+// silent. After that, what can be read is the answer.
+const pairAskCache = new Map(), pairLedgerCache = new Map(), BLIND = 300;
+let blindSince = 0;
 async function pushFacts(shown) {
+  let missed = null;
+  const blind = (e) => {
+    if (!blindSince) { blindSince = now(); log('push: could not read what waits here for a paired machine:', e.message); }
+    return now() - blindSince < BLIND;
+  };
   try {
-    const rows = scanFleet(), dirs = fleetDirs();
+    const dirs = fleetDirs(), note = (e) => { missed ||= e; }, rows = scanStatus(dirs, note), held = heldScan(shown, Date.now(), pairLedgerCache, note);
+    if (!missed) blindSince = 0; else if (blind(missed)) return { push: null, unread: ['push', 'ghosts'] };
     let ghostSock = ''; try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
-    const asks = (await fleetAsks(shown, rows, pairAskCache)).map(a => ({ ...a, lead: PA.leadWake(dirs, a) }));
-    return PP.outgoing({ rows, shown, ghostSock, held: heldScan(shown, Date.now(), pairLedgerCache), asks });
-  } catch (e) { log('push: could not tell a paired machine what waits here:', e.message); return null; }
+    const asks = await pairAsks(shown, rows);
+    return { push: PP.outgoing({ rows, shown, ghostSock, held, asks: (asks || []).map(a => ({ ...a, lead: PA.leadWake(dirs, a) })) }), unread: asks ? [] : ['asks'] };
+  } catch (e) { return { push: null, unread: blind(e) ? ['push', 'ghosts'] : [] }; }
+}
+// THE DIALOGS HAVE A TIME OF THEIR OWN. Each is a process that reads a pane, and the machine that asks waits
+// 5 s for the whole answer: a few slow panes would lose it the sign-ins and the disks too. Past the time they
+// are not read (null), and the look goes on: the next answer finds what it read. One look at a time, or a slow
+// machine would start the same captures again every three seconds.
+const ASKS_WAIT = 1500, LATE = Symbol('late');
+let pairLook = null;
+async function pairAsks(shown, rows) {
+  let timer;
+  const up = new Promise(r => { timer = setTimeout(r, ASKS_WAIT, LATE); });
+  try {
+    if (pairLook && await Promise.race([pairLook, up]) === LATE) return null;
+    pairLook = fleetAsks(shown, rows, pairAskCache, { keep: true, reread: r => PP.goodFor(r.ts, now()) })
+      .catch((e) => { log('push: the dialogs here could not be read:', e.message); return null; }).finally(() => { pairLook = null; });
+    const got = await Promise.race([pairLook, up]);
+    return got === LATE ? null : got;
+  } finally { clearTimeout(timer); }
 }
 
 // ── WHAT A GHOST ASKS OF HIM, ON A NATIVE APP (lib/ghost-alerts.mjs) ───────────────────────────
@@ -6160,12 +6193,12 @@ async function api(req, res, url, ip) {
     // WHAT THE GHOSTS HERE WAIT ON HIM FOR, to a paired machine's push watch and to nobody else: an id, a
     // name, which of two kinds, and when. A machine that keeps its ghosts from the other leaves the field
     // out, and so does one with nothing open: the two must read the same.
+    //   ...and, for the same reader and by the same rule, its sessions, leads and dialogs as facts, the devices
+    // this machine rings itself, and what of all this it could not read just now.
+    const { push = null, unread = [] } = fresh ? await pushFacts(shown) : {}, rings = fresh ? ringsHere() : [];
     let asked = [];
-    if (fresh) try { if (ghostsShared(req)) asked = ghosts.openRequests(); } catch {}
-    // ...and, for the same reader and by the same rule, its sessions, leads and dialogs as facts, and the
-    // devices this machine rings itself.
-    const push = fresh ? await pushFacts(shown) : null, rings = fresh ? ringsHere() : [];
-    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}), ...(push ? { push } : {}), ...(rings.length ? { rings } : {}),
+    if (fresh && !unread.includes('ghosts')) try { const open = ghosts.openRequests(); if (ghostsShared(req)) asked = open; } catch { unread.push('ghosts'); }
+    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}), ...(push ? { push } : {}), ...(rings.length ? { rings } : {}), ...(unread.length ? { unread } : {}),
       stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 

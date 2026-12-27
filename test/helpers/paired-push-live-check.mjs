@@ -24,7 +24,7 @@ if (!HALF) {
   process.stdout.write(done.map(d => d.out).join(''));
   process.exitCode = done.some(d => d.code !== 0) ? 1 : 0;
 } else {
-const { FROM, ROOT, T, apple, is, sleep, until, read, put, now, later, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
+const { FROM, T, apple, is, sleep, until, read, put, now, later, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
 
 const SECRET = 'pay the acme-web invoice', APP = 'a1'.repeat(32), LAPTOP = 'com.example.app', VM = 'com.example.vm';
 const rec = (h, project, slot, status, more = {}) => put(path.join(h.fleet, `${project}-${slot}.json`), JSON.stringify({ session_id: `${project}-${slot}`, sock: `cf-${project}`, slot, cwd: '/x', status, ts: now(), ...more }));
@@ -37,6 +37,11 @@ const hold = (h, slug) => { const id = (++holds).toString(16).padStart(12, 'a');
 try {
   desk(false);
   const A = await host('laptop', ['acme-api']), B = await host('vm', ['toolbox', 'billing-svc']);
+  // The vm's tmux: slow at the capture of a dialog (paneCapture's, by its -e) while SLOW is there, and it
+  // notes each one. The sign-ins' own look has another capture, and is left alone.
+  const SLOW = path.join(T, 'slow'), READS = path.join(T, 'reads'), real = spawnSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).stdout.trim();
+  put(path.join(T, 'shim', 'tmux'), `#!/bin/sh\ncase " $* " in *" capture-pane -p -e "*) echo r >> '${READS}'; [ -e '${SLOW}' ] && sleep 6;; esac\nexec '${real}' "$@"\n`);
+  fs.chmodSync(path.join(T, 'shim', 'tmux'), 0o755); B.env.PATH = `${path.join(T, 'shim')}:${B.env.PATH}`;
   for (const h of [A, B]) h.ghost(h === A ? 'swift-wren' : 'amber-otter');
   await Promise.all([A.start(), B.start()]);
   const phone = await client(A, 'phone'), tablet = await client(A, 'tablet'), watch = await pair(A, B);
@@ -95,13 +100,31 @@ try {
   is('a session of a private project rings nowhere', [[], []], both(await rang(0, 2500)));
 
   // ── a permission dialog, drawn by a real pane ─────────────────────────────
-  const dialog = path.join(ROOT, 'test', 'fixtures', 'claude-permission-bash.txt');
+  const dialog = fileURLToPath(new URL('../fixtures/claude-permission-bash.txt', import.meta.url));
   tmux('-L', 'cf-toolbox', '-f', '/dev/null', 'new-session', '-d', '-s', 'old-one', '-x', '110', '-y', '50', `cat '${dialog}'; sleep 600`);
   await until(() => /Do you want/.test(tmux('-L', 'cf-toolbox', 'capture-pane', '-p', '-t', 'old-one').stdout)); rec(B, 'toolbox', 'old-one', 'need-you');
   const w3 = await until(async () => { const w = await watch(); return w.push?.asks.length ? w : null; }), r4 = await rang();
   is('a dialog that comes up in a session that already waited rings as a need-you, and not as one to approve here', [['laptop: old-one needs you, toolbox on vm'], ['needs-you: old-one, toolbox on vm']], both(r4));
   is('...and crosses as the fact, with no command and no tool', [['id', 'lead', 'project', 'slot', 'sock'], true], [Object.keys(w3?.push.asks[0] || {}).sort(), digest.test(w3?.push.asks[0]?.id)]);
   is('...once, however long it stands there', [[], []], both(await rang(0, 2500)));
+
+  // ── what could not be read is not nothing ─────────────────────────────────
+  const reads = () => read(READS).split('\n').length, n0 = reads(); await sleep(4000);
+  is('a dialog that stands is not read again for every answer', true, reads() - n0 <= 1);
+  put(SLOW, 'x'); rec(B, 'toolbox', 'w1', 'need-you'); const t0 = Date.now(), slow = await watch(), took = Date.now() - t0;
+  is('panes that are slow to read cost the answer nothing but the dialogs', [true, ['asks'], true, true], [Array.isArray(slow.items), slow.unread, slow.push?.sessions.length > 5, took < 4000]);
+  const r5 = both(await rang(1, 2000)); fs.rmSync(SLOW); const r6 = both(await rang(0, 9000));
+  is('...the session still rings, and the dialog that stood there does not ring again, then or after', [[['laptop: w1 needs you, toolbox on vm'], ['needs-you: w1, toolbox on vm']], [[], []]], [r5, r6]);
+  fs.mkdirSync(path.join(B.fleet, 'torn.json')); const torn = await watch();
+  for (const p of ['toolbox', 'ghosts']) put(path.join(B.fleet, `cf-${p}.pair`), 'hide\n'); const priv = await watch(); for (const p of ['toolbox', 'ghosts']) fs.rmSync(path.join(B.fleet, `cf-${p}.pair`));
+  const says = (w) => ['push', 'ghosts', 'unread'].map(k => w[k] ?? null);
+  is('a machine that cannot read its sessions says so, and the same with all of them private', [[null, null, ['push', 'ghosts']], [null, null, ['push', 'ghosts']]], [says(torn), says(priv)]);
+  fs.rmdirSync(path.join(B.fleet, 'torn.json')); is('...and what waited there all along is not news after it', [[], []], both(await rang(0, 2500)));
+  // The whole folder: every session is out of its sight, and one of them comes to need him meanwhile.
+  fs.renameSync(B.fleet, `${B.fleet}.away`); fs.writeFileSync(B.fleet, ''); const blind = await watch(); await sleep(2500);
+  fs.rmSync(B.fleet); const back = `${B.fleet}.away`; put(path.join(back, 'toolbox-w2.json'), JSON.stringify({ session_id: 'toolbox-w2', sock: 'cf-toolbox', slot: 'w2', cwd: '/x', status: 'need-you', ts: now() })); fs.renameSync(back, B.fleet);
+  is('...and still answers the rest when its whole folder is out of its sight', [true, ['push', 'ghosts']], [Array.isArray(blind.items), blind.unread]);
+  is('what came to need him meanwhile rings when it can read again, and nothing that stood there does', [['laptop: w2 needs you, toolbox on vm'], ['needs-you: w2, toolbox on vm']], both(await rang(1, 2500)));
 
   // ── read on its own machine only ──────────────────────────────────────────
   const local = (h, project) => { h.ghost(h === A ? 'swift-wren' : 'amber-otter', m => { m.crashed = { at: now(), n: 3, tail: [] }; m.signin = { at: now(), why: 'x' }; }); fs.appendFileSync(path.join(h.fleet, `cf-${project}.needyou.undelivered`), 'x\n'); };
@@ -116,6 +139,8 @@ try {
   await B.stop(); await sleep(2500); await B.start(); rec(B, 'toolbox', 'late', 'need-you');
   is('a machine that was away rings for what is new and for nothing that stood there', [['laptop: late needs you, toolbox on vm'], ['needs-you: late, toolbox on vm']], both(await rang(1, 2500, 12000)));
 
+  fs.mkdirSync(path.join(B.fleet, 'torn.json')); await sleep(2500); await later(301); rec(B, 'toolbox', 'w3', 'need-you');
+  is('a file that nobody can ever read keeps a machine silent for five minutes and no longer', ['laptop: w3 needs you, toolbox on vm'], both(await rang(1, 2000))[0]);
   } else {
   // ── the phone subscribed on both ──────────────────────────────────────────
   const phoneB = await client(B, 'phone'), tabletB = await client(B, 'tablet');
