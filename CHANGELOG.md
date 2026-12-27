@@ -218,6 +218,34 @@ all the memory is ended by itself and your ghosts go on; if it was a page, the g
 that hangs is started again within minutes, and holds up nobody else's. On the server: `host/gvisor.sh install`,
 then `host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
 
+**On a Team server with spaces, people can come in with a code you say aloud.** Until now each person needed a link
+made for them by name. In Administration → Users, **Make a code** gives ten letters like `GP7CX-WRD4R`: you say how
+many people it lets in and for how long, and Share sends it with a link that already carries it. Whoever opens the
+page signed out now sees two ways in, a passkey or **I have a code**. They read what they need before they start (a
+paid Claude plan of their own), give a name, make a passkey and land in their own space. The list says who came in with
+each code, and **Turn off** ends it. `GFW_MAX_PEOPLE` says how many people the server holds; when it is full a good
+code is not used up. It is on the console too: `make-code`, `codes`, `code-off`.
+
+**A Team server can be for people, and not for a company.** `npx ghostfleet-cli install --hosted` is for a server
+you run for others. People come in only with a code you give, there is no Invite, and nothing on it speaks of a
+company or shows one person to another. Each deletes their own account and everything in their space from Settings,
+or on the page `/delete`. With `--relay-domain` the relay gets a name of its own on the same machine, and with
+`--old-domain` the computers that joined at the name before go on working. Docker starts no space there before the
+firewall is up, not at a restart of the machine either, and the system's log keeps 30 days.
+
+**Somebody with no computer can sign up in the phone app.** On such a server the app takes the code and a name, the
+server makes the space, and the phone pairs with it over the relay as it does with a computer. Whoever loses their
+phone gets a code for a new one from you, and the old one is out once the new one is in. A ghost's own browser is
+turned on from the app too, since it takes a passkey the space knows; the page says so where the switch is.
+
+**An upgrade of a Team server no longer takes its firewall down for a moment.** It was removed and loaded again with
+everybody's space running, and at a restart of the machine Docker started the spaces before it was there. Now it is
+replaced in one step, and loaded before Docker.
+
+**Administration says which way to close somebody's space.** Deactivate keeps what is in it for 30 days and can be
+undone; Delete now keeps nothing and is only for who asked for it. Each says so beside its button. On a phone, the
+page no longer gets wider than the screen once somebody is deactivated.
+
 **The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
 attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a
 server run from the repository had it.

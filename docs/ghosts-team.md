@@ -71,7 +71,7 @@ Paths below are on the VM. `ROOT` is the installed release, `/opt/ghostfleet/cur
 | Firewall table | `ee/ghosts-team/net/` | root, oneshot | sub-lead |
 | Space image, entry, gate | `ee/ghosts-team/space/` | the person's uid, in the container | sub-lead |
 | Team server: spaces relay | `ee/team/server/spaces.mjs` | `ghostfleet` | sub-lead |
-| Team server: people (invites, passkeys, leave, usage) | `ee/team/server/people.mjs`, `passkey.mjs` | `ghostfleet` | worker `gt-people` |
+| Team server: people (invites, codes, passkeys, leave, usage) | `ee/team/server/people.mjs`, `codes.mjs`, `passkey.mjs` | `ghostfleet` | worker `gt-people` |
 | Connect Claude | `ee/ghosts-team/space/login.mjs`, its Team route and sheet | both | worker `gt-people` |
 | Installer | `ee/install/`, reached from `bin/npx-install.mjs` | root, once | worker `gt-install` |
 | Caddy (HTTPS) | written by the installer | uid 0 holding only `NET_BIND_SERVICE` | worker `gt-install` |
@@ -420,6 +420,9 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
 - **`people.mjs`** owns accounts in spaces mode: invites, sign-up with a passkey, sign-in with a
   passkey, deactivate, delete now, the retention sweep, and the per-person usage the admin sees.
   It takes `spaces` and a `clock` as arguments, so its rows run against a fake of each.
+- **`codes.mjs`** keeps the codes people come in with, and **`app-door.mjs`** is the same way in from
+  the phone app (§5). It puts a space on the relay through **`relay-door.mjs`**, which speaks to the
+  relay's own second door, a unix socket: `ee/relay/door.mjs`.
 
 The Team server's own rules do not change: one company per process, loopback bind behind Caddy,
 the Host check (the public name is in `GFW_HOSTS`), `X-GFW` on every write, an audit row per write.
@@ -435,22 +438,102 @@ the first address that is not one. Unlisted, everyone behind that proxy shares o
 - **Invite.** Administration → Users → **Invite**, a sheet: a name and a role. It makes a link,
   `https://<host>/join#<token>`, valid for 7 days and once. Only the token's hash is stored. The
   seat check runs here, as it does today when an account is added.
-- **Sign up.** The link opens one screen: their name, and **Create a passkey**. The passkey's
+- **A code**, for somebody nobody made a link for. Administration → Users → **Make a code**: a label
+  only admins see, how many people it lets in (1), and how long it works (7 days). It is ten letters
+  and digits in two groups (`XXXXX-XXXXX`) that cannot be taken for one another, read in any case and
+  with or without the hyphen, so it can be said aloud; the same sheet copies or shares it with a link,
+  `https://<host>/code#XXXXX-XXXXX`, which carries it in the fragment a server never receives. It is
+  shown once and kept as a salted hash (`codes.json`). The list says how many came in, who, and until
+  when, and **Turn off** ends it at once; whoever came in stays. On the VM's console:
+  `admin-cli.mjs make-code <label> [--people N] [--days N]`, `codes`, `code-off <id>`.
+  - Whoever opens the page signed out sees two ways: sign in, or **I have a code**. Then what they
+    need before they start (a paid Claude plan of their own, and that whoever runs the server could
+    read what is on it, with a link to `GFW_PRIVACY_URL` when it is set), their name, and the
+    passkey. **Nothing is spent before the passkey is made**, so they can stop there and come back.
+    Two people on the last place at the same moment: one gets in.
+  - A code that is not right is told only that, whatever the reason. A **real** code that is used up,
+    past its day or turned off is told which, because a person holding one needs to know whom to ask.
+    So an answer other than "not right" does say that a code was real, and what keeps that harmless
+    is the arithmetic: 22 letters in ten places are 2.7 × 10¹³ codes; wrong ones are limited to 10
+    in 15 minutes for one address (one /64 of IPv6) and 60 for everybody together, 2.1 million a
+    year if somebody never stops. Against a hundred codes on the server, open or finished, that finds
+    one of them once in 126,000 years; against the one that is open, a hundred times less.
+  - The price of the limit for everybody: somebody with six addresses who keeps guessing keeps the
+    door for newcomers busy ("try again in N minutes"). Signing in has its own limits and goes on.
+- **From the app.** On a server for people whose relay runs on the same VM, the phone app has a way in
+  for somebody with no computer: the code and a name, and nothing else. No passkey, because the phone's
+  own pairing is what lets it in.
+  - `POST /api/app/start {v, code, name, lang, claim}` spends the code, makes the account and the space,
+    puts the space on the relay by an invite as any computer joins, and answers with the link that one
+    phone pairs with. The app repeats the call until it says `ready`. From there it speaks to the space
+    through the relay, with the protocol of docs/relay.md and no other. `/api/app/state` says what is
+    true of a space that does not answer (waking, off, gone), `/api/app/browser` gives a link that adds
+    a browser to the same account, and `/api/app/delete` deletes the account and all in it.
+  - The **claim** is 32 random bytes the app makes first. It says "the same phone is asking again", so an
+    answer lost on the way costs nothing. It is a key: only its hash is kept. It gives a link until an
+    hour after its phone paired, and nothing at all once a newer phone of that person has.
+  - **A lost phone.** Administration → Users → the person → **Code for a new phone** (console:
+    `make-code --for <id>`). That code lets in that one person, to the space they have.
+    Once the new phone is paired, every phone and browser they had before is out, with the links those
+    had asked for. Until the space itself has said so the relay takes no link of it (`hold`), so a space
+    that slept while its phone was lost does not wake with that phone still in it.
+  - An app too old for the server is told `426`, and shows where to update.
+  - **What takes a passkey of the space itself is done from the app.** The page's passkey is the Team server's,
+    and the space knows nothing of it: it answers `428`. So where the page has the switch that lets a ghost
+    use a browser, it says to turn it on in the app, or, on a server without the relay, that it cannot be.
+    Turning it off works from both.
+- **Room.** `GFW_MAX_PEOPLE` in `team.env` is how many people the server holds (0, the default, is no
+  limit). It counts beside the seats: accounts and links not used yet. When it is full a good code
+  says so and is not spent, and Administration says how many more fit.
+- **Sign up** by an invite. The link opens one screen: their name, and **Create a passkey**. The passkey's
   `rp.id` is the public host. On success the account exists, `spaces.create` runs, and the person
   lands on Ghosts while the space starts ("Setting up your space…", then their first ghost).
 - **Sign in** is a passkey assertion. No passwords in spaces mode. The first admin is made by the
   installer as an invite link printed once on the console.
 - **Deactivate** (a confirm sheet). In this order: the account is marked disabled, its logins
   are dropped, its passkeys stop being accepted, `spaces.stop`, then `spaces.archive`. The data
-  is kept for `GFW_RETENTION_DAYS` (30 by default), and the sheet says until when.
+  is kept for `GFW_RETENTION_DAYS` (30 by default), and the sheet says until when. This is the way to
+  close a space. On a server for people it is kept at least 30 days, whatever that setting says, since
+  their privacy page says so.
 - **Reactivate** within the window: `spaces.start` brings the container back from the kept
   volume.
-- **Delete now** (a confirm sheet where the admin types the name): `spaces.remove`, then the
-  account is removed. The seat is freed.
+- **Delete now** (only for somebody already deactivated, and a confirm sheet where the admin types the
+  name): `spaces.remove`, then the account is removed. The seat is freed. Nothing is kept, so it is for a
+  person who asked for it; both buttons say which of the two they are.
+- **Leaving by oneself.** Settings → **Delete my account**, one confirmation and the passkey: the
+  container, the volume, the passkeys, the sign-ins, the relay's record of the space and the account, at
+  once and with no window. Each step is written down before it is done, so a restart goes on with it. The
+  only admin cannot. In the app its own Settings have it, and `/delete` is a page that says how and does
+  it with no app at all.
 - **The sweep** runs hourly: every archived space older than the window is removed, one audit row
   each. Its clock is a parameter, which is how a row proves it.
 - **What the admin sees** per person: state, tokens today and this month, their cap, and when
   they were last active. Never a ghost's name, a message, a file or a key.
+
+### A server for people
+
+`--hosted` (`GFW_HOSTED=1`) is for a server somebody runs for other people, and not a company for its
+own. What it changes:
+
+- **Only a code lets somebody in.** There is no Invite in Administration, and its routes answer 404. The
+  one link left is `invite-admin` on the console, which makes the first admin.
+- **The words speak to a person.** No "your company" and no "your admin": they write to
+  `GFW_CONTACT`, which the install requires. `GFW_TRIAL=1` says that the server is free while it is a
+  trial, beside the sentence that Claude is not: the person needs a plan of their own that includes
+  Claude Code, and reads that before the code is spent.
+- **Nothing shows one person to another.** Sharing a copy of a ghost is off, and so is a key of ours that
+  would pay for everybody.
+- **The machine under it.** The relay takes every space from the one address they all have
+  (`GFR_LIMITS`). The system's log forgets after 30 days (`/etc/systemd/journald.conf.d/ghostfleet.conf`),
+  as the other records of a person do. And **Docker does not start without the firewall**: Docker starts
+  by itself every space that was running, so it loads the walls before anything else
+  (`docker.service.d/ghostfleet-walls.conf`), and when they cannot be loaded no space comes up. Loading
+  them again, which each upgrade does, replaces the table in one step and never takes it down.
+
+Its places come from a key like any other server's, since two accounts are free and no setting changes
+that: whoever runs it makes a key pair (`node ee/seats/mint.mjs keygen`), puts the public half in
+`ee/seats/public-key.mjs` of the package they install, and signs a key for as many people as it has room
+for. A key signed by anybody else is refused there, as theirs is everywhere else.
 
 ### 6. Connect Claude
 
@@ -475,6 +558,11 @@ sheet:
 4. The gate reports `connected` (with the account's email, which Claude Code prints) or
    `failed`. The credentials are written by Claude Code itself, in the container's own config
    dir on its own volume.
+
+**A sign-in runs out**, and Claude does not say so until something uses it. Settings then says "Ran out"
+and not "Connected", from the ghost whose last turn ended on it (`signin.ran` in `GET /api/ghosts`), with
+**Sign in again**. While a change of account has failed or is not finished, an older sign-in that still
+works goes on counting (`signedIn` in the gate's answer): a ghost can be made with it.
 
 A sign-in left at step 2 or 3 ends by itself after 15 minutes: the gate stops the login process
 and its tmux server, and the sheet says to start again.
@@ -579,12 +667,48 @@ proxy), name it with `--trusted-proxies 10.0.0.0/8,192.0.2.10` (addresses or CID
 every sign-in seems to come from that proxy and shares one limit. Nobody else's
 `X-Forwarded-For` is believed, and `--trusted-proxies none` takes the setting out.
 
+**A server for people** adds its own answers:
+
+```bash
+npx ghostfleet-cli install --domain app.acme.example --https public --admin Ana \
+  --relay --relay-domain relay.acme.example --hosted --contact hello@acme.example \
+  --privacy-url https://acme.example/privacy --max-people 20 --trial
+```
+
+- `--relay-domain` gives the relay a name of its own on the same Caddy: only `/relay/v1/*` answers
+  there, and `--domain` serves the pages alone.
+- `--old-domain ghosts.acme.example` keeps a name this VM had before. The computers that joined the
+  relay under it go on working there, and its pages send people on. An upgrade that leaves an old name
+  out is refused until it is given, or dropped with `none`, because a computer signs the relay's address
+  into every sign-in. A passkey belongs to the name it was made at: after a new `--domain`, the install
+  prints the line that makes an admin's new link. A site or a path that somebody wrote into the Caddyfile by
+  hand is asked about in the same way, since the file is written whole: the relay's under `--relay-domain`
+  or `--relay`, and anything else has to be taken out first.
+- `--space-disk 2g` is each person's share of the disk, once `ee/ghosts-team/host/disk.sh setup` has made
+  the disk for all of it.
+
+**Going back to the release before** is two runs: this package's `install --no-hosted --no-trial --max-people 0
+--domain <the old name> --relay-domain none --old-domain none`, and then that release's own `install`. The
+release before is kept for it. With people inside, know what it does to them: their accounts, their spaces and
+their files stay, and they are there again after the next upgrade, but until then nobody gets in. A passkey
+belongs to the name it was made at, and a release from before the app's door does not know the app.
+
+**The name servers the spaces ask** are the VM's own, written to `/etc/ghostfleet/space-resolv.conf` before
+the first service starts. Where the VM names only itself (a container does), the install stops and says
+which file to write. Once it is there, no install touches it.
+
+**If Docker does not start after a reboot**, on a server for people the walls are the first thing to ask
+about: `journalctl -u docker -n 20` has the firewall's own words. Put right what they say, then
+`systemctl reset-failed; systemctl start ghostfleet-firewall docker ghostfleet-provisioner ghostfleet-team ghostfleet-caddy`.
+A reload of the machine's own nftables rules (`systemctl reload nftables`) empties every table there is,
+ours too: run `systemctl restart ghostfleet-firewall` right after it.
+
 At the end it prints the first admin's invite link, once. Open it, create a passkey, and invite
 the rest from Administration → Users.
 
 ```bash
 npx ghostfleet-cli install                  # again: changes only what differs (idempotent)
-npx ghostfleet-cli uninstall                # removes the units, the table, the containers,
+npx ghostfleet-cli uninstall                # removes the units, the tables, the containers,
                                             #   networks and volumes it made (asks first;
                                             #   --keep-data keeps the volumes and GFW_DATA)
 ```
@@ -626,6 +750,10 @@ The rows, and where each runs:
 | Connect Claude with a stub `claude` | the suite |
 | solo Ghosts unchanged without Team | the suite |
 | installer: `--dry-run`, then a real install up to HTTPS with a local CA, then `uninstall` leaving nothing | `ee/install/test/vm-rig.sh`, the same kind of scratch Ubuntu container |
+| a server for people: the released package with a computer on its relay, this one over it at new names, a code from the console, a person in from outside in a phone-sized browser as far as Connect Claude, the same code refused to a second one, their account deleted, nothing of them left | `ee/install/test/vm-rig.sh hosted` |
+| no space is up without the walls, at a boot, at a boot where they cannot be loaded, while they are loaded again, and with two people's spaces when Docker is started again by hand; and the watcher sees one with the units as they were | the same, watched from before Docker (`rig/watch.mjs`) |
+| back to the released package with somebody living there, and forward again: their account, their space and the file in it | the same, `rig/hosted.sh back` |
+| a code: wrong, used up, ended, turned off, the last place, the limits | the suite; its screens in a browser in both languages, `ee/team/test/code-door.test.mjs` |
 
 The rig rows need Docker and a container that may mount, which CI's runners are not set up for; they
 are run by hand, and the PR says what they printed. A real Claude login cannot run anywhere but

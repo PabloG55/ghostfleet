@@ -47427,8 +47427,10 @@ fi
 # every path of the layout has its owner and mode; a dry run writes nothing and runs nothing that
 # changes anything; a second run is a no-op and a changed answer touches only what it changes;
 # uninstall names every labelled object and leaves nothing; the npx entry still sends everything
-# else to install.sh; and the release copies exactly what `npm pack` ships. The real install on a
-# real systemd and Docker is ee/install/test/vm-rig.sh, which is too heavy for a suite run.
+# else to install.sh; and the release copies exactly what `npm pack` ships. With --hosted: only what
+# was asked for differs, an old address goes on for who joined at it, and Docker waits for the walls.
+# The real install on a real systemd and Docker is ee/install/test/vm-rig.sh (`hosted` for that one,
+# with its boots watched), which is too heavy for a suite run.
 #   TAP and a floor, as above: a file that loads and declares nothing also exits 0.
 #   Watched red: the userns check removed, rootless accepted, the token 0444, team.key root:root,
 # a dry run that applies, team.env different on each run, a secret made again when its mode is
@@ -47440,7 +47442,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/install/test" ]; then
   GFI="$(mktemp -d "$TEST_RUNS.$$.gfi.XXXXXX")"
   TGFI="$(GFI_TMP="$GFI" node --test --test-reporter=tap "$ROOT"/ee/install/test/*.test.mjs 2>&1)"
   is "ee/install/test/*.test.mjs pass"     "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 40 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 66 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TGFI" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TGFI"
   is "...and every certificate row ran"    "" "$(grep -m1 'SKIP openssl' <<< "$TGFI")"
@@ -47485,7 +47487,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/uplink.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/ee/relay/test/slow.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 182 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 217 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else
@@ -47640,6 +47642,19 @@ fi
 #                 archives the space, drops the logins and refuses the passkey; retention on an
 #                 injected clock keeps day 29 and removes day 31 with one audit row; the admin's
 #                 answer is numbers and states only; a member's reach into anyone else is 404
+#   codes         a code to come in with, for whoever it is given to: read in any case, only a salted
+#                 hash on disk and nothing of it in the log or the audit, a wrong code told nothing
+#                 more than "not right" and a real one told what became of it, a limit per address
+#                 and one for everybody together, its places counted once when the passkey is made
+#                 (two people on the last place: one gets in), and a full server spending nothing.
+#                 Its screens are walked in a browser by code-door.test.mjs (ee-team.yml)
+#   app-door      the same way in from the phone app: a call made again is answered and not counted, the
+#                 space joins the relay by an invite and one phone pairs with it, a lost phone's code puts
+#                 the old ones out with all they had asked for and holds the space off the relay until it
+#                 has said so, a space deleted from the app leaves nothing, and no code, claim or link is
+#                 in a file, a log or an error
+#   hosted        a server for people: only a code lets somebody in, no word of a company, nothing that
+#                 shows one person to another, and what is deleted is gone from every file
 #   company-key   AES-256-GCM at rest, no form of the key on disk or in an answer, a wrong key
 #                 file fails closed; and with no metering gateway in this release, choosing it
 #                 answers 409, a settings.json that already says so is read as each person's
@@ -47658,14 +47673,17 @@ fi
 #                 the first run opens by itself while the space has no Claude and not once it is
 #                 connected or the account is marked, has no Claude step with the company's key,
 #                 and a server refusal for Claude opens it at the step that was refused
-#   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them) turned its own row red.
+#   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them, 34 for the codes, and
+# for the app's door and a server for people each rule of theirs)
+# turned its own row red.
 group "Team spaces mode: invites, passkeys, leaving, Connect Claude, company key"
 if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" ]; then
   TSPC="$(node --test --test-reporter=tap "$ROOT/ee/team/test/passkey.test.mjs" "$ROOT/ee/team/test/people.test.mjs" \
-          "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" \
-          "$ROOT/ee/team/test/spaces-client.test.mjs" 2>&1)"
+          "$ROOT/ee/team/test/codes.test.mjs" "$ROOT/ee/team/test/company-key.test.mjs" \
+          "$ROOT/ee/team/test/connect-claude.test.mjs" "$ROOT/ee/team/test/spaces-client.test.mjs" \
+          "$ROOT/ee/team/test/app-door.test.mjs" "$ROOT/ee/team/test/hosted.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 53 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 124 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then
