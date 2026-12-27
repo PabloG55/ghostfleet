@@ -478,6 +478,7 @@ textarea { resize: vertical; }
 .ask-about { color: var(--dim); }
 .ask-extra { color: var(--dim); font-size: 13px; white-space: pre-wrap; }
 .ask-q { margin: 0; color: var(--white); }
+.ask-offers { margin: 0; padding-left: 1.3em; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { display: flex; align-items: center; gap: .6em; text-align: left; cursor: pointer; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: .55em .9em; max-width: 100%; }
 .opt .n { font-family: var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: var(--r); padding: 0 .4em; font-size: 12px; }

@@ -264,17 +264,20 @@ try {
      [await say('link', { project: 'acme-notes', name: 'Again' }), (await say('link', { project: 'acme-api', name: 'Steady Heron' }))[0], (await say('link', { project: 'acme-api', name: 'Notes' }))[0]]);
   is('...and a ghost there already is not renamed to it either', [400, 'Steady Heron'], [(await say('edit', { slug: 'steady-heron', patch: { name: 'Notes' } }))[0], json(path.join(GH, 'steady-heron/.ghost.json')).name]);
   // ── a paired machine ────────────────────────────────────────────────────────────────────────
-  // It shows this one's ghosts and may change none of them, and is told nothing of a session that is one. Asked as
-  // it asks, with the pairing's own signature, while the owner's list has both the session and the offer to make
-  // another. The address this server has for it answers nobody, so nothing is asked of it in turn.
+  // It may change none of this one's ghosts, and one that does not say it knows a session can be one is told nothing
+  // of it (the rest of what crosses is ghosts-pair-check.mjs's). Asked as it asks, with the pairing's own signature,
+  // while the owner's list has both the session and the offer to make another. The address this server has for it answers nobody, so nothing is asked of it in turn.
   const PEERS = path.join(tmp, 'serve-peers.json'), HINT = path.join(FLEET, 'hint.json'), peer = { id: 'pair-1', key: 'desk', label: 'desk', url: 'http://127.0.0.1:1', out: 'a-secret', in: 'a-secret' };
   fs.writeFileSync(PEERS, JSON.stringify({ self: 'here', peers: [peer] }));
   fs.writeFileSync(HINT, JSON.stringify({ sock: 'cf-acme-api', slot: 'master', status: 'ready', ts: Math.floor(Date.now() / 1000) }));
   const { peerRequest } = await load('lib/peers.mjs');
   const theirs = (method, pathq, body = null) => peerRequest({ ...peer, url: base }, { method, pathq, body, onBehalf: 'phone', headers: { 'content-type': 'application/json' } });
   const ours = await roster(), far = await theirs('GET', '/api/ghosts');
-  is('A PAIRED MACHINE\'S LIST HAS THIS ONE\'S GHOSTS AND NO SESSION THAT IS ONE, nor that there is one to offer', [[['Steady Heron', 'Notes'], true], [200, ['Steady Heron'], 'left out', false]],
+  is('A PAIRED MACHINE FROM BEFORE THIS GETS THIS ONE\'S GHOSTS AND NO SESSION THAT IS ONE, nor that there is one to offer', [[['Steady Heron', 'Notes'], true], [200, ['Steady Heron'], 'left out', false]],
      [[ours.ghosts.map(g => g.name), ours.from_session ?? 'left out'], [far.status, (far.json?.ghosts || []).map(g => g.name), far.json?.from_session ?? 'left out', /acme-notes|linked/.test(JSON.stringify(far.json))]]);
+  const knows = await theirs('GET', '/api/ghosts?sessions=1');
+  is('...and one that says it knows them gets it at its own project\'s address, with no word of its conversation and nothing to offer', [['Steady Heron', 'Notes'], 'acme-notes', 'left out', false],
+     [(knows.json?.ghosts || []).map(g => g.name), knows.json?.ghosts?.find(g => g.linked)?.project ?? null, knows.json?.from_session ?? 'left out', /dentist|Thursday/.test(JSON.stringify(knows.json))]);
   const file0 = read(FILE), answers = [await theirs('GET', '/api/ghosts/sessions')];
   for (const [v, body] of [['link', { project: 'acme-api', name: 'Api' }], ['link-edit', { slug: 'notes', patch: { name: 'Mine' } }], ['unlink', { slug: 'notes' }]]) answers.push(await theirs('POST', `/api/ghosts/${v}`, body));
   is('...and it is refused the list of sessions, making one a ghost, changing it and turning it back, with nothing changed and none of them named', [[403, 403, 403, 403], true, false],

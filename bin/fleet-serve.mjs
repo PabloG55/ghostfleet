@@ -6885,12 +6885,20 @@ async function uiModeRoute(req, res, body, ip) {
 //                   … pair): hidden, a paired machine is answered as if ghosts did not cross at
 //                   all, in the words any route outside the pairing gets
 //   BOTH AUDITS     this host records that it forwarded (or refused), the other that it ran
-//   A SESSION AS A GHOST (lib/ghost-links.mjs) does not cross yet: it is listed after this machine's
-//                   ghosts, to this machine's own clients, and to a paired machine it is not there.
-//                   Its project has a pair setting of its own, and the roster asks the ghosts' only
+//   A SESSION AS A GHOST (lib/ghost-links.mjs) crosses when its own project does, as well as the ghosts':
+//                   the row carries that project's address, `<project>@<key>`, and its chat is that
+//                   project's session, with what already crosses to it and nothing more. So its Stop does not
+//                   (no project's does), nor an answer to Claude's own question, nor making it, changing it
+//                   and turning it back. A project kept from paired machines has no row and is not named
+//   ...AND ONLY TO A MACHINE THAT ASKS FOR THEM (GHOSTS_ASK). One from before this gives every row the
+//                   ghosts' address, so the session's would have opened a chat that is not its own
 // With no paired machine nothing here changes: no field is added to the roster's answer.
 const ghostPeerKept = new Map();    // key -> { at, j }: the last roster a machine gave; j null = it answered and offers none
 const GHOST_FAN_TIMEOUT = 5000;
+const GHOSTS_ASK = '/api/ghosts?sessions=1';
+// What a session's fleet may take of that, so that one slow project does not cost the other machine all of this
+// one's ghosts: past it the row is there, not read, and the run it was waiting on serves the next read.
+const LINK_LOOK_MS = 2000;
 // What each verb that stays home changes, in the words the refusal says it with.
 const GHOST_SETTING = {
   new: 'making and starting a ghost in one step', edit: 'a ghost\'s name, colour and what it is for', principal: 'which ghost stays up',
@@ -6984,7 +6992,7 @@ async function ghostRoutes(p, req, res, body, c, ip) {
   const own = await linkRoutes(p, req, body, c, ip, caller);
   if (own) return send(res, own.status, own.json);
   // Asked of every paired machine at the moment this one reads its own, not after.
-  const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut('/api/ghosts', req, GHOST_FAN_TIMEOUT) : null;
+  const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut(GHOSTS_ASK, req, GHOST_FAN_TIMEOUT) : null;
   const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller, gated) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   if (fan && r.status === 200) return send(res, 200, mergeGhosts(await withLinked(r.json), await fan));
@@ -7006,12 +7014,19 @@ function linkWhere() {
   return { home: ghosts.ghostsHome(), cfg: t ? t.cfg : cfgFor(ghosts.wantProfile()), ghostSock: t ? t.sock : '' };
 }
 const linkGrid = (t, opt) => gridJson(t, '', opt);
-async function withLinked(j) {
+const linkGridSoon = (t, opt) => new Promise((done) => {
+  const late = setTimeout(() => done({ error: 'its fleet has not answered yet' }), LINK_LOOK_MS);
+  linkGrid(t, opt).then(done, (e) => done({ error: e.message })).finally(() => clearTimeout(late));
+});
+// `list` is the projects whoever asks may be told about (shownTo), so a session of one kept from a paired machine
+// has no row there, and the address a row carries is the one that machine's requests will find.
+async function withLinked(j, list = shownToPhone(), pair = false) {
   try {
-    const where = linkWhere(), list = shownToPhone();
-    const rows = await links.linkedRows({ where, list, grid: linkGrid, taken: j.ghosts.map(g => g.slug) });
-    // `from_session`: New ghost has a session to offer. Left out when it has none, as with the rows.
-    return { ...j, ...(rows.length ? { ghosts: [...j.ghosts, ...rows] } : {}), ...(links.mayOffer({ where, list, rows: scanFleet() }) ? { from_session: true } : {}) };
+    const where = linkWhere();
+    const rows = await links.linkedRows({ where, list, grid: pair ? linkGridSoon : linkGrid, taken: j.ghosts.map(g => g.slug) });
+    // `from_session`: New ghost has a session to offer. Left out when it has none, as with the rows, and to a paired
+    // machine, which cannot make one here.
+    return { ...j, ...(rows.length ? { ghosts: [...j.ghosts, ...rows] } : {}), ...(!pair && links.mayOffer({ where, list, rows: scanFleet() }) ? { from_session: true } : {}) };
   } catch (e) { log(`ghosts: the sessions that are ghosts are left out of the list: ${e.message}`); return j; }
 }
 async function linkRoutes(p, req, body, c, ip, caller) {
@@ -7063,7 +7078,12 @@ function mergeGhosts(local, fan) {
     }
     hosts.push({ key: peer.key, label: peer.label, self: false, online: true, n: j.ghosts.length, memory: peerMemory(j.memory) });
     const project = P.joinAddr(typeof j.project === 'string' && j.project ? j.project : 'ghosts', peer.key);
-    for (const g of j.ghosts) if (g && typeof g.slug === 'string') rows.push({ ...g, project, host: peer.label, host_key: peer.key });
+    // A session as a ghost has its own project's address. One that says none has nowhere to open, and the
+    // ghosts' address would open somebody else's chat, so it is left out.
+    for (const g of j.ghosts) {
+      if (!g || typeof g.slug !== 'string' || (g.linked && (typeof g.project !== 'string' || !g.project))) continue;
+      rows.push({ ...g, project: g.linked ? P.joinAddr(g.project, peer.key) : project, host: peer.label, host_key: peer.key });
+    }
   }
   return { ...local, ghosts: rows, hosts };
 }
@@ -7138,7 +7158,7 @@ async function ghostPairServe(p, req, res, body, c, ip) {
   const r = await ghosts.route({ method: req.method, p, body: body || {}, deps: ghostDeps(req, c, ip, null) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
   // Where the ghosts live on this disk is this machine's business; the rest is the roster.
-  if (req.method === 'GET' && r.status === 200) { const { home, ...j } = r.json; return send(res, 200, j); }
+  if (req.method === 'GET' && r.status === 200) { const { home, ...j } = r.json; return send(res, 200, new URLSearchParams(String(req.url).split('?')[1]).get('sessions') === '1' ? await withLinked(j, shownTo(req), true) : j); }
   return send(res, r.status, r.json);
 }
 

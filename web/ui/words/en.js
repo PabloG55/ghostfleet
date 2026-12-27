@@ -570,6 +570,7 @@ export default {
   'sess.viewRequest': 'View the request',
   'sess.viewLimit': 'View usage limit',
   'sess.requestReadonly': 'You can view this request. A project member must answer it.',
+  'sess.requestOn': 'Answer this on {host}.',
   'sess.writeTo': 'Write to {name}…  (attach or drag a file · Enter sends)',
   'sess.writeToShort': 'Write to {name}…',
   'sess.writeMin': 'Message',
@@ -1538,6 +1539,7 @@ export default {
   "ghosts.host.where": "Where it runs",
   "ghosts.host.make": "Make it",
   "ghosts.host.settings": "{name} runs on {host}. You can talk to it here, start it, stop its turn and answer what it asks. Its name and colour, Ask me first, Use this computer, Use the screen, its rules, its skills, its routines and removing it stay with {host}, so nothing on this machine can widen what it may do.",
+  "ghosts.host.session": "{name} is the session of {project} on {host}. You can talk to it here. Its name, its color, stopping it and turning it back into a session stay with {host}, and so does answering anything Claude asks, a payment included.",
   "ghosts.host.changeThere": "Change this on {host}.",
   "ghosts.host.away": "{name} runs on {host}, which is not answering.",
   // A session as a ghost (ghost-links.jsx)

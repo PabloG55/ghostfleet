@@ -567,6 +567,7 @@ export default {
   'sess.viewRequest': 'Ver el pedido',
   'sess.viewLimit': 'Ver límite de uso',
   'sess.requestReadonly': 'Puedes ver este pedido. Debe responderlo un miembro del proyecto.',
+  'sess.requestOn': 'Respóndelo en {host}.',
   'sess.writeTo': 'Escríbele a {name}…  (adjunta o arrastra un archivo · Enter envía)',
   'sess.writeToShort': 'Escríbele a {name}…',
   'sess.writeMin': 'Mensaje',
@@ -1534,6 +1535,7 @@ export default {
   "ghosts.host.where": "Dónde corre",
   "ghosts.host.make": "Crearlo",
   "ghosts.host.settings": "{name} corre en {host}. Desde aquí puedes hablarle, iniciarlo, detener su turno y responder lo que pregunta. Su nombre y color, Pregúntame antes, Usar esta computadora, Usar la pantalla, sus reglas, sus skills, sus rutinas y eliminarlo se quedan en {host}, así que nada en esta máquina puede ampliar lo que tiene permitido.",
+  "ghosts.host.session": "{name} es la sesión de {project} en {host}. Desde aquí puedes hablarle. Su nombre, su color, detenerla y volver a convertirla en sesión se quedan en {host}, igual que responder cualquier pregunta de Claude, incluida la de un pago.",
   "ghosts.host.changeThere": "Cámbialo en {host}.",
   "ghosts.host.away": "{name} corre en {host}, que no responde.",
   // Una sesión como ghost (ghost-links.jsx)

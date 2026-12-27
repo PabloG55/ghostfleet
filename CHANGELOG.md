@@ -405,8 +405,10 @@ asking the next. Each ghost restarts once, when idle, to learn this, and keeps i
 name and a color, and its own session is on the Ghosts screen with the conversation it already had. Nothing is copied,
 restarted or written in its project, and it stays the lead it was. One press in its Edit turns it back. It keeps
 the permissions it had, so Ask me first does not cover it, but a purchase or a payment that can be read asks you
-every time. Only sessions of the ghosts' own profile that run Claude Code are offered. Other ghosts cannot ask it
-anything yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
+every time. Only sessions of the ghosts' own profile that run Claude Code are offered. It is on your other computer's
+Ghosts screen too, when its project is shared with that one and both are updated: you can talk to it from there, and
+change it or answer what Claude asks before a payment on the computer it runs on. Other ghosts cannot ask it anything
+yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
 
 **A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
 it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what

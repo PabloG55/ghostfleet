@@ -161,6 +161,21 @@ with the next call after you make it a ghost and ends when you turn it back.
 - **If you moved the ghosts** with `CLAUDE_FLEET_GHOSTS_HOME`, set it where your sessions start as well as for
   `fleet-serve`. A session that does not have it looks in `~/ghosts` and does not know that it is one.
 
+**From a paired computer.** It is listed there too, under the computer it runs on, when both the ghosts and its
+own project are shared with that one (`fleet-project`'s pair setting). Its project kept from paired computers takes
+it off their list, and nothing there says it exists. What works on it from there is what already works on any
+session of a shared project:
+
+| From the other computer | |
+|---|---|
+| Read its conversation, write to it, send a photo or a file, wake or reopen it | Yes |
+| **Stop** its turn | No: a project's session is not stopped across, so there is no button |
+| Answer Claude's own question, the one before a payment included | No: it can be read there, and it says which computer to answer it on |
+| Change its name or color, turn it back, make another one | No, only on the computer it runs on |
+
+Both computers need this version. One from before it is told nothing of the session, since it would have opened
+the wrong chat.
+
 ## What the owner sees
 
 Someone who has never opened a terminal should not have to read one. The ghost's chat
@@ -1036,7 +1051,6 @@ This is the first slice. Still to come:
 
 - a ghost **asking a session that is a ghost** and getting only its answer, with your yes. Until then nothing
   stops another ghost with Use this computer on from reading that session's files, as it could before;
-- a session that is a ghost **on a paired computer**: the other computer is told nothing of it yet;
 - a way to hand a ghost a key it did not ask for;
 - **connections** to mail, calendar and the like;
 - a **library of guides** a ghost can be handed;

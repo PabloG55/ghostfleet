@@ -49605,8 +49605,8 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghosts-pair-check.mjs" > "$GPK/rows" 2> "$GPK/err"
   is "ghosts-pair helper exits cleanly" "0" "$?"
   is "...without complaining"            ""  "$(head -2 "$GPK/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # 38 rows without a browser (its one #SKIP counted), 49 with one, when it was written.
-  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GPK/rows")" -ge 38 ] && echo yes || echo "no: $(grep -c "$US" "$GPK/rows") rows")"
+  # 47 rows without a browser (its one #SKIP counted), 63 with one.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GPK/rows")" -ge 47 ] && echo yes || echo "no: $(grep -c "$US" "$GPK/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
@@ -49643,8 +49643,8 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-links-check.mjs" > "$GLK/rows" 2> "$GLK/err"
   is "ghost-links helper exits cleanly" "0" "$?"
   is "...without complaining"           ""  "$(head -2 "$GLK/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # 56 rows when it was written.
-  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 56 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
+  # 57 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 57 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

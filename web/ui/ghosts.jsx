@@ -458,7 +458,7 @@ function PeerSettings({ ghost, onClose }) {
   return (
     <Modal sheet title={t('ghosts.form.editTitle', { name: ghost.name })} onClose={onClose}>
       <div class="modal-body ghost-elsewhere">
-        <p>{t('ghosts.host.settings', { name: ghost.name, host: ghost.host })}</p>
+        <p>{t(ghost.linked ? 'ghosts.host.session' : 'ghosts.host.settings', { name: ghost.name, host: ghost.host, project: ghost.project_name })}</p>
         <p class="ghost-elsewhere-do"><b>{t('ghosts.host.changeThere', { host: ghost.host })}</b></p>
       </div>
       <footer><Btn kind="primary" onClick={onClose}>{t('common.close')}</Btn></footer>
@@ -746,7 +746,8 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   };
   const control = !card ? null
     : signinHere ? ['signin', t('claudeSignin.btn')]
-    : status === 'working' ? ['stop', t('sess.stopTurn')]
+    // Not for a session on another machine: a project's session is not stopped across, and this is one.
+    : status === 'working' ? (g.linked && g.host_key ? null : ['stop', t('sess.stopTurn')])
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
   const answer = async (ans) => {
     if (busy) return false;
@@ -863,7 +864,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
         {intro ? null : <Btn kind="ghost-edit" icon="gear" onClick={onEdit}><span class="ghost-edit-word">{t('ghosts.edit')}</span></Btn>}
       </header>
       {card ? (
-        <SessionView project={project} name={sessionOf(g)} speaker={g.name} simple card={card} embedded keepName onChanged={onChanged} onGone={onChanged}
+        <SessionView project={project} name={sessionOf(g)} speaker={g.name} simple card={card} answerOn={g.host_key ? g.host : null} embedded keepName onChanged={onChanged} onGone={onChanged}
                      prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
                      eventOf={(m, next) => eventOf(m, next, { g, team })}
                      // Opened at an item of the list, once: its address then goes back to the ghost's
