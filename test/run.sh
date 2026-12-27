@@ -31796,6 +31796,7 @@ rm -rf "${CSS_D:?}"
 # says of each title of Claude's what will happen, and names any capture whose title it does not know;
 # says what follows from the answers that are one question's own, under that question only, and names those still in
 # Claude's words;
+# says where a review stands in both languages, for every label the computer can give, and shows no other as its own;
 # and which app opens with nobody asked (the default, a choice, and a read that says nothing).
 # plain-words-browser.mjs draws it: a new install opens on Ghosts, and so does the demo, whose fleet has
 # projects and so has the way to them at the foot of the menu; the permission card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31808,7 +31809,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 79)" "yes" "$([ "${pw_n:-0}" -ge 79 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 83)" "yes" "$([ "${pw_n:-0}" -ge 83 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"

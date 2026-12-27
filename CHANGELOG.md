@@ -157,6 +157,10 @@ the review still counts as not reviewed until you mark it. `fleet-shots --check`
 reviewed", so whoever waits for the review reads it. And when the other computer is not updated yet and drops the
 note, the page says it was not kept, and why, where it said "Saved".
 
+**The list of reviews says where each one stands in your language.** "approved", "2 unreviewed" and "1 flagged" were
+the computer's own labels, in English on a Spanish phone too. They read "aprobado", "2 sin revisar" and "1 con
+alerta" there now, also for a review on a connected computer that is not updated yet.
+
 **A file that did not reach the computer is not lost without a word.** A message whose attached file had failed to
 upload came back after a reload with no note about it, and Send sent the words "[Image 1]". It is told now, like any
 file a reload loses. And a file you attach again stays where you put it when you leave the chat and come back; it
