@@ -25,6 +25,7 @@ import { Icon } from './icon.jsx';
 import { t } from './i18n.js';
 import { useLateRead, LateLine } from './late-read.jsx';
 import { Skeleton } from './skeleton.jsx';
+import { uriProblem } from '../../lib/connect-uri.mjs';
 
 // Long enough for a phone to start switching to an app that is there (well under a second, cold),
 // short enough that a tap that went nowhere is answered while the person is still looking.
@@ -83,7 +84,8 @@ export function ConnectSettings({ part, late = false }) {
   };
   useEffect(() => () => watch.current?.(), []);
   const clients = data?.clients || [], tokens = data?.tokens || [], sms = data?.sms || [];
-  const setups = clients.filter(c => c.setup);
+  // A paired computer names addresses here too, and was only asked about them when it wrote them down itself.
+  const setups = clients.filter(c => c.setup && !uriProblem(c.setup, 'setup'));
   const last = (tk) => t('connect.signinLast', { time: clock(tk.approve_signin.last.at), server: tk.approve_signin.last.server });
   const apps = tokens.length + sms.length;
   const nothing = !!data && !apps && !setups.length && !data.offline?.length;
