@@ -217,14 +217,18 @@ try {
     const settled = () => b.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
       .map(a => a.finished.catch(() => {}))).then(() => document.fonts.ready).then(() => true));
     // For what a row stands on: a cover that never opened would make its row pass, or fail, for nothing.
-    const must = async (what, fn, ...a) => { const v = await until(fn, ...a); if (!v) throw new Error(`covered-wait-check: ${w}: ${what} never came; on screen: ${await b.evaluate(() => [...document.querySelectorAll('[role=dialog]')].map(n => n.getAttribute('aria-label')).join(' | ') || 'no dialog')}`); return v; };
+    //   The page's own words are said as well as the dialogs: "no dialog" is one answer for a page still blank,
+    // a lock nobody pressed and an app with nothing open, and those are three different faults.
+    const seen = () => b.evaluate(() => `${[...document.querySelectorAll('[role=dialog]')].map(n => n.getAttribute('aria-label')).join(' | ') || 'no dialog'}; the page ${location.search}${location.hash} (${document.readyState}) reads "${(document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120)}"`)
+      .catch((e) => `the page did not answer (${e.message})`);
+    const must = async (what, fn, ...a) => { const t0 = Date.now(), v = await until(fn, ...a); if (!v) throw new Error(`covered-wait-check: ${w}: ${what} never came in ${((Date.now() - t0) / 1000).toFixed(1)} s; on screen: ${await seen()}`); return v; };
     let page = 0;
     const load = async (stub, route) => {
       if (!page) { await b.call('Page.navigate', { url: `${srv.base}/?0` }); await until(() => document.readyState === 'complete'); }
       await b.evaluate((s) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('gfw.lang', 'en'); sessionStorage.setItem('top.stub', s); return true; }, JSON.stringify(stub));
       page++;
       await b.call('Page.navigate', { url: `${srv.base}/?${page}#${route}` });
-      await until((n, l) => { if (location.search !== `?${n}`) return false; const x = [...document.querySelectorAll('.auth-card button')].find(e => e.textContent.includes(l)); x?.click(); return !!x; }, page, en['lock.bypass']);
+      await must("the lock's button", (n, l) => { if (location.search !== `?${n}`) return false; const x = [...document.querySelectorAll('.auth-card button')].find(e => e.textContent.includes(l)); x?.click(); return !!x; }, page, en['lock.bypass']);
       await must('the app', () => !!document.querySelector('.app'));
     };
     const tap = async (p) => {
