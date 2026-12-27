@@ -47716,7 +47716,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d
     "$ROOT/ee/ghosts-team/test/share.test.mjs" "$ROOT/ee/ghosts-team/test/image.test.mjs" "$ROOT/ee/ghosts-team/test/room.test.mjs" \
     "$ROOT/ee/ghosts-team/test/gate-relay.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 88 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 92 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else

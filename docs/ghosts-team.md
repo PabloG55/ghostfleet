@@ -42,7 +42,7 @@ metadata address. Deleting a person deletes their container and their volume.
  │     create · start · stop · archive · delete · status, for one id; audit.jsonl       │ │
  │        │                                                                             │ │
  │        ▼ docker CLI                                                                  │ │
- │   Docker Engine (userns-remap on)                                                    │ │
+ │   Docker Engine (userns-remap on), every space in gVisor                             │ │
  │     ┌───────────── gft20001 ─────────────┐   ┌───────────── gft20002 ────────────┐   │ │
  │     │ gfc-ana   uid 20001, read-only /   │   │ gfc-ben   uid 20002, read-only /  │   │ │
  │     │  gate :8790  ◄───────────────────────────────────────────────────────────────────┘ │
@@ -104,7 +104,9 @@ port, ever.
   the second lock, so a mistake in one does not open the door.
 - **Config:** `/etc/ghostfleet/provisioner.json`, root-owned, read at start. It names the image
   **by content** (the bare image id `sha256:…` that `build.sh` prints, or `name@sha256:<digest>`), the limits, and the state and audit paths. Nothing
-  in a request can change any of it.
+  in a request can change any of it. Two more, both optional: `"disk": "2g"`, each person's share of
+  the disk (needs `host/disk.sh`; without it there is no limit, and the provisioner says so at every
+  start), and `"subnets": "10.213.0.0/16"`, the private /16 the spaces' networks are cut from.
 
 The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing else:
 
@@ -127,15 +129,18 @@ The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing el
   with 400, so a caller who thinks it can pass one finds out.
 - **Every call leaves exactly one audit line** in `/var/lib/ghostfleet-prov/audit.jsonl`, written
   before the answer is sent: `{ts, verb, id, status, ms}`, plus `why` when refused. Never a token,
-  never a body. A refused id is cut to 40 characters and stripped to printable ASCII.
+  never a body. A refused id is cut to 40 characters and stripped to printable ASCII. A line lives 30
+  days: it would otherwise outlast the person's own wish to be deleted.
 - **State** is `/var/lib/ghostfleet-prov/spaces.json` (`0600`): per id, its uid, gate token,
   state and `archivedAt`. Uids are handed out once each, from 20001 up, and never reused.
 
 What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
 
 1. `docker network create --driver bridge --internal=false -o com.docker.network.bridge.name=gft<uid>
-   --label ghostfleet.team=1 gft-<id>`. The bridge's name is what the firewall matches.
-2. `docker volume create --label ghostfleet.team=1 gfv-<id>`, then a one-shot container on
+   --subnet <a /28 picked by the uid> --label ghostfleet.team=1 gft-<id>`. The bridge's name is what the
+   firewall matches. The subnet is ours because Docker's own pools end at about thirty networks, and
+   from then on nobody on the machine can make one.
+2. `docker volume create --label ghostfleet.team=1 [--opt size=<disk>] gfv-<id>`, then a one-shot container on
    `--network none` with only `CAP_CHOWN` that makes the volume's root `0700` and owned by the
    person's uid.
 3. `docker run -d` with every one of these, and no way to add another:
@@ -145,10 +150,14 @@ What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
    | `--user <uid>:<uid>` | not root; a uid of its own, so even an escape lands on a host uid that owns nobody else's files |
    | daemon `userns-remap` | container uids are unprivileged host uids; the installer refuses a daemon without it (or a rootless one) |
    | `--cap-drop ALL`, `--security-opt no-new-privileges:true` | no capabilities, and a setuid file cannot raise them |
-   | default seccomp and AppArmor | never `unconfined` |
+   | `--runtime ghostfleet-space` | gVisor, with a brake on the line ([what holds a space](#what-holds-a-space)); a machine without it refuses to start a space |
+   | `--security-opt seccomp=space/seccomp.json` | Docker's default and the three calls Chrome's sandbox makes, never `unconfined` |
+   | `--mount type=bind,src=/etc/ghostfleet/space-resolv.conf,dst=/etc/resolv.conf,readonly` | the name servers; the one file of the host in a space, the same for everybody |
+   | `--shm-size 256m`, `--log-opt max-size=5m --log-opt max-file=2` | room for a browser's pictures; a log that ends |
    | `--read-only`, `--tmpfs /tmp:size=512m,nosuid,nodev`, `--tmpfs /run:size=16m,nosuid,nodev,noexec` | the root filesystem cannot be written; the volume and two bounded tmpfs can |
-   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost,volume-nocopy` | the only mount: no host path, no Docker socket; `nocopy` so the image's `/home/ghost` cannot reset the volume's owner and mode |
-   | `--pids-limit 512`, `--memory 2g --memory-swap 2g`, `--cpus 1` | a fork bomb or a leak stops at its own walls |
+   | `--mount type=volume,src=gfv-<id>,dst=/home/ghost,volume-nocopy` | the only place it can write: no host folder, no Docker socket; `nocopy` so the image's `/home/ghost` cannot reset the volume's owner and mode |
+   | `--ulimit nproc=512`, `--pids-limit 1280` | the space's own kernel refuses the 513th process and goes on; the second number only stands clear above what gVisor needs to run that many |
+   | `--memory 2g --memory-swap 2g`, `--cpus 1` | a leak stops at its own walls, and nothing of a person goes to swap |
    | `--network gft-<id>`, `--hostname ghost` | its own bridge, which the firewall reduces to "the internet" |
    | `--init`, `--restart unless-stopped` | zombies are reaped; a stopped person stays stopped across reboots |
    | `--label ghostfleet.team=1 --label ghostfleet.space=<id>` | everything we make can be found and removed by label |
@@ -164,22 +173,34 @@ Docker's `DOCKER-USER` chain or its firewall backend.
 
 - `forward`: from `gft*` to `gft*`: drop. From `gft*` to `0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10,
   127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15,
-  224.0.0.0/3`: drop. Any IPv6 from `gft*`: drop.
+  224.0.0.0/3`: drop, but for port 53 of the name servers in `space-resolv.conf`. Any IPv6 from
+  `gft*`: drop.
+- `leaving`, for what is left, which is the internet. The machine's address is everybody's, so one
+  space must not spoil its name: no mail (25, 465, 587); no UDP but names, time and the web (53, 123,
+  443); new connections per space 300 a minute to the web (400 at once), 30 a minute to any other port
+  (30 at once), 1000 open at a time; 8 MB/s each way after a first 64 MB.
 - `input`: from `gft*`, an established or related packet (the answer to a connection the Team
   server opened) is accepted; everything else is dropped. That covers every address the host
   has, the Team server's port, Caddy, sshd and anything else listening.
 
-Name resolution goes through Docker's resolver for a user-defined network, which answers inside
-the container's own network namespace. It asks the upstream resolver from the host's namespace
-only when that resolver is on the host's loopback; any other upstream it asks from the
-container's, through the bridge and so through this table. A VM whose resolver is a private or
-link-local address (a VPC resolver, `169.254.169.254`) therefore has to allow that one address
-on port 53: see [the first checks on a real VM](#the-first-checks-on-a-real-vm).
+**The brake is not here.** An upload from gVisor that runs into a limit that drops packets does not slow
+down, it stops for good. So a space is slowed to 4 MB/s at its own network card, by gVisor
+(`host/gvisor.sh`), and the 8 MB/s above is the wall behind it.
+
+**Name servers.** Docker's own resolver works by address translation inside the container, which gVisor
+does not apply. So `firewall.sh apply` writes `/etc/ghostfleet/space-resolv.conf` from the machine's real
+name servers (what stands behind `127.0.0.53`), unless the file is there already, and opens port 53 to
+the addresses in it. On some clouds the name server and the metadata service are one address
+(`169.254.169.254`); port 53 is then open there and nothing else.
+
+**In a box** (an install that is itself a container beside other work) a second table,
+`inet ghostfleet_box`, closes the metadata address to the box too, but for port 53.
 
 ### 3. The space: image, entry and gate
 
 `ee/ghosts-team/space/Dockerfile` builds `ghostfleet-space`, from a `node` base pinned by digest:
-tmux, git, jq, curl, the `claude` CLI at a pinned version, and the ghostfleet runtime copied to
+tmux, git, jq, curl, the `claude` CLI at a pinned version, Chrome for Testing pinned by a checksum for
+each processor, fonts, and the ghostfleet runtime copied to
 `/opt/ghostfleet` (read-only, like the rest of `/`). Setuid and setgid bits are stripped from
 every file. `/etc/passwd` has a `ghost` entry for each uid from 20001 to 21000, all with home
 `/home/ghost`, because the root filesystem cannot be written at run time and some tools ask who
@@ -204,6 +225,68 @@ then the gate.
 
 The token only lets the Team server in. Somebody inside the container already is in, so knowing
 it gains them nothing.
+
+**Its last bit of room** (`space/room.mjs`, run by the gate). *Disk:* under 200 MB left, new ghosts,
+check-ins and routines are refused in words and each ghost is told with every prompt; what the person
+writes always goes through, because on a phone a ghost is the only way to delete anything. 64 MB are held
+in a file and given back when the rest is gone, so the conversation is still written down and a full
+space still starts. *Memory:* under 256 MB left, the biggest program that is not the space itself is
+ended. Without that, a program that reads into memory ends gVisor and every ghost with it (seen three
+times of three).
+
+### What holds a space
+
+Two people are on one kernel, and what a ghost runs is hostile until proven otherwise. From the inside
+out, what somebody would have to get through:
+
+1. **Chrome's own sandbox**, for a page: its process has its own user, pid and network namespaces and a
+   filter of its own. It needs three calls that Docker's seccomp profile refuses; `seccomp.json` adds
+   those and none that mounts.
+2. **The space's own user**: no capabilities, no setuid file, a read-only root.
+3. **gVisor.** The program talks to a kernel of the space's own, written in Go, and not to the machine's.
+4. **What gVisor runs as**: an unprivileged uid in a user namespace of its own, no capabilities it can
+   use outside, a seccomp filter, an empty root folder and the space's network alone.
+5. **The machine's kernel.** From here a hole in it is needed.
+6. **In a box, the box's own flags** (`host/box.sh args`): the machine's disk, its modules and its reboot
+   are out of reach of the box's root, and `host/ghostfleet-box.apparmor` closes the files of `/proc`
+   that would run a program on the machine. This last one is for whoever got into the box by another way
+   (the provisioner, the Team server): a hole in the kernel steps over it. SYS_ADMIN stays, because the
+   inner Docker, gVisor and the people's disk all mount, so root in the box is still nearly root on the
+   machine, and nobody but the machine's owner should have it.
+
+There is one runtime and no fallback: a space that started on plain `runc` would look the same with
+wall 3 missing.
+
+### The machine's own parts
+
+| Script, as root | What it does | Way back |
+|---|---|---|
+| `host/gvisor.sh install` | downloads gVisor, pinned by checksum, and gives it to Docker as `ghostfleet-space`; reloads Docker, restarts nothing | `remove` |
+| `host/disk.sh setup 40G [--move]` | takes a file of that size at once, puts an XFS with quotas on it and mounts it where Docker keeps volumes, before Docker at every start. Every container must be stopped first | `undo`, with the files kept |
+| `host/box.sh args`, `profile` | in a box: the flags to start it with instead of `--privileged`, and its AppArmor profile | start it as before |
+| `host/box.sh note`, `check` | in a box, from outside: one line that says whether every space answers, every wall is there, and what stands beside is as it was | |
+
+All of them have `status` or say what is missing in one sentence. Order on a new machine: Docker with
+userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner.
+
+### What a person costs
+
+Measured on arm64 under gVisor, one space of the default size, with a stand-in for Claude's API:
+
+| State | Memory | Processor |
+|---|---|---|
+| no ghost | 96 MB | under 1% of a core |
+| one ghost, idle | 190 MB | 2% |
+| answering, eight tool calls | 209 MB | 24% |
+| opening a page | 690 MB | all of its core, a few seconds |
+| the page open | 600 MB | 24% |
+
+On disk: 15 MB when made, about 40 MB after a ghost and a few turns, and 64 MB held back. The image, once
+for everybody, is under 2 GB.
+
+**When the machine or the box restarts** the spaces that were running come back by themselves, at the
+same address, and one that was stopped stays stopped. A ghost is back with its conversation in under a
+minute. A turn that was in the middle is not taken up again: the question is there, without its answer.
 
 ### 4. The Team server
 
@@ -330,9 +413,13 @@ does anything it downloads, and so does anyone who can talk it into something.
 | reach another person's container | `forward` drop `gft*`→`gft*`; Docker's own bridge isolation | rig row, both directions |
 | reach the host: sshd, Caddy, the Team server, anything listening | `input` drop of every new connection from `gft*`; the Team server listens on loopback anyway | rig row, by the bridge gateway and by the host's other address |
 | reach the provisioner or the Docker socket | neither is mounted or on any network; the provisioner has no TCP port | rig row |
-| reach the cloud's metadata service or the VPC | `forward` drop of link-local, private and CGNAT ranges | rig row to `169.254.169.254` and a private address |
+| reach the cloud's metadata service or the VPC | `forward` drop of link-local, private and CGNAT ranges; in a box, the box itself is refused too | rig rows to `169.254.169.254`, from a space and from the box, and to a private address |
+| use the machine's kernel against it | gVisor: it meets a kernel of its own | rig row: which kernel it sees |
+| send mail, scan or flood from the shared address | the `leaving` chain | rig rows against a stand-in for the internet, open again with the table gone |
+| break out of the page it opened | Chrome's own sandbox, on | rig rows: what `chrome://sandbox` says, and the page's own namespaces |
+| fill the disk everybody writes to | a size on each volume, on a disk apart | rig rows, on a kernel with XFS |
 | become root | non-root uid, no sudo, no setuid bits, `no-new-privileges`, no capabilities, userns-remap | rig row: `CapEff` 0, `NoNewPrivs` 1, `su` fails |
-| fork-bomb or fill the machine | pids, memory and CPU limits; bounded tmpfs | rig row: the bomb stops at the limit and the other space still answers |
+| fork-bomb or fill the memory | process, memory and CPU limits; bounded tmpfs; the gate ends the biggest program first | rig rows: both stop, that space goes on and the other still answers |
 | write outside its volume | read-only root | rig row: `/`, `/etc`, `/opt`, `/usr` refuse |
 | reach the provisioner through the Team server | the relay has no route to it; the provisioner takes no free-form field | provisioner rows |
 | be another person in the browser | the relay picks the space from the signed-in person; passkeys are per person; a deactivated person's passkey is refused | Team server rows |
@@ -346,8 +433,11 @@ the provisioner is small, takes nothing free-form, and writes down every call.
 
 ## What stays out of scope
 
-- A kernel or container-runtime escape. The layers above make one less likely to matter
-  (unprivileged host uid, its own uid, no capabilities) but nothing here detects one.
+- A hole in gVisor together with one in the machine's kernel. [What holds a space](#what-holds-a-space)
+  says what stands before that; nothing here detects one.
+- Reading what is left of a deleted file on the disk itself. A deleted space's files are gone from every
+  program at once; the bytes stay on the machine's disk until something is written over them, for whoever
+  can read that disk directly.
 - Egress filtering by name. A ghost can reach any public address, so it can send its own data
   anywhere. That is a person's own data and a person's own ghost; a company that needs more puts
   an egress proxy of its own in front.
@@ -412,41 +502,16 @@ What no test here can do, run once by a person on the first real install:
 
 1. **A real passkey over HTTPS**, signing up on a phone and signing in on a laptop.
 2. **Connect Claude with a real account**, from a real space: Settings → Claude account → Connect.
-3. **DNS from inside a space.** The table drops every private and link-local destination from a
-   space's bridge, and Docker's embedded DNS forwards a space's lookups from the space's own
-   network namespace. On a cloud VM whose resolver sits at a private or link-local address (a
-   VPC resolver at `10.x`, or `169.254.169.254`), every lookup is dropped and the space has no
-   internet at all. Check it:
+3. **Names from inside a space.** `firewall.sh apply` says which name servers it gave the spaces. Check
+   that one answers:
 
    ```bash
    sudo docker ps --filter label=ghostfleet.team=1 --format '{{.Names}}'   # gfc-<id>, one per person
    sudo docker exec gfc-<id> getent hosts api.anthropic.com                # must print an address
    ```
 
-   If it prints nothing, find the VM's resolver (`resolvectl dns`, or the `nameserver` lines in
-   `/run/systemd/resolve/resolv.conf`) and let the spaces reach that one address on port 53 only:
-
-   ```bash
-   sudo nft insert rule inet ghostfleet_team forward iifname "gft*" ip daddr 10.0.0.2 \
-     meta l4proto { udp, tcp } th dport 53 accept                         # 10.0.0.2: your resolver
-   ```
-
-   `insert` puts it ahead of the drops. It lasts until the table is next loaded (a reboot, or a
-   re-install), so making a resolver allowance part of the installer's answers is a follow-up.
-
-   **Oracle Cloud.** The resolver is `169.254.169.254`, the same link-local address as the
-   instance metadata service, so on an Oracle Cloud VM this allowance is always needed and is
-   always that address. `/etc/resolv.conf` does not show it: the `127.0.0.53` there is
-   systemd-resolved's local stub, and Docker forwards to the upstream behind the stub, which is
-   this address:
-
-   ```bash
-   sudo nft insert rule inet ghostfleet_team forward iifname "gft*" ip daddr 169.254.169.254 \
-     meta l4proto { udp, tcp } th dport 53 accept
-   ```
-
-   It opens port 53 and nothing else: the metadata service on the same address (HTTP, port 80)
-   stays dropped for the spaces.
+   If it prints nothing, write the right servers in `/etc/ghostfleet/space-resolv.conf` and run
+   `firewall.sh apply` again: the file is never written over, and the opening follows it.
 
 ## Proof
 
@@ -457,12 +522,13 @@ The rows, and where each runs:
 | provisioner: refuses an unknown id, path characters, a second create, a body, no token; one audit line each | the suite (`ee/ghosts-team/test`), with a recording fake of `docker` |
 | provisioner: the `docker run` it builds carries every flag in the table, and nothing from the request | the suite |
 | firewall: the table it loads has every range, both hooks, priority `-10` | the suite (reads the ruleset text) |
-| isolation, from inside A | `ee/ghosts-team/test/isolation-rig.sh`: a privileged Ubuntu container with its own Docker (userns-remap) and nftables, so the VM is real and the Mac's own Docker is untouched |
+| isolation, from inside A, each row again with its guard taken away | `ee/ghosts-team/test/isolation-rig.sh`: an Ubuntu container with the flags of `host/box.sh`, its own Docker (userns-remap), gVisor and nftables, so the VM is real and the Mac's own Docker is untouched |
+| a person's share of the disk | the same rig, on a kernel with XFS and quotas (a stock Ubuntu's); on Docker Desktop's it says SKIPPED |
 | Team server: a person sees only their own ghosts; deactivated is stopped and refused; the sweep with an injected clock | the suite |
 | Connect Claude with a stub `claude` | the suite |
 | solo Ghosts unchanged without Team | the suite |
 | installer: `--dry-run`, then a real install up to HTTPS with a local CA, then `uninstall` leaving nothing | `ee/install/test/vm-rig.sh`, the same kind of scratch Ubuntu container |
 
-The rig rows need Docker and a privileged container, which CI's runners are not set up for; they
+The rig rows need Docker and a container that may mount, which CI's runners are not set up for; they
 are run by hand, and the PR says what they printed. A real Claude login cannot run anywhere but
 by a person: it is in [the first checks on a real VM](#the-first-checks-on-a-real-vm).

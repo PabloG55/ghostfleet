@@ -208,6 +208,15 @@ that panel keeps one line, which says how much there is when the answer comes, w
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 
+**A person's space on a server has a browser of its own, and walls that match.** In a Team install each person's
+ghosts can now open pages, in a Chrome that comes with the space, with its own sandbox on. Every space runs in
+gVisor, so what a ghost runs never meets the server's own kernel; a server without it refuses to start one. From
+the shared address nobody can send mail, scan or flood, and one person's upload is slowed instead of stopping the
+rest. Each person has a share of the disk: when it is nearly full the app says so, new ghosts, check-ins and
+routines wait, and your messages still go through, so you can ask a ghost to delete something. A program that eats
+all the memory is ended by itself and your ghosts go on. On the server: `host/gvisor.sh install`, then
+`host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
+
 **The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
 attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a
 server run from the repository had it.

@@ -146,6 +146,22 @@ test('every call leaves exactly one audit line, and no line carries a token', as
   for (const row of rows) assert.deepEqual(Object.keys(row).filter(k => !['ts', 'verb', 'id', 'status', 'ms', 'why'].includes(k)), []);
 });
 
+test('an audit line lives 30 days, at a start and every hour after, and nothing else in the file is touched', async (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gfp-a-')); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const day = 86400e3, t0 = Date.parse('2026-12-01T00:00:00Z'), f = path.join(d, 'audit.jsonl');
+  const row = (ago, id) => JSON.stringify({ ts: new Date(t0 - ago).toISOString(), verb: 'delete', id, status: 200 });
+  const ids = () => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).id);
+  fs.writeFileSync(f, [row(31 * day, 'gone'), 'half a li', row(30 * day + 1, 'just-gone'), row(30 * day, 'last-day'), row(0, 'new')].join('\n') + '\n', { mode: 0o600 });
+  let now = t0;
+  const p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), clock: () => now, runtime: async () => '' });
+  assert.deepEqual(ids(), ['last-day', 'new']);
+  assert.equal(p.trimAudit(), 0);
+  now += day; assert.equal(p.trimAudit(), 1); assert.deepEqual(ids(), ['new']);
+  assert.equal(fs.statSync(f).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(d), ['audit.jsonl'], 'no copy of it is left');
+  assert.match(fs.readFileSync(path.join(HERE, '../provisioner/provisioner.mjs'), 'utf8'), /setInterval\(\(\) => \{ try \{ prov\.trimAudit\(\)[^\n]*3600e3/);
+});
+
 test('a refused id cannot write a second line into the audit log', async () => {
   const n0 = audit().length;
   await raw('POST', '/v1/spaces/a%0A%7B%22verb%22%3A%22create%22%7D/create');
@@ -161,7 +177,7 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   const uid = prov.state().spaces.cara.uid;
   assert.ok(uid >= S.UID_MIN && uid <= S.UID_MAX);
   for (const seq of [['--user', `${uid}:${uid}`], ['--cap-drop', 'ALL'], ['--security-opt', 'no-new-privileges:true'],
-    ['--read-only'], ['--pids-limit', '512'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
+    ['--read-only'], ['--ulimit', 'nproc=512:512'], ['--pids-limit', '1280'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
     ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
     ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'ghostfleet-space'], ['--shm-size', '256m'],
     ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2']])

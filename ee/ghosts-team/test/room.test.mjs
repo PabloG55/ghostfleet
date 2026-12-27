@@ -7,9 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { roomTick, logTick, heldFile, HELD, OUT } from '../space/room.mjs';
+import { roomTick, logTick, memTick, toEnd, memWait, heldFile, HELD, OUT, MEM_OUT } from '../space/room.mjs';
 import { spaceRoom, roomWords, roomNote, lineOf, MB } from '../../../lib/space-room.mjs';
 import * as C from '../../../lib/ghost-capacity.mjs';
+import { installWords, notStarted } from '../../../lib/ghost-browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const scratch = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-room-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -78,6 +79,15 @@ test("fleet-serve's log is cut to its last megabyte at whole lines, and what has
   assert.ok(fs.statSync(f).size < 5100);
 });
 
+test('a browser that is missing or does not start in a space is not something the person is told to install', () => {
+  assert.doesNotMatch(installWords('linux', true), /apt|npx|sudo|Install /);
+  assert.match(installWords('linux', true), /whoever runs the server/);
+  assert.match(installWords('linux', false), /sudo apt install chromium/);
+  const e = new Error('no chrome: spawn ENOMEM');
+  assert.match(notStarted(e, true), /^the browser did not start: no chrome: spawn ENOMEM\. This space may be out of memory/);
+  assert.equal(notStarted(e, false), 'the browser did not start: no chrome: spawn ENOMEM');
+});
+
 test('a space reads its memory as its own where the cgroups say nothing, and four ghosts fit where one did', (t) => {
   // What gVisor shows inside a 2 GB space: the older cgroup layout, and a meminfo that is the space's.
   const root = scratch(t);
@@ -87,4 +97,25 @@ test('a space reads its memory as its own where the cgroups say nothing, and fou
   const read = (space) => C.admit({ mem: C.readMemory({ root, platform: 'linux', space: () => space }) });
   assert.deepEqual([read(true).scope, read(true).reserve, read(true).fits], ['space', 256 * MB, 4]);
   assert.deepEqual([read(false).scope, read(false).fits], ['host', 2]);
+});
+
+test('when memory is nearly gone the biggest program is ended, never what the space itself is, and a ghost only when nothing else is big', (t) => {
+  const proc = scratch(t), ended = [];
+  const put = (availMb, list) => {
+    fs.rmSync(proc, { recursive: true, force: true }); fs.mkdirSync(proc);
+    fs.writeFileSync(path.join(proc, 'meminfo'), `MemTotal:        2097152 kB\nMemAvailable:    ${availMb * 1024} kB\n`);
+    for (const [pid, args, mb] of list) { fs.mkdirSync(path.join(proc, String(pid))); fs.writeFileSync(path.join(proc, String(pid), 'cmdline'), args.split(' ').join('\0') + '\0'); fs.writeFileSync(path.join(proc, String(pid), 'status'), `Name:\tx\nVmRSS:\t  ${mb * 1024} kB\n`); }
+  };
+  const tick = () => memTick({ proc, self: 7, kill: (pid, sig) => ended.push([pid, sig]) }).ended?.pid ?? null;
+  const space = [[1, 'docker-init -- entry.sh', 900], [7, 'node /opt/ghostfleet/ee/ghosts-team/space/gate.mjs', 900], [8, 'node /home/ghost/.local/share/ghostfleet/bin/fleet-serve.mjs', 900], [9, 'tmux -L cf-ghosts new', 900]];
+  const claude = [20, '/home/ghost/.local/bin/claude --resume', 700], page = [30, '/opt/chromium/headless_shell --type=renderer', 300];
+  put(MEM_OUT / MB + 1, [...space, claude, page]); assert.equal(tick(), null, 'there is room');
+  put(MEM_OUT / MB - 1, [...space, claude, page]); assert.equal(tick(), 30, 'the page before the ghost, though the ghost is bigger');
+  put(10, [...space, claude, [31, 'sleep 5', 1]]); assert.equal(tick(), 20, 'nothing else would help');
+  put(10, space); assert.equal(tick(), null, 'nothing that is not the space');
+  assert.deepEqual(ended, [[30, 'SIGKILL'], [20, 'SIGKILL']]);
+  assert.equal(toEnd([]), null);
+  // Whatever is left, a gigabyte a second is met with half of the last room still there.
+  for (let free = 1900 * MB; ; ) { const next = free - memWait(free) * 1.024 * MB; if (free < MEM_OUT) { assert.ok(free >= MEM_OUT / 2 - 64 * MB, `${free / MB}`); break; } assert.ok(next > 0, 'gone before the next look'); free = next; }
+  assert.ok(memWait(1900 * MB) >= 800, 'at rest it hardly looks');
 });

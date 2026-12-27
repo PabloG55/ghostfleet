@@ -155,7 +155,11 @@ export function containerRun(id, uid, image, token, rawLimits) {
     '--shm-size', l.shm,
     // What the space prints is its log, on the disk everybody shares: two files of 5 MB each.
     '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2',
-    '--pids-limit', String(l.pids),
+    // TWO LIMITS ON PROCESSES. The first is the space's own kernel's, for processes and threads
+    // together: past it a program is told no, and the space goes on. The second is the machine's, for
+    // what gVisor needs to run them, about two for each process: past it gVisor itself ends, and the
+    // person's ghosts with it. So it stands clear above what the first can cost.
+    '--ulimit', `nproc=${l.pids}:${l.pids}`, '--pids-limit', String(l.pids * 2 + 256),
     '--memory', l.memory, '--memory-swap', l.memory,
     '--cpus', l.cpus,
     '--network', n.network,

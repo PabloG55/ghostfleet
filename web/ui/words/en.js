@@ -1764,6 +1764,7 @@ export default {
   "ghosts.browser.none.title": "No browser it can use here",
   "ghosts.browser.none.body": "{name} runs a browser of its own, apart from yours, and this machine has none it can use.",
   "ghosts.browser.none.do": "Install Google Chrome or Chromium on this machine, then try again.",
+  "ghosts.browser.none.space": "The browser comes with your space, and it is missing. That is ours to repair: write to whoever gave you your code.",
   "ghosts.browser.none.said": "This machine says:",
   "ghosts.ask.browser.show": "Show the browser",
   "ghosts.ask.browser.later": "Not now",

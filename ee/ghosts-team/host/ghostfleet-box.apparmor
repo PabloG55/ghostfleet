@@ -1,0 +1,20 @@
+# ee/ghosts-team/host/ghostfleet-box.apparmor: for the box, on the machine that carries it.
+# Under the ghostfleet Team License (ee/LICENSE). `box.sh profile` loads it, as root.
+#
+# The box mounts disks and makes containers, so its root needs SYS_ADMIN, and with that it can mount a
+# /proc of its own and write the few files there that make the machine run a program as its real root.
+# Named capabilities do not close that. This does, by the end of the name, wherever /proc is mounted,
+# and refuses the binds that would give those files another name. Everything else is left alone.
+abi <abi/4.0>,
+include <tunables/global>
+profile ghostfleet-box flags=(attach_disconnected,mediate_deleted) {
+  file, capability, network, mount, umount, pivot_root, signal, ptrace, unix, dbus, userns, mqueue,
+  change_profile -> ghostfleet-box,
+  deny /**/core_pattern w,
+  deny /**/sysrq-trigger rw,
+  deny /**/sys/kernel/modprobe w,
+  deny /**/sys/kernel/hotplug w,
+  deny /**/uevent_helper w,
+  deny /**/sys/vm/panic_on_oom w,
+  deny mount options=(rw,bind) /**/sys/kernel/** -> /**,
+}

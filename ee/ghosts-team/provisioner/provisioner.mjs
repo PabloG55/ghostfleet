@@ -13,6 +13,8 @@
 // caller that believes it can pass an image, a path or a flag should find out at once rather
 // than have it silently dropped. Every call, refused ones included, writes exactly one audit
 // line BEFORE the answer goes out, so a crash between the two leaves the line, not the answer.
+// A line lives 30 days: it names a space and when it was made and removed, and it would otherwise
+// outlive the person's own request to be forgotten.
 import { isMain } from '../../../lib/is-main.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -23,6 +25,7 @@ import * as S from './spec.mjs';
 
 const VERBS = new Set(['create', 'start', 'stop', 'archive', 'delete']);
 const MAX_URL = 200, MAX_BODY = 64;
+export const AUDIT_DAYS = 30;
 
 const fail = (status, why) => Object.assign(new Error(why), { status });
 
@@ -64,6 +67,20 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   };
 
   const audit = (row) => fs.appendFileSync(auditFile, JSON.stringify({ ts: new Date(clock()).toISOString(), ...row }) + '\n', { mode: 0o600 });
+
+  // Only this process writes the file, and both ways of writing it are synchronous, so no line can
+  // arrive between the read and the rename. A line that cannot be read has no age, and goes too.
+  const trimAudit = () => {
+    let lines; try { lines = fs.readFileSync(auditFile, 'utf8').split('\n').filter(Boolean); } catch { return 0; }
+    const from = clock() - AUDIT_DAYS * 86400e3;
+    const kept = lines.filter((l) => { try { return Date.parse(JSON.parse(l).ts) >= from; } catch { return false; } });
+    if (kept.length === lines.length) return 0;
+    const tmp = `${auditFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, kept.map((l) => l + '\n').join(''), { mode: 0o600 });
+    fs.renameSync(tmp, auditFile);
+    return lines.length - kept.length;
+  };
+  trimAudit();
 
   // argv in, stdout out; never a shell. A runtime that fails says so in the error, which goes to
   // the audit line's `why` cut short, and never to the caller beyond "the runtime refused".
@@ -210,7 +227,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       return answer(status, { ok: false, text }, e.message);
     }
   }
-  return { handle, state: () => state, verbs };
+  return { handle, state: () => state, verbs, trimAudit };
 }
 
 // Listen on the socket. A stale socket from a previous run is removed; anything else at that
@@ -238,6 +255,7 @@ if (isMain(import.meta.url)) {
     const cfg = loadConfig(process.argv[i + 1]);
     const prov = createProvisioner(cfg, { token: loadToken(cfg.tokenFile) });
     const server = await listen(cfg, prov);
+    setInterval(() => { try { prov.trimAudit(); } catch (e) { console.error(`provisioner: the audit was not shortened: ${e.message}`); } }, 3600e3).unref();
     console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}`);
     for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
   } catch (e) { console.error(e.message); process.exit(1); }

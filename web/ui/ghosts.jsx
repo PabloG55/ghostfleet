@@ -686,7 +686,7 @@ export function Ghosts({ id, signin = null, openAt = null, way = false, asking =
         : form && form.ghost.linked ? <LinkedSettings ghost={form.ghost} onClose={() => setForm(null)} onDone={() => done(null)}
                                                       onGone={() => { done(null); fleet.go('/ghosts', { replace: true }); }} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
-                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
+                         browserHere={data?.browser_here} browserInstall={data?.browser_install} space={!!data?.space} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking === 'session' ? <FromSession team={ghosts.filter(g => !g.host_key)} onClose={() => setPicking(false)} onMade={(slug) => { setPicking(false); done(slug); }} />
@@ -1829,7 +1829,7 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
 // `signin` is a sign-in to come back to (Ghosts, back from SMS codes): the form opens on Ask me
 // first, with Sign-ins and that sign-in open over it. `kept` is what this form had not saved when
 // the sign-in's SMS line left it (unsaved, below): it starts from those, still unsaved.
-function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', space = false, display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(kept?.name ?? ghost.name);
@@ -2066,7 +2066,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     if (words) e.words = words;
     return e;
   };
-  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, open: signin, hold: unsaved, onChanged });
+  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, space, display, open: signin, hold: unsaved, onChanged });
   let ask = null;
   if (drop) {
     const k = drop.kind;

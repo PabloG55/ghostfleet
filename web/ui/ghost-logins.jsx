@@ -129,7 +129,7 @@ export function withSites(text, sites) {
 //   `open` is a sign-in to come back to ({ rec, read }: the record and the list it was read in,
 // ghosts.jsx's return from SMS codes): Sign-ins starts open, on that sign-in's sheet.
 //   `hold` answers what the ghost's form has not saved, for the line that leaves it (toSmsCodes).
-export function useBrowserSetting({ g, here = 'ok', install = '', display = true, open = null, hold = null, onChanged }) {
+export function useBrowserSetting({ g, here = 'ok', install = '', space = false, display = true, open = null, hold = null, onChanged }) {
   const fleet = useFleet();
   const guard = g.guard || {};
   const [want, setWant] = useState(null);
@@ -230,8 +230,8 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
       <Modal key="browser-none" sheet title={t('ghosts.browser.none.title')} onClose={() => setNone(false)}>
         <div class="modal-body ghost-elsewhere">
           <p>{t('ghosts.browser.none.body', { name: g.name })}</p>
-          <p class="ghost-elsewhere-do"><b>{t('ghosts.browser.none.do')}</b></p>
-          {install ? <p class="muted small ghost-browser-said">{t('ghosts.browser.none.said')} <q>{install}</q></p> : null}
+          <p class="ghost-elsewhere-do"><b>{t(space ? 'ghosts.browser.none.space' : 'ghosts.browser.none.do')}</b></p>
+          {install && !space ? <p class="muted small ghost-browser-said">{t('ghosts.browser.none.said')} <q>{install}</q></p> : null}
         </div>
         <footer><Btn kind="primary" onClick={() => setNone(false)}>{t('common.close')}</Btn></footer>
       </Modal>

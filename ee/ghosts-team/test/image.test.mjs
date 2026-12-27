@@ -26,6 +26,12 @@ test('what the image downloads is pinned: the base by digest, claude by version,
   assert.ok(DOCKERFILE.indexOf('sha256sum -c -') > DOCKERFILE.indexOf(urls[0]) && DOCKERFILE.indexOf('sha256sum -c -') < DOCKERFILE.indexOf('unzip -q'), 'checked before it is opened');
 });
 
+test("everything in a space is told where Claude Code keeps its account, a terminal opened before any ghost included", () => {
+  const env = DOCKERFILE.match(/^ENV (?:[^\n]*\\\n)*[^\n]*/gm).join(' ');
+  assert.match(env, /\bCLAUDE_CONFIG_DIR=\/home\/ghost\/\.claude\s/);
+  assert.match(fs.readFileSync(at('space/entry.sh'), 'utf8'), /\$\{CLAUDE_CONFIG_DIR:-\$H\/\.claude\}\/\.claude\.json/, 'and its first run is completed in the same one');
+});
+
 // The profile is Docker's own with three rules after it. Held as a digest of Docker's part, so an
 // edit that opens something else, or a refresh that loses a refusal, shows here.
 test("the seccomp profile is Docker's default plus the three calls of the browser's sandbox, and none that mounts", () => {

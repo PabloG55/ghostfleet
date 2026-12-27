@@ -84,7 +84,10 @@ RUN userdel -r node 2>/dev/null || true \
  && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
  && chmod 0755 /opt/ghostfleet/ee/ghosts-team/space/entry.sh
 
-ENV HOME=/home/ghost LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=xterm-256color \
+# CLAUDE_CONFIG_DIR, because Claude Code keeps its account in ~/.claude.json without it and in
+# ~/.claude/.claude.json with it, and a ghost's session has it. A terminal the person opened before any
+# ghost ran had not, so what was signed in there landed where no ghost looked.
+ENV HOME=/home/ghost CLAUDE_CONFIG_DIR=/home/ghost/.claude LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=xterm-256color \
     CLAUDE_FLEET_GHOSTS_HOME=/home/ghost/ghosts \
     DISABLE_AUTOUPDATER=1
 WORKDIR /home/ghost
