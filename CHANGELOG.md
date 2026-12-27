@@ -31,6 +31,14 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**One yes answers one request, and never the next.** When a session asked for two things in a row, your Yes to the
+first could also say yes to the second, which nobody had read. Behind the number of your answer went an Enter,
+and Claude and codex take the number by itself, so the Enter landed in whatever came up next: with codex every
+time, with Claude when the computer was busy. In the same way, asking to see the script of a workflow started the
+workflow. The number now goes alone. An Enter follows only where the same request is still on the screen with your
+answer picked. And when the same request is still there after your answer, the app says it cannot tell whether
+Claude took it, where before it said nothing. `fleet-answer` then ends with 6.
+
 **An agent could approve another session's request in a narrow window.** Only you may approve what another session
 wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
 a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the

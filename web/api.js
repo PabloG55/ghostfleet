@@ -209,7 +209,8 @@ const LS = {
   // send that has not been answered yet.
   delay: 'gf.fixture.delay',
   // How the fixture refuses an answer, as the daemon would: 'unmoved' (an unnumbered menu whose
-  // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5) or
+  // selection never reached the option, so nothing was chosen: bin/fleet-answer's exit 5), 'unknown' (it
+  // went in and the same question is still there: its exit 6) or
   // 'refused' (any other refusal). Absent: answers go through.
   answerRefusal: 'gf.fixture.answerRefusal',
   // Set, the fixture refuses a new session with these words, as fleet-spawn does with no room for it.
@@ -2184,6 +2185,7 @@ function fixtureVerb(tool, a) {
       if (!a.expect) return { ok: false, text: 'the prompt changed: the pane you answered was not showing a prompt. Nothing was sent.' };
       const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
       if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
+      if (no === 'unknown') return { ok: false, unknown: true, text: `'${a.text}' went to '${a.session}', and whether it was taken is not known.` };
       if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
     }

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
+import EN from '../../web/ui/words/en.js';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -80,6 +81,13 @@ try {
       is(`${w}: a refused answer in the dialog is said in its card, under the answers`, 'yes',
          said && said.h > 0 ? 'yes' : `no: ${said ? `a ${said.h}px line` : 'no line'}`);
     } else is(`${w}: a refused answer in the dialog is said in its card, under the answers`, 'yes', 'no: the dialog did not open');
+    // One that may have been taken is not said as one that did not arrive, which asks for a second tap: that
+    // tap could answer the next question.
+    await load('unknown');
+    const unsure = await openAsks() && await until(() => document.querySelector('[role=dialog] .asks-item .ask.permission .opt')?.getAttribute('aria-disabled') !== 'true')
+      && await b.evaluate(() => { document.querySelector('[role=dialog] .asks-item .ask.permission .opt')?.click(); return true; })
+      && await until(() => document.querySelector('[role=dialog] .asks-item .ask-said')?.textContent.trim() || null);
+    is(`${w}: ...and one that nobody can say was taken is said as that`, EN['sess.answerUnknown'], unsure || 'no line');
 
     // The chat's own card keeps its two lines: the bypass consent a starting worker is stopped on.
     await load();

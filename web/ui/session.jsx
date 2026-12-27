@@ -1307,10 +1307,11 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     // AN ANSWER THAT DID NOT GO IN is said in the page's words, in the card it was given in
     // (PromptCard `said`), and the answers are offered again (busy ends with this call).
     // fleet-answer's own sentence is about arrows, Enter and a session name, in English, under a
-    // sheet that asked in Spanish; the server marks the one case worth telling apart, a menu that
-    // did not move to the answer (`unmoved`), and the rest is that it did not reach Claude. The
+    // sheet that asked in Spanish; the server marks the cases worth telling apart: a menu that
+    // did not move to the answer (`unmoved`), one that went in with the same question still there after
+    // it (`unknown`), and the rest is that it did not reach Claude. The
     // pane is read again, so the card shows what Claude shows now.
-    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : 'sess.answerRefused')); pane.reload(); }
+    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : e.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused')); pane.reload(); }
     else toast(e.message, 'bad');
   };
   // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and

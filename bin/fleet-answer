@@ -8,7 +8,11 @@
 # Claude's input box and submits a turn, but a worker sitting on a dialog needs a
 # literal key, not a prompt. fleet-answer just presses keys.
 #
-#   <text>       a literal string (e.g. "2" or "yes"); sent then Enter. On a menu drawn
+#   <text>       a literal string (e.g. "2" or "yes"). Enter follows only where the pane, read
+#                again, still wants it (lib/one-key.mjs): a permission question takes its number
+#                alone, and an Enter behind it would answer the next one. Exit 6 when the same
+#                question is still there after it, so that whether it was taken is not known, and
+#                when a question came up before the text was sent. On a menu drawn
 #                WITHOUT numbers ("❯ No, exit / Yes, I accept") an option's number is not
 #                typed: it is walked to with arrows, read back, and then chosen with Enter
 #                (--no-enter or not); exit 5 when the selection did not get there.
@@ -132,7 +136,11 @@ org_stop "nothing is sent"
 dargs=()
 if [ "${#KEYS[@]}" -gt 0 ]; then for k in "${KEYS[@]}"; do dargs+=(--key "$k"); done; else dargs+=(--text "$TEXT"); fi
 [ "$EXPECT_SET" = 1 ] && dargs+=(--expect "$EXPECT")
-dialog="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$DETECT" "${dargs[@]}" 2>/dev/null)"; drc=$?
+# Read once, for the decision and for what the pane is held against after the first key.
+PANE="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null; printf x)"; PANE="${PANE%x}"
+dialog="$(printf '%s' "$PANE" | node "$DETECT" "${dargs[@]}" 2>/dev/null)"; drc=$?
+ONEKEY="${DETECT%/*}/one-key.mjs"
+WAS="$(printf '%s' "$PANE" | node "$ONEKEY" --asked --text "$TEXT" 2>/dev/null)"
 # 12: --expect named a prompt that is not on the pane any more. Refused before anything
 # else, and never "could not tell": without node there is no fingerprint to compare, and
 # a key that cannot be shown to be meant for what is on screen does not go.
@@ -188,7 +196,7 @@ fi
 # its No, and the Enter after it, said yes. What the detector printed for it is the dialog, so it is asked again.
 ARROW=""; ARROWS=0; TARGET=""; TLABEL=""; walk=""
 if [ "$drc" = 0 ]; then walk="$dialog"
-elif [ "${#KEYS[@]}" -eq 0 ]; then walk="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$DETECT" --walk --text "$TEXT" 2>/dev/null)"; fi
+elif [ "${#KEYS[@]}" -eq 0 ]; then walk="$(printf '%s' "$PANE" | node "$DETECT" --walk --text "$TEXT" 2>/dev/null)"; fi
 if [ "${walk%% *}" = menu-arrows ]; then
   read -r _ ARROW ARROWS TARGET TLABEL <<< "$walk"
 fi
@@ -254,14 +262,25 @@ elif [ "$drc" = 10 ]; then
 fi
 
 if [ "${#KEYS[@]}" -gt 0 ]; then
+  # The next key goes only while the pane asks what it asked before the first one: an Enter behind an
+  # Enter, or behind a number, answers whatever came up in its place.
+  before=""; went=""
   for k in "${KEYS[@]}"; do
     org_stop "'$k' was not sent"
+    if [ -n "$before" ] && ! node "$ONEKEY" --follow "$SOCK" "$SESSION" --was "$WAS" --key "$before" 2>/dev/null; then
+      { echo "fleet-answer: '$k' was NOT sent to '$SESSION' behind$went: the question it was meant for is not there any more, or cannot be read."
+        echo "  Whatever is on its screen now has not been answered from here. Look again before sending more."; } >&2
+      exit 6
+    fi
     tmux -L "$SOCK" send-keys -t "$SESSION" "$k"
+    before="$k"; went="$went '$k'"
   done
   desc="keys: ${KEYS[*]}"
 elif [ -n "$ARROW" ]; then
   i=0; while [ "$i" -lt "$ARROWS" ]; do tmux -L "$SOCK" send-keys -t "$SESSION" "$ARROW"; i=$((i + 1)); done
-  sargs=(--selected); [ "$EXPECT_SET" = 1 ] && sargs=(--expect "$EXPECT" --selected)
+  org_stop "Enter was not pressed"          # before the last look and not after it: nothing may come between that and the Enter
+  # The same question, and not only one that looks like it: the print of the pane this was decided on.
+  sargs=(--expect "${WAS%% *}" --selected)
   now=""; i=0
   while [ "$i" -lt 30 ]; do
     now="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$DETECT" "${sargs[@]}" 2>/dev/null)"
@@ -273,7 +292,6 @@ elif [ -n "$ARROW" ]; then
       echo "  The menu's selection is on: ${now:-no option it can read}."; } >&2
     exit 5
   fi
-  org_stop "Enter was not pressed"
   tmux -L "$SOCK" send-keys -t "$SESSION" Enter
   desc="'$TLABEL' ($ARROWS × $ARROW, then Enter: this menu takes no digits)"
 else
@@ -285,9 +303,29 @@ else
   if [ -n "$_sm" ]; then tmux -L "$SOCK" set-option -t "$SESSION" "$_sm" 1 \; send-keys -t "$SESSION" -l -- "$TEXT"
   else tmux -L "$SOCK" send-keys -t "$SESSION" -l -- "$TEXT"; fi
   desc="'$TEXT'"
-  if [ "$NOENTER" != 1 ]; then org_stop "the text went in, Enter was not sent"; tmux -L "$SOCK" send-keys -t "$SESSION" Enter; else desc="$desc (no enter)"; fi
+  if [ "$NOENTER" = 1 ]; then desc="$desc (no enter)"
+  else
+    org_stop "the text went in, Enter was not sent"
+    then="$(node "$ONEKEY" --settle "$SOCK" "$SESSION" --was "$WAS" --text "$TEXT" 2>/dev/null)"
+    [ "$then" = enter ] || org_stop "the text went in, Enter was not sent"
+    case "$then" in
+      enter) tmux -L "$SOCK" send-keys -t "$SESSION" Enter; desc="$desc, then Enter" ;;
+      taken) desc="$desc (no Enter behind it: its question is gone from the screen)" ;;
+      came)  { echo "fleet-answer: $desc was typed into '$SESSION' and NOT sent: a question came up before the Enter, which would have answered it."
+               echo "  The words may still be in its input box. Look again, and answer the question first."; } >&2
+             exit 6 ;;
+      *)     { echo "fleet-answer: $desc went to '$SESSION', and whether it was taken is not known. Enter was NOT pressed: it could answer a question nobody has read."
+               case "$then/$WAS" in
+                 unsure/*" text "*) echo "  The same question is still on its screen, and $desc is not one of the answers it numbers. --key Enter takes the highlighted one." ;;
+                 unsure/*) echo "  The same question is still on its screen, or the next one, asking for the same thing. Look again before answering." ;;
+                 *) echo "  Its pane could not be read afterwards. Look at it before sending more." ;;
+               esac; } >&2
+             exit 6 ;;
+    esac
+  fi
 fi
 
 sleep 0.5
 echo "fleet-answer: sent $desc → $SESSION. Pane now:" >&2
 tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 15
+exit 0   # the answer went in, whatever is on the screen now: a blank one is no failure of it

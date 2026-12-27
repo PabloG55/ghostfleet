@@ -322,6 +322,7 @@ export default {
   'sess.sendAfterHint': 'Queda en espera hasta que termine el turno y luego corre como un turno propio.',
   'sess.changed': 'El pedido cambió mientras lo mirabas; no se envió nada. Revisa de nuevo.',
   'sess.answerUnmoved': 'El menú de Claude no llegó a tu respuesta, así que no se eligió nada. Vuelve a intentarlo.',
+  'sess.answerUnknown': 'No se sabe si Claude tomó tu respuesta. Vuelve a leer la pregunta antes de responder.',
   'sess.answerRefused': 'Tu respuesta no llegó a Claude. Vuelve a intentarlo en un momento.',
   'sess.dropOver': 'Suelta para adjuntar',
   'sess.up.title': 'Este archivo no se subió',

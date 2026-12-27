@@ -10296,14 +10296,15 @@ else
 fi
 
 # The same, through the verb, on a real pane: the keys that reach it are what matters.
-# A pane replays the captured dialog and then blocks on a line, so "the pane changed" is
+# A pane replays the captured dialog and then blocks on ONE KEY, as the real dialogs do (a pane that
+# waited for a line needed the Enter that answers the next question), so "the pane changed" is
 # a consequence of fleet-answer and not of time passing — the serve group's shape.
 group "fleet-answer refuses to approve a permission dialog"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   FA="$(mktemp -d)"
   cat > "$FA/replay.sh" <<'SH'
 #!/bin/sh
-clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+clear; cat "$1"; stty -icanon -echo min 1 time 0; answer="$(dd bs=1 count=1 2>/dev/null)"; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
 SH
   chmod +x "$FA/replay.sh"
   fa_pane() {   # $1 session, $2 fixture — and wait until it is on screen
@@ -10496,7 +10497,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   EX="$(mktemp -d)"
   cat > "$EX/replay.sh" <<'SH'
 #!/bin/sh
-clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+clear; cat "$1"; stty -icanon -echo min 1 time 0; answer="$(dd bs=1 count=1 2>/dev/null)"; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
 SH
   chmod +x "$EX/replay.sh"
   tmux -L cfansexp kill-server 2>/dev/null
@@ -10576,22 +10577,39 @@ SH
   qx_pane q2 claude-question-submit.txt
   qxa q2 1 >/dev/null
   is "Submit's digit goes alone too"          "KEY [1] REST []" "$(qx_got q2)"
-  # THE OTHER DIRECTIONS: a menu that is not a picker still gets its Enter, and so does the
-  # text typed into a picker's free-text row — that Enter is what submits it.
+  # THE OTHER DIRECTIONS: the text typed into a picker's free-text row still gets its Enter, which
+  # is what submits it. A menu whose number does nothing on the screen gets none: it would take the
+  # answer under the highlight, the 1 here (the menus that want one: the next group).
   qx_pane q3 codex-update.txt
   qxa q3 2 >/dev/null
-  is "a plain menu still gets its Enter"      "1" "$(qx_got q3 | grep -cE '^KEY \[2\] REST \[\\[rn]\]$' || true)"
+  is "a menu that shows nothing for a 2 gets no Enter onto its 1" "KEY [2] REST []" "$(qx_got q3)"
   qx_pane q4 claude-question-single-typing.txt
   qxa q4 local >/dev/null
   is "free text into the row is submitted"    "1" "$(qx_got q4 | grep -cE '^KEY \[l\] REST \[ocal\\[rn]\]$' || true)"
-  # A number that is not one of its options is not a choice; it keeps its Enter.
+  # A number that is not one of its options is not a choice, and an Enter behind it would make one:
+  # the highlighted answer, which nobody gave.
   qx_pane q5 claude-question-multi.txt
   qxa q5 9 >/dev/null
-  is "a number that is no option keeps Enter" "1" "$(qx_got q5 | grep -cE '^KEY \[9\] REST \[\\[rn]\]$' || true)"
+  is "a number that is no option chooses nothing" "KEY [9] REST []" "$(qx_got q5)"
   tmux -L cfansq kill-server 2>/dev/null
   rm -rf "$QX"
 else
   skip "fleet-answer picker digit" "tmux or node missing"
+fi
+
+# ONE ANSWER, ONE QUESTION (lib/one-key.mjs, test/helpers/one-key-check.mjs). fleet-answer sent the number and
+# an Enter behind it. Claude's permission question takes the number by itself, and codex's does, so with two
+# calls of one turn that both ask, the Enter went to the second question and said yes to it, unread: on codex
+# every time, on Claude once the two keys were 0.2 s apart, which is what a loaded machine makes of them. The
+# pane here asks twice, as each was measured to, with tmux as it is and 0.2 s and 1 s slower a call.
+group "one answer goes to one question: no Enter behind a number that was taken, and the Enter where it is wanted"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  ok_n=0
+  while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; ok_n=$((ok_n+1)); is "$name" "$want" "$got"; done \
+    < <(node "$ROOT/test/helpers/one-key-check.mjs" 2>/dev/null)
+  is "the check gave every row"               "33" "$ok_n"
+else
+  skip "one answer, one question" "tmux or node missing"
 fi
 
 # CLAUDE'S CONSENT TO BYPASS PERMISSIONS, read as what it is. On a fresh machine the first ghost
@@ -10678,7 +10696,8 @@ const note = (s) => fs.appendFileSync(log, s + '\n');
 process.stdin.setRawMode(true); draw();
 process.stdin.on('data', (b) => {
   for (const k of String(b).match(/\x1b[[O][AB]|[\s\S]/g)) {
-    if (/^\x1b[[O]B$/.test(k)) { note('DOWN'); if (mode === 'move') sel = Math.min(sel + 1, rows.length - 1); }
+    if (mode === 'other') { lines[at - 2] = '  And a question of its own.'; sel = 1; note('ANOTHER'); }
+    else if (/^\x1b[[O]B$/.test(k)) { note('DOWN'); if (mode === 'move') sel = Math.min(sel + 1, rows.length - 1); }
     else if (/^\x1b[[O]A$/.test(k)) { note('UP'); if (mode === 'move') sel = Math.max(sel - 1, 0); }
     else if (k === '\r' || k === '\n') { note(`CHOSE [${labels[sel]}]`); process.stdout.write('\x1b[2J\x1b[H' + `CHOSE [${labels[sel]}]`); setTimeout(() => {}, 600000); return; }
     else note(`IGNORED [${k}]`);
@@ -10716,6 +10735,10 @@ JS
   is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
   is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
   is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
+  # Nor one onto another menu that looks the same: its answers and its "❯" are as wanted, its question is not.
+  mx_pane m8 claude-bypass-consent-80col.txt other
+  out="$(mxa --no-enter -- m8 2)"
+  is "another menu came up under the arrows: refused, with nothing chosen" "1 ANOTHER" "$(grep -c '^rc=5$' <<< "$out" || true) $(sleep 0.5; tr '\n' ' ' < "$MX/m8.log" | sed 's/ $//')"
   # A PERMISSION DIALOG CAN BE ONE OF THESE. "Enter plan mode?" has no numbers and its highlight is on Yes:
   # a "2" for its No is a decline, so it goes in, and typed as a digit its Enter would have said yes.
   mx_pane m6 claude-permission-plan-enter-120col.txt
@@ -10748,7 +10771,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   CAC_D="$(mktemp -d "$TEST_RUNS.$$.consentans.XXXXXX")"
   node "$ROOT/test/helpers/consent-answer-check.mjs" > "$CAC_D/rows" 2> "$CAC_D/err"
   is "consent answer helper exits cleanly" "0" "$?"
-  is "consent answer helper produces its rows (it prints 13)" "yes" "$([ "$(grep -c "$US" "$CAC_D/rows")" -ge 13 ] && echo yes || echo "no: $(wc -l < "$CAC_D/rows") rows; $(head -c 300 "$CAC_D/err" | tr '\n' ' ')")"
+  is "consent answer helper produces its rows (it prints 15)" "yes" "$([ "$(grep -c "$US" "$CAC_D/rows")" -ge 15 ] && echo yes || echo "no: $(wc -l < "$CAC_D/rows") rows; $(head -c 300 "$CAC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -10787,6 +10810,7 @@ else
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
+  is "...an answer nobody can say was taken among them, at the three widths" "3" "$(grep -c "(unknown): says it in the card" "$BCC_D/rows" || true)"
 fi
 rm -rf "${BCC_D:?}"
 
@@ -10906,7 +10930,7 @@ EOF
   # below may change because of it.
   for b in agents-approve workers-merge; do : > "$JA/.claude/fleet/cf-jaans.$b"; : > "$JA/.claude/fleet/cf-jaans.master.$b"; done
   tmux -L cf-jaans kill-server 2>/dev/null
-  tmux -L cf-jaans new-session -d -s r -x 100 -y 30 "sh -c 'clear; cat $ROOT/test/fixtures/claude-permission-bash.txt; read a; clear; echo ANSWERED \$a; sleep 600'" 2>/dev/null
+  tmux -L cf-jaans new-session -d -s r -x 100 -y 30 "sh -c 'clear; cat $ROOT/test/fixtures/claude-permission-bash.txt; stty -icanon -echo min 1 time 0; dd bs=1 count=1 2>/dev/null; clear; echo ANSWERED; sleep 600'" 2>/dev/null
   i=0; while [ "$i" -lt 60 ] && ! grep -q 'Do you want to proceed' <<< "$(tmux -L cf-jaans capture-pane -p -t r 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done
   tmux -L cf-jaans new-session -d -s master "env HOME=$JA PATH=$PATH node $JA/run.mjs > $JA/log 2>&1; touch $JA/done; sleep 60" 2>/dev/null
   i=0; while [ "$i" -lt 150 ] && [ ! -f "$JA/done" ]; do i=$((i+1)); sleep 0.1; done
@@ -10932,7 +10956,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   AS="$(cd "$(mktemp -d)" && pwd -P)"; ASF="$AS/fleet"; mkdir -p "$ASF"
   cat > "$AS/replay.sh" <<'SH'
 #!/bin/sh
-clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+clear; cat "$1"; stty -icanon -echo min 1 time 0; answer="$(dd bs=1 count=1 2>/dev/null)"; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
 SH
   chmod +x "$AS/replay.sh"
   tmux -L cf-ansset kill-server 2>/dev/null
@@ -27626,7 +27650,7 @@ clear
 cat "$ROOT/test/fixtures/claude-permission-dialog-sgr.txt"
 # Blocks until fleet-answer sends a key, then redraws — so "the pane changed" is a real
 # consequence of the verb and not of time passing.
-read -r answer
+stty -icanon -echo min 1 time 0; answer="\$(dd bs=1 count=1 2>/dev/null)"
 clear
 printf 'ANSWERED [%s] - dialog cleared\n' "\$answer"
 sleep 600
@@ -32812,7 +32836,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   printf '{"idle":9999,"locked":false}' > "$PK/atmac.json"
   cat > "$PK/replay.sh" <<'SH'
 #!/bin/sh
-clear; cat "$1"; read -r answer; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
+clear; cat "$1"; stty -icanon -echo min 1 time 0; answer="$(dd bs=1 count=1 2>/dev/null)"; clear; printf 'ANSWERED [%s]\n' "$answer"; sleep 600
 SH
   chmod +x "$PK/replay.sh"
   pk_pane() { tmux -L cf-acme-api new-session -d -s "$1" -x 100 -y 30 "$PK/replay.sh $ROOT/test/fixtures/$2" 2>/dev/null; }
@@ -32931,6 +32955,7 @@ else
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$ADC_D/rows"
+  is "...an answer nobody can say was taken among them, at both widths" "2" "$(grep -c "nobody can say was taken" "$ADC_D/rows" || true)"
 fi
 rm -rf "${ADC_D:?}"
 

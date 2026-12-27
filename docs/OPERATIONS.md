@@ -1946,6 +1946,15 @@ any agent, with "agents can approve tool calls" on as well. `fleet-list`, the gr
 `fleet-inbox` show the session as needing you. Answer it in the session's chat in the app, or in its own
 terminal. It does not come up at all with `"permissions": { "disableAutoMode": "disable" }` in your settings.
 
+**One answer goes to one question.** Claude's and codex's permission questions take a number by itself. An
+Enter sent behind it goes to whatever is on the screen by then: with two calls of one turn that both ask,
+that is the second question, with its highlight on Yes. So `fleet-answer` sends the number, reads the pane
+again, and presses Enter only if the same question is still there with that answer highlighted
+(`lib/one-key.mjs` has what was measured, and which questions still want the Enter). The same goes for a second
+`--key`. It ends with 6, and says so, when the same question is still up afterwards: the number may have been
+taken a moment later, or the next question may ask for the very same thing. Read the pane before you answer
+again. opencode's and cursor's questions have no numbers: use `--key Enter`, the arrows, or cursor's letters.
+
 **A delivery that fails is never silent.** `fleet-send` waits for the receipt, prints the
 mod's error and exits 1, and removes a failed receipt once it has reported it. Two senders
 have no reader for that output, so they file the failure as a `failed` row in the inbox of
