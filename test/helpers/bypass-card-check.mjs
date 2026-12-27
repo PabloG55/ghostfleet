@@ -161,7 +161,7 @@ try {
     }
     // A REFUSED ANSWER, in Spanish, where English would show: the line is the page's, never
     // fleet-answer's sentence; the card stays open on the same consent; both answers come back.
-    for (const [refusal, key] of [['unmoved', 'sess.answerUnmoved'], ['unknown', 'sess.answerUnknown'], ['refused', 'sess.answerRefused']]) {
+    for (const [refusal, key] of [['unmoved', 'sess.answerUnmoved'], ['unknown', 'sess.answerUnknown'], ['lost', 'sess.answerUnknown'], ['page', 'sess.answerUnknown'], ['refused', 'sess.answerRefused']]) {
       const rn = `${ne}, an answer the fixture refuses (${refusal})`;
       const up = await open(es, 'es', VARIANTS[1].route, '', refusal);
       is(`${rn}: the consent opens`, true, up);

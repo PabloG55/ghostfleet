@@ -729,7 +729,9 @@ export async function getAsks() {
   let j;
   try { j = await fixture('asks.json'); } catch { return []; }
   const at = Math.floor(Date.now() / 1000);
-  return (j && Array.isArray(j.asks) ? j.asks : []).map(a => ({ ...a, since: at - (Number(a.since_ago) || 60) }));
+  // One answered in this page's life is gone from the demo, as it would be from a computer.
+  return (j && Array.isArray(j.asks) ? j.asks : []).filter(a => !overlay.askDone.has(`${a.session}/${a.prompt?.fingerprint}`))
+    .map(a => ({ ...a, since: at - (Number(a.since_ago) || 60) }));
 }
 
 export async function getWaiting() {
@@ -2058,9 +2060,13 @@ export async function verb(tool, args, assertion = null) {
     }
     // No answer is not a refusal: the call may have run. Marked, so a screen can say which it was.
     catch (e) { throw Object.assign(new OfflineError(String(e && e.message || e)), { unconfirmed: true }); }
-    if (r.status === 401 || r.status === 403) { refused(sent); throw new AuthError('the server refused the verb'); }
+    if (r.status === 401 || r.status === 403) {
+      const b = await r.json().catch(() => null);
+      refused(sent); throw Object.assign(new AuthError('the server refused the verb'), { body: b });
+    }
     slid(r);
-    const j = await r.json().catch(() => ({ ok: false, text: `HTTP ${r.status}` }));
+    // A body that is not JSON is something in between talking, so it carries no `ok` of the server's.
+    const j = await r.json().catch(() => ({ text: `HTTP ${r.status}` }));
     record(tool, args, j.ok ? 'ok' : `refused: ${j.text || r.status}`);
     // The body rides on the error: a refusal can carry a fact the caller acts on beyond
     // its sentence (fleet_unqueue's `delivered` — too late to edit, not a failure).
@@ -2082,7 +2088,7 @@ export async function verb(tool, args, assertion = null) {
 // Kept as an OVERLAY rather than by editing the fixture in memory, so reloading always
 // lands back on the shipped fixture and no test can pass because a previous tap left
 // something behind.
-const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), queue: new Map(), replied: new Map(),
+const overlay = { status: new Map(), gone: new Set(), sched: new Map(), label: new Map(), added: [], freeGone: new Set(), order: [], sent: new Map(), projAgent: new Map(), projModel: new Map(), answered: new Set(), askDone: new Set(), queue: new Map(), replied: new Map(),
                   explain: new Map(), ledgerAnswered: new Set(), explainBusy: new Set(),
                   shots: new Map(), unpaired: false, relabel: new Map(), woke: new Set(), agent: new Map(), switching: new Map(),
                   signin: new Map(), leads: new Set() };
@@ -2214,7 +2220,11 @@ function fixtureVerb(tool, a) {
       const no = (() => { try { return localStorage.getItem(LS.answerRefusal) || ''; } catch { return ''; } })();
       if (no === 'unmoved') return { ok: false, unmoved: true, text: `'Yes, I accept' is not selected on '${a.session}' after 1 × Down — Enter was NOT pressed, so nothing was chosen.` };
       if (no === 'unknown') return { ok: false, unknown: true, text: `'${a.text}' went to '${a.session}', and whether it was taken is not known.` };
+      // ...and the two that are no refusal at all: a line that died, and an answer that is not this server's.
+      if (no === 'lost') throw Object.assign(new OfflineError('no answer (fixture)'), { unconfirmed: true });
+      if (no === 'page') return { text: 'HTTP 502' };
       if (no) return { ok: false, text: `fleet-answer: no pane '${a.session}' on this fleet` };
+      overlay.askDone.add(`${a.session}/${a.expect}`);
       overlay.status.set(a.session, 'working'); return ok(`answered '${a.session}'`);
     }
     case 'fleet_stop':

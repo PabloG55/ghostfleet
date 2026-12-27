@@ -31,9 +31,9 @@ import { useFleet } from './adapter.jsx';
 import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
 import { t } from './i18n.js';
+import { askKey as keyOf, answered, waiting, answerWords } from './asked.js';
 
 const span = (s) => (s < 90 ? `${Math.max(1, Math.round(s))}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`);
-const keyOf = (a) => `${a.project}/${a.session}/${a.prompt.fingerprint}`;
 // What the last tap on a session came to is kept by SESSION, not by dialog: a tap refused because the
 // dialog changed is followed by a read that brings the new dialog, with a new fingerprint, and the line
 // saying why nothing was sent has to stay beside it, or the card changes under the thumb unexplained.
@@ -49,12 +49,12 @@ export function Asks() {
   const { data, reload } = usePoll(() => (has ? fleet.asks() : Promise.resolve([])), 4000, [has], { key: 'asks' });
   const [busy, setBusy] = useState('');
   const [said, setSaid] = useState({});
-  const [gone, setGone] = useState(() => new Set());
+  const [gone, setGone] = useState(() => new Map());
   const [open, setOpen] = useState(() => { const w = wantOpen; wantOpen = false; return w; });
   // Answers that were refused, counted: each puts a line in its card, which moves the others.
   const [refused, setRefused] = useState(0);
   const line = useRef(null);
-  const asks = (has && Array.isArray(data) ? data : []).filter(a => a && a.prompt && !gone.has(keyOf(a)));
+  const asks = waiting((has && Array.isArray(data) ? data : []).filter(a => a && a.prompt), gone, Date.now());
   const wait = useStill(open && asks.length ? `${refused} ${asks.map(keyOf).join(' ')}` : null);
   useEffect(() => {
     const f = () => { wantOpen = false; setOpen(true); };
@@ -71,10 +71,10 @@ export function Asks() {
       await fleet.act('fleet_answer', { project: a.project, session: a.session, text, no_enter: false, expect: a.prompt.fingerprint });
       // Answered: off the list now, rather than on the next read, so the next card moves up under
       // the thumb only once.
-      setGone(g => new Set(g).add(k));
+      setGone(g => answered(g, a, Date.now()));
       toast(t('asks.sent', { session: a.session }), 'good');
     } catch (e) {
-      setSaid(s => ({ ...s, [whoOf(a)]: t(e?.body?.changed ? 'asks.changed' : e?.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused') }));
+      setSaid(s => ({ ...s, [whoOf(a)]: t(e?.body?.changed ? 'asks.changed' : answerWords(e)) }));
       setRefused(n => n + 1);
     } finally { setBusy(''); reload(); }
   };

@@ -24,6 +24,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `shell.jsx` | `Frame` and `Sidebar`: the sidebar (a drawer on a phone), the tab title, the routes |
 | `home.jsx` | the first page: the board, and the Projects screen's keys |
 | `since.jsx` | since you left: the one card the first page opens on after an absence (lib/since-you-left.mjs) |
+| `asked.js` | what becomes of an answered permission request, and what a failed answer may say; no imports, so the phone app can take it too |
 | `asks.jsx` | the permission dialogs every session is waiting on the owner for, each answered with the chat's own card (lib/permission-asks.mjs) |
 | `board.jsx` | the board by state (needs you, working, ready, quiet) |
 | `project.jsx` | a project's sessions, its tree of worktrees, the new-session dialog |

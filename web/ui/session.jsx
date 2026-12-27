@@ -6,6 +6,7 @@ import { Skeleton } from './skeleton.jsx';
 import { render as renderAnsi } from '../ansi.js';   // the phone client's own, not a copy
 import { useFleet, useSlot } from './adapter.jsx';
 import { t, locale } from './i18n.js';
+import { answerWords } from './asked.js';
 import { Icon } from './icon.jsx';
 import { sendsOnEnter, finePointer } from './keys.js';
 import { ToolTabs, ToolPanel } from './terminal.jsx';
@@ -1308,10 +1309,10 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
     // (PromptCard `said`), and the answers are offered again (busy ends with this call).
     // fleet-answer's own sentence is about arrows, Enter and a session name, in English, under a
     // sheet that asked in Spanish; the server marks the cases worth telling apart: a menu that
-    // did not move to the answer (`unmoved`), one that went in with the same question still there after
-    // it (`unknown`), and the rest is that it did not reach Claude. The
-    // pane is read again, so the card shows what Claude shows now.
-    else if (tool === 'fleet_answer') { setAnswerSaid(t(e.body?.unmoved ? 'sess.answerUnmoved' : e.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused')); pane.reload(); }
+    // did not move to the answer (`unmoved`), one the server itself refused, and for anything else that
+    // nobody can tell whether it was taken (asked.js). The pane is read again, so the card shows what
+    // Claude shows now.
+    else if (tool === 'fleet_answer') { setAnswerSaid(t(answerWords(e))); pane.reload(); }
     else toast(e.message, 'bad');
   };
   // A SEND IS NOT A VERB THE SCREEN WAITS ON: no `busy`, so the next message can be typed and
