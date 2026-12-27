@@ -360,6 +360,45 @@ test('taken away after an older release was put back over it: the sandbox, the d
   }
 });
 
+test('the sandbox goes with the uninstall also when its script says it is not in order', async (t) => {
+  // `status` is the installer's question, whether to run `install` again: no to an old copy, and to a timer that
+  // stands still. Asked here it left Docker with a sandbox whose programs were gone, and a timer failing every minute.
+  for (const lost of [false, true]) {
+    const vm = await on(t, `stale-${lost}`, COMPANY, { pkgRoot: hostPkg }), has = (f) => vm.sys.exists(f);
+    assert.ok(has('/etc/systemd/system/ghostfleet-end.timer') && /ghostfleet-space/.test(vm.sys.readText('/etc/docker/daemon.json')));
+    vm.world.sandboxStale = true;
+    // Cleaned by hand, with only Docker's line still there.
+    if (lost) for (const f of ['/usr/local/lib/ghostfleet', '/etc/systemd/system/ghostfleet-end.timer']) vm.sys.rm(f);
+    fs.mkdirSync(vm.sys.at('/var/lib/ghostfleet-end'), { recursive: true }); vm.sys.write('/var/lib/ghostfleet-end/log', '1 gfc-p-aaaa ended\n', 0o600);
+    const un = await runMain(main, vm, ['uninstall', '--keep-data', '--yes']), calls = did(un);
+    assert.equal(un.code, 0, un.err); assert.match(un.out, /What is left of it:\n {2}nothing\./);
+    assert.deepEqual([vm.world.sandbox, has('/etc/systemd/system/ghostfleet-end.timer'), has('/usr/local/lib/ghostfleet'), has('/var/lib/ghostfleet-end')], [false, false, false, false]);
+    assert.doesNotMatch(vm.sys.readText('/etc/docker/daemon.json'), /ghostfleet/);
+    // Its own copy put it there, so that one takes it away: the release in use may be from before the timer.
+    assert.match(calls.find((c) => /gvisor\.sh remove$/.test(c)), lost ? /\/ee\/ghosts-team\/host\/gvisor\.sh remove/ : /\/usr\/local\/lib\/ghostfleet\/gvisor\.sh remove/);
+  }
+  const plain = await on(t, 'never-had-one', COMPANY);
+  assert.ok(!did(await runMain(main, plain, ['uninstall', '--yes'])).some((c) => /gvisor/.test(c)), 'and nothing is asked of a machine that never had one');
+});
+
+test('the old disk of the files is not left behind unsaid', async (t) => {
+  const again = async (name, flags) => {
+    const vm = await on(t, name, COMPANY, { pkgRoot: hostPkg });
+    vm.world.disk = true; vm.sys.write('/etc/ghostfleet/disk.conf', 'image=/var/lib/docker/ghostfleet-spaces.xfs\nat=/var/lib/docker/volumes\n', 0o644);
+    fs.mkdirSync(vm.sys.at('/var/lib/docker/volumes.before'), { recursive: true }); vm.sys.write('/var/lib/docker/ghostfleet-spaces.xfs', 'everybody', 0o600);
+    return { vm, un: await runMain(main, vm, ['uninstall', ...flags, '--yes']) };
+  };
+  // `disk.sh undo` keeps the disk itself. Taken away with the people's data, or named when that is kept.
+  const all = await again('disk-all', []);
+  assert.equal(all.vm.sys.exists('/var/lib/docker/ghostfleet-spaces.xfs'), false);
+  // The volumes from before the disk are Docker's, other programs' too: never deleted here, and said.
+  assert.equal(all.un.code, 0, all.un.err); assert.ok(all.vm.sys.exists('/var/lib/docker/volumes.before'));
+  assert.match(all.un.out, /kept: \/var\/lib\/docker\/volumes\.before/); assert.doesNotMatch(all.un.out, /kept: .*\.xfs/);
+  const some = await again('disk-some', ['--keep-data']);
+  assert.ok(some.vm.sys.exists('/var/lib/docker/ghostfleet-spaces.xfs'));
+  assert.match(some.un.out, /kept: \/var\/lib\/docker\/ghostfleet-spaces\.xfs/);
+});
+
 test('a share of the disk: only on a disk made for it, and Docker is never left waiting for one that is gone', async (t) => {
   const vm = await on(t, 'disk', COMPANY, { pkgRoot: hostPkg }), extra = { pkgRoot: hostPkg };
   await refused(vm, ['--space-disk', '4g'], /--space-disk 4g: disk\.sh: not set up[\s\S]*\/opt\/ghostfleet\/current\/ee\/ghosts-team\/host\/disk\.sh setup 40G --move/, extra);

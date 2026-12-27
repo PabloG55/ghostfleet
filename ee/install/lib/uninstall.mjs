@@ -50,6 +50,8 @@ export function survey(ctx) {
   const bases = [...dockerfile.matchAll(/^FROM\s+(\S+@sha256:[0-9a-f]{64})\b/gim)].map((m) => m[1]);
   const pulled = [...new Set([CADDY_IMAGE, NODE_IMAGE, ...bases])].filter((ref) => d(['image', 'inspect', ref]).status === 0);
 
+  const conf = (k) => new RegExp(`^${k}=(/.+)$`, 'm').exec(sys.readText(P.diskConf) || '')?.[1] || null;
+
   return {
     units, loaded, active, enabled,
     containers: ls(['ps', '--all', '--quiet', '--filter', `label=${LABEL}`]),
@@ -60,9 +62,14 @@ export function survey(ctx) {
     tables: TABLES.filter((t) => listed(sys, t)),
     // Two scripts of the release changed something outside its folders: Docker's list of sandboxes, and
     // the disk under Docker's volumes, which Docker is told not to start without.
-    sandbox: !!script(ctx, RELEASE_SCRIPTS.gvisor) && sys.run('sh', [script(ctx, RELEASE_SCRIPTS.gvisor), 'status']).status === 0,
+    //   By what is there and not by the script's `status`: that says no to an old copy and to a timer that stands
+    // still too, and the programs were then deleted under a Docker that still had them in its list.
+    sandbox: [`${P.lib}/gvisor`, P.gvisorKept, P.endTimer].some((p) => sys.exists(p)) || /"ghostfleet-space"/.test(sys.readText(P.daemonJson) || ''),
     disk: sys.exists(P.diskConf),
-    paths: [P.opt, P.etc, P.varLib, P.provState, P.provRun, P.doorRun, P.lib, P.journalConf, P.dockerWalls].filter((p) => sys.exists(p)),
+    // `disk.sh undo` keeps the disk itself, with everybody's files on it, and the volumes from before it.
+    image: conf('image'),
+    before: conf('at') && `${conf('at')}.before`,
+    paths: [P.opt, P.etc, P.varLib, P.provState, P.provRun, P.doorRun, P.endLog, P.lib, P.journalConf, P.dockerWalls].filter((p) => sys.exists(p)),
     teamKey: sys.exists(P.teamKey),
     users: [USERS.relay, USERS.prov, USERS.team].filter((u) => sys.run('getent', ['passwd', u]).status === 0),
     group: sys.run('getent', ['group', GROUP]).status === 0,
@@ -116,7 +123,8 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
   }
 
   if (sv.sandbox) {
-    const f = script(ctx, RELEASE_SCRIPTS.gvisor);
+    // Root's own copy put it there, and knows all of it: the release in use may be from before the timer.
+    const f = sys.exists(P.gvisorKept) ? sys.at(P.gvisorKept) : script(ctx, RELEASE_SCRIPTS.gvisor) || RELEASE_SCRIPTS.gvisor;
     steps.push(step('docker', `the sandbox the spaces ran in: ${f} remove`, [[f, 'remove']], go('sh', [f, 'remove'])));
   }
   // Docker waits for this disk, by a unit that runs a script of the release. Taking the release away
@@ -124,6 +132,7 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
   if (sv.disk) {
     const f = script(ctx, RELEASE_SCRIPTS.disk) || `${P.current}/${RELEASE_SCRIPTS.disk}`;
     steps.push(step('docker', `the disk of the people's files: ${f} undo   (Docker restarts)`, [[f, 'undo']], go('sh', [f, 'undo']), { must: true }));
+    if (!keepData && sv.image) steps.push(step('files', `${sv.image}   (the old disk, with the files on it)`, [['rm', sv.image]], async () => sys.rm(sv.image)));
   }
 
   // After the spaces are gone, which are up until then, and after the unit's stop, so that the table
@@ -181,9 +190,13 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
 
 // What a survey still finds, as sentences. With --keep-data, the kept things are expected
 // and are listed apart.
-export function leftovers(sv, { keepData = false } = {}) {
+// `was` is the survey from before: where the disk was is not written anywhere once it is undone.
+export function leftovers(sv, { keepData = false, was = {}, there = () => false } = {}) {
   const left = [];
   const kept = [];
+  if (was.image && there(was.image)) (keepData ? kept : left).push(`${was.image} (the old disk, with a copy of the files: delete it when they are seen in their place)`);
+  // Docker's volumes, other programs' among them, so it is not for this to delete.
+  if (was.before && there(was.before)) kept.push(`${was.before} (Docker's volumes from before the disk: delete it when nothing misses them)`);
   for (const u of sv.units) left.push(`unit ${unitPath(u)}`);
   for (const u of sv.loaded) left.push(`unit ${u}.service still loaded in systemd`);
   for (const c of sv.containers) left.push(`container ${c}`);

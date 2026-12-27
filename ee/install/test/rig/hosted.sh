@@ -36,7 +36,7 @@ get()   { curl -sS --cacert /root/ca/ca.pem -o /dev/null -w '%{http_code}' "$@" 
 quiet() { LC_ALL=C.UTF-8 grep -vE '^\s*(\.\.\.|Progress|Downloading|Packages:|\+{3,}|[│├└]|$)' "$1" | sed -E 's/#[0-9A-Za-z_-]{8,}/#<a secret>/' | tail -"${2:-40}" | sed 's/^/  | /'; }
 snap()  {
   { for u in ghostfleet ghostfleet-prov ghostfleet-relay; do getent passwd "$u"; getent group "$u"; done; getent group docker
-    for p in /etc/ghostfleet /opt/ghostfleet /var/lib/ghostfleet /var/lib/ghostfleet-prov /run/ghostfleet-prov /run/ghostfleet-relay-door /usr/local/lib/ghostfleet /etc/docker; do [ -e "$p" ] && find "$p" -printf '%p %m %u:%g %s\n'; done
+    for p in /etc/ghostfleet /opt/ghostfleet /var/lib/ghostfleet /var/lib/ghostfleet-prov /var/lib/ghostfleet-end /run/ghostfleet-prov /run/ghostfleet-relay-door /usr/local/lib/ghostfleet /etc/docker; do [ -e "$p" ] && find "$p" -printf '%p %m %u:%g %s\n'; done
     find /etc/systemd/system -name 'ghostfleet*' -printf '%p %m %s\n'
     docker ps -a --format 'container {{.Names}}'; docker volume ls --format 'volume {{.Name}}'; docker network ls --format 'network {{.Name}}'; docker images --format 'image {{.Repository}}:{{.Tag}}'
     docker info --format '{{range $n, $r := .Runtimes}}runtime {{$n}}{{"\n"}}{{end}}'

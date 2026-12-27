@@ -219,7 +219,7 @@ async function uninstall({ sys, out, err, dryRun, confirm, keepData, pkgRoot }) 
     }
   }
 
-  const { left, kept } = leftovers(survey(ctx), { keepData });
+  const { left, kept } = leftovers(survey(ctx), { keepData, was: sv, there: (p) => sys.exists(p) });
   out('\nWhat is left of it:');
   if (!left.length) out('  nothing.');
   for (const l of left) err(`  ✗ ${l}`);

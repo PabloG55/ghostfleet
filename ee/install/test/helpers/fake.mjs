@@ -295,13 +295,20 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
         W.nftTable = true;
       }
       return ok(); }
-    if (cmd === 'sh' && /\/ee\/ghosts-team\/host\/(gvisor|disk)\.sh$/.test(args[0])) {
+    if (cmd === 'sh' && /\/(ee\/ghosts-team\/host|usr\/local\/lib\/ghostfleet)\/(gvisor|disk)\.sh$/.test(args[0])) {
       if (!fs.existsSync(args[0])) return no(`sh: 0: cannot open ${args[0]}: No such file`, 2);
       const what = args[0].includes('gvisor') ? 'sandbox' : 'disk';
-      if (args[1] === 'status') return W[what] ? ok(`${what} is there\n`) : no(`${what}.sh: not set up\n`, 3);
+      if (args[1] === 'status') return W[what] && !W[`${what}Stale`] ? ok(`${what} is there\n`) : no(`${what}.sh: not set up\n`, 3);
       if (W.scriptFails === `${what} ${args[1]}`) return no(`${what}.sh: ${args[1]} failed\n`);
       W[what] = args[1] === 'install' || args[1] === 'setup';
       if (what === 'disk' && !W.disk) sys.rm('/etc/ghostfleet/disk.conf');
+      // What the real one leaves on the machine: its programs, its own copy, Docker's line and a timer.
+      if (what === 'sandbox') {
+        const all = ['/usr/local/lib/ghostfleet/gvisor/runsc', '/usr/local/lib/ghostfleet/gvisor.sh', '/etc/systemd/system/ghostfleet-end.timer'];
+        const put = (f, text) => { fs.mkdirSync(path.dirname(sys.at(f)), { recursive: true }); sys.write(f, text, 0o755); };
+        for (const f of all) { if (W.sandbox) put(f, 'x\n'); else sys.rm(f); }
+        put('/etc/docker/daemon.json', W.sandbox ? '{"runtimes":{"ghostfleet-space":{"path":"/usr/local/lib/ghostfleet/gvisor/runsc"}}}\n' : '{}\n');
+      }
       return ok();
     }
     if (cmd === '/usr/bin/env' && args[2] === 'invite-admin') {

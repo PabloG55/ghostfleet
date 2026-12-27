@@ -26,7 +26,11 @@ export const GROUP = 'ghostfleet';
 export const P = {
   opt: '/opt/ghostfleet',
   releases: '/opt/ghostfleet/releases',
-  lib: '/usr/local/lib/ghostfleet',             // the sandbox's programs (host/gvisor.sh)
+  lib: '/usr/local/lib/ghostfleet',             // the sandbox's programs (host/gvisor.sh), and root's copies of two scripts
+  gvisorKept: '/usr/local/lib/ghostfleet/gvisor.sh',
+  endTimer: '/etc/systemd/system/ghostfleet-end.timer',   // written by host/gvisor.sh: ends a dead space
+  endLog: '/var/lib/ghostfleet-end',                      // and what it ended, for 30 days
+  daemonJson: '/etc/docker/daemon.json',
   current: '/opt/ghostfleet/current',
   etc: '/etc/ghostfleet',
   provJson: '/etc/ghostfleet/provisioner.json',
