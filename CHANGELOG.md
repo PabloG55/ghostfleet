@@ -518,9 +518,10 @@ sandbox. `fleet-know decide … --words "…"` keeps what was said beside the pa
 
 **Looking for sessions that need a sign-in no longer keeps your computer busy, or your phone waiting.** With a
 phone notified by a paired computer, `fleet-serve` read every live session's screen every three seconds, all
-day, and answered nobody while it did. It now reads a screen only when it has changed, at most every nine
-seconds, and answers everybody else meanwhile: with 40 sessions, 5 of them working, about 100 process starts a
-minute where there were 1020. An account that runs out is still told within 15 seconds.
+day, and answered nobody while it did. It now reads a screen only when it has changed, looks every nine
+seconds while no session waits for a sign-in, and answers everybody else meanwhile: with 40 sessions, 5 of
+them working, about 100 process starts a minute where there were 1020. An account that runs out is still told
+within 15 seconds.
 
 **One fleet MCP server per profile, and the browser tool only for a session that uses it.**
 Every Claude session used to start its own copy of the fleet's MCP server and of the browser
