@@ -27,6 +27,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -49,8 +50,8 @@ try {
   try {
     // A desk with a mouse, declared — a CI runner has no pointing device (desktop-check.mjs).
     // The phone half turns touch emulation on over it.
-    b = await launch({ width: 1600, height: 900, scale: 1, mobile: false,
-      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] });
+    b = await wholeApp(launch({ width: 1600, height: 900, scale: 1, mobile: false,
+      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] }));
   } catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { skipGroup('the dialogs', 'no chrome to tap in'); done(0); }
     throw e;

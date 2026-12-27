@@ -1283,7 +1283,7 @@ the slug. A home deep enough to pass that gets no socket, and the tool says so o
     purpose; each route compares its own word, and the audit writes the route's word, not the
     body's. The challenge cannot carry it today because WebKit needs the challenge fetched before
     the tap (`prepareFresh`), when the page does not yet know which button will be pressed.
-- **SMS codes** is a panel of Settings, right after the keys, in full mode and in Simple mode alike.
+- **SMS codes** is a panel of Settings, right after the keys, in Ghostfleet and in Ghosts-only alike.
   Codes by text are set up there once, for every ghost's sign-ins: a key for the iPhone's
   automation (shown once, in a sheet of its own over the setup), the keys made so far with Revoke,
   and on a Mac the switch that reads its Messages. Off a Mac (Linux, Windows) the server says there

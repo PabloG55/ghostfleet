@@ -26,6 +26,7 @@ import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -38,7 +39,7 @@ const CODE = 'sheet-sentinel-4f1c9a#placeholder-state';
 const srv = await serveDir(WEB);
 let browser;
 try {
-  browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
   await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
   // The sheet's own entrance is a slide; a frame of it half in is not what a person sees for long.
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

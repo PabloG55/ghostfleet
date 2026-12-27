@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -17,7 +18,7 @@ is('mixed push still names the authorization server', true,
 const srv = await serveDir(WEB);
 let browser;
 try {
-  browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
   await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     localStorage.setItem('gf.base','fixtures');

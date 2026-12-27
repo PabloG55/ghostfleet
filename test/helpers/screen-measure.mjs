@@ -38,6 +38,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -123,7 +124,7 @@ const shot = async (name) => {
 try {
   srv = await serveDir(WEB);
   for (const [w, h] of [[390, 844], [1280, 900]]) {
-    b = await launch({ width: w, height: h, scale: 1, mobile: w < 600 });
+    b = await wholeApp(launch({ width: w, height: h, scale: 1, mobile: w < 600 }));
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
     // A RETURNING DEVICE, which is what a phone with the app installed is on every launch but
     // its first: every screen is opened once, unmeasured, so what a client keeps on the device

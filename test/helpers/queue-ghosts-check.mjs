@@ -74,6 +74,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import { ghostWaits, waitRoute, awayHosts, WAITS } from '../../web/ui/ghost-waits.js';
 import { projectChips, projectKey, countedSignIns, ghostProjects, pageProject, projectShare, readChoice, keepChoice, ALL } from '../../web/ui/queue-filter.js';
 import { SLUG_OK } from '../../lib/ghosts-model.mjs';
@@ -270,8 +271,8 @@ async function look(at, size, srv, rows) {
   };
   let b = null;
   try {
-    b = await launch({ width: 1280, height: 800, scale: 1, mobile: false,
-      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] });
+    b = await wholeApp(launch({ width: 1280, height: 800, scale: 1, mobile: false,
+      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] }));
   } catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { process.stdout.write('no chrome\n'); process.exit(0); }
     throw e;

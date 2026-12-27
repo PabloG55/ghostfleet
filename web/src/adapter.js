@@ -159,7 +159,7 @@ export function phoneAdapter({ lock, go, place }) {
         : p.host_key ? await peerSessions(p.name)
         : fromCards((await within(api.getGrid(p.name), { cards: [] })).cards);
       return { name: p.name, path: p.path, profile: p.profile, agent: p.agent || null, model: p.model || null,
-               host: p.host || '', host_key: p.host_key || '', sched: p.sched || null, counts: counted(sessions), sessions };
+               host: p.host || '', host_key: p.host_key || '', sched: p.sched || null, ghosts: !!p.ghosts, counts: counted(sessions), sessions };
     }));
     return { projects: rows, hosts: j.hosts || [] };
   }

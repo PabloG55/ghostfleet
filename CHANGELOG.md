@@ -193,8 +193,14 @@ before the sheet opened, so an app closed in that moment never offered it again.
 
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
-nothing at all, for as long as it took. After five seconds it now says that your computer isn't answering, with a Try
-again button, and opens by itself when the answer comes. You stay signed in meanwhile.
+nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't
+answering, with a Try again button, and opens by itself when the answer comes. You stay signed in meanwhile. Without the
+second it opens all the same, on what this device showed last.
+
+**The app opens in Ghosts, and asks nothing first.** A card used to ask how you wanted to use it before you had seen
+either. Now it opens on your ghosts, and if you have projects, **Your projects and their work** at the foot of the menu
+takes you to everything with one press. Settings → View goes back and forth. If you had chosen already, nothing changes
+for you; if you never had, this is what you will see on your next visit, on every device, until you switch.
 
 **Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which
 opens the web page, and that page used the code: the app was left without one. The QR for use from anywhere still

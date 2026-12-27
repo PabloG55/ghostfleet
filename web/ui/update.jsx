@@ -141,7 +141,7 @@ function Sheet({ part, first, onRetry, onClose }) {
 
 // The notice. Drawn only when there is something to say: a newer version this computer can install,
 // or a run already going (started from another device, or before this one was reopened).
-//   panel  draw it as a panel of its own (Simple mode has no About panel to sit in), and only then
+//   panel  draw it as a panel of its own (Ghosts-only has no About panel to sit in), and only then
 export function UpdateNotice({ part, panel = false }) {
   const [st, setSt] = useState(null);
   const [open, setOpen] = useState(null);                // { first, n } while the sheet is up

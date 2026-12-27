@@ -15,6 +15,7 @@ import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import { promptSummary } from '../../lib/permission-dialog.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -58,7 +59,7 @@ const STUB = `(() => { const real = window.fetch;
 const srv = await serveDir(WEB); let b = null;
 try {
   for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) {
-    b = await launch({ width: w, height: h, scale: 2, mobile });
+    b = await wholeApp(launch({ width: w, height: h, scale: 2, mobile }));
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
     const errors = []; b.onEvent((m, p) => { if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]); });
     const until = async (fn, ...a) => { for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); } return null; };

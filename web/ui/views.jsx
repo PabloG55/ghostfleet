@@ -234,8 +234,8 @@ function Device({ part }) {
   );
 }
 
-// Which app this is, Ghostfleet or Ghosts (mode.jsx): the choice made at the first sign-in, kept
-// by the server, changed here. The frame follows at once.
+// Which app this is, Ghosts or Ghostfleet (mode.jsx): the server keeps it, and the frame follows at
+// once. Until it is pressed nobody has chosen, and what is lit is what the app opens in by default.
 function AppMode({ fleet }) {
   const ui = useUiMode(fleet);
   const [busy, setBusy] = useState(false);
@@ -367,14 +367,14 @@ export function Settings({ rest = [] }) {
           {people()}
           {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} late={late} /> : null}
           {/* Codes by text, set up once for every ghost's sign-ins (ghost-logins.jsx SmsSettings):
-              a setting of this machine's, so in Simple mode too, wherever it has ghosts. */}
+              a setting of this machine's, so in Ghosts-only too, wherever it has ghosts. */}
           {typeof fleet.ghostVerb === 'function' ? <SmsSettings rest={rest} /> : null}
           {!fleet.connect || only ? null : fleet.connect.onComputer ? <OnComputer title={t('connect.title')} say={fleet.connect.onComputer} />
             : <ConnectSettings part={fleet.connect} late={late} />}
           {/* Workers are a Ghostfleet thing: someone who chose only their ghosts has none to be told about. */}
           {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} late={late}
                                    sub={only || !s.push.setWorkers ? null : { label: t('settings.pushWorkers'), key: 'workers', set: s.push.setWorkers }} /> : null}
-          {/* The update notice sits where the computer's state is shown, which Simple mode has no
+          {/* The update notice sits where the computer's state is shown, which Ghosts-only has no
               panel for: there it is a panel of its own, drawn only while there is an update to offer. */}
           {only && s.update ? <UpdateNotice part={s.update} panel /> : null}
           {only ? null : <>

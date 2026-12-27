@@ -426,6 +426,9 @@ The same client opens on the Mac without Tailscale: `ghostfleet web` (or `fleet-
 opens `http://localhost:<port>` in the default browser. It starts nothing; if `fleet-serve`
 is not running, it says so and prints the command that starts it.
 
+What opens, there and on the phone, is Ghosts until you switch to the whole app
+([docs/ghosts.md](ghosts.md)): the screens this document describes are the whole app's.
+
 `fleet-serve` listens on **`127.0.0.1`** on the same port, beside its tailnet address.
 Nothing about the tailnet listener changes, and the phone sees no difference.
 

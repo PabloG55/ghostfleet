@@ -4,6 +4,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 export async function stackChecks(shots = '', web = new URL('../../web/', import.meta.url).pathname) {
@@ -12,7 +13,7 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
   let server, b;
   try {
     server = await serveDir(web);
-    b = await launch({ width: 1280, height: 844 });
+    b = await wholeApp(launch({ width: 1280, height: 844 }));
     const until = async (fn, ...args) => {
       for (let i=0;i<100;i++) { if (await b.evaluate(fn, ...args)) return true; await sleep(50); }
       return false;

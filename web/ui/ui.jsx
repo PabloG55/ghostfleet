@@ -166,7 +166,8 @@ export function Markdown({ text }) {
 
 // ── modal, confirm, toast: one of each at a time, driven from anywhere ─────────────────
 let pushToast = () => {};
-export const toast = (text, kind = '', icon = null) => pushToast({ text, kind, icon, id: Math.random() });
+// `ms`: how long it stays, for a sentence that is said once and nowhere else on the screen.
+export const toast = (text, kind = '', icon = null, ms = 0) => pushToast({ text, kind, icon, ms, id: Math.random() });
 // A TOAST STACKS ABOVE A COMPOSER, NEVER ON IT. A number in the stylesheet was a guess at the
 // composer's height, and the taller box a touch screen gets outgrew it. So the stack measures: its
 // bottom edge goes GAP px above the top of the highest composer under it. `bottom` counts from the
@@ -224,7 +225,7 @@ export function Toasts() {
   const ref = useRef(null);
   useAboveComposers(ref);
   const [list, setList] = useState([]);
-  pushToast = (m) => { setList(l => [...l, m]); setTimeout(() => setList(l => l.filter(x => x.id !== m.id)), m.kind === 'bad' ? 7000 : 3500); };
+  pushToast = (m) => { setList(l => [...l, m]); setTimeout(() => setList(l => l.filter(x => x.id !== m.id)), m.ms || (m.kind === 'bad' ? 7000 : 3500)); };
   return <div class="toasts" ref={ref}>{list.map(m => <div key={m.id} class={`toast ${m.kind}`}>{m.icon ? <Icon name={m.icon} /> : null}{m.text}</div>)}</div>;
 }
 

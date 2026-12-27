@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { build } from 'vite';
 import { launch, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -58,7 +59,7 @@ try {
     build: { outDir: site, emptyOutDir: true, minify: false, lib: { entry, formats: ['es'], fileName: () => 'harness.js' }, rollupOptions: { output: { assetFileNames: '[name][extname]' } } } });
   fs.writeFileSync(path.join(site, 'index.html'), '<!doctype html><html lang="en"><meta charset="utf-8"><title>useStill</title><body><script type="module" src="./harness.js"></script></body></html>');
   srv = await serveDir(site);
-  b = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  b = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
   await b.call('Page.navigate', { url: `${srv.base}/` });
   // `go` (T.go) runs in the page once the first wait of what is shown is over, and nothing else happens: how
   // long until the answers are ready again, and what the draws after it asked for.

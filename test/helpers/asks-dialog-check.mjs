@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import EN from '../../web/ui/words/en.js';
 
@@ -36,6 +37,7 @@ const own = http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   const json = (code, j) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
   if (p === '/api/verb') { let body = ''; req.on('data', d => { body += d; }); req.on('end', () => (st.verb || (() => json(200, { ok: true, text: 'answered' })))({ json, res, req, body })); return; }
+  if (p === '/api/ui-mode') return json(200, { ok: true, mode: 'ghostfleet', chosen: true });   // the line is Home's
   if (p === '/api/asks') return json(200, { ok: true, asks: st.asks });
   if (p === '/api/projects') return json(200, { ok: true, projects: [{ name: 'acme-api', sessions: [] }], local_trust: true });
   if (p.startsWith('/api/')) return json(200, { ok: true, local_trust: true });
@@ -49,7 +51,7 @@ const request = (since) => ({ project: 'acme-api', sock: 'cf-acme', session: 'ap
 let b = null;
 try {
   for (const [w, h, mobile] of [[390, 844, true], [1280, 800, false]]) {
-    b = await launch({ width: w, height: h, scale: 2, mobile });
+    b = await wholeApp(launch({ width: w, height: h, scale: 2, mobile }));
     const errors = [];
     b.onEvent((m, p) => { if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]); });
     const until = async (fn, ...a) => { for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); } return null; };

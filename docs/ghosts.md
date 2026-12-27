@@ -42,19 +42,40 @@ composer. If the trust dialog shows anyway, the start fails at once: the session
 the message says what was seen and how to trust the folder by hand. `fleet-ghost new` then exits 1
 and says the ghost was made but did not start.
 
-## Choosing the app at sign-in
+## Which app opens
 
-The first time someone passes the lock, a card asks which app they want:
+The app opens in **Ghosts** for everyone who has not chosen otherwise, with projects or without. It
+is Ghosts and Settings and nothing else, and every other address lands on Ghosts, a fleet link
+someone sent them and a deep link from a notification included. On a desk there is no sidebar,
+because it would hold one link to the page already open. Settings is the gear in the Ghosts header,
+and it leads back with "← Ghosts". A phone keeps its menu.
 
-- **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar;
-- **Ghosts**, where the app is only Ghosts and Settings, and every other address lands on Ghosts.
-  That includes a fleet link someone sent them and a deep link from a notification. On a desk
-  there is no sidebar, because it would hold one link to the page already open. Settings is the
-  gear in the Ghosts header, and it leads back with "← Ghosts". A phone keeps its menu.
+The other one is **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar.
+Nobody is asked which; there are two ways from one to the other:
 
-The choice is kept on the server, not in the browser, so every device and every reload opens the
-same app. On `fleet-serve` it is the owner's, in `~/.config/ghostfleet/ui-mode` (`ghostfleet` or
-`ghosts`). In the team app it is kept per user, on their account. Settings → App changes it.
+- whoever has projects sees **Your projects and their work** at the foot of the ghosts' list, and of
+  the phone's menu. One press opens the whole app and says that Settings leads back. Whoever has only
+  ghosts has no such row: the project the ghosts themselves live in is none of theirs, and the server
+  marks it in its list (`ghosts: true` in `/api/projects`).
+- **Settings → View** has both, "Only your ghosts" and "Everything", for everybody.
+
+Either one is the person's choice from then on, and the server keeps it, not the browser, so every
+device and every reload opens the same app. On `fleet-serve` it is the owner's, in
+`~/.config/ghostfleet/ui-mode` (`ghostfleet` or `ghosts`). In the team app it is kept per user, on
+their account, and somebody whose account may not have ghosts has the whole app and no switch. An
+admin there keeps Administration beside Ghosts, and Settings is where they sign out on a wide screen.
+
+**Not having chosen is not a choice.** Nothing is written until the person switches: the file is not
+there, and the account's `uiMode` is null. The default is in one place, `lib/ui-mode.mjs`, and
+`GET /api/ui-mode` answers both halves, `{ mode, chosen }`: the app to open, and whether somebody
+picked it.
+
+**When the server does not say,** the app is not held back for it. A read that fails, or that has had
+no answer for five seconds, opens the app this browser showed last for that machine (or that
+account), and Ghosts where it has shown none: never the whole fleet on a guess. The server is asked
+again every five seconds until it answers, and its answer is then the app. Until it has answered,
+nothing is decided for the person: the address they asked for is kept, and no first ghost is made. A
+server with no such address (404) is older than Ghosts, so it is Ghostfleet.
 
 ## Making a ghost: its introduction
 
@@ -218,8 +239,8 @@ it stops and leaves the list, and its folder is set aside, not deleted.
 
 In Ghosts-only the app is called **Ghosts**: in the header, the drawer and the tab. On a phone the
 ≡ sits in the ghost's own header row, left of its ship, and opens the drawer: each ghost with its
-ship, its name and its state in a word, then **New ghost**, and **Settings** at the foot. Tapping a
-ghost opens its chat and closes the drawer. There is no row with a way back above it.
+ship, its name and its state in a word, then **New ghost**, and at the foot the way to the projects,
+if there are any, and **Settings**. Tapping a ghost opens its chat and closes the drawer. There is no row with a way back above it.
 
 **Settings** in Ghosts-only keeps the language, the app switch, the ghosts' **Keys** and
 notifications, which read "Tell this device when a ghost needs you". The session, the fleet

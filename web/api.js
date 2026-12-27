@@ -1356,24 +1356,22 @@ export const deleteAutomation = (id) => autoPost('automation_delete', '/api/auto
 export const runAutomation = (id, assertion) => autoPost('automation_run', '/api/automations/run', { id }, assertion);
 export const automationsSeen = () => autoPost('automation_seen', '/api/automations/seen', {});
 export const automationDraft = (messages, draft) => autoPost('automation_draft', '/api/automations/draft', { messages, draft });
-// ── which app the owner chose: Ghostfleet or Ghosts (web/ui/app.jsx ModeChooser) ──────────────
+// ── which app the owner uses: Ghosts or Ghostfleet (web/ui/mode.jsx) ──────────────────────────
 // The daemon keeps it (fleet-serve /api/ui-mode), so the phone and the desktop open on the same
 // one. Fixture mode has no daemon to keep it in, so it keeps it the way it keeps everything else
 // it pretends to serve: in this browser.
 const FIXTURE_UI_MODE = 'gf.fixture.uimode';
-// { mode, ask }: the app chosen at sign-in (web/ui/mode.jsx), and whether to ask for it. Only a
-// server that says `ask: true` gets the chooser; an older daemon answers 404 and opens as it did.
-// The demo's server is web/fixtures/, so the demo's choice is a fixture too (Ghostfleet, so it opens
-// on the whole app); one made in its Settings is kept in this browser.
+// { mode, chosen }: the app to open, and whether the person picked it or it is the default. The
+// demo's server is web/fixtures/, whose ui-mode.json is a daemon's answer for somebody who has not
+// chosen: the demo opens as it does for a new person.
 export async function getUiMode() {
   if ((await ready()).mode !== 'server') {
     let mine = null;
     try { mine = localStorage.getItem(FIXTURE_UI_MODE); } catch {}
-    const f = await fixture('ui-mode.json').catch(() => ({}));
-    return { mode: mine || f.mode || null, ask: !mine && f.ask === true };
+    return mine ? { mode: mine, chosen: true } : fixture('ui-mode.json');
   }
   const r = await get('/api/ui-mode');
-  return { mode: (r && r.mode) || null, ask: !!(r && r.ask === true) };
+  return { mode: (r && r.mode) || null, chosen: !!(r && r.mode) && r.chosen !== false };
 }
 export async function setUiMode(mode) {
   if ((await ready()).mode !== 'server') { try { localStorage.setItem(FIXTURE_UI_MODE, mode); } catch {} return { ok: true, mode }; }

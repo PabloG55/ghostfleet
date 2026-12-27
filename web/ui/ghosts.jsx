@@ -34,7 +34,7 @@ import { sendsOnEnter } from './keys.js';
 import { Skeleton } from './skeleton.jsx';
 import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
-import { useUiMode } from './mode.jsx';
+import { useUiMode, ToFleet } from './mode.jsx';
 import { settleHeight } from './motion.js';
 import { t, translate, normLang, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, PLUGIN_PROMPT, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
@@ -493,11 +493,11 @@ function useWide() {
   return w;
 }
 
-export function Ghosts({ id, signin = null, openAt = null }) {
+export function Ghosts({ id, signin = null, openAt = null, way = false }) {
   const waits = id === WAITS;
   const fleet = useFleet();
   const wide = useWide();
-  const only = useUiMode(fleet).mode === 'ghosts';
+  const ui = useUiMode(fleet), only = ui.mode === 'ghosts';
   const { data, error, loading, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const [form, setForm] = useState(null);               // null | { ghost, signin?, kept? } (Edit)
   const ghosts = data?.ghosts || [];
@@ -584,15 +584,17 @@ export function Ghosts({ id, signin = null, openAt = null }) {
   const [making, setMaking] = useState({ busy: false, err: '' });
   const asked = useRef(false);
   // Not while the gate holds it; a refusal the gate took (the server said Claude first) is asked
-  // again once the gate lets it through, rather than left as an error with a retry.
+  // again once the gate lets it through, rather than left as an error with a retry. Nor while the
+  // page itself is a guess (mode.jsx): somebody who uses Ghostfleet would find a ghost they never made.
+  const held = gate.held || !!ui.guess;
   useEffect(() => {
-    if (!data || ghosts.length || data.conflict || asked.current || away || waits || gate.blocked || gate.held) return;
+    if (!data || ghosts.length || data.conflict || asked.current || away || waits || gate.blocked || held) return;
     asked.current = true;
     setMaking({ busy: true, err: '' });
     fleet.ghostVerb('setup', {})
       .then((r) => { setMaking({ busy: false, err: '' }); reload(); fleet.go(route(r.ghost.slug), { replace: true }); },
             (e) => { if (e?.shown) asked.current = false; setMaking({ busy: false, err: e?.shown ? '' : e?.name === 'OfflineError' ? whyRead(e) : e.message || String(e) }); });
-  }, [data, ghosts.length, gate.blocked, gate.held, waits]);
+  }, [data, ghosts.length, gate.blocked, held, waits]);
   const again = () => { asked.current = false; setMaking({ busy: false, err: '' }); reload(); };
 
   const problem = error ? <Unread say={notRead('read.ghosts', error)} retry={reload} />
@@ -600,7 +602,7 @@ export function Ghosts({ id, signin = null, openAt = null }) {
     : making.err ? <p class="err" role="alert">{making.err} <button type="button" class="link-btn" onClick={again}>{t('phone.retry')}</button></p> : null;
   // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
   // already, so the roster does not flash up first and give way to the chat a moment later.
-  const opening = !waits && !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !gate.held) || !!id);
+  const opening = !waits && !ghosts.length && !gate.blocked && (making.busy || (data && !data.conflict && !making.err && !asked.current && !held) || !!id);
   const row = (g) => (
     <li key={idOf(g)}>
       <a class="ghost-row" href={`#${route(idOf(g))}`} aria-current={sel && idOf(sel) === idOf(g) ? 'true' : undefined}
@@ -653,6 +655,8 @@ export function Ghosts({ id, signin = null, openAt = null }) {
           ) : (
             <ul class="ghost-list">{ghosts.map(row)}</ul>
           )}
+          {/* Between the list and the line at its foot: the list is what gives it room, so it moves neither. */}
+          {way ? <ToFleet cls="ghost-to-fleet" /> : null}
           {/* Always drawn, a line tall before the first read, so nothing under the roster moves. With a
               paired machine it is this machine's, and says so: the other's is on its heading. */}
           <button type="button" class="ghost-count muted small" aria-haspopup="dialog" disabled={!data?.memory} onClick={() => setMemOpen(true)}>

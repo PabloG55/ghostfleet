@@ -119,7 +119,7 @@ function Phone() {
   const old = !data && last ? last.at : 0;
   const asOf = old ? () => <AsOfLast at={old} /> : undefined;
   return (
-    <FleetApp name="ghostfleet" sub={t('lock.tagline')} late={false} projects={shown?.projects} hosts={shown?.hosts}
+    <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
               frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
                        topEnd: asOf, listNote: asOf }} />
   );

@@ -14,7 +14,6 @@
 //   frame           below, foot, topEnd, listNote, banner, class: the frame's slots (shell.jsx)
 //   badges          { view: n } beside a nav link (automation notices, waiting sign-ins)
 //   canonical       rewrites an old link in place (useHashRoute)
-//   late            false: the app draws the card of a late first read itself (mode.jsx useModeLate)
 // Every view in VIEWS has its screen in SCREENS. There is no per-app copy and no placeholder,
 // so a page cannot be in one app and missing from the other.
 import { useState, useEffect } from 'preact/hooks';
@@ -29,8 +28,7 @@ import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
 import { EnrolNoticeHost } from './enrol-notice.jsx';
-import { ModeChooser, ModeLate, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
-import { skipsChooser, awaitsProjects } from './mode-skip.js';
+import { ToFleet, offersMode, useUiMode, resetUiMode } from './mode.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
@@ -116,7 +114,8 @@ export const SCREENS = {
   // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
   // #/ghosts/<ghost>/at/<row>: its chat, opened at a question or a held call (ghost-waits.js), and
   // #/ghosts/_waiting is the list those are opened from.
-  ghosts: (r) => <Ghosts id={r.id} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} openAt={r.rest[1] === 'at' ? r.rest[2] || null : null} />,
+  // `way`: this person has projects, and the page's foot leads to them (mode.jsx ToFleet).
+  ghosts: (r, p) => <Ghosts id={r.id} way={p.way} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} openAt={r.rest[1] === 'at' ? r.rest[2] || null : null} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3
@@ -135,38 +134,30 @@ export const SCREENS = {
   settings: (r) => <Settings rest={r.rest} />,
 };
 
-// GHOSTS-ONLY (mode.jsx): the person chose Ghosts at sign-in, so the app is that page and Settings.
+// GHOSTS-ONLY (mode.jsx): what opens unless the person chose otherwise, and the app is that page and Settings.
 // Every other address, a fleet link sent to them or a deep link from a notification included,
 // lands on Ghosts, because a page this app does not show cannot be the one it opens on. An app
-// may keep pages of its OWN beside them (`extra.keep`): the team's Administration, for an admin
-// on a server that offers Ghosts only.
+// may keep pages of its OWN beside them (`extra.keep`): the team's Administration, for an admin.
 export const GHOSTS_ONLY = ['ghosts', 'settings'];
 export const ghostsOnlyRoute = (route, keep = []) => (GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : { view: 'ghosts', id: null, rest: [], q: '' });
 
 const kept = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v === '1'; } catch { return d; } };
 const keep = (k, on) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch {} };
 
-export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical, late = true }) {
+export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical }) {
   const fleet = useFleet();
   const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
   const ui = useUiMode(fleet);
   useEffect(() => () => resetUiMode(), []);
-  // A new install (no projects) goes straight to Ghosts, with no question (mode.jsx skipsChooser).
-  // The chooser still comes if the choice cannot be kept, or if the list never arrives.
-  const [skipFailed, setSkipFailed] = useState(false);
-  const [waited, setWaited] = useState(false);
-  const unasked = ui.state === 'ready' && ui.mode === null;
-  const skip = unasked && !skipFailed && skipsChooser(projects);
-  useEffect(() => { if (skip) chooseMode(fleet, 'ghosts').catch(() => setSkipFailed(true)); }, [skip]);
-  useEffect(() => {
-    if (!unasked || !awaitsProjects(projects)) return;
-    const h = setTimeout(() => setWaited(true), 4000);
-    return () => clearTimeout(h);
-  }, [unasked, awaitsProjects(projects)]);
   const only = ui.mode === 'ghosts';
   const ownKept = extra?.keep || [];
   const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
-  useEffect(() => { if (only && route !== asked) go('/ghosts', { replace: true }); }, [only, asked.view]);
+  // Not on a guess (mode.jsx): the address is kept as it was asked for, so when the server says Ghostfleet
+  // after all, the page a link or a notification named is the one that opens.
+  useEffect(() => { if (only && !ui.guess && route !== asked) go('/ghosts', { replace: true }); }, [only, ui.guess, asked.view]);
+  // Whoever has projects is told, at the foot of the ghosts' menu, that they are here too. The one
+  // the ghosts themselves live in is none of theirs.
+  const way = only && offersMode(fleet) && (projects || []).some(p => !p.ghosts);
   const [asOpen, setAsOpen] = useState(() => kept('gfw.asOpen', false));
   const [railOpen, setRailOpen] = useState(() => kept('gfw.rail', typeof innerWidth === 'number' && innerWidth > 900));
   useEffect(() => keep('gfw.rail', railOpen), [railOpen]);
@@ -200,20 +191,15 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
     return fleet.offers ? fleet.offers(view) : true;
   };
   // Not read yet: the ground the gate stood on, for the moment it takes, rather than the whole
-  // fleet drawn and then taken away again from someone who chose Ghosts. Past a few seconds that is
-  // an empty page, and it says so.
-  if (ui.state !== 'ready' && ui.late) return late ? <ModeLate name={name} sub={sub} fleet={fleet} /> : null;
-  if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
-  // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
-  // first question a new install asks, as over every page after it.
-  if (ui.mode === null && (skip || (!waited && awaitsProjects(projects)))) return <div class="auth" aria-busy="true" />;
-  if (ui.mode === null) return <><ModeChooser name={name} sub={sub} fleet={fleet} /><ClaudeSigninHost /><EnrolNoticeHost /></>;
+  // fleet drawn and then taken away again from someone who uses Ghosts. A few seconds at most
+  // (mode.jsx load); nothing at all where the phone still has its late sign-in's card up.
+  if (ui.state !== 'ready') return ui.late ? null : <div class="auth" aria-busy="true" />;
   const own = only && !ownKept.includes(route.view) ? null : extra?.screens?.[route.view];
   let main;
   if (own) main = own(route);
   else if (home) main = <Home projects={projects} hosts={hosts} />;
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
-  else main = SCREENS[route.view](route, { projects, usage });
+  else main = SCREENS[route.view](route, { projects, usage, way });
 
   const hideRail = () => { setRailOpen(false); setPeek(false); };
   const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };
@@ -240,17 +226,20 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            </>}
            menuAlert={only ? null : usageAlert(usage)}
            below={frame.below}
-           foot={frame.foot || ((close) => only ? (
-             // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
-             <div class="side-foot">
-               <NavLink to="/settings" active={route.view === 'settings'} onClick={close}><Icon name="gear" /> {t('nav.settings')}</NavLink>
-             </div>
-           ) : (
-             <div class="side-foot">
-               <span class="grow" />
-               <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>
-             </div>
-           ))}
+           foot={(close) => <>
+             {way ? <ToFleet cls="nav" close={close} /> : null}
+             {frame.foot ? frame.foot(close, only) : only ? (
+               // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
+               <div class="side-foot">
+                 <NavLink to="/settings" active={route.view === 'settings'} onClick={close}><Icon name="gear" /> {t('nav.settings')}</NavLink>
+               </div>
+             ) : (
+               <div class="side-foot">
+                 <span class="grow" />
+                 <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>
+               </div>
+             )}
+           </>}
            topEnd={frame.topEnd}
            listNote={frame.listNote}
            banner={frame.banner}

@@ -437,7 +437,7 @@
 6	connected apps: authorize and token
 32	connected apps: photos and voice notes
 12	fleet-serve: local trust and chat authorize terminals and editors
-141	Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in
+141	Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say
 3	Ghosts: Use the screen works in the background, holds what issues, voids or has no name, and asks before the person's mouse
 0	Ghosts: memory decides how many there can be, read from real captures
 67	Ghosts: one that dies comes back, and one the owner stopped does not

@@ -12,7 +12,8 @@ import { t } from './i18n.js';
 import { PASSWORD_MIN } from '../../shared/password.js';
 import { ClaudeAccount } from './connect-claude.jsx';
 
-// Settings' people (web/ui/views.jsx `settingsPeople`): the team, and this account's password.
+// Settings' people (web/ui/views.jsx `settingsPeople`): the team, this account's password and the way out: on a
+// wide screen the app that is only ghosts has no sidebar, and so no foot to sign out from.
 // A component of its own because the password form keeps what is typed.
 function People({ ctx }) {
   const [old, setOld] = useState(''); const [nw, setNw] = useState('');
@@ -35,6 +36,7 @@ function People({ ctx }) {
           <input type="password" placeholder={t('settings.pwNew', { n: PASSWORD_MIN })} value={nw} onInput={(e) => setNw(e.currentTarget.value)} />
           <Btn kind="ghost" type="submit" disabled={!old || nw.length < PASSWORD_MIN}>{t('settings.change')}</Btn>
         </form>
+        <p><button type="button" class="link-btn" onClick={ctx.logout}>{t('nav.logout')}</button></p>
       </section>
     </>
   );

@@ -43,8 +43,8 @@ const freePort = () => new Promise(r => { const s = net.createServer(); s.listen
 async function host(name, key = '') {
   const home = path.join(temp, name), fleet = path.join(home, '.claude-personal/fleet');
   fs.mkdirSync(fleet, { recursive: true });
-  // This owner already chose the whole app (web/ui/mode.jsx). A home with no choice opens on the
-  // chooser after the unlock, and a page asked for by address waits behind it: "Settings did not open".
+  // This owner chose the whole app, which is the one these rows are about: a home with no choice opens in Ghosts
+  // (lib/ui-mode.mjs).
   fs.mkdirSync(path.join(home, '.config/ghostfleet'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config/ghostfleet/ui-mode'), 'ghostfleet\n');
   const port = await freePort(), base = `http://localhost:${port}`, config = path.join(home, 'serve.json');

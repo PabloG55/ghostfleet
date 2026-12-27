@@ -994,13 +994,14 @@ try {
   // A frame that was taken down meanwhile ends the wait too: the row below says it is gone.
   await until(async () => (await alive()).answered > 0 || !(await page()).frame, 180000, 250, 'the slow frame to answer the page over its port');
   if (!(await alive()).answered) await tell('the slow frame never answered the page over its port');
-  // Its first screen, on a machine whose owner has not chosen yet, is the client's own chooser:
-  // drawn from what it asked the machine through the port. Choosing is a change, carried the same way.
-  const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 40000);
-  is('the frame runs the phone client: its first screen is the machine\'s answer, through the port', true, !!chooser);
+  // Its first screen, on a machine whose owner has not chosen an app, is Ghosts with the way to the rest
+  // in its menu: that row is there only for somebody with projects, so it is drawn from what the client
+  // asked the machine through the port. Pressing it is a change, carried the same way.
+  const firstScreen = await until(() => frameTrue(() => !!document.querySelector('.app.ghosts-only') && !!document.querySelector('.side .to-fleet')), 40000);
+  is('the frame runs the phone client: its first screen is the machine\'s answer, through the port', true, !!firstScreen);
   // Every client row below rests on this one too. Red once on one leg, with the frame gone by the
   // next row and nothing printed: so a red here says what the page, the frame and the port were doing.
-  if (!chooser) await tell('the client drew no first screen');
+  if (!firstScreen) await tell('the client drew no first screen');
   // The frame's load after the handover is asked about over the port, by nonce, and the document
   // that was handed over answers (loader.js mount, frame.js): slow as it is, it is not taken for a
   // navigation. Each answer is counted against its own question.
@@ -1012,8 +1013,8 @@ try {
   // first anyone heard of it was a composer that stayed empty; this row says it where it starts.
   const shown = await b.evaluate(() => { const r = document.querySelector('iframe.relay-frame')?.getBoundingClientRect(); return r ? `${Math.round(r.width)}x${Math.round(r.height)} at ${devicePixelRatio}x` : 'no frame'; });
   is('...laid out at the size the page shows it, at the page\'s scale', shown, await frameEval(() => `${innerWidth}x${innerHeight} at ${devicePixelRatio}x`));
-  await frameEval(() => document.querySelector('.mode-opt')?.click());
-  const board = await until(() => frameTrue((p) => !document.querySelector('.mode-opt') && document.body.innerText.includes(p), FLEET.project), 20000);
+  await frameEval(() => document.querySelector('.side .to-fleet')?.click());
+  const board = await until(() => frameTrue((p) => !document.querySelector('.app.ghosts-only') && document.body.innerText.includes(p), FLEET.project), 20000);
   is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
   await shot('08a-fleet');
   is('...in the phone client\'s faces, carried in the document', 'loaded loaded loaded',

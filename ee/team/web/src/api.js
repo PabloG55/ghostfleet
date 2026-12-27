@@ -1,5 +1,6 @@
 // The only file that talks to the network.
 import { t, lang } from './i18n.js';
+import { saysMode } from '../../../../lib/ui-mode.mjs';
 
 async function call(method, path, body) {
   const res = await fetch(path, {
@@ -24,7 +25,8 @@ export const api = {
   login: (name, password, lang) => call('POST', '/api/login', { name, password, lang }),
   setLang: (lang) => call('POST', '/api/lang', { lang }),
   // Ghostfleet or Ghosts, kept on the account (server/index.mjs /api/ui-mode).
-  uiMode: () => call('GET', '/api/me').then(r => ({ mode: (r.user && r.user.uiMode) || null, ask: !(r.user && r.user.uiMode) })),
+  // Null there is an account that has not chosen: `saysMode` gives it the default (lib/ui-mode.mjs).
+  uiMode: () => call('GET', '/api/me').then(r => saysMode(r.user && r.user.uiMode)),
   setUiMode: (mode) => call('POST', '/api/ui-mode', { mode }),
   ghosts: () => call('GET', '/api/ghosts'),
   // What a ghost can be switched to (fleet-serve /api/models), read when its sheet opens.

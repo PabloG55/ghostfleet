@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Ghosts end to end, on a scratch daemon: the Ghosts screen's routes, fleet-ghost, the automations
-// a ghost's schedule becomes, the guards, and the app chosen at sign-in, in a headless browser.
+// a ghost's schedule becomes, the guards, and which app opens, in a headless browser.
 //
 // Everything is real except what would start or read a live session: fleet-companion and
 // fleet-stop are stubs that write their arguments down, and fleet-grid answers from a file, so a
@@ -8,7 +8,7 @@
 // engine, fleet-ghost and the web client are the runtime's own, copied from this checkout.
 //
 // Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows.
-// GHOSTS_SHOTS=<dir> also keeps screenshots of the chooser and of Ghosts-only at two widths.
+// GHOSTS_SHOTS=<dir> also keeps screenshots of Ghosts-only at two widths.
 // GHOSTS_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
 import './isolated.mjs';
@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
+import { SESSIONS_FILE } from '../../lib/ghost-guard.mjs';
 import es from '../../web/ui/words/es.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -199,7 +200,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
 
   // ── nothing chosen yet ───────────────────────────────────────────────────────────────────
   const m0 = (await api('GET', '/api/ui-mode')).json || {};
-  is('ui-mode: before any choice the server asks', [null, true], [m0.mode ?? null, m0.ask]);
+  is('ui-mode: before any choice, Ghosts, and that nobody chose it', ['ghosts', false], [m0.mode ?? null, m0.chosen ?? null]);
 
   // ── made through the route, with everything at once ──────────────────────────────────────
   // The screen makes a ghost through its introduction (setup, below); /api/ghosts/new is what a
@@ -1238,7 +1239,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // Put back as it was for the rows after: no guard changes, holds or skills.
   fs.writeFileSync(path.join(GH, AM, '.ghost.json'), JSON.stringify(amberWas));
 
-  // ── the app chosen at sign-in, in a browser ──────────────────────────────────────────────
+  // ── which app opens, in a browser (test/helpers/default-view-check.mjs has the rest of it) ──
   // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
   try {
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
@@ -1252,7 +1253,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     fs.writeFileSync(path.join(process.env.GHOSTS_SHOTS, name + '.png'), Buffer.from(data, 'base64'));
   };
   const page = () => browser.evaluate(() => ({
-    chooser: document.querySelectorAll('.mode-opt').length, app: !!document.querySelector('.app'),
+    app: !!document.querySelector('.app'),
     only: !!document.querySelector('.app.ghosts-only'), hash: location.hash,
     nav: [...document.querySelectorAll('.side .nav')].map(n => n.textContent.replace(/\s+/g, ' ').trim()),
     gear: !!document.querySelector('.side-foot a[href="#/settings"]'),
@@ -1260,20 +1261,15 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   }));
   const reload = async () => { await browser.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} location.reload(); }); await sleep(300); };
   await browser.call('Page.navigate', { url: `${origin}/#/p/acme-api` });
-  await until(() => browser.evaluate(() => document.querySelectorAll('.mode-opt').length === 2 || !!document.querySelector('.app')));
-  const first = await page();
-  is('first sign-in: the chooser, and not the app', [2, false], [first.chooser, first.app]);
-  await shot('chooser-desk');
-  await browser.viewport(393, 852); await shot('chooser-phone'); await browser.viewport(1280, 800);
-  await browser.evaluate(() => document.querySelectorAll('.mode-opt')[1].click());
-  await until(() => browser.evaluate(() => !!document.querySelector('.app.ghosts-only')));
+  await until(() => browser.evaluate(() => !!document.querySelector('.app')));
   const m2 = (await api('GET', '/api/ui-mode')).json || {};
-  is('choosing Ghosts is kept by the server', ['ghosts', 'ghosts', false], [(read(path.join(CFG, 'ui-mode')) || '').trim(), m2.mode, m2.ask]);
+  is('first sign-in, nothing chosen: Ghosts, and nothing written', [true, null, 'ghosts', false], [(await page()).only, read(path.join(CFG, 'ui-mode')), m2.mode, m2.chosen]);
   await until(() => browser.evaluate(() => document.querySelectorAll('a.ghost-row').length >= 3));
+  await until(() => browser.evaluate(() => !!document.querySelector('.side .to-fleet')));   // with the list of projects, a read later
   const after = await page();
   // Closed, the drawer holds Settings by name and nothing of the fleet; its ghosts are read and
   // listed when it opens (the phone rows below).
-  is('Ghosts-only: the drawer has no Home, Map, projects or Ghosts row; Settings by name', [['Settings'], true], [after.nav, after.gear]);
+  is('Ghosts-only: the drawer has no Home, Map, projects or Ghosts row; the one way to them, and Settings by name', [[en['mode.toFleet'], 'Settings'], true], [after.nav, after.gear]);
   is('Ghosts-only: the fleet link it was opened on lands on Ghosts', ['#/ghosts', true], [after.hash, after.roster]);
   const roster = await browser.evaluate(() => [...document.querySelectorAll('a.ghost-row')].map(a => [
     a.querySelector('.ghost-name')?.textContent.trim(), a.style.getPropertyValue('--hull').trim(),
@@ -1350,17 +1346,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => location.hash === '#/ghosts'));
   is('Ghosts-only: a fleet route typed later lands on Ghosts too', '#/ghosts', await browser.evaluate(() => location.hash));
   await reload();
-  await until(() => browser.evaluate(() => !!document.querySelector('.app') || document.querySelectorAll('.mode-opt').length > 0));
+  await until(() => browser.evaluate(() => !!document.querySelector('.app')));
   await sleep(300);
   const again = await page();
-  is('a later sign-in (browser storage cleared): no chooser, still Ghosts-only', [0, true], [again.chooser, again.only]);
+  is('a later sign-in (browser storage cleared): still Ghosts-only', true, again.only);
   // The server's file is the whole answer: changed there, the next load follows it.
   fs.writeFileSync(path.join(CFG, 'ui-mode'), 'ghostfleet\n');
   await reload();
   await until(() => browser.evaluate(() => !!document.querySelector('.app') && !document.querySelector('.app.ghosts-only')));
   await until(() => browser.evaluate(() => [...document.querySelectorAll('.side .nav')].some(n => n.textContent.includes('acme-api'))));
   const full = await page();
-  is('the choice is read from the server: changed there, the reload follows it', [0, false], [full.chooser, full.only]);
+  is('the choice is read from the server: changed there, the reload follows it', [true, false], [full.app, full.only]);
   await browser.evaluate(() => { location.hash = '#/p/acme-api'; });
   await sleep(600);
   const proj = await browser.evaluate(() => location.hash);
@@ -2886,17 +2882,17 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   is('a phone in Ghosts: no bar above the ghost, its menu in the ghost\'s header, and the app called Ghosts', ['none', true, 'Ghosts'],
      await browser.evaluate(() => [getComputedStyle(document.querySelector('.topbar')).display,
        !!document.querySelector('.ghost-head .ghost-menu') && getComputedStyle(document.querySelector('.ghost-head .ghost-menu')).display !== 'none', document.title]));
-  // Its drawer is the ghosts themselves, then New ghost, then Settings by name: one "Ghosts" row
+  // Its drawer is the ghosts themselves, then New ghost, the way to the projects and Settings by name: one "Ghosts" row
   // there was a tap that led only to the list. A ghost tapped opens its chat and the drawer closes.
   await browser.evaluate(() => document.querySelector('.ghost-head .ghost-menu')?.click());
   await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3));
   const drawer = await browser.evaluate(() => [
     [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].map(a => [a.querySelector('.ghost-nav-name')?.textContent.trim(), a.querySelector('.ghost-st')?.textContent.trim(),
       (a.querySelector('.fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship']).sort(),
-    [...document.querySelectorAll('.side .nav')].slice(-2).map(n => n.textContent.replace(/\s+/g, ' ').trim()),
+    [...document.querySelectorAll('.side .nav')].slice(-3).map(n => n.textContent.replace(/\s+/g, ' ').trim()),
     document.querySelector('.side .ghost-drawer .nav.on')?.querySelector('.ghost-nav-name')?.textContent.trim() ?? null]);
-  is('...its drawer: each ghost with its ship and its state, then New ghost and Settings', [
-    [['Amber Otter', 'Ready', 'yellow'], ['Quiet Tern', 'Asleep', 'red'], ['Steady Heron', 'Working', 'teal']], ['New ghost', 'Settings'], 'Steady Heron'], drawer);
+  is('...its drawer: each ghost with its ship and its state, then New ghost, the way to the projects and Settings', [
+    [['Amber Otter', 'Ready', 'yellow'], ['Quiet Tern', 'Asleep', 'red'], ['Steady Heron', 'Working', 'teal']], ['New ghost', en['mode.toFleet'], 'Settings'], 'Steady Heron'], drawer);
   await browser.evaluate(() => [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].find(a => /Quiet Tern/.test(a.textContent))?.click());
   await until(() => browser.evaluate(() => location.hash === '#/ghosts/quiet-tern' && !document.querySelector('.side.open')));
   await atRest();
@@ -3267,9 +3263,21 @@ try {
   const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey, passkey: () => passkey };
   const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps });
   const st = (slug) => G.list().find(a => a.slug === slug) || {};
-  const o1 = await say({}), o2 = await say({});
+  // The same with a session made a ghost between the two (lib/ghost-links.mjs), whose name is taken from then on: on a home
+  // of its own, since it is the first open that is looked at.
+  { const at = { HOME: process.env.HOME, CLAUDE_FLEET_GHOSTS_HOME: process.env.CLAUDE_FLEET_GHOSTS_HOME }, between = path.join(tmp, 'between');
+    fs.mkdirSync(path.join(tmp, 'home4/.config/ghostfleet'), { recursive: true });
+    Object.assign(process.env, { HOME: path.join(tmp, 'home4'), CLAUDE_FLEET_GHOSTS_HOME: between });
+    const one = say({});
+    fs.writeFileSync(path.join(between, SESSIONS_FILE), JSON.stringify({ lead: { name: 'Ghost', color: 'red', about: '', project: 'acme-api', sock: 'cf-acme', session: 'master', at: 1 } }));
+    const [a, b] = await Promise.all([one, say({})]);
+    is('setup, opened with none in two tabs and a session made a ghost in between: one ghost, the principal, and it is not the session',
+       [[true, 'ghost'], [false, 'ghost'], [['ghost', true]]], [[a.json.made, a.json.ghost?.slug], [b.json.made, b.json.ghost?.slug], G.list().map(g => [g.slug, g.principal])]);
+    Object.assign(process.env, at); }
+  const [o1, tie] = await Promise.all([say({}), say({})]), o2 = await say({});
   is('setup, opened with none: "Ghost", the principal, the first colour, at its name; nothing started',
      [200, true, 'Ghost', true, 'teal', 'name', []], [o1.status, o1.json.made, o1.json.ghost?.name, st('ghost').principal, st('ghost').color, st('ghost').setup?.step, starts]);
+  is('setup, opened with none in two tabs at the same moment: the second gets the first\'s ghost, not a refusal', [200, false, 'ghost'], [tie.status, tie.json.made, tie.json.ghost?.slug]);
   is('setup, opened again (a second tab): the same ghost, not a second', [false, 'ghost', 1], [o2.json.made, o2.json.ghost?.slug, G.list().length]);
   is('setup: an answer to another step than the one it waits for is 409, and changes nothing',
      [409, 'teal', 'name'], [(await say({ slug: 'ghost', answer: { step: 'color', color: 'red' } })).status, st('ghost').color, st('ghost').setup?.step]);

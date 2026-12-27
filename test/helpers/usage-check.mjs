@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -79,7 +80,7 @@ try {
   for (const [size, opts] of (process.env.USAGE_CHECK_VIEWPORTS ? JSON.parse(process.env.USAGE_CHECK_VIEWPORTS)
                               : [['phone', { width: 390, height: 844, scale: 2, mobile: true }],
                                  ['desktop', { width: 1280, height: 800, scale: 1, mobile: false }]])) {
-    try { b = await launch(opts); }
+    try { b = await wholeApp(launch(opts)); }
     catch (e) {
       if (/no chrome/i.test(String(e && e.message))) { skipGroup('the accounts line', 'no chrome to draw it in'); done(0); }
       throw e;

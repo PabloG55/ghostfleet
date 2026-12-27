@@ -27,6 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 import { setLangSource } from '../../web/ui/i18n.js';
@@ -129,7 +130,7 @@ const MOUSE = '--blink-settings=primaryPointerType=4,availablePointerTypes=4,pri
 let browser, csp = [];
 async function device(phone) {
   if (browser) { csp.push(...(browser.cspViolations ? browser.cspViolations() : [])); await browser.close(); browser = null; }
-  browser = await launch(phone ? { width: 390, height: 844, scale: 1, mobile: true } : { width: 1280, height: 800, scale: 1, mobile: false, args: [MOUSE] });
+  browser = await wholeApp(launch(phone ? { width: 390, height: 844, scale: 1, mobile: true } : { width: 1280, height: 800, scale: 1, mobile: false, args: [MOUSE] }));
   await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // Fixture mode, and a record of every row that began a swipe, whatever happens to it after.

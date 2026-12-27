@@ -72,6 +72,17 @@
 /* Its icon stands where the ships under it do. */
 .ghosts .ghost-waits-link > svg { flex: none; width: 44px; }
 .ghost-drawer .ghost-waits-link > svg { flex: none; width: 20px; }
+/* The way to the rest (mode.jsx ToFleet), a menu row at the foot and set back as New ghost is: over
+   Settings in the drawer, and over what the ghosts use at the foot of the roster, whose row it is. */
+.side > .to-fleet { flex: none; min-height: 44px; color: var(--dim); }
+.ghosts .ghost-to-fleet { flex: none; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; margin: auto 0 0; padding: 0 14px;
+  border: 0; border-top: 1px solid var(--hair); background: none; color: var(--dim); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+/* Its icon stands where the ships over it do. */
+.ghosts .ghost-to-fleet > svg:first-child { flex: none; width: 44px; }
+.ghosts .ghost-to-fleet > svg:last-child, .side > .to-fleet > svg:last-child { flex: none; }
+@media (hover: hover) { .ghosts .ghost-to-fleet:hover { background: var(--panel2); color: var(--fg); } .side > .to-fleet:hover { color: var(--fg); } }
+.ghosts .ghost-to-fleet:focus-visible { outline: 2px solid var(--gf-teal); outline-offset: -2px; }
+.to-fleet[aria-busy] { opacity: .6; cursor: default; }
 .ghosts .ghost-waits { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 /* The roster's own header beside it on a desk, so the two lines under them are one. */
 @media (min-width: 901px) { .ghosts .ghost-waits > .ghost-head { min-height: 61px; } }
@@ -238,7 +249,7 @@
   .ghosts .ghost-roster { border-right: 0; background: transparent; }
   .ghosts .ghost-roster-head { padding: 16px; }
   .ghosts .ghost-row { padding: 10px 16px; min-height: 60px; }
-  .ghosts .ghost-waits-link { min-height: 48px; padding: 0 16px; }
+  .ghosts .ghost-waits-link, .ghosts .ghost-to-fleet { min-height: 48px; padding: 0 16px; }
   .ghosts .ghost-waits-list { padding: 4px 16px calc(16px + var(--safe-b, 0px)); }
   /* One row, as a session's own phone header is (ui.css): back, the ship, the name over its state,
      and Edit, each control its icon with its word kept as its name. */

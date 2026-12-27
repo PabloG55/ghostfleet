@@ -841,7 +841,7 @@ function toSmsCodes(slug, id, edits = null) {
   go(`/settings/sms/${slug}/${id}`);
 }
 
-// SETTINGS → SMS CODES (views.jsx Settings, in Simple mode and full, where this machine has ghosts):
+// SETTINGS → SMS CODES (views.jsx Settings, in Ghosts-only and Ghostfleet, where this machine has ghosts):
 // one row, saying whether texts are set up, that opens their setup as the page's own sheet. The
 // sheet is the address, #/settings/sms, so a sign-in can send the owner straight to it. Closed, it
 // goes back where it was opened from: Settings itself, or the sign-in named in the address.

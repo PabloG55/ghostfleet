@@ -5,7 +5,7 @@
 //   name, sub     the wordmark and the line under it in the sidebar
 //   title         the browser tab's name; "(3) <title>" while three sessions need someone
 //   nav(close)    links after Home and Map, drawn with <NavLink>
-//   below, foot(close)  under the project list, and the sidebar's last row
+//   below, foot(close)  under the project list, and the sidebar's last row (app.jsx tells the app's own foot whether it is Ghosts-only)
 //   topEnd(open)  the right end of the phone's top bar, before the needs-you badge
 //   listNote()    beside the desk sidebar's "Projects" heading, out of the flow: the desk has no top bar
 //   banner        above the page, inside .main
@@ -141,7 +141,7 @@ function Fold({ cls, k, shut, onToggle, items, label, dot, children }) {
   );
 }
 
-// `lean`: the app chosen at sign-in is Ghosts alone (app.jsx), so the sidebar is its links and
+// `lean`: the app this person uses is Ghosts alone (app.jsx), so the sidebar is its links and
 // nothing of the fleet's: no home, no map, no projects to search, and so no note beside them.
 export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav, below, foot, listNote, lean = false }) {
   const [q, setQ] = useState('');

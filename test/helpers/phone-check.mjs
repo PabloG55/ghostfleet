@@ -33,6 +33,7 @@ import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import { stackChecks } from './stacks-check.mjs';
 import { realStackChecks } from './stacks-real-check.mjs';
 import { requestArrivals } from './request-arrival.mjs';
@@ -110,7 +111,7 @@ async function open(w, h) {
   // A microphone the browser itself has (Chrome's fake device: a beep, granted without a prompt):
   // voice-note.mjs holds the mic as a page's first touch with it, the one path where getUserMedia
   // is the browser's and not a stand-in made in the page.
-  b = await launch({ width: w, height: h, scale: 2, mobile: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  b = await wholeApp(launch({ width: w, height: h, scale: 2, mobile: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] }));
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });

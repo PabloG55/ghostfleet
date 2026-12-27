@@ -421,7 +421,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       // route could not let anyone in with it even if spaces mode were switched off.
       const u = { id, name, color: COLORS[store.list.length % COLORS.length], ...hashPw(crypto.randomBytes(32).toString('base64url')),
                   role: GLOBAL_ROLES.includes(i.role) ? i.role : 'member', projects: {}, tokenCap: null, disabled: false,
-                  created: now(), uiMode: 'ghosts', passkey: true };
+                  created: now(), passkey: true };
       store.list.push(u); store.save();
       creds[v.cred.id] = { ...v.cred, user: id, handle: v.userHandle, created: now() };
       writePasskeys(dir, creds);

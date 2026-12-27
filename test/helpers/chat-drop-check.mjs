@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -66,7 +67,7 @@ const pick = (type, name) => b.evaluate((type, name) => {
 
 try {
   srv = await serveDir(WEB);
-  b = await launch({ width: 1280, height: 800, scale: 2, mobile: false });
+  b = await wholeApp(launch({ width: 1280, height: 800, scale: 2, mobile: false }));
   b.onEvent((m, p) => { if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]); });
   await b.call('Page.navigate', { url: srv.base + '/' });
   await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)));

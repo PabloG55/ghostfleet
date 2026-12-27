@@ -86,9 +86,8 @@ async function host(id, projects) {
   const dir = path.join(T, id), home = path.join(dir, 'home');
   fs.mkdirSync(path.join(home, '.config', 'ghostfleet'), { recursive: true });
   fs.writeFileSync(path.join(home, '.config/ghostfleet/local-trust'), 'off\n');
-  // The mode is chosen already. A daemon with no ui-mode asks the phone which app it is (web/ui/mode.jsx),
-  // and that chooser covers the list: nothing this file times would ever paint, and every row would
-  // read "took forever". The helpers older than the chooser got this same line when it arrived.
+  // This owner chose the whole app. With no ui-mode it opens in Ghosts (lib/ui-mode.mjs), which has no list of
+  // projects: nothing this file times would ever paint, and every row would read "took forever".
   fs.writeFileSync(path.join(home, '.config/ghostfleet/ui-mode'), 'ghostfleet\n');
   const fleet = path.join(home, '.claude', 'fleet');
   fs.mkdirSync(fleet, { recursive: true });

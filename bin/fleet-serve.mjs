@@ -97,6 +97,7 @@ import { defaultBackend as noiseBackend } from '../lib/relay/backend.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
 import { parseJoinCode, DEFAULT_CLIENT_ORIGIN } from '../lib/relay/join-code.mjs';
 import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';
+import { knownMode, saysMode } from '../lib/ui-mode.mjs';
 
 const HOME = os.homedir();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -5999,9 +6000,13 @@ async function api(req, res, url, ip) {
     // read, while every other request waited behind it.
     const liveOf = (t) => new Promise((resolve) => execFile('tmux', ['-u', '-L', t.sock, 'list-sessions', '-F', '#{session_name}'],
       { encoding: 'utf8', timeout: 5000 }, (err, out) => resolve(err ? 0 : String(out).split('\n').filter(Boolean).length)));
+    // THE GHOSTS' OWN PROJECT IS SAID TO BE THAT (`ghosts`): it is registered like any other, so a
+    // person who has only ghosts has one project in this list and none of their own (web/ui/app.jsx).
+    let ghostly = '';
+    try { ghostly = ghosts.ghostsProject()?.sock || ''; } catch {}
     const counted = await Promise.all(all.map(async (t) => {
       const live = await liveOf(t);
-      const row = { name: t.name, profile: t.profile, path: t.path, agent: t.agent || 'claude', model: projectModel(t), sock: t.sock, live };
+      const row = { name: t.name, profile: t.profile, path: t.path, agent: t.agent || 'claude', model: projectModel(t), sock: t.sock, live, ...(t.sock === ghostly ? { ghosts: true } : {}) };
       if (!rollup) return row;
       const g = await gridJson(t);
       if (g.error) return { ...row, sessions: null };
@@ -6831,22 +6836,21 @@ async function api(req, res, url, ip) {
   return send(res, 404, { ok: false, text: `no such endpoint: ${p}` });
 }
 
-// ── WHICH APP THE OWNER CHOSE: Ghostfleet (everything) or Ghosts (only the ghosts) ──────────
-// Asked once, right after the lock, and kept HERE rather than in the browser, so the phone and
-// the desktop open on the same one (web/ui/app.jsx ModeChooser). One file, because fleet-serve
-// has one owner; the team app keeps it per user. Absent is "not chosen yet", which is what makes
-// the chooser show. A paired host is another machine with its own owner and its own answer.
+// ── WHICH APP THE OWNER USES: Ghosts (only the ghosts) or Ghostfleet (everything) ──────────
+// Kept HERE rather than in the browser, so the phone and the desktop open on the same one
+// (web/ui/mode.jsx). One file, because fleet-serve has one owner; the team app keeps it per user.
+// Absent is "has not chosen", and stays absent until the owner switches: nobody is asked, and the
+// default they get meanwhile (lib/ui-mode.mjs) is never written down as if they had picked it. A
+// paired host is another machine with its own owner and its own answer.
 const UI_MODE = path.join(CFG_HOME, 'ui-mode');
-const UI_MODES = new Set(['ghostfleet', 'ghosts']);
-function uiModeNow() { try { const v = fs.readFileSync(UI_MODE, 'utf8').trim(); return UI_MODES.has(v) ? v : null; } catch { return null; } }
+function uiModeNow() { try { return knownMode(fs.readFileSync(UI_MODE, 'utf8').trim()); } catch { return null; } }
 async function uiModeRoute(req, res, body, ip) {
   if (req.client.pair) return send(res, 403, { ok: false, text: 'which app this owner uses is chosen on their own machine' });
-  // `ask` is what puts the chooser up: this server's owner has not chosen. Said outright rather than
-  // read off a null, so a daemon that predates the choice, or a stub, opens the app as it always did.
-  if (req.method === 'GET') { const mode = uiModeNow(); return send(res, 200, { ok: true, mode, ask: mode === null }); }
+  // { mode, chosen }: the app to open, and whether the owner picked it or it is the default.
+  if (req.method === 'GET') return send(res, 200, { ok: true, ...saysMode(uiModeNow()) });
   if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
   const mode = body && body.mode;
-  if (!UI_MODES.has(mode)) return send(res, 400, { ok: false, text: "mode is 'ghostfleet' or 'ghosts'" });
+  if (!knownMode(mode)) return send(res, 400, { ok: false, text: "mode is 'ghostfleet' or 'ghosts'" });
   fs.mkdirSync(CFG_HOME, { recursive: true });
   const tmp = `${UI_MODE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${mode}\n`, { mode: 0o600 }); fs.renameSync(tmp, UI_MODE);

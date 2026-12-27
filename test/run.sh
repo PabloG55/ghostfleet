@@ -27158,7 +27158,7 @@ else
 SV="$TMUX_TMPDIR/serve"; mkdir -p "$SV"
 mkdir -p "$SV/home/.config/ghostfleet" "$SV/home/.claude/fleet" "$SV/repo" "$SV/other"
 printf 'off\n' > "$SV/home/.config/ghostfleet/local-trust"
-printf 'ghostfleet\n' > "$SV/home/.config/ghostfleet/ui-mode"   # chosen already: no chooser (web/ui/mode.jsx)
+printf 'ghostfleet\n' > "$SV/home/.config/ghostfleet/ui-mode"   # the whole app, chosen already (web/ui/mode.jsx)
 cp -R "$ROOT/bin" "$ROOT/mcp" "$ROOT/lib" "$SV/"
 # ...and the mod's hooks, which fleet-serve reads each master's ledger through (/api/waiting).
 mkdir -p "$SV/mods/ghostfleet" && cp -R "$ROOT/mods/ghostfleet/hooks" "$SV/mods/ghostfleet/"
@@ -28361,7 +28361,7 @@ lh_rt() {
   [ -f "$LH/rt/bin/fleet-serve.mjs" ] && [ -f "$LH/rt/web/phone.js" ] && return 0
   mkdir -p "$LH/rt" "$LH/proj" "$LH/home/.config/ghostfleet" "$LH/home/.claude/fleet"
   printf 'off\n' > "$LH/home/.config/ghostfleet/local-trust"
-  # This owner already chose the whole app, so the first sign-in opens on it and not on the chooser (web/ui/mode.jsx).
+  # This owner chose the whole app, so the first sign-in opens on it and not in Ghosts (web/ui/mode.jsx).
   printf 'ghostfleet\n' > "$LH/home/.config/ghostfleet/ui-mode"
   printf 'lhterm\t%s\twork\n' "$LH/proj" > "$LH/home/.config/ghostfleet/projects"
   cp -R "$SV/bin" "$SV/mcp" "$SV/lib" "$SV/mods" "$LH/rt/" && cp -R "$ROOT/web" "$ROOT/tmux" "$LH/rt/"
@@ -30720,9 +30720,9 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   # ── one daemon, the suite's own tmux, two projects so the halves start clean ──
   mkdir -p "$WT/home/.config/ghostfleet" "$WT/probe" "$WT/ui"
   printf 'off\n' > "$WT/home/.config/ghostfleet/local-trust"
-  # This owner already chose the whole app (web/ui/mode.jsx). A home with no choice opens on the
-  # chooser after the unlock, and term-check's every row after "the app unlocked" waits for a
-  # .main that the chooser does not draw: eighteen rows red over one missing file.
+  # This owner chose the whole app (web/ui/mode.jsx). A home with no choice opens in Ghosts after the
+  # unlock, which has no terminal, and term-check's every row after "the app unlocked" is about one:
+  # eighteen rows were red over this one missing file.
   printf 'ghostfleet\n' > "$WT/home/.config/ghostfleet/ui-mode"
   # A SHORT, FIXED PROMPT, SET WHERE THE TAB'S SHELL READS IT. The tab runs `$SHELL -l`, and on
   # macOS /bin/sh is bash: /etc/profile sources /etc/bashrc, which sets PS1 to `\h:\W \u\$ ` over
@@ -31787,7 +31787,7 @@ else
 fi
 rm -rf "${CSS_D:?}"
 
-# PLAIN WORDS (web/ui/words, permission-labels.js, mode-skip.js): what a person who has never opened a
+# PLAIN WORDS (web/ui/words, permission-labels.js, lib/ui-mode.mjs): what a person who has never opened a
 # terminal reads. test/helpers/plain-words-check.mjs sweeps every string a first-run screen can reach
 # (read from the source, not from a list someone keeps) for the words the owner's audit says never
 # reach this person, in English and Spanish, with the pattern itself shown to catch the old words;
@@ -31796,11 +31796,11 @@ rm -rf "${CSS_D:?}"
 # says of each title of Claude's what will happen, and names any capture whose title it does not know;
 # says what follows from the answers that are one question's own, under that question only, and names those still in
 # Claude's words;
-# and the chooser's skip (only an arrived, empty list skips). plain-words-browser.mjs draws it: a new
-# install opens on Ghosts with no chooser and a fleet with projects is still asked, the permission
-# card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
+# and which app opens with nobody asked (the default, a choice, and a read that says nothing).
+# plain-words-browser.mjs draws it: a new install opens on Ghosts, and so does the demo, whose fleet has
+# projects and so has the way to them at the foot of the menu; the permission card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
 # command behind a sheet that does not move what is under it, and the banner says "your computer".
-# Watched red with the skip, the label map, the sheet's button and one never-word each put back.
+# Watched red with the default, the label map, the sheet's button and one never-word each put back.
 group "Plain words: nothing technical on the first-run path, plain permission labels, no question on a new install"
 PW_D="$(mktemp -d "$TEST_RUNS.$$.plainwords.XXXXXX")"
 node "$ROOT/test/helpers/plain-words-check.mjs" > "$PW_D/rows" 2> "$PW_D/err"; rc=$?
@@ -31808,7 +31808,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 77)" "yes" "$([ "${pw_n:-0}" -ge 77 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 79)" "yes" "$([ "${pw_n:-0}" -ge 79 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -40742,13 +40742,16 @@ else
   skip "a send with no answer and a failed read" "node missing"
 fi
 
-# THE TWO READS THE APP CANNOT OPEN WITHOUT, LATE (test/helpers/mode-late-check.mjs, its own server): is the sign-in the
-# page holds still good, and which app does the person use. Neither has a time limit, so a computer that did not answer left
-# a grey line or an empty page, with no word, for as long as the request hung. The rows also hold what must not come of
-# saying so: no sentence on an ordinary start, never the fleet, however short, for somebody who chose Ghosts, and silence
-# never taken for "signed out" (the sign-in kept, no face asked for). Red on the client before: every row but the ordinary
-# starts, which are there for the other direction. A minute and a half, most of it the waits themselves.
-group "phone client: a computer that does not answer is said before the app opens, and only an answer opens it"
+# THE FIRST TWO READS OF A LAUNCH, LATE (test/helpers/mode-late-check.mjs, its own server): is the sign-in the page holds
+# still good, and which app does the person use. Neither has a time limit, so a computer that did not answer left a grey
+# line or an empty page, with no word, for as long as the request hung. Without the first there is nothing to show, and the
+# page says so; silence is never taken for "signed out" (the sign-in kept, no face asked for). Without the second the app
+# opens as this browser showed it last, and else in Ghosts: never the fleet on a guess. The server is asked until it says,
+# two reads out at most, and until it has said nothing is made or rewritten: no first ghost, and the address asked for is
+# still there for whoever turns out to use the whole app. Red on the client before: every row but the ordinary starts and
+# the server that is older than the choice. Watched red too with the address rewritten and the first ghost made on a guess
+# (4), and with a 404 taken for silence (2). A minute and a half, most of it the waits themselves.
+group "phone client: a computer that does not answer: the sign-in says so and waits, the app opens as it was last"
 if command -v node >/dev/null 2>&1; then
   MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
   node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
@@ -40766,6 +40769,29 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${MLC:?}"
 else
   skip "a first read that is late" "node missing"
+fi
+
+# WHAT SOMEBODY WHO HAS CHOSEN NOTHING OPENS ON (test/helpers/default-view-check.mjs: a real fleet-serve, a throwaway
+# machine, the real client at 390 and 1280 in English and Spanish): Ghosts, with projects or without, and no question.
+# Not having chosen is not a choice: the server says which of the two it is, and the file is not there until the person
+# switches. Whoever has projects has the way to them at the foot of the ghosts' menu, one press away, and is told that
+# Settings leads back; whoever has only ghosts has not, though the project the ghosts live in is in their list. Whoever
+# chose keeps it. Red on the client and server before: 13 of a width's 17 rows, all but the ones about what must not
+# change; those, red with the stored choice not read (4) and with the ghosts' own project counted as the person's (1).
+group "Ghosts is what opens until a person chooses, and the rest is one press away"
+if command -v node >/dev/null 2>&1; then
+  DVC="$(mktemp -d "$TEST_RUNS.$$.defview.XXXXXX")"
+  node "$ROOT/test/helpers/default-view-check.mjs" > "$DVC/out" 2> "$DVC/err"
+  is "default-view-check ran"           "0" "$?"
+  dvc_want=53
+  if grep -q '^#SKIP' "$DVC/out" 2>/dev/null; then skip "the default view in a browser" "no chrome to run the client in"; dvc_want=4; fi
+  is "...and produced its checks"       "yes" "$([ "$(grep -c "$US" "$DVC/out")" -ge "$dvc_want" ] && echo yes || echo "no: $(grep -c "$US" "$DVC/out") rows; $(tail -c 300 "$DVC/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
+  done < "$DVC/out"
+  rm -rf "${DVC:?}"
+else
+  skip "the default view" "node missing"
 fi
 
 # ── what an agent is doing, step by step ─────────────────────────────────────────────────
@@ -47303,9 +47329,10 @@ fi
 #                 the code is typed. The tmux rows skip without tmux; the count floor says so.
 #                 And the flow the Settings sheet and the first run's second step share, lifted
 #                 from connect-claude.jsx, connects and then connects again with a new sign-in.
-#   spaces-client the client, lifted from the files that ship: a one-app server draws no chooser
-#                 and is not asked, Ghosts-only keeps only an admin's Administration, the adapter
-#                 offers nothing of Ghostfleet's, and the invite token leaves the address bar;
+#   spaces-client the client, lifted from the files that ship: a one-app server is not asked which
+#                 app, and an account that has not chosen opens in Ghosts only where it may have
+#                 ghosts; Ghosts-only keeps only an admin's Administration, the adapter offers
+#                 nothing of Ghostfleet's, and the invite token leaves the address bar;
 #                 the first run opens by itself while the space has no Claude and not once it is
 #                 connected or the account is marked, has no Claude step with the company's key,
 #                 and a server refusal for Claude opens it at the step that was refused
@@ -47316,7 +47343,7 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" 
           "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" \
           "$ROOT/ee/team/test/spaces-client.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 52 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 53 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then
@@ -48345,8 +48372,8 @@ fi
 #   refuses, and a folder Ghosts did not make is never taken; the roster's foot says the memory
 #   used and left, full it disables New ghost in place and opens a sheet that says why, and a ghost
 #   that crashed three times says so with the last lines its pane showed;
-#   the app is chosen at the first sign-in, kept by the server and read from it, and Ghosts-only
-#   is Ghosts and Settings with every fleet address landing on Ghosts;
+#   the app opens in Ghosts until its owner switches, the switch is kept by the server and read from
+#   it, and Ghosts-only is Ghosts and Settings with every fleet address landing on Ghosts;
 #   a key under ~/.claude with no keys setting is a box, saved into that profile's store, and the
 #   same ghost's fleet-secret runs a command with it with no second ask; with keys turned off for
 #   it from the owner's terminal, a key question is refused when asked and one answered after is
@@ -48391,7 +48418,7 @@ fi
 #   On, over a Mac where it cannot work, the row says why in its hint's place and moves nothing: a
 #   switch of the Mac's off, its helper from another version, or both on and the ghost's own helper
 #   refused, which its tool reports and the next call that goes through, or the switch, ends.
-group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and the app is chosen at sign-in"
+group "Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GK="$(mktemp -d)"
   node "$ROOT/test/helpers/ghosts-check.mjs" > "$GK/rows" 2> "$GK/err"

@@ -44,6 +44,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const wi = process.argv.indexOf('--web');
@@ -130,7 +131,7 @@ try {
   srv = await serveDir(WEB);
   for (const [size, opts] of [['phone', { width: 393, height: 852, scale: 2, mobile: true }],
                               ['desk', { width: 1440, height: 900, scale: 1, mobile: false }]]) {
-    try { b = await launch(opts); }
+    try { b = await wholeApp(launch(opts)); }
     catch (e) {
       if (/no chrome/i.test(String(e && e.message))) { skipGroup('the sea', 'no chrome to draw it in'); done(0); }
       throw e;
