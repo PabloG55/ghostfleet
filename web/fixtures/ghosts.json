@@ -115,6 +115,24 @@
     {
       "name": "Quiet Tern",
       "slug": "quiet-tern",
+      "lessons": {
+        "on": true,
+        "trial": 7,
+        "list": [
+          { "id": "a1c4e07b22d1", "text": "Put the messages that need an answer today first.", "at": 1787386000, "new": true, "kept": false, "log": "a1c4e07b22d1" },
+          { "id": "b2d5f18c33e2", "text": "Keep the list under ten lines.", "at": 1787386400, "new": true, "kept": false, "log": "b2d5f18c33e2" }
+        ],
+        "away": [
+          { "id": "c3e6a29d44f3", "text": "Write the list in two columns.", "at": 1787302000, "new": false, "kept": false, "log": "c3e6a29d44f3", "why": "contradicted", "since": 1787400000 }
+        ],
+        "days": [
+          { "id": "d4f7b3ae5504", "at": 1787400000, "lang": null, "setting": true, "lines": [
+            { "id": "a1c4e07b22d1", "what": "learned", "why": "said", "text": "Put the messages that need an answer today first.", "state": "open" },
+            { "id": "b2d5f18c33e2", "what": "learned", "why": "said", "text": "Keep the list under ten lines.", "state": "open" },
+            { "id": "c3e6a29d44f3", "what": "away", "why": "contradicted", "text": "Write the list in two columns.", "state": "open" }
+          ] }
+        ]
+      },
       "color": "red",
       "principal": false,
       "created": 1787301000,

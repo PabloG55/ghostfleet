@@ -1385,14 +1385,42 @@ export async function setUiMode(mode) {
 export async function getGhosts() {
   if ((await ready()).mode !== 'server') {
     const j = await fixture('ghosts.json');
-    return { ...j, ghosts: (j.ghosts || []).map(logins.roster) };
+    return { ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) };
   }
   return get('/api/ghosts');
 }
 export async function ghostVerb(verb, body, assertion = null) {
   if (LOGIN_VERBS.has(verb) && (await ready()).mode !== 'server') return logins.verb(verb, body || {});
+  if ((verb === 'lesson' || verb === 'learn') && (await ready()).mode !== 'server') return lessons.verb(verb, body || {});
   return autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
 }
+// WHAT A GHOST LEARNED, AS A FIXTURE: Keep, Undo and the switch answer in the server's shape
+// (lib/ghost-learn.mjs viewOf), from fixtures/ghosts.json and a state kept in this page, so the demo's one
+// summary can be used. An Undo moves a lesson between the list and what was put away, both ways.
+const lessons = (() => {
+  const mine = new Map();
+  const roster = (g) => (mine.has(g.slug) ? { ...g, lessons: mine.get(g.slug) } : g);
+  const verb = async (v, body) => {
+    record(`ghost_${v}`, { slug: body.slug, ...(v === 'learn' ? { on: body.on === true } : { id: body.id, do: body.do }) }, 'ok (fixture — recorded, not executed)');
+    const g = (await fixture('ghosts.json')).ghosts.find(x => x.slug === body.slug), s = structuredClone(mine.get(body.slug) || g?.lessons || null);
+    if (!s) throw Object.assign(new Error('that ghost has learned nothing yet'), { status: 404 });
+    if (v === 'learn') s.on = body.on === true;
+    else {
+      const x = [...s.list, ...s.away].find(l => l.log === body.id), out = s.away.includes(x);
+      if (!x) throw Object.assign(new Error('that is undone already'), { status: 409 });
+      const line = s.days.flatMap(d => d.lines).find(l => l.id === x.id);
+      if (body.do === 'keep') { Object.assign(x, { kept: true, new: false }); if (line) line.state = 'kept'; }
+      else {
+        s.list = s.list.filter(l => l !== x); s.away = s.away.filter(l => l !== x);
+        if (out) { delete x.why; s.list.unshift(x); } else s.away.unshift({ ...x, why: 'owner' });
+        if (line) line.state = line.what === 'learned' ? (out ? (x.kept ? 'kept' : 'open') : 'undone') : (out ? 'undone' : 'away');
+      }
+    }
+    mine.set(body.slug, s);
+    return { ok: true, lessons: s };
+  };
+  return { roster, verb };
+})();
 // ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
 // The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
 // state kept in this page, so every sheet of web/ui/ghost-logins.jsx can be opened and used

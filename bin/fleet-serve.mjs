@@ -2972,7 +2972,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; learnTold.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2981,7 +2981,7 @@ async function pushTick() {
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
-                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
+                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0), ...learnEvents(),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
   // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
   const filtering = subs.some(s => !workersOn(s));
@@ -3157,6 +3157,36 @@ function armGhostKeeper() {
     ghostKeepTick().then((did) => { if (did && did.length) gridDrop(); })
       .catch(e => log('ghosts: keep failed:', e.message));
   }, 5000).unref();
+}
+
+// ── GHOSTS LEARN FROM THEIR OWNER'S CORRECTIONS (lib/ghost-learn.mjs) ────────────────────────
+// Looked at once a minute, which is a stat per ghost: a reading is due once a day, when its owner has
+// written since the last one, and takes one small model call. What it learned is told in the morning, the way
+// a ghost's answer is: the same push, by the same rules, and one line on Telegram where that is set up, which
+// says there is something to look at and never what.
+const learnTold = [];
+export const learnEvents = () => learnTold.splice(0);
+export function ghostLearnTick(opts = {}) {
+  return ghosts.learnTick({
+    serialize,
+    audit: (row) => auditAppend({ ts: now(), client: 'learner', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+    told: (x) => {
+      learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock });
+      if (!fs.existsSync(path.join(voice.telegramDir(), 'config.json'))) return;
+      execFile(path.join(BIN, 'fleet-telegram'), ['send', x.line], { timeout: 60000 }, (e) => { if (e) log(`ghosts: the line on Telegram was not sent: exit ${e.code}`); });
+    },
+    ...opts,
+  });
+}
+function armGhostLearner() {
+  if (!ghosts.learning()) return;
+  let running = false;
+  setInterval(() => {
+    if (running) return;
+    running = true;
+    ghostLearnTick().then((did) => { if (did.length) gridDrop(); }).catch(e => log('ghosts: learn failed:', e.message)).finally(() => { running = false; });
+  }, 60000).unref();
 }
 
 // /api/pair/accept is the fourth: the host that printed a pairing code has no token for the
@@ -6460,6 +6490,7 @@ const GHOST_SETTING = {
   browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
   // Its own tools' and its own questions': asked by its session on the machine it runs on.
   watch: 'what a ghost watches', 'ask-withdraw': 'a ghost\'s own questions',
+  learn: 'whether a ghost learns from corrections',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -7506,6 +7537,7 @@ async function serve(argv) {
   armWatchPoller();
   automations.start();
   armGhostKeeper();
+  armGhostLearner();
   // RELAY (above): a link while this machine has joined one, matched to relay.json every two
   // seconds, so a join, a revoke or a leave typed in a terminal reaches it without a restart.
   const relaySrv = relayServer();

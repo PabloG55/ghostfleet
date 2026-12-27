@@ -333,6 +333,7 @@
 .ghost-form .ghost-switch-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hair); cursor: pointer; }
 .ghost-form .ghost-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ghost-form .ghost-switch-text .small, .ghost-form .ghost-routine-line .small { font-size: 12.5px; line-height: 1.35; }
+.ghost-form .ghost-learnt .ghost-routines.is-off .ghost-routine-line { opacity: .45; }
 .ghost-form :is(.ghost-skill, .ghost-rule-text) { display: flex; flex-direction: column; gap: 2px; }
 .ghost-form .ghost-rule-form code { display: inline-block; max-width: 100%; font: 12.5px/1.35 var(--mono); color: var(--white); overflow-wrap: anywhere; }
 /* A proposed rule: the words and the exact form take the row, and the answer sits under them, so
@@ -387,6 +388,20 @@
 .ghost-chat .ghost-hold-answers .ghost-choice { min-height: 44px; padding-inline: 8px; justify-content: center; text-align: center; white-space: nowrap; }
 .ghost-chat .ghost-ask-done.ghost-hold-done { min-height: 44px; align-items: center; }
 .ghost-chat .ghost-ask-done.ghost-hold-done > svg { margin-top: 0; }
+/* What it learned in a day (ghosts.jsx LearnCard): the held call's list, one row a lesson, its two answers at
+   the end of the row under the sentence, or under what it says where a phone is too narrow for both ("Conservar"
+   and "Deshacer" at 320 left the label one letter a line). */
+.ghost-chat .ghost-lessons { gap: 0; }
+.ghost-chat .ghost-lessons li + li { margin-top: 5px; padding-top: 9px; border-top: 1px solid var(--hair); }
+/* One put away is not one in use: its sentence is dimmed, as the line that says why is. */
+:is(.ghost-chat .ghost-lessons .is-away .ghost-hold-what, .ghost-form .ghost-learnt .is-away .ghost-skill > span) { color: var(--dim); }
+.ghost-chat .ghost-lesson-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; }
+.ghost-chat .ghost-lesson-row > .ghost-hold-why { flex: 1 1 76px; min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+.ghost-chat .ghost-lesson-row > .ghost-hold-why > svg { flex: none; }
+.ghost-chat .ghost-lesson-acts { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.ghost-chat .ghost-lesson-acts .btn { min-height: 40px; padding-inline: 10px; }
+.ghost-chat .ghost-lesson-acts.is-gone { visibility: hidden; }
+.ghost-chat .ghost-lesson-setting { margin: .75em 0 0; }
 
 /* ── a ghost's question (ghosts.jsx AskCard): the introduction's look, with one box in it ── */
 .ghost-chat .ghost-ask { margin-top: .75em; display: flex; flex-direction: column; gap: 8px; }

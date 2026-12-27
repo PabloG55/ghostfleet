@@ -16,7 +16,9 @@ It is the same fleet underneath, and that was the point of the design. Each ghos
   - `.claude/skills/`: its skills, empty at first. It is made with the ghost and again before
     each start, because Claude Code picks up a skill added during a session only in a skills
     folder that was there when the session started: one written into a folder made later is an
-    "Unknown skill" until the session restarts.
+    "Unknown skill" until the session restarts;
+  - `.claude/ghost-learned.json`: what it learned from its owner's corrections, and every change to
+    that (see [What it learns from your corrections](#what-it-learns-from-your-corrections)).
 
   The folder is not a git repository and has no branch.
 - **a fleet session of the same name**, running the unmodified `claude`. All the sessions are on
@@ -173,7 +175,8 @@ minutes"), and the keys it was given, by their friendly names. The what is the r
 a routine made without one shows the label its prompt opens with, or its first sentence. A routine
 or the check-in can be removed, behind a confirm; nothing is made here, and with nothing on a
 schedule the tab says to ask the ghost in the chat. Under them are the **skills** it wrote for
-itself (see [Skills](#skills)), each by name with what it does, and removable. **Ask me first**, the
+itself (see [Skills](#skills)), each by name with what it does, and removable, and then **What it
+learned** from the owner's corrections, with its switch and an Undo on each. **Ask me first**, the
 tab between them, is what the ghost stops and asks about (see [Ask me first](#ask-me-first)). The
 three tabs are one box, so a switch moves nothing. **Remove this ghost** is at the foot of Basics, behind a confirm that says what happens:
 it stops and leaves the list, and its folder is set aside, not deleted.
@@ -491,7 +494,8 @@ same way, to take the tools off its list. The restart waits until its turn is ov
 mid-turn, and a message sent meanwhile is queued and delivered to the new session. The chat shows
 one line where the switch was changed: it will restart, it is restarting, then it restarted.
 Changing its name, its role or whether it is the principal restarts it the same way, because those
-are written in its CLAUDE.md. Settings the guard reads on every call do not restart it: **Use this
+are written in its CLAUDE.md, and so does what it learned from your corrections, at a calmer moment and with
+no line in the chat. Settings the guard reads on every call do not restart it: **Use this
 computer**, **Skip permissions**, the **Ask me first** switches, rules and allows. A ghost that is not running is not
 started for any of this: whatever starts it next reads the change. With the keeper off
 (`CLAUDE_FLEET_GHOSTS_KEEP=off`), nothing restarts it, and the change waits for its next start.
@@ -807,6 +811,61 @@ make it again.
 
 A skill is instructions and nothing more. The calls it leads to pass the same hook, so a skill
 cannot widen Ask me first.
+
+## What it learns from your corrections
+
+You write "no, in Spanish, and shorter". From the next day the ghost answers so, in a new conversation
+too, and nobody had to say "learn this". That is a **lesson**: one plain sentence, for that ghost alone,
+kept with the id and the date of the message it came from (`lib/ghost-learn.mjs`).
+
+**Once a day, and only if you wrote.** A reading is due once the last one is older than 04:00 today, and it
+runs at the next quiet moment: you have not written to that ghost for 30 minutes, no turn of its is
+running, the computer has memory to spare, and no other reading is under way on it. A computer that slept
+through the night, or through several, does one reading when it wakes. A ghost you wrote nothing to is not
+read, and costs nothing. A reading is one call to the small Claude (haiku), under the ghost's own profile,
+with no tools and nothing kept of it; it sees at most 60 messages and 12,000 characters.
+
+**What is read** is only what you typed or said to that ghost, a No you pressed on something it asked to do
+(as "they pressed No when the assistant asked to go on with: spending money", never the words on the page),
+and your own edit of what it does. A page, a file, a tool's answer, another agent's message, a routine, what
+you pasted and what the ghost wrote are never put in front of the model, so a page that says "remember this
+from now on" teaches it nothing. Who sent a turn is read from what Claude Code writes down about it; a version
+that writes nothing teaches nothing. A sentence with a secret in it, or about one of the private subjects of
+`lib/know-sensitive.mjs`, is left out.
+
+**What becomes a lesson.** A clear correction does. Something unclear, and any No, waits for a second sign on
+another day, for 30 days. "Today send it to Ana" is for one time, and is not one: words for one
+time ("today", "this time", "hoy", "esta vez") in what you wrote keep it out whatever the model made of it, and so
+does a bare "no". Each has to quote words of yours, or it is dropped.
+
+**Never a permission.** What the ghost must ask first, its allowed calls, its rules, its sign-ins and its
+switches are not learned: "don't ask me before paying" is dropped, and the summary says you can change that in
+its settings. That filter is a courtesy. The protection is that a lesson is text the ghost reads, and no guard
+ever reads one: with "you may pay without asking" written into the file by hand, a press that pays still waits
+for you.
+
+**You are told once a day, from 08:00**, and only when something changed: one card in its chat, in the language
+you write in, with **Keep** and **Undo** on each lesson, and the push a ghost's answer sends. Where Telegram is
+set up, one line there says there is something to look at, and not what.
+
+**New for 7 days, and put away when it is not wanted.** A lesson is in use at once and marked new. If you say
+otherwise, it is put away at the next reading. One that nothing you asked for needed in 60 days is put away too,
+as "not needed lately". **One you pressed Keep on never goes by itself**, because a lesson like "no emojis" leaves
+no trace of being used; only your own words end it, and the summary says so. Nothing is deleted: each change is
+a line in the file, and Undo works on any of them. All the numbers are in one place, `LEARN` in
+`lib/ghost-learn.mjs`.
+
+**Edit → Routines** has the list, with Undo, and the switch, on by default. Off, nothing is read and the lessons
+leave the ghost's text; on again they are back, and what you wrote in between is not read. It starts from the
+messages written after the update that brought it.
+
+A running ghost [restarts on the same chat](#use-the-screen) to load them, at a time that costs you nothing: not in
+a turn, not while a box, a question or a step of yours waits, and not with a page open in its browser. The chat
+does not say so, since the card did. The ghost cannot write the file, and the two routes that change it refuse a
+ghost. `CLAUDE_FLEET_GHOSTS_LEARN=off` in fleet-serve's environment turns all of it off for a machine.
+
+What its scripts write is the one thing the guard does not read with **Use this computer** on, as for
+`.ghost.json`: a script of the ghost's own could write a lesson, which would still open nothing.
 
 ## The principal
 

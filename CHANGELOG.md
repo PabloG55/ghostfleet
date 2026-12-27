@@ -205,6 +205,14 @@ question it no longer needs, and one you answered in the chat instead of in its 
 asking the next. Each ghost restarts once, when idle, to learn this, and keeps its chat. See
 [A step that is the owner's](docs/ghosts.md#a-step-that-is-the-owners).
 
+**A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
+it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what
+you wrote to it and keeps a clear correction as one plain sentence. You get one short summary in its chat, with Keep
+and Undo on each, and a line on Telegram where you have it. It reads only your own words, never a page, a file or
+another agent's message, and it never learns a permission: what a ghost asks first is still only in its settings.
+Edit → Routines has the list and a switch. It is on, and starts from what you write after this update. See
+[What it learns from your corrections](docs/ghosts.md#what-it-learns-from-your-corrections).
+
 **Your Esc on a ghost's screen work holds until you say so.** One Esc takes your mouse back from a ghost
 using the screen until your next message. Any message that woke the ghost used to count as yours: a
 check-in, a routine, another ghost's request, a message from any other session. Now only what you write to
