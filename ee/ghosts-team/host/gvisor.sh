@@ -52,14 +52,16 @@ edit() {
     const fs = require("fs"), [f, how, name, path, ...args] = process.argv.slice(1);
     let c = {}; try { c = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { if (e.code !== "ENOENT") { console.error(`gvisor.sh: ${f} is not JSON; nothing was changed`); process.exit(1); } }
     const was = JSON.stringify(c), r = { ...(c.runtimes || {}) };
-    if (how === "set") r[name] = { path, runtimeArgs: args }; else delete r[name];
+    if (how === "set" || how === "look") r[name] = { path, runtimeArgs: args }; else delete r[name];
     if (how === "tidy" && !Object.keys(r).length) delete c.runtimes;
-    else if (how === "set" || c.runtimes || path === "known") c.runtimes = r;
+    else if (how === "set" || how === "look" || c.runtimes || path === "known") c.runtimes = r;
     if (JSON.stringify(c) === was) { console.log("same"); process.exit(0); }
+    if (how === "look") { console.log("other"); process.exit(0); }
     fs.mkdirSync(require("path").dirname(f), { recursive: true });
     fs.writeFileSync(`${f}.tmp`, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o644 }); fs.renameSync(`${f}.tmp`, f);
     console.log("changed");' "$DAEMON" "$@"
 }
+line() { edit "$1" "$NAME" "$bin" --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST"; }
 known() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q "\"$NAME\""; }
 reload() {
   if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet docker 2>/dev/null; then systemctl reload docker
@@ -103,7 +105,7 @@ case "${1:-}" in
       chown -R 0:0 "$tmp/new"; chmod -R go-w "$tmp/new"; chmod 0755 "$tmp/new"
       rm -rf "$ROOT/$VERSION"; mv "$tmp/new" "$ROOT/$VERSION"
     fi
-    how=$(edit set "$NAME" "$bin" --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST")
+    how=$(line set)
     if [ "$how" = changed ] || ! known; then reload in; fi
     [ "$self" = "$KEEP" ] || { mkdir -p "$(dirname "$KEEP")"; cp "$self" "$KEEP.tmp"; chown 0:0 "$KEEP.tmp"; chmod 0755 "$KEEP.tmp"; mv "$KEEP.tmp" "$KEEP"; }
     if systemd; then
@@ -140,6 +142,10 @@ UNIT
   status)
     [ -x "$bin" ] || { echo "gvisor.sh: gVisor $VERSION is not installed, so no space can start" >&2; exit 3; }
     known || { echo "gvisor.sh: Docker does not know the runtime $NAME, so no space can start" >&2; exit 3; }
+    # What an installer asks before it leaves this alone. So it also says no to what an older release left: the
+    # line in Docker's file, and the copy that runs as root, which nothing else would ever renew.
+    [ "$(line look)" = same ] || { echo "gvisor.sh: the line of $NAME in $DAEMON is not this release's; run install" >&2; exit 3; }
+    [ "$self" = "$KEEP" ] || cmp -s "$self" "$KEEP" || { echo "gvisor.sh: $KEEP is not this release's; run install" >&2; exit 3; }
     ! systemd || systemctl is-active --quiet ghostfleet-end.timer || { echo "gvisor.sh: ghostfleet-end.timer does not run, so a space that hangs waits for a person" >&2; exit 3; }
     echo "gvisor.sh: $NAME is gVisor $VERSION"
     ;;
