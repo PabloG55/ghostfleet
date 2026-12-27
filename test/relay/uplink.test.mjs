@@ -118,7 +118,7 @@ function queue(limits = {}) {
   const up = new Uplink({ limits: { ...DEFAULTS, ...limits }, beat: (h) => (h.t === 'pong' ? { ...h, beat: ++beat } : h), failed: (s, e) => { throw e; }, flood: (s) => { flooded.push(s.id); s.state = 'closed'; up.drop(s); } });
   up.open(ws);
   let sid = 0;
-  const session = (phone) => ({ id: ++sid, phone, state: 'open', waiting: 0, ending: false, session: { seal: async (x) => x } });
+  const session = (phone) => ({ id: ++sid, phone, state: 'open', waiting: 0, ending: false, sent: 0, flow: null, session: { seal: async (x) => x } });
   const pong = async () => { if (pings.length) up.pong(pings.splice(0).at(-1)); await settle(); };
   const all = async () => { for (let n = -1; n !== got.length;) { n = got.length; await pong(); } };
   const upTo = async (n) => { for (let i = 0; i < 3000 && got.length < n; i++) await pong(); assert.ok(got.length >= n, `${got.length} of ${n} records went`); };
@@ -239,18 +239,87 @@ test('a line\'s pace is what it does for a while: not its first bytes, and less 
     await settle();
     // The first 64 KB arrive at once, as a home router lets them.
     t += 1; await q.pong();
-    assert.equal(q.up.most, DEFAULTS.linkLow);
-    const run = async (kbs, secs) => { for (const end = t + secs * 1000; t < end;) { t += Math.max(1, q.up.flying / kbs); await q.pong(); } };
+    assert.equal(q.up.flow.most, DEFAULTS.linkLow);
+    const run = async (kbs, secs) => { for (const end = t + secs * 1000; t < end;) { t += Math.max(1, q.up.flow.flying / kbs); await q.pong(); } };
     await run(2000, 3);
-    assert.ok(q.up.most > 700e3 && q.up.most < 1300e3, `half a second of 2 MB/s: ${q.up.most}`);
+    assert.ok(q.up.flow.most > 700e3 && q.up.flow.most < 1300e3, `half a second of 2 MB/s: ${q.up.flow.most}`);
     await run(300, 6);
-    assert.ok(q.up.most > 100e3 && q.up.most < 200e3, `half a second of 300 KB/s: ${q.up.most}`);
+    assert.ok(q.up.flow.most > 100e3 && q.up.flow.most < 200e3, `half a second of 300 KB/s: ${q.up.flow.most}`);
     q.up.drop(a);
-    t += q.up.flying / 300; await q.pong();
-    const most = q.up.most;
+    t += q.up.flow.flying / 300; await q.pong();
+    const most = q.up.flow.most;
     for (let i = 0; i < 60; i++) { q.up.add(a, { t: 'data', id: 'x' }, new Uint8Array(9000)); t += 1000; await q.pong(); }
-    assert.equal(q.up.most, most, 'a minute of little to say does not make it slower');
+    assert.equal(q.up.flow.most, most, 'a minute of little to say does not make it slower');
   } finally { performance.now = real; }
+});
+
+// ── a phone slower than the computer ────────────────────────────────────────
+// The relay has everything at once (`all`), and the phones say how much they have taken.
+const LOW = DEFAULTS.phoneLow, MOST = DEFAULTS.phoneMost, REC = 33024;
+
+test('a phone that says how much it has taken gets no more than its window past that, and one that never says it gets it all', async () => {
+  const q = queue({ sessionMost: Infinity }), slow = q.session('slow'), old = q.session('old');
+  q.up.took(slow, 0); q.up.took(old, undefined);
+  film(q, slow, 'film', 100); film(q, old, 'film', 100);
+  await q.all();
+  const has = (s) => bytes(q.got, (h) => h.s === s.id);
+  assert.ok(has(slow) >= LOW && has(slow) < LOW + REC, `${has(slow)} bytes before a word from it`);
+  assert.equal(q.got.filter((h) => h.s === old.id).length, 101, 'the other one waits for nobody, as before');
+  // Its word opens the window by as much as it says, with no word from the relay in between.
+  const at = has(slow); q.up.took(slow, at); await settle();
+  assert.ok(has(slow) - at >= LOW && has(slow) - at < LOW + REC, `${has(slow) - at} bytes more`);
+  // A number that is no number, goes back, or was never reached opens nothing.
+  const then = has(slow);
+  for (const n of [then + 1, 1e15, Infinity, NaN, -1, at - 1, then - 0.5, String(then), null, undefined, {}]) { q.up.took(slow, n); await q.all(); assert.deepEqual([has(slow), slow.flow.back], [then, at], `after ${String(n)}`); }
+  for (let i = 0; i < 100; i++) { q.up.took(slow, has(slow)); await q.all(); }
+  assert.equal(q.got.filter((h) => h.s === slow.id).length, 101, 'and in the end it has all of it');
+});
+
+test('a phone\'s window is what it takes in half a second and on the way: 64 KB at least, half a megabyte at most', async () => {
+  const real = performance.now; let t = 0; performance.now = () => t;
+  try {
+    // KB a second, ms there and back, and what may be on its way once it has gone on for a while.
+    for (const [kbs, far, low, high] of [[11, 40, LOW, LOW], [300, 40, 150e3, 210e3], [300, 600, 300e3, 380e3], [3000, 40, MOST, MOST], [3000, 600, MOST, MOST]]) {
+      const q = queue({ sessionMost: Infinity }), a = q.session('a'), words = []; let has = 0, free = t, i = 0;
+      q.up.took(a, 0); film(q, a, 'film', 3000);
+      const more = () => { for (; i < q.got.length; i++) { free = Math.max(free, t + far / 2) + q.got[i].n / kbs; words.push([free + far / 2, has += q.got[i].n]); } };
+      await q.all(); more();
+      for (const end = t + 20000; t < end;) { const [at, n] = words.shift(); t = Math.max(t, at); q.up.took(a, n); await q.all(); more(); }
+      assert.ok(a.flow.most >= low && a.flow.most <= high, `${kbs} KB/s, ${far} ms: ${Math.round(a.flow.most)}`);
+      // Quiet for a while, with the end of what it took not said yet, and then a little: no slower for that.
+      q.up.drop(a); t += a.flow.flying / kbs; q.up.took(a, a.sent); const most = a.flow.most;
+      for (let j = 0; j < 21; j++) { t += 10000; q.up.add(a, { t: 'data', id: 'x' }, new Uint8Array(20000)); await q.all(); t += far + 20000 / kbs; q.up.took(a, a.sent - (j % 2 ? 0 : 9000)); }
+      assert.ok(a.flow.most >= most * 0.9 && a.flow.most < most * 1.5, `${kbs} KB/s after quiet minutes: ${Math.round(a.flow.most)}`);
+      // ...nor when a long answer comes after one, and its first word with it.
+      t += 60000; film(q, a, 'film', 100); await q.all(); t += far + 2 * REC / kbs; q.up.took(a, a.sent - a.flow.flying + 2 * REC);
+      assert.ok(a.flow.most >= most * 0.9, `${kbs} KB/s in a long answer after a quiet minute: ${Math.round(a.flow.most)}`);
+    }
+  } finally { performance.now = real; }
+});
+
+test('a window that is shut holds up nobody else, and one that opens after a long while does not make up for it', async () => {
+  const q = queue({ sessionMost: Infinity, phoneLow: 1, phoneMost: 1, linkLow: 1, linkHighWater: 1 }), shut = q.session('shut'), own = q.session('own'), two = q.session('own');
+  q.up.took(shut, 0); q.up.took(two, 0);
+  film(q, shut, 'film', 400); film(q, two, 'film', 400); film(q, own, 'film', 400);
+  for (let i = 0; i < 300; i++) await q.pong();
+  const had = q.got.filter((h) => h.s === own.id).length;
+  assert.ok(had > 290, `the owner's page got ${had} records past two that wait`);
+  // Both say at once that they have it all, and go on saying so: from here each gets its turn, no more.
+  const at = q.got.length;
+  for (let i = 0; i < 60; i++) { q.up.took(shut, shut.sent); q.up.took(two, two.sent); await q.pong(); }
+  const now = q.got.slice(at), of = (s) => now.filter((h) => h.s === s.id).length, first = now.findIndex((h) => h.s === own.id);
+  assert.ok(first >= 0 && first <= 8, `the owner's next record was number ${first}`);
+  assert.ok(of(own) >= 10 && of(two) >= 10 && of(shut) >= 20, `${of(own)}, ${of(two)} and ${of(shut)} of ${now.length}`);
+});
+
+test('why a session ends is told through a shut window, and what waited behind it is let go', async () => {
+  const q = queue(), a = q.session('a');
+  q.up.took(a, 0); film(q, a, 'film', 20);
+  await q.all();
+  const n = q.got.length;
+  assert.ok(n < 6);
+  assert.equal(await Promise.race([q.up.last(a, { t: 'bye', reason: 'revoked' }), sleep(500)]), true);
+  assert.deepEqual([q.got.length, q.got.at(-1).t], [n + 1, 'bye']);
 });
 
 test('a long answer waits at its route, and a session that leaves too much waiting is closed', async () => {

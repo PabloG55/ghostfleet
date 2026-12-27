@@ -628,6 +628,14 @@ everything it had to say was put on the line at once, and a message sent beside 
 of it. Now the computer keeps little on the line, short answers go before the next piece of a long one, and the
 phones take turns.
 
+**Over the relay, a slow phone keeps its connection.** The relay ends a connection for which more than a megabyte
+waits, and a phone that took things in more slowly than the computer sent them ran into that: printing three
+megabytes in a terminal, on a phone at 300 KB/s, closed everything it had open. A large photo did the same the other
+way, to a computer that takes them in slowly. The phone and the computer now tell each other how far they have got,
+and neither sends far ahead. The relay is unchanged. One connection carries half a megabyte for each trip there and
+back, which on a very far line is slower than before: about 1.4 MB/s at 300 ms. It needs the new version on the
+computer and the page loaded anew; with either one older, it is as it was.
+
 Restart `fleet-serve` after the sync. A phone's page from before this keeps working: what it sends has no age
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no
 answer in time.

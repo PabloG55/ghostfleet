@@ -12,6 +12,7 @@ import http from 'node:http';
 import * as N from '../../lib/relay/noise.mjs';
 import { defaultBackend } from '../../lib/relay/backend.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
+import * as R from '../../lib/relay/records.mjs';
 import { RelayLink } from '../../lib/relay/machine.mjs';
 import { openTunnel } from '../../lib/relay/tunnel.mjs';
 import { carrier } from '../../lib/relay/carry.mjs';
@@ -550,6 +551,20 @@ test('a ping holds a session open past the silence that ends one without it, and
   assert.equal(kept.closed, null, 'the one that pinged is not');
   assert.equal((await kept.request('GET', '/after')).json.auth, null, '...and its pings gave it no token');
   kept.close(); m.link.stop();
+});
+
+test('how much a phone has taken is said on a ping: it is not answered, keeps no session open, and a phone that takes nothing is let go', async () => {
+  const m = await machine({ limits: { sessionSilence: 400 } }), told = [];
+  for (const says of [(tun) => ({ n: R.TOOK, took: tun.has }), () => ({ n: 7 }), (tun) => ({ n: 7, took: tun.has })]) {
+    const { tun } = await client(await phoneFor(m), m); tun.counts = false; tun.has = 0;
+    let pongs = 0; tun.onRecord((r) => { if (r?.header.t === 'pong') pongs++; });
+    // Its tunnel has said that it counts. An answer larger than the smallest window, and then it pings for as long as three silences last.
+    await tun.send({ t: 'req', id: 'r1', method: 'GET', path: '/x?big=200000', headers: {}, end: true });
+    const from = Date.now(); while (!tun.closed && Date.now() - from < 1200) { await sleep(60); tun.has = tun.taken; if (!tun.closed) await tun.send({ t: 'ping', ...says(tun) }).catch(() => {}); }
+    told.push([!!tun.closed, pongs > 0]); tun.close();
+  }
+  assert.deepEqual(told, [[true, false], [true, false], [false, true]], 'which was let go, and which had an answer');
+  m.link.stop();
 });
 
 test('a revoked device\'s open session is closed at its next record', async () => {

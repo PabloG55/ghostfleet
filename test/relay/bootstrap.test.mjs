@@ -401,7 +401,7 @@ async function bench(f) {
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
   const plain = { seal: async (u) => u, open: async (u) => u };
   const open = (rest = {}) => {
-    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { this.sent.push(R.decodeRecord(u).header); }, close() {} });
+    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { const h = R.decodeRecord(u).header; if (h.n !== R.TOOK) this.sent.push(h); }, close() {} });
     const tun = new Tunnel(ws, plain, rest, { machine: 'm' });
     const says = async (h) => { ws.dispatchEvent(Object.assign(new Event('message'), { data: R.encodeRecord(h) })); await settle(); };
     return { ws, tun, says, pings: () => ws.sent.filter((h) => h.t === 'ping').length };

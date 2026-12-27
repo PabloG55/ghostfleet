@@ -66,7 +66,7 @@ test('a change did not run only when the machine is sure; a machine that cannot 
 });
 
 test('a change waits for room at the socket and for a beat that is not old, and goes with the new one', async () => {
-  const ws = Object.assign(new EventTarget(), { bufferedAmount: 1 << 20, sent: [], send(u) { this.sent.push(R.decodeRecord(u).header); }, close() {} });
+  const ws = Object.assign(new EventTarget(), { bufferedAmount: 1 << 20, sent: [], send(u) { const h = R.decodeRecord(u).header; if (h.n !== R.TOOK) this.sent.push(h); }, close() {} });
   const t = new Tunnel(ws, { seal: async (u) => u, open: async (u) => u }, {}, { machine: 'm', front: () => true });
   const says = async (h) => { ws.dispatchEvent(Object.assign(new Event('message'), { data: R.encodeRecord(h).buffer })); await settle(); };
   const c = carrier(t), now = Date.now;
@@ -170,13 +170,39 @@ test('a stream: opened, a long message put together, a long paste cut up, and it
   assert.equal(c.streams, 0);
 });
 
+test('a tunnel says how much it has taken: at its start, after every 16 KB, no more than twenty times a second, and on each ping', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const step = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  const open = async (front = true) => {
+    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { this.sent.push(R.decodeRecord(u).header); }, close() {} });
+    const tun = new Tunnel(ws, { seal: async (u) => u, open: async (u) => u }, {}, { machine: 'm', front: () => front }); let all = 0;
+    const says = async (h, body) => { const data = R.encodeRecord(h, body); all += data.length; ws.dispatchEvent(Object.assign(new Event('message'), { data: data.slice().buffer })); await step(); };
+    await step(); return { ws, tun, says, all: () => all, took: () => ws.sent.filter((h) => h.n === R.TOOK).map((h) => h.took) };
+  };
+  const a = await open(false), k = (n) => new Uint8Array(n * 1024);
+  assert.deepEqual(a.ws.sent, [{ t: 'ping', n: R.TOOK, took: 0 }], 'before anything else, for the first answer may be the long one');
+  t.mock.timers.tick(50); await a.says({ t: 'data', id: 'x' }, k(15)); assert.equal(a.took().length, 1);
+  await a.says({ t: 'data', id: 'x' }, k(1)); assert.deepEqual(a.took(), [0, a.all()], 'also of what nobody claimed');
+  const at = a.all(); for (let i = 0; i < 5; i++) await a.says({ t: 'data', id: 'x' }, k(32));
+  assert.deepEqual(a.took(), [0, at]); t.mock.timers.tick(50); await step(); assert.deepEqual(a.took(), [0, at, a.all()], 'the rest a moment later, with nothing more coming');
+  t.mock.timers.tick(50); await step(); assert.equal(a.took().length, 3);
+  // Every other ping says it too, so that the last few KB are told: the one of every 15 seconds, and one that
+  // somebody waits on, which is all that goes from a page that is hidden and still sending a photo.
+  const b = await open(); await b.says({ t: 'data', id: 'x' }, k(3)); t.mock.timers.tick(15000); await step(); assert.deepEqual(b.ws.sent.at(-1), { t: 'ping', n: 0, took: b.all() });
+  await a.says({ t: 'data', id: 'x' }, k(3)); a.tun.send({ t: 'ping', n: 2 ** 32 + 1 }); await step(); assert.deepEqual(a.ws.sent.at(-1), { t: 'ping', n: 2 ** 32 + 1, took: a.all() });
+  // A computer from before this answers it as any ping. It is told no more, and nothing is kept of its answer.
+  const c = await open(); await c.says({ t: 'pong', n: R.TOOK }); for (let i = 0; i < 5; i++) { await c.says({ t: 'data', id: 'x' }, k(32)); t.mock.timers.tick(50); }
+  t.mock.timers.tick(15000); await step(); assert.deepEqual([c.took(), c.ws.sent.at(-1), c.tun.inbox.length], [[0], { t: 'ping', n: 0 }, 0]);
+  for (const x of [a, b, c]) x.tun.close();
+});
+
 test('a tunnel whose app says it is behind another sends no ping, with no document to ask', async () => {
   const was = [globalThis.setInterval, globalThis.clearInterval];
   let beat = null, front = false;
   globalThis.setInterval = (f) => { beat = f; return 1; };
   globalThis.clearInterval = () => {};
   try {
-    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { this.sent.push(R.decodeRecord(u).header.t); }, close() {} });
+    const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, sent: [], send(u) { const h = R.decodeRecord(u).header; if (h.n !== R.TOOK) this.sent.push(h.t); }, close() {} });
     const t = new Tunnel(ws, { seal: async (u) => u, open: async (u) => u }, {}, { machine: 'm', front: () => front });
     for (let i = 0; i < 6; i++) beat();
     await settle();

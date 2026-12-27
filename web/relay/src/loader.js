@@ -109,6 +109,7 @@ export const LIMITS = Object.freeze({
   streams: 8,                    // open at once
   slow: 1024 * 1024,             // bytes handed to the frame and not yet acknowledged, per stream
   body: 16 * 1024 * 1024,        // a request's body, as the machine allows
+  ahead: 256 * 1024,             // of photos sent before the machine has said it holds them: this phone's own socket says only what the relay has taken
   settings: 1024 * 1024,         // characters of names and values kept per machine (frame.js CAP)
   handle: 100000,                // an assertion made for a request, before its challenge lapses
   alive: 10000,                  // a load of the frame unanswered for this long was a navigation (mount)
@@ -157,7 +158,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   // asked.
   let state = 'boot', closed = false;
   const asked = new Map();                        // nonce -> the timer that takes the frame down
-  const link = carrier(tun, { checking: (n) => ui.checking?.(n) });   // the requests and streams that are out
+  const link = carrier(tun, { checking: (n) => ui.checking?.(n), ahead: LIMITS.ahead });   // the requests and streams that are out
   const unread = new Map();                       // the frame's stream id -> what it was handed and has not acknowledged
   const handles = new Map();                      // assertion handle -> { header, exp }
   let pings = 0;

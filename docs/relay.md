@@ -358,12 +358,18 @@ It cannot tell which route a record is for.
     so that is certain.
   - **A photo that was refused, or not answered in time, stops where it is.** The machine lets go of a
     body that is not whole after its 2 minutes, and refuses the change.
+  - **A photo goes up no further ahead than the machine has said it holds,** 256 KB, by a `ping` behind
+    it and its `pong`. The phone's own socket says what the relay has taken, and a machine that takes a
+    photo in more slowly than the phone sends it left the rest at the relay, which closed the stream at
+    1 MB (§10). Long bodies go one after another. An upload (`/api/attach`) that waits behind another
+    does not grow old while the line moves: it does nothing in a session by itself. It does grow old
+    when the line stands still, or the phone sleeps, and so does anything else in it.
 - **What the machine sends up is a short queue, and its phones take turns in it** (`lib/relay/uplink.mjs`).
   With everything sealed as it came, a film on a computer with 60 KB/s up put 10 MB before the next
   beat. The beat was minutes old when the phone got it, and 15 of 19 honest messages were refused, with
   nobody attacking.
-  - *How much is let go at a time:* half a second's worth at the pace the line has shown, and at least
-    64 KB. It is counted by WebSocket pings to the relay, one every 16 KB, whose pongs say what has
+  - *How much is let go at a time:* half a second's worth at the pace the line has shown, and what goes by
+    on the way there and back; at least 64 KB. It is counted by WebSocket pings to the relay, one every 16 KB, whose pongs say what has
     arrived. The machine's own socket says nothing of what the system and the router still hold.
   - *What goes next:* whoever has been given the least bytes, first among the phones and then among
     what one phone is being told. A short answer goes before the next piece of a long one. A phone
@@ -374,9 +380,22 @@ It cannot tell which route a record is for.
   - *What waits:* a long answer waits at its route while 256 KB of its session do, and a terminal's
     program is read no faster than the machine's own line takes it. A session with 4 MB waiting, which only
     a flood of requests makes, is closed. A `bye` goes before all that waits, and nothing of its session after it.
-  - *What this does not do yet:* a pong says that the relay has the bytes, and not that the phone does. A
-    phone that takes less than the machine sends holds nothing back, and the relay closes its stream once
-    1 MB waits for it (§10): 3 MB printed in a terminal, to a phone at 300 KB/s, end the session.
+  - *A phone slower than its machine.* A pong says that the relay has the bytes, and not that the phone
+    does. The relay closes a stream once 1 MB waits for it (§10), so 3 MB printed in a terminal, to a
+    phone at 300 KB/s, ended the session. The phone now says how much it has taken: the bytes of every
+    record since the handshake, as `took` on a `ping`. No more of its session is on its way than half a
+    second's worth at the pace it shows and what goes by on the way, 64 KB at least and 512 KB at most.
+    - It is said as the session opens, after every 16 KB, at most twenty times a second, and on every
+      other ping. The first kind has a number of its own (`n: -2`), is not answered, and does not
+      count as the phone being there: a session nobody is at ends after its 45 seconds as before.
+    - The number is the phone's to write. One that is no whole number, goes back or is more than was sent is
+      passed over. A session whose window is shut is passed over too, and nobody waits for it; when it
+      opens it has its turn and does not make up for the time. A `bye` passes a shut window. A phone that
+      pings and has taken nothing for 45 seconds, with something on its way, is let go.
+    - *What it costs:* half a megabyte for each trip there and back, so one session gets about 4 MB/s at
+      60 ms, 2.5 at 150 and 1.4 at 300, however fast the line is.
+    - *Either end may be older.* A page that never says it has no window, as before. A machine that does not
+      know the number answers it like any `ping`, and the page then stops saying it.
 - **An older page, or an older machine.** Neither has the unsafe answer left:
   - *An older page and a machine with beats.* The page names no beat, so its changes have no age
     limit: a relay can hold one for as long as the session lives, up to 60 minutes. It believes
