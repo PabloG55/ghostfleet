@@ -2887,7 +2887,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // Its drawer is the ghosts themselves, then New ghost, the way to the projects and Settings by name: one "Ghosts" row
   // there was a tap that led only to the list. A ghost tapped opens its chat and the drawer closes.
   await browser.evaluate(() => document.querySelector('.ghost-head .ghost-menu')?.click());
-  await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3));
+  await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3
+    && !!document.querySelector('.side .to-fleet')));   // with the list of projects, a read later
   const drawer = await browser.evaluate(() => [
     [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].map(a => [a.querySelector('.ghost-nav-name')?.textContent.trim(), a.querySelector('.ghost-st')?.textContent.trim(),
       (a.querySelector('.fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship']).sort(),
