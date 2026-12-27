@@ -271,12 +271,16 @@ session, or arrives as a handshake from a key the machine does not know (§6.3, 
 
 Once the handshake is done, the phone and the machine exchange records, one per Noise message:
 
-- `req {id, method, path, headers, idem?}` with its body in chunks of up to 32 KB, and
+- `req {id, method, path, headers, idem?, beat?}` with its body in chunks of up to 32 KB, and
   `res {id, status, headers}` with its body the same way. These are fleet-serve's own HTTP
   routes, unchanged (§9);
 - `ws {id, path}`, `wsmsg`, `wsclose`: the terminal's WebSocket, carried as records;
-- `recheck {id, idem}` and `rechecked {id, ran}`: after a drop, what the machine kept for a
-  change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`;
+- `recheck {id, idem, beat}` and `rechecked {id, ran, sure}`: after a drop, what the machine kept
+  for a change it may already have run (§5.5). `ran: true` is followed by that change's stored `res`.
+  `ran: false` says only that the machine holds no such change, unless it is also `sure`;
+- `beat`: a mark from the machine's own clock, on every answer it gives (`pong`, `res`, `auth_ok`,
+  `need_passkey`, `paired`). A change (a `req` with an `idem`) names the last one its phone saw, and
+  so does what is typed (`wsmsg`), which is how the machine knows how old it is (§5.5);
 - `ping {n}` and `pong {n}`, every 15 seconds while the app is in front (§5.5). A ping is not a
   request: the machine answers it before it looks at any token, so it never extends the sign-in;
 - `auth {token}`, `need_passkey {challenge, allow}`, `assert {…}`: the unlock (§8). An `auth` with
@@ -318,17 +322,42 @@ It cannot tell which route a record is for.
   So on a computer too, a tab left in the background for 15 minutes asks for the passkey again.
 - **A request in flight when the connection drops:** a read is sent again, and so is a change
   none of which had left the phone. A change that had left is never sent again: on the new
-  session the phone sends `recheck {idem}` and shows "Checking whether vm got it…" (§11). The
-  machine answers from what it kept for that `idem`: the stored answer when the change ran, or
-  `ran: false` when nothing arrived whole, and the phone says which. A change cut off partway
-  through its body is forgotten on the machine, never run, so `ran: false` is the truth. It stops
-  being the truth once the machine has forgotten a change that did run, 10 minutes after it
-  finished (§6.4). So for a change that left more than 9 minutes ago the phone does not repeat it:
-  it says that vm can't say (§11). `recheck` needs no sign-in, only the paired phone's own key, so
-  a change is settled even when the sign-in ran out meanwhile. (Sending it again with the same
-  `idem` would be safe too, because the machine answers a repeated `idem` from what it stored
-  (§6.4); asking instead means the phone never has to decide whether that holds for a body that
-  arrived in pieces.)
+  session the phone sends `recheck {idem, beat}` and shows "Checking whether vm got it…" (§11). The
+  machine answers from what it kept for that `idem`: the stored answer when the change ran. A
+  change cut off partway through its body is forgotten on the machine and never ran, and it says
+  so. `recheck` needs no sign-in, only the paired phone's own key, so a change is settled even when
+  the sign-in ran out meanwhile. (Sending it again with the same `idem` would be safe too, because
+  the machine answers a repeated `idem` from what it stored (§6.4); asking instead means the phone
+  never has to decide whether that holds for a body that arrived in pieces.)
+- **A change the machine does not hold is not, for that, one that did not run.** The relay may have
+  kept the frame, cut only the phone's side, and be waiting for the answer to deliver it to the
+  session it was sent on, which is still open. Or the machine ran it and started again since. A
+  person told "it did not run" sends it again, and it runs twice. So, asked about a change it does
+  not hold, the machine does two things. It refuses that `idem` from then on, for 65 minutes, which
+  is longer than any session it could still arrive on. And it says whether it is `sure`: only when
+  its list has held every change since the beat this one named. The list begins when the machine's
+  link does, and what it lets go of moves that beginning on: an answer 10 minutes after its change
+  finished, and the oldest past 256. When it is not sure, the phone says that vm can't say (§11).
+  - **One list for each phone,** and a change is entered in it only when the phone that sent it is
+    signed in. In one list for all, a paired phone pushed out what another had sent, even locked.
+  - At most 1,024 are refused for one phone at a time. Past that the machine is not sure of any more.
+- **How old a change may be: 45 seconds, by the machine's clock alone.** The change names the last
+  beat its phone saw. One that names an older beat, or one from before the machine started again, is
+  answered `408` with `x-relay-not-run` before any route sees it, and the phone says that it did not
+  run. A change with a long body (a photo) must also be whole within 2 minutes of its first record,
+  which is as long as the phone waits for its answer. What is typed in a terminal has the same 45
+  seconds; past them it is not typed, and the terminal closes. The phone's clock decides nothing. It
+  is used once, to save an honest change from being refused: over a connection quiet for 20
+  seconds, the phone asks for a new beat before it sends one, and it sends no more while 256 KB
+  still wait at its socket, where a beat would grow old behind a photo.
+- **An older page, or an older machine.** Neither has the unsafe answer left:
+  - *An older page and a machine with beats.* The page names no beat, so its changes have no age
+    limit: a relay can hold one for as long as the session lives, up to 60 minutes. It believes
+    `ran: false` of any change that left in the last 9 minutes, so the machine says that only when its
+    list reaches back 10, and otherwise gives no answer: after 2 minutes the page says that vm did
+    not answer in time. What it asked about is refused from then on, as above.
+  - *A page with beats and an older machine.* The machine sends no beat and no `sure`. Changes go
+    as they did, and every one the machine does not hold is one the phone calls not known.
 - **A session ends** after 45 seconds with no record from the other side, and after 60 minutes in
   any case. The phone keeps an open one alive with a `ping` every 15 seconds, on every screen that
   holds a session (the unlock card and the pairing step too, where nothing else is sent), and only
@@ -361,9 +390,11 @@ It cannot tell which route a record is for.
   back.
 
 **Holding the relay host:** it can cut connections whenever it likes. Each cut costs a round trip
-and never causes a second run of anything. It cannot hold a request back for later. Holding one
-record holds everything behind it, the 45-second silence closes the session, and a record that
-arrives after that belongs to a session that no longer exists.
+and never causes a second run of anything. It can hold a record back, and with it everything behind
+it, for as long as the session lives: the 45-second silence starts again at each record, so letting
+a few held pings through, one at a time, keeps the session open. What it gets out of that is a read
+answered late. A change or a key pressed more than 45 seconds after it was sent is not run, however
+the records were let through; one with a long body can be drawn out to 2 minutes more.
 
 ## 6. The keys
 
@@ -528,7 +559,8 @@ It cannot complete a handshake as either side.
 | a passkey assertion | its challenge is used once and bound to the session it was issued on (§8) |
 | the QR | the code is good once and for five minutes, so a screenshot taken after pairing is dead |
 | the machine's sign-in at the relay | a fresh challenge every time, with the relay's URL inside the signature |
-| a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. Asked later than that, the phone says it is not known whether the change ran (§5.5). A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
+| the first message of a pairing | a copy of one already seen in that pairing window is closed unanswered and does not count as one of its five tries (§6.2). Counted, five copies of one message closed the window on a phone whose code was good |
+| a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. One it does not hold is refused if it arrives after all, and when the machine cannot be sure that it never ran, the phone says it is not known (§5.5). A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
 
 The last row is not the relay resending ciphertext. It is the relay cutting the connection just
 after a request crosses, in the hope that the phone sends it again. The phone never does, and
@@ -910,7 +942,9 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
 
 On the machine: more than 20 failed handshakes in a minute stops new streams for 60 seconds and
-writes one log line. Five failed pairing attempts close the pairing window.
+writes one log line. Five failed pairing attempts close the pairing window; a copy of an attempt's
+first message is not another attempt (§6.4). What a change did is kept for 10 minutes, 256 changes
+for each phone, and a change is not run more than 45 seconds after it was sent (§5.5).
 
 **What the relay logs.** One JSON line per event, in a file per UTC day. A line is kept until it
 is 14 full days old, so 15 day files can exist at once:
@@ -949,7 +983,7 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 | the relay refused because of a limit | **Too many connections to vm right now.** Trying again in 30 seconds. | **Hay demasiadas conexiones con vm en este momento.** Se vuelve a intentar en 30 segundos. |
 | the machine used up its monthly transfer | **vm has used up this month's phone connections.** It can connect to this phone again on the 1st. | **vm ya usó las conexiones de teléfono de este mes.** Podrá conectarse con este teléfono otra vez el día 1. |
 | the connection dropped after a change was sent and before its answer came | **Checking whether vm got it…** This phone asks; it does not send the change again. Then the stored answer: **vm got it.** It ran once. Or **vm did not get it.** It did not run. Never twice. | **Comprobando si vm lo recibió…** Este teléfono pregunta; no vuelve a enviar el cambio. Luego la respuesta guardada: **vm lo recibió.** Se hizo una sola vez. O bien: **vm no lo recibió.** No se hizo. Nunca dos veces. |
-| the same, but the person came back when the machine had already forgotten | **vm can't say whether it got it.** Too much time has passed. Check before you send it again. | **vm no puede decir si lo recibió.** Pasó demasiado tiempo. Revisa antes de volver a enviarlo. |
+| the same, but the machine cannot tell: it started again, or no longer holds that far back | **vm can't say whether it got it.** Check there before you send it again. | **vm no puede decir si lo recibió.** Revisa allí antes de volver a enviarlo. |
 | a machine's page opened a ninth stream | **Too many screens to vm are open.** This phone keeps at most eight open to one computer. Close one, then try again. | **Hay demasiadas pantallas abiertas con vm.** Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar. |
 | a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That screen was closed so it would not fill this phone. Open it again. | **vm envió más de lo que esta pantalla alcanzaba a mostrar.** Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo. |
 | the app's storage on this phone was cleared | **No computers are paired with this phone.** Scan the QR code on a computer to add it. | **Este teléfono no tiene ninguna computadora vinculada.** Escanea el código QR de una computadora para agregarla. |
@@ -978,7 +1012,7 @@ On the machine, in `fleet-serve relay status` and `serve.log`:
 
 | who | can | cannot |
 |---|---|---|
-| someone holding the relay host (root in the box, the relay process, or the outer Caddy) | see which machines are online, from where, when phones connect and how much data moves; cut or refuse any connection, or delay it by up to 45 s; route a phone to the wrong machine; claim a machine is offline; put up pages at `<pilot-host>` | read or change a byte of a session; replay a request; pair a phone; pass as the machine to a phone, or as a phone to the machine; get an assertion the machine accepts; serve the phone any code |
+| someone holding the relay host (root in the box, the relay process, or the outer Caddy) | see which machines are online, from where, when phones connect and how much data moves; cut or refuse any connection; hold what it carries for as long as the session lives, up to 60 minutes, though a change held for more than 45 s does not run (one with a long body, 2 minutes more; from a page older than §5.5's beat, no limit but the session's); route a phone to the wrong machine; claim a machine is offline; put up pages at `<pilot-host>` | read or change a byte of a session; replay a request; make a change run twice, or run after the phone was told it did not; use up a pairing window with a message it recorded; pair a phone; pass as the machine to a phone, or as a phone to the machine; get an assertion the machine accepts; serve the phone any code |
 | a network attacker between the phone or the machine and the relay | see less than the relay does: TLS, and Noise inside it | anything the relay cannot |
 | a stranger who knows a machine id (from a screenshot of a used QR, say) | make the machine fail up to 20 handshakes a minute | pair (the code is spent), connect, or learn anything |
 | another machine enrolled at the relay | the same as a stranger, and share the relay's capacity within per-machine caps | reach another machine's streams |
@@ -1084,6 +1118,11 @@ Each check runs in both directions:
   a key;
 - a change whose answer is cut off is asked about after the reconnect, never sent again, and the
   prompt reaches its session once;
+- a change the relay held back while the phone asked about it does not run when it is let go; one
+  that ran before the machine started again is called not known, and never "it did not run"; and one
+  behind pings let through one at a time does not run once it is 45 seconds old;
+- a paired phone, signed in or locked, pushes out nothing another phone's change did;
+- one recorded first message of a pairing, said five times, leaves the window open;
 - one machine's settings are not readable from another machine's frame.
 
 The phone's rows (the pinned key, the codes, the assertion, the frame, the flipped byte, and the

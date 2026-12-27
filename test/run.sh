@@ -46592,13 +46592,19 @@ fi
 # at a time, and frame bytes logged while the cipher is the identity (the marker row). For a pairing
 # come back to: the machine as it was before (all 8 rows), a phone with no passkey let past `pair` and
 # `register`, its refusals counted for each session, and its end moved on by coming back.
+#   For what a relay can make of a change: the code as it was (12 rows), and then each rule taken out
+# alone: the refusal of what a phone was told did not run, `sure` whatever the list reaches back to
+# or whichever start the beat is from, a list for all phones, a locked phone's refusals kept, the age
+# of a change, of its body and of what is typed, an older page told at once, a pairing's first
+# message counted again, and in the client `sure` not asked for, the refusal read as an answer, an
+# old beat used and no wait for room at the socket.
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 136 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 147 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else

@@ -7864,6 +7864,11 @@ function relayHooks(server) {
   return {
     server,
     host() { const s = sc(); return { host: s.host, origin: s.origins[0] || '' }; },
+    // Whether this tunnel's sign-in is live, asked without using it: liveSession() would start its 15 minutes again.
+    signed(tun) {
+      const s = tun.token ? sessions.get(sha256(tun.token)) : null;
+      return !!s && s.exp > now() && s.via === 'relay' && s.client === tun.device?.client && sessionClientLive(s);
+    },
     status(snap) { RS.writeStatus(RELAY_DIR, snap); },
     device(pub) {
       const d = relayState()?.devices.find((x) => x.pub === pub);

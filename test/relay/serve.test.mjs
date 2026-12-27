@@ -412,6 +412,22 @@ test('the tunnel signs in: a stored token first, then a passkey on this session\
   u.close();
 });
 
+// A phone that is not signed in is refused, and refusals are not kept: 260 of them once pushed out
+// what a change of another phone had done. Of a refused change it is still sure that it did not run.
+test('what a change did is kept for a phone that is signed in, and only then', async () => {
+  const t = await connect(phone);
+  const post = async (idem) => (await t.request('POST', '/api/push/unsubscribe', { body: { endpoint: 'https://push.example/none' }, idem })).status;
+  const asked = async (idem, beat) => { await t.send({ t: 'recheck', id: idem, idem, beat }); const { ran, sure } = (await t.next((h) => h.t === 'rechecked' && h.id === idem)).header; return { ran, sure }; };
+  await t.send({ t: 'auth', token: '' });
+  const { beat, challenge } = (await t.next((h) => h.t === 'need_passkey')).header;
+  assert.equal(await post('locked-change'), 401);
+  assert.deepEqual(await asked('locked-change', beat), { ran: false, sure: true });
+  assert.equal((await t.assert(challenge)).t, 'auth_ok');
+  assert.equal(await post('signed-change'), 200);
+  assert.deepEqual(await asked('signed-change', beat), { ran: true, sure: undefined });
+  t.close();
+});
+
 // The security half of the 15-second ping: it holds the connection and never the sign-in. Beside it,
 // what does move the end, so a daemon that never moved it would not pass for one that is careful.
 test('a ping is not a request: the sign-in runs out under it, and the passkey is asked for', async () => {
