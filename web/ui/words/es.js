@@ -1315,6 +1315,8 @@ export default {
   "late.noKeys": "No hay claves guardadas",
   "late.apps": "{n} apps conectadas",
   "late.apps.one": "{n} app conectada",
+  "late.textKeys": "{n} claves para SMS",
+  "late.textKeys.one": "{n} clave para SMS",
   "late.noApps": "No hay apps conectadas",
   "late.machines": "{n} máquinas",
   "late.machines.one": "{n} máquina",

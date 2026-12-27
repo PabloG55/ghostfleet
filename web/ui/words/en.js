@@ -1319,6 +1319,8 @@ export default {
   "late.noKeys": "No saved keys",
   "late.apps": "{n} connected apps",
   "late.apps.one": "{n} connected app",
+  "late.textKeys": "{n} keys for texts",
+  "late.textKeys.one": "{n} key for texts",
   "late.noApps": "No connected apps",
   "late.machines": "{n} machines",
   "late.machines.one": "{n} machine",

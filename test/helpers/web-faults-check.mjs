@@ -449,6 +449,18 @@ async function settings() {
         }
       });
     }
+    // A key for texts is not an app: the line counts it apart, and says nothing of apps where there are only keys.
+    for (const [lang, apps, keys, want] of [['en', 2, 1, '2 connected apps, 1 key for texts Show'], ['es', 2, 1, '2 apps conectadas, 1 clave para SMS Ver'], ['en', 0, 2, '2 keys for texts Show'], ['es', 0, 1, '1 clave para SMS Ver']]) {
+      await play(`settings keys ${size[0]} ${lang} ${apps} ${keys}`, { size, lang, at: '#/', setup: () => {} }, async (o) => {
+        await sleep(1000);
+        o.st.answer = (p) => (p === '/api/connect/apps' ? [3600, { ok: true, clients: [], offline: [],
+          tokens: some(apps, i => ({ id: `t${i}`, name: `Acme app ${i}`, session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), approve_signin: { on: false } })),
+          sms: some(keys, i => ({ id: `sm_${i}`, kind: 'sms', created: new Date().toISOString(), host: 'this machine', host_key: '' })) }] : null);
+        await o.b.evaluate(() => { location.hash = '#/settings'; });
+        await sleep(4300);
+        is(`${size[0]} ${lang}, ${apps} apps and ${keys} keys for texts, after 3 s`, want, await o.b.evaluate(() => [...document.querySelectorAll('.late-read')].map(x => x.innerText.replace(/\s+/g, ' ').trim()).join(' | ')));
+      });
+    }
     // A link to the SMS sheet while the page above is being read.
     await play(`settings sms ${size[0]}`, { size, at: '#/', setup: () => {} }, async (o) => {
       await sleep(1000);

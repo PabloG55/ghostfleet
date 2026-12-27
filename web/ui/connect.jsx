@@ -92,7 +92,7 @@ export function ConnectSettings({ part, late = false }) {
       <h2><Icon name="link" /> {t('connect.title')}</h2>
       <p class="muted small">{t('connect.hint')}</p>
       {wait.folded ? <LateLine answered={!!data || !!error} failed={!data && !!error} onShow={nothing ? null : wait.show}
-          say={apps ? t('late.apps', { n: apps }) : t('late.noApps')} /> : <>
+          say={[tokens.length && t('late.apps', { n: tokens.length }), sms.length && t('late.textKeys', { n: sms.length })].filter(Boolean).join(', ') || t('late.noApps')} /> : <>
       {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
       {error ? <p class="err">{t('connect.failed')}</p> : null}
       {data?.offline?.length ? <p class="muted small">{t('connect.offline', { hosts: data.offline.join(', ') })}</p> : null}
