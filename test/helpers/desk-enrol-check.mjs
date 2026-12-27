@@ -186,12 +186,25 @@ try {
     const sheet = async () => (await dialog(word('passkeySetup.title'))) || dialog(word('passkeySetup.elsewhereTitle'));
     const press = (label) => b.evaluate((l) => [...document.querySelectorAll('.modal[role=dialog] footer button')].find(x => x.textContent.trim() === l)?.click(), label);
     const toasts = () => b.evaluate(() => document.querySelector('.toasts')?.textContent || '');
+    // A TAP IS MADE ONCE THE SWITCH TAKES ONE. It shows its new side at once and stays disabled until the
+    // server's answer is back in the page, and the server has written the change down before it answers.
+    // So "off in the file and off on the screen" is true a moment too early: a tap then is a tap on a
+    // disabled switch, which does nothing, and the row said only that nothing asked. Red once on a Linux
+    // runner; with that one answer held back a second it is red every time.
+    const tapSwitch = async (on) => {
+      if (await until(() => b.evaluate((to) => { const s = document.querySelector('#ghost-sw-computer');
+        if (!s || s.disabled || s.checked === to) return false; s.click(); return true; }, on), 8000)) return;
+      throw new Error(`Use this computer could not be tapped ${on ? 'on' : 'off'}: ${await screen()}`);
+    };
+    // What there is to see, for a tap that led nowhere.
+    const screen = async () => JSON.stringify(await b.evaluate(() => { const s = document.querySelector('#ghost-sw-computer');
+      return { switch: s ? `${s.checked ? 'on' : 'off'}${s.disabled ? ', disabled' : ''}` : 'not there',
+               sheets: [...document.querySelectorAll('.modal[role=dialog]')].map(m => m.getAttribute('aria-label')), toasts: document.querySelector('.toasts')?.textContent || '' }; }));
     // Tap the switch on, and Turn on in the sheet that asks first.
     const tapOn = async () => {
-      await until(async () => (await switchOn()) === false, 8000);
-      await b.evaluate(() => document.querySelector('#ghost-sw-computer').click());
+      await tapSwitch(true);
       const asks = word('ghosts.computer.title').replace('{name}', NAME);
-      if (!await until(() => dialog(asks), 5000)) throw new Error('Use this computer never asked first');
+      if (!await until(() => dialog(asks), 5000)) throw new Error(`Use this computer never asked first: ${await screen()}`);
       await press(word('ghosts.computer.yes'));
     };
     const stateIs = (st) => until(async () => (await sheet())?.state === st, 10000);
@@ -253,7 +266,7 @@ try {
 
     // ── a browser that has a passkey: no sheet, the switch's own passkey ───────────────────
     // Off asks nothing; it goes from the form, as the person turns it off.
-    await b.evaluate(() => document.querySelector('#ghost-sw-computer').click());
+    await tapSwitch(false);
     await until(async () => !computerOn() && (await switchOn()) === false, 10000);
     const opens = audit().filter(r => r.verb === 'enroll_open').length;
     let sawSheet = false;

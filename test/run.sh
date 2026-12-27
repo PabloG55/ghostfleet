@@ -3879,14 +3879,14 @@ if ! command -v node >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
   skip "the shared MCP server across an install" "node or jq is not installed"
 else
   SU="$(cd "$(mktemp -d)" && pwd -P)"
-  UH="$SU/h"; US="$SU/stub"; UF="$SU/job"; UCFG="$UH/.claude-personal"; UNODE="$(command -v node)"
-  mkdir -p "$US" "$UF" "$UCFG" "$UH/.local/bin" "$UH/.claude/local" "$UH/tools/fnm/v22/bin" "$UH/fnm_multishells" "$SU/passing"
+  UH="$SU/h"; USTUB="$SU/stub"; UF="$SU/job"; UCFG="$UH/.claude-personal"; UNODE="$(command -v node)"
+  mkdir -p "$USTUB" "$UF" "$UCFG" "$UH/.local/bin" "$UH/.claude/local" "$UH/tools/fnm/v22/bin" "$UH/fnm_multishells" "$SU/passing"
   ln -s "$UH/tools/fnm/v22" "$UH/fnm_multishells/101_202"
   for c in tmux git jq fleet-list; do printf '#!/bin/sh\n' > "$UH/.local/bin/$c"; done
   printf '#!/bin/sh\n' > "$UH/.claude/local/claude"; printf '#!/bin/sh\n' > "$UH/tools/fnm/v22/bin/npx"
   ln -s "$UNODE" "$UH/.local/bin/node"
   chmod +x "$UH/.local/bin/"* "$UH/.claude/local/claude" "$UH/tools/fnm/v22/bin/npx"
-  cat > "$US/launchctl" <<'STUB'
+  cat > "$USTUB/launchctl" <<'STUB'
 #!/bin/sh
 # A job is $FK/loaded. $FK/linger = how many `print`s still find it after a bootout;
 # $FK/refuse = how many bootstraps are refused; $FK/never = loaded, but nothing ever listens.
@@ -3910,17 +3910,17 @@ case "$1" in
 esac
 exit 0
 STUB
-  cat > "$US/systemctl" <<'STUB'
+  cat > "$USTUB/systemctl" <<'STUB'
 #!/bin/sh
 echo "$2" >> "$FK/calls"
 case "$2" in enable|restart) [ -f "$FK/never" ] || : > "$FK/up" ;; esac
 exit 0
 STUB
-  chmod +x "$US/launchctl" "$US/systemctl"
+  chmod +x "$USTUB/launchctl" "$USTUB/systemctl"
   # What a session puts in front of its PATH, two sessions' worth.
   upath() { printf '%s:' "$UCFG/rm-guard/$1" "$UCFG/rm-guard/$1" "$UCFG/plugins/cache/acme/toolbox/$1/bin" "$UH/.codex/tmp/$1" \
               "$SU/passing/$1" "$UH/w/acme-web/node_modules/.bin" . "$UH/fnm_multishells/101_202/bin"
-            printf '%s' "$US:$UH/.local/bin:$UH/.claude/local:/usr/bin:/bin"; }
+            printf '%s' "$USTUB:$UH/.local/bin:$UH/.claude/local:/usr/bin:/bin"; }
   # $1 session, $2 launchd|systemd, then the verb.
   ux() { local s="$1" m="$2"; shift 2
          env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
@@ -3938,7 +3938,7 @@ STUB
   for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$UPORT/health" && break; sleep 0.1; done
   # Asked for by name before anything runs: without the stub first, these rows would be
   # talking to the machine's own launchd.
-  is "the launchctl these rows run is the stub" "$US/launchctl" "$(PATH="$(upath aaa)"; command -v launchctl)"
+  is "the launchctl these rows run is the stub" "$USTUB/launchctl" "$(PATH="$(upath aaa)"; command -v launchctl)"
 
   ureset; out="$(ux aaa launchd wire --config "$UCFG")"
   UPL="$(find "$SU/agents" -name '*.plist' 2>/dev/null)"
@@ -3947,7 +3947,7 @@ STUB
   is "another session's install writes the same unit" "same" "$(cmp -s "$SU/first.plist" "$UPL" && echo same || echo changed)"
   is "...and restarts nothing"                        "" "$(ucalls '^(bootout|bootstrap|kickstart)$')"
   UP_="$(sed -n 's/.*<key>PATH<\/key><string>\(.*\)<\/string>.*/\1/p' "$UPL")"
-  is "...its PATH holds nothing of either session"    "0" "$(tr ':' '\n' <<< "$UP_" | grep -cE "rm-guard|plugins|\.codex|/passing/|node_modules|multishells|^\.$|^$US\$" || true)"
+  is "...its PATH holds nothing of either session"    "0" "$(tr ':' '\n' <<< "$UP_" | grep -cE "rm-guard|plugins|\.codex|/passing/|node_modules|multishells|^\.$|^$USTUB\$" || true)"
   for c in node tmux git jq claude fleet-list npx; do
     is "...and still finds $c"                        "yes" "$(env PATH="$UP_" /bin/sh -c "command -v $c" >/dev/null 2>&1 && echo yes || echo no)"
   done
@@ -3992,7 +3992,7 @@ STUB
   uinst() { env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
               HOME="$SU/i" XDG_CONFIG_HOME="$SU/i/.config" CLAUDE_FLEET_HOME="$SU/i/rt" CLAUDE_FLEET_BIN="$SU/i/bin" CLAUDE_FLEET_MCP_NO_CLI=1 \
               FK="$UF" CLAUDE_FLEET_MCP_SERVICE=launchd GHOSTFLEET_LAUNCH_AGENTS="$SU/iagents" CLAUDE_FLEET_MCP_START_MS=1500 \
-              PATH="$US:$SU/i/bin:$PATH" "$SU/src/install.sh" 2>&1; }
+              PATH="$USTUB:$SU/i/bin:$PATH" "$SU/src/install.sh" 2>&1; }
   out="$(uinst)"; rc=$?
   is "a plain install names the server that did not come up" "1" "$(grep -c "^! the shared MCP server for 'work' did not come up.*fleet-mcp ensure --profile work\$" <<< "$out" || true)"
   is "...and goes on to the end"                      "0" "$rc"
@@ -14636,6 +14636,36 @@ is "...or one written into a generated env file" "1" "$(printf "    printf 'W=%%
 is "...but not a counter's own increment"        "0" "$(printf 'ok() { %s=$((%s+1)); }\n' PASS PASS | ctr_borrow)"
 is "...nor a name that only ends in one"         "0" "$(printf '  %s_%s=1\n' STUB FAIL | ctr_borrow)"
 is "...nor one in a comment"                     "0" "$(printf '# %s=1 was the bug\n' NA | ctr_borrow)"
+# A NAME EVERY GROUP READS IS THE SAME CASE, and its loss is as quiet. One group kept its stub
+# directory in the separator's name (US, set at the top, which some seventy groups split their
+# records with). Every group after it split on a path, found no field, and counted 0 rows: one was
+# red beside that neighbour and green alone, and which neighbours a group has is the shard plan's to
+# say. Four names, no more: the separator, the checkout, the fixtures and the run's own directory.
+# Each is set once at the top and read by dozens of groups, and no group has a reason to change one.
+#   The first assignment in the file is the definition. A later one may repeat it, hand the name on
+# as it is (ROOT="$ROOT" node ...), or open a subshell of its own; `, NAME=` is javascript.
+shared_set() { awk -v names='US ROOT FIX TEST_RUNS' '
+  BEGIN { n = split(names, N, " ") }
+  /^[ \t]*#/ { next }
+  { for (i = 1; i <= n; i++) {
+      k = N[i] "="; rest = $0; before = ""
+      while ((p = index(rest, k)) > 0) {
+        before = before substr(rest, 1, p - 1); rest = substr(rest, p + length(k)); was = before; before = before k
+        if (was !~ /(^|[ \t;&|({])$/) continue
+        if (!(i in def)) { def[i] = rest; sub(/[ \t]+#.*$/, "", def[i]); continue }
+        sub(/[ \t]+$/, "", was); if (was ~ /[(,]$/) continue
+        if (index(rest, "\"$" N[i] "\"") == 1) continue
+        if (index(rest, def[i]) == 1 && substr(rest, length(def[i]) + 1, 1) ~ /^[ \t;)]?$/) continue
+        print NR ": " N[i] } } }' "$@"; }
+is "no group gives US, ROOT, FIX or TEST_RUNS another value" "" "$(shared_set "$ROOT/test/run.sh")"
+# ...and it sees one: the line that did it, after a definition, then the shapes that are fine.
+SHD="$(printf "%s=\$'\\\\x1f'\n" US)"
+is "...and the sweep would see one"              "2: US" "$(printf '%s\n  UH="$SU/h"; %s="$SU/stub"; UF="$SU/job"\n' "$SHD" US | shared_set)"
+is "...or the checkout's, at the head of a line" "2: ROOT" "$(printf '%s="$(pwd)"\n%s="$T/copy"\n' ROOT ROOT | shared_set)"
+is "...but not the same value again"             "" "$(printf '%s\n  %s; CFN=0\n' "$SHD" "$SHD" | shared_set)"
+is "...nor the name handed on, a subshell's own, or javascript" "" \
+   "$(printf '%s="$(pwd)"\n' ROOT FIX | cat - <(printf 'x="$(%s="$ROOT" node a.mjs)"; %s="$ROOT" node b.mjs\n"$(%s="$W/half"; mg)"\nconst S=argv[2], %s=argv[3];\n' ROOT ROOT ROOT FIX) | shared_set)"
+unset SHD
 # ── what made the suite green on a developer's Mac stays made ────────────────
 # A MERGE UNDID IT AND NOTHING SAID SO. A branch resolved against an old base put back the
 # version of three files from before a fix landed: the process-table read lost its buffer,
