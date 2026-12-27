@@ -812,11 +812,11 @@ async function look(at, size, srv, rows) {
       await open(wide, `lang=${lang}&waits=12&items=none`, '#/ghosts/steady-heron');
       const chat = () => ev(() => {
         const box = document.querySelector('.ghost-pane .chat'), cards = box ? [...box.querySelectorAll(':scope > [data-k^="hold-w"]')] : [], w = document.querySelector('.ghost-pane textarea'), r = w?.getBoundingClientRect();
-        return { cards: cards.map(c => c.dataset.k), open: cards.filter(c => c.querySelectorAll('.ghost-hold-answers button:not(:disabled)').length === 3).length, write: !!w && !w.disabled && r.top > 0 && r.bottom <= innerHeight, sideways: !!box && box.scrollWidth > box.clientWidth };
+        return { cards: cards.map(c => c.dataset.k), open: cards.map(c => c.querySelectorAll('.ghost-hold-answers button:not(:disabled)').length), write: !!w && !w.disabled && r.top > 0 && r.bottom <= innerHeight, sideways: !!box && box.scrollWidth > box.clientWidth };
       });
       await until(async () => (await chat()).cards.length === 12);
       await sleep(200); await shot(`${at}-twelve-chat-${lang}`);
-      is(`${at} · ${lang} · twelve · its chat has all twelve, each still asking, and the box to write to it is there and open`, [TW.map(k => k.split('/')[1]), 12, true, false], await chat().then(c => [c.cards, c.open, c.write, c.sideways]));
+      is(`${at} · ${lang} · twelve · its chat has all twelve, each still asking, with no Always for what pays, and the box to write to it is there and open`, [TW.map(k => k.split('/')[1]), TWELVE.map(a => (a.reasons.some(r => r === 'pay' || r === 'money') ? 2 : 3)), true, false], await chat().then(c => [c.cards, c.open, c.write, c.sideways]));
     }
   });
   await step(`${at} · a disk filling up`, async () => {

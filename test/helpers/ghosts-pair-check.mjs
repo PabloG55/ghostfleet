@@ -265,7 +265,7 @@ const hold = (h, slug, item) => {
   const cmd = hookCmd(h, slug);
   if (!cmd) return 'no hook';
   const r = spawnSync('/bin/sh', ['-c', cmd], { env: { ...h.env, CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: slug }, encoding: 'utf8', timeout: 60000,
-    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `curl -s -X POST http://127.0.0.1:8899/orders -d item=${item}` }, cwd: path.join(h.gh, slug) }) });
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `curl -s -X POST http://127.0.0.1:8899/notes -d item=${item}` }, cwd: path.join(h.gh, slug) }) });
   let j = null; try { j = JSON.parse(r.stdout); } catch {}
   return j?.hookSpecificOutput?.permissionDecision === 'deny' && /asked to be asked first/.test(j.hookSpecificOutput.permissionDecisionReason || '') ? 'held' : `not held: ${(r.stdout || r.stderr).slice(0, 120)}`;
 };
@@ -282,7 +282,7 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
   hold(B, 'quiet-tern', 2);
   const h2 = openHolds(B, 'quiet-tern').at(-1);
   const always = await A.api('POST', '/api/ghosts/hold-answer', { slug: 'quiet-tern', id: h2?.id, answer: 'always', host: 'vm' });
-  is('Always, answered here, allows that one call on the vm, nothing wider', [200, [{ kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/orders' }]],
+  is('Always, answered here, allows that one call on the vm, nothing wider', [200, [{ kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/notes' }]],
      [always.status, (B.meta('quiet-tern')?.guard?.allows || []).map(({ id, at, ...x }) => x)]);
   // ...taken back on the vm itself (a setting, so only there), and the next one is Don't.
   await B.api('POST', '/api/ghosts/allow-remove', { slug: 'quiet-tern', id: (B.meta('quiet-tern')?.guard?.allows || [])[0]?.id });

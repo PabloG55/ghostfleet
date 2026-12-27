@@ -48335,6 +48335,15 @@ fi
 # late too (1), and a page never taken for that (101). A refused place put down to its tab (1), and as that tab's page
 # only in its main frame (1), whatever that is called (1). And a write that went with its page said to be stopped (1),
 # one the browser was not holding never (1), and nothing of a browser that went kept (1).
+#   AND THE PAGE'S OWN CONTACT FALLS IN THE PRESS'S OWN SECOND. A page that keeps itself alive every second had each
+# press asked about and made ten seconds long, and its beats stopped. A write that is the same to the byte as one the
+# page was sending by itself goes now (repeated), and 9 of the 192 rows are red without it. The rest are what it must
+# not let through, each red with that rule taken out: sent once (1) or long ago (1), what the ghost (2), a press still
+# watched (1) or the owner (2) may have caused, a document that came in its place (1), was brought back (1) or a frame
+# that went (1), a worker's (1), another body (2), header (1) or kind (1), a body not read (1) or too large (1), a write
+# (1) or a press (1) that says money, deleting or a message, a key nobody can tell (2), a form with a password or a
+# card (1), a refused place (1). And a cookie that changes makes it another (1), a page the ghost opened learns nothing
+# (1), and a beat that goes keeps the press going (4).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 #   AND THE BROWSER'S ANSWER TO A STOP TAKES ITS TIME. A press at its limit waited one tick for it, so with the answer
 # 2 ms late the ghost was told that all went well. The first row about it was red only beside other work: these hold
@@ -48645,7 +48654,9 @@ fi
 # (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
 #   A WRITE THAT COMES LATE (WATCHED): 2 and 3 s after the press, from a timer and as the next page loads, held and
 # asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
-# keep-alive every 3 s and analytics from before the press all arrive; and at one address for everything, bodies as
+# keep-alive every 3 s and analytics from before the press all arrive; one every second, the same to the byte, leaves
+# the press as quick as any, with nobody asked and ten of ten arrived (red without repeated), and is asked about with
+# the time in it; and at one address for everything, bodies as
 # Chrome gives them (JSON, a form, a form of parts, a beacon's blob) are told apart by what they name.
 #   WHOEVER SENT IT CAN BE GONE (docs/ghosts/browser.md §1): a window that closes itself, in the same breath and
 # later, a frame taken out of the page, a worker ended, a page that goes to another site or sends its own form, and
@@ -48654,7 +48665,7 @@ fi
 # Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
 # 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
 #   And a sign-in in a window that closes itself, from beginning to end.
-# 107 rows with no browser here (the engine's are one skip), 156 with.
+# 108 rows with no browser here (the engine's are one skip), 159 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
@@ -49193,9 +49204,17 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # loop's second file not read (1), the switch counted without Use this computer (2), its 409 (1), its
 # passkey (2), its owner check (1) or the press switches' passkey (1) gone, not kept when Use this
 # computer is turned on again (1), its row under another verb (1), and `fleet-ghost skip` let run (1).
+# What pays is asked with it on as with it off. Red with a paying press let through again (2), a paying
+# call (3), what a script can be read to pay (1), the owner's Spends money off not honoured in it (1), and
+# with the ghost's own text silent about it or the older one not known (2 and 1).
+#   AND IT IS ASKED EVERY TIME: Once or No. An Always for Pay in the owner's own browser was Pay on every site.
+# 6 rows are red on the tree before it. Red too with an Always read for a request (1), what a script can be read to
+# pay not looked for (3), money left out where a rule of the owner's holds it too (1), an Always there to keep (1),
+# pay (3) or money (3) out of the once-only list, the server's reason (1) or the card's list (1) without it. The screen's own and the browser's are in
+# ghost-screen-check.mjs and ghost-browser-guard-check.mjs, one row each red with an Always read there.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "32" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "48" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

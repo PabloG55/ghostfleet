@@ -282,7 +282,11 @@ Spends money · A new web address"), and three answers of the same size:
   was filled in again, the same press is asked again.
 - **Always**: that method on that host and path, that program or that app tool runs from then on
   without asking. Edit lists it under **Always allowed**, where it can be taken back, and the
-  ghost asks again.
+  ghost asks again. **What pays has no Always**: a button that pays, a request or an app tool that spends
+  money, and a script whose readable part does are Allow once or Don't, every time. One kept from before
+  is still listed, and counts for nothing. The owner's one standing word about money is the **Spends money**
+  switch: off for a ghost, what it does in its own browser, its requests and its app tools are not held for
+  paying, only for whatever else they do. A button that pays on the screen is asked about even then.
 - **Don't**: the ghost is told the owner said no, and not to try another way. A Don't to the
   person's mouse and keyboard alone is a no to them, not to the job
   ([Use the screen](#use-the-screen)).
@@ -368,9 +372,9 @@ the first switch turned on with no passkey in that browser opens a sheet, **Set 
 computer; turning the switch on then asks for it once more, for the switch itself. Off needs none.
 On, a command, a file, a request or an app tool that a switch, or "it could not check", would have held
 runs, and each is one audit row in words, never the command line. **It still asks about** the owner's
-own confirmed rules, a press on the screen (below), a script handed to a script host that the guard
-cannot read, a search that would read the browsers' sign-ins, a browser's debugging port, and what the
-ghost does in its own browser. Two things it never loosens: everything in the paragraph above is still
+own confirmed rules, a request or an app tool that spends money, a press on the screen (below), a script
+handed to a script host that the guard cannot read, a search that would read the browsers' sign-ins, a
+browser's debugging port, and what the ghost does in its own browser. Two things it never loosens: everything in the paragraph above is still
 refused, and so are a ghost's own clicks, keys and screenshots.
 
 **Skip permissions** (**Sin pedir permiso**, in Spanish) is a second switch, under Use this computer and
@@ -381,8 +385,8 @@ off with it: the next time that one is turned on, this one starts off.
 
 | With Skip permissions on | |
 |---|---|
-| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, pays, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
-| Still asks | taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
+| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
@@ -632,7 +636,8 @@ none. Skip permissions covers all three while it is on, and they come back as th
 | Can't be checked first | something with no name (an icon-only button with no tooltip), a click at a point with nothing readable under it, Enter or a shortcut typed into a field |
 
 **A button that spends money is held too, always**: Pay, Pay now, Pay $20, Buy now, Place order,
-Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own.
+Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own,
+and neither Skip permissions nor an Always covers it: with nobody there to answer, it waits.
 The words are the ones the ghost's own browser already holds paying by, in one list both read
 (`lib/ghost-guard.mjs`, `PAY_WORDS`). A name that only has those letters, or only names a thing, is not
 held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar. Neither
@@ -641,7 +646,7 @@ so: Confirm, Continue, Place bid, Transfer, Renew, a bare PayPal.
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
 Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so
-in a browser it is that button on every site. It is asked before any way is tried, background or not, and the person's mouse and
+in a browser it is that button on every site; a button that pays has none. It is asked before any way is tried, background or not, and the person's mouse and
 keyboard are a second question after it. The owner's own rules name a button as the app shows it:
 `fleet-ghost rule <id> --click "Print*"`.
 

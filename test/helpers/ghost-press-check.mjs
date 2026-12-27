@@ -19,6 +19,7 @@ import path from 'node:path';
 import { cdpOver } from '../../lib/browser.mjs';
 import { GhostBrowser } from '../../lib/ghost-browser.mjs';
 import { SESSION_FN, DOC_FN } from '../../lib/ghost-forms.mjs';
+import { pressSays } from '../../lib/ghost-guard.mjs';
 
 const under = process.argv[2] && fs.existsSync(process.argv[2]) ? process.argv[2] : os.tmpdir();
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(under, 'gp-')));
@@ -30,7 +31,8 @@ const SITE = 'https://shop.example.com', AD = 'https://ads.example.net';
 
 // ── the browser that is not one ────────────────────────────────────────────────────────────────
 class Stand {
-  constructor({ frames = 0, target = {} } = {}) {
+  constructor({ frames = 0, target = {}, beside = { password: false, fields: '', frames: '' } } = {}) {
+    this.beside = beside;
     this.sent = []; this.answers = []; this.fetch = new Set(); this.requests = new Map(); this.there = 'about:blank'; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.name = 'Save'; this.options = target.options || []; this.chosen = this.options[0];
     this.target = { tag: 'button', type: 'button', submits: false, password: false, otp: false, editable: false, disabled: false, connected: true, called: { attrs: ['save', 'save'], hint: '', autocomplete: '' }, ...target };
     this.sessions = new Map([['S0', { frame: 'F0', url: `${SITE}/quote`, origin: SITE }]]);
@@ -106,6 +108,7 @@ class Stand {
     if (method === 'Runtime.callFunctionOn') {
       const f = p.functionDeclaration, value = (v) => ({ result: { value: v } });
       if (/connected: el\.isConnected/.test(f)) return value(this.target);
+      if (/fields: '', frames: ''/.test(f)) return value(this.beside);
       if (/^function \(x, y\)/.test(f)) return value(true);
       if (/getElementsByTagName\('\*'\)/.test(f)) return value(sid === 'S0' ? this.text : s.frame);
       if (/indeterminate/.test(f)) return value(this.target.type === 'radio' ? 'on' : null);
@@ -804,17 +807,6 @@ row(async () => {
   is('a beacon the page sent once before the press, and again after it, around a write that is held: the beacon goes, both times', ['sent', ['sent', 'stopped', 'sent'], 1], [first, ids.map((x) => e.stand.became(x)), e.sents().length]);
 });
 row(async () => {
-  // Every 1 s holds the press's own window open, where all is the press's, as it was before there was a watch. The
-  // page takes this one late, so the watch goes on after the window has closed.
-  const e = await engine({ check: held }), b = beats(e, 1000);
-  await sleep(2200);
-  e.stand.hold(released, 4000, { times: 1 });
-  const t0 = Date.now(), r = await e.press(), end = t0 + r.ms;
-  await sleep(4500); b.stop();
-  is('a keep-alive every 1 s: the press\'s own window still takes it for the press\'s, a known limit; once that has closed the watch holds none', [true, 1, ['stopped'], ['sent'], true],
-     [r.error, e.sents().length, [...new Set(b.all.filter((x) => x.at > t0 + 200 && x.at < end - 1000).map((x) => e.stand.became(x.id)))], b.fates(end + 50), b.since(end + 50) >= 2]);
-});
-row(async () => {
   const e = await engine({ check: held }), ids = [];
   order(e, '/collect', 'Ping');
   after(e, [0, () => { leaves(e.stand); e.stand.request('GET', `${SITE}/next`, 'Document'); }], [2000, () => lands(e.stand, `${SITE}/next`)],
@@ -868,6 +860,134 @@ row(async () => {
   await e.press();
   await until(() => id && e.stand.became(id));
   is('what the page before this one sent by itself is not this one\'s own: a press on this one that sends to the same address, late, is asked about', ['stopped', 1], [e.stand.became(id), e.sents().length]);
+});
+
+// ── the page's own contact, while a press lasts ──────────────────────────────────────────────────
+// lib/ghost-browser.mjs repeated. `alive`: one write of the page's, to the byte what `o` says.
+const alive = (e, { method = 'POST', url = `${SITE}/alive`, type = 'Fetch', sid = 'S0', body = {}, frame } = {}) => e.stand.request(method, url, type, sid, body, frame);
+const said = (s) => ({ hasPostData: true, postData: s, postDataEntries: [{ bytes: Buffer.from(s).toString('base64') }] });      // as Chrome says a body
+for (const [what, o] of [['a fetch with no body', {}], ['a beacon', { type: 'Ping', body: said('ping') }], ['a fetch with a body and headers of its own', { body: { ...said('{"op":"status"}'), headers: { 'X-Op': 'Status', Cookie: 'a=1' } } }]]) {
+  row(async () => {
+    const e = await engine({ check: held }), all = [];
+    const t = setInterval(() => all.push({ at: Date.now(), id: alive(e, o) }), 1000);
+    await sleep(2300);
+    const t0 = Date.now(), r = await e.press();
+    await sleep(Math.max(0, t0 + 10400 - Date.now())); clearInterval(t);
+    const mine = all.filter((x) => x.at > t0);
+    is(`a page that sends ${what} every 1 s: an ordinary press ends in its normal time, nobody is asked, and ten of ten go`, [false, true, 0, [10, 10], undefined],
+       [r.error, r.ms < QUICK, e.sents().length, [mine.length, mine.filter((x) => e.stand.became(x.id) === 'sent').length], e.did()?.stopped]);
+  });
+}
+row(async () => {
+  const e = await engine({ check: held }), all = [];
+  let n = 0;
+  const t = setInterval(() => all.push({ at: Date.now(), id: alive(e, { body: said(`beat ${String.fromCharCode(65 + n++)}`) }) }), 1000);
+  await sleep(2300);
+  const t0 = Date.now(), r = await e.press(), end = t0 + r.ms;
+  clearInterval(t);
+  is('... and with one byte of it another each time: asked about, once, and stopped, as it was', [true, 1, true], [r.error, e.sents().length, all.filter((x) => x.at > t0 + 200 && x.at < end - 1000).every((x) => e.stand.became(x.id) === 'stopped')]);
+});
+row(async () => {
+  // The page takes this press 4 s late, so its window is long: five beats in it, and an order.
+  const e = await engine({ check: held }), all = [];
+  const t = setInterval(() => all.push(alive(e)), 1000);
+  await sleep(2300);
+  let id = '';
+  e.stand.hold(released, 4000, { times: 1, then: () => setTimeout(() => { id = order(e); }, 1500) });
+  const r = await e.press();
+  await sleep(1200); clearInterval(t);
+  is('a page that takes the press late, and sends an order between its beats: the order alone is asked about and stopped, and is all the ghost is told of', [true, 1, 'stopped', ['sent'], true],
+     [r.error, e.sents().length, e.stand.became(id), [...new Set(all.map((x) => e.stand.became(x)))], /then sent a POST to \S+\/order: it was stopped/.test(r.text)]);
+});
+row(async () => {
+  const e = await engine({ check: held }), all = [];
+  const t = setInterval(() => all.push(alive(e)), 1000), out = [];
+  await sleep(2300);
+  for (let i = 0; i < 4; i++) { const r = await e.press(); out.push([r.error, r.ms < QUICK]); await sleep(1300); }
+  clearInterval(t);
+  is('press after press on such a page: each is as quick, and nobody is asked', [Array(4).fill([false, true]), 0, ['sent']], [out, e.sents().length, [...new Set(all.map((x) => e.stand.became(x)))]]);
+});
+
+// What it takes. The page sends `own` twice by itself, unless `times` or `before` says otherwise; then, 0.2 s into a press,
+// `then`. What became of that one, and how many questions there were.
+async function repeats({ own = {}, then = own, times = 2, before = null, wait = 50, name, tool, args, ...o } = {}) {
+  const e = await engine({ check: held, ...o });
+  if (name !== undefined) e.stand.name = name;
+  if (before) await before(e); else for (let i = 0; i < times; i++) { alive(e, own); await sleep(30); }
+  await sleep(wait);
+  let id = '';
+  // As read again after whatever came before: a page that went somewhere takes what was read of it with it.
+  e.gb.refs.set('e1', { sid: 'S0', node: 10, frameId: 'F0', page: 'T0', role: 'button', name: 'Save' });
+  const go = () => setTimeout(() => { id = alive(e, then); }, 200), key = tool === 'key';
+  e.stand.hold(key ? (m, p) => p.type === 'keyUp' : tool ? (m, p) => /'selectedIndex'/.test(p.functionDeclaration || '') : released, 0, { times: 1, then: go });
+  await e.press(tool, args);
+  await until(() => id && e.stand.became(id));
+  return `${e.stand.became(id)} ${e.sents().length}`;
+}
+const GOES = 'sent 0', ASKED = 'stopped 1';
+const all = async (o) => Object.fromEntries(await Promise.all(Object.entries(o).map(async ([k, x]) => [k, await repeats(x)])));
+const every = (o, want) => Object.fromEntries(Object.keys(o).map((k) => [k, want]));
+const each = (what, want, o) => row(async () => is(what, every(o, want), await all(o)));
+const A = `${SITE}/alive`, body = said('n=1');
+each('the same to the byte goes, whatever the browser wrote into it by itself', GOES, {
+  'nothing in it': {}, 'a body': { own: { body } }, 'another method': { own: { method: 'PUT', body } },
+  'another cookie and another address of the page': { own: { body: { ...body, headers: { Cookie: 'a=1', Referer: `${SITE}/a` } } }, then: { body: { ...body, headers: { Cookie: 'a=2', Referer: `${SITE}/b` } } } },
+  'to another site': { own: { url: `${AD}/alive` } }, 'from a frame of another site': { frames: 1, own: { sid: 'S1' } } });
+each('one thing of it another, and it is asked about', ASKED, {
+  'its query': { own: { url: `${A}?n=1` }, then: { url: `${A}?n=2` } }, 'its path': { then: { url: `${SITE}/alivf` } }, 'its site': { then: { url: `${AD}/alive` } }, 'its method': { then: { method: 'PUT' } },
+  'one byte of its body': { own: { body }, then: { body: said('n=2') } }, 'a body where there was none': { then: { body } }, 'none where there was one': { own: { body }, then: {} },
+  'its kind, a beacon': { then: { type: 'Ping' } }, 'its kind, a form': { then: { type: 'Document' } }, 'a header of its own': { own: { body: { ...body, headers: { 'X-Op': 'Status' } } }, then: { body: { ...body, headers: { 'X-Op': 'Close' } } } },
+  'the frame it comes from': { frames: 1, then: { sid: 'S1' } } });
+each('a body that cannot be read whole is never the same as another', ASKED, {
+  'a stream': { own: { body: { hasPostData: true, postDataEntries: [{}] } } }, 'a part of it': { own: { body: { hasPostData: true, postDataEntries: [{ bytes: 'YQ==' }, {}] } } }, 'said to be there and not shown': { own: { body: { hasPostData: true } } }, 'too large': { own: { body: said('x'.repeat(300000)) } } });
+
+// By itself, twice, and not long before.
+each('sent once before the press, or not for more than ten seconds, it is asked about', ASKED, { 'once': { times: 1 }, 'never': { times: 0 }, 'ten seconds and a half ago': { wait: 10500 } });
+each('... and the last of them nine seconds ago, or many, it goes', GOES, { 'nine seconds ago': { wait: 9000 }, 'five times': { times: 5 } });
+const twice = async (e) => { alive(e); await sleep(30); alive(e); };
+each('what the ghost may have caused is never the page\'s own, however often it came', ASKED, {
+  // The owner's yes lets that press's writes go. They were not the page's.
+  'three times in an earlier press': { check: (() => { let n = 0; return (x) => (x.sent ? held(x) : { verdict: 'allow', by: n++ ? '' : 'once' }); })(), before: async (e) => { after(e, [100, () => twice(e)], [300, () => alive(e)]); await e.press(); } },
+  // Past the watch nobody is asked about them.
+  'by the clock, long after an earlier press': { before: async (e) => { after(e, [10500, () => twice(e)], [11000, () => twice(e)]); await e.press(); await sleep(10600); } },
+  'once before an earlier press and often after': { before: async (e) => { alive(e); await e.press(); await sleep(9500); await twice(e); await twice(e); } },
+  'after it typed': { target: { tag: 'input', type: 'text', editable: true }, before: async (e) => { await e.press('type', { ref: 'e1', text: 'x' }); await twice(e); } },
+  'after a key': { before: async (e) => { await e.press('key', { key: 'tab' }); await sleep(10200); await twice(e); } },
+  'after the owner pressed in it': { before: async (e) => { await e.gb.show('view'); await e.gb.input({ kind: 'mouse', type: 'mousePressed', x: 5, y: 5 }); await e.gb.hide(); await sleep(50); await twice(e); } },
+  'while the owner has it': { before: async (e) => { await e.gb.show('view'); await twice(e); await e.gb.hide(); await sleep(50); } },
+  // Its site is one the first page had sent to, so that press's watch lets them be.
+  'on the page a press led to': { before: async (e) => { alive(e); after(e, [100, () => { leaves(e.stand); lands(e.stand, `${SITE}/next`); }], [4000, () => twice(e)]); await e.press(); await sleep(3500); } } });
+each('... but on a page the ghost opened, or one a press led to once that press is not watched any more, it is', GOES, {
+  'opened': { before: async (e) => { await e.press(); await opens(e, `${SITE}/other`); await twice(e); } },
+  'led to': { before: async (e) => { after(e, [100, () => { leaves(e.stand); lands(e.stand, `${SITE}/next`); }]); await e.press(); await sleep(10200); await twice(e); } } });
+each('another document in its place has sent nothing yet', ASKED, {
+  'the same address again': { before: async (e) => { await twice(e); lands(e.stand, `${SITE}/quote`); } },
+  'in a frame': { frames: 1, own: { sid: 'S1' }, before: async (e) => { alive(e, { sid: 'S1' }); alive(e, { sid: 'S1' }); e.stand.event('Page.frameNavigated', { frame: { id: 'F1', parentId: 'F0', url: `${AD}/part?i=2` } }, 'S1'); } },
+  'a frame taken out': { frames: 1, own: { sid: 'S0', frame: 'F7' }, before: async (e) => { e.stand.event('Page.frameAttached', { frameId: 'F7', parentFrameId: 'F0' }, 'S0'); alive(e, { frame: 'F7' }); alive(e, { frame: 'F7' }); e.stand.event('Page.frameDetached', { frameId: 'F7', reason: 'remove' }, 'S0'); } },
+  // As it was, with what a press on it began still going.
+  'one brought back as it was': { before: async (e) => { e.stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/quote` }, type: 'BackForwardCacheRestore' }, 'S0'); await twice(e); } } });
+each('a worker of no page has nothing that goes', ASKED, { 'a shared one': { own: { sid: 'W1' }, before: async (e) => { e.stand.starts('W1'); await sleep(50); alive(e, { sid: 'W1' }); alive(e, { sid: 'W1' }); } } });
+
+// Asked about even when it is the same.
+each('money, deleting, a message to a person, a password or a card, in what the page repeats: asked about', ASKED, Object.fromEntries([
+  ['a DELETE', { method: 'DELETE' }], ['/cart/alive', { url: `${SITE}/cart/alive` }], ['/v1/payments', { url: `${SITE}/v1/payments` }], ['/api/deleteAccount', { url: `${SITE}/api/deleteAccount` }], ['/chat', { url: `${SITE}/chat` }],
+  ['a messenger\'s own site', { url: 'https://hooks.slack.com/x/alive' }], ['?do=place%20order', { url: `${A}?do=place%20order` }], ['?a=1&do=order', { url: `${A}?a=1&do=order` }], ['an operation in its body', { body: said('{"operationName":"placeOrder"}') }], ['a delete in it', { body: said('n=1&action=delete_account') }],
+  ['a message in it', { body: said('{"op":"SendMessage"}') }], ['a password', { body: said('user=ana&password=x') }], ['a card', { body: said('{"cardNumber":"4111"}') }], ['a cvc', { body: said('a=1&cvc=123') }]].map(([k, own]) => [k, { own }])));
+each('any, while a press lasts that pays, deletes or sends', ASKED, { 'Pay now': { name: 'Pay now' }, 'Eliminar': { name: 'Eliminar' }, 'Send': { name: 'Send' }, 'Pay, a choice of a list': { name: 'Pay with', tool: 'type', args: { ref: 'e1', text: 'Two' }, target: { tag: 'select', type: 'select-one', options: ['One', 'Two'] } }, 'the Delete key': { tool: 'key', args: { key: 'delete' } } });
+each('... or of something in a form with a password or a card, or whose form could not be read', ASKED, {
+  'a password': { beside: { password: true, fields: ' user', frames: '' } }, 'a card, by its label': { beside: { password: false, fields: ' f1 Card number', frames: '' } }, 'a card, by what it completes': { beside: { password: false, fields: ' f1 cc-csc', frames: '' } },
+  'a card, in a frame of another site': { beside: { password: false, fields: '', frames: ' __f1 Secure payment input frame' } }, 'not read': { beside: null } });
+each('... and an ordinary press with other fields beside it, or an ordinary key or choice, is none of these', GOES, {
+  'other fields': { beside: { password: false, fields: ' email Your email message', frames: ' Advert' } }, 'a key': { tool: 'key', args: { key: 'pagedown' } }, 'a choice': { tool: 'type', args: { ref: 'e1', text: 'Two' }, target: { tag: 'select', type: 'select-one', options: ['One', 'Two'] } } });
+const key = (key, target) => pressSays({ action: 'key', key, origin: SITE, target });
+is('Enter in a field is the button it presses: Send, and not Search. In an editor, and any key on nothing, it cannot be told, and Delete on a row deletes; Down on it does not', [true, false, true, true, true, false],
+   [...['Send', 'Search'].map((button) => key('enter', { tag: 'input', type: 'text', editable: true, name: 'Text', button, form: { method: 'get', action: SITE } })), key('enter', { tag: 'div', role: 'textbox', editable: true, name: 'Text' }), key('x', {}), key('delete', { tag: 'div', role: 'row', name: 'Ana' }), key('down', { tag: 'div', role: 'row', name: 'Ana' })]);
+row(async () => {
+  const e = await engine({ check: held }), ids = [], no = { url: 'http://127.0.0.1:9/alive' };
+  ids.push(alive(e, no), alive(e, no)); await sleep(50);
+  after(e, [200, () => ids.push(alive(e, no))]);
+  await e.press();
+  is('a place it may never reach is refused however often the page asks', [['stopped', 'stopped', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
 });
 
 // ── one address for everything ───────────────────────────────────────────────────────────────────

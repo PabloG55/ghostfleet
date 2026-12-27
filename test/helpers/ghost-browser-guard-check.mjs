@@ -218,6 +218,13 @@ try {
     const getForm = { method: 'get', action: `${O}/q` };
     is('Enter in a field is judged by the button it presses: "Pay now" holds it as money, "Search" does not', ['hold pay', 'allow'],
        [v(dec(key('enter', field('Card', { form: getForm, button: 'Pay now' })))), v(dec(key('enter', field('Search', { form: getForm, button: 'Search' }))))]);
+    // WHAT PAYS IS ASKED EVERY TIME: no Always covers it, nor one for each kind it is, nor one for the very press.
+    const given = { ...ON, allows: ['pay', 'send', 'submit'].map((action, i) => ({ id: `aaaaa${i}`, at: 1, kind: 'browser', origin: O, action })) };
+    const itself = (r) => ({ ...ON, allows: [{ id: 'aaaaaa', at: 1, kind: 'call', fp: dec(r).fp, label: 'kept' }] });
+    const pay = click(btn('Pay now')), both = click(btn('Pay and send', { submits: true, form: postForm() })), send = click(btn('Send', { submits: true, form: postForm() }));
+    is('an Always for paying on that site is not read, nor one for each kind of a press that sends as it pays, nor one for the very press; one for Send still counts there, and Spends money off is still the owner\'s word',
+       ['hold pay', 'hold pay,send,submit', 'hold pay', 'hold pay,send,submit', 'allow', 'allow'],
+       [dec(pay, given), dec(both, given), dec(pay, itself(pay)), dec(both, itself(both)), dec(send, given), dec(pay, with_('money', false))].map(d => (d.verdict === 'hold' ? `hold ${[...d.acts[0].reasons].sort().join(',')}` : d.verdict)));
     const confirm = btn('Confirm transfer', { type: 'button' }), sent = { method: 'POST', url: `${O}/transfer-do` };
     is('a press the page sent a write after is a submit (data), whatever made it; not with data off, and a read is no write', ['allow', 'hold submit', 'allow', 'allow'],
        [v(dec(click(confirm))), v(dec(click(confirm, { sent }))), v(dec(click(confirm, { sent }), with_('data', false))),
@@ -1070,7 +1077,22 @@ try {
       const quick = Date.now(), pl = await tool('click', { ref: look }), took = Date.now() - quick;
       await pause(Math.max(0, quick + 10500 - Date.now()));
       is('a page that keeps itself alive every 3 s and sends its analytics, before a press and in the ten seconds after it: the stub counts every one of them, nobody is asked, and the press is as quick', [false, true, a0 + 4, c0 + 1, null, false],
-         [pl.error, took < 2500, beats(), posts('/collect'), await waiting(), /One of its own was refused/.test((await tool('tabs')).text)]);
+         [pl.error, took < 2500, beats(), posts('/collect'), await waiting(), /One of its own was refused/.test((await tool('tree')).text)]);
+      // Every second, one falls in each press's own second (lib/ghost-browser.mjs repeated): the same to the byte each
+      // time, and then with the time in it.
+      const beating = async (q, wait) => {
+        await tool('open', { url: `${BANK}/press?alive=1000${q}` });
+        const ref = await fresh(/button "Look again"/);
+        await pause(2500);
+        const b0 = beats(), t0 = Date.now(), r = await tool('click', { ref }), ms = Date.now() - t0;
+        await pause(Math.max(0, t0 + wait - Date.now()));
+        return { r, ms, came: beats() - b0, asked: await waiting(), refused: /One of its own was refused/.test((await tool('tree')).text) };
+      };
+      const same = await beating('&same=1', 10500);
+      is('a page that sends the same keep-alive every 1 s: an ordinary press is as quick, nobody is asked, and ten of ten arrive, with none refused', [false, true, true, null, false], [same.r.error, same.ms < 2500, same.came >= 10, same.asked, same.refused]);
+      const other = await beating('', 0);
+      is('...and with the time in each it is asked about, as any write a press may have sent: held as a submit, and the page is told', [true, ['submit'], '/alive', true], [other.r.error, other.asked?.acts?.[0]?.reasons, other.asked?.acts?.[0]?.sent?.path ?? null, other.refused]);
+      await settle();
       await tool('open', { url: `${BANK}/press?one=1&late=2000` });
       await pause(300);
       const o0 = esite.ones().length;

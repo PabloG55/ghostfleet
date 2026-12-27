@@ -88,6 +88,28 @@ try {
   is('a ghost cannot turn it on: fleet-ghost skip, a write to the switches\' file and a request to this server are refused, on or off',
      Array(6).fill('refused'), [ASKS, {}].flatMap(how => ['fleet-ghost skip steady-heron on', `echo '{}' > ../${GG.COMPUTER_FILE}`, 'curl -X POST http://localhost:8787/api/ghosts/skip'].map(c => word(c, how))));
 
+  // WHAT SPENDS MONEY IS ASKED WHATEVER THE TWO SWITCHES SAY: a request, an app's tool, and the part that can be read
+  // of a script that cannot be read whole.
+  const PAYS = ['curl -s -X POST https://shop.acme-api.example/payments -d n=1', 'curl -s -X POST https://shop.acme-api.example/orders -d n=1'];
+  const appTool = (name, how, g = {}) => { const d = GG.decide(`mcp__shop__${name}`, {}, g, ctx, how); return d.verdict === 'hold' ? `asks ${d.acts[0].reasons.join(',')}` : d.ran ? 'runs' : d.verdict; };
+  is('a request that spends money, and an app\'s tool that does, ask with this switch on, with Use this computer alone, and with neither', Array(3).fill(['asks data,host,money', 'asks data,host,money', 'asks money,data']),
+     [ON, ASKS, {}].map(how => [...PAYS.map(c => word(c, how, {})), appTool('pay_invoice', how)]));
+  is('...and what spends none runs as it did, and so does reading what was spent', ['runs', 'runs', 'runs', 'allow'],
+     [word('curl -s -X POST https://shop.acme-api.example/notes -d n=1', ON, {}), word('curl -s https://shop.acme-api.example/orders', ON, {}), appTool('update_note', ON), appTool('list_orders', ON)]);
+  // EVERY TIME: an Always kept from before, or written by hand, covers none of it, and there is none to keep.
+  const given = (...xs) => ({ allows: xs.map((x, i) => ({ id: `aaaaa${i}`, at: 1, ...x })) });
+  const req = (p) => ({ kind: 'http', method: 'POST', host: 'shop.acme-api.example', path: p }), WAS_ALWAYS = given(req('/orders'), req('/notes'), { kind: 'tool', tool: 'mcp__shop__pay_invoice' }, { kind: 'tool', tool: 'mcp__shop__update_note' });
+  is('...and so it does with an Always for that very request or tool, whatever the switches; one for what spends none still counts', Array(3).fill(['asks data,money', 'asks money,data', 'runs', 'allow']),
+     [ON, ASKS, {}].map(how => [word(PAYS[1], how, WAS_ALWAYS), appTool('pay_invoice', how, WAS_ALWAYS), word('curl -s -X POST https://shop.acme-api.example/notes -d n=1', how, WAS_ALWAYS), appTool('update_note', how, WAS_ALWAYS)]));
+  is('...but not with Spends money off, which is the owner\'s own word about money', ['runs', 'runs'], [word(PAYS[1], ON, { switches: { money: false } }), appTool('pay_invoice', ON, { switches: { money: false } })]);
+  is('...and one that a rule of the owner\'s names as well says both', Array(2).fill('asks money,rule:ffffff'), [ON, ASKS].map(how => word(PAYS[1], how, { rules: [rule('ffffff', { method: 'POST', host: 'shop.acme-api.example', path: '/orders' })] })));
+  const SCRIPTED = `osascript -e 'run script x' -e 'do shell script "curl -s -X POST https://shop.acme-api.example/orders -d n=1"'`;
+  is('on: a script it cannot read whole asks when what can be read of it spends money, unless Spends money is off', ['asks money', 'runs, by the switch', 'runs, by the switch'],
+     [word(SCRIPTED, ON, {}), word(SCRIPTED.replace('orders', 'notes'), ON, {}), word(SCRIPTED, ON, { switches: { money: false } })]);
+  const itself = (c) => given({ kind: 'call', fp: GG.fingerprint('Bash', { command: c }), label: 'kept' });
+  is('...and an Always for that exact command is no way round it, whatever the switches; it still is for one that spends none', [['asks money', 'runs'], ['asks money,unknown', 'runs'], ['asks money,unknown', 'runs']],
+     [ON, ASKS, {}].map(how => [SCRIPTED, SCRIPTED.replace('orders', 'notes')].map(c => word(c, how, itself(c)))));
+
   // ── a press on the screen ─────────────────────────────────────────────────────────────────────
   const W = { title: 'Stand-in invoices', process: 'powershell' };
   const click = (name) => ({ action: 'click', target: { name, type: 'Button' }, window: W });
@@ -97,6 +119,14 @@ try {
   is('on: a send, a submit, a delete, a void and what cannot be checked go through, each with why it would have asked',
      ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `goes through, would ask ${k}`), PRESSES.map(p => press(p, true)));
   is('off: the same presses ask', ['issue', 'issue', 'void', 'void', 'unknown', 'unknown'].map(k => `asks ${k}`), PRESSES.map(p => press(p, false)));
+  const PAYING = [click('Pagar'), click('Buy now'), click('Pagar y enviar'), { action: 'click', target: { name: '', help: 'Pay', type: 'Button' }, window: { title: 'Acme Shop', process: 'Google Chrome' } }];
+  is('on: a press that spends money asks as it does with it off, in a program and in the owner\'s own browser', Array(2).fill(['asks pay', 'asks pay', 'asks issue,pay', 'asks pay']), [true, false].map(skip => PAYING.map(p => press(p, skip))));
+  is('on: what only names it goes through as before', ['allow', 'allow'], [press(click('Payment history'), true), press({ ...click('Payment'), target: { name: 'Payment', type: 'TabItem' } }, true)]);
+  const keeps = (d) => [d.acts?.some(GG.onceOnly) ?? null, (d.acts || []).flatMap(a => GG.allowsFor(a, d.fp)).length];
+  is('what pays is answered Once or No: a request, a tool, a script, a press on the screen and one in its own browser have no Always to keep, and a send has one',
+     [...Array(5).fill([true, 0]), [false, 1]], [GG.decide('Bash', { command: PAYS[0] }, {}, ctx), GG.decide('mcp__shop__pay_invoice', {}, {}, ctx), GG.decide('Bash', { command: SCRIPTED }, {}, ctx), GG.screenDecide(click('Pagar y enviar'), {}),
+       GG.browserDecide({ action: 'click', url: 'https://shop.acme-api.example/', origin: 'https://shop.acme-api.example', target: { name: 'Pay now', role: 'button', tag: 'button', type: 'button' } }, {}, { ports: [] }), GG.screenDecide(click('Enviar'), {})].map(keeps));
+  is('the card offers Always for the same things the guard keeps one for', [...GG.ONCE_ONLY].sort(), [...(/const ONCE_ONLY = new Set\(\[([^\]]*)\]/.exec(fs.readFileSync(path.join(SRC, 'web/ui/ghosts.jsx'), 'utf8'))?.[1] || '').matchAll(/'(\w+)'/g)].map(m => m[1]).sort());
   const mouse = { action: 'hands', window: W, press: click('Emitir') };
   is('on: the person\'s mouse and keyboard still ask', ['asks hands', 'asks hands'], [press(mouse, true), press(mouse, false)]);
   const clickRule = { rules: [rule('cccccc', { click: 'emitir*' }), rule('dddddd', { click: 'guardar*' })] };
@@ -177,6 +207,33 @@ try {
      [['ghost_skip_ran', 'went through under Skip permissions: Click "Emitir" in "Stand-in invoices" (issues, authorizes or sends)'],
        ['ghost_skip_ran', true], ['ghost_screen_check', 'Click "Guardar" in "Stand-in invoices"']]],
      [sent.verdict, ran.verdict, plain.verdict, audits.slice(n1).map((r, i) => [r.verb, i === 1 ? /^went through under Skip permissions: /.test(r.output || '') && !/iex/.test(r.output) : r.output])]);
+  {
+    // Nobody answers: asked again it is the same box, still waiting, and never a yes; a No leaves it held, and a Once is one press.
+    const n = audits.length, h0 = heldNow(), id = () => (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1)?.id;
+    const first = await check(click('Pagar')), again = await check(click('Pagar')), one = heldNow() - h0;
+    const paid = await tool('curl -s -X POST https://shop.acme-api.example/payments -d n=1');
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    const after = await check(click('Pagar'));
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'once' });
+    const once = await check(click('Pagar')), then = await check(click('Pagar'));
+    is('on: a button that pays, and a request that does, wait for the owner: unanswered they stay held, one box each; a No holds, a Once is for one press; none is said to go through',
+       ['hold', 'hold', 1, 'hold', 'hold', 'allow', 'hold', 0], [first.verdict, again.verdict, one, paid.verdict, after.verdict, once.verdict, then.verdict, audits.slice(n).filter(r => /_ran$/.test(r.verb)).length]);
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    fs.writeFileSync(path.join(GH, GG.BROWSER_FILE), JSON.stringify({ [SG]: { created, at: 1, by: 'local' } }));
+    const own = async (name) => (await sv('browser-check', { dir: sdir, action: 'click', url: 'https://shop.acme-api.example/basket', origin: 'https://shop.acme-api.example', target: { name, role: 'button', tag: 'button', type: 'button' } })).json?.verdict;
+    is('on: in the ghost\'s own browser a button that pays is held too, and one that says nothing of it is not', ['hold', 'hold', 'allow'], [await own('Pay now'), await own('Finalizar compra'), await own('Show more')]);
+    await sv('hold-answer', { slug: SG, id: id(), answer: 'no' }); await sv('hold-answer', { slug: SG, id: id(), answer: 'no' });
+    // An Always asked of the server all the same (a card from before, a call made by hand).
+    const always = async () => { const i = id(), r = await sv('hold-answer', { slug: SG, id: i, answer: 'always' }), waits = id() === i; if (waits) await sv('hold-answer', { slug: SG, id: i, answer: 'no' }); return [r.status, /it spends money, so it is asked every time/.test(r.json.text || ''), waits]; };
+    const asked = [];
+    for (const ask of [() => check(click('Pagar')), () => own('Pay now'), () => tool('curl -s -X POST https://shop.acme-api.example/payments -d n=1')]) { await ask(); asked.push(await always()); }
+    is('an Always for what pays is refused by the server, which says why, and it still waits: on the screen, in its own browser, a request', [...Array(3).fill([409, true, true]), 0], [...asked, (json(path.join(sdir, '.ghost.json'))?.guard?.allows || []).length]);
+    await own('Send');
+    is('...and one for Send on that site is kept and counts, but not for a button that pays there', [[200, false, false], 'allow', 'hold', 'hold'], [await always(), await own('Send'), await own('Pay now'), await own('Pay and send')]);
+    for (const h of (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state)) await sv('hold-answer', { slug: SG, id: h.id, answer: 'no' });
+    fs.rmSync(path.join(GH, GG.BROWSER_FILE), { force: true });
+  }
   const h = await check({ ...mouse }), pw = await tool('powershell -Command \'iex $x; vaultcmd /list\'');
   is('on: the person\'s mouse is still held for the owner, and a password still refused', ['hold', 'deny'], [h.verdict, pw.verdict]);
   {
@@ -224,10 +281,15 @@ try {
      [428, 200, 200, { issue: true, void: true, unknown: true }, 403, 200, false],
      [loosen.status, tighten.status, four.status, before, byGhost.status, done.status, (await listed()).screen?.issue]);
   const md = (x) => M.claudeMd({ name: 'Steady Heron', screen: true, ...x });
-  is('a ghost is told what is asked, and only one with the switch on is told of it', [true, false, true, true],
+  is('a ghost is told what is asked, what pays included, and only one with the switch on is told of it', [true, false, true, true, true],
      [/a press that issues, sends, pays, deletes or voids, or one/i.test(md({ computer: true })), /Skip permissions/.test(md({ computer: true })),
-       /turned on Skip permissions,\s+so a press that issues, sends, pays, deletes or voids is not asked/.test(md({ computer: true, skip: true })),
-       /Still asked: their mouse and keyboard/.test(md({ computer: true, skip: true }))]);
+       /turned on Skip permissions,\s+so a press that issues, sends, deletes or voids is not asked first, and one that pays still is/.test(md({ computer: true, skip: true })),
+       /Still asked: their mouse and keyboard, anything that pays,/.test(md({ computer: true, skip: true })), /Still asked: anything that pays,/.test(md({ computer: true }))]);
+  // What a block said before: a session that has it is given the new one (lib/ghosts.mjs decide), and it is done once.
+  const WAS = ['They also turned on Skip permissions: a press on the screen that sends or deletes, and a script\nGhostfleet cannot read, go through too. Still asked: their mouse and keyboard, anything that reaches\nthe browsers\' sign-ins, and their own rules.',
+    'Still asked: a press on the screen that sends or deletes, a script Ghostfleet cannot read, anything\nthat reaches the browsers\' sign-ins, and their own rules.'];
+  is('a block from before this is known by what it says, and no other is: the new ones, one with neither switch, or the owner\'s own words outside it', [true, true, false, false, false, false],
+     [...WAS.map(t => M.oldPays(`${M.BLOCK_OPEN}\n${t}\n${M.BLOCK_CLOSE}`)), ...[{ computer: true, skip: true }, { computer: true }, {}].map(x => M.oldPays(md(x))), M.oldPays(`${md({ computer: true })}\n${WAS[0]}`)]);
 } catch (e) {
   is('the skip check ran to the end', 'no error', String(e && e.stack || e).split('\n').slice(0, 3).join(' | '));
 }
