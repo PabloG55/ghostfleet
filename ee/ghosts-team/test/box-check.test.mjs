@@ -62,6 +62,7 @@ const DOWN = (c) => `docker exec box sh ${H}/host/gvisor.sh end ${c}`;
 test('all is well: 0, and the numbers; a space put away and one just started are no fault', async (t) => {
   const r = rig(t);
   r.space('ana'); r.space('bob'); r.space('cat', { state: 'exited', rec: { state: 'archived' } }); r.space('dan', { up: 5000, silent: true });
+  r.w.spaces.brave_turing = `running runc ${ago(500)} 0001-01-01T00:00:00Z 0 `;   // the helper that makes somebody's volume
   await r.note();
   const a = await r.check();
   assert.equal(a.code, 0, a.out + a.err);

@@ -81,7 +81,8 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
     // One that falls over at every start was always started a moment ago.
     return { c, runtime, is: a?.out === '401' ? 'up' : Date.now() - Date.parse(up) < 180e3 && Number(again) < 3 ? 'starting' : 'silent' };
   };
-  let all = await Promise.all([...new Set([...names.out.split('\n').filter(Boolean), ...meant])].map(look));
+  // The provisioner's own helpers carry the label too, run for a second outside the sandbox, and are no space.
+  let all = await Promise.all([...new Set([...names.out.split('\n').filter((c) => c.startsWith('gfc-')), ...meant])].map(look));
   // One that is being put away, made or started looks the same as one that is down. So once more.
   const odd = (x) => ['stopped', 'gone', 'paused', 'silent'].includes(x.is);
   // And one that Docker alone was silent about, once: on a machine that is only busy that is not a dead one.
