@@ -1834,6 +1834,8 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
 .late-read { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 44px; overflow: hidden; }
 .late-read > span { min-width: 0; color: var(--dim); font-size: 13px; line-height: 1.35; }
 .late-read > .btn { flex: none; }
+.connect-how summary { cursor: pointer; width: max-content; min-height: 44px; display: flex; align-items: center; color: var(--cyan); font-size: 13px; }
+.connect-how > :not(summary) { margin-top: 8px; }
 @media (min-width: 901px) {
   .page.settings { margin-inline: auto; }
   /* A choice of one word is as wide as its choices, as Connection's is beside its address: the

@@ -96,7 +96,15 @@ export function ConnectSettings({ part, late = false }) {
       {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
       {error ? <p class="err">{t('connect.failed')}</p> : null}
       {data?.offline?.length ? <p class="muted small">{t('connect.offline', { hosts: data.offline.join(', ') })}</p> : null}
-      {data && !clients.length ? <p class="muted">{t('connect.noClients')}</p> : null}
+      {/* Only when it is true: nothing registered and nothing listed, and every paired computer answered. The one way to
+          add an app is a command, which stands under How? and not in the sentence. */}
+      {data && !clients.length && !tokens.length && !data.offline?.length ? (
+        <div class="connect-none">
+          <p class="muted">{t('connect.noClients')}</p>
+          <details class="connect-how"><summary>{t('connect.how')}</summary>
+            <p class="muted small">{t('connect.howSay')}</p><pre class="connect-cmd">fleet-connect client add</pre></details>
+        </div>
+      ) : null}
       {setups.length ? (
         <div class="connect-clients">
           {setups.map(c => <a class="btn" key={`${c.host_key}/${c.id}`} href={c.setup} rel="noopener noreferrer" onClick={() => watchSetup(c)}

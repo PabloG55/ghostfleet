@@ -40523,7 +40523,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "web-faults-check ran"           "0" "$wfcrc"
     is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 196 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 204 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$WFC/out"

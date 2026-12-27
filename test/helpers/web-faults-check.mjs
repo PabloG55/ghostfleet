@@ -373,7 +373,7 @@ const WATCH = () => {
   };
   tick();
 };
-const WORDS = { en: { reading: 'Still reading…', secrets: '6 saved secrets', none: 'No saved secrets', show: 'Show' }, es: { reading: 'Se sigue leyendo…', secrets: '6 secretos guardados', none: 'No hay secretos guardados', show: 'Ver' } };
+const WORDS = { en: { reading: 'Still loading…', secrets: '6 saved secrets', none: 'No saved secrets', show: 'Show' }, es: { reading: 'Sigue cargando…', secrets: '6 secretos guardados', none: 'No hay secretos guardados', show: 'Ver' } };
 const room = (size, n, delay, name, run, lang = 'en') => play(name, { size, lang, at: '#/', setup: () => {} }, async (o) => {
   await sleep(1000);
   o.st.answer = answers(n, delay);
@@ -429,6 +429,26 @@ async function settings() {
       await sleep(400);
       is(`${size[0]}, back in Settings: what was read is shown at once`, [1, 0, false], await o.b.evaluate(() => [document.querySelectorAll('.secret-row').length, document.querySelectorAll('.late-read, .settings-body > [data-reading]').length, getComputedStyle(document.querySelector('.settings-body > section:last-child')).visibility === 'hidden']));
     });
+    // "No app is set up" is said only when nothing is listed, and its command waits under How?.
+    for (const [what, got, want] of [['no app and none registered', {}, true], ['an app connected', { tokens: [{ id: 't1', name: 'Acme app', session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), approve_signin: { on: false } }] }, false],
+      ['a paired computer that did not answer', { offline: ['vm'] }, false]]) {
+      await play(`settings apps ${size[0]} ${what}`, { size, at: '#/', setup: () => {} }, async (o) => {
+        await sleep(1000);
+        o.st.answer = (p) => (p === '/api/connect/apps' ? [0, { ok: true, clients: [], tokens: [], sms: [], offline: [], ...got }] : null);
+        await o.b.evaluate(() => { location.hash = '#/settings'; });
+        await o.until(() => !document.querySelector('[data-reading]') && !!document.querySelector('.settings-body'), null, 9000);
+        await sleep(400);
+        const seen = () => o.b.evaluate(() => { const s = [...document.querySelectorAll('.settings-body > section')].find(x => x.querySelector('h2')?.textContent.includes('Connected apps')); s?.scrollIntoView(); return [!!s?.querySelector('.connect-none'), /fleet-connect/.test(s?.innerText || '')]; });
+        is(`${size[0]}, ${what}: ${want ? 'it says no app is set up, with no command in sight' : 'it does not say that no app is set up'}`, [want, false], await seen());
+        if (want) {
+          await o.shot(`apps-none-${size[0]}`);
+          await o.tap('.connect-how summary', 'How?');
+          await sleep(300);
+          is(`${size[0]}, How? shows the command`, [true, true], await seen());
+          await o.shot(`apps-how-${size[0]}`);
+        }
+      });
+    }
     // A link to the SMS sheet while the page above is being read.
     await play(`settings sms ${size[0]}`, { size, at: '#/', setup: () => {} }, async (o) => {
       await sleep(1000);
