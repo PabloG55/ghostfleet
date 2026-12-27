@@ -15,7 +15,8 @@ short, by a power cut say, no longer stops `fleet-restart` from reading the othe
 
 **A command asked for twice is asked twice.** After you answered a request, the same command asked for again never
 showed on the first page. And an answer lost on the way no longer says it did not reach Claude, which invited a
-second tap that could answer the next question.
+second tap that could answer the next question. The dialog of requests now closes with its last one, so a later
+request no longer opens it by itself.
 
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's

@@ -158,6 +158,34 @@ try {
       is(`${w}: ...and after 25 s it is listed even when the computer saw no gap`, true, await listed());
     }
 
+    // The dialog goes with its last request, and only a push opens it by itself.
+    const sheet = () => b.evaluate(() => [!!document.querySelector('[role=dialog] .asks-item'), !!document.querySelector('.asks-fold')].join());
+    st.asks = [request(1000)]; st.verb = null;
+    if (await openOwn()) {
+      await tapYes();
+      await until(() => !document.querySelector('.asks-fold'));
+      st.asks = [{ ...request(3000), session: 'docs-pass' }];
+      await until(() => !!document.querySelector('.asks-fold'));
+      await sleep(500);
+      is(`${w}: after the last one was answered, the next request brings the line and no dialog`, 'false,true', await sheet());
+    }
+    // The tap on a push: the app is opened for it, and the list may arrive after that.
+    const push = async () => {
+      await b.call('Page.navigate', { url: 'about:blank' });
+      await b.call('Page.navigate', { url: ownBase + '/#asks' });
+      await until(() => !!document.querySelector('.app'));
+    };
+    st.asks = [];
+    await push(); await sleep(1500);
+    st.asks = [request(4000)];
+    is(`${w}: opened for a push, the dialog opens by itself when the list arrives`, true, !!await until(() => !!document.querySelector('[role=dialog] .asks-item')));
+    st.asks = [];
+    await push(); await sleep(17000);
+    st.asks = [request(5000)];
+    await until(() => !!document.querySelector('.asks-fold'));
+    await sleep(500);
+    is(`${w}: ...and a push for a request already gone does not open it for a later one`, 'false,true', await sheet());
+
     const LOST = [
       ['a line that died', ({ req }) => req.socket.destroy(), 'sess.answerUnknown'],
       ['a page from something in between', ({ res }) => { res.writeHead(502, { 'content-type': 'text/html' }); res.end('<h1>Bad gateway</h1>'); }, 'sess.answerUnknown'],
