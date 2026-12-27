@@ -54,6 +54,15 @@ next card moved up into its place with its options live after 0.4 seconds. Now a
 seconds and one that moved 1.5, dimmed while it does, and so do the options in the Explain sheet, again when the
 explanation arrives over them.
 
+**Nobody but you answers Claude's "Make auto mode your default permission mode?".** Claude Code can ask that when
+a session starts, if your own settings name another mode. Yes is already highlighted, and it changes your settings
+for every session from then on. A lead that sent `1` or Enter to that session said yes for you. And a session
+started with a task lost it there: the task was typed into the question, which ignores it, and it was reported as
+sent. Now no command types into it, an agent's answer is refused, and the session shows as needing you. You answer
+it in the session's chat in the app, or in its terminal. Its task waits three minutes for that, and if you have not
+answered by then it is not sent and the inbox says so. It is the same for the other questions a session can start
+on, such as whether you trust the folder.
+
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not
 sent although the session had it, and trying again sent it a second time. Now it is looked for there first: found,

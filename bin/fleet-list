@@ -305,6 +305,8 @@ while IFS= read -r name; do
   [ "$st" = dead ] || {
     case "$ORGSTOP" in *$'\n'"$name"$'\n'*)
       st="need-you"; mark="stopped on the other-organization dialog: open it and choose there (Enter or Escape can quit it)" ;;
+    *$'\n'"$name"$'\tmode\n'*)
+      st="need-you"; mark="Claude asks whether auto mode becomes the default: the owner answers, in its chat or its terminal" ;;
     esac
   }
   # Which CLI: a tab (`_…`) is a shell, and the agent marker names anything but claude.

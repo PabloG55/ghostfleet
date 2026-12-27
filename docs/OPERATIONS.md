@@ -1885,6 +1885,20 @@ The mod's own `/fleet`, `/inbox` and `/ledger` cannot be run this way: the host 
 plugin's own hooks when it runs a command itself. Use `fleet-list`, `fleet-inbox` and
 `fleet-ledger` instead.
 
+**A session can start on a question of Claude's own**, before it has an input box: whether you trust
+the folder, whether it may run with permissions bypassed, and since 2.1.354 "Make auto mode your
+default permission mode?", which comes up when your own settings name a `permissions.defaultMode`
+that is not `auto`. `fleet-spawn` does not type a brief into any of them. After three looks the lead's
+inbox gets a need-you row with the question, and the brief goes in once it is answered. If it is still
+up after three minutes, the brief is not sent and a failed row says so.
+
+The last one is yours alone. Its highlight starts on Yes, and a Yes is written into your settings for
+every session you start from then on, so every command that types into a session refuses while it is up:
+`fleet-send`, `fleet-schedule`, `fleet-pause`, `fleet-model`, the limit resumer, and `fleet-answer` for
+any agent, with "agents can approve tool calls" on as well. `fleet-list`, the grid, the app and
+`fleet-inbox` show the session as needing you. Answer it in the session's chat in the app, or in its own
+terminal. It does not come up at all with `"permissions": { "disableAutoMode": "disable" }` in your settings.
+
 **A delivery that fails is never silent.** `fleet-send` waits for the receipt, prints the
 mod's error and exits 1, and removes a failed receipt once it has reported it. Two senders
 have no reader for that output, so they file the failure as a `failed` row in the inbox of
