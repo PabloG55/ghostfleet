@@ -72,6 +72,10 @@ a project that is on the map, under its name: it used to stay over nothing once 
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 
+**The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
+attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a
+server run from the repository had it.
+
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
 Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from
