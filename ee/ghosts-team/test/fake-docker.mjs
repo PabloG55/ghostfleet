@@ -20,6 +20,8 @@ if (failOn && args.join(' ').includes(failOn)) { process.stderr.write(`fake dock
 const file = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
 if (args[0] !== 'ps' && file('dead') && args.includes(file('dead'))) await new Promise((r) => setTimeout(r, 60000));
 if (args[0] === 'start' && file('gone') && args.includes(file('gone'))) { process.stderr.write(`Error response from daemon: No such container: ${file('gone')}\n`); process.exit(1); }
+// `there` names a network Docker has already.
+if (args[0] === 'network' && args[1] === 'create' && file('there') && args.at(-1) === file('there')) { process.stderr.write(`Error response from daemon: network with name ${file('there')} already exists\n`); process.exit(1); }
 if (args[0] === 'ps') process.stdout.write(args.includes('health=unhealthy') ? file('unhealthy') : file('running'));
 else if (['kill', 'stop', 'rm'].includes(args[0]) && Number(file('zombie'))) { process.stderr.write('PID 1380 is zombie and can not be killed\n'); process.exit(1); }
 else if (args[2] === '{{.State.Running}}') { const n = Number(file('zombie')) || 0; if (n) fs.writeFileSync(path.join(dir, 'zombie'), String(n - 1)); process.stdout.write(`${n > 0}\n`); }

@@ -375,7 +375,7 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
 
 test('a delete or a start that finds its space dead says 503, and once root ended it the space comes back with its files', async (t) => {
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
-  t.after(() => { for (const f of ['dead', 'running', 'gone']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  t.after(() => { for (const f of ['dead', 'running', 'gone', 'there', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
   const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
   for (const id of ['pia', 'raf']) await p.verbs.create(id);
   for (const [id, verb] of [['pia', 'delete'], ['raf', 'start']]) {
@@ -385,9 +385,12 @@ test('a delete or a start that finds its space dead says 503, and once root ende
     assert.ok(p.state().spaces[id].stuck > 0);
   }
   // Root ends pia's. Docker then finishes the rm nobody waited for, so there is nothing left to start.
-  fs.rmSync(path.join(dir, 'bin', 'dead')); put('running', 'gfc-raf\n'); put('gone', 'gfc-pia'); clearDocker(); await p.pulse();
-  assert.deepEqual(ran(), ['start gfc-pia', 'run --detach']); const run = dockerLog().find((a) => a[0] === 'run').join(' ');
+  fs.rmSync(path.join(dir, 'bin', 'dead')); put('running', 'gfc-raf\n'); put('gone', 'gfc-pia'); put('there', 'gft-pia'); clearDocker(); await p.pulse();
+  assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']); const run = dockerLog().find((a) => a[0] === 'run').join(' ');
   assert.match(run, /gfv-pia/); assert.equal(p.state().spaces.pia.stuck, undefined);
+  // Its network went too: that is made. And one that cannot be made is said, with no container on a network that is not there.
+  put('there', ''); clearDocker(); assert.equal((await p.verbs.start('pia')).status, 200); assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']);
+  put('fail-on', 'network create'); clearDocker(); await assert.rejects(p.verbs.start('pia')); assert.deepEqual(ran(), ['start gfc-pia', 'network create']);
 });
 
 test('a space that was called dead on a machine that was only busy is given back, and a dead one is not', async (t) => {

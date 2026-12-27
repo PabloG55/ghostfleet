@@ -142,12 +142,14 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   }
   // Starts a container that is there, and makes it anew where it is not: a delete or an archive that found
   // its space dead left Docker an `rm` nobody waits for, and Docker finishes it the moment root ends that
-  // space (seen on a real one). The person's volume and network are still there; only `start` finds nothing.
+  // space (seen on a real one). The person's volume is still there, and mostly the network: somebody who tidies
+  // up a Docker with its containers stopped takes that too.
   async function bring(id, rec) {
     if (rec.stuck) throw fail(503, deadWord(id, rec));
     try { await docker(S.containerStart(id, rec.uid), 60000); } catch (e) {
       if (e.late) { const runs = asker(id, rec); if (await runs()) await runs(); }
       if (!/no such container/i.test(e.message)) throw e;
+      try { await docker(S.networkCreate(id, rec.uid, cfg.subnets)); } catch (x) { if (!/already exists/i.test(x.message)) throw x; }
       await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits));
     }
   }
