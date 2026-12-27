@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { can } from './access.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient, STATE_FORMAT, parseState, repaint } from '../../../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../../../lib/web-term.mjs';
 
 const fail = (status, text) => Object.assign(new Error(text), { status });
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -155,12 +155,11 @@ export function createTerminal({ fleet, demo = false, authenticate, allowedHost,
         onOutput: bytes => write(OP.binary, bytes), onExit: () => b.end(1000, 'The shell exited.', 'shell') });
       (async () => {
         await cc.resize(t.cols, t.rows);
-        const st = parseState((await cc.command(`display-message -p "${STATE_FORMAT}"`))[0]);
-        if (!st) throw new Error('No pane state');
-        const visible = await cc.command(`capture-pane -p -e -t ${st.pane}`);
-        const normal = st.alt ? await cc.command(`capture-pane -p -e -a -q -t ${st.pane}`) : null;
+        // The state, the screen and then every byte after it, through onOutput (lib/web-term.mjs
+        // attach). The browser may have gone while tmux answered: write() drops the repaint then,
+        // and nothing more is said.
+        const st = await cc.attach();
         if (closed) return;
-        cc.follow(st.pane); write(OP.binary, repaint(st, visible, normal));
         ready = true; ctl({ t: 'ready', pane: st.pane });
       })().catch(() => b.end(1011, 'Could not attach the terminal. Open again.', 'attach'));
     }

@@ -17,8 +17,14 @@ test('no native confirm, alert or prompt in the team app or its shared screens',
   assert.ok(src.length > 20, `read ${src.length} source files`);
   const hits = [];
   for (const f of src) {
-    fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
-      const code = line.replace(/\/\*.*?(\*\/|$)/g, '').replace(/\/\/.*$/, '');
+    const text = fs.readFileSync(f, 'utf8');
+    // A file's own async function of one of those names is not the dialog, where it is awaited: the
+    // dialogs return no promise. Only the awaited call is let through, so a bare or window. one in
+    // the same file is still a hit.
+    const own = [...text.matchAll(/\bconst (confirm|alert|prompt) = async\b/g)].map(m => m[1]);
+    text.split('\n').forEach((line, i) => {
+      let code = line.replace(/\/\*.*?(\*\/|$)/g, '').replace(/\/\/.*$/, '');
+      for (const n of own) code = code.replace(new RegExp(`\\bawait ${n}\\(`, 'g'), 'await own(');
       if (/(^|[^\w.$]|window\.)(confirm|alert|prompt)\s*\(/.test(code)) hits.push(`${path.relative(TEAM, f)}:${i + 1}`);
     });
   }
@@ -64,13 +70,22 @@ test('a toast stacks above the composer', { timeout: 120000 }, async (t) => {
   // More, Schedule a message, In 30 min: the session page's own way to a toast
   const schedule = async () => {
     await click('.menu-wrap > .btn');
-    await click('.menu-wrap .menu > button:nth-child(2)');
+    // by its words: the menu's rows come and go (Details, Switch agent, Voice mode, a label), and
+    // the position this was written against was the second until a row was added above it
+    await until('the Schedule row', () => {
+      for (const x of document.querySelectorAll('#t-sched')) x.removeAttribute('id');
+      const row = [...document.querySelectorAll('.menu-wrap .menu > button')].find(x => /^\s*Schedule a message/.test(x.textContent));
+      row?.setAttribute('id', 't-sched');
+      return !!row;
+    });
+    await click('#t-sched');
     await click('.modal .quick .btn');
     await until('a toast', () => !!document.querySelector('.toast'));
   };
   const gone = () => until('the toasts to go', () => !document.querySelector('.toast'));
 
-  await go('/p/acme-web/s/stripe-billing', '.composer');
+  // a session that is working: one that needs the owner opens its request sheet over the page by itself
+  await go('/p/acme-web/s/onboarding', '.composer');
   await schedule();
   assert.deepEqual(await overlaps(), [], 'a session page, 1280 wide');
   await gone();
