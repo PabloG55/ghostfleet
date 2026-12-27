@@ -263,6 +263,8 @@ fresh_starts() {
 # the epilogue. That is what CI's coverage check reads — the groups that RAN, not the plan —
 # and the gaps between the stamps are the timing table's next refresh.
 group() { fresh_starts; GROUP="$1"; case "$GROUP" in *"$FILTER"*) printf '\n%s%s%s\n' "$D" "$GROUP" "$N" ;; esac
+          # ...and in the run's own folder, always: leftovers.mjs says which group a survivor began in.
+          [ -z "${GF_TEST_RUN:-}" ] || printf '%s\t%s\n' "$SECONDS" "$GROUP" >> "$GF_TEST_RUN/groups.at"
           [ -z "${CF_RAN:-}" ] || printf '%s\t%s\n' "$SECONDS" "$GROUP" >> "$CF_RAN"; }
 # ── a skip may only blame the ENVIRONMENT ────────────────────────────────────
 # A skip exits 0, so a group that skips has tested nothing and said nothing about it.
@@ -14899,11 +14901,23 @@ if command -v node >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
           || echo "no: new profile='$(printf '%s' "$LKNEW" | tr '\n' ' ')' surviving procs=$LKP")"
     # Undo the deliberate leak, by the exact paths it created and no others. The browser
     # first, or removing its profile leaves it running against a directory that is gone.
+    #   ENDED, NOT ASKED. This sent SIGTERM and looked no further, and a run whose rows had all
+    # passed was red for one google-chrome and its `cat`, 31 minutes later. The caller is dead, so
+    # nobody reads what this Chrome writes to stderr. SIGTERM to it and its children at once has it
+    # ask its crash handler for a dump; the handler attaches to it as a debugger, writes a warning
+    # to that pipe and dies of SIGPIPE. Chrome then sleeps 5 s waiting for it, every time (Linux,
+    # Chrome 159), and a handler that dies between attaching to a thread and collecting its stop
+    # leaves Chrome STOPPED: no SIGTERM ends that, and SIGKILL does. Made on purpose with strace, by
+    # killing the handler at its 1st, 2nd and 12th wait: state T after 12 s, all three times.
+    #   So it is stopped here first, which is that state without the luck. Watched red: SIGTERM back.
     while IFS= read -r d; do
       [ -n "$d" ] || continue
-      pkill -f -- "--user-data-dir=$d" 2>/dev/null
+      pkill -STOP -f -- "--user-data-dir=$d" 2>/dev/null
+      pkill -KILL -f -- "--user-data-dir=$d" 2>/dev/null
+      LKI=0; while [ "$LKI" -lt 50 ] && [ "$(lkprocs)" != 0 ]; do LKI=$((LKI+1)); sleep 0.1; done
       rm -rf "$d" 2>/dev/null
     done <<< "$LKNEW"
+    is "...and that one is ended, even stopped, before the next begins" "0" "$(lkprocs)"
     # A SIGNAL RUNS NO `exit` HANDLER, and Chrome, detached, gets none of its own: a caller
     # killed by a timeout left one behind. The same launch, SIGTERMed this time.
     lkdirs > "$LKC/before-term"
@@ -14917,9 +14931,9 @@ if command -v node >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
     while [ "$LKI" -lt 300 ] && [ ! -e "$LKC/up" ]; do LKI=$((LKI+1)); sleep 0.1; done
     LKNEW="$(comm -13 "$LKC/before-term" <(lkdirs))"
     LKLEAD="$(pgrep -P "$LKPID" | head -1)"
-    # THIS browser's processes and no other's: the one leaked on purpose above is only asked to
-    # stop, and while it is still stopping it is not this row's. A survivor is printed whole
-    # enough to be named, since a count alone says nothing about which one it was.
+    # THIS browser's processes and no other's: the one leaked on purpose above has a row of its own.
+    # A survivor is printed whole enough to be named, since a count alone says nothing about which
+    # one it was.
     lkmine() {
       [ -n "$LKNEW" ] || return 0
       local p
@@ -49717,6 +49731,22 @@ EOJ
   is "...not an orphan from another directory"                         "0" "$(kh_named "$KHO")"
   is "...not a process the suite is still the parent of"               "0" "$(kh_named "$KHCHILD")"
   is "...not the installed fleet's own hook, started in the checkout"  "0 1" "$(kh_named "$KHH") $(kill -0 "$KHH" 2>/dev/null && echo 1 || echo 0)"
+  # ...AND THE LINE SAYS WHOSE IT WAS. A red run named "google-chrome --headless=new ...", cut before
+  # --user-data-dir, and nothing in the log said which of eighteen browser groups had left it. The
+  # orphan is a browser by its arguments, its profile past the cut, and is stopped: what a kill that
+  # asks cannot end reads the same as what nobody killed, unless the state is there.
+  KHLONG="$(printf -- '--a-long-switch-%02d ' $(seq 1 30))"
+  ( cd "$KH/co" || exit; env -i "$KHNODE" -e 'setInterval(() => {}, 1000)' -- $KHLONG "--user-data-dir=$KH/run/gf-browser-Xy12" >/dev/null 2>&1 & echo $! > "$KH/br.pid" )
+  KHB="$(cat "$KH/br.pid")"; sleep 0.3; kill -STOP "$KHB"
+  printf '0\tan earlier group\n900\tthe group that left it\n1100\ta later group\n' > "$KH/run/groups.at"
+  kh_line() { LEFTOVERS_NOW="$1" node "$ROOT/test/helpers/leftovers.mjs" "$KH/run" "$KH/co" "$$" "$KH/before" 0 | grep "^$KHB "; }
+  KHL="$(kh_line 1000)"
+  is "...a browser's line names its profile, though its command is cut before it" "1" "$(grep -c "profile $KH/run/gf-browser-Xy12[];]" <<< "$KHL")"
+  is "...and the group it was started in"             "1" "$(grep -c 'started in "the group that left it"[];]' <<< "$KHL")"
+  is "...by when it began, not by the last group run" "1" "$(kh_line 500 | grep -c 'started in "an earlier group"[];]')"
+  is "...and that it is stopped"                      "1" "$(grep -c '\[state T' <<< "$KHL")"
+  kill -KILL "$KHB"
+  rm -f "$KH/run/groups.at"
   reap "$KHT" "$KHI" "$KHO" "$KHCHILD" "$KHH"
   is "...and nothing once they are stopped" "" "$(node "$ROOT/test/helpers/leftovers.mjs" "$KH/run" "$KH/co" "$$" "$KH/before" 2000)"
   rm -rf "${KH:?}"
@@ -49823,7 +49853,7 @@ fresh_starts      # the last group's
 # under a second. Something still alive is asked about again for up to 45s before it is named.
 if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1; then
   reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"
-  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
+  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" LEFTOVERS_NOW="$SECONDS" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
   if [ -z "$LEFT" ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
   else
     FAIL=$((FAIL+1))

@@ -2,8 +2,15 @@
 //
 //     node test/helpers/leftovers.mjs <run dir> <checkout> <suite pid> <pids before> [wait ms]
 //
-// Prints one "<pid> <command>" line for each survivor, and nothing when there is none. It kills
-// nothing: naming them is the whole job, because a guess that kills is worse than a leak.
+// Prints one "<pid> <command> [<what is known>]" line for each survivor, and nothing when there is
+// none. It kills nothing: naming them is the whole job, because a guess that kills is worse than a leak.
+//   WHAT IS KNOWN is what says whose it was: its state (T is stopped: a SIGTERM waits there for
+// good), its age, the group it was started in, its parent when that is not init, and a browser's
+// profile folder. The command alone did not: a headless Chrome reads the same whoever started it,
+// and its profile came after the cut. The group is by time: <run dir>/groups.at has one
+// "<second> TAB <group>" line for each group (test/run.sh group()), and LEFTOVERS_NOW is the second
+// this was asked at, on the same clock. Both are whole seconds, so two groups that change over
+// within one of its start are both named.
 //
 // A SURVIVOR is a process the suite is no longer an ancestor of (it was re-parented, so no
 // teardown that walks the run's children can reach it) and that is this run's by either:
@@ -19,6 +26,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 
+const asked = Date.now();
 const [run, root, suite, beforeFile, wait = '45000'] = process.argv.slice(2);
 if (!run || !root || !suite) { console.error('usage: leftovers.mjs <run dir> <checkout> <suite pid> <pids before> [wait ms]'); process.exit(2); }
 let before = new Set();
@@ -34,11 +42,13 @@ const installed = (r) => ['.local/libexec/ghostfleet/', '.claude', '.config/ghos
 const linux = fs.existsSync('/proc/self/environ');
 const read = (f) => { try { return fs.readFileSync(f, 'utf8').replaceAll('\0', ' '); } catch { return ''; } };
 
+// [[dd-]hh:]mm:ss, the one spelling of an age both ps have.
+const seconds = (t) => { const [d, r] = t.includes('-') ? t.split('-') : [0, t]; return r.split(':').reduce((n, x) => n * 60 + Number(x), 0) + Number(d) * 86400; };
 function table() {
   const rows = new Map();
-  for (const line of sh('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'command=']).split('\n')) {
-    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
-    if (m) rows.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3], env: '' });
+  for (const line of sh('ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'stat=', '-o', 'etime=', '-o', 'command=']).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d:-]+)\s+(.*)$/);
+    if (m) rows.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), stat: m[3], age: seconds(m[4]), cmd: m[5], env: '' });
   }
   if (linux) for (const r of rows.values()) r.env = read(`/proc/${r.pid}/environ`);
   else for (const line of sh('ps', ['-A', '-ww', '-E', '-o', 'pid=', '-o', 'command=']).split('\n')) {
@@ -89,4 +99,14 @@ while (left.length && Date.now() < until) {
   await new Promise((r) => setTimeout(r, 250));
   left = survivors();
 }
-for (const r of left) console.log(`${r.pid} ${r.cmd.slice(0, 220)}`);
+function startedIn(r) {
+  const now = Number(process.env.LEFTOVERS_NOW || NaN) + (Date.now() - asked) / 1000;
+  const groups = read(`${run}/groups.at`).split('\n').map((l) => l.split('\t')).filter((l) => l.length === 2).map(([at, name]) => ({ at: Number(at), name }));
+  const began = now - r.age;
+  return groups.filter((g, i) => g.at <= began + 1 && (groups[i + 1]?.at ?? Infinity) >= began - 1).map((g) => `"${g.name}"`).join(' or ');
+}
+for (const r of left) {
+  const group = startedIn(r), profile = r.cmd.match(/--user-data-dir=(\S+)/)?.[1];
+  console.log(`${r.pid} ${r.cmd.slice(0, 160)} [${[`state ${r.stat}`, `${r.age} s old`, group && `started in ${group}`,
+    r.ppid > 1 && `child of ${r.ppid}`, profile && `profile ${profile}`].filter(Boolean).join('; ')}]`);
+}
