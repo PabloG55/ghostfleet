@@ -214,8 +214,9 @@ gVisor, so what a ghost runs never meets the server's own kernel; a server witho
 the shared address nobody can send mail, scan or flood, and one person's upload is slowed instead of stopping the
 rest. Each person has a share of the disk: when it is nearly full the app says so, new ghosts, check-ins and
 routines wait, and your messages still go through, so you can ask a ghost to delete something. A program that eats
-all the memory is ended by itself and your ghosts go on. On the server: `host/gvisor.sh install`, then
-`host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
+all the memory is ended by itself and your ghosts go on; if it was a page, the ghost knows why it closed. A space
+that hangs is started again within minutes, and holds up nobody else's. On the server: `host/gvisor.sh install`,
+then `host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
 
 **The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
 attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a

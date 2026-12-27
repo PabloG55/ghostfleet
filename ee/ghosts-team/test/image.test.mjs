@@ -131,20 +131,21 @@ test('gvisor.sh status says no to what an older release left, so that the instal
   try {
     const text = fs.readFileSync(sh, 'utf8'), version = /^VERSION=(.*)$/m.exec(text)[1], runsc = path.join(lib, 'gvisor', version, 'runsc'), [, rate, burst] = /^RATE=(\d+) BURST=(\d+)$/m.exec(text);
     fs.mkdirSync(bin); fs.mkdirSync(path.dirname(runsc), { recursive: true }); fs.writeFileSync(runsc, '', { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\necho \'{"ghostfleet-space":{},"runc":{}}\'\n', { mode: 0o755 }); fs.writeFileSync(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\necho \'{"ghostfleet-space":{},"runc":{}}\'\n', { mode: 0o755 }); fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\n[ "$1" != is-failed ] || [ -e '${d}/fails' ]\n`, { mode: 0o755 });
     const daemon = (r) => { const s = JSON.stringify({ runtimes: { 'ghostfleet-space': { path: runsc, runtimeArgs: ['--qdisc=tbf', `--qdisc-tbf-rate=${r}`, `--qdisc-tbf-burst=${burst}`] } } }); fs.writeFileSync(f, s); return s; };
-    const status = (from = sh) => { const r = spawnSync('sh', [from, 'status'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: path.join(lib, 'gvisor'), GHOSTFLEET_LIB: lib } }); return [r.status, r.stderr]; };
+    const status = (from = sh) => { const r = spawnSync('sh', [from, 'status'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: path.join(lib, 'gvisor'), GHOSTFLEET_LIB: lib, GHOSTFLEET_SYSTEMD: d } }); return [r.status, r.stderr]; };
     const keep = path.join(lib, 'gvisor.sh'), was = daemon(rate);
     assert.deepEqual([status()[0], /is not this release's/.test(status()[1])], [3, true], 'a package from before the timer left no copy');
     fs.writeFileSync(keep, `${text}# mended since\n`); assert.equal(status()[0], 3, 'a copy that is not the same');
     fs.copyFileSync(sh, keep); assert.deepEqual(status(), [0, '']); assert.equal(status(keep)[0], 0, 'and by the copy itself');
+    fs.writeFileSync(path.join(d, 'fails'), ''); assert.deepEqual([status()[0], /ghostfleet-end\.service fails/.test(status()[1])], [3, true], 'root\'s timer runs and what it runs fails'); fs.rmSync(path.join(d, 'fails'));
     const old = daemon(Number(rate) + 1); assert.equal(status()[0], 3, 'another speed in the file of Docker'); assert.equal(fs.readFileSync(f, 'utf8'), old, 'a look changes nothing');
     assert.notEqual(was, old);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 test('root ends a space whose gVisor is dead, only one of ours that Docker cannot answer for, three times an hour', () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gfe-')), bin = path.join(d, 'bin'), stuck = path.join(d, 'stuck'), log = path.join(d, 'end', 'log'), pids = [];
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gfe-')), bin = path.join(d, 'bin'), stuck = path.join(d, 'prov', 'stuck'), log = path.join(d, 'end', 'log'), pids = [];
   const cmd = (n, s) => fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${s}\n`, { mode: 0o755 }), alive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
   // A space is a real process here, so that ending it is seen and not only said. `silent` are the ones Docker
   // gives no answer about; every container of `all` carries our label; one without a process is not up.
@@ -156,7 +157,9 @@ test('root ends a space whose gVisor is dead, only one of ours that Docker canno
   const run = (...args) => spawnSync('sh', [path.join(ROOT, 'ee/ghosts-team/host/gvisor.sh'), ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, GHOSTFLEET_STUCK: stuck, GHOSTFLEET_END_LOG: log } });
   const lines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => l.replace(/^\d+ /, '')) : []), ago = (min) => Math.floor(Date.now() / 1000) - min * 60;
   try {
-    fs.mkdirSync(bin); cmd('id', 'echo 0'); cmd('timeout', 'shift; exec "$@"'); cmd('sleep', 'exit 0');
+    fs.mkdirSync(bin); cmd('id', 'echo 0');
+    assert.equal(run('end-stuck').status, 0, 'install runs it on a machine that has no provisioner yet');
+    fs.mkdirSync(path.dirname(stuck)); cmd('timeout', 'shift; exec "$@"'); cmd('sleep', 'exit 0');
     cmd('pgrep', `cat "${d}/pid.\${2##*\\*}" 2>/dev/null`);
     cmd('docker', `case "$1" in inspect) [ ! -e "${d}/silent.$2" ] ;; ps) while read -r n i; do if [ "$2" = -a ] || kill -0 "$(cat "${d}/up.$i")" 2>/dev/null; then echo "$n $i"; fi; done < "${d}/all" ;; esac`);
     const ann = space('gfc-ann'), bob = space('gfc-bob', { silent: false }), cy = space('gfc-cy'), dee = space('gfc-dee', { proc: false });
@@ -171,12 +174,23 @@ test('root ends a space whose gVisor is dead, only one of ours that Docker canno
     assert.deepEqual(lines(), [...first, 'gfc-dee failed'], 'no second line for one that is gone, nor for what was refused or given up');
     const real = path.join(d, 'elsewhere'); fs.writeFileSync(real, 'gfc-dee\n'); fs.rmSync(stuck); fs.symlinkSync(real, stuck); run('end-stuck');
     assert.equal(lines().length, first.length + 1, 'a link is not followed');
+    // What it cannot look into is a fault it says, and not an empty list.
+    fs.chmodSync(path.dirname(stuck), 0); const shut = run('end-stuck'); fs.chmodSync(path.dirname(stuck), 0o700);
+    if (process.getuid() !== 0) assert.deepEqual([shut.status, /cannot look into/.test(shut.stderr)], [1, true]);
     // By hand: several names, with no look at the count, and none ended if one of them is no name.
     assert.equal(run('end', 'gfc-cy', 'gfc-bob;reboot').status, 1); assert.deepEqual([cy, bob].map(alive), [true, true]);
     assert.equal(run('end', 'gfc-cy', 'gfc-bob').status, 0); assert.deepEqual([cy, bob].map(alive), [false, false]);
     assert.equal(run('end', 'gfc-cy').status, 1, 'one that is not up is said');
     assert.deepEqual(lines().slice(-2), ['gfc-cy ended', 'gfc-bob ended']);
   } finally { for (const p of pids) { try { process.kill(p, 'SIGKILL'); } catch {} } fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('no unit asks for a right that a box without --privileged has not', () => {
+  // systemd does not refuse such a unit: it runs without, and finds that it can see nothing.
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8'), box = new Set(/^CAPS="(.*)"$/m.exec(read('ee/ghosts-team/host/box.sh'))[1].split(' '));
+  const units = ['ee/ghosts-team/host/gvisor.sh', 'ee/install/lib/layout.mjs'].map((f) => [...read(f).matchAll(/CapabilityBoundingSet=([A-Z_ ]+)/g)].flatMap((m) => m[1].trim().split(' ').map((c) => c.replace(/^CAP_/, ''))));
+  assert.ok(units.every((u) => u.length), 'both have one');
+  assert.deepEqual(units.flat().filter((c) => !box.has(c)), []);
 });
 
 test('a ghost in a space can keep a timer: automations are on in the home every person is given', () => {

@@ -239,7 +239,7 @@ writes always goes through, because on a phone a ghost is the only way to delete
 in a file and given back when the rest is gone, so the conversation is still written down and a full
 space still starts. *Memory:* under 256 MB left, the biggest program that is not the space itself is
 ended. Without that, a program that reads into memory ends gVisor and every ghost with it (seen three
-times of three).
+times of three). When that was a page, the ghost is told so with its next look, and opens it again.
 
 ### What holds a space
 
@@ -282,7 +282,9 @@ from the provisioner's config, or no new space can be made. The sizes are set as
 are copies of people's files.
 
 All of them have `status` or say what is missing in one sentence. Order on a new machine: Docker with
-userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner.
+userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner. `gvisor.sh status`
+also says no when root's copy of the script or Docker's line is another release's, so ask it with every
+upgrade and run `install` again when it does.
 
 ### What a person costs
 

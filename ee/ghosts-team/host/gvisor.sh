@@ -41,7 +41,7 @@ self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/gvisor.sh
 bin="$ROOT/$VERSION/runsc"
 
 die() { echo "gvisor.sh: $*" >&2; exit 1; }
-systemd() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
+systemd() { command -v systemctl >/dev/null 2>&1 && [ -d "${GHOSTFLEET_SYSTEMD:-/run/systemd/system}" ]; }
 # One key of daemon.json, set or taken out, and every other left as it is. Written beside it and
 # moved over, so Docker never reads half a file.
 #   TAKING OUT THE LAST ONE IS TWO STEPS. On a reload Docker leaves alone what the file does not name: with
@@ -109,6 +109,9 @@ case "${1:-}" in
     if [ "$how" = changed ] || ! known; then reload in; fi
     [ "$self" = "$KEEP" ] || { mkdir -p "$(dirname "$KEEP")"; cp "$self" "$KEEP.tmp"; chown 0:0 "$KEEP.tmp"; chmod 0755 "$KEEP.tmp"; mv "$KEEP.tmp" "$KEEP"; }
     if systemd; then
+      # DAC_OVERRIDE is to look into the provisioner's own folder, and all it can write is made read-only by
+      # ProtectSystem. The narrower DAC_READ_SEARCH is not in a box without --privileged (host/box.sh args),
+      # and a unit that asks for one its box has not simply goes without: it saw no list, and said nothing.
       cat > "$UNITS/ghostfleet-end.service" <<UNIT
 [Unit]
 Description=ghostfleet: ends a space whose sandbox is dead
@@ -122,7 +125,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-CapabilityBoundingSet=CAP_KILL CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_KILL CAP_DAC_OVERRIDE
 RestrictAddressFamilies=AF_UNIX
 UNIT
       cat > "$UNITS/ghostfleet-end.timer" <<UNIT
@@ -136,6 +139,8 @@ AccuracySec=5
 WantedBy=timers.target
 UNIT
       systemctl daemon-reload; systemctl enable --now ghostfleet-end.timer >/dev/null 2>&1 || die "could not start ghostfleet-end.timer"
+      # Once at once: what keeps it from working is said to who installs it, and not to nobody every minute.
+      systemctl start ghostfleet-end.service || die "ghostfleet-end.service does not work here: $(systemctl show -p StatusErrno -p Result ghostfleet-end.service | tr '\n' ' '); see journalctl -u ghostfleet-end"
     else echo "gvisor.sh: no systemd here: run \`$KEEP end-stuck\` every minute yourself, or a space that hangs waits for a person"; fi
     echo "gvisor.sh: Docker has the runtime $NAME (gVisor $VERSION, $((RATE / 1000000)) MB/s out for each space)"
     ;;
@@ -147,6 +152,7 @@ UNIT
     [ "$(line look)" = same ] || { echo "gvisor.sh: the line of $NAME in $DAEMON is not this release's; run install" >&2; exit 3; }
     [ "$self" = "$KEEP" ] || cmp -s "$self" "$KEEP" || { echo "gvisor.sh: $KEEP is not this release's; run install" >&2; exit 3; }
     ! systemd || systemctl is-active --quiet ghostfleet-end.timer || { echo "gvisor.sh: ghostfleet-end.timer does not run, so a space that hangs waits for a person" >&2; exit 3; }
+    ! systemd || ! systemctl is-failed --quiet ghostfleet-end.service || { echo "gvisor.sh: ghostfleet-end.service fails, so a space that hangs waits for a person; see journalctl -u ghostfleet-end" >&2; exit 3; }
     echo "gvisor.sh: $NAME is gVisor $VERSION"
     ;;
   remove)
@@ -176,10 +182,12 @@ UNIT
     # What ghostfleet-end.timer runs. The file is the provisioner's: never through a link, and never more
     # than a few names of it.
     [ "$(id -u)" = 0 ] || die "end-stuck needs root"
+    d=$(dirname "$STUCK"); [ ! -d "$d" ] || ls -d "$d/." >/dev/null 2>&1 || die "cannot look into $d"
     [ -s "$STUCK" ] && [ -f "$STUCK" ] && [ ! -L "$STUCK" ] || exit 0
+    list=$(head -c 4096 "$STUCK") || die "cannot read $STUCK"
     now=$(date +%s); all=$(ours -a) || die "Docker does not answer"
     refuse() { [ "$(seen 3600 - refused)" != 0 ] || log - refused; }
-    head -c 4096 "$STUCK" | while IFS= read -r n; do
+    printf '%s\n' "$list" | while IFS= read -r n; do
       named "$n" || { refuse; continue; }
       if ! echo "$all" | grep "^$n " >/dev/null; then
         # Ended a moment ago, and Docker finished a delete that waited: the provisioner has yet to see it.
