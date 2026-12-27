@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import * as N from '../../lib/relay/noise.mjs';
+import { defaultBackend } from '../../lib/relay/backend.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { RelayLink } from '../../lib/relay/machine.mjs';
 import { startRouter } from '../helpers/relay-router.mjs';
@@ -19,7 +20,7 @@ const b64u = (u) => Buffer.from(u).toString('base64url');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 5000) { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(20); } return fn(); }
 
-const be = await N.defaultBackend();
+const be = await defaultBackend();
 const router = await startRouter();
 test.after(() => router.close());
 // A test that fails mid-way must not leave the router hostile for the next one.

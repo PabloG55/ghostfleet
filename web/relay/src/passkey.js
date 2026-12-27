@@ -10,7 +10,7 @@
 //
 // User verification is REQUIRED: over the relay the passkey is the factor beside the device key,
 // and a touch alone proves only that somebody holds the phone (relay.md §7).
-import { b64u } from './tunnel.js';
+import { b64u } from '../../../lib/relay/tunnel.mjs';
 
 export const available = () => typeof window.PublicKeyCredential === 'function' && !!navigator.credentials;
 

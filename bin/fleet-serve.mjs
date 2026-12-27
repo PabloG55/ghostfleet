@@ -89,7 +89,7 @@ import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs'
 import { qrMatrix } from '../lib/qr.mjs';
 import * as RS from '../lib/relay/state.mjs';
 import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
-import { defaultBackend as noiseBackend } from '../lib/relay/noise.mjs';
+import { defaultBackend as noiseBackend } from '../lib/relay/backend.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
 import { parseJoinCode, DEFAULT_CLIENT_ORIGIN } from '../lib/relay/join-code.mjs';
 import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';

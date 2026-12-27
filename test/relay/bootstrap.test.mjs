@@ -388,7 +388,7 @@ test('link: the one the page loaded with is taken out of the address and marked 
 // The page's own Tunnel on a socket and a clock of this file's: a beat happens when the test says.
 // What the machine does with a ping is link.test.mjs's and serve.test.mjs's; what the person sees
 // is relay-boot-check's.
-const { Tunnel, PING_EVERY } = await import('../../web/relay/src/tunnel.js');
+const { Tunnel, PING_EVERY } = await import('../../lib/relay/tunnel.mjs');
 const R = await import('../../lib/relay/records.mjs');
 async function bench(f) {
   const was = { set: globalThis.setInterval, clear: globalThis.clearInterval, doc: Object.getOwnPropertyDescriptor(globalThis, 'document') };
