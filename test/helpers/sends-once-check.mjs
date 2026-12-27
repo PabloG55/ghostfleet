@@ -53,6 +53,7 @@ async function server() {
     letGo: [],
     tries: 0,
     slowSend: 0,               // ms before a send is answered
+    slowWorker: 0,             // ms before the app's worker (sw.js) is answered
     slowRead: () => 0,         // (to) → ms before a conversation read is answered, with what it held when asked
     failRead: () => false,     // (to) → the read fails
     window: 0,                 // the server reads only the last so many messages of a conversation, 0 for all
@@ -69,7 +70,7 @@ async function server() {
     if (!p.startsWith('/api/')) {
       const f = path.join(WEB, p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
       if (!path.resolve(f).startsWith(WEB)) { res.writeHead(403); return res.end(); }
-      return fs.readFile(f, (err, buf) => {
+      return setTimeout(fs.readFile, p === '/sw.js' ? st.slowWorker : 0, f, (err, buf) => {
         if (err) { res.writeHead(404); return res.end(); }
         res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', connection: 'close', 'content-security-policy': contentSecurityPolicy() }); res.end(buf);
       });
@@ -279,8 +280,8 @@ const RUN = {
   async early() {
     const list = [task('check the invoice export')];
     const clicks = (o) => o.b.evaluate(() => __log.filter(x => / click at button\.pchip/.test(x)).length);
-    const away = async (o, hash, p) => {
-      await o.b.evaluate((h) => { window.__late = 700; location.hash = h; }, hash);
+    const away = async (o, hash, p, late = 700) => {
+      await o.b.evaluate(([h, l]) => { window.__late = l; location.hash = h; }, [hash, late]);
       return !!(await o.until(([x, y]) => document.elementFromPoint(x, y) === document.documentElement, p, 3000));
     };
     //   Chrome keeps a finger's click until the first frame, so that row is not red for a lost one (WebKit does lose it). It
@@ -309,14 +310,32 @@ const RUN = {
       is('less motion asked for: a place tapped as the page beside it changes, at once, is one click on it too, and sends the request, once', ['Activity', 0, 1, ['acme-web/master']], [now, await o.b.evaluate(() => window.__moves || 0), await clicks(o), o.st.sent.map(x => x.to)]);
     });
     // The home page's line about notifications is drawn with the change, and "Not now" takes it away.
-    await scenario('early, the page itself', { size: [1500, 850], at: '#/activity', keep: RAIL }, async (o) => {
-      const line = () => o.spot('.main .btn', 'Not now');
-      await sleep(900);
-      const shut = await away(o, '#/', [700, 300]), at = await line();
-      await o.press(at); await sleep(1500);
-      is('...and one on the screen that is changing presses nothing the person had not seen', [true, true, true], [shut, !!at, !!(await line())]);
-      await o.press(await line());
-      is('...which takes the tap once it is there', true, !!(await o.wait(async () => !(await line()), 3000)));
+    //   THE LINE IS NOT KNOWN TO BE WANTED UNTIL THE APP'S WORKER IS IN (push.js state), and every scenario installs one. The
+    // page was changed 0.9 s after it opened and the button's place read once: on a slow runner there was no button yet,
+    // nothing was pressed, and the row was red with the app at no fault. So the worker is late here on every machine, and
+    // the line is seen on the home page first; then away, and back.
+    //   What this is about is a press WHILE the page takes none. One that came after it, or was never made, has measured
+    // nothing, and the row says so.
+    await scenario('early, the page itself', { size: [1500, 850], at: '#/', keep: RAIL, setup: (st) => { st.slowWorker = 1500; } }, async (o) => {
+      const line = () => o.spot('.main .btn', 'Not now'), IN_IT = 'a press while the page took none';
+      const offered = !!(await o.wait(line, 20000));
+      await o.b.evaluate(() => { location.hash = '#/activity'; });
+      await o.until(() => /Activity/.test(document.querySelector('.main h1')?.textContent || '') && !document.querySelector('.notify-bar') && !document.documentElement.dataset.vt);
+      const shut = await away(o, '#/', [700, 300], 2500);
+      const seen = shut && await o.until(([x, y]) => {
+        if (document.elementFromPoint(x, y) !== document.documentElement) return 'over';
+        const r = [...document.querySelectorAll('.main .btn')].find(n => n.textContent.includes('Not now'))?.getBoundingClientRect();
+        return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
+      }, [700, 300], 5000);
+      if (Array.isArray(seen)) await o.press(seen);
+      const on = await o.b.evaluate(() => __log.filter(x => / pointerdown at /.test(x)).pop()?.split(' at ')[1] || '');
+      await sleep(1500);
+      const how = !offered ? 'nothing measured: the home page never had the button' : !shut ? 'nothing measured: the page never stopped taking taps' : !seen ? 'nothing measured: the button never came'
+        : seen === 'over' ? 'nothing measured: the page took taps again before the button came' : /^html\b/.test(on) ? IN_IT : `nothing measured: the press landed on ${on || 'nothing'}`;
+      is('...and one on the screen that is changing presses nothing the person had not seen', [IN_IT, true], [how, !!(await line())]);
+      const there = await line();
+      await o.press(there);
+      is('...which takes the tap once it is there', true, !!there && !!(await o.wait(async () => !(await line()), 3000)));
     });
   },
 
