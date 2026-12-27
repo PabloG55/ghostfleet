@@ -260,7 +260,14 @@ const PAGE = `
 // One browser per width, both at once: they share nothing but the static files, and one after the
 // other was a minute.
 async function look(at, size, srv, rows) {
-  const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+  // A page that never came is said by the next red row (never(), below), and only there: a wait may
+  // run out on a green run, and the row after it says what was found.
+  const waited = [];
+  const is = (name, want, got) => {
+    const w = JSON.stringify(want), g = JSON.stringify(got);
+    rows.push(name + US + w + US + g + (w !== g && waited.length ? ` (${waited.join('; ')})`.replace(/[\x00-\x1f]+/g, ' ') : ''));
+    waited.length = 0;
+  };
   let b = null;
   try {
     b = await launch({ width: 1280, height: 800, scale: 1, mobile: false,
@@ -270,11 +277,25 @@ async function look(at, size, srv, rows) {
     throw e;
   }
   try {
+  // THE BYPASS NEEDS THE NETWORK DOMAIN ON. Without it Chrome takes the call, says yes and bypasses
+  // nothing: every page but the first came through the app's own service worker. A worker that does
+  // not answer for the script then leaves a page with nothing on it.
+  await b.call('Network.enable');
   await b.call('Network.setBypassServiceWorker', { bypass: true });
   await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PAGE });
+  // What this load asked for and has not had, and what its console said, for never().
+  const out = new Map(), errors = [];
   b.onEvent((m, p) => {
-    if (m === 'Runtime.exceptionThrown') console.error('page threw:', ((p.exceptionDetails && (p.exceptionDetails.exception?.description || p.exceptionDetails.text)) || '').split('\n')[0]);
+    if (m === 'Network.requestWillBeSent') out.set(p.requestId, p.request.url.replace(srv.base, '').split('?')[0]);
+    else if (m === 'Network.loadingFinished') out.delete(p.requestId);
+    else if (m === 'Network.loadingFailed') { if (out.has(p.requestId) && !p.canceled) errors.push(`${out.get(p.requestId)}: ${p.errorText}`); out.delete(p.requestId); }
+    else if (m === 'Log.entryAdded' && p.entry.level === 'error') errors.push(`${p.entry.text} ${(p.entry.url || '').replace(srv.base, '')}`.trim());
+    else if (m === 'Runtime.consoleAPICalled' && p.type === 'error') errors.push((p.args || []).map(x => x.value ?? x.description ?? '').join(' '));
+    else if (m === 'Runtime.exceptionThrown') {
+      const said = ((p.exceptionDetails && (p.exceptionDetails.exception?.description || p.exceptionDetails.text)) || '').split('\n')[0];
+      errors.push(said); console.error('page threw:', said);
+    }
   });
   const ev = (fn, ...a) => b.evaluate(fn, ...a);
   async function until(cond, ms = 8000) {
@@ -283,6 +304,17 @@ async function look(at, size, srv, rows) {
     while (!v && Date.now() - t0 < ms) { await sleep(80); v = await cond(); }
     return v;
   }
+  // WHAT THERE WAS INSTEAD, for a page that never came. A page that drew nothing, one still waiting for
+  // an answer and one with nothing to show all read as no chips and no cards, and that is all the row
+  // said when it went red once on a Linux runner: the address, what is drawn, what it still waits for
+  // and what its console said are what tell them apart.
+  const never = async (what) => {
+    const page = await ev(() => ({ at: location.pathname + location.search + location.hash,
+      drawn: document.querySelector('.app .main') ? 'the app' : document.getElementById('app')?.childElementCount ? 'not the app' : 'nothing',
+      says: (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80) })).catch(e => ({ at: '?', drawn: `no answer: ${e.message}`, says: '' }));
+    const saw = ` at ${page.at}; drawn: ${page.drawn}${page.says ? `, "${page.says}"` : ''}; not answered: ${[...new Set(out.values())].slice(0, 5).join(' ') || 'nothing'}; console: ${errors.slice(-3).join(' | ').slice(0, 240) || 'no error'}`;
+    waited.push(waited.at(-1)?.endsWith(saw) ? what : what + saw);          // the same page, said once
+  };
   async function shot(name) {
     if (!SHOTS) return;
     fs.mkdirSync(SHOTS, { recursive: true });
@@ -302,8 +334,9 @@ async function look(at, size, srv, rows) {
     await b.call('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: size.touch });
     await b.call('Emulation.setTouchEmulationEnabled', { enabled: size.touch, ...(size.touch ? { maxTouchPoints: 5 } : {}) });
     if (!keep) { await b.call('Page.navigate', { url: `${srv.base}/index.html?blank=${++n}` }); await sleep(250); await clear(); }
+    out.clear(); errors.length = 0; waited.length = 0;
     await b.call('Page.navigate', { url: `${srv.base}/index.html?${query}&n=${++n}${hash}` });
-    await enter();
+    if (!await enter()) await never('the app was not drawn in 10 s');
   }
   const queue = () => ev(() => {
     const main = document.querySelector('.main'), row = document.querySelector('.queue-chips');
@@ -332,7 +365,10 @@ async function look(at, size, srv, rows) {
   // An option once it takes an answer: one that has just come up or moved waits (ui.jsx useStill).
   const READY = '.foryou-choices .btn:not([aria-disabled=true])';
   const to = (h) => ev((x) => { location.hash = x; return null; }, h);
-  const settled = async (count) => { await until(async () => (await queue()).cards === count); await sleep(150); return queue(); };
+  const settled = async (count) => {
+    if (!await until(async () => (await queue()).cards === count)) await never(`${count} cards did not come in 8 s`);
+    await sleep(150); return queue();
+  };
 
   const ORDER = ['steady-heron/ask-q1', 'steady-heron/hold-h1', 'steady-heron/ask-q2', 'amber-otter/signin', 'quiet-tern/sms', 'brisk-finch/intro'];
     await step(`${at} · the queue`, async () => {
