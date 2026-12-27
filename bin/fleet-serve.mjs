@@ -74,7 +74,8 @@ import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
-import { startAccountLogin, finishAccountLogin, accountPaneLease, accountScan } from '../lib/account-logins.mjs';
+import { startAccountLogin, finishAccountLogin, accountPaneLease } from '../lib/account-logins.mjs';
+import { createLook } from '../lib/signin-look.mjs';
 import * as voice from '../lib/voice.mjs';
 import * as connect from '../lib/connect-auth.mjs';
 import * as SMS from '../lib/otp-sms.mjs';
@@ -2875,7 +2876,7 @@ export function ghostSigninEvents(rows = ghostSigninRows()) {
 export const ghostSaidSignin = (rows = ghostSigninRows()) => new Set(rows.map(r => `${r.sock}/account:${r.session}`));
 const loginSeen = new Set();
 async function loginPushEvents() {
-  const items = loginListKept(shownToPhone(), { fresh: true });
+  const { items, stopped } = await loginsNow(shownToPhone(), { fresh: true });
   // The subscribed phone may belong only to this Linux host. Read its peer's pending
   // logins on the same signed, scoped channel the app uses, without a second hop.
   const fan = await loginFan({ client: { id: 'push' } }, 5000);
@@ -2883,7 +2884,7 @@ async function loginPushEvents() {
     for (const item of r.json.items) items.push({ ...item, project: addrOf(item.project, peer), sock: `${peer.key}/${item.sock}` });
   // The other-organization dialog, off the same two reads. A machine that did not answer has said
   // nothing about its sessions, so what was already pushed for it is kept.
-  const stopped = orgStoppedKept(shownToPhone()), silent = new Set();
+  const silent = new Set();
   const low = lowDisks(shownToPhone());
   for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
   return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
@@ -3688,37 +3689,14 @@ async function callPeer(peer, opts, { fan = false } = {}) {
   heardFrom(peer, r);
   return r;
 }
-// PENDING SIGN-INS: THE COSTLY HALF IS READ ONCE FOR EVERYONE WHO MAY SEE THE SAME ONES. An
-// account's need is a tmux call per fleet and a pane capture per session (lib/account-logins.mjs),
-// asked for by every open client and every few seconds by a paired machine's scan: measured at
-// about a second a call on a machine with seventeen fleets. That half is kept for LOGINS_TTL_MS
-// under the SET OF PROJECTS it was computed for, so a reader shown fewer projects is never handed
-// one made for a reader shown more. It lives in this Map and nowhere else, and a write drops it.
-//   The records are NOT kept: they are a directory read, and they are written by other processes
-// (a hook capturing a sign-in, a record marked used), which no write here sees. Kept whole, a
-// sign-in captured a moment after the last read was missing from the list for up to 3 s, and one
-// in a project just hidden from a paired machine was still on it.
-//   The push watch reads the costly half fresh on every tick and leaves what it read for the
-// clients: it is what notices an account that expired, recovered and expired again, and a state
-// that lasts a second is invisible through a 3 s keep. Its tick already paid for that read.
-const LOGINS_TTL_MS = 3000;
-const needsKept = new Map();
-function accountNeedsKept(shown, fresh) {
-  const key = shown.map(t => `${t.cfg}\0${t.sock}\0${t.name}`).sort().join('\n');
-  const hit = needsKept.get(key);
-  if (!fresh && hit && Date.now() - hit.at < LOGINS_TTL_MS) return hit.needs;
-  const needs = accountScan(shown);
-  needsKept.set(key, { at: Date.now(), needs });
-  for (const [k, v] of needsKept) if (Date.now() - v.at >= LOGINS_TTL_MS) needsKept.delete(k);
-  return needs;
-}
-function loginListKept(shown, { fresh = false } = {}) {
-  return loginList(shown, Date.now(), (p) => accountNeedsKept(p, fresh).needs).map(x => ({ ...x }));
-}
-// The same read's other half: the sessions stopped on the other-organization dialog, one row per
-// profile (lib/account-logins.mjs accountScan).
-function orgStoppedKept(shown) {
-  return accountNeedsKept(shown, false).stopped.map(x => ({ ...x, sessions: x.sessions.map(s => ({ ...s })) }));
+// PENDING SIGN-INS, AND THE SESSIONS STOPPED ON THE OTHER-ORGANIZATION DIALOG, one row per profile. What the
+// panes say is lib/signin-look.mjs's, which decides what is read again and when. The records are a directory
+// read and never kept: other processes write them (a hook capturing a sign-in, a record marked used), and
+// kept, a sign-in captured a moment after the last read was missing from the list for as long.
+const signins = createLook();
+async function loginsNow(shown, how) {
+  const { needs, stopped } = await signins.ask(shown, how);
+  return { items: loginList(shown, Date.now(), needs), stopped };
 }
 // A paired machine's rows, its projects by their address here. Each field is copied by name: what
 // another machine answers with is not passed on whole.
@@ -3769,7 +3747,7 @@ function loginFan(req, timeout) {
   loginFans.set(key, run);
   return run;
 }
-function loginsDrop() { needsKept.clear(); loginFans.clear(); }
+function loginsDrop(sock) { signins.due(sock); loginFans.clear(); }
 async function fanOut(pathq, req, timeout = 8000) {
   const v = peers();
   if (!v.peers.length || req.client.pair) return null;     // a paired request never fans out again
@@ -5859,19 +5837,20 @@ async function api(req, res, url, ip) {
     const fan = req.client.pair ? null : loginFan(req, 5000);     // a paired request never fans out again
     const project = url.searchParams.get('project');
     const shown = shownTo(req).filter(t => !project || t.name === project);
-    // A paired machine's push watch asks on behalf of 'push' (loginPushEvents), and is answered
-    // fresh for the reason its own half is: a keep here sat between it and every state shorter
-    // than 3 s, so an account that expired, recovered and expired again rang once. The name is in
-    // the signed canonical string, and all it can buy is a read this machine would do anyway.
+    // A paired machine's push watch asks on behalf of 'push' (loginPushEvents), and a fleet with a
+    // session that waits is looked at again for it each time, as for this machine's own: kept for
+    // even 3 s, an account that expired, recovered and expired again rang once. The name is in the
+    // signed canonical string, and all it can buy is a read this machine would do anyway.
     const fresh = !!(req.client.pair && req.client.onBehalf === 'push');
-    const items = loginListKept(shown, { fresh }).map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
+    const mine = await loginsNow(shown, { fresh });
+    const items = mine.items.map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
     for (const { peer, r } of await fan || [])
       if (r.status === 200 && Array.isArray(r.json?.items))
         for (const item of r.json.items) if (!project || project === `${item.project}@${peer.key}`)
           items.push({ ...item, project: addrOf(item.project, peer), host: peer.label, host_key: peer.key });
     // ONE ROW PER PROFILE, listing its sessions stopped on the other-organization dialog. A paired
     // machine is also told which profiles it could not read (orgEventsFrom); a screen is not.
-    const stopped = orgStoppedKept(shown).map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
+    const stopped = mine.stopped.map(r => ({ ...r, host: P.selfLabel(peers()), host_key: '' }));
     for (const { peer, r } of await fan || []) if (r.status === 200)
       for (const row of peerStopped(r.json, peer)) stopped.push({ ...row, sessions: row.sessions.filter(s => !project || s.project === project) });
     // A disk is a machine's and no project's, so a question about one project has none.
@@ -6304,16 +6283,16 @@ async function api(req, res, url, ip) {
 
   // ── writes ────────────────────────────────────────────────────────────────
   // A WRITE CHANGES WHAT THE KEPT READS SAID. Whatever this request does — a send, a stop, a
-  // pause, a spawn, an answer, a sign-in finished — the grid of the fleet it names and the
-  // pending sign-ins are dropped when it has been answered, so the read that follows it runs
-  // again. A project this machine cannot place (another machine's, or none named) drops every
-  // grid: a read too many is the cheap mistake, and a grid from before the write is not.
+  // pause, a spawn, an answer, a sign-in finished — the grid of the fleet it names is dropped
+  // when it has been answered, and its sign-ins are due, so the read that follows it runs
+  // again. A project this machine cannot place (another machine's, or none named) does that to
+  // every fleet: a read too many is the cheap mistake, and a grid from before the write is not.
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const named = String((body && ((body.args && body.args.project) || body.project)) || '');
     res.on('finish', () => {
       const t = named ? projects().find(x => x.name === named) : null;
       gridDrop(t ? t.sock : '');
-      loginsDrop();
+      loginsDrop(t ? t.sock : '');
       digestKept = null;
     });
   }
