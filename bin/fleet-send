@@ -1874,6 +1874,19 @@ _mod_requeue() {
   _say_queued "${why:-it went busy before the mod took this, so this runs as its own turn after that one ends}"
   exit 0
 }
+# CLAUDE'S OWN MENU AT A USAGE LIMIT IS PUT AWAY FIRST, whichever way the prompt goes in. Typed, its Enter chose
+# "Stop and wait", the words were lost, and this said "→": so the fleet's `continue` after a reset did
+# nothing. Through the mod, Claude held the prompt back until somebody answered the menu, which it leaves
+# up past the reset. One key, which decides nothing (lib/limit-menu.mjs).
+LIMIT_MENU_LIB="${MOD_TARGET%/*}"
+. "$LIMIT_MENU_LIB/limit-menu.sh" 2>/dev/null || limit_menu_away() { :; }
+_limit_menu() {                        # $1 = what became of the prompt, should the menu stay
+  case "$_a" in ''|claude) ;; *) return 0 ;; esac
+  limit_menu_away "$SOCK" "$SESSION" && return 0
+  _ASKS="Claude's usage-limit menu, which would not close"
+  _ask_refuse "$1"
+}
+_limit_menu ""
 if [ -n "$CODEX_Q" ]; then
   IFS=$'\x1f' read -r _cx_id _cx_home _cx_how <<< "$CODEX_Q"
   # `=` joins each value to its flag, so a prompt that starts with "-" is not read as one.
@@ -2129,7 +2142,9 @@ in_input() {
 }
 submitted() { busy && return 0; in_input; [ "$?" = 1 ]; }
 _org_stop && _org_refuse "the prompt was pasted into '$SESSION' but not submitted"
-# ...and a question that came up under the words, for the Enter's sake.
+# ...and a question that came up under the words, for the Enter's sake. Claude's limit menu can too, when the
+# turn that was running ends on the limit: the words stay in the box behind it.
+_limit_menu "the prompt was pasted into '$SESSION' but not submitted"
 _asks_under && _ask_refuse "the prompt was pasted into '$SESSION' but not submitted"
 
 if [ "$pre_busy" = yes ]; then

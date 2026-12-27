@@ -10617,13 +10617,16 @@ fi
 # real codex, and so did a send. Now a scheduled prompt waits on every agent until a person has answered, can be
 # cancelled or replaced from the grid while it waits, goes in once however often the same words were scheduled,
 # and never in one line with other words that waited too. A send is refused, or goes to codex's own queue (the
-# codex queue's group has that half). Watched red on the code before it: 34 of these 38.
+# codex queue's group has that half). Watched red on the code before it: 34 of the first 38.
+#   Claude's own menu at a usage limit is the one it does not wait for (lib/limit-menu.mjs): "continue" is
+# scheduled for the reset, nobody is there, and the menu stays up. Escape and then the words, in a schedule and
+# in a send, and no Escape on any other question, where it is a No. Ten of those rows are red without it.
 group "a message waits for the answer to a question that is up, and is never the answer"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   mw_n=0
   while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
     < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
-  is "the check gave every row"               "39" "$mw_n"
+  is "the check gave every row"               "54" "$mw_n"
 else
   skip "a message waits for an answer" "tmux or node missing"
 fi
@@ -32688,7 +32691,8 @@ fi
 
 # ── A WORKER STOPPED ON A USAGE LIMIT IS SENT `continue` ONCE ITS RESET HAS PASSED ───────────
 # THE RULES AS A TABLE (test/helpers/limit-resume-check.mjs): the detector over every capture in both
-# directions (the four real limit panes, full width and 30 columns, say so; the other captures, the
+# directions (the four real limit panes, full width and 30 columns, say so, and so do the five with
+# Claude's own menu open over the composer, which is put away before anything is sent; the other captures, the
 # one that quotes the sentence and the expired login say nothing), what is done about one session
 # (the lead, a parked worker, a working one, an owner's scheduled message, no room), a bare reset
 # read from when it was SAID and not from now, one send per limit with an exclusive claim, and an

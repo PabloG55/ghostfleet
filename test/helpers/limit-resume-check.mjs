@@ -20,7 +20,10 @@ const SAID = Date.UTC(2026, 11, 20, 3, 0) / 1000;            // 2026-12-19 22:00
 const RESET = Date.UTC(2026, 11, 20, 3, 20) / 1000;          // 2026-12-19 22:20 EST
 
 // ── the detector, both directions, over every capture there is ─────────────
-const LIMITS = { 'claude-limit-hit.txt': '5h', 'claude-limit-hit-30col.txt': '5h', 'claude-limit-weekly.txt': '7d', 'claude-limit-weekly-30col.txt': '7d',
+// MENUS: 2.1.354 with its own menu open where the composer was. Three widths, a plan with one answer more, and
+// a 5-hour limit, 66 s past its reset.
+const MENUS = { 'claude-limit-menu.txt': '7d', 'claude-limit-menu-60col.txt': '7d', 'claude-limit-menu-30col.txt': '7d', 'claude-limit-menu-credits.txt': '7d', 'claude-limit-menu-past-reset.txt': '5h' };
+const LIMITS = { ...MENUS, 'claude-limit-hit.txt': '5h', 'claude-limit-hit-30col.txt': '5h', 'claude-limit-weekly.txt': '7d', 'claude-limit-weekly-30col.txt': '7d',
   // 2.1.354's name for the same window. Before it was known here the stop was seen and its limit was not named.
   'claude-limit-5-hour-stopped-120col.txt': '5h', 'claude-limit-5-hour-stopped-30col.txt': '5h' };
 for (const [f, lim] of Object.entries(LIMITS)) {
@@ -36,6 +39,7 @@ for (const f of fs.readdirSync(FX).filter(f => f.endsWith('.txt') && !(f in LIMI
 }
 row('silent on every other capture (idle, working, dialogs, sign-ins, quoting, other agents)', 'none', loud.join(',') || 'none');
 row('...and there are enough of them to mean something', 'yes', others >= 150 ? 'yes' : `only ${others}`);
+row('...among them one where Claude has set itself to continue: no second one beside it', 'none', ['claude-limit-continues-itself.txt', 'claude-limit-menu-by-hand.txt'].map(f => (L.limitStop(fx(f), SAID) ? 'matched' : '')).join('') || 'none');
 row('...the one that QUOTES the sentence among them', 'none', L.limitStop(fx('claude-idle-quoting-limit.txt'), SAID) ? 'matched' : 'none');
 row('...and the one that quotes it in its new words', 'none', L.limitStop(fx('claude-idle-quoting-5-hour-limit.txt'), SAID) ? 'matched' : 'none');
 // Claude's default since 2.1.354: it goes on by itself at the reset, and says so under the limit. A `continue` from here would be a second one.
@@ -119,6 +123,16 @@ row('...nor beside one past its time that waits behind a question', '', sent.joi
 fs.writeFileSync(mark, JSON.stringify({ ...held, at: RESET + 60 })); run(RESET + 460);
 row('...and one that has gone out holds nothing back', 'cf-acme-api/api-fix', sent.join(','));
 fs.rmSync(mark);
+// CLAUDE'S OWN MENU stands over the composer. It is put away, the composer read again, and only an empty one is sent to.
+const weekly = 'claude-limit-menu.txt', WSAID = Date.UTC(2026, 11, 27, 11, 15) / 1000, WRESET = Date.UTC(2026, 11, 30, 11, 15) / 1000;
+const boxed = (words) => `  ⎿  You've hit your weekly limit · resets Dec 30 at 6:15am (America/New_York)\n\n${'─'.repeat(60)}\n❯ ${words}\n${'─'.repeat(60)}\n  ? for shortcuts`;
+const atMenu = (now, behind) => { sent.length = 0; let closed = 0; fs.rmSync(path.join(dir, `cf-acme-api.api-fix.limit.resumed.${WRESET}`), { force: true });
+  panes['api-fix'] = fx(weekly); const said = run(now, { clear: () => { closed++; panes['api-fix'] = behind; } }); return [closed, sent.join(','), said.filter(l => /api-fix/.test(l)).join('').replace(/^[^:]*: /, '').replace(/ — .*/, '')].join(' / '); };
+fs.writeFileSync(path.join(dir, 'id-api-fix.json'), JSON.stringify({ session_id: 'id-api-fix', sock: 'cf-acme-api', slot: 'api-fix', status: 'ready', ts: WSAID }));
+row('at its menu before the reset: no key and no word', '0 /  / wait', atMenu(WRESET - 600, boxed('')));
+row('...after it the menu is put away and it is sent `continue`', '1 / cf-acme-api/api-fix / sent "continue"', atMenu(WRESET + 60, boxed('')));
+row('...but not over words the owner left in the box behind the menu', '1 /  / skip', atMenu(WRESET + 60, boxed('wait, first check')));
+row('...nor where the menu stays', '1 /  / skip', atMenu(WRESET + 60, fx(weekly)));
 panes['api-fix'] = fx('claude-idle-quoting-limit.txt');
 run(RESET + 500);
 row('a pane that no longer shows the limit drops the episode', 'none',

@@ -54,6 +54,11 @@ sent to codex goes to its queue, and one to opencode, agy or cursor is refused w
 usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
 worked for a message scheduled from the grid, so the session got both.
 
+**A `continue` sent after a weekly limit arrives.** At a limit that resets more than a day later, Claude Code opens
+a menu and leaves it up past the reset. A message typed there chose "Stop and wait" and was lost, whether you had
+scheduled it, sent it, or left it to the fleet's own `continue`. The menu is now closed first, with the key that
+decides nothing. It never picks an upgrade or extra usage for you.
+
 **An agent could approve another session's request in a narrow window.** Only you may approve what another session
 wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
 a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the

@@ -206,6 +206,11 @@ Enter is an answer. The message waits until you have answered, on every agent, a
 inbox says so once, and the card goes on showing it. `s` with an empty time cancels it, and a new time
 replaces it. The same words scheduled again meanwhile wait only once.
 
+One question is not waited for: Claude Code's own menu at a usage limit ("What do you want to do?", with "Stop
+and wait for limit to reset"). It opens when the reset is more than a day away, or when Claude's own automatic
+continue is off, and it stays up past the reset. The message closes it with Escape, which decides nothing, and
+goes in. It never picks an answer there, since the others change your plan or start to spend.
+
 *Caveat:* fires only if the machine is awake then — for a closed-lid guarantee also run
 `sudo pmset schedule wake "MM/dd/yy HH:mm:ss"`.
 
@@ -1965,6 +1970,9 @@ again. opencode's and cursor's questions have no numbers: use `--key Enter`, the
 other agents have no queue, so it is refused with what they ask, and filed as failed for a sender that nobody
 reads. Claude holds a question back while words are in its box, and its Enter sends the words. `fleet-schedule`
 waits for the answer on every agent ([Scheduling a message](#scheduling-a-message)).
+Claude's own menu at a usage limit is the exception: both commands, and the limit resumer with them, close it
+with Escape first (`lib/limit-menu.mjs`). Typed there, a message was lost, and the send still said `→`. If the
+menu will not close, the message is refused and filed like the rest.
 
 **A delivery that fails is never silent.** `fleet-send` waits for the receipt, prints the
 mod's error and exits 1, and removes a failed receipt once it has reported it. Two senders

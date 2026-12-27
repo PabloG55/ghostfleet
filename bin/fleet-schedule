@@ -105,8 +105,15 @@ _org_refuse() { _refuse "$ORG_DIALOG_WHY"; }
 # on the pane, says so once to the session's lead, and only then types.
 #   Waiting, it can still be cancelled: the grid's cancel, a new time, and a stop all end this process
 # by the pid in the marker, and the marker says `held` so that the card goes on showing it.
+#   ONE MENU IS NOT WAITED FOR, and it is the one a prompt is scheduled for most: Claude's own at a usage
+# limit. Nobody is there to answer it, and it stays up past the reset. It is put away with the key that
+# decides nothing (lib/limit-menu.mjs) and the prompt goes in. Should it stay, it is a question like the rest.
 ONEKEY="$ORG_DIALOG_LIB/one-key.mjs"
+LIMIT_MENU_LIB="$ORG_DIALOG_LIB"
+. "$LIMIT_MENU_LIB/limit-menu.sh" 2>/dev/null || limit_menu_away() { :; }
+_menu_stays=""
 _asks() {                          # what the pane asks, on stdout; 1 when it asks nothing
+  [ -n "$_menu_stays" ] || limit_menu_away "$SOCK" "$SESSION" || _menu_stays=1   # tried once, not every pass
   tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$ORG_DIALOG_LIB/permission-dialog.mjs" --ask 2>/dev/null
 }
 # One of these processes at a time has a claim on the session: 0 when this one has it, 1 when another that
