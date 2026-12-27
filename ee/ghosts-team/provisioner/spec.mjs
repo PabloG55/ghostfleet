@@ -9,6 +9,7 @@
 // are checked again here, so a caller that skipped the server's checks still cannot widen it.
 //
 // docs/ghosts-team.md "1. The provisioner" is the table of why each flag is there.
+import { fileURLToPath } from 'node:url';
 
 export const ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 // Pinned by content: `name@sha256:<digest>`, or the bare image id `sha256:<id>` that build.sh
@@ -24,7 +25,22 @@ export const UID_MIN = 20001, UID_MAX = 21000;
 export const LABEL = 'ghostfleet.team=1';
 export const GATE_PORT = 8790;
 
-export const DEFAULT_LIMITS = Object.freeze({ pids: 512, memory: '2g', cpus: '1', tmp: '512m' });
+// `shm` is /dev/shm, where a browser keeps the pictures its processes hand each other: with Docker's
+// 64 MB a large page's process dies and the page reads as crashed. It counts against `memory`.
+export const DEFAULT_LIMITS = Object.freeze({ pids: 512, memory: '2g', cpus: '1', tmp: '512m', shm: '256m' });
+
+// THE SANDBOX EVERY SPACE RUNS IN IS gVISOR (docs/ghosts-team.md, "What holds a space"): the
+// ghost's own code, and the browser's, meet a kernel of the container's own and not the machine's.
+// There is one name and no other choice in the config. A host without it refuses to start a space
+// (Docker: "unknown or invalid runtime name"), which is the point: falling back to the plain
+// runtime would look like a space that works and be one with a wall missing.
+export const RUNTIME = 'runsc';
+// Docker's own seccomp profile plus the three calls of Chrome's sandbox (space/seccomp.json). Read
+// by the docker command from the release, which root owns.
+export const SECCOMP = fileURLToPath(new URL('../space/seccomp.json', import.meta.url));
+// The name servers, in the one file of the host that a space is given, read-only and the same for
+// everybody (net/firewall.sh writes it and says why).
+export const RESOLV = '/etc/ghostfleet/space-resolv.conf';
 
 const fail = (what) => { throw new Error(`spec: refusing ${what}`); };
 export function checkId(id) { if (typeof id !== 'string' || !ID_RE.test(id)) fail('an id that is not an id'); return id; }
@@ -52,6 +68,9 @@ export function checkLimits(raw = {}) {
   const tmp = /^(\d+)m$/.exec(String(l.tmp));
   if (!tmp || Number(tmp[1]) < 16 || Number(tmp[1]) > 8192) fail('a /tmp size outside 16m..8192m');
   out.tmp = `${tmp[1]}m`;
+  const shm = /^(\d+)m$/.exec(String(l.shm));
+  if (!shm || Number(shm[1]) < 64 || Number(shm[1]) > 2048) fail('a /dev/shm size outside 64m..2048m');
+  out.shm = `${shm[1]}m`;
   return out;
 }
 
@@ -90,9 +109,11 @@ export function containerRun(id, uid, image, token, rawLimits) {
   const n = names(id, uid);
   const l = checkLimits(rawLimits);
   return ['run', '--detach', '--name', n.container, '--hostname', 'ghost',
+    '--runtime', RUNTIME,
     '--user', `${uid}:${uid}`,
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges:true',
+    '--security-opt', `seccomp=${SECCOMP}`,
     '--read-only',
     '--tmpfs', `/tmp:rw,nosuid,nodev,size=${l.tmp}`,
     '--tmpfs', '/run:rw,nosuid,nodev,noexec,size=16m',
@@ -101,6 +122,10 @@ export function containerRun(id, uid, image, token, rawLimits) {
     // the rig: the image's /home/ghost (root, 0755) undid volumeInit's chown and 0700, and the
     // space could not write its own home and restarted forever.
     '--mount', `type=volume,src=${n.volume},dst=/home/ghost,volume-nocopy`,
+    '--mount', `type=bind,src=${RESOLV},dst=/etc/resolv.conf,readonly`,
+    '--shm-size', l.shm,
+    // What the space prints is its log, on the disk everybody shares: two files of 5 MB each.
+    '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2',
     '--pids-limit', String(l.pids),
     '--memory', l.memory, '--memory-swap', l.memory,
     '--cpus', l.cpus,
@@ -128,4 +153,4 @@ export function containerAddress(id, uid) {
 // reads containerRun's output against this list, so an edit that adds one goes red.
 export const FORBIDDEN = [/^--privileged/, /^--cap-add/, /docker\.sock/, /^--device/, /^--pid$/, /^--net(work)?=host$/,
   /^-v$/, /^--volume/, /seccomp=unconfined/, /apparmor=unconfined/, /^--userns=host$/, /^--security-opt=?label=disable/,
-  /^--sysctl/, /^--group-add/, /^--uts$/, /^--ipc=host$/];
+  /^--sysctl/, /^--group-add/, /^--uts$/, /^--ipc=host$/, /^--runtime=/];

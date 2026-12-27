@@ -12,7 +12,8 @@ umask 077
 H=/home/ghost
 SRC=/opt/ghostfleet-home
 RT=.local/libexec/ghostfleet
-stamp() { cat /opt/ghostfleet/package.json /opt/ghostfleet/ee/ghosts-team/space/Dockerfile 2>/dev/null | cksum | cut -d' ' -f1; }
+# build.sh's sum of everything the image was made from; an image made without build.sh has none.
+stamp() { cat /opt/ghostfleet/.space-image 2>/dev/null || cat /opt/ghostfleet/package.json /opt/ghostfleet/ee/ghosts-team/space/Dockerfile 2>/dev/null | cksum | cut -d' ' -f1; }
 
 if [ ! -e "$H/.ghostfleet-space" ]; then
   cp -a "$SRC/." "$H/"

@@ -1,22 +1,60 @@
 # ee/ghosts-team/space/Dockerfile: one person's space. Under the ghostfleet Team License (ee/LICENSE).
 #
 # Built on the VM by build.sh, which prints the resulting image id; the provisioner runs that
-# id and nothing else (docs/ghosts-team.md, "3. The space"). The base is pinned by digest, and
-# so is the claude CLI's version, so two builds from one release differ only by what apt hands
-# out that day.
-FROM node:22-slim@sha256:43ac6c60b8f89723f746e8a92ce91abd5017e627ce1ddfe4238355d3a30b772c
+# id and nothing else (docs/ghosts-team.md, "3. The space"). The base is pinned by digest, the
+# claude CLI by its version, and the browser by its version and its checksum, so two builds from
+# one release differ only by what apt hands out that day.
+#
+# TO MOVE A PIN, move it here and run ee/ghosts-team/test/isolation-rig.sh: Connect Claude reads
+# the program's own screen (login.mjs), and the browser's sandbox needs what seccomp.json allows,
+# so a new version of either can stop working without a single error in the build.
+FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 
-ARG CLAUDE_CODE_VERSION=2.1.336
+# The browser a ghost uses: Chrome for Testing, Google's own build of Chrome that never updates
+# itself, for both processors. Not Debian's chromium, whose version is whatever the archive holds
+# on the day of the build.
+FROM base AS chrome
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256_ARM64=e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d
+ARG CHROME_SHA256_X64=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates unzip \
+ && case "$(uname -m)" in \
+      aarch64) p=linux-arm64; sum="$CHROME_SHA256_ARM64" ;; \
+      x86_64) p=linux64; sum="$CHROME_SHA256_X64" ;; \
+      *) echo "no browser is pinned for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/${p}/chrome-${p}.zip" \
+ && echo "${sum}  /chrome.zip" | sha256sum -c - \
+ && unzip -q /chrome.zip -d /unpacked && mkdir -p /opt/google && mv "/unpacked/chrome-${p}" /opt/google/chrome \
+# Its setuid helper is the older of Chrome's two sandboxes. No file here may raise privileges, so
+# it could never work, and a browser that found it would try it first.
+ && rm -f /opt/google/chrome/chrome_sandbox /opt/google/chrome/chrome-sandbox /chrome.zip
+
+FROM base
+ARG CLAUDE_CODE_VERSION=2.1.354
 
 # What a ghost's session and the fleet underneath it need. No sudo, no compiler, no ssh server.
+# The second line is what the browser links against, and two fonts: Liberation, which stands in for
+# the faces most pages name, and the emoji. A page in Chinese, Japanese or Korean shows boxes: the
+# fonts for those three are larger than everything else on this line together.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tmux git jq curl ca-certificates procps less \
+      libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libexpat1 libgbm1 \
+      libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 \
+      libxfixes3 libxkbcommon0 libxrandr2 fonts-liberation fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
 
+# /opt/google/chrome/chrome is one of the places the engine already looks (lib/browser.mjs), so
+# nothing has to name it: a variable would have to survive every shell between here and a ghost.
+COPY --from=chrome /opt/google/chrome /opt/google/chrome
+
 # The ghostfleet runtime, read-only like the rest of /.
 COPY runtime/ /opt/ghostfleet/
+
+# This is a person's space, for lib/space.mjs. On the root filesystem, so nothing inside removes it.
+RUN echo "ghostfleet space" > /etc/ghostfleet-space && chmod 0444 /etc/ghostfleet-space
 
 # install.sh runs ONCE, here, exactly as on anyone's machine, with HOME=/home/ghost: it stages
 # the runtime into ~/.local/libexec/ghostfleet and wires the hooks and the MCP server into

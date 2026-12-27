@@ -163,11 +163,14 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   for (const seq of [['--user', `${uid}:${uid}`], ['--cap-drop', 'ALL'], ['--security-opt', 'no-new-privileges:true'],
     ['--read-only'], ['--pids-limit', '512'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
     ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
-    ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1']])
+    ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'runsc'], ['--shm-size', '256m'],
+    ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2']])
     assert.ok(has(...seq), `missing ${seq.join(' ')}`);
   assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');
   for (const a of run) for (const f of S.FORBIDDEN) assert.ok(!f.test(a), `forbidden ${a}`);
-  assert.equal(run.filter(a => a === '--mount').length, 1, 'the volume is its only mount');
+  assert.deepEqual(run.filter((a, i) => run[i - 1] === '--mount'), ['type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy',
+    'type=bind,src=/etc/ghostfleet/space-resolv.conf,dst=/etc/resolv.conf,readonly'], 'the volume and that one file, read-only, are its only mounts');
+  assert.equal(run.filter(a => a === '--runtime').length, 1, 'one runtime, and never a second that would win');
   assert.equal(run.filter(a => a === '--tmpfs').length, 2);
   // The bridge is named for the firewall's match.
   const net = dockerLog().find(a => a[0] === 'network' && a[1] === 'create');
@@ -187,7 +190,7 @@ test('the config refuses an image that is not pinned by digest, and limits that 
   // The bare image id is what build.sh prints and the installer writes.
   fs.writeFileSync(f, JSON.stringify({ ...base, image: 'sha256:' + 'a'.repeat(64) }));
   assert.equal(loadConfig(f).image, 'sha256:' + 'a'.repeat(64));
-  for (const limits of [{ pids: 0 }, { pids: -1 }, { memory: '0' }, { memory: '200g' }, { cpus: 0 }]) {
+  for (const limits of [{ pids: 0 }, { pids: -1 }, { memory: '0' }, { memory: '200g' }, { cpus: 0 }, { shm: '0m' }, { shm: '4g' }]) {
     fs.writeFileSync(f, JSON.stringify({ ...base, limits }));
     assert.throws(() => loadConfig(f), /refusing/, JSON.stringify(limits));
   }

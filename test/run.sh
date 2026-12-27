@@ -47704,14 +47704,19 @@ fi
 # accepted by its sender, with no Claude, past the memory gate or its seven days, a declined
 # bundle kept, a rename dropped, a link, a path, a size, a binary or a secret let through, a
 # take-back unaudited, and a share verb a browser could reach through the relay or the gate).
+# image: the pins, the seccomp profile against Docker's own, the build's refusal of a page nobody
+# built, a home taking a new image's runtime, and saved logins off in a space. gate-relay: a space
+# put on the real relay through its gate, two phones paired one after the other and the first put
+# out; watched red with the link asked for over HTTP, which refuses once a passkey exists.
 group "Ghosts for teams: provisioner, gate and relay"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d "$ROOT/ee/team/server" ]; then
   GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
     "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" \
     "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" "$ROOT/ee/ghosts-team/test/first-run.test.mjs" \
-    "$ROOT/ee/ghosts-team/test/share.test.mjs" 2>&1)"
+    "$ROOT/ee/ghosts-team/test/share.test.mjs" "$ROOT/ee/ghosts-team/test/image.test.mjs" \
+    "$ROOT/ee/ghosts-team/test/gate-relay.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 63 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 80 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else
