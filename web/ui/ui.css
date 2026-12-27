@@ -943,6 +943,10 @@ textarea { resize: vertical; }
    and the Requests page's (.fleet-extra h2) made the head of a request 64 px high, against 41 in a chat. */
 .modal header h2 { margin: 0; font-size: 17px; }
 .modal .x { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 16px; }
+/* A read that failed, and the button that asks again (unread.jsx): beside it where there is room, under it where not. */
+.unread { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; }
+.unread p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .unread .btn { min-height: 44px; } }
 /* The machine beside another machine's project, wherever its name is drawn (ProjectName). */
 small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing: 0; }
 /* A FINGER'S X: the icon is 24px and so was the button, a third short of what a thumb can hit

@@ -22,6 +22,8 @@ import { Skeleton, AsOf, useRoom } from './skeleton.jsx';
 import { offersMode, useUiMode, chooseMode, MODES } from './mode.jsx';
 import { reduced } from './motion.js';
 import { UpdateNotice } from './update.jsx';
+import { notRead } from './why.js';
+import { Unread } from './unread.jsx';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
@@ -32,7 +34,7 @@ const RESULT = { ran: 'good', refused: 'bad', changed: 'warn' };
 
 export function Activity() {
   const fleet = useFleet();
-  const { data, error, at, stale } = usePoll(() => fleet.activity(), 5000, [], { key: 'activity' });
+  const { data, error, at, stale, reload } = usePoll(() => fleet.activity(), 5000, [], { key: 'activity' });
   const [who, setWho] = useKept('activity.who', 'all');   // a person picked stays picked when gone back to
   const rows = (data?.rows || []).filter(r => who === 'all' || r.user === who);
   const people = useSlot('activityPeople');
@@ -42,7 +44,7 @@ export function Activity() {
     <div class="page">
       <header class="page-head"><div><h1>{t('activity.title')}</h1><p class="muted">{t('activity.sub')}</p></div></header>
       {people({ who, setWho })}
-      {error ? <p class="err">{error.message}</p> : null}
+      <Unread say={notRead('read.activity', error)} retry={reload} />
       <AsOf at={at} stale={stale} />
       {!data && !error ? <Skeleton shape="rows" n={8} /> : null}
       <div class="log">
@@ -152,7 +154,7 @@ function Hosts({ part }) {
     <section class="panel">
       <h2><Icon name="map" /> {t('settings.hosts')}</h2>
       <div class="stack-room" ref={room.ref} style={room.style}>
-      {error ? <p class="err">{error.message}</p> : null}
+      <Unread say={notRead('read.hosts', error)} retry={reload} />
       {data && !hosts.length ? <p class="muted">{t('settings.hostsNone')}</p> : null}
       {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
       <div class="rows">

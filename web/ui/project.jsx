@@ -15,6 +15,8 @@ import { useKept } from './back.jsx';
 import { back } from './history.js';
 import { leadFirst, sections } from './order.js';
 import { useWake } from './wake.jsx';
+import { notReadProject } from './why.js';
+import { Unread } from './unread.jsx';
 
 // Grouped by what each one asks of a person, in the order it should be looked at.
 const GROUPS = Object.values(worded({
@@ -206,7 +208,7 @@ export function ProjectView({ project, session, tool = null, projects = null }) 
     <header class="page-head proj-head">
       <div>
         <h1 class="name"><ProjectName name={project} /></h1>
-        <p class="muted">{g ? `${t('project.sessions', { n: g.cards.length })} · ${t('project.freeWts', { n: g.free_worktrees?.length || 0 })}` : <SkelLine w="14em" />}</p>
+        <p class="muted">{g ? `${t('project.sessions', { n: g.cards.length })} · ${t('project.freeWts', { n: g.free_worktrees?.length || 0 })}` : error ? '\u00a0' : <SkelLine w="14em" />}</p>
         {/* A tab that is missing for a reason says the reason (the phone: another machine's shell) */}
         {termWhy ? <p class="muted term-why">{termWhy}</p> : null}
       </div>
@@ -236,7 +238,7 @@ export function ProjectView({ project, session, tool = null, projects = null }) 
     </>
   );
 
-  const unread = error && !g ? <p class="err">{t('project.readFailed', { project, why: error.message })}</p> : null;
+  const unread = error && !g ? <Unread say={notReadProject(project, error)} retry={reload} /> : null;
   // Its Queue tab, in place of its sessions. Ahead of a grid that could not be read, which is another
   // read: what waits on the person is still there to answer.
   if (tool === 'queue' && !session) return queues

@@ -16,6 +16,7 @@ import { usePoll, sinceTs, ProjectName } from './ui.jsx';
 import { Led } from './fleet.jsx';
 import { AsOf } from './skeleton.jsx';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
+import { notRead } from './why.js';
 import { projectTo } from './keyboard.jsx';
 import { t, locale } from './i18n.js';
 import './status.css';
@@ -181,7 +182,7 @@ export function Status({ tab, usage }) {
     const h = setTimeout(reload, READING_MS);
     return () => clearTimeout(h);
   }, [d, reading]);
-  return <PhoneScreen title={t('state.title')} error={error} loading={loading} skeleton="rows" class="st-page">
+  return <PhoneScreen title={t('state.title')} error={notRead('read.status', error)} retry={reload} loading={loading} skeleton="rows" class="st-page">
     <AsOf at={at} stale={stale} />
     {d ? <>
       <Strip d={d} usage={usage} />

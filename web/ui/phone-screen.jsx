@@ -6,6 +6,7 @@ import { t } from './i18n.js';
 import { STATUS, StatusPill } from './ui.jsx';
 import { Led } from './fleet.jsx';
 import { Skeleton } from './skeleton.jsx';
+import { Unread } from './unread.jsx';
 import './phone-screens.css';
 export const joinMeta = (...parts) => parts.map(p => p == null ? '' : String(p).trim()).filter(Boolean).join(' · ');
 export function CardStatePill({ status, label }) {
@@ -19,15 +20,16 @@ export const sessionRoute = (project, session) => `/p/${encodeURIComponent(proje
 // shape, a drawing of the screen's own, or false for none).
 //   A component of its own because a project's Queue tab waits and fails the same way, under the
 // project's header instead of a title (queue.jsx ProjectQueue).
-export function ScreenRead({ error, loading, children, skeleton = 'cards' }) {
-  return <>{error ? <p class="err" role="alert">{error.message}</p> : null}
+//   `error` is the sentence to say (why.js notRead), never what was thrown; `retry` reads again.
+export function ScreenRead({ error, retry, loading, children, skeleton = 'cards' }) {
+  return <><Unread say={error} retry={retry} />
     {children}{!loading || error || !skeleton ? null : typeof skeleton === 'string' ? <Skeleton shape={skeleton} box={skeleton === 'cards' ? 'extra-grid' : ''} n={3} /> : skeleton}</>;
 }
-export function PhoneScreen({ title, parent = '/', error, loading, children, actions, skeleton = 'cards', class: extra = '' }) {
+export function PhoneScreen({ title, parent = '/', error, retry, loading, children, actions, skeleton = 'cards', class: extra = '' }) {
   useKeys(key => {
     if (!key.ctrl && !key.alt && ['q', '`'].includes(key.k)) { back(parent); return true; }
     return false;
   });
   return <div class={`page fleet-extra ${extra}`}><BackLink parent={parent} /><header class="page-head"><h1>{title}</h1><div class="row wrap">{actions}</div></header>
-    <ScreenRead error={error} loading={loading} skeleton={skeleton}>{children}</ScreenRead></div>;
+    <ScreenRead error={error} retry={retry} loading={loading} skeleton={skeleton}>{children}</ScreenRead></div>;
 }

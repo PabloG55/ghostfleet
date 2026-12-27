@@ -121,6 +121,7 @@ function screen(waiting, act) {
     useFleet: () => ({ act, waiting: async () => waiting }), useKeptReads: () => store,
     usePoll: (_f, _ms, _deps, o) => ({ data: o?.key === 'waiting' ? waiting : null, error: null, loading: false, reload() {} }),
     useSignIns: () => ({ data: null }), ghostWaits: () => [],
+    inTime: (call) => call,          // the limit on a call that never answers is web-faults-check.mjs's to prove
     useState: (v) => [typeof v === 'function' ? v() : v, () => {}], useRef: (v) => ({ current: v }), useEffect() {}, useLayoutEffect() {},
     useStill: () => ({ still: true, take: () => true }), useMoved: () => ({ around: {} }),
     toast: (s, kind) => { if (kind === 'bad') out.push(s); }, t: (k, a) => (a?.why ? `${k}: ${a.why}` : k) };

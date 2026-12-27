@@ -5,6 +5,7 @@ import { useKept } from './back.jsx';
 import { useKeys } from './keyboard.jsx';
 import { usePoll, Btn, ago, onTop, toast } from './ui.jsx';
 import { t } from './i18n.js';
+import { notRead } from './why.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
 const NOTE_MAX = 2000;                    // what the server keeps of one (lib/shots.mjs CAP): the field stops there too
 // WHAT DIFFERS BETWEEN WHAT WAS SENT AND WHAT THAT COMPUTER HAS. "Saved" was said of any answer at all, and a computer
@@ -25,10 +26,10 @@ const commitOf = run => run.commit ? `${run.commit}${run.dirty ? '*' : ''}` : nu
 export const reviewRoute = (host, profile, run) => `/reviews/${[host || '-', profile, run].map(encodeURIComponent).join('/')}`;
 export function Reviews() {
   const fleet = useFleet();
-  const { data, error, loading } = usePoll(() => fleet.reviews(), 5000, [], { key: 'reviews' });
+  const { data, error, loading, reload } = usePoll(() => fleet.reviews(), 5000, [], { key: 'reviews' });
   const [expanded, setExpanded] = useKept('reviews.expanded', []);
   const open = (g, r) => fleet.go(reviewRoute(g.host_key, g.profile, r.id));
-  return <PhoneScreen title={t('phone.reviews')} error={error} loading={loading}>
+  return <PhoneScreen title={t('phone.reviews')} error={notRead('read.reviews', error)} retry={reload} loading={loading}>
     {data === null && !loading && !error ? <p class="empty">{t('phone.reviewsOff')}</p> : null}
     <div class="extra-grid">{(data?.groups || []).map(g => <section key={g.key}>
       <button class={`card extra-card s-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`} onClick={() => open(g, g.latest)}><span class={`pill c-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`}>{g.latest.state?.label}</span><h3>{g.branch || t('phone.noBranch')}</h3><p>{joinMeta(g.project, g.host, data.multi ? g.profile : '')}</p><p class="muted">{joinMeta(t(g.latest.kind === 'recorded' ? 'phone.video' : 'phone.stills'), g.latest.steps == null ? null : t('phone.steps', { n: g.latest.steps }), commitOf(g.latest), g.latest.at ? ago((Date.now() - Date.parse(g.latest.at)) / 1000) : null)}</p></button>
@@ -42,6 +43,7 @@ export function Review({ host = '', profile, run: id }) {
   const fleet = useFleet(), video = useRef(), verdictRow = useRef(null), writer = useRef({ busy:false, dirty:false, timer:0, run:null, verdict:{} });
   const [run, setRun] = useState(null), [error, setError] = useState(null), [save, setSave] = useState(''), [verdict, setVerdict] = useState({}), [bare, setBare] = useState([]);
   const [chapter, setChapter] = useState(0);
+  const [tries, setTries] = useState(0);        // read again, after a read that failed
   // Writes are serialized. A late answer cannot overwrite a newer choice; unmount flushes
   // a pending note using the original run identity, even if another run is now mounted.
   useEffect(() => {
@@ -74,7 +76,7 @@ export function Review({ host = '', profile, run: id }) {
     };
     fleet.review(profile, id, host).then(j => { if (!live) return; w.run = j.run; w.verdict = w.kept = j.run.verdict || {}; setRun(j.run); setVerdict(w.verdict); }, e => { if(live) setError(e); });
     return () => { live = false; w.live = false; clearTimeout(w.timer); w.flush(); };
-  }, [profile, id, host]);
+  }, [profile, id, host, tries]);
   const edit = (fn, delay = 0) => { const w = writer.current; w.verdict = fn(w.verdict); w.dirty = true; setVerdict(w.verdict); setSave(t('phone.saving')); clearTimeout(w.timer); if(delay) w.timer = setTimeout(w.flush, delay); else w.flush(); };
   const seek = n => { const next = Math.max(0, Math.min((run?.steps?.length || 1) - 1, n)); setChapter(next); const step = run?.steps?.[next]; if(video.current && step) video.current.currentTime = step.at ?? step.start ?? step.t ?? 0; };
   const flow = v => edit(x => ({ ...x, flow:{ ...x.flow, v:x.flow?.v === v ? '' : v } }));
@@ -97,7 +99,7 @@ export function Review({ host = '', profile, run: id }) {
     ? verdict.flow?.v === 'approve' ? 'approved' : verdict.flow?.v === 'reject' ? 'rejected' : 'unreviewed'
     : problem ? 'changesNeeded' : unmarked ? 'unreviewed' : flagged ? 'reasonNeeded' : 'approved';
 
-  return <PhoneScreen title={run?.branch || t('phone.review')} parent="/reviews" error={error} loading={!run && !error}>
+  return <PhoneScreen title={run?.branch || t('phone.review')} parent="/reviews" error={!run ? notRead('read.review', error) : error?.body ? error.message : notRead('read.saveFailed', error)} retry={run ? null : () => setTries(n => n + 1)} loading={!run && !error}>
     {run ? <><span class={`pill says c-${gate === 'approved' ? 'green' : ['rejected','changesNeeded'].includes(gate) ? 'red' : 'yellow'}`}>{t(`phone.${gate}`)}</span><p class="muted">{joinMeta(run.project, run.host, profile, run.provenance?.commit)}</p><p role="status">{save}</p>{save === t('phone.saveFailed') ? <Btn onClick={() => writer.current.flush()}>{t('phone.retry')}</Btn> : null}
       {run.kind === 'recorded' ? <div class="stack review-verdict"><video ref={video} class="review-media" src={run.videoSrc} controls playsInline /><div ref={verdictRow} class="row wrap">{['approve','reject'].map(v => <Btn kind={verdict.flow?.v === v ? 'primary' : ''} aria-pressed={verdict.flow?.v === v} onClick={() => flow(v)}>{t(`phone.${v}`)}</Btn>)}</div>{note(t('phone.reviewNote'), verdict.flow?.note, text => edit(x => ({...x, flow:{...x.flow, note:text}}), 700), 'flow')}</div> : <Btn onClick={() => edit(x => ({...x, ...Object.fromEntries(run.steps.filter(s => !x[s.n]?.v).map(s => [s.n,{v:'ok',note:x[s.n]?.note || ''}]))}))}>{t('phone.restOk')}</Btn>}
       {(run.steps || []).map((s,i) => <section class="review-step stack" key={s.n}><h2>{s.n}. {s.name}</h2>{run.kind === 'recorded' ? <Btn onClick={() => seek(i)}>{t('phone.chapter')}</Btn> : <img class="review-media" src={s.src} alt={s.name} />}<p class="muted">{s.url}</p>{(s.notes || []).map((n,j) => <p class="err" key={j}>{typeof n === 'string' ? n : JSON.stringify(n)}</p>)}

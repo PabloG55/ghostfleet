@@ -40165,6 +40165,32 @@ else
   skip "a request reaches a session once" "node missing"
 fi
 
+# A SEND NOBODY ANSWERS, AND A READ THAT FAILED (test/helpers/web-faults-check.mjs, its own server). A request typed to
+# the assistant that got no answer held every request after it, and a Queue answer kept its item off the list, both
+# until a reload; a dozen pages printed "Failed to fetch" or an address with its status. The three minutes are cut to
+# seconds by the page's own timer. The send and Queue rows were red on the client before, but for the calm ones, and
+# the unread rows too. The rows for the head of a window opened from the Queue were already green there: they go red
+# (64 px against 41) with the margin of `.modal header h2` taken out.
+group "phone client: a send with no answer holds nothing up, and a read that failed is said in words"
+if command -v node >/dev/null 2>&1; then
+  WFC="$(mktemp -d "$TEST_RUNS.$$.webfaults.XXXXXX")"
+  node "$ROOT/test/helpers/web-faults-check.mjs" > "$WFC/out" 2> "$WFC/err"
+  wfcrc=$?
+  if grep -q '^#SKIP' "$WFC/out" 2>/dev/null; then
+    skip "a send with no answer and a failed read" "no chrome to run the client in"
+  else
+    is "web-faults-check ran"           "0" "$wfcrc"
+    is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 140 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$WFC/out"
+  fi
+  rm -rf "${WFC:?}"
+else
+  skip "a send with no answer and a failed read" "node missing"
+fi
+
 # ── what an agent is doing, step by step ─────────────────────────────────────────────────
 # "Lets add steps here to know that is doing smth": the chat said only that it was working, with
 # the ship. Now the ship's row says the step and its number while a turn runs, and each answer

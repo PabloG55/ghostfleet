@@ -6,6 +6,8 @@ import { useState, useRef, useEffect } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import './automations.css';
 import { Btn, Confirm, usePoll, clock, toast } from './ui.jsx';
+import { notRead } from './why.js';
+import { Unread } from './unread.jsx';
 import { Skeleton, AsOf } from './skeleton.jsx';
 import { Select } from './select.jsx';
 import { ACTIONS, EVENTS, STATES, DAY_NAMES, SCOPES, TEMPLATES, blankTrigger, blankStep, describeTrigger, describeStep, everyWords } from './automations-model.js';
@@ -64,7 +66,7 @@ export function Automations({ ctx, projects, id }) {
         <Btn kind="primary" icon="plus" onClick={() => ctx.go('/automations/new')}>{tr('project.new')}</Btn>
       </header>
       {/* 404 is a server without automations (the phone's daemon with the switch off), not a fault. */}
-      {error ? (error.status === 404 ? <p class="muted">{tr('app.notHere')}</p> : <p class="err">{error.message}</p>) : null}
+      {error ? (error.status === 404 ? <p class="muted">{tr('app.notHere')}</p> : <Unread say={notRead('read.automations', error)} retry={reload} />) : null}
       {fresh.length ? (
         <section class="notices">
           {fresh.map(n => <div key={n.id} class={`notice k-${n.kind}`}><span class="when">{clock(n.at)}</span> {n.text}</div>)}
@@ -186,7 +188,7 @@ function Editor({ ctx, projects, data, error, id, onSaved }) {
   useEffect(() => { if (!draft && (fresh || existing)) setDraft(existing ? structuredClone(existing) : tpl ? tpl.build() : blank()); }, [existing, id]);
   const admin = people && !!data?.me?.admin;
   const readOnly = existing && !existing.editable;
-  if (error) return <div class="page"><BackLink parent="/automations" /><p class="err" role="alert">{error.message}</p><Btn onClick={onSaved}>{tr('phone.retry')}</Btn></div>;
+  if (error) return <div class="page"><BackLink parent="/automations" /><Unread say={notRead('read.automations', error)} retry={onSaved} /></div>;
   if (!draft || !data) return <div class="page">{data ? <p class="muted">{tr('phone.autos.notFound')}</p> : <Skeleton shape="rows" n={4} />}</div>;
   const set = (patch) => setDraft(d => ({ ...d, ...patch }));
   const setTrigger = (patch) => setDraft(d => ({ ...d, trigger: { ...d.trigger, ...patch } }));

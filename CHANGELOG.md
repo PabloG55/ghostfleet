@@ -62,6 +62,12 @@ that look fails nothing is sent, and it says so. A request made, placed or ticke
 is no longer undone, and "clear" takes away only the answered ones you were looking at.
 And a project clicked at the moment the page beside the list was changing did nothing; the click counts now.
 
+**A send that never answers no longer holds up the ones after it.** On a line that died, a request typed to the
+assistant could wait for ever, and every request after it waited behind it until the page was reloaded; an answer in
+the Queue stayed off the list the same way. After three minutes it is now said that nobody knows whether it arrived.
+Nothing is sent again by itself: you give the request its place again, or answer the item again, and it is looked
+for there first.
+
 **The assistant leaves the page alone unless you just asked for something.** It opened any session of the last
 project that started to work, hours after your last request, in the middle of a sentence or from under a question
 that waited for you. It does so now only in the quarter of an hour after a request, and never then. On a phone, a
@@ -86,6 +92,10 @@ a project that is on the map, under its name: it used to stay over nothing once 
 
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
+
+**So do the other pages.** Activity, the paired machines in Settings, Automations, Ghosts, a project's page, the
+Queue, held items, reviews, Status and Search printed the same raw text. Each now says what it could not read and
+why, with a Try again button, and so do Stacks.
 
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in

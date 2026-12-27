@@ -16,7 +16,7 @@ import { STATUS, statusOf } from './ui.jsx';
 import { voiceStatus, voiceBackend, listenLocal, listenBrowser, browserCanHear, speak, stopSpeaking, warmVad, PAUSES,
          unlockSpeech, voiceMissing, chooseDictation, dictationChosen } from './voice.js';
 import { command } from './resolve.js';
-import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
+import { arrivedAt, lookFailed, inTime, LIMIT_MS, SKEW_S } from './sent.js';
 import { whyRead } from './why.js';
 import { typingIn } from './keys.js';
 // `t` is a task or a transcript all through this file, so the words come in as `tr`.
@@ -69,7 +69,9 @@ const go = (to) => ctx?.go(to);
 // it was the page behind them already. A page the assistant opens by itself leaves them: the talk goes on.
 export const visit = (to) => { go(to); ctx?.show?.(); };
 // The adapter, or nothing yet: a call made before bind() fails like any call to a server that is down.
-const api = new Proxy({}, { get: (_, k) => ctx?.fleet?.[k] || (() => Promise.reject(new Error(tr('agent.noServer')))) });
+//   EVERY CALL HAS A TIME LIMIT (sent.js inTime). Requests are decided one behind another, so one call that was never
+// answered held every request after it, until the page was reloaded.
+const api = new Proxy({}, { get: (_, k) => (ctx?.fleet?.[k] ? (...a) => inTime(ctx.fleet[k](...a)) : () => Promise.reject(new Error(tr('agent.noServer')))) });
 
 // What the lead is told along with the words, so it answers in a way that reads aloud well, in
 // the person's language, and treats a big ask as work to hand out rather than to do in its own turn.
@@ -183,11 +185,10 @@ export function submit(text, voice = false) {
 //   FOR AS LONG AS THE LIST TAKES IT TO BE ON ITS WAY, and no longer (STUCK_S in tasks.js, and the team server's).
 // A send has no time limit, so one whose line died may never answer. The list asks again after three minutes, and
 // held until the answer, the tap on a button that looked ready did nothing: the request was never sent.
-const ON_ITS_WAY_MS = 180e3;
 const placing = new Map();     // task id -> when its last try began
 export async function place(task, project) {
   const began = Date.now();
-  if (began - (placing.get(task.id) ?? -Infinity) < ON_ITS_WAY_MS) return;
+  if (began - (placing.get(task.id) ?? -Infinity) < LIMIT_MS) return;
   placing.set(task.id, began);
   // One that failed on its way to this same place may have got there, and only its answer was lost: it goes to the
   // session it was for, and is looked for there from when it was first sent.

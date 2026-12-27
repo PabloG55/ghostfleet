@@ -43,4 +43,14 @@ export async function arrivedAt(fleet, project, session, words, { since, seen = 
     before = next;
   }
 }
+// A SEND HAS NO TIME LIMIT, and nor has a read: one whose line died may never be answered, and whatever waits on it
+// waits until the page is reloaded. Past three minutes, as long as a request is taken to be on its way (web/src/
+// tasks.js STUCK_S, and the team server's), it is given up on as one whose answer was lost (`unconfirmed`). Nothing
+// is sent again for that, and an answer that still comes is not listened to.
+export const LIMIT_MS = 180e3;
+export function inTime(call) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error(t('chat.offline')), { unconfirmed: true })), LIMIT_MS); });
+  return Promise.race([call, late]).finally(() => clearTimeout(timer));
+}
 export const lookFailed = (e) => t('look.failed', { why: whyRead(e) });

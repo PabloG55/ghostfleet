@@ -32,8 +32,9 @@ import { GhostWaitCard, WaitsAway } from './ghosts.jsx';
 import { ghostWaits, awayHosts } from './ghost-waits.js';
 import { ALL, GHOSTS, projectKey, itemProject, projectChips, projectShare, countedSignIns, stoppedIn, stoppedChips, ghostProjects, readChoice, keepChoice } from './queue-filter.js';
 import { Icon } from './icon.jsx';
-import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
+import { arrivedAt, lookFailed, inTime, SKEW_S } from './sent.js';
 import { t } from './i18n.js';
+import { notRead } from './why.js';
 import { PhoneScreen, ScreenRead, joinMeta } from './phone-screen.jsx';
 export const replyText = (row, text) => `Re your ledger item ${row.id}: "${row.text}"\n\n${String(text || '').trim()}`;
 const yours = (r) => r.state === 'question' || r.state === 'waiting';
@@ -95,6 +96,8 @@ export function useQueue(live = true) {
   // delivered, so it is said as that and not as a failure; and the same words given again are looked for in
   // the session first (sent.js): there already, only the item is marked. A look that fails sends and marks
   // nothing. True when it went and the list agrees.
+  //   NOR FOR EVER: a call never answered kept its item off the list until the page was reloaded. Past the limit
+  // (sent.js inTime) it is one with no answer, and the card comes back.
   const answer = async (r, said, option) => {
     if (sending(r)) return false;
     const session = r.session || 'master', key = keyOf(r), typed = draft(r).typed;
@@ -105,10 +108,10 @@ export function useQueue(live = true) {
     const prompt = replyText(r, said), lost = lostIn(store), it = `${key} ${prompt}`, now = Math.floor(Date.now() / 1000);
     let there = 0;
     if (lost.has(it)) {
-      try { there = await arrivedAt(fleet, itemProject(r), session, prompt, { since: lost.get(it) - SKEW_S }); }
+      try { there = await inTime(arrivedAt(fleet, itemProject(r), session, prompt, { since: lost.get(it) - SKEW_S })); }
       catch (e) { return back(lookFailed(e)); }
     }
-    try { if (!there) await fleet.act('fleet_send', { project: itemProject(r), session, prompt }); }
+    try { if (!there) await inTime(fleet.act('fleet_send', { project: itemProject(r), session, prompt })); }
     catch (e) {
       if (e.unconfirmed && !lost.has(it)) lost.set(it, now);
       return back(t(e.unconfirmed ? 'phone.answerUnconfirmed' : 'phone.answerFailed', { why: e.message }));
@@ -116,7 +119,7 @@ export function useQueue(live = true) {
     lost.delete(it);
     let marked = true;
     if (yours(r)) {
-      try { await fleet.act('fleet_ledger', { project: itemProject(r), session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said }); }
+      try { await inTime(fleet.act('fleet_ledger', { project: itemProject(r), session, verb: 'answer', id: String(r.id), ...(option ? { option: option.key } : {}), text: said })); }
       // Sent and not marked: words stay, to be read again. An option's button would only say it twice.
       catch (e) { toast(t('phone.answerNotMarked', { why: e.message }), 'bad'); marked = !!option; }
       if (marked) answeredIn(store).set(key, { text: r.text, at: Date.now() });
@@ -144,7 +147,7 @@ const GhostsLost = () => <p class="waits-away muted" role="status"><Icon name="w
 
 export function Queue() {
   const q = useQueue();
-  const { data, error, loading, has, team, items, logins, stopped, disk, waits, chips, read } = q;
+  const { data, error, loading, reload, has, team, items, logins, stopped, disk, waits, chips, read } = q;
   const total = items.length + logins.length + stopped.length + disk.length + waits.length;
   // A CHOICE WITH NOTHING LEFT IS ALL, and is forgotten: kept, the next item of that project would
   // take the list away from somebody reading all of it. Only once its own read has answered, so a
@@ -164,7 +167,7 @@ export function Queue() {
   const shownLogins = on === ALL ? logins : logins.filter(r => projectKey(r) === on);
   const shownStopped = on === ALL ? stopped : stoppedIn(stopped, r => projectKey(r) === on);
   const shownDisk = on === ALL ? disk : [];
-  return <PhoneScreen title={t('phone.queue')} error={error} loading={loading}>
+  return <PhoneScreen title={t('phone.queue')} error={notRead('read.waiting', error)} retry={reload} loading={loading}>
     {total ? <Chips chips={chips} all={total} ghosts={waits.length} on={on} onPick={pick} />
       // Its room while nothing has answered yet: the cards' skeleton is under it, and would be pushed down.
       : !read && !error ? <div class="chips queue-chips sk-chips" aria-hidden="true">{[3, 4, 5].map(w => <span key={w}><i class={`sk-bar w${w}`} /></span>)}</div> : null}
@@ -192,7 +195,7 @@ export function ProjectQueue({ q, project, share }) {
   // The ghosts' own project, by the read when there is one, else by the name it has unless it was given
   // another (lib/ghosts.mjs projectName).
   const lost = !!q.team.error && (name === 'ghosts' || ghostProjects(q.team.data).has(project));
-  return <section class="fleet-extra project-queue" aria-label={t('phone.queue')}><ScreenRead error={q.error} loading={!share.ready}>
+  return <section class="fleet-extra project-queue" aria-label={t('phone.queue')}><ScreenRead error={notRead('read.waiting', q.error)} retry={q.reload} loading={!share.ready}>
     {share.ready ? <QueueList q={q} rows={share.rows} waits={share.waits} logins={share.logins} stopped={share.stopped}>
       {!share.n && !away.length && !lost ? <p class="empty">{t('phone.nothingWaitingProject')}</p> : null}
       {lost ? <GhostsLost /> : null}

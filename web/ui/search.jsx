@@ -7,6 +7,7 @@ import { usePoll, Btn, StatusPill, splitAddr } from './ui.jsx';
 import { t } from './i18n.js';
 import { PhoneScreen, joinMeta, sessionRoute } from './phone-screen.jsx';
 import { Skeleton, SkelLine } from './skeleton.jsx';
+import { whyRead, notRead, notReadProject } from './why.js';
 export function SearchInput({ value, onChange, onOpen, inputRef }) {
   const fleet = useFleet();
   return <form class="extra-search" role="search" onSubmit={e => { e.preventDefault(); onOpen ? onOpen() : fleet.go(`/search?q=${encodeURIComponent(value || '')}`); }}>
@@ -17,7 +18,7 @@ export function Search({ query = '' }) {
   const fleet = useFleet(), field = useRef();
   const [openError, setOpenError] = useState(null);
   const [q, setQ] = useKept('search.query', query);
-  const { data, error, loading } = usePoll(() => fleet.screenProjects(), 15000, [], { key: 'screenProjects' });
+  const { data, error, loading, reload } = usePoll(() => fleet.screenProjects(), 15000, [], { key: 'screenProjects' });
   // ONE GRID PER PROJECT IS THE DEAREST READ THERE IS (a fleet-grid run each, on the daemon), and
   // this asked for all of them every 5 s — and again whenever the project list was re-read, because
   // the list's OBJECT was a dependency and every poll makes a new one: each of those emptied the
@@ -31,7 +32,7 @@ export function Search({ query = '' }) {
   // The answer says WHICH projects it is for, and whether there was anything to look for. The render in which the list lands still holds the
   // answer to "no projects" from before it, and for that one frame nothing was waiting: the
   // skeleton left, the page closed up, and it came back when the reads for the new list began.
-  const { data: got, error: gridError } = usePoll(async () => ({ asked, list: !q.trim() ? [] : await Promise.all(wanted.map(async p => { try { return { project:p,...await fleet.grid(p.name) }; } catch(error) { return { project:p,cards:[],error }; } })) }), 15000, [names, !!q.trim()]);
+  const { data: got, error: gridError, reload: regrid } = usePoll(async () => ({ asked, list: !q.trim() ? [] : await Promise.all(wanted.map(async p => { try { return { project:p,...await fleet.grid(p.name) }; } catch(error) { return { project:p,cards:[],error }; } })) }), 15000, [names, !!q.trim()]);
   const grids = got && got.asked === asked ? got.list : null;
   const gridLoading = !grids && !gridError;
   const needle = q.trim().toLocaleLowerCase();
@@ -42,12 +43,17 @@ export function Search({ query = '' }) {
     try {
       if (p.canPrompt === false) { const g = await fleet.grid(p.name); fleet.go(sessionRoute(p.name, g.cards?.find(c => c.lead)?.name)); return; }
       const r = await fleet.lead(p.name); fleet.go(sessionRoute(p.name, r.session || r.lead || 'master'));
-    } catch (e) { setOpenError(e); }
+    } catch (e) { setOpenError({ e, p }); }
   };
   const first = () => projects.length ? openProject(projects[0]) : sessions.length ? fleet.go(sessionRoute(sessions[0].project.name, sessions[0].card.name)) : null;
   useEffect(() => { field.current?.focus(); }, []);
   useKeys(key => { if (!key.ctrl && !key.alt && key.k === '/') { field.current?.focus(); return true; } return false; });
-  return <PhoneScreen title={t('phone.search')} error={openError || error || gridError || grids?.find(g => g.error)?.error} loading={loading || (!!needle && gridLoading)}
+  // An open that was refused says why in the server's words; one with no answer, or only a status, in ours.
+  const unopened = openError && t('project.leadFailed', { why: openError.e.status || openError.e.name === 'OfflineError' ? whyRead(openError.e) : openError.e.message });
+  const failed = grids?.find(g => g.error);
+  const [say, retry] = unopened ? [unopened, () => openProject(openError.p)] : error ? [notRead('read.projects', error), reload]
+    : gridError ? [notRead('phone.sessionsUnread', gridError), regrid] : failed ? [notReadProject(joinMeta(...splitAddr(failed.project.name)), failed.error), regrid] : [''];
+  return <PhoneScreen title={t('phone.search')} error={say} retry={retry} loading={loading || (!!needle && gridLoading)}
     // Two waits, one after the other: the projects, then the sessions under them. Each is its own
     // node (the key), so the second is drawn under the projects that replaced the first, rather
     // than being the first one pushed down the page by them.
