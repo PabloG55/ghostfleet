@@ -54,7 +54,7 @@ export function firstThing(r) {
 const Weeks = ({ p }) => {
   const max = Math.max(...p.weeks, 1), end = (i) => new Date((p.at - (p.weeks.length - 1 - i) * 604800) * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
   return <span class="mini" role="img" aria-label={t('state.weeksLabel', { list: p.weeks.map(num).join(', ') })}>
-    {p.weeks.map((v, i) => <span key={i} title={t('state.weekTip', { count: num(v), date: end(i) })}><i class={v ? '' : 'zero'} style={{ height: v ? `${Math.max(8, v / max * 100)}%` : '1px' }} /></span>)}
+    {p.weeks.map((v, i) => <span key={i} title={t('state.weekTip', { n: v, count: num(v), date: end(i) })}><i class={v ? '' : 'zero'} style={{ height: v ? `${Math.max(8, v / max * 100)}%` : '1px' }} /></span>)}
   </span>;
 };
 
