@@ -3263,21 +3263,27 @@ try {
   const deps = { start: async (t, slug) => { starts.push(slug); return { ok: true, text: 'ok' }; }, assertion: () => passkey, passkey: () => passkey };
   const say = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps });
   const st = (slug) => G.list().find(a => a.slug === slug) || {};
+  // Which of two tabs makes it is nobody's to say: each registers the project first, and the one whose command ends first
+  // goes on. So the rows name them by what they were answered: the one that made it, and the other.
+  const twoOpens = async (one, two) => { const r = await Promise.all([one, two]), made = r.find(x => x.json.made) || r[0]; return [made, r.find(x => x !== made)]; };
   // The same with a session made a ghost between the two (lib/ghost-links.mjs), whose name is taken from then on: on a home
   // of its own, since it is the first open that is looked at.
   { const at = { HOME: process.env.HOME, CLAUDE_FLEET_GHOSTS_HOME: process.env.CLAUDE_FLEET_GHOSTS_HOME }, between = path.join(tmp, 'between');
     fs.mkdirSync(path.join(tmp, 'home4/.config/ghostfleet'), { recursive: true });
     Object.assign(process.env, { HOME: path.join(tmp, 'home4'), CLAUDE_FLEET_GHOSTS_HOME: between });
     const one = say({});
+    // The first has made the home and waits for its project to be registered; no ghost is there yet.
+    for (const end = Date.now() + 5000; !fs.existsSync(between) && Date.now() < end;) await new Promise(setImmediate);
+    const none = G.list().length;
     fs.writeFileSync(path.join(between, SESSIONS_FILE), JSON.stringify({ lead: { name: 'Ghost', color: 'red', about: '', project: 'acme-api', sock: 'cf-acme', session: 'master', at: 1 } }));
-    const [a, b] = await Promise.all([one, say({})]);
+    const [a, b] = await twoOpens(one, say({}));
     is('setup, opened with none in two tabs and a session made a ghost in between: one ghost, the principal, and it is not the session',
-       [[true, 'ghost'], [false, 'ghost'], [['ghost', true]]], [[a.json.made, a.json.ghost?.slug], [b.json.made, b.json.ghost?.slug], G.list().map(g => [g.slug, g.principal])]);
+       [0, [true, 'ghost'], [false, 'ghost'], [['ghost', true]]], [none, [a.json.made, a.json.ghost?.slug], [b.json.made, b.json.ghost?.slug], G.list().map(g => [g.slug, g.principal])]);
     Object.assign(process.env, at); }
-  const [o1, tie] = await Promise.all([say({}), say({})]), o2 = await say({});
+  const [o1, tie] = await twoOpens(say({}), say({})), o2 = await say({});
   is('setup, opened with none: "Ghost", the principal, the first colour, at its name; nothing started',
      [200, true, 'Ghost', true, 'teal', 'name', []], [o1.status, o1.json.made, o1.json.ghost?.name, st('ghost').principal, st('ghost').color, st('ghost').setup?.step, starts]);
-  is('setup, opened with none in two tabs at the same moment: the second gets the first\'s ghost, not a refusal', [200, false, 'ghost'], [tie.status, tie.json.made, tie.json.ghost?.slug]);
+  is('setup, opened with none in two tabs at the same moment: only one makes it, and the other gets the same ghost, not a refusal', [200, false, 'ghost'], [tie.status, tie.json.made, tie.json.ghost?.slug]);
   is('setup, opened again (a second tab): the same ghost, not a second', [false, 'ghost', 1], [o2.json.made, o2.json.ghost?.slug, G.list().length]);
   is('setup: an answer to another step than the one it waits for is 409, and changes nothing',
      [409, 'teal', 'name'], [(await say({ slug: 'ghost', answer: { step: 'color', color: 'red' } })).status, st('ghost').color, st('ghost').setup?.step]);
