@@ -2095,10 +2095,7 @@ export async function verb(tool, args, assertion = null) {
     }
     // No answer is not a refusal: the call may have run. Marked, so a screen can say which it was.
     catch (e) { throw Object.assign(new OfflineError(String(e && e.message || e)), { unconfirmed: true }); }
-    if (r.status === 401 || r.status === 403) {
-      const b = await r.json().catch(() => null);
-      refused(sent); throw Object.assign(new AuthError('the server refused the verb'), { body: b });
-    }
+    if (r.status === 401 || r.status === 403) { refused(sent); throw Object.assign(new AuthError('the server refused the verb'), { body: await r.json().catch(() => null) }); }
     slid(r);
     // A body that is not JSON is something in between talking, so it carries no `ok` of the server's.
     const j = await r.json().catch(() => ({ text: `HTTP ${r.status}` }));
