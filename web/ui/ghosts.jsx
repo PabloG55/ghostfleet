@@ -34,7 +34,7 @@ import { BackLink } from './back.jsx';
 import { Icon } from './icon.jsx';
 import { useUiMode } from './mode.jsx';
 import { settleHeight } from './motion.js';
-import { t, locale } from './i18n.js';
+import { t, translate, normLang, locale } from './i18n.js';
 import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, PLUGIN_PROMPT, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
@@ -767,15 +767,24 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     const k = `skill-${s.dir}-${s.at}`;
     cards.push({ key: k, at: s.at, event: true, node: <p data-k={k} class="start event muted center">{t('ghosts.event.learned', { name: s.title })}</p> });
   }
+  // WHAT IT LEARNED FROM THE OWNER'S CORRECTIONS (lib/ghost-learn.mjs), one card a day and only for a day that
+  // changed something. Nothing waits on it: the lessons are in use already, and Undo works on any day.
+  const [learnt, setLearnt] = useLessons(g);
+  for (const d of learnt?.days || []) {
+    cards.push({ key: `learn-${d.id}`, row: `learn-${d.id}`, at: d.at, goesOn: true, rev: d.lines.map(l => l.state).join(),
+                 node: <LearnCard key={d.id} g={g} d={d} onAnswered={(v) => { setLearnt(v); onChanged(); }} /> });
+  }
   // A RESTART TO LOAD A CHANGE is one line, the same kind, where it was asked for (lib/ghosts.mjs
   // askReload): that it restarts once it is free, then that it is restarting, then that it did,
   // in that one place. So the chat says why the ghost has what it has now, and that nothing of the
   // conversation went with the old session. All three wordings are drawn and one is seen
   // (ghosts.css .ghost-reload), so a state that wraps where the last did not moves no message.
   const what = (why) => why.map(w => t(`ghosts.reload.${w}`)).join(', ');
+  // One that only loads what it learned is not said: the day's card has said it, and nobody asked for a restart.
+  const said1 = (r) => r.why.some(w => w !== 'lessons');
   const reloads = new Map((g.reloaded || []).map(r => [r.at, 'ghosts.event.reloaded']));
   if (g.reload) reloads.set(g.reload.at, g.reload.now ? 'ghosts.event.reloading' : 'ghosts.event.reloadSoon');
-  for (const r of [...(g.reloaded || []), ...(g.reload ? [g.reload] : [])]) {
+  for (const r of [...(g.reloaded || []), ...(g.reload ? [g.reload] : [])].filter(said1)) {
     const k = `reload-${r.at}`;
     if (cards.some(c => c.key === k)) continue;
     cards.push({ key: k, at: r.at, event: true, node: (
@@ -1304,6 +1313,108 @@ function HoldCard({ g, h, onAnswered, enter = null }) {
         </p>
       )}
     </Said>
+  );
+}
+
+// ── WHAT IT LEARNED (lib/ghost-learn.mjs) ────────────────────────────────────────────────────
+// The answer to a press comes back before the roster is read again, and is drawn until that read says
+// something else.
+function useLessons(g) {
+  const [mine, setMine] = useState(null);
+  const now = JSON.stringify(g.lessons ?? null);
+  return [mine && mine.over === now ? mine.view : g.lessons, (view) => setMine({ over: now, view })];
+}
+// Why a lesson is no longer used, in the words of the list and of the card. One the owner had kept says so.
+const awayWords = (say, l) => say(l.kept && l.why === 'contradicted' ? 'ghosts.learn.away.kept' : `ghosts.learn.away.${l.why}`);
+// ONE DAY'S SUMMARY: each lesson in its own row, with its Keep and Undo beside it, and what was put away with
+// Undo alone. IN THE LANGUAGE THE OWNER WRITES IN, which the reading noted, and not the app's: the lessons
+// themselves are in it.
+function LearnCard({ g, d, onAnswered, enter = null }) {
+  const fleet = useFleet();
+  const say = (k, v) => translate(normLang(d.lang) || locale(), k, v);
+  const [busy, setBusy] = useState('');
+  const box = useSettle(d.lines.map(l => l.state).join());
+  const wait = useStill(d.lines.some(l => l.state === 'open') ? `learn-${d.id}` : null, box);
+  const answer = async (l, act) => {
+    if (busy || !wait.take()) return;
+    setBusy(l.id);
+    try { onAnswered((await fleet.ghostVerb('lesson', onHost(g, { slug: g.slug, id: l.id, do: act }))).lessons); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setBusy(''); }
+  };
+  // Open when this card was first drawn. One answered while it is looked at keeps the room of its line and its
+  // buttons, unseen, with what was done laid over them: nothing under them moves, and the next lesson can be answered at once (useStill waits after a card
+  // that changed its shape). One answered before has no buttons, and no hole where they were.
+  const [asked] = useState(() => new Set(d.lines.filter(l => l.state === 'open').map(l => l.id)));
+  const lead = d.lines.some(l => l.what === 'learned') ? 'ghosts.learn.lead' : 'ghosts.learn.leadAway';
+  return (
+    <Said k={`learn-${d.id}`} who={g.name} ts={d.at} enter={enter} box={box}>
+      <p class="plain">{say(lead)}</p>
+      <ul class="ghost-hold ghost-lessons">
+        {d.lines.map(l => {
+          const acts = l.what === 'learned' ? ['keep', 'undo'] : ['undo'];
+          const done = l.what === 'away' && l.state === 'undone' ? 'back' : l.state;
+          return (
+            <li key={l.id} class={l.state === 'undone' ? (l.what === 'away' ? '' : 'is-away') : l.what === 'away' || l.state === 'away' ? 'is-away' : ''}>
+              <span class="ghost-hold-what">{l.text}</span>
+              <div class="ghost-lesson-row">
+                {l.state === 'open' || asked.has(l.id) ? <div class={`ghost-lesson-ask${l.state === 'open' ? '' : ' is-gone'}`}>
+                  <span class="ghost-hold-why">{l.what === 'learned' ? say('ghosts.learn.new') : awayWords(say, l)}</span>
+                  <span class="ghost-lesson-acts">
+                    {acts.map(k => <Btn key={k} disabled={l.state !== 'open' || busy === l.id} aria-disabled={wait.still ? undefined : 'true'} aria-label={say(`ghosts.learn.${k}One`, { line: l.text })}
+                                        onClick={() => answer(l, k)}>{say(`ghosts.learn.${k}`)}</Btn>)}
+                  </span>
+                </div> : null}
+                {l.state === 'open' ? null : <span class="ghost-hold-why ghost-lesson-end"><Icon name={done === 'kept' || done === 'back' ? 'check' : 'close'} />{say(`ghosts.learn.${done}`)}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {d.setting ? <p class="muted small ghost-lesson-setting">{say('ghosts.learn.setting')}</p> : null}
+    </Said>
+  );
+}
+// The same lessons in Edit: the switch, what is in use, and what was put away lately, each with Undo.
+function LearnList({ g, onChanged }) {
+  const fleet = useFleet();
+  const [v, setV] = useLessons(g);
+  const [busy, setBusy] = useState('');
+  if (!v) return null;
+  const ask = async (id, verb, body, word) => {
+    if (busy) return;
+    setBusy(id);
+    try { setV((await fleet.ghostVerb(verb, { slug: g.slug, ...body })).lessons); toast(t(word), 'good'); onChanged?.(); }
+    catch (e) { toast(e.message || String(e), 'bad'); }
+    finally { setBusy(''); }
+  };
+  const row = (x, line, word) => (
+    <li key={x.id} class={x.why ? 'is-away' : ''}>
+      <span class="ghost-routine-line ghost-skill"><span>{x.text}</span><span class="muted small">{line}</span></span>
+      {x.log ? <Btn kind="ghost-drop" disabled={busy === x.id} aria-label={t('ghosts.learn.undoOne', { line: x.text })}
+                    onClick={() => ask(x.id, 'lesson', { id: x.log, do: 'undo' }, word)}>{t('ghosts.learn.undo')}</Btn> : null}
+    </li>
+  );
+  const day = (x) => t('ghosts.learn.from', { date: dayWords(x.at * 1000) });
+  return (
+    <div class="ghost-learnt">
+      <h3 class="ghost-sub">{t('ghosts.learn.title')}</h3>
+      <label class={`ghost-switch-row${v.on ? ' is-on' : ''}`} for="ghost-sw-learn">
+        <span class="ghost-switch-text"><span>{t('ghosts.learn.switch')}</span><span class="muted small">{t('ghosts.learn.hint')}</span></span>
+        <span class="switch"><input id="ghost-sw-learn" type="checkbox" role="switch" checked={v.on} disabled={busy === 'on'} aria-busy={busy === 'on' ? 'true' : undefined}
+                                    onChange={(e) => {
+                                      const on = e.currentTarget.checked;
+                                      e.currentTarget.checked = v.on;
+                                      ask('on', 'learn', { on }, on ? 'ghosts.learn.onDone' : 'ghosts.learn.offDone');
+                                    }} /><i /></span>
+      </label>
+      {v.list.length || v.away.length ? (
+        <ul class={`ghost-routines${v.on ? '' : ' is-off'}`}>
+          {v.list.map(x => row(x, x.new ? `${t('ghosts.learn.newTag')} · ${day(x)}` : day(x), 'ghosts.learn.undone'))}
+          {v.away.map(x => row(x, awayWords(t, x), 'ghosts.learn.back'))}
+        </ul>
+      ) : <p class="muted ghost-empty">{t('ghosts.learn.empty', { name: g.name })}</p>}
+    </div>
   );
 }
 
@@ -2253,6 +2364,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
                 </ul>
               ) : <p class="muted ghost-empty">{t('ghosts.skills.empty', { name: g.name })}</p>}
             </div>
+            <LearnList g={g} onChanged={onChanged} />
             {keys.length ? (
               <div class="ghost-keys">
                 <h3 class="ghost-sub">{t('ghosts.routines.keys')}</h3>

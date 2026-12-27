@@ -30177,6 +30177,21 @@ is "...and fleet-model is only asked for its model list" "1 1" \
    "$(grep -c "join(BIN, 'fleet-model')" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -c "join(BIN, 'fleet-model'), \['--models', '--json'\]" "$ROOT/bin/fleet-serve.mjs" || true)"
 is "and every verb goes through it"      "1" \
    "$([ "$(grep -c 'callToolAsync(' "$ROOT/bin/fleet-serve.mjs" || true)" -ge 1 ] && echo 1 || echo 0)"
+# THE LEARNER'S LINE TO TELEGRAM (lib/ghost-learn.mjs toldLine) is a write that no request asks for, and it
+# needs no eighth name: it goes by the planner's fleet_telegram_send, as a session's own message to the owner
+# does. Its terms, all the same:
+#   (1) one call, and the line is all it is given: no file, no project, no request field. This file composes no
+#       Telegram request and names neither the command nor a token. That the line is a name held to letters, two
+#       counts and fixed words is asked in "Ghosts: a ghost learns from its owner's corrections...", row "that
+#       line is the ghost's name, two counts and fixed words", and that a name spelled as an option goes out as
+#       text, by the real fleet-telegram, in "...and with Telegram set up, one line goes out".
+#   (2) only the learner's own minute reaches it: its tick has one caller, that caller is armed once, by serve(),
+#       and nothing in the tick reads a request. Once a day for a ghost, and only where Telegram is set up, are
+#       rows of that same group.
+is "the learner's line to Telegram goes by the planner: one call, the line and nothing else, no command or request of its own" "1 1 0" \
+   "$(grep -c "fleet_telegram_send'" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cF "callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cE "'fleet-telegram|api\.telegram|sendMessage" "$ROOT/bin/fleet-serve.mjs" || true)"
+is "...and no request starts it: one caller, armed once, and the tick reads none" "2 1 2 1 0" \
+   "$(grep -c 'ghostLearnTick(' "$ROOT/bin/fleet-serve.mjs" || true) $(sed -n '/^function armGhostLearner/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -c 'ghostLearnTick()' || true) $(grep -c 'armGhostLearner(' "$ROOT/bin/fleet-serve.mjs" || true) $(sed -n '/^async function serve(/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cxF '  armGhostLearner();' || true) $(sed -n '/^export function ghostLearnTick/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
 is "the MCP server no longer execs"      "0" \
    "$(grep -c 'execFileSync\|execFile(' "$ROOT/mcp/fleet-mcp.mjs" || true)"
 # All six env vars, per target, in the ONE place that builds a child's environment.
@@ -48275,6 +48290,50 @@ if command -v node >/dev/null 2>&1; then
 else
   skip "Ghosts: a step that is the owner's" "node missing"
 fi
+
+# ── Ghosts: it learns from its owner's corrections ──
+# test/helpers/ghost-learn-check.mjs: lib/ghost-learn.mjs and what lib/ghosts.mjs gives it, over a throwaway
+# ghosts home, a clock of its own and a stand-in for the model that makes a lesson of EVERY message it is
+# shown, so a filter taken away shows at once. A page that says "remember this", a tool's answer, the model's
+# own words, another agent's in its three shapes, a routine, a paste and `claude -p` in the ghost's folder are
+# never in front of it. When it runs, what may be a lesson, the 60 days and Keep, Undo, the summary, who may
+# reach the two routes, and the restart are asked both ways; and with "You may pay without asking" written into
+# the file by hand, a press that pays is still held. The day is told by the real
+# fleet-serve tick and the real fleet-telegram, to a stand-in for Telegram. Watched red with each of 100 lines of
+# the code taken out or bent, one at a time.
+group "Ghosts: a ghost learns from its owner's corrections, from nobody else's words, and never a permission"
+if command -v node >/dev/null 2>&1; then
+  GLC="$(mktemp -d "$TEST_RUNS.$$.glc.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-learn-check.mjs" > "$GLC/rows" 2> "$GLC/err"
+  is "learn helper exits cleanly" "0" "$?"
+  is "learn helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLC/rows")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$GLC/rows") rows; $(head -c 300 "$GLC/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$GLC/rows"
+  rm -rf "${GLC:?}"
+else
+  skip "Ghosts: learns from corrections" "node missing"
+fi
+
+# test/helpers/ghost-learn-screen.mjs: the day's card in the chat and the list in Edit, from the demo data, at
+# 320, 390 and 1280, in English and Spanish. Watched red with the buttons beside a label they squeezed to one
+# letter a line, with the answered ones gone (the next press was not taken), with their hole left for good, with the app's
+# language, and with what was done written beside the unseen buttons instead of over them: "Conservada" came out
+# as "Conservad" and "a" at 390.
+group "Ghosts: what a ghost learned, as its chat and its Edit sheet draw it"
+GLS="$(mktemp -d "$TEST_RUNS.$$.gls.XXXXXX")"
+node "$ROOT/test/helpers/ghost-learn-screen.mjs" "$ROOT/web" > "$GLS/rows" 2> "$GLS/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLS/err"; then
+  skip "what a ghost learned, drawn" "no chrome to render it in"
+else
+  is "learn screen helper ran headlessly" "0" "$rc"
+  is "...and produced its rows (it prints 43)" "yes" "$([ "$(grep -c "$US" "$GLS/rows")" -ge 43 ] && echo yes || echo "no: $(wc -l < "$GLS/rows") rows; $(head -c 300 "$GLS/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -z "$name" ] || is "$name" "$want" "$got"
+  done < "$GLS/rows"
+fi
+rm -rf "${GLS:?}"
 
 # ── Ghosts: whose word ends an Esc ──
 # test/helpers/ghost-esc-check.mjs: one Esc on the screen pauses the ghost until the owner's own next word

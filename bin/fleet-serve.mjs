@@ -3320,6 +3320,7 @@ async function pushTick() {
     if (filtering) fresh.push(...PA.untoldEvents(news, shown, askWait, { worker, wake: a => PA.leadWake(fleetDirs(), a), now: now(), grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
     else askWait.clear();
   } catch (e) { log('push: asks failed:', e.message); }
+  fresh.push(...learnEvents());
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -3472,6 +3473,44 @@ function armGhostKeeper() {
     ghostKeepTick().then((did) => { if (did && did.length) gridDrop(); })
       .catch(e => log('ghosts: keep failed:', e.message));
   }, 5000).unref();
+}
+
+// ── GHOSTS LEARN FROM THEIR OWNER'S CORRECTIONS (lib/ghost-learn.mjs) ────────────────────────
+// Looked at once a minute, which is a stat per ghost: a reading is due once a day, when its owner has
+// written since the last one, and takes one small model call. What it learned is told in the morning, the way
+// a ghost's answer is: the same push, by the same rules, and one line on Telegram where that is set up, which
+// says there is something to look at and never what. That line goes by the shared planner, as a session's own
+// fleet_telegram_send does: this file runs no command of its own for it, and no request can start it.
+//   RUNG ONCE, NEAR WHEN IT WAS TOLD, OR NOT AT ALL. Kept only while a device is subscribed, and for ten minutes:
+// one subscribed later, or one that could not be reached for days, does not ring for an old morning. The card is
+// in the chat all the same.
+const learnTold = [];
+const LEARN_RING = 600;
+export const learnEvents = () => learnTold.splice(0).filter(x => now() - x.at < LEARN_RING).map(({ at, ...ev }) => ev);
+export function ghostLearnTick(opts = {}) {
+  return ghosts.learnTick({
+    serialize,
+    audit: (row) => auditAppend({ ts: now(), client: 'learner', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
+      by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
+    told: (x) => {
+      let subscribed = false;
+      try { subscribed = allSubs().length > 0; } catch {}
+      if (subscribed) learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock, at: now() });
+      if (!fs.existsSync(path.join(voice.telegramDir(), 'config.json'))) return;
+      callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })
+        .then(r => { if (r.code !== 0) log(`ghosts: the line on Telegram was not sent: ${r.isError ? 'refused' : `exit ${r.code}`}`); }, e => log('ghosts: the line on Telegram was not sent:', e.message));
+    },
+    ...opts,
+  });
+}
+function armGhostLearner() {
+  if (!ghosts.learning()) return;
+  let running = false;
+  setInterval(() => {
+    if (running) return;
+    running = true;
+    ghostLearnTick().then((did) => { if (did.length) gridDrop(); }).catch(e => log('ghosts: learn failed:', e.message)).finally(() => { running = false; });
+  }, 60000).unref();
 }
 
 // /api/pair/accept is the fourth: the host that printed a pairing code has no token for the
@@ -6788,6 +6827,7 @@ const GHOST_SETTING = {
   browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
   // Its own tools' and its own questions': asked by its session on the machine it runs on.
   watch: 'what a ghost watches', 'ask-withdraw': 'a ghost\'s own questions',
+  learn: 'whether a ghost learns from corrections',
 };
 // The deps every ghost route takes, for the client that asked. `pair`: a paired machine's request,
 // whose rows say which machine and which of its clients, and whose passkey that machine checked.
@@ -7834,6 +7874,7 @@ async function serve(argv) {
   armWatchPoller();
   automations.start();
   armGhostKeeper();
+  armGhostLearner();
   // RELAY (above): a link while this machine has joined one, matched to relay.json every two
   // seconds, so a join, a revoke or a leave typed in a terminal reaches it without a restart.
   const relaySrv = relayServer();
