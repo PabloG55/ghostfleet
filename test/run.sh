@@ -32018,6 +32018,66 @@ else
   skip "push workers switch" "node missing"
 fi
 
+# ── A NATIVE APP'S NOTIFICATIONS, THROUGH APPLE: nothing here can reach Apple ──
+# The protocol (lib/apns.mjs) against a stand-in this machine runs, an HTTP/2 server with TLS that
+# verifies the token with the public key and answers what Apple answers: 200, 400, 403, 410, 429,
+# 5xx, a connection dropped before and after the request, a stream refused, silence. Then the rules
+# with no network: which address a send may use, what a key file may be, what is a device token, and
+# the words, held equal to web/src/sw.js by reading them out of it.
+# Watched red by breaking lib/apns.mjs a line at a time until every row had gone red: a token made for each push, a DER signature, a push that may have arrived
+# sent again, a new apns-id on the retry, every 400 taken for a dead device, a refusal said each time,
+# the group's mode bits let through, a test run given Apple's address.
+group "push to a native app: what is asked of Apple, and what each answer does"
+if command -v node >/dev/null 2>&1; then
+  PN="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/apns-check.mjs" > "$PN/out" 2> "$PN/err"
+  is "apns-check ran"                 "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 124 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PN/err") $(tail -3 "$PN/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PN/out"
+  rm -rf "${PN:?}"
+else
+  skip "push to a native app" "node missing"
+fi
+
+# The daemon's half and the terminal's: a real fleet-serve on a throwaway HOME, the settings typed at
+# its command, a device subscribed behind the sign-in, and a session that needs the owner. The last
+# rows read every address the daemon and the command connected to (test/helpers/net-record.cjs) and
+# every file they wrote. Watched red the same way: a request's own bundle id kept, details on by default,
+# a refused key logged each time Apple is asked again, anybody's id opening a session, a dead device taking the others with it, both kinds told
+# on one phone, the key copied into the config, a device token in the log, a connection elsewhere.
+group "push to a native app: a real fleet-serve subscribes a device, tells it once, and names nothing"
+if command -v node >/dev/null 2>&1; then
+  PL="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/apns-live-check.mjs" > "$PL/out" 2> "$PL/err"
+  is "apns-live-check ran"            "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PL/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PL/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PL/err") $(tail -3 "$PL/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PL/out"
+  rm -rf "${PL:?}"
+else
+  skip "push to a native app, live" "node missing"
+fi
+
+# A ghost's held act or question is an alert of its own there. Two real, paired daemons, ghosts on both,
+# the app subscribed on one. The rules are rows of apns-check.mjs; here is what crosses the pairing, what
+# a tap finds, the browser told as before, a restart, and an alert Apple did not take.
+group "push to a native app: a ghost's request is an alert of its own, from here and from a paired machine"
+if command -v node >/dev/null 2>&1; then
+  PG="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/ghost-alerts-live-check.mjs" > "$PG/out" 2> "$PG/err"
+  is "ghost-alerts-live-check ran"    "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PG/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$PG/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PG/err") $(tail -3 "$PG/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PG/out"
+  rm -rf "${PG:?}"
+else
+  skip "push to a native app, ghosts" "node missing"
+fi
+
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
 # THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
 # absence and per surface, the card's order, window and links, and the daemon's push decision —
