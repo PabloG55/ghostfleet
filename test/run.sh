@@ -11019,7 +11019,10 @@ fi
 # A PERMISSION MODE IS NOT A TOOL CALL (lib/mode-keys.mjs). Shift+Tab moves an idle session to the next mode, and
 # "ctrl+x y" allows what its sandbox has just stopped; fleet-answer sent both for any agent, since no dialog was
 # open. The spellings are checked against what the tmux of this run really sends for each: the pane writes down
-# its bytes, and a spelling is refused exactly when they are one of the two keys. Then the verb, on a pane that is
+# its bytes. None that comes out as one of the two keys may be sent, on any tmux. One that does not is not refused,
+# but for a name this tmux does not know: 3.4 has no S-BTab, C-S-x or S-C-x and types the name out letter by
+# letter, where 3.7b presses the key, and the guard cannot tell which tmux will read it. (Of 638 spellings, 117 are
+# one of the keys on 3.7b and 47 on 3.4, and none of those is let through.) Then the verb, on a pane that is
 # idle, and with the reader gone. That the setting for tool calls does not matter is a row of the group above.
 group "fleet-answer sends no key that changes a permission mode, unless a person says so"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
@@ -11033,13 +11036,19 @@ JS
   # The log once it has stopped growing, emptied for the next.
   mk_got() { local a="" b="" i=0; while [ "$i" -lt 30 ]; do sleep 0.05; b="$(cat "$MK/log")"; [ -n "$b" ] && [ "$a" = "$b" ] && break; a="$b"; i=$((i+1)); done; : > "$MK/log"; printf '%s' "$b"; }
   mk_is() { node "$ROOT/lib/mode-keys.mjs" "$@" >/dev/null 2>&1; case $? in 21) printf refused ;; 20) printf sent ;; *) printf unknown ;; esac; }
-  off=""; mk_n=0
+  let_by=""; over=""; mk_n=0
   for k in BTab btab S-BTab M-BTab C-x c-x C-X ^X ^x C-S-x S-C-x M-C-x 0x18 Tab C-i Enter Escape Up Down Space BSpace x X M-x 1 y 0x78 C-c C-o C-r C-z F1 BackTab C-Tab; do
     tmux -L cf-modekey send-keys -t w1 "$k"; b="$(mk_got)"; want=sent
     case "$b" in "") want="no bytes" ;; *18*|*1b5b5a*) want=refused ;; esac
-    [ "$(mk_is --key "$k")" = "$want" ] || off="$off $k($b)"; mk_n=$((mk_n+1))
+    said="$(mk_is --key "$k")"; mk_n=$((mk_n+1))
+    case "$want:$said" in
+      "$want:$want") ;;
+      sent:refused) [ "${#k}" -gt 1 ] && [ "$b" = "$(printf '%s' "$k" | command od -An -v -tx1 | tr -d ' \n')" ] || over="$over $k($b)" ;;
+      *) let_by="$let_by $k($b $said)" ;;
+    esac
   done
-  is "every spelling is refused exactly when this tmux sends one of the two keys for it" "34:" "$mk_n:$off"
+  is "no spelling is sent that this tmux makes one of the two keys of" "34:" "$mk_n:$let_by"
+  is "...and none is refused for nothing, but a name this tmux does not know and types out" "" "$over"
   is "in pieces, and as tmux writes them with extended keys on" "refused refused refused refused refused refused" \
      "$(mk_is --key Escape --key '[' --key Z) $(mk_is --key M-[ --key Z) $(mk_is --key S-Tab) $(mk_is --text $'\x1b[9;2u') $(mk_is --text $'\x1b[27;5;120~') $(mk_is --text $'\x1b[120;133u')"
   is "...and what only looks like one is sent" "sent sent sent sent sent" \
