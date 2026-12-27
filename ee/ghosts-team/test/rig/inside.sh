@@ -314,6 +314,17 @@ row "an archived space has no container" gone "$(docker inspect gfc-alice >/dev/
 row "an archived space keeps its volume" kept "$(docker volume inspect gfv-alice >/dev/null 2>&1 && echo kept || echo gone)"
 row "start brings it back" running "$(prov POST /v1/spaces/alice/start | jget state)"
 row "with its data" kept "$(docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2>&1)"
+# A space that hangs: every process of its sandbox stopped where it stands, which is what one looked like
+# from outside when it happened by itself. Docker calls it running all the while.
+A_ADDR=$(docker inspect gfc-alice --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'); gate() { curl -s -m 4 -o /dev/null -w '%{http_code}' "http://$1:8790/"; }
+for _ in $(seq 90); do [ "$(gate "$A_ADDR")" = 401 ] && [ "$(docker inspect gfc-alice --format '{{.State.Health.Status}}')" = healthy ] && break; sleep 1; done
+STARTED=$(docker inspect gfc-alice --format '{{.State.StartedAt}}'); BOB=$(docker inspect gfc-bob --format '{{.State.StartedAt}}'); t0=$(date +%s)
+CG=$(find /sys/fs/cgroup -type d -name "*$(docker inspect gfc-alice --format '{{.Id}}')*" | head -1); for p in $(cat "$CG/cgroup.procs"); do kill -STOP "$p"; done
+sleep 60; redrow "a hung space is started again" 401 "$(gate "$A_ADDR")"; row "and Docker alone calls it running" "running yes" "$(docker inspect gfc-alice --format '{{.State.Status}}') $(still)"
+for _ in $(seq 75); do [ "$(gate "$A_ADDR")" = 401 ] && break; sleep 5; done
+row "a hung space is started again ($(( $(date +%s) - t0 )) s)" "401 no" "$(gate "$A_ADDR") $(still)"
+row "bob's was let be" "$BOB" "$(docker inspect gfc-bob --format '{{.State.StartedAt}}')"
+row "it has its files, and the audit says so" "kept 1" "$(docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2>&1) $(grep -c '"verb":"revive","id":"alice","status":200' /var/lib/ghostfleet-prov/audit.jsonl)"
 row "delete" absent "$(prov POST /v1/spaces/alice/delete | jget state)"
 row "a deleted space has no volume" gone "$(docker volume inspect gfv-alice >/dev/null 2>&1 && echo kept || echo gone)"
 row "nor network" gone "$(docker network inspect gft-alice >/dev/null 2>&1 && echo present || echo gone)"
