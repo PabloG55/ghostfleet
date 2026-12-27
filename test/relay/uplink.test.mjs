@@ -11,7 +11,8 @@
 // share and its most, a write said to be done at once, a terminal that is never stopped, what has had its
 // turn kept for ever, a limit under what goes by between two pings, a phone's words kept each, or for as
 // long as it makes its way there and back, its pings after a long answer read as a slower line, none
-// of its words read as one while nothing waits, and a pace begun anew with each piece.
+// of its words read as one while nothing waits, a pace begun anew with each piece, and words that came at
+// once counted as if they had come one after another.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -308,6 +309,20 @@ test('what a phone says without end costs no more for each time it says it', asy
     const n = a.flow.marks[0].to; t += 40000; q.up.took(a, n); assert.ok(a.flow.near >= 40000, `${a.flow.near} ms there and back`);
     for (let i = 0; i < 60000; i++) { t += 1; q.up.took(a, n); if (i % 5000 === 0) await settle(); }
     assert.ok(a.flow.heard.length < 600, `${a.flow.heard.length} of its words are kept`);
+  } finally { performance.now = real; }
+});
+
+test('words that were held up and come all at once make no line faster than it is', async () => {
+  const real = performance.now; let t = 0; performance.now = () => t;
+  try {
+    const q = queue({ sessionMost: Infinity }), a = q.session('a'), ms = REC / 60; let has = 0, fast = 0; q.up.took(a, 0); film(q, a, 'film', 400); await q.all();
+    const word = async () => { q.up.took(a, has); fast = Math.max(fast, a.flow.pace); await q.all(); };
+    for (let round = 0; round < 6; round++) {
+      for (let i = 0; i < 8; i++) { t += ms; has += REC; await word(); }
+      const held = []; for (let i = 0; i < 2 && has + REC <= a.sent; i++) { t += ms; held.push(has += REC); } t += 2000 - held.length * ms;
+      for (const n of held) { t += 1; has = n; await word(); }
+    }
+    assert.ok(fast > 55 && fast < 70, `a line of 60 KB/s was taken for one of ${Math.round(fast)}`);
   } finally { performance.now = real; }
 });
 
