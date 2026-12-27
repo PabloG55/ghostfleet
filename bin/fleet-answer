@@ -111,8 +111,18 @@ ORG_DIALOG_LIB="${DETECT%/*}"
 if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
 else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
 fi
+#   THE QUESTION ABOUT THE DEFAULT MODE ("Make auto mode your default permission mode?") is the owner's as
+# well, and read by the same call: its highlight starts on Yes, a Yes is written into their own settings,
+# and an agent's "1" or --key Enter said it. It cannot end the session, so the owner's own tap goes in.
 org_stop() {                       # $1 = what did not happen
   org_dialog_on "$SOCK" "$SESSION" || return 0
+  if [ "${ORG_DIALOG_KIND:-}" = mode ]; then
+    [ "$HUMAN" = 1 ] && return 0
+    { echo "fleet-answer: REFUSED — $1 to '$SESSION': $ORG_DIALOG_WHY"
+      echo "  \"Agents can approve tool calls\" does not change this: it is a setting of the owner's, not a tool call."
+      echo "  If you are an agent: tell the owner which session is asking, and leave the question alone."; } >&2
+    exit 3
+  fi
   { echo "fleet-answer: REFUSED — $1 to '$SESSION': $ORG_DIALOG_WHY"
     echo "  --human-approved does not change this, and neither does \"agents can approve tool calls\"."
     echo "  If you are an agent: tell the owner which session is stopped, and leave the dialog alone."; } >&2

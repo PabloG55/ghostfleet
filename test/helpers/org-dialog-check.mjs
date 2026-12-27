@@ -121,6 +121,45 @@ row('many panes at once: the names of those on it, and only those', 'api-fix doc
   spawnSync(process.execPath, [path.join(root, 'lib/org-dialog.mjs'), '--each', '@@m@@'], { encoding: 'utf8',
     input: `@@m@@api-fix\n${wide}\n@@m@@web-nav\n⏺ It says:\n\n${quoted}\n\n${BOX()}\n@@m@@docs-pass\n${narrow}\n@@m@@master\n${BOX()}\n` }).stdout.trim().split('\n').join(' '));
 
+// ── CLAUDE'S QUESTION ABOUT ITS DEFAULT MODE (onModeAsk), read by the same file for the same senders ──
+// test/fixtures/claude-auto-default-{120,56,30}col.txt: captured from Claude Code 2.1.354 at its start, at
+// those three widths, in a home of its own with `permissions.defaultMode` set to something but auto.
+{
+  const MODE = [120, 56, 30].map(w => fx(`claude-auto-default-${w}col.txt`)), asks = (p) => (O.onModeAsk(p) ? 'asks' : 'not');
+  row('the default mode: read at all three widths', 'asks,asks,asks', MODE.map(asks).join(','));
+  row('...and none of them is the other-organization dialog', 'not,not,not', MODE.map(on).join(','));
+  row('...nor is that one this question', 'not,not,not', [wide, narrow, second].map(asks).join(','));
+  const heard = fs.readdirSync(FX).filter(f => f.endsWith('.txt') && !f.startsWith('claude-auto-default-') && O.onModeAsk(fx(f)));
+  row('...and it is silent on every other capture', 'none', heard.join(',') || 'none');
+  const missed = [];
+  for (const hard of [false, true]) for (let w = 20; w <= 200; w++) if (!O.onModeAsk(wrap(MODE[0], w, hard).replace(/^─+(?:\n─+)*$/m, '─'.repeat(w)))) missed.push(`${hard ? 'cut' : 'word'}@${w}`);
+  row('...re-wrapped at every width from 20 to 200', 'none missed', missed.slice(0, 6).join(' ') || 'none missed');
+  const under = MODE[0].split('\n').filter(l => l.trim()).slice(-7);
+  row('...with its title scrolled off a short pane', 'asks', asks(under.slice(-3).join('\n')));
+  row('...with the title line of a named session under it', 'asks', asks(`${MODE[0].trimEnd()}\n${'─'.repeat(40)} fix the login page ─`));
+  const told = under.map(l => `  ${l}`).join('\n');
+  row('an idle pane whose conversation quotes it', 'not', asks(`⏺ It says:\n\n${told}\n\n✻ Sautéed for 12s\n\n${BOX()}`));
+  row('...the same with nothing under the box', 'not', asks(`⏺ It says:\n\n${told}\n\n${RULE}\n❯ \n${RULE}`));
+  // An input box with no rules around it (pane-no-composer-box.txt) leaves the quote in reach of the reader.
+  row('...with an input box drawn without its rules', 'not', asks(`⏺ It says:\n\n${told}\n\n❯ \n  ⏵⏵ bypass permissions on`));
+  row('...or with a reply going on under the quote', 'not', asks(`⏺ It says:\n\n${told}\n\n  So the first one is Yes.\n  It is written down.\n  The other is No.\n  Nothing was pressed.\n  That is all of it.`));
+  row('...it pasted into the input box as a draft', 'not', asks(`⏺ Ready.\n\n${BOX(under.join('\n  '))}`));
+  row('...and a numbered question of an agent\'s own with those answers', 'not', asks(`${RULE}\n Make auto mode your default permission mode?\n\n❯ 1. Yes, set auto mode as my default permission mode\n  2. No, keep manual mode\n\nEnter to select · Esc to cancel`));
+  const kind = (pane, env) => sh('org_dialog_in "$(cat)" && printf "%s|%s" "$ORG_DIALOG_KIND" "$ORG_DIALOG_WHY" || echo not', pane, env).stdout.trim();
+  row('the shell half: which of the two it is, and that one\'s sentence', `mode|${O.MODE_ASK_WHY} org|${O.ORG_DIALOG_WHY}`, [kind(MODE[2], { LC_ALL: 'C' }), kind(wide)].join(' '));
+  row('...and the sentence is not left over from the pane before', `${O.ORG_DIALOG_WHY}|`, sh('org_dialog_in "$(cat)"; org_dialog_in "⏺ Done."; printf "%s|%s" "$ORG_DIALOG_WHY" "$ORG_DIALOG_KIND"', MODE[0]).stdout);
+  row('many panes at once: each name says which', 'api-fix (mode) docs-pass', spawnSync(process.execPath, [path.join(root, 'lib/org-dialog.mjs'), '--each', '@@m@@'], { encoding: 'utf8',
+    input: `@@m@@api-fix\n${MODE[1]}\n@@m@@web-nav\n${BOX()}\n@@m@@docs-pass\n${narrow}\n` }).stdout.trim().replace(/\tmode/g, ' (mode)').split('\n').join(' '));
+  // What the app draws, and what an answer walks to: two answers at every width, the No at 30 columns included.
+  const drawn = MODE.map(x => D.promptSummary(x));
+  row('the app gets the question by its title', 'default-mode,default-mode,default-mode true', `${drawn.map(d => d.screen).join(',')} ${drawn.every(d => d.question.startsWith('Make auto mode your default permission mode? Auto mode lets Claude'))}`);
+  row('...with its two answers whole at every width', 'yes', drawn.every(d => JSON.stringify(d.options.map(o => `${o.n} ${o.label}`)) === '["1 Yes, set auto mode as my default permission mode","2 No, keep manual mode"]') ? 'yes' : JSON.stringify(drawn.map(d => d.options)));
+  row('...and the same fingerprint at every width', '1', String(new Set(drawn.map(d => d.fingerprint)).size));
+  const no = MODE[2].replace('❯ Yes, set auto', '  Yes, set auto').replace('  No, keep manual', '❯ No, keep manual');
+  row('...the selection read on either answer', '1 2', `${D.promptOn(MODE[2]).selected} ${D.promptOn(no).selected}`);
+  row('two other answers under that title are a menu like any other', 'undefined', String((D.promptSummary(MODE[0].replace('No, keep manual mode', 'Not now')) || {}).screen));
+}
+
 // ── what the app and the lead are handed ─────────────────────────────────────
 const p = D.promptSummary(wide);
 row('the prompt the app draws offers no option to tap', 'org 0', p ? `${p.kind} ${p.options.length}` : 'none');
@@ -155,6 +194,10 @@ row('a permission dialog is still read as one', 'permission', (D.promptSummary(f
   row('...and the same pane without the dialog: sent', 'api-fix', run(limited, RESET + 60));
   row('...then on the dialog, nothing', 'nothing', run(both, RESET + 120));
   row('...and once it is gone, not the same limit a second time', 'nothing', run(limited, RESET + 180));
+  fs.rmSync(path.join(dir, 's1.json')); for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+  fs.writeFileSync(path.join(dir, 's1.json'), JSON.stringify({ session_id: 's1', sock: 'cf-acme-api', slot: 'api-fix', status: 'need-you', ts: SAID }));
+  row('a passed reset in view over the question about the default mode: nothing sent, and nothing claimed', 'nothing 0', `${run(`${limited}\n${fx('claude-auto-default-56col.txt')}`, RESET + 60)} ${fs.readdirSync(dir).filter(f => /limit\.resumed/.test(f)).length}`);
+  row('...and once it is answered, the resume goes', 'api-fix', run(limited, RESET + 120));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

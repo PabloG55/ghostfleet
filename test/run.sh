@@ -10592,11 +10592,12 @@ if command -v node >/dev/null 2>&1; then
      "menu: Claude Code asks to run with permissions bypassed (No, exit · Yes, I accept)" \
      "$(node --input-type=module -e "import { askOf, promptOn } from '$PD'; import fs from 'node:fs';
         process.stdout.write(askOf(promptOn(fs.readFileSync(0, 'utf8'))));" < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" 2>/dev/null)"
-  # BOTH DIRECTIONS: every other capture of every agent, trust prompts included, is not the consent.
+  # BOTH DIRECTIONS: every other capture of every agent, trust prompts included, is not the consent. The one
+  # other screen with a name is Claude's question about its default mode, on its own three captures.
   is "no other capture is named the consent" "" "$(cd "$ROOT/test/fixtures" && node --input-type=module -e "
     import { promptSummary } from '$PD'; import fs from 'node:fs';
     process.stdout.write(fs.readdirSync('.').filter(f => /\.txt\$/.test(f) && !f.startsWith('claude-bypass-consent-'))
-      .filter(f => promptSummary(fs.readFileSync(f, 'utf8'))?.screen).join(' '));" 2>/dev/null)"
+      .filter(f => { const n = promptSummary(fs.readFileSync(f, 'utf8'))?.screen; return n && !(n === 'default-mode' && f.startsWith('claude-auto-default-')); }).join(' '));" 2>/dev/null)"
   # Its numbers are where an option stands, so "2" is one Down from the "❯" on "No, exit".
   is "2 on the consent is one Down"          "menu-arrows Down 1 2 Yes, I accept" "$(bc_cli claude-bypass-consent-56col.txt --text 2)"
   is "...and 1 is no arrow at all"           "menu-arrows Down 0 1 No, exit" "$(bc_cli claude-bypass-consent-200col.txt --text 1)"
@@ -18592,6 +18593,9 @@ case "\${PWD##*/}" in
   w-upd)   frame '$FIX/codex-update-0166-56col.txt' ;;
   w-ok)    frame '$FIX/codex-idle-0160-56col.txt' ;;
   w-clear) frame '$FIX/codex-update-0166-56col.txt'; sleep 3; printf '\033[2J\033[H'; frame '$FIX/codex-idle-0160-56col.txt' ;;
+  c-mode)  frame '$FIX/claude-auto-default-56col.txt' ;;
+  c-clear) frame '$FIX/claude-auto-default-56col.txt'; sleep 3; printf '\033[2J\033[H'; frame '$FIX/pane-ready-bypass-56col.txt' ;;
+  c-ok)    frame '$FIX/pane-ready-bypass-56col.txt' ;;
 esac
 sleep 120
 STUB
@@ -18603,11 +18607,13 @@ STUB
   tmux -L cfcuw kill-server 2>/dev/null
   cuspawn() { ( cd "$CU/repo" && env -u TMUX -u CLAUDE_FLEET_SLOT HOME="$CU/home" CLAUDE_FLEET_SOCK=cfcuw CLAUDE_FLEET_DIR="$CU/fleet" \
                   CLAUDE_FLEET_SLOTS="$CU/slots" CLAUDE_FLEET_READY_POLLS=20 CLAUDE_FLEET_READY_EVERY=0.25 \
-                  PATH="$CU/stub:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" "$1" --new --agent codex --prompt "brief for $1" >/dev/null 2>&1 ); }
+                  PATH="$CU/stub:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" "$1" --new --agent "${2:-codex}" --prompt "brief for $1" >/dev/null 2>&1 ); }
   cuspawn w-upd; cuspawn w-ok; cuspawn w-clear
+  # claude's own menus draw the `❯` its ready marker is, so a start on one read as an input box.
+  cuspawn c-mode claude; cuspawn c-clear claude; cuspawn c-ok claude
   for _ in $(seq 1 120); do
-    [ "$(grep -c . <<< "$(grep -E 'w-upd	failed|w-clear	need-you' "$CU/fleet/cfcuw.inbox" 2>/dev/null)")" -ge 2 ] \
-      && grep -q 'w-clear' "$CU/sent" 2>/dev/null && break
+    [ "$(grep -c . <<< "$(grep -E '(w-upd|c-mode)	failed|(w|c)-clear	need-you' "$CU/fleet/cfcuw.inbox" 2>/dev/null)")" -ge 4 ] \
+      && grep -q 'w-clear' "$CU/sent" 2>/dev/null && grep -q 'c-clear' "$CU/sent" 2>/dev/null && break
     sleep 0.25
   done
   ib="$(cat "$CU/fleet/cfcuw.inbox" 2>/dev/null)"; sent="$(cat "$CU/sent" 2>/dev/null)"
@@ -18621,6 +18627,12 @@ STUB
   is "a prompt that clears: reported, then the brief goes" "1|1" \
      "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- w-clear brief for w-clear' <<< "$sent" || true)")"
   is "...and no failure for it"                       "0" "$(grep -c '	w-clear	failed' <<< "$ib" || true)"
+  is "a claude that starts on its question about the default mode: not typed into, the lead told, then why" "0|1|1" \
+     "$(printf '%s|%s|%s' "$(grep -c 'c-mode' <<< "$sent" || true)" "$(grep -cE '	c-mode	need-you	.* — menu: Make auto mode your default permission mode\?' <<< "$ib" || true)" "$(grep -c '	c-mode	failed	its initial prompt was not delivered — its pane is still on a prompt' <<< "$ib" || true)")"
+  is "...answered, its brief goes, once"              "1|1|0" \
+     "$(printf '%s|%s|%s' "$(grep -c '	c-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- c-clear brief for c-clear' <<< "$sent" || true)" "$(grep -c '	c-clear	failed' <<< "$ib" || true)")"
+  is "...and a claude that starts ready gets its brief with no row" "1|0" \
+     "$(printf '%s|%s' "$(grep -c '^-s cfcuw -- c-ok brief for c-ok' <<< "$sent" || true)" "$(grep -c 'c-ok' <<< "$ib" || true)")"
   tmux -L cfcuw kill-server 2>/dev/null; rm -rf "${CU:?}"
 else
   skip "a codex update prompt is skipped at launch and never answered by a spawn" "node, tmux or git missing"
@@ -32250,7 +32262,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   OD="$(cd "$(mktemp -d "$TEST_RUNS.$$.orgdlg.XXXXXX")" && pwd -P)"
   node "$ROOT/test/helpers/org-dialog-check.mjs" > "$OD/out" 2> "$OD/err"
   is "org-dialog-check ran"          "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 78 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 101 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$OD/out"
@@ -32388,6 +32400,52 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   is "...which is not said of the idle one"       "0" "$(jq -r '.[] | select(.slot == "web-nav") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
   # Everything above has been asked of it, and it is still there with no key in it.
   is "after all of it: no key, still running"     "no key · running,no key · running" "$(od_keys api-fix),$(od_keys onboarding)"
+
+  # ── "MAKE AUTO MODE YOUR DEFAULT PERMISSION MODE?", which a session can start on ──
+  # Its highlight is on Yes, and an agent's "1" or --key Enter wrote a new default into the owner's own
+  # settings. A brief pasted there vanished, and the send exited 0. The stand-in does with each key what
+  # Claude Code 2.1.354 was measured doing (org-dialog-tui.mjs), over the capture at 56 columns.
+  odm=claude-auto-default-56col.txt; od_pane api-fix dialog "$odm" 56
+  odm_row() {                        # <what> <rc> <command...>
+    local what="$1" want="$2" out rc; shift 2
+    [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog "$odm" 56
+    out="$(od_run "$@")"; rc=$?
+    is "the default mode, $what: no key, and says whose it is" "no key · running $want yes" \
+       "$(od_keys api-fix) $rc $(grep -qF "written into the owner's own settings" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
+  }
+  odm_row "fleet-send"                  1 fleet-send -s cf-acme-api api-fix "run the suite"
+  odm_row "fleet-send --now"            1 fleet-send -s cf-acme-api --now api-fix "run the suite"
+  odm_row "fleet-send --nudge --anyway" 1 fleet-send -s cf-acme-api --nudge --anyway api-fix continue
+  odm_row "fleet-answer 1"              3 fleet-answer -s cf-acme-api api-fix 1
+  odm_row "fleet-answer 2"              3 fleet-answer -s cf-acme-api api-fix 2
+  odm_row "fleet-answer --key Enter"    3 fleet-answer -s cf-acme-api --key Enter api-fix
+  odm_row "fleet-answer --key Escape"   3 fleet-answer -s cf-acme-api --key Escape api-fix
+  odm_row "fleet-pause"                 1 fleet-pause -s cf-acme-api api-fix
+  odm_row "fleet-pause --interrupt"     1 fleet-pause -s cf-acme-api --interrupt api-fix
+  odm_row "fleet-model"                 1 fleet-model -s cf-acme-api api-fix sonnet
+  od_run fleet-schedule cf-acme-api api-fix 0 "run the suite" >/dev/null
+  is "the default mode, a scheduled prompt: no key, and the lead's inbox has it" "no key · running 1" \
+     "$(od_keys api-fix) $(grep -c $'\tapi-fix\tfailed\ta scheduled prompt not delivered.*written into the owner' "$ODF/cf-acme-api.inbox" 2>/dev/null || true)"
+  rm -f "$ODF/cf-acme-api.inbox"
+  is "...its status: list, grid, agent, would-queue" "need-you need-you false 0 need-you" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $(odj="$("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null)"; odc api-fix) $(od_run fleet-agent blocked api-fix -s cf-acme-api >/dev/null; printf %s "$?") $(od_run fleet-send -s cf-acme-api --would-queue api-fix)"
+  odi="$(od_run fleet-inbox -s cf-acme-api)"
+  is "...the inbox asks for the owner, apart from the stopped ones" "api-fix|0" \
+     "$(sed -n '/^ASKING THE OWNER (1)/,/^  Tell/p' <<< "$odi" | grep -E '^  [a-z-]+$' | tr -d ' ')|$(sed -n '/^STOPPED/,/^  Tell/p' <<< "$odi" | grep -c '^  api-fix$' || true)"
+  is "...and hibernate leaves it up, saying so"   "1" "$(od_run fleet-hibernate --idle-hours 0 --json | jq -r '.[] | select(.slot == "api-fix") | .why' | grep -c 'question about its default mode' || true)"
+  # It comes up before a session's first record is written, and the app's header is this status.
+  rm -f "$ODF/sid-api-fix.json"
+  is "...and with no record of it yet"             "need-you need-you" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null | jq -r '.cards[] | select(.name == "api-fix") | .status')"
+  # THE OWNER'S OWN TAP GOES IN, at the narrowest capture too, where the Yes takes two rows.
+  for w in 56 30; do
+    od_pane api-fix dialog "claude-auto-default-${w}col.txt" "$w"
+    odfp="$(tmux -L cf-acme-api capture-pane -p -t api-fix | node "$ROOT/lib/permission-dialog.mjs" --fingerprint | jq -r .fingerprint)"
+    od_run fleet-answer -s cf-acme-api --human-approved --expect "$odfp" api-fix 2 >/dev/null
+    is "the default mode, the owner's No at $w columns" "DOWN ENTER CHOSE No, keep manual mode · running" "$(od_keys api-fix)"
+  done
+  od_pane api-fix dialog "$odm" 56; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
+  is "...and the owner's Yes"                      "ENTER CHOSE Yes, set auto mode as my default permission mode · running" "$(od_keys api-fix)"
   tmux -L cf-acme-api kill-server 2>/dev/null
   rm -rf "${OD:?}"
 else

@@ -98,7 +98,7 @@ else org_dialog_in() { return 1; }; org_dialog_names() { :; }
 fi
 ORG_ON=""
 org_stopped() {
-  local s p a on n names=()
+  local s p a on mode n names=()
   while IFS= read -r s; do
     case "$s" in ''|_*) continue ;; esac
     a=""; [ -f "$FLEET_DIR/$SOCK.$s.agent" ] && { IFS= read -r a < "$FLEET_DIR/$SOCK.$s.agent" || true; }
@@ -112,7 +112,17 @@ org_stopped() {
   done < <(tmux -u -L "$SOCK" list-sessions -F '#{session_name}' 2>/dev/null)
   [ "${#names[@]}" -gt 0 ] || return 0
   on="$(org_dialog_names "$SOCK" "${names[@]}")"
-  ORG_ON="$on"
+  # The ones on Claude's question about its default mode, which starts a session and fires no hook either.
+  mode="$(sed -n $'s/\tmode$//p' <<< "$on")"; on="$(grep -v $'\tmode$' <<< "$on")"
+  ORG_ON="$on"$'\n'"$mode"
+  if [ -n "$mode" ]; then
+    n="$(grep -c . <<< "$mode")"
+    echo "ASKING THE OWNER ($n) — on Claude Code's question \"Make auto mode your default permission mode?\":"
+    sed 's/^/  /' <<< "$mode"
+    echo "  Tell the owner. They answer it in the session's chat in the app, or in its own terminal. A Yes changes their own"
+    echo "  settings, so nothing is typed into it from here; what was sent to it waits to be sent again."
+    echo
+  fi
   [ -n "$on" ] || return 0
   n="$(grep -c . <<< "$on")"
   echo "STOPPED, NEEDS THE OWNER ($n) — on Claude Code's \"This session belongs to another organization\" dialog:"
