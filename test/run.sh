@@ -32413,6 +32413,37 @@ else
   skip "push for a paired machine, live" "node or tmux missing"
 fi
 
+# What is news after fleet-serve did not look for a while. First the rule and the file it keeps, with no server.
+group "push after a gap: what began since the last look, and the file that remembers what was known"
+if command -v node >/dev/null 2>&1; then
+  PK="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/push-state-check.mjs" > "$PK/out" 2> "$PK/err"
+  is "push-state-check ran"           "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PK/out")" -ge 41 ] && echo yes || echo "no: $(wc -l < "$PK/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PK/err") $(tail -3 "$PK/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PK/out"
+  rm -rf "${PK:?}"
+else
+  skip "push after a gap" "node missing"
+fi
+
+# Then two real, paired daemons that are stopped, killed, put to sleep and started again, twice over and side by
+# side: what rings when one of them looks again, once, and that nothing he was told about does.
+group "push after a gap: two real fleet-serves restarted, killed and put to sleep while things begin to wait"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  PZ="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/push-restart-live-check.mjs" > "$PZ/out" 2> "$PZ/err"
+  is "push-restart-live-check ran"    "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PZ/out")" -ge 43 ] && echo yes || echo "no: $(wc -l < "$PZ/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PZ/err") $(tail -3 "$PZ/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PZ/out"
+  rm -rf "${PZ:?}"
+else
+  skip "push after a gap, live" "node or tmux missing"
+fi
+
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
 # THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
 # absence and per surface, the card's order, window and links, and the daemon's push decision —

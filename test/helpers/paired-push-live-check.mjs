@@ -53,7 +53,7 @@ try {
   rec(B, 'toolbox', 'master', 'ready'); led(B, 'toolbox', 1); rec(B, 'toolbox', 'old-one', 'need-you'); rec(B, 'billing-svc', 'master', 'need-you'); led(B, 'billing-svc', 3); rec(B, 'billing-svc', 'tax-run', 'need-you');
   const w1 = await watch();
   is('a session crosses as its project, its name and a word, and a lead with a digest for each item',
-     [[['cf-toolbox', 'master', 'ready', 'toolbox'], ['cf-toolbox', 'old-one', 'need-you', 'toolbox']], [['items', 'project', 'sock'], 1, true]],
+     [[['cf-toolbox', 'master', 'ready', 'toolbox'], ['cf-toolbox', 'old-one', 'need-you', 'toolbox']], [['ago', 'items', 'project', 'sock'], 1, true]],
      [w1.push?.sessions.map(r => ['sock', 'slot', 'status', 'project'].map(k => r[k])).sort((a, b) => (a[1] < b[1] ? -1 : 1)), w1.push?.leads.flatMap(l => [Object.keys(l).sort(), l.items.length, digest.test(l.items[0])])]);
   is('a private project sends neither its name nor a count', [false, 2, 1], [/billing|tax-run/.test(JSON.stringify(w1)), w1.push?.sessions.length, w1.push?.leads.length]);
   is('...nor does anything of what is asked cross', false, JSON.stringify(w1).includes('invoice'));

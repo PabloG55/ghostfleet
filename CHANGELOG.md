@@ -340,6 +340,14 @@ is told once when they can tell it is one phone. Both computers need this versio
 computers" setting that cannot be read now counts as set. See
 [docs/mobile.md](docs/mobile.md#for-the-sessions-of-a-paired-machine).
 
+**A restart no longer loses a notification, or repeats one.** Whatever began to wait for you while `fleet-serve`
+was being updated, or the computer was off, never rang, and what was being held because you sat at the keyboard
+was forgotten. A sign-in, a secret or a crashed ghost you had been told about rang again at every start. Now a
+small file remembers what you were told: after a gap you get one notification for all that began meanwhile, and
+none for the rest. The same goes for a paired computer that was away and a laptop that slept. After more than
+ten minutes only what still waits rings, not answers. See
+[docs/mobile.md](docs/mobile.md#what-began-while-nobody-looked).
+
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about
