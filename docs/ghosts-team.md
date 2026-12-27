@@ -689,7 +689,8 @@ npx ghostfleet-cli install --domain app.acme.example --https public --admin Ana 
 
 **Going back to the release before** is two runs: this package's `install --no-hosted --no-trial --max-people 0
 --domain <the old name> --relay-domain none --old-domain none`, and then that release's own `install`. The
-release before is kept for it. With people inside, know what it does to them: their accounts, their spaces and
+release before is kept for it, but only one is: copy its folder out of `/opt/ghostfleet/releases` first, and run
+`bin/npx-install.mjs install` from the copy. With people inside, know what it does to them: their accounts, their spaces and
 their files stay, and they are there again after the next upgrade, but until then nobody gets in. A passkey
 belongs to the name it was made at, and a release from before the app's door does not know the app.
 
@@ -750,9 +751,9 @@ The rows, and where each runs:
 | Connect Claude with a stub `claude` | the suite |
 | solo Ghosts unchanged without Team | the suite |
 | installer: `--dry-run`, then a real install up to HTTPS with a local CA, then `uninstall` leaving nothing | `ee/install/test/vm-rig.sh`, the same kind of scratch Ubuntu container |
-| a server for people: the released package with a computer on its relay, this one over it at new names, a code from the console, a person in from outside in a phone-sized browser as far as Connect Claude, the same code refused to a second one, their account deleted, nothing of them left | `ee/install/test/vm-rig.sh hosted` |
+| a server for people: the released package with a computer on its relay, this one over it at new names, a code from the console, a person in from outside in a phone-sized browser as far as Connect Claude, the same code refused to a second one, their account deleted, nothing of them left | `ee/install/test/vm-rig.sh hosted`; on a machine that had nothing before, `vm-rig.sh hosted clean` |
 | no space is up without the walls, at a boot, at a boot where they cannot be loaded, while they are loaded again, and with two people's spaces when Docker is started again by hand; and the watcher sees one with the units as they were | the same, watched from before Docker (`rig/watch.mjs`) |
-| back to the released package with somebody living there, and forward again: their account, their space and the file in it | the same, `rig/hosted.sh back` |
+| back to the released package with somebody living there, and forward again: their account, their space and the file in it | the same, or only this with `vm-rig.sh hosted back` |
 | a code: wrong, used up, ended, turned off, the last place, the limits | the suite; its screens in a browser in both languages, `ee/team/test/code-door.test.mjs` |
 
 The rig rows need Docker and a container that may mount, which CI's runners are not set up for; they

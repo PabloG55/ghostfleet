@@ -17,6 +17,7 @@
 #            the released one goes over it, with the computer it had still in. What becomes of that person's file
 #            is looked at then, and once more after the new package came back; at the end the way back stays
 #   down     uninstall: the machine as it was
+#   clean    instead of old and upgrade: this package where there was nothing before
 # Each prints ok and FAIL lines, and ends 1 when any failed.
 set -uo pipefail
 PHASE="$1" OLD="$2" NEW="$3"
@@ -58,8 +59,8 @@ running() { docker ps --format '{{.Names}}' 2>/dev/null | grep -c '^gfc-'; }
 see() { node -p 'const s = JSON.parse(require("fs").readFileSync("/root/watch.json")); s[process.argv[1]]' "$1"; }
 spaces() { docker ps -a --filter label=ghostfleet.team=1 --format '{{.Names}}' | grep -c '^gfc-'; }
 
-case "$PHASE" in
-old)
+# Our own CA and one certificate for the three names, and the machine as it is before anything of ours.
+names() {
   mkdir -p /root/ca && cd /root/ca || exit 99
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj '/CN=Acme rig CA' -keyout ca.key -out ca.pem 2>/dev/null
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$APP" -keyout all.key -out all.csr 2>/dev/null
@@ -68,6 +69,21 @@ old)
   cd / || exit 99
   echo "127.0.0.1 $WAS $APP $RELAY" >> /etc/hosts
   snap > /root/before.txt
+}
+case "$PHASE" in
+clean)
+  names
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y bzip2 >/dev/null 2>&1
+  mkdir -p /etc/ghostfleet && echo 'nameserver 1.1.1.1' > /etc/ghostfleet/space-resolv.conf
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --yes > /root/new.txt 2>&1; rc=$?
+  is "it installs where nothing of ours was" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/new.txt 30
+  is "its page answers" 200 "$(get "https://$APP/api/health")"
+  # The certificate names it too, so only the missing site keeps it from answering.
+  is "a name no answer gave has nothing of ours, the relay neither" "0 0" "$(curl -sS --cacert /root/ca/ca.pem "https://$WAS/" 2>/dev/null | wc -c) $(curl -sS --cacert /root/ca/ca.pem "https://$WAS/relay/v1/health" 2>/dev/null | wc -c)"
+  echo "  | there: $(curl -sS --cacert /root/ca/ca.pem -o /dev/null -w 'http %{http_code}' "https://$WAS/" 2>&1 | tr '\n' ' '); the relay at its own: $(get "https://$RELAY/relay/v1/health") $(get "https://$RELAY/")"
+  ;;
+old)
+  names
   node "$OLD/bin/npx-install.mjs" install --domain "$WAS" --https private --cert /root/ca/all.pem --key /root/ca/all.key --admin Ana --relay --yes > /root/old.txt 2>&1; rc=$?
   quiet /root/old.txt 14; is "the released package installs, with its relay" 0 "$rc"
   is "its page answers" 200 "$(get "https://$WAS/api/health")"
@@ -88,6 +104,9 @@ old)
   is "a site by hand answers at the relay's own name, and nothing but the relay" 404 "$(get "https://$RELAY/")"
   ;;
 upgrade)
+  # The way back is run from a copy of the release that is on the machine: a release is a whole package, and
+  # what it was packed from is not always known any more. The installer keeps only one release beside its own.
+  cp -a "$(readlink -f /opt/ghostfleet/current)" /root/released; readlink /opt/ghostfleet/current > /root/was.txt
   id="$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')"
   key="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
   was="$(snap)"
@@ -233,11 +252,11 @@ app)
 left)
   is "no container, volume or network of a person" "0 0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-') $(docker network ls --format '{{.Name}}' | grep -c '^gft-')"
   is "no account, passkey or sign-in" "0 0 0" "$(cd /var/lib/ghostfleet/team/real && node -p 'const r=(f,d)=>{try{return JSON.parse(require("fs").readFileSync(f))}catch{return d}}; [r("users.json",{users:[]}).users.length, Object.keys(r("passkeys.json",{creds:{}}).creds).length, Object.keys(r("logins.json",{})).length].join(" ")')"
-  is "the relay has the computer and nothing of a space" laptop "$(machines)"
+  is "the relay has nothing of a space, and the computer if one joined" "$([ ! -e /root/machine.json ] || echo laptop)" "$(machines)"
   f="$(grep -rliE "Sam Rivera|Sam from the gym|Rosa|$(paste -sd'|' /root/ids.txt)" /var/lib/ghostfleet /etc/ghostfleet 2>/dev/null | grep -v '^/var/lib/ghostfleet/relay/log/')"
   is "no file of the Team server or the relay still names them" "" "$f"
   echo "  the provisioner's own record (30 days): $(grep -cf /root/ids.txt /var/lib/ghostfleet-prov/audit.jsonl 2>/dev/null) lines with their number; the relay's log (14 days): $(cat /var/lib/ghostfleet/relay/log/* | grep -cf /root/ids.txt)"
-  check "the computer is still in" node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay"
+  [ ! -e /root/machine.json ] || check "the computer is still in" node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay"
   ;;
 back)
   claim="$(came Luz)"; c="$(docker ps --format '{{.Names}}' | grep '^gfc-')"; vol="${c/#gfc-/gfv-}"
@@ -247,8 +266,9 @@ back)
   node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1; rc=$?
   is "back to a company's settings, at the only name" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/less.txt 20
   is "nothing of ours in Docker's start or in the system's log" "" "$(ls /etc/systemd/system/docker.service.d /etc/systemd/journald.conf.d 2>/dev/null)"
-  node "$OLD/bin/npx-install.mjs" install --yes > /root/old2.txt 2>&1; rc=$?
+  node /root/released/bin/npx-install.mjs install --yes > /root/old2.txt 2>&1; rc=$?
   is "the released package goes over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/old2.txt 20
+  is "...as the very release that was there" "$(cat /root/was.txt)" "$(readlink /opt/ghostfleet/current)"
   is "its page answers" 200 "$(get "https://$WAS/api/health")"
   is "the computer signs in, as it did" "$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
   is "the person's file is still there, and their account" "of Luz 1" "$(file) $(account)"
@@ -264,7 +284,7 @@ back)
   is "...in the same space, with the file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"' 2>&1)"
   leave "$claim" >/dev/null; sleep 1; is "and leaves with everything" "0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-')"
   sleep 11   # five starts of one service in ten seconds are all systemd gives, and three installs in a row have them
-  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less2.txt 2>&1 && node "$OLD/bin/npx-install.mjs" install --yes > /root/old3.txt 2>&1
+  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less2.txt 2>&1 && node /root/released/bin/npx-install.mjs install --yes > /root/old3.txt 2>&1
   is "back again, for the uninstall" "0 200" "$? $(get "https://$WAS/api/health")"
   ;;
 down)

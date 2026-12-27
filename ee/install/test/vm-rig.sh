@@ -14,6 +14,8 @@
 #   ee/install/test/vm-rig.sh hosted > rig.log    a server for people, by an upgrade of the release that
 #                  is out, and one person in from a phone-sized browser here and out again (rig/hosted.sh,
 #                  rig/walk.mjs). It needs Chrome, and ee/team's dependencies.
+#   ee/install/test/vm-rig.sh hosted clean       the same person in and out, on a machine that had nothing before
+#   ee/install/test/vm-rig.sh hosted back        only the upgrade and the way back, with somebody living there
 # Everything it makes carries one label and goes when it ends, by that label; the Ubuntu base
 # image goes too unless it was here before.
 #   GFI_RIG_LABEL  the label (default ghostfleet.test=install-rig)
@@ -30,7 +32,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$HERE/../../.." && pwd -P)"
-MODE="${1:-company}"
+MODE="${1:-company}" WALK="${2:-}"
 case "$MODE" in company|hosted) ;; *) echo "usage: vm-rig.sh [hosted]" >&2; exit 2 ;; esac
 LABEL="${GFI_RIG_LABEL:-ghostfleet.test=install-rig}"
 CPUS="${GFI_RIG_CPUS:-3}"
@@ -151,14 +153,16 @@ if [ "$MODE" = hosted ]; then
   reboot() { inside "set-$1"; log "hosted: the machine starts again"; docker restart -t 60 "$NAME" >/dev/null; booted; at; inside "boot-$1"; }
   at; export GFI_RIG_WALK="$WORK/walk.json"
   walk() { log "hosted: the walk, $1"; printf '\n== a phone outside: %s\n' "$1"; node "$ROOT/ee/install/test/rig/walk.mjs" "$1" "$AT" https://app.acme.example "${@:2}" || rc=1; }
-  inside old; inside upgrade
+  case "$WALK" in clean) inside clean ;; *) inside old; inside upgrade ;; esac
   # Without an install there is nobody to walk with.
   [ "$rc" = 0 ] || docker exec "$NAME" curl -sSfk --resolve app.acme.example:443:127.0.0.1 -o /dev/null https://app.acme.example/api/health || exit 1
+  finish() { [ "$rc" = 0 ] && log "hosted: every check passed" || log "hosted: the FAIL lines above name what did not"; exit "$rc"; }
+  if [ "$WALK" = back ]; then inside back; inside down; finish; fi
   CODE="$(docker exec "$NAME" bash /root/rig/hosted.sh code "$OLDDIR" "$PKGDIR")" || { echo "$CODE"; exit 1; }
   docker exec -i "$NAME" sh -c 'cat > /root/code.txt' <<< "$CODE"
+  if [ "$WALK" = clean ]; then walk in "$CODE"; inside in; walk out; inside left; inside down; finish; fi
   walk in "$CODE"; inside in; reboot ours; inside docker; reboot broken; reboot before; inside app; walk out; inside left; inside back; inside down
-  [ "$rc" = 0 ] && log "hosted: every check passed" || log "hosted: the FAIL lines above name what did not"
-  exit "$rc"
+  finish
 fi
 
 # ── 4. what an admin would do ──
