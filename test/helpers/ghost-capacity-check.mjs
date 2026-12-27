@@ -7,6 +7,7 @@
 // Prints one row per line, name \x1f want \x1f got, which test/run.sh turns into its own rows.
 // CAPACITY_CHECK_SOURCE=<dir> imports the module from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
+import './isolated.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

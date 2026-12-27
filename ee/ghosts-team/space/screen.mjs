@@ -49,7 +49,8 @@ export function createScreen({ home, env = process.env, tmux = 'tmux', claude = 
       if (!(await run(['has-session', '-t', `=${SESSION}`])).ok) {
         const folder = signinFolder(home);
         try { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); } catch { return { state: 'closed' }; }
-        const r = await run(['new-session', '-d', '-s', SESSION, '-c', folder, '-x', String(COLS), '-y', String(ROWS), '--', claude, '/login']);
+        // The allocator setting claude-here gives every other claude: 35-40 MB less, out of the space's 2 GB.
+        const r = await run(['new-session', '-d', '-s', SESSION, '-e', 'MIMALLOC_PURGE_DELAY=0', '-c', folder, '-x', String(COLS), '-y', String(ROWS), '--', claude, '/login']);
         if (!r.ok) return { state: 'closed' };
       }
       return read();
