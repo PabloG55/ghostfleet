@@ -163,13 +163,12 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   - **After the owner's own first press** in a browser they took (§5), nothing the ghost's last press still
     sends is asked about: from there on it cannot be told from theirs.
   - **And what is asked about, or stopped, that no press sent:**
-    - **A keep-alive in a press's own window.** The page's own writes are only let through by the watch. In
-      the window (about a second, and as long as the page goes on asking for things) every write is still
-      the press's. Measured on a page that keeps itself alive every second: an ordinary press took 10 s, was
-      asked about, and 10 of 10 beats were stopped. One every 3 s, pressed between two: never. Letting a
-      write go there when it is the same to the byte (address, query and body) as one the page had sent by
-      itself would end that, and still ask about an order sent to the one address; it asks about less than
-      today in that first second, so it is a decision, and is not made.
+    - **A keep-alive that is not the same each time, in a press's own window** (about a second, and as long as
+      the page goes on asking for things). There only a write that is the same to the byte as one the page was
+      sending goes (§3): one with the time in it, or a form of parts, whose separator the browser makes up each
+      time, is asked about, and on a page that sends one every second a press takes 10 s and stops them all. So
+      is one the page had not sent twice before the ghost first did anything on it, one that comes less often
+      than every 10 s and falls in that second, and one of a shared or a service worker.
     - **The analytics of the page a press goes to, sent as it loads.** The same question. While a page is on
       its way the browser answers nothing the engine asks of the tab, so the press's window stays open until
       the new page is there and a second more, however slow its server, and what it sends then is the press's.
@@ -183,7 +182,8 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
     held as a submit, and so is an analytics POST after an ordinary press, until the owner gives
     Always for submit on that site.
   - Each press takes about 1 s longer, the quiet it waits for, and up to 10 s on a page that
-    never goes quiet. The owner taking the browser (§5) waits out that window too, 6 s at most.
+    never goes quiet, one that reads (GET) every second included: nobody is asked about that. The owner
+    taking the browser (§5) waits out that window too, 6 s at most.
 - **Downloads are denied** (`Browser.setDownloadBehavior`, `deny`), and were one ever let through,
   the profile sends it to `<ghost>/.browser/downloads`, never to the owner's Downloads.
 - **A file chooser is never shown and never filled** (`Page.setInterceptFileChooserDialog`, in
@@ -452,6 +452,38 @@ owner's rules and Always:
     the press's own answer too when that takes too long (§1, how long a press takes at most).
   - In that window, every request whose method is not GET, HEAD or OPTIONS is paused, from every
     frame, worker and target the press reached, to any origin.
+  - **But for the page's own contact**: a write that is the same to the byte as one the page was sending by
+    itself is let go at once, and does not count as the page still being at work, so the press ends when it
+    would have. Without it, a page that keeps itself alive every second had every press asked about, and made it
+    10 s long (measured in headless Chromium 159: 10.0 s and 0 of 10 beats arrived; with it 1.0 s, 10 of 10, and
+    nobody asked).
+    - **The same** is the method, the whole address with its query, the kind (a fetch, a beacon, a form), the
+      frame, the body and the headers, but for the two the browser writes by itself, `Cookie` and `Referer`. A
+      body that cannot be read whole, or is over 256 kB, is never the same. Only a digest of each is kept, in
+      the tool's memory.
+    - **By itself** is at least twice in this document, before the ghost did anything on a page since it came
+      (a press, a key, typing, a fill) and with no earlier press still watched. So what a press of the ghost's
+      caused, at once or an hour later, never lets the next one through. Another document in the frame, the same
+      page loaded again included, starts from nothing, and one brought back by Back counts nothing.
+    - **And the last one in the 10 s before the press.** Measured: a beat of 1 s comes every 997 to 1003 ms, and
+      3.0 s after the last on a page that was busy for 3. Ten is the longest a press waits for a busy page.
+    - **Asked about even when it is the same**: a write whose address or body says money, deleting or a message to
+      a person, or names a password or a card; and any write while a press lasts that says one of the first
+      three itself, whose meaning cannot be told (Enter in an editor), or that is in a form with a password or a
+      card field. What is in no form counts as one form. These are told by words: `placeOrder` and `place_order`
+      are, `placeorder` is not.
+    - **What a hostile page gains by it.** One that sends "delete my account" twice and then waits for the press
+      gets nothing: nobody is asked about what a page sends with no press, so it could have sent the third
+      by itself. The same by each road, measured in Chromium: another site, since the whole
+      address is compared, and a redirect is a request of its own, so one that now leads elsewhere is asked about;
+      a frame of another site, which has its own list; a worker of the page's own, which counts as its frame; a
+      shared or a service worker, which has no list; a window the press opened that sends as it closes, which has
+      none yet, and the page's own window, which can only send what it had been sending.
+      It does not hold in one case: **the same bytes can do another thing once the press has changed something**.
+      A press can read (GET), write a cookie or send on a socket, none of which is held, and the site can then
+      take the next beat as an order. That was so before too, from the second after the press on, since the watch
+      lets the page's own through; now it is so in that second. And an honest page whose button sends exactly what
+      the page repeats is not asked about.
   - A press let through by the owner's Once (`by: once`) or by a sign-in's grant (`by: signin`)
     was spent at its check, so its writes go on unasked. The grant is read from the answer, never
     worked out again here: a second submit after a sign-in's code is a new press, asked again.

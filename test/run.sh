@@ -48194,6 +48194,15 @@ fi
 # late too (1), and a page never taken for that (101). A refused place put down to its tab (1), and as that tab's page
 # only in its main frame (1), whatever that is called (1). And a write that went with its page said to be stopped (1),
 # one the browser was not holding never (1), and nothing of a browser that went kept (1).
+#   AND THE PAGE'S OWN CONTACT FALLS IN THE PRESS'S OWN SECOND. A page that keeps itself alive every second had each
+# press asked about and made ten seconds long, and its beats stopped. A write that is the same to the byte as one the
+# page was sending by itself goes now (repeated), and 9 of the 192 rows are red without it. The rest are what it must
+# not let through, each red with that rule taken out: sent once (1) or long ago (1), what the ghost (2), a press still
+# watched (1) or the owner (2) may have caused, a document that came in its place (1), was brought back (1) or a frame
+# that went (1), a worker's (1), another body (2), header (1) or kind (1), a body not read (1) or too large (1), a write
+# (1) or a press (1) that says money, deleting or a message, a key nobody can tell (2), a form with a password or a
+# card (1), a refused place (1). And a cookie that changes makes it another (1), a page the ghost opened learns nothing
+# (1), and a beat that goes keeps the press going (4).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
@@ -48201,7 +48210,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 172 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 192 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -48496,7 +48505,9 @@ fi
 # (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
 #   A WRITE THAT COMES LATE (WATCHED): 2 and 3 s after the press, from a timer and as the next page loads, held and
 # asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
-# keep-alive every 3 s and analytics from before the press all arrive; and at one address for everything, bodies as
+# keep-alive every 3 s and analytics from before the press all arrive; one every second, the same to the byte, leaves
+# the press as quick as any, with nobody asked and ten of ten arrived (red without repeated), and is asked about with
+# the time in it; and at one address for everything, bodies as
 # Chrome gives them (JSON, a form, a form of parts, a beacon's blob) are told apart by what they name.
 #   WHOEVER SENT IT CAN BE GONE (docs/ghosts/browser.md §1): a window that closes itself, in the same breath and
 # later, a frame taken out of the page, a worker ended, a page that goes to another site or sends its own form, and
@@ -48505,7 +48516,7 @@ fi
 # Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
 # 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
 #   And a sign-in in a window that closes itself, from beginning to end.
-# 107 rows with no browser here (the engine's are one skip), 156 with.
+# 107 rows with no browser here (the engine's are one skip), 158 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"

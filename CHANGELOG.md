@@ -113,6 +113,13 @@ Now it waits for you like the rest, and the question still names the button, the
 though the window has gone. Say yes and it goes, once; say no and it never left. Signing in through a window that
 closes itself works as before, with no question more.
 
+**A page that contacts its site every second no longer blocks your ghost.** On such a page every press took ten
+seconds, asked you about a message the page sends by itself to stay signed in, and stopped it. Now that message
+goes, nobody is asked, and the press takes the second it takes anywhere. Only one that is exactly what the page
+had been sending before the ghost touched it: one letter of difference and it is asked about as before, and so is
+anything about money, deleting, a message to someone, a password or a card, the same or not. A page that puts the
+time in each of its messages is still slow, and still asks.
+
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it
 waits for the window to settle before it reads it, at most 4 seconds. Nothing about what waits for you

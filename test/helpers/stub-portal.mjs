@@ -88,7 +88,8 @@
 //                  analytics 100 ms later), and to one address for everything ("Check it all", /one, which
 //                  the page has sent to by itself: ones() keeps each body). "Look again" sends no order. With
 //                  ?alive=<ms> the page keeps itself alive that often (POST /alive), and sends its analytics as it
-//                  loads and 2.5 s after "Look again" (POST /collect), and says so if one is refused.
+//                  loads and 2.5 s after "Look again" (POST /collect), and says so if one is refused. Each beat has the
+//                  time in it; with &same=1 all are the same to the byte (and beats() keeps what each said).
 //                  Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
@@ -106,7 +107,7 @@
 //                  a long application whose session ends, and fields that do not take text the plain way:
 //                  test/helpers/stub-apply.mjs says what each is
 //
-// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), ones(), slow(), forms, apply, close() }. `code`
+// start({ username, password, code, seed, now }) → { base, alt, port, posted(), seen(), stolen(), filled(), got(), flip(), transfers(), ones(), beats(), slow(), forms, apply, close() }. `code`
 // is the code /login/code takes (six digits); with `seed`, lib/otp.mjs's code for the seed is taken
 // instead, once that module exists: the one of this moment or the one of the 30 s before it, by
 // `now` (milliseconds; Date.now if not given).
@@ -175,7 +176,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   const slowed = { asked: 0, answered: 0 };
   // The notes a POST to /form carried, in order: the live view's rows ask whether what the owner
   // typed reached the page (ghost-view-check.mjs).
-  const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [], ones = [];
+  const seen = [], notes = [], stolen = [], filled = [], got = [], transfers = [], ones = [], beats = [];
   // /flip-login's page waits on /flip/wait, answered when flip() is called; it says it flipped on /flip/done.
   let flipWaiting = [], flipAsked = false, flipDone = null;
   const flipped = new Promise(r => { flipDone = r; });
@@ -367,9 +368,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           const one = (op, action) => { for (const body of [JSON.stringify({ operationName: op, variables: { at: Date.now() } }), new URLSearchParams({ at: Date.now(), action }), parts({ at: Date.now(), action })]) fetch('/one', { method: 'POST', body }).catch(() => {}); };
           if (${u.searchParams.has('one')}) one('Status', 'heartbeat');
           document.getElementById('on').onclick = () => { setTimeout(() => { one('PlaceOrder', 'order'); navigator.sendBeacon('/one', new Blob(['{"action":"order"}'], { type: 'text/plain' })); one('Status', 'heartbeat'); }, ${late}); };
-          const own = (to) => fetch(to, { method: 'POST', body: 'at ' + Date.now(), keepalive: true }).catch(() => { document.title = 'One of its own was refused'; });
+          const own = (to, body = 'at ' + Date.now()) => fetch(to, { method: 'POST', body, keepalive: true }).catch(() => { document.title = 'One of its own was refused'; });
           document.getElementById('la').onclick = () => { out.textContent = 'Looked at ' + Date.now(); if (${alive}) setTimeout(() => own('/collect'), 2500); };
-          if (${alive}) { own('/collect'); setInterval(() => own('/alive'), ${alive}); }
+          if (${alive}) { own('/collect'); setInterval(() => own('/alive'${u.searchParams.has('same') ? ", 'here'" : ''}), ${alive}); }
           document.getElementById('pf').onsubmit = (e) => { e.preventDefault(); out.textContent = 'Paid'; };
         </script>`));
     }
@@ -396,7 +397,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       const own = u.searchParams.has('own') ? `setTimeout(() => navigator.sendBeacon('/collect', 'at ' + Date.now()), ${then + 100});` : '';
       return setTimeout(() => { if (!req.socket.destroyed) send(200, page('Payment', `<h1>Taking your payment</h1><script>${then ? `setTimeout(() => { ${go} }, ${then});` : go}${own}</script>`)); }, hold);
     }
-    if (['/one', '/alive', '/collect'].includes(u.pathname) && req.method === 'POST') return body0().then((b) => { if (u.pathname === '/one') ones.push(b); res.writeHead(204); res.end(); });
+    if (['/one', '/alive', '/collect'].includes(u.pathname) && req.method === 'POST') return body0().then((b) => { if (u.pathname === '/one') ones.push(b); if (u.pathname === '/alive') beats.push(b); res.writeHead(204); res.end(); });
     if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));
     if (u.pathname === '/press/search') return send(200, page('Results', `<h1>Results for ${esc(u.searchParams.get('q') || '')}</h1>`));
     if (u.pathname === '/transfer-do' && req.method === 'POST') return body0().then((b) => { transfers.push(b); res.writeHead(204); res.end(); });
@@ -590,7 +591,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
   return {
     port, base: `http://127.0.0.1:${port}`, alt: `http://localhost:${port}`,
     posted: () => posted, failed: () => failed, seen: () => seen.slice(), notes: () => notes.slice(),
-    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), ones: () => ones.slice(), slow: () => ({ ...slowed }), forms, apply,
+    stolen: () => stolen.slice(), filled: () => filled.slice(), got: () => got.slice(), transfers: () => transfers.slice(), ones: () => ones.slice(), beats: () => beats.slice(), slow: () => ({ ...slowed }), forms, apply,
     // Turns /flip-login's form into a GET one; the promise is of its page saying it did (false after 10 s).
     flip: () => { flipAsked = true; for (const w of flipWaiting.splice(0)) w(); return Promise.race([flipped, new Promise(r => setTimeout(() => r(false), 10000))]); },
     close: () => new Promise(r => { server.closeAllConnections?.(); server.close(() => r()); }),
