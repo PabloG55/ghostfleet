@@ -11,6 +11,16 @@ import { connect } from './helpers/terminal-ws.mjs';
 
 const repo = new URL('../../../', import.meta.url).pathname;
 const command = (args, env = process.env) => cp.execFileSync('tmux', args, { encoding: 'utf8', env: { ...env, TMUX: '' } }).trim();
+// Asks until the answer is `want` or the time is up, and gives back the last answer either way:
+// the assertion that follows then shows what was there, not that a wait ended.
+const lastAnswer = async (ask, want, ms = 10000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const answer = ask();
+    if (answer === want || Date.now() > end) return answer;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+};
 
 test('real terminal refuses unlisted or target-syntax project names before any subprocess', async t => {
   const calls = [];
@@ -98,7 +108,11 @@ test('real WebSocket opens the shared project tab, round-trips shell output, res
   assert.equal(peer.status, 101);
   await peer.wait(({ messages }) => messages.some(m => m.t === 'ready'));
   assert.equal(command(['-u', '-L', sock, 'list-sessions', '-F', '#{session_name}'], env), '_term-acme-api');
-  assert.equal(command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_current_path}'], env), project.path);
+  // Before 3.7, tmux forks the pane first and the child changes folder after: until it has, the pane
+  // stands where the server was started, which is this test's own folder. "ready" says the browser
+  // is attached, not that the pane has moved, and a single read here landed in between once in CI.
+  const stands = await lastAnswer(() => command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_current_path}'], env), project.path);
+  assert.equal(stands, project.path, `the tab opens in ${project.path}, and 10 s later its pane was last seen in ${JSON.stringify(stands)}`);
   assert.equal(command(['-u', '-L', sock, 'show-options', '-wv', '-t', '_term-acme-api', 'window-size'], env), 'latest');
   // Suppress the shell's input echo: the assertion must observe command execution.
   peer.input("stty -echo; printf '\\n%s\\n' terminal-ready\r");
@@ -106,11 +120,7 @@ test('real WebSocket opens the shared project tab, round-trips shell output, res
   peer.input("printf '\\n'; echo terminal-real-sentinel\r");
   await peer.wait(({ output }) => output.includes('\r\nterminal-real-sentinel\r\n'));
   peer.resize(101, 39);
-  for (let i = 0; i < 100; i++) {
-    if (command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_width}x#{pane_height}'], env) === '101x39') break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  assert.equal(command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_width}x#{pane_height}'], env), '101x39');
+  assert.equal(await lastAnswer(() => command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_width}x#{pane_height}'], env), '101x39'), '101x39');
   const tty = command(['-u', '-L', sock, 'display-message', '-p', '-t', '_term-acme-api', '#{pane_tty}'], env);
   time = 1799000;
   peer.pong();
