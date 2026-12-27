@@ -31492,7 +31492,8 @@ rm -rf "${CSS_D:?}"
 # terminal reads. test/helpers/plain-words-check.mjs sweeps every string a first-run screen can reach
 # (read from the source, not from a list someone keeps) for the words the owner's audit says never
 # reach this person, in English and Spanish, with the pattern itself shown to catch the old words;
-# pins each recognised permission option to its plain sentence and an unknown one to its own label;
+# pins each recognised permission option to its plain sentence and an unknown one to its own label, and
+# no two answers of one question to the same words ("Yes, and switch to auto mode" was a second "Yes");
 # and the chooser's skip (only an arrived, empty list skips). plain-words-browser.mjs draws it: a new
 # install opens on Ghosts with no chooser and a fleet with projects is still asked, the permission
 # card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31505,7 +31506,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 23)" "yes" "$([ "${pw_n:-0}" -ge 23 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 37)" "yes" "$([ "${pw_n:-0}" -ge 37 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -31515,7 +31516,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$PW_D/berr"; then
 else
   is "plain-words-browser ran headlessly" "0" "$rc"
   pw_b="$(grep -c "$US" "$PW_D/brows" || true)"
-  is "...and produced its rows (exactly what it prints: 63)" "yes" "$([ "${pw_b:-0}" -ge 63 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 91)" "yes" "$([ "${pw_b:-0}" -ge 91 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$PW_D/brows"

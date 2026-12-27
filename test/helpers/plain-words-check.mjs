@@ -15,7 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
-import { permissionOption } from '../../web/ui/permission-labels.js';
+import { permissionOption, permissionOptions } from '../../web/ui/permission-labels.js';
+import { promptOn } from '../../lib/permission-dialog.mjs';
 import { skipsChooser, awaitsProjects } from '../../web/ui/mode-skip.js';
 
 const WEB = path.resolve(new URL('../../web', import.meta.url).pathname);
@@ -32,7 +33,7 @@ const keysIn = (f) => [...fs.readFileSync(path.join(WEB, f), 'utf8').matchAll(/\
 // The screens of the first-run path, and the keys the other screens share with it.
 const SCREENS = ['src/lock.jsx', 'ui/mode.jsx', 'ui/phonepair.jsx', 'ui/claude-signin.jsx', 'ui/gate.jsx'];
 const NAMED = ['ghosts.signinSay', 'ghosts.signinHint', 'ghosts.needsSignin', 'phone.offline', 'phone.offlineNever', 'chat.offline',
-  'sess.bypass.ghost', 'sess.bypass.agent', 'sess.bypass.more', 'sess.bypass.no', 'sess.bypass.yes', 'sess.checkCmd', 'sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.no', 'sess.asksPermission',
+  'sess.bypass.ghost', 'sess.bypass.agent', 'sess.bypass.more', 'sess.bypass.no', 'sess.bypass.yes', 'sess.checkCmd', 'sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesAuto', 'sess.opt.no', 'sess.asksPermission',
   'lock.asking', 'lock.scan.again', 'lock.windowClosed', 'dev.mac.enrol', 'dev.phone.enrol', 'dev.mac.enrolBtn', 'dev.phone.enrolBtn',
   'pair.missing.name', 'pair.missing.tls', 'pair.missing.serve', 'pair.missing.down', 'pair.fixHow', 'pair.fix.title',
   'sea.empty', 'sea.emptyGhosts', 'secrets.scope', 'secrets.scopeHost', 'connect.hint', 'status.asleep.hint',
@@ -71,13 +72,42 @@ const OPTS = [
   ['Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)', 'sess.opt.yesEdits'],
   ["Yes, and don't ask again for npm commands in /work/acme-api", 'sess.opt.yesAlways'],
   ['No, and tell Claude what to do differently (esc)', 'sess.opt.no'],
+  ['No, and tell Codex what to do differently (esc)', 'sess.opt.no'],
   ['No', 'sess.opt.no'],
+  ['Yes (y)', 'sess.opt.yes'],
+  ['Yes, and switch to auto mode · auto mode handles these prompts for you', 'sess.opt.yesAuto'],
+  ['Yes, and switch to auto mode (shift+tab)', 'sess.opt.yesAuto'],
 ];
 for (const [label, key] of OPTS) is(`permission: "${label.slice(0, 48)}" is ${key}`, key, permissionOption(label).key);
 is('permission: an option it does not know keeps its own label (no key)', [null, ''], [permissionOption('Maybe later').key, permissionOption('Maybe later').kind]);
-is('permission: nothing in its sentences carries a key hint or a developer word', [], ['sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.no'].flatMap(k => [en[k], es[k]]).filter(s => /shift|tab\)|esc|accept edits|worktree|session/i.test(s)));
+is('permission: nothing in its sentences carries a key hint or a developer word', [], ['sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesAuto', 'sess.opt.no'].flatMap(k => [en[k], es[k]]).filter(s => /shift|tab\)|esc|accept edits|worktree|session/i.test(s)));
 is('permission: the three plain labels the brief names', ['Yes', "Yes, and don't ask again about file changes in this chat", 'No, tell it something else'],
    [en['sess.opt.yes'], en['sess.opt.yesEdits'], en['sess.opt.no']]);
+// A YES THAT DOES MORE NEVER READS AS A PLAIN ONE. "Yes, and switch to auto mode" was drawn as a second
+// "Yes", so one of two equal buttons stopped the questions for the rest of the session. The four are
+// Claude 2.1.354's own, off a real pane; the words are read in both languages.
+const FOUR = ['Yes', "Yes, and don't ask again for npm install and npm test commands in ~/work/acme-api", 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No'];
+const drawn = (labels, table) => permissionOptions(labels.map((label, i) => ({ n: String(i + 1), label })), (k) => table[k]);
+for (const [lang, table] of [['en', en], ['es', es]])
+  is(`permission: ${lang}: the four answers of a real question, each in its own words, numbered and tinted`,
+     [['1', table['sess.opt.yes'], 'yes'], ['2', table['sess.opt.yesAlways'], 'yes'], ['3', table['sess.opt.yesAuto'], 'yes'], ['4', table['sess.opt.no'], 'no']], drawn(FOUR, table).map(o => [o.n, o.text, o.kind]));
+is('permission: the third says who decides from then on, and for how long', ['Yes, and let Claude decide by itself from now on in this chat', 'Sí, y que Claude decida por su cuenta desde ahora en este chat'], [en['sess.opt.yesAuto'], es['sess.opt.yesAuto']]);
+const WHOLE = ['Yes, and always allow access to ~/work/acme-api from this project', 'Yes, and switch to auto mode for every project', 'Yes (for every project)', "Yes, and don't ask again", 'Yes, proceed (y)', 'No, and stop the other sessions', 'No (and close it)', 'Not now'];
+// One question each: beside one another the look-alike rule would show them whole and hide a loose match.
+for (const [lang, table] of [['en', en], ['es', es]])
+  is(`permission: ${lang}: a yes or a no it does not know is shown whole, as Claude wrote it`, WHOLE, WHOLE.map(l => drawn([l], table)[0].text));
+is('...in the tint of a yes or a no, and of neither when it is neither', ['yes', 'yes', 'yes', 'yes', 'yes', 'no', 'no', ''], drawn(WHOLE, en).map(o => o.kind));
+// Two that would read the same are each shown whole, and the ones beside them keep our words.
+const TWO = ['Yes', "Yes, and don't ask again for npm install commands in ~/work/acme-api", "Yes, and don't ask again for npm commands in ~/work", 'No'];
+for (const [lang, table] of [['en', en], ['es', es]])
+  is(`permission: ${lang}: two answers that would read the same are both shown whole`, [table['sess.opt.yes'], TWO[1], TWO[2], table['sess.opt.no']], drawn(TWO, table).map(o => o.text));
+// Every permission question captured from a real pane: no two answers alike, and a bare word only for a bare label.
+const FIX = path.join(WEB, '../test/fixtures'), asked = fs.readdirSync(FIX).filter(f => f.endsWith('.txt')).map(f => [f, promptOn(fs.readFileSync(path.join(FIX, f), 'utf8'))]).filter(([, p]) => p && p.kind === 'permission' && !p.signin);
+is('permission: the captured questions are read (none would prove nothing)', true, asked.length >= 8);
+is('permission: ...and in none of them do two answers read the same, or does a longer Yes read as a plain one', [], asked.filter(([, p]) => [en, es].some(table => {
+  const out = permissionOptions(p.options, (k) => table[k]);
+  return new Set(out.map(o => o.text)).size !== out.length || out.some((o, i) => o.text === table['sess.opt.yes'] && !/^Yes(?: \(\w\))?$/.test(p.options[i].label));
+})).map(([f]) => f));
 // The number each button sends is the option's own: session.jsx answers String(o.n) whatever the label.
 const sj = fs.readFileSync(path.join(WEB, 'ui/session.jsx'), 'utf8');
 is('permission: a tap still sends the option\'s own number', true, /onClick=\{\(\) => onAnswer\(String\(o\.n\), false\)\}/.test(sj));

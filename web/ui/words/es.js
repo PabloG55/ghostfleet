@@ -251,6 +251,7 @@ export default {
   // ── session ──
   'sess.opt.yesAlways': 'Sí, y no vuelvas a preguntar por este tipo de acción',
   'sess.opt.yesEdits': 'Sí, y no vuelvas a preguntar por cambios de archivos en este chat',
+  'sess.opt.yesAuto': 'Sí, y que Claude decida por su cuenta desde ahora en este chat',
   'sess.opt.yes': 'Sí',
   'sess.opt.no': 'No, dile otra cosa',
   'sess.asksPermission': 'Claude pide permiso',

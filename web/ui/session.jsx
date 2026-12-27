@@ -23,20 +23,12 @@ import { SwitchAgent } from './switch.jsx';
 import { markFor, numberOf, nextNumber, insertMark, removeMark, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
-import { permissionOption } from './permission-labels.js';
+import { permissionOptions } from './permission-labels.js';
 import { stepLabel, liveLine } from './steps.js';
 import { replyTo, withReply, parseReply, plainOf, quotes } from './reply.js';
 import { useChatDrop } from './filedrop.js';
 import { prepare, whyKey } from './attach-prep.js';
 import { OrgSteps } from './org-stopped.jsx';
-
-// Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js).
-// A recognised option shows only the plain sentence: Claude's own line carries key hints and
-// developer words. An unrecognised one keeps its original label.
-function optionText(label) {
-  const o = permissionOption(label);
-  return o.key ? { text: t(o.key), kind: o.kind } : { text: String(label || ''), kind: '' };
-}
 
 const BYPASS_DOCS = 'https://code.claude.com/docs/en/security';
 // The consent's two answers in the page's language: English buttons under the explanation this
@@ -83,14 +75,12 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
         <div class="ask-head"><b>{prompt.tool || t('sess.aTool')}</b></div>
         {prompt.command ? <pre class="ask-cmd">{prompt.command.replace(/╌+/g, '').trim()}</pre> : null}
         <div class="ask-opts">
-          {(prompt.options || []).map(o => {
-            const op = optionText(o.label);
-            return (
-              <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${op.kind}`} onClick={() => onAnswer(String(o.n), false)}>
-                <span class="n">{o.n}</span><span><b>{op.text}</b></span>
-              </button>
-            );
-          })}
+          {/* Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js). */}
+          {permissionOptions(prompt.options, t).map(o => (
+            <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${o.kind}`} onClick={() => onAnswer(String(o.n), false)}>
+              <span class="n">{o.n}</span><span><b>{o.text}</b></span>
+            </button>
+          ))}
         </div>
         {saidLine}
         <p class="muted small">{t('sess.checkCmd')}</p>
