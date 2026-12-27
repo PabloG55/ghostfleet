@@ -11,6 +11,7 @@
 // KEEPER_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
 import './isolated.mjs';
+import { introEnd } from '../../web/ui/ghost-waits.js';
 import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -498,8 +499,8 @@ try {
     const on = (slug) => G.opensOn(t, slug)?.asks ?? null;
     const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { if (await fn()) return true; await sleep(100); } return false; };
     const told = [];
-    const introduce = async (name, role, how = 'consent') => {
-      const post = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps: { assertion: () => ({ ok: true }), send: async (tt, slug) => { told.push(slug); return { ok: true }; } } });
+    const introduce = async (name, role, how = 'consent', ok = true) => {
+      const post = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps: { assertion: () => ({ ok: true }), send: async (tt, slug) => { told.push(slug); return { ok }; } } });
       const slug = (await post({ new: true })).json?.ghost?.slug;
       mode(slug, how);
       await post({ slug, answer: { step: 'name', name } }); await post({ slug, answer: { step: 'color', color: 'teal' } });
@@ -512,6 +513,7 @@ try {
        [200, false, 'asking', 'consent', true, true, []],
        [last.status, last.json?.started, last.json?.ghost?.opening?.state, meta(c)?.opening?.why, meta(c)?.opening?.role, meta(c)?.run?.want, told]);
     is('...its row says that it waits, by the grid\'s own read of its screen', ['need-you', 'need-you'], [(await seen(c))?.status, (await seen(c))?.card?.status]);
+    is('...and its introduction does not say that it is on it', 'ghosts.intro.afterAnswer', introEnd(await seen(c)));
     const rang = ring(c);
     is('...and its owner is told once, as of any ghost that waits', [1, 'needs-you', false], [rang.length, rang[0]?.kind, S.pushResolved(rang[0], 'idle')]);
     const n0 = startsOf(c).length;
@@ -531,6 +533,14 @@ try {
        [of(c, await keep3(5)), meta(c)?.opening ?? null, await until(() => said('Keeps the tide table'))]);
     is('...once, and its owner is no longer told that it waits', [[], 1, 0, true, false],
        [of(c, await keep3(5)), said('Keeps the tide table'), ring(c).length, S.pushResolved(rang[0], 'idle'), (await seen(c))?.status === 'need-you']);
+
+    is('...and only now does its introduction say that it is on it', [null, 'ghosts.intro.doneTask'], [meta(c)?.setup?.begins ?? null, introEnd(await seen(c))]);
+    // One that nothing asks: told at once, and says so. One whose words did not arrive does not.
+    for (const [name, ok] of [['Reed Wren', true], ['Moss Wren', false]]) {
+      const w = await introduce(name, 'Winds the clock', 'chat', ok); await w.last();
+      is(`a new ghost that is asked nothing, whose first message ${ok ? 'went' : 'did not go'}, says ${ok ? 'that it is on it' : 'only that it heard'}`, ok ? 'ghosts.intro.doneTask' : 'ghosts.intro.got', introEnd(await seen(w.slug)));
+      spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', `=${w.slug}`], { timeout: 10000 }); fs.rmSync(path.join(GH, w.slug), { recursive: true, force: true }); mode(w.slug, null);
+    }
 
     // "NO, EXIT" is their own stop.
     const plover = await introduce('Salt Plover', 'Counts the buoys'), p = plover.slug;
@@ -559,7 +569,9 @@ try {
     // A NO WHILE ITS START STILL WAITS, which comes back then and not when its time is up.
     process.env.CLAUDE_FLEET_START_TIMEOUT = '25';
     const teal = await introduce('Kelp Teal', 'Sorts the charts'), k = teal.slug, t0 = Date.now();
-    const going = teal.last(); await until(() => on(k)); cmd('fleet-answer', '--human-approved', k, '1');
+    const going = teal.last(); await until(() => on(k));
+    const early = await seen(k); is('while its start still waits, nothing is written down yet and its row says it already', [null, 'need-you', 'asking', 'ghosts.intro.afterAnswer'], [meta(k)?.opening ?? null, early?.status, early?.opening?.state, introEnd(early)]);
+    cmd('fleet-answer', '--human-approved', k, '1');
     const shut = await going;
     is('a No while the start still waits ends that wait, and says who stopped it', [true, false, 'no', true, true],
        [Date.now() - t0 < 15000, shut.json?.started, shut.json?.ghost?.opening?.state, meta(k)?.opening?.role, /is stopped: you answered "No, exit"/.test(shut.json?.text || '')]);
@@ -570,8 +582,9 @@ try {
     await keep3(5);
     fs.writeFileSync(path.join(GH, k, '.ghost.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(GH, k, '.ghost.json'), 'utf8')), run: { want: true, at: 1, by: 'seen' }, opening: null }));
     fs.rmSync(path.join(FLEET, `${SOCK}.${k}.stopped`), { force: true });
-    await keep3(5); const its = keep3(6); await until(() => on(k)); cmd('fleet-answer', '--human-approved', k, '1');
-    is('...nor to one the keeper made: no strike, and not made again', [[{ slug: k, declined: true }], 0, false], [of(k, [...await its, ...await keep3(60), ...await keep3(200)]), (meta(k)?.restarts || []).length, sessions().includes(k)]);
+    await keep3(5); const its = keep3(6), before = audit.length; await until(() => on(k)); await sleep(1500); cmd('fleet-answer', '--human-approved', k, '1');
+    is('...nor to one the keeper made: no strike, not made again, and written down once', [[{ slug: k, declined: true }], 0, false, 1],
+       [of(k, [...await its, ...await keep3(60), ...await keep3(200)]), (meta(k)?.restarts || []).length, sessions().includes(k), audit.slice(before).filter(r => r.subject === k && /ended it: stopped/.test(r.output || '')).length]);
     process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
 
     // CLAUDE'S OTHER QUESTION, and a ghost found on one that nothing of ours started.

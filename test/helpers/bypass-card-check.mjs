@@ -63,6 +63,14 @@ const STUB = `(() => {
   const real = window.fetch;
   window.fetch = async function (input, init) {
     const r = await real.call(this, input, init);
+    // 'round': the ghost as a new one, that stands on the consent, or stopped by its owner's No (window.__no).
+    if (mode === 'round' && /ghosts\\.json/.test(String(input && input.url || input)) && r.ok) {
+      const j = await r.clone().json(), g = j.ghosts.find(x => x.slug === 'amber-otter'); window.__card ??= g.card;
+      g.setup = { step: 'done', from: g.name, name: null, color: 'yellow', role: 'Reads the tide table', at: [1, 2, 3, 4], ...(window.__told ? {} : { begins: true }) };
+      Object.assign(g, window.__no ? { card: null, status: 'stopped', opening: { at: 5, why: 'consent', state: 'no' } } : { card: window.__card, status: 'need-you', opening: window.__told ? null : { at: 5, why: 'consent', state: 'asking' } });
+      window.__read = (window.__read || 0) + 1;
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (!/pane-acme-api-rate-limit\\.json/.test(String(input && input.url || input)) || !r.ok) return r;
     const j = await r.clone().json();
     if (mode === 'plain') { delete j.prompt.screen; j.prompt.fingerprint = 'not-the-consent'; }
@@ -71,6 +79,8 @@ const STUB = `(() => {
   };
 })();`;
 
+const WAS = 'export async function ghostVerb(', API = fs.readFileSync(path.join(WEB, 'api.js'), 'utf8').replace(WAS, 'export const ghostVerb = (...a) => (window.__verb || ghostVerb0)(...a);\nasync function ghostVerb0(');
+is('api.js: the page can answer Start itself', false, API.includes(WAS));
 const srv = await serveDir(WEB);
 let b = null;
 try {
@@ -187,6 +197,42 @@ try {
         const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
       }
+    }
+    // ANSWERED NO, AND STARTED AGAIN: the same question to the letter, asked anew. The page had shown that one, so it
+    // stayed under a button. Put away and still asked, it does stay there, whatever is read meanwhile.
+    // Start is the page's own button, and the one call the demo backend does not take: answered by the page here
+    // (window.__verb), as the server answers when the start ended on the question.
+    b.onEvent((m, p) => { if (m === 'Fetch.requestPaused') b.call('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/javascript' }],
+      body: Buffer.from(API).toString('base64') }).catch(() => {}); });
+    await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true }); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
+    await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api.js*' }] });
+    for (const lang of ['en', 'es']) {
+      const W = lang === 'es' ? es : en, n = `${w} ${lang}, a new ghost`;
+      const start = async () => !!await until((s) => { const x = [...document.querySelectorAll('.ghost-stopped button')].find(o => o.textContent.trim() === s && !o.disabled); x?.click(); return !!x; }, W['ghosts.start']);
+      const noticed = () => b.evaluate(() => [...document.querySelectorAll('.toast')].some(x => x.textContent.includes('NOTICE')));
+      const dialog = () => b.evaluate(() => !!document.querySelector('[role=dialog] .ask'));
+      const reads = async () => { const at = await b.evaluate(() => window.__read || 0); return !!await until((was) => (window.__read || 0) > was + 1, at); };
+      const last = () => b.evaluate(() => [...document.querySelectorAll('[data-k="intro-3"]')].map(x => x.textContent).join(' '));
+      is(`${n}: the consent opens by itself`, true, await open(W, lang, '#/ghosts/amber-otter', 'round'));
+      is(`${n}: ...and behind it, it says that it starts once that is answered`, [true, false], [(await last()).includes(W['ghosts.intro.afterAnswer']), (await last()).includes(W['ghosts.intro.doneTask'])]);
+      await ready(); await b.evaluate(() => { document.querySelector('[role=dialog] .modal-close, [role=dialog] [data-close], [role=dialog] button[aria-label]')?.click(); return true; });
+      await until(() => !document.querySelector('[role=dialog] .ask'));
+      is(`${n}: put away, it stays away while the same one is asked`, [true, false], [await reads(), await dialog()]);
+      await b.evaluate(() => { window.__no = true; return true; });
+      const stopped = await until((s) => document.querySelector('.ghost-stopped')?.textContent.includes(s), W['ghosts.saidNo']);
+      is(`${n}: its owner's No: stopped, and it says why`, [true, false], [!!stopped, await dialog()]);
+      // The start that ended on the question comes back when the row says so (window.__answer).
+      await b.evaluate(() => { window.__verb = (verb) => (verb !== 'start' ? Promise.reject(new Error('not here')) : new Promise(res => { window.__answer = () => { window.__no = false; res({ ok: true, started: false, text: 'NOTICE', ghost: { opening: { at: 6, why: 'consent', state: 'asking' } } }); }; })); return true; });
+      const left = await start() && await until(() => !!window.__answer); await b.evaluate(() => { location.hash = '#/p/acme-api'; return true; });
+      await until(() => !document.querySelector('.ghost-chat')); await b.evaluate(() => { window.__answer(); window.__answer = null; window.__no = true; return true; });
+      is(`${n}: started, and its page left before it came to the question: its owner is told`, [true, true], [!!left, !!await until(() => [...document.querySelectorAll('.toast')].some(x => x.textContent.includes('NOTICE')))]);
+      await until(() => !document.querySelector('.toast')); await b.evaluate(() => { location.hash = '#/ghosts/amber-otter'; return true; });
+      const again = await start() && await until(() => !!window.__answer); await b.evaluate(() => { window.__answer(); return true; });
+      is(`${n}: started again, the same question opens by itself again`, [true, true], [!!again, !!await until(() => !!document.querySelector('[role=dialog] .ask'))]);
+      let over = await noticed(); for (let i = 0; i < 10; i++) { await sleep(100); over ||= await noticed(); }
+      is(`${n}: ...and no notice about it lies over its answers`, false, over);
+      await b.evaluate(() => { window.__told = true; return true; });
+      is(`${n}: told what it was made for, it says that it is on it`, true, !!await until((s) => [...document.querySelectorAll('[data-k="intro-3"]')].some(x => x.textContent.includes(s)), W['ghosts.intro.doneTask']));
     }
     is(`${w}: no page error`, '', errors.join(' | '));
     await b.close(); b = null;

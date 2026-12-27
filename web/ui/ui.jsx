@@ -242,6 +242,8 @@ export function ProjectName({ name }) {
 // Remember a dismissal while navigating away and back. Undefined means the poll has not
 // answered yet; only a confirmed absence ends the request's lifetime.
 const requestsSeen = new Map();
+// Its session has ended. The chat that would have read that no request is left is gone with it.
+export const forgetRequest = (scope) => { requestsSeen.delete(scope); };
 export function useRequest(scope, key, active = true) {
   const [opened, setOpened] = useState(null);
   useEffect(() => {

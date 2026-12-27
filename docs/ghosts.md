@@ -1047,8 +1047,9 @@ asleep, is not restarted, and one that is asking for a Claude sign-in is not cou
 **A question of Claude's own before it starts** is its owner's to answer. Where Claude never ran without asking
 first, it asks for that consent ahead of its first prompt. The ghost shows as needing you, you get one need-you,
 and it waits for as long as you take, a restart of the machine included. When you accept, it is told what you
-made it to help with. "No, exit" stops it, as Stop does: Start puts the question again. No message, schedule or
-other agent can answer it, because the Enter after a message would be the "No, exit".
+made it to help with, and only then does its introduction say that it is on it. "No, exit" stops it, as Stop
+does: Start puts the question again. No message, schedule or other agent can answer it, because the Enter after
+a message would be the "No, exit".
 
 **A sign-in to Claude that runs out** shows in one place: the ghost's answer to the next message, "Login
 expired · Please run /login". Claude calls itself signed in until then. The ghost is marked as needing a

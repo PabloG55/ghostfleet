@@ -1320,7 +1320,7 @@ function gatherRows({ lead = false, sub = '' } = {}) {
     // still claude?" is the question the card is asked meanwhile. One field, so the phone's
     // --json gets it from the same producer.
     const switchingTo = pendingSwitch(s.name);
-    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason, orgStopped,
+    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason, orgStopped, opens,
              // A rotation (bin/fleet-rotate) is the same wish file with `rotate` in it: the same agent
              // on a fresh conversation, which "switching to rotate" would only misname.
              msg: orgStopped ? 'another organization: open it and choose (Enter or Esc can quit it)' : opens === 'mode' ? 'Claude asks whether auto mode becomes your default: open it and answer' : opens ? 'Claude asks for your consent to run without asking first: open it and answer' : switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
@@ -3760,6 +3760,7 @@ if (JSON_OUT) {
       // land here, and the card draws as it did before this field existed.
       pr:       c.pr || null,
       msg:      c.msg,
+      opens:    c.opens || null,  // Claude's own question before it starts: 'consent' or 'mode' (lib/org-dialog.mjs)
       age:      c.age,            // seconds since the last transcript write (a lost card: since it died); null = unknown
       // ── THE TWO STATES THAT ARE NOT STATUSES, AND WERE NOT ON THE WIRE ──────
       // `exited` and `asleep` ride beside the status because the nine statuses describe
