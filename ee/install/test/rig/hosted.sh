@@ -16,6 +16,9 @@
 #   back     the way back with somebody living there: this package gives up what the released one does not know,
 #            the released one goes over it, with the computer it had still in. What becomes of that person's file
 #            is looked at then, and once more after the new package came back; at the end the way back stays
+#   save     before the upgrade: the sandbox, and a copy of the settings and the data, as the deploy steps take it
+#   last     the way back when that one does not do: all of it taken away but the data, the settings from the
+#            copy, the released package, with somebody living there; and forward again
 #   down     uninstall: the machine as it was
 #   clean    instead of old and upgrade: this package where there was nothing before
 # Each prints ok and FAIL lines, and ends 1 when any failed.
@@ -56,6 +59,38 @@ came() {
 ask() { curl -sS --cacert /root/ca/ca.pem -H 'X-GFW: 1' -d "$2" "https://$APP/api/app/$1"; }
 leave() { ask delete "{\"v\":1,\"claim\":\"$1\",\"confirm\":true}"; }
 running() { docker ps --format '{{.Names}}' 2>/dev/null | grep -c '^gfc-'; }
+# Somebody with a space and a file of theirs in it. Sets claim, c and vol.
+lives() {
+  claim="$(came "$1")"; c="$(docker ps --format '{{.Names}}' | grep '^gfc-')"; vol="${c/#gfc-/gfv-}"
+  docker exec "$c" sh -c 'echo "of Luz" > "$HOME/kept.txt"'; is "somebody lives there, with a file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"')"
+}
+file() { cat "$(docker volume inspect "$vol" --format '{{.Mountpoint}}')/kept.txt" 2>&1; }
+account() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.filter((u) => u.name === "Luz" && !u.disabled).length'; }
+# The released package is in its place, whatever came between.
+released() {
+  is "...as the very release that was there" "$(cat /root/was.txt)" "$(readlink /opt/ghostfleet/current)"
+  is "its page answers" 200 "$(get "https://$WAS/api/health")"
+  is "the computer signs in, as it did" "$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
+  is "the person's file is still there, and their account" "of Luz 1" "$(file) $(account)"
+}
+# And forward once more: what the person finds then.
+forward() {
+  local rc st=""
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/fwd.txt 2>&1; rc=$?
+  is "this package goes over it once more" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/fwd.txt 20
+  for _ in $(seq 30); do st="$(ask state "{\"v\":1,\"claim\":\"$claim\"}")"; grep -qE '"state":"(ready|making|waking)"' <<< "$st" && break; sleep 2; done
+  echo "  | the app is told: $(sed -E 's/#[^"]*/#<a secret>/' <<< "$st" | head -c 200)"
+  check "the app still has its place" grep -qE '"state":"(ready|making|waking)"' <<< "$st"
+  for _ in $(seq 30); do [ "$(running)" = 1 ] && break; sleep 2; done
+  is "...in the same space, with the file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"' 2>&1)"
+  timer
+  leave "$claim" >/dev/null; sleep 1; is "and leaves with everything" "0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-')"
+}
+# A dead space is ended by a timer of the sandbox's script, where that has one. Nobody misses it until then.
+timer() {
+  grep -q ghostfleet-end.timer "$NEW/ee/ghosts-team/host/gvisor.sh" 2>/dev/null || return 0
+  is "what ends a dead space runs every minute" "active success" "$(systemctl is-active ghostfleet-end.timer) $(systemctl show -p Result --value ghostfleet-end.service)"
+}
 see() { node -p 'const s = JSON.parse(require("fs").readFileSync("/root/watch.json")); s[process.argv[1]]' "$1"; }
 spaces() { docker ps -a --filter label=ghostfleet.team=1 --format '{{.Names}}' | grep -c '^gfc-'; }
 
@@ -111,10 +146,12 @@ upgrade)
   key="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
   was="$(snap)"
   # What a plain Ubuntu lacks for the sandbox, by the check's own words.
-  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/lacks.txt 2>&1
-  fix="$(grep -oE 'apt-get install -y [a-z0-9 ]+' /root/lacks.txt | head -1)"
-  is "what is missing is said, with the line that puts it there" "apt-get install -y bzip2" "$fix"
-  [ -z "$fix" ] || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive $fix; } >/dev/null 2>&1
+  if ! command -v bzip2 >/dev/null; then      # `save` has put it there
+    node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/lacks.txt 2>&1
+    fix="$(grep -oE 'apt-get install -y [a-z0-9 ]+' /root/lacks.txt | head -1)"
+    is "what is missing is said, with the line that puts it there" "apt-get install -y bzip2" "$fix"
+    [ -z "$fix" ] || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive $fix; } >/dev/null 2>&1
+  fi
   node "$NEW/bin/npx-install.mjs" install "${want[@]}" --yes > /root/no.txt 2>&1; rc=$?
   check "without a word on the old name it is refused, since a computer signs that name" sh -c "[ $rc != 0 ] && grep -q 'old-domain $WAS' /root/no.txt"
   a=(--domain "$APP" --https private --cert /root/ca/all.pem --key /root/ca/all.key --relay --old-domain "$WAS" --yes)
@@ -179,7 +216,7 @@ in)
   docker inspect "$c" --format '  | {{.Name}} runtime={{.HostConfig.Runtime}} readonly={{.HostConfig.ReadonlyRootfs}} memory={{.HostConfig.Memory}} network={{.HostConfig.NetworkMode}}'
   is "it runs in the sandbox" ghostfleet-space "$(docker inspect "$c" --format '{{.HostConfig.Runtime}}')"
   check "the code is in no file and no log" sh -c '! grep -rqF "$0" /var/lib/ghostfleet /var/lib/ghostfleet-prov /etc/ghostfleet && ! journalctl --no-pager | grep -qF "$0"' "$(cat /root/code.txt)"
-  ;;
+  timer ;;
 set-*)
   F=/etc/systemd/system/ghostfleet-firewall.service
   printf '[Unit]\nDefaultDependencies=no\nBefore=ghostfleet-firewall.service docker.service containerd.service\n[Service]\nExecStart=/usr/bin/node %s/watch.mjs /root/watch.json\n[Install]\nWantedBy=sysinit.target\n' "$RIG" > /etc/systemd/system/rig-watch.service
@@ -259,33 +296,46 @@ left)
   [ ! -e /root/machine.json ] || check "the computer is still in" node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay"
   ;;
 back)
-  claim="$(came Luz)"; c="$(docker ps --format '{{.Names}}' | grep '^gfc-')"; vol="${c/#gfc-/gfv-}"
-  docker exec "$c" sh -c 'echo "of Luz" > "$HOME/kept.txt"'; is "somebody lives there, with a file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"')"
-  file() { cat "$(docker volume inspect "$vol" --format '{{.Mountpoint}}')/kept.txt" 2>&1; }
-  account() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.filter((u) => u.name === "Luz" && !u.disabled).length'; }
+  lives Luz
   node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1; rc=$?
   is "back to a company's settings, at the only name" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/less.txt 20
   is "nothing of ours in Docker's start or in the system's log" "" "$(ls /etc/systemd/system/docker.service.d /etc/systemd/journald.conf.d 2>/dev/null)"
   node /root/released/bin/npx-install.mjs install --yes > /root/old2.txt 2>&1; rc=$?
   is "the released package goes over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/old2.txt 20
-  is "...as the very release that was there" "$(cat /root/was.txt)" "$(readlink /opt/ghostfleet/current)"
-  is "its page answers" 200 "$(get "https://$WAS/api/health")"
-  is "the computer signs in, as it did" "$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
-  is "the person's file is still there, and their account" "of Luz 1" "$(file) $(account)"
+  released
+  timer
+  # A name it was given before, of a space that is well: left alone, though the released package never takes it back.
+  up="$(docker inspect "$c" --format '{{.State.StartedAt}}')"; echo "$c" > /var/lib/ghostfleet-prov/stuck; systemctl start ghostfleet-end.service 2>/dev/null
+  is "...and leaves a space alone that is well" "$up" "$(docker inspect "$c" --format '{{.State.StartedAt}}')"; rm -f /var/lib/ghostfleet-prov/stuck
   echo "  | their space under the released package: $(docker ps -a --filter "name=^$c\$" --format '{{.Status}}'); at the pages' name for the app: $(ask state "{\"v\":1,\"claim\":\"$claim\"}" 2>&1 | head -c 200)"
   systemctl restart ghostfleet-team ghostfleet-provisioner; sleep 3
   is "...after its services start again too" "of Luz 1" "$(file) $(account)"
-  # And forward once more: what the person finds then.
-  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/fwd.txt 2>&1; rc=$?
-  is "this package goes over it once more" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/fwd.txt 20
-  for _ in $(seq 30); do st="$(ask state "{\"v\":1,\"claim\":\"$claim\"}")"; grep -qE '"state":"(ready|making|waking)"' <<< "$st" && break; sleep 2; done
-  echo "  | the app is told: $(sed -E 's/#[^"]*/#<a secret>/' <<< "$st" | head -c 200)"
-  check "the app still has its place" grep -qE '"state":"(ready|making|waking)"' <<< "$st"
-  is "...in the same space, with the file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"' 2>&1)"
-  leave "$claim" >/dev/null; sleep 1; is "and leaves with everything" "0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-')"
+  forward
   sleep 11   # five starts of one service in ten seconds are all systemd gives, and three installs in a row have them
   node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less2.txt 2>&1 && node /root/released/bin/npx-install.mjs install --yes > /root/old3.txt 2>&1
   is "back again, for the uninstall" "0 200" "$? $(get "https://$WAS/api/health")"
+  ;;
+save)
+  h="$NEW/ee/ghosts-team/host/gvisor.sh"
+  [ ! -f "$h" ] || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y bzip2 >/dev/null 2>&1; check "the sandbox is there before the install" sh "$h" install; }
+  systemctl stop ghostfleet-team ghostfleet-relay
+  (umask 077; tar -C / -czf /root/before-hosted.tgz etc/ghostfleet var/lib/ghostfleet etc/docker/daemon.json $(cd / && ls -d etc/systemd/system/ghostfleet*)); is "a copy to go back to" 0 "$?"
+  systemctl start ghostfleet-relay ghostfleet-team
+  ;;
+last)
+  lives Luz
+  node "$NEW/bin/npx-install.mjs" uninstall --keep-data --yes > /root/keep.txt 2>&1; rc=$?
+  is "all of it is taken away but the data" 0 "$rc"; quiet /root/keep.txt 8
+  is "...with nobody's space, and the sandbox out of Docker's list" "0 0" "$(spaces) $(docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space)"
+  # The settings and nothing else: the data in the copy is from before anybody came in, and would go over theirs.
+  tar -C / -xzf /root/before-hosted.tgz etc/ghostfleet && systemctl daemon-reload
+  sleep 11
+  node /root/released/bin/npx-install.mjs install --yes > /root/old4.txt 2>&1; rc=$?
+  is "the released package goes in" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/old4.txt 20
+  released
+  sleep 11
+  forward
+  is "...in the sandbox again" 1 "$(docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space)"
   ;;
 down)
   node "$NEW/bin/npx-install.mjs" uninstall --yes > /root/un.txt 2>&1; rc=$?
