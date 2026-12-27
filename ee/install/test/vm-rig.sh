@@ -22,6 +22,8 @@
 #   GFI_RIG_CPUS   --cpus for the rig (default 3)
 #   GFI_RIG_FROM   hosted: the commit whose package is the one that is out (default: where this branch left)
 #   GFI_RIG_KEEP   1 leaves the box up when a check failed, to look inside; what removes it is printed
+#   GFI_RIG_BOX    1 starts the machine with the rights of ee/ghosts-team/host/box.sh and not with
+#                  --privileged: a unit that asks for one its box has not goes without, and says nothing
 #   SHOTS          hosted: a folder for the walk's pictures
 #   GFI_RIG_LOCK   a directory to mkdir as a lock first, and rmdir after, when several people
 #                  share one Docker; if it exists, the rig does not start (exit 75)
@@ -41,6 +43,14 @@ BASE='ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d15
 NAME="gfi-rig-$$"
 IMAGE="gfi-rig:$$"
 VOL="gfi-rig-$$-docker"
+RIGHTS=(--privileged) START=("$IMAGE")
+if [ "${GFI_RIG_BOX:-}" = 1 ]; then
+  BOX="$ROOT/ee/ghosts-team/host/box.sh"
+  [ -f "$BOX" ] || { echo "vm-rig: GFI_RIG_BOX=1 needs $BOX" >&2; exit 2; }
+  # What it prints is quoted for a shell. Without --privileged Docker mounts the cgroups read-only.
+  eval "RIGHTS=($(sh "$BOX" args))"
+  START=(--entrypoint sh "$IMAGE" -c 'mount -o remount,rw /sys/fs/cgroup; exec /sbin/init')
+fi
 PKGDIR=/root/.npm/_npx/rig/node_modules/ghostfleet-cli
 
 log() { printf '[vm-rig %s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
@@ -108,8 +118,8 @@ docker rm -f "$NAME-prep" >/dev/null
 log "booting the rig (systemd as PID 1, --cpus $CPUS)"
 docker volume create --label "$LABEL" "$VOL" >/dev/null
 docker run -d --name "$NAME" --hostname ghosts-vm --label "$LABEL" --cpus "$CPUS" \
-  $([ "$MODE" = hosted ] && printf -- '-p 127.0.0.1::443') --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
-  -v "$VOL:/var/lib/docker" "$IMAGE" >/dev/null
+  $([ "$MODE" = hosted ] && printf -- '-p 127.0.0.1::443') "${RIGHTS[@]}" --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
+  -v "$VOL:/var/lib/docker" "${START[@]}" >/dev/null
 booted() {
   for _ in $(seq 1 60); do
     st="$(docker exec "$NAME" systemctl is-system-running 2>/dev/null || true)"
@@ -118,7 +128,7 @@ booted() {
   done
 }
 booted
-log "systemd: ${st:-?}"
+log "systemd: ${st:-?}, $([ "${GFI_RIG_BOX:-}" = 1 ] && echo "with the rights of box.sh" || echo --privileged)"
 for _ in $(seq 1 60); do docker exec "$NAME" docker info >/dev/null 2>&1 && break; sleep 2; done
 docker exec "$NAME" docker info --format '{{json .SecurityOptions}}' | grep -q 'name=userns' \
   || { echo "vm-rig: Docker in the rig did not come up with userns-remap" >&2; exit 1; }
