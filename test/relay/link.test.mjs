@@ -607,6 +607,20 @@ test('over a real relay: cut six times, the computer is back as fast as the firs
   assert.ok(was.every((ms) => ms <= 60), String(was)); await until(() => m.link.state === 'up'); m.link.stop();
 });
 
+test('a computer the relay holds for a moment asks at an even pace, says it once, and is in as soon as it may be', async () => {
+  const m = await machine({ limits: { backoffMax: 60000, heldEvery: 120, jitter: 0 } }), was = [], see = (s) => { if (s === 'down') was.push(m.link.nextTry - m.link.since); };
+  await until(() => m.link.state === 'up');
+  router.held = true; const from = router.asked;
+  try {
+    m.link.on('state', see); router.machines.get(m.id).ws.terminate();
+    await until(() => router.asked >= from + 9, 6000);
+  } finally { router.held = false; m.link.off('state', see); }
+  assert.ok(was.slice(1).every((ms) => ms <= 125), `no longer after each refusal: ${was}`);
+  await until(() => m.link.state === 'up', 1000);
+  assert.equal(m.log.filter((l) => /takes no link of this machine for the moment/.test(l)).length, 1); assert.ok(!m.log.some((l) => /cannot reach/.test(l)));
+  m.link.stop();
+});
+
 test('the newest link wins, and the replaced one says so and comes back', async () => {
   const m = await machine();
   const { privateKey } = crypto.generateKeyPairSync('ed25519');

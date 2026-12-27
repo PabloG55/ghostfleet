@@ -16,7 +16,7 @@ import * as P from '../../lib/relay/protocol.mjs';
 
 export async function startRouter() {
   const machines = new Map();          // id -> { ws, streams: Map<sid, phoneWs> }
-  const r = { frames: [], tap: null, route: null, machines, logs: [] };
+  const r = { frames: [], tap: null, route: null, machines, logs: [], held: false, asked: 0 };
   let next = 1;
   const srv = http.createServer((req, res) => { res.writeHead(404); res.end(); });
   srv.on('upgrade', (req, sock, head) => {
@@ -36,6 +36,8 @@ export async function startRouter() {
         let j; try { j = JSON.parse(m); } catch { return; }
         if (j.t === 'join') { const id = crypto.randomBytes(16).toString('base64url'); r.joined = j; return ws.send(JSON.stringify({ t: 'ok', machine: id, label: 'laptop' })); }
         if (j.t === 'auth' && !me) {
+          r.asked++;
+          if (r.held) { ws.send(JSON.stringify({ t: 'refused', reason: 'held', text: 'not for the moment' })); return ws.close(4011, 'held'); }
           me = { id: j.machine, ws, streams: new Map() };
           const old = machines.get(j.machine);
           if (old && !j.control) { old.ws.send(JSON.stringify({ t: 'replaced' })); old.ws.close(4006, 'replaced'); }

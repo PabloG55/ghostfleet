@@ -12,7 +12,8 @@
 # the one file of the host a space is given, read-only (provisioner/spec.mjs). Docker's own resolver
 # in a container works by address translation inside it, which gVisor does not apply, so a space has to
 # be told a real name server. The installer writes the file when it knows the right one; with no file,
-# apply writes the host's own servers, or two public ones when the host has only a loopback one.
+# apply writes the host's own servers. Where the host names only a loopback one (a container does) it
+# stops and says which file to write: whom the spaces ask for names is somebody's to choose.
 # The table's port-53 opening is filled from that file and from nothing else.
 #
 # apply is checked with `nft -c` before it is loaded, so a ruleset the kernel would refuse
@@ -43,8 +44,15 @@ write_resolv() {
     found=$(servers "$f" | grep -v '^127\.' | head -n 3) || found=""
     [ -z "$found" ] || break
   done
-  [ -n "$found" ] || found="1.1.1.1
-9.9.9.9"
+  # No public ones in their place. In a container the file names only Docker's own resolver, and every
+  # name a person's ghosts look up went to two companies nobody had chosen, with one line in a log.
+  if [ -z "$found" ]; then
+    echo "firewall.sh: this machine names no name server a space could use (only itself, in $HOST_RESOLV)." >&2
+    echo "  Nothing was changed. Write the one its spaces shall ask, and run this again:" >&2
+    echo "    mkdir -p $(dirname "$RESOLV") && echo 'nameserver <address>' > $RESOLV" >&2
+    echo "  In a container it is the host's own: grep nameserver /run/systemd/resolve/resolv.conf, on the host." >&2
+    exit 1
+  fi
   mkdir -p "$(dirname "$RESOLV")"
   { echo "# The name servers of every person's space. ee/ghosts-team/net/firewall.sh apply reads this file."
     for s in $found; do echo "nameserver $s"; done

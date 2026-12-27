@@ -80,7 +80,18 @@ test("the port-53 opening is what the spaces' own resolv.conf names, whoever wro
   assert.match(made.resolv, /^nameserver 10\.0\.0\.2$/m);
   assert.doesNotMatch(made.resolv, /search|corp/, 'nothing else of the host\'s file goes in');
   assert.equal(made.mode, 0o644);
-  assert.deepEqual(opened(sh(t, { hostResolv: 'nameserver 127.0.0.11\n' })), ['1.1.1.1', '9.9.9.9']);
+});
+
+test('a machine that names only itself gets no public name servers in secret: it stops, and says which file to write', (t) => {
+  for (const hostResolv of ['nameserver 127.0.0.11\noptions ndots:0\n', '']) {
+    const r = sh(t, { hostResolv, box: '1' });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /names no name server a space could use/);
+    assert.match(r.stderr, /echo 'nameserver <address>' > \S+\/space-resolv\.conf/);
+    assert.equal(r.resolv, null, 'no file, and without it no space can start (spec.mjs mounts it)');
+    assert.equal(r.loaded, null);
+    assert.doesNotMatch(r.stdout + r.stderr, /1\.1\.1\.1|9\.9\.9\.9|8\.8\.8\.8/);
+  }
 });
 
 test('a resolv.conf cannot write a rule, and one that names nobody is refused before anything loads', (t) => {

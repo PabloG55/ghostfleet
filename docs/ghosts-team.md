@@ -190,7 +190,9 @@ down, it stops for good. So a space is slowed to 4 MB/s at its own network card,
 **Name servers.** Docker's own resolver works by address translation inside the container, which gVisor
 does not apply. So `firewall.sh apply` writes `/etc/ghostfleet/space-resolv.conf` from the machine's real
 name servers (what stands behind `127.0.0.53`), unless the file is there already, and opens port 53 to
-the addresses in it. On some clouds the name server and the metadata service are one address
+the addresses in it. A machine that names only itself, as a container on a network of its own does, gives
+it nothing to write: it stops and says so, and puts no public server in their place, because whoever
+answers sees every name the people's ghosts look up. On some clouds the name server and the metadata service are one address
 (`169.254.169.254`); port 53 is then open there and nothing else.
 
 **In a box** (an install that is itself a container beside other work) a second table,
