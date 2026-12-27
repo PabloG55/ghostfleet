@@ -201,6 +201,11 @@ Examples: `3:50am`, `15:30`, `+2h`. Message defaults to `continue`; customize wi
 `<time> | <message>`. A scheduled card shows `@3:50a`. Under the hood a detached waiter runs
 `tmux send-keys` at that time, holding the machine awake for the wait.
 
+A session that is asking something at that time is left alone: the message ends with an Enter, and there an
+Enter is an answer. The message waits until you have answered, on every agent, and then goes in. Its lead's
+inbox says so once, and the card goes on showing it. `s` with an empty time cancels it, and a new time
+replaces it. The same words scheduled again meanwhile wait only once.
+
 *Caveat:* fires only if the machine is awake then — for a closed-lid guarantee also run
 `sudo pmset schedule wake "MM/dd/yy HH:mm:ss"`.
 
@@ -1954,6 +1959,12 @@ again, and presses Enter only if the same question is still there with that answ
 `--key`. It ends with 6, and says so, when the same question is still up afterwards: the number may have been
 taken a moment later, or the next question may ask for the very same thing. Read the pane before you answer
 again. opencode's and cursor's questions have no numbers: use `--key Enter`, the arrows, or cursor's letters.
+
+**A message is never the answer.** `fleet-send` reads the pane of a session that is not Claude before it types,
+`--now` included. While a question is up, codex gets the message in its own queue, as a turn after this one. The
+other agents have no queue, so it is refused with what they ask, and filed as failed for a sender that nobody
+reads. Claude holds a question back while words are in its box, and its Enter sends the words. `fleet-schedule`
+waits for the answer on every agent ([Scheduling a message](#scheduling-a-message)).
 
 **A delivery that fails is never silent.** `fleet-send` waits for the receipt, prints the
 mod's error and exits 1, and removes a failed receipt once it has reported it. Two senders

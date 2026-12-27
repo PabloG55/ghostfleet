@@ -44,6 +44,12 @@ workflow. The number now goes alone. An Enter follows only where the same reques
 answer picked. And when the same request is still there after your answer, the app says it cannot tell whether
 Claude took it, where before it said nothing. `fleet-answer` then ends with 6.
 
+**A message you send or schedule never answers a question.** A message ends with an Enter. If a codex or opencode
+session was asking for something at that moment, the Enter said yes to it: a `continue` scheduled hours before
+could run a command nobody had read. A scheduled message now waits until you have answered, on every agent. Its
+card goes on showing it, so you can still cancel it, and the same words scheduled five times go in once. A message
+sent to codex goes to its queue, and one to opencode, agy or cursor is refused with what they ask.
+
 **An agent could approve another session's request in a narrow window.** Only you may approve what another session
 wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
 a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the

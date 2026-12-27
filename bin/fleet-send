@@ -255,7 +255,8 @@ esac
 # the turn, at its next step.
 #   What still waits here, each for a reason the sender is told in its own line:
 #     --after-turn, the sender's explicit choice;
-#     a session stopped on a question (need-you): a paste would answer the question;
+#     a session stopped on a question (need-you): a paste would answer the question. In an agent that
+#       is not Claude the pane says so, --now included (see _asks);
 #     a box someone is typing in, or one this cannot read: the paste would be submitted
 #       together with their half-written words;
 #     the fleet's own nudges and explain requests, which are about the next turn, not this one;
@@ -825,6 +826,35 @@ _org_refuse() {
   [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — $ORG_DIALOG_WHY"
   exit 1
 }
+# --- stopped on a question, in an agent that is not Claude ---------------------------
+# THE ENTER THAT ENDS A PASTE WAS A YES THERE. codex takes no words while its question is up, and the
+# Enter behind them chose what was highlighted: a send ran a command nobody had approved (0.170).
+# opencode's Enter does the same. Nothing told the sender, and what codex's hook records about a waiting
+# session is not read here: the mod's record is, and only Claude has the mod. So the pane is asked, with
+# the one detector (lib/permission-dialog.mjs), for every send. codex has a queue of its own, and the
+# prompt goes there; the others have none, so it is refused and said. Claude is left as it is: with
+# words in its box it holds the question back, and the Enter sends the words.
+_ASKS=""
+_asks() {
+  case "$_a" in ''|claude) return 1 ;; esac
+  command -v node >/dev/null 2>&1 || return 1
+  _ASKS="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "${FLEET_ENV%/*}/permission-dialog.mjs" --ask 2>/dev/null)"
+}
+# After the paste: did a question come up under the words? Asked by the reader that looks at the pane
+# itself, last thing before the Enter (lib/one-key.mjs), since what it asks can be there in 10 ms.
+_asks_under() {
+  case "$_a" in ''|claude) return 1 ;; esac
+  [ "$(node "${FLEET_ENV%/*}/one-key.mjs" --settle "$SOCK" "$SESSION" --was "- - none -" 2>/dev/null)" = came ] || return 1
+  _asks; return 0
+}
+_ask_refuse() {                        # $1 = what became of the prompt
+  [ -n "${RSESS:-}" ] && [ ! -f "$FLEET_DIR/$SOCK.$SESSION.reply-to.armed" ] \
+    && rm -f "$FLEET_DIR/$SOCK.$SESSION.reply-to" 2>/dev/null
+  SENT_OUT=failed
+  echo "fleet-send: ${1:-not sent to '$SESSION'} — it is waiting on an answer in its pane, and an Enter there would give one: $_ASKS" >&2
+  [ -n "${CLAUDE_FLEET_SEND_REPORT:-}" ] && _report_failed "$CLAUDE_FLEET_SEND_REPORT not delivered — it is waiting on an answer in its pane: $_ASKS"
+  exit 1
+}
 # A FAILED DELIVERY NOBODY WOULD SEE. Filed as a `failed` row in the inbox of the worker's
 # lead, chosen as hooks/fleet-event.sh chooses it: a live parent named in <sock>.<slot>.parent,
 # else master. Only for a sender that set CLAUDE_FLEET_SEND_REPORT, because one whose output
@@ -1156,7 +1186,7 @@ _cx_queued() {
 # and to tell the owner which. The answer is the same three tests the queue gate below
 # applies, so the two cannot disagree; a session that is not Claude has no queue and says idle.
 if [ "$MODE" = probe ]; then
-  if _org_stop; then echo need-you
+  if _org_stop || _asks; then echo need-you
   elif { [ "$QUEUEABLE" = 1 ] || [ "$_a" = codex ]; } && busy; then
     if [ "$MOD_STATE" = need-you ]; then echo need-you; else echo working; fi
   elif [ "$QUEUEABLE" = 1 ] && _reloading; then echo working
@@ -1479,8 +1509,11 @@ fi
 # codex runs fleet-event.sh's UserPromptSubmit, but the label there measures the turn by
 # Claude's note about itself, which codex does not write. --after-turn, a nudge, an explain
 # request, and anything _hold_why holds, go to codex's own queue, a turn of their own.
-CODEX_Q=""
-if [ "$MODE" = send ] && [ "$_a" = codex ] && busy; then
+CODEX_Q=""; ASKING=0
+if case "$MODE" in send|now) _asks ;; *) false ;; esac; then
+  ASKING=1
+  [ "$_a" = codex ] && CODEX_Q="$(_cx_thread)" && [ -n "$CODEX_Q" ] || { CODEX_Q=""; _ask_refuse; }
+elif [ "$MODE" = send ] && [ "$_a" = codex ] && busy; then
   _why="$(_hold_why)"
   if [ -z "$_why" ]; then
     JOIN=1
@@ -1848,9 +1881,14 @@ if [ -n "$CODEX_Q" ]; then
   if _cx_out="$(CODEX_HOME="$_cx_home" codex queue --thread="$_cx_id" --message="$MSG" 2>&1)"; then
     SENT_OUT=queued
     _jarvis_delivered
-    echo "fleet-send: → $SESSION (queued #$(_cx_queued "$_cx_home" "$_cx_id") — it is mid-turn; ${_why:-held}, in codex's own queue)"
+    if [ "$ASKING" = 1 ]; then
+      echo "fleet-send: → $SESSION (queued #$(_cx_queued "$_cx_home" "$_cx_id") behind a question — it is waiting on an answer in its pane, and this runs as its own turn only once that is answered and the turn ends, in codex's own queue)"
+    else
+      echo "fleet-send: → $SESSION (queued #$(_cx_queued "$_cx_home" "$_cx_id") — it is mid-turn; ${_why:-held}, in codex's own queue)"
+    fi
     exit 0
   fi
+  [ "$ASKING" = 1 ] && _ask_refuse "codex would not queue it ($(printf '%s' "$_cx_out" | tr '\n' ' ' | cut -c1-160)), so it was not sent to '$SESSION'"
   echo "fleet-send: note — codex would not queue it ($(printf '%s' "$_cx_out" | tr '\n' ' ' | cut -c1-160)); pasting INTO the running turn instead" >&2
   CODEX_Q=""
   [ -n "$RSESS" ] && _paste_reply_marker
@@ -2091,6 +2129,8 @@ in_input() {
 }
 submitted() { busy && return 0; in_input; [ "$?" = 1 ]; }
 _org_stop && _org_refuse "the prompt was pasted into '$SESSION' but not submitted"
+# ...and a question that came up under the words, for the Enter's sake.
+_asks_under && _ask_refuse "the prompt was pasted into '$SESSION' but not submitted"
 
 if [ "$pre_busy" = yes ]; then
   # already mid-turn: the submit hands it to the running turn; one Enter is enough

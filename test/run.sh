@@ -10612,6 +10612,22 @@ else
   skip "one answer, one question" "tmux or node missing"
 fi
 
+# A MESSAGE IS NOT AN ANSWER (test/helpers/message-waits-check.mjs). Every message ends with an Enter, and at a
+# question an Enter is an answer: a "continue" scheduled hours before ran a command nobody had approved, on a
+# real codex, and so did a send. Now a scheduled prompt waits on every agent until a person has answered, can be
+# cancelled or replaced from the grid while it waits, goes in once however often the same words were scheduled,
+# and never in one line with other words that waited too. A send is refused, or goes to codex's own queue (the
+# codex queue's group has that half). Watched red on the code before it: 34 of these 38.
+group "a message waits for the answer to a question that is up, and is never the answer"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  mw_n=0
+  while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
+    < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
+  is "the check gave every row"               "38" "$mw_n"
+else
+  skip "a message waits for an answer" "tmux or node missing"
+fi
+
 # CLAUDE'S CONSENT TO BYPASS PERMISSIONS, read as what it is. On a fresh machine the first ghost
 # opened a box that said only "https://code.claude.com/docs/en/security" over "No, exit" and "Yes,
 # I accept": the paragraph above a menu's options is its question, and on this screen that is the
@@ -17658,6 +17674,8 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   mkdir -p "$CQF" "$CQ/stub" "$CQ/cxh/sessions/2026/11/10" "$CQ/other/sessions/2026/11/10" "$CQ/flat"
   CXID=01a1c4ab-0000-7000-8000-00000000c0de; CXOLD=01a1c4ab-0000-7000-8000-0000000001d0; CXOTH=01a1c4ab-0000-7000-8000-000000000bad
   CXRO="$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T09-00-00-$CXID.jsonl"
+  CXASK=01a1c4ab-0000-7000-8000-000000000a5c; CXASKRO="$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T09-10-00-$CXASK.jsonl"
+  cp "$FIX/codex-rollout-0166.jsonl" "$CXASKRO"
   cp "$FIX/codex-rollout-0166.jsonl" "$CXRO"
   cp "$FIX/codex-rollout-0166.jsonl" "$CQ/cxh/sessions/2026/11/10/rollout-2026-11-10T08-00-00-$CXOLD.jsonl"
   cp "$FIX/codex-rollout-0166.jsonl" "$CQ/other/sessions/2026/11/10/rollout-2026-11-10T09-30-00-$CXOTH.jsonl"
@@ -17752,6 +17770,19 @@ PANE
   for _ in $(seq 1 20); do grep -q mike "$CQ/got.lost" 2>/dev/null && break; sleep 0.1; done
   is "a busy codex with no thread on record is pasted" "GOT task-mike" "$(grep mike "$CQ/got.lost" 2>/dev/null)"
   is "...and says it could not be queued"     "1" "$(grep -c "could not tell which codex thread 'cx-lost'" <<< "$o" || true)"
+  # AT A QUESTION the words go to codex's queue whatever way they were sent, and no key goes to the pane:
+  # the Enter behind them was a yes to the command it asks about.
+  tmux -L cf-cxq new-session -d -x 120 -y 40 -s cx-asks "cat '$FIX/codex-approval.txt'; stty raw -echo; cat > '$CQ/got.asks'" 2>/dev/null
+  printf 'codex\n' > "$CQF/cf-cxq.cx-asks.agent"; cxrec "$CXASK" cf-cxq cx-asks "$CXASKRO" 200
+  for _ in $(seq 1 30); do grep -q 'Press enter to confirm' <<< "$(tmux -L cf-cxq capture-pane -p -t cx-asks 2>/dev/null)" && break; sleep 0.1; done
+  for how in "" --now; do
+    o="$(CS ${how:+"$how"} cx-asks "task-oscar$how")"
+    is "a codex that asks something: a send${how:+ $how} goes to its queue" "<--thread=$CXASK> <--message=task-oscar$how>" "$(tail -1 "$CQ/codex.log" | grep -o '<--thread.*')"
+    is "...said as waiting behind a question"  "1" "$(grep -c '(queued #[0-9]* behind a question' <<< "$o" || true)"
+  done
+  o="$(CQ_FAIL=1 CS cx-asks "task-papa-two")"; rc=$?
+  is "...and what its queue will not take is not typed in either" "1|1" "$rc|$(grep -c "codex would not queue it (Error: no thread with that id.*not sent to 'cx-asks'" <<< "$o" || true)"
+  is "...so its pane got no key at all"      "" "$(cat "$CQ/got.asks" 2>/dev/null)"
   o="$(CS --after-turn cx-flat "task-november")"
   is "a rollout that names no home is not queued anywhere" "0" "$(grep -c 'november' "$CQ/codex.log" || true)"
   tmux -L cf-cxq kill-server 2>/dev/null; rm -rf "$CQ"
