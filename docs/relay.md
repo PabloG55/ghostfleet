@@ -19,8 +19,9 @@ the test each section has to pass.
 The examples use the demo fleet's machines, `laptop` and `vm` (`web/fixtures/paired.json`), and
 two placeholder hosts: `<pilot-host>`, where the relay runs, and `<client-host>`, which serves
 the phone's bootstrap (§7). The client host is `connect.ghostfleet.pablogarces.dev` (decision 1);
-the placeholder stays where the point holds for any host that serves the bootstrap. The pilot
-relay's host stays a placeholder everywhere, and examples that need one use `relay.example`.
+the placeholder stays where the point holds for any host that serves the bootstrap. The relay for
+whoever runs none of their own is `relay.ghostfleet.pablogarces.dev` (`lib/relay/join-code.mjs`). The
+pilot relay's host stays a placeholder everywhere, and examples that need one use `relay.example`.
 
 ## 1. Four things must hold, and the relay may control none of them
 
