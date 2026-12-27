@@ -9,7 +9,7 @@
 // said; that a page of thirty frames, one that never answers or some that come and go, does not hold a
 // press, with every frame guarded; that an owner who signs in while the browser is shown leaves the
 // ghost signed in on the same page; and that a site that turns the browser away is said, with the
-// browser saying what it is.
+// browser saying what it is; and that a page whose process ended is said to be gone, and not to be empty.
 //
 // Prints one row per line, name \x1f want \x1f got; #SKIP is a question this machine cannot answer.
 import './isolated.mjs';
@@ -21,6 +21,7 @@ import * as GB from '../../lib/ghost-browser.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import * as M from '../../lib/ghosts-model.mjs';
 import { start as portal, reserveStubPorts } from './stub-portal.mjs';
+import { memoryMark } from '../../lib/space-room.mjs';
 
 // Its state goes under this run's own HOME, short enough for a control socket's path (see
 // ghost-browser-check.mjs, which says why it is spelled as given).
@@ -338,6 +339,29 @@ if (!found.ok) {
     const over = await closes(true);
     await gb.call('done'); await go('/inside');
     is('… but not past the ghost\'s own done: what was held of it is dropped', [true, false], [over, /Signed in as the ghost/.test(page)]);
+
+    // ── a page whose process is ended, as a space's memory guard ends the biggest one ─────────────
+    // Its tab stays with nothing in it. Every tool but the two about tabs says that it is gone, with the reason
+    // where the guard left one, and opening it again is all it takes.
+    const endPages = async () => {
+      const { processInfo } = await gb.b.cdp.send('SystemInfo.getProcessInfo');
+      for (const p of processInfo) if (p.type === 'renderer') try { process.kill(p.id, 'SIGKILL'); } catch {}
+      for (let i = 0; i < 100 && !gb.page()?.ended; i++) await sleep(20);
+    };
+    const inSpaceNow = async (fn) => { const was = process.env.GHOSTFLEET_SPACE; process.env.GHOSTFLEET_SPACE = '1'; try { return await fn(); } finally { if (was === undefined) delete process.env.GHOSTFLEET_SPACE; else process.env.GHOSTFLEET_SPACE = was; } };
+    await go('/fields'); await endPages();
+    const gone = [await call('tree'), await call('look'), await type('Name', 'Acme')], tabs = await call('tabs');
+    is('a page whose process ended: tree, look and type each say it is gone, and not that it is empty', [[true, true, false], [true, true, false], [true, true, false]],
+       gone.map(o => [o.error, /not empty, it is gone: the program that showed it ended/.test(o.text), /nothing to read|ran out of memory/.test(o.text)]));
+    is('… its tab is still listed, and opening it again brings it back', [false, true, false], [tabs.error, tabs.text.includes('/fields'), (await go('/fields')).error || !/"Name"/.test(page)]);
+    fs.mkdirSync(path.dirname(memoryMark()), { recursive: true }); fs.writeFileSync(memoryMark(), '');
+    await inSpaceNow(endPages);
+    is('… and with the guard\'s own word it says why: the space ran out of memory', [true, true], await call('tree').then(o => [o.error, /this space ran out of memory and closed it/.test(o.text)]));
+    await go('/fields'); fs.utimesSync(memoryMark(), new Date(Date.now() - 60e3), new Date(Date.now() - 60e3)); await inSpaceNow(endPages);
+    is('… but not for one of a minute ago, which was about something else', [true, false], await call('tree').then(o => [o.error, /ran out of memory/.test(o.text)]));
+    await go('/fields'); fs.writeFileSync(memoryMark(), '');
+    await inSpaceNow(async () => { process.kill(gb.b.pid, 'SIGKILL'); for (let i = 0; i < 100 && gb.b; i++) await sleep(20); });
+    is('… and a whole browser that went for that reason says so with the next answer', true, /had closed because this space ran out of memory; it was started again/.test((await call('open', { url: `${site.base}/fields` })).text));
   } catch (e) {
     is('the rows ran to their end', '', String(e && e.stack || e).slice(0, 400));
   } finally {

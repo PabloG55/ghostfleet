@@ -106,14 +106,14 @@ test('when memory is nearly gone the biggest program is ended, never what the sp
     fs.writeFileSync(path.join(proc, 'meminfo'), `MemTotal:        2097152 kB\nMemAvailable:    ${availMb * 1024} kB\n`);
     for (const [pid, args, mb] of list) { fs.mkdirSync(path.join(proc, String(pid))); fs.writeFileSync(path.join(proc, String(pid), 'cmdline'), args.split(' ').join('\0') + '\0'); fs.writeFileSync(path.join(proc, String(pid), 'status'), `Name:\tx\nVmRSS:\t  ${mb * 1024} kB\n`); }
   };
-  const tick = () => memTick({ proc, self: 7, kill: (pid, sig) => ended.push([pid, sig]) }).ended?.pid ?? null;
+  const tick = () => memTick({ proc, self: 7, mark: () => ended.push('mark'), kill: (pid, sig) => ended.push([pid, sig]) }).ended?.pid ?? null;
   const space = [[1, 'docker-init -- entry.sh', 900], [7, 'node /opt/ghostfleet/ee/ghosts-team/space/gate.mjs', 900], [8, 'node /home/ghost/.local/share/ghostfleet/bin/fleet-serve.mjs', 900], [9, 'tmux -L cf-ghosts new', 900]];
   const claude = [20, '/home/ghost/.local/bin/claude --resume', 700], page = [30, '/opt/chromium/headless_shell --type=renderer', 300];
   put(MEM_OUT / MB + 1, [...space, claude, page]); assert.equal(tick(), null, 'there is room');
   put(MEM_OUT / MB - 1, [...space, claude, page]); assert.equal(tick(), 30, 'the page before the ghost, though the ghost is bigger');
   put(10, [...space, claude, [31, 'sleep 5', 1]]); assert.equal(tick(), 20, 'nothing else would help');
   put(10, space); assert.equal(tick(), null, 'nothing that is not the space');
-  assert.deepEqual(ended, [[30, 'SIGKILL'], [20, 'SIGKILL']]);
+  assert.deepEqual(ended, ['mark', [30, 'SIGKILL'], 'mark', [20, 'SIGKILL']], 'the time is left before each, for a browser to say why');
   assert.equal(toEnd([]), null);
   // Whatever is left, a gigabyte a second is met with half of the last room still there.
   for (let free = 1900 * MB; ; ) { const next = free - memWait(free) * 1.024 * MB; if (free < MEM_OUT) { assert.ok(free >= MEM_OUT / 2 - 64 * MB, `${free / MB}`); break; } assert.ok(next > 0, 'gone before the next look'); free = next; }

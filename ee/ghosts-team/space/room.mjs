@@ -14,6 +14,7 @@
 // one that READ into memory (a file, a page, a download) it was gVisor, three times of three, and
 // every ghost of the person with it. So the biggest program is ended here, a little before.
 import { isMain } from '../../../lib/is-main.mjs';
+import { memoryMark } from '../../../lib/space-room.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -79,11 +80,12 @@ export function toEnd(list, self = process.pid) {
   const l = list.filter((p) => p.pid !== 1 && p.pid !== self && !KEEP.test(p.args)).sort((a, b) => b.rss - a.rss);
   return l.find((p) => !CLAUDE.test(p.args) && p.rss >= 64 * MB) || l[0] || null;
 }
-export function memTick({ proc = '/proc', kill = process.kill, out = MEM_OUT, self } = {}) {
+export function memTick({ proc = '/proc', kill = process.kill, out = MEM_OUT, self, mark = () => {} } = {}) {
   let free; try { free = Number(/^MemAvailable:\s+(\d+) kB/m.exec(fs.readFileSync(path.join(proc, 'meminfo'), 'utf8'))[1]) * 1024; } catch { return { free: null, ended: null }; }
   if (free >= out) return { free, ended: null };
   const p = toEnd(programs(proc), self);
   if (!p) return { free, ended: null };
+  try { mark(); } catch {}
   try { kill(p.pid, 'SIGKILL'); return { free, ended: p }; } catch { return { free, ended: null }; }
 }
 export function keepRoom({ home = os.homedir(), log = path.join(home, '.cache', 'fleet-serve.log'), say = (s) => console.log(s) } = {}) {
@@ -93,7 +95,8 @@ export function keepRoom({ home = os.homedir(), log = path.join(home, '.cache', 
   const t = setInterval(tick, 2000); t.unref();
   let m = null;
   const mem = () => {
-    const { free, ended } = memTick();
+    // The time, for what asks why a program is gone: a ghost's browser tells its ghost (lib/ghost-browser.mjs).
+    const { free, ended } = memTick({ mark: () => fs.writeFileSync(memoryMark(home), '') });
     if (ended) say(`space: its memory was nearly gone; ended ${path.basename(ended.args.split(' ')[0])} (${Math.round(ended.rss / MB)} MB)`);
     // What was ended takes a moment to give its memory back; ending a second one meanwhile helps nobody.
     if (free !== null) { m = setTimeout(mem, ended ? 400 : memWait(free)); m.unref(); }
