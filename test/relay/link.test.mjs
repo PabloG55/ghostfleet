@@ -499,8 +499,10 @@ test('a phone that asks about changes nobody can vouch for writes one line a min
 
 test('a body that stops halfway does not hold its place: the change is refused when its time is over', async () => {
   const m = await machine({ limits: { changeWhole: 300, requests: 1 } }), a = await client(await phoneFor(m), m);
+  let res = null;
+  a.tun.claim((h) => h.id === 'r1', (r) => { res = r.header; });
   await a.tun.send({ t: 'req', id: 'r1', method: 'POST', path: '/api/attach', headers: {}, idem: 'change-half', beat: a.tun.beat, end: false }, Buffer.alloc(10));
-  const res = (await a.tun.next((h) => h.t === 'res' && h.id === 'r1', 2000)).header;
+  await until(() => res);
   assert.deepEqual([res.status, res.headers['x-relay-not-run']], [408, '1']);
   assert.equal(await told(a.post('/api/send')), '200', 'and there is room for the next');
   assert.equal(runs(m, '/api/attach'), 0);

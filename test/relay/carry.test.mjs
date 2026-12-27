@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { carrier } from '../../lib/relay/carry.mjs';
-import { Tunnel } from '../../lib/relay/tunnel.mjs';
+import { openTunnel, Tunnel } from '../../lib/relay/tunnel.mjs';
 import { parse, fromText, linkHash } from '../../lib/relay/link.mjs';
 import * as R from '../../lib/relay/records.mjs';
 
@@ -188,10 +188,130 @@ test('a tunnel whose app says it is behind another sends no ping, with no docume
   } finally { [globalThis.setInterval, globalThis.clearInterval] = was; }
 });
 
+test('a tunnel keeps nothing of an answer nobody waits for, and only so many of the rest', async () => {
+  const ws = Object.assign(new EventTarget(), { bufferedAmount: 0, send() {}, close() {} });
+  const t = new Tunnel(ws, { seal: async (u) => u, open: async (u) => u }, {}, { machine: 'm', front: () => true });
+  const says = async (h, body) => { ws.dispatchEvent(Object.assign(new Event('message'), { data: R.encodeRecord(h, body) })); await settle(); };
+  try {
+    const out = t.request('GET', '/api/x', { ms: 60000 }); await settle();
+    await says({ t: 'res', id: 'b9', status: 200, headers: {} }, text('somebody\'s session')); await says({ t: 'data', id: 'b9', end: true }, text('the rest of it'));
+    await says({ t: 'wsmsg', id: 'w1', bin: true }, text('what a terminal shows')); assert.equal(t.inbox.length, 0);
+    await says({ t: 'res', id: 'r1', status: 200, headers: {} }, text('its ')); await says({ t: 'data', id: 'r1', end: true }, text('own'));
+    assert.equal((await out).text(), 'its own', 'one that is waited for is had');
+    for (let i = 0; i < 200; i++) await says({ t: 'auth_ok', token: `t${i}` }, text('with a body')); assert.equal(t.inbox.length, 64); assert.equal(t.inbox.at(-1).header.token, 't199', 'the newest stay'); assert.equal(t.inbox.reduce((n, r) => n + r.body.length, 0), 0);
+    await says({ t: 'pong', n: 7 }); t.forget(); assert.deepEqual(t.inbox.map((r) => r.header.t), ['pong'], 'and none with a token after a lock');
+  } finally { t.close(); }
+});
+
+test('a link whose key agrees on nothing is a bad link, and no socket is left open for it', async () => {
+  const had = globalThis.WebSocket, made = [];
+  globalThis.WebSocket = class extends EventTarget { constructor() { super(); this.shut = false; made.push(this); queueMicrotask(() => this.dispatchEvent(new Event('open'))); } send(m) { if (typeof m === 'string') queueMicrotask(() => this.dispatchEvent(Object.assign(new Event('message'), { data: '{"t":"ok"}' }))); } close() { this.shut = true; } };
+  try {
+    const N = await import('../../lib/relay/noise.mjs'), be = N.nodeBackend((await import('node:crypto')).default), device = await be.generateKeyPair(), zero = Buffer.alloc(32).toString('base64url');
+    await assert.rejects(openTunnel({ relay: 'relay.example', machine: 'A'.repeat(22), pin: zero, device, be, front: () => true, timeout: 500 }), { code: 'bad_link' });
+    assert.deepEqual(made.map((w) => w.shut), [true]);
+  } finally { globalThis.WebSocket = had; }
+});
+
+test('a computer\'s name loses what nobody can see in it, and keeps what they can', () => {
+  const L = { code: 'AAAAA-AAAAA', relay: 'r', machine: 'm', pin: 'k' }, name = (n) => parse(linkHash({ ...L, name: n })).name;
+  for (const [n, is] of [['a\u202Epotpal\u2028b\u200b', 'apotpalb'], ['\u2066lap\u2069top\u200f', 'laptop'], ['x\x00\x1b[31m\x85y', 'x[31my'], ['\u{e0041}\u3164', 'this machine'], ['  ', 'this machine'], ['El computador de la señora Núñez', 'El computador de la señora Núñez'], ['دفتر', 'دفتر'], ['家のPC', '家のPC'], ['Studio 🎛', 'Studio 🎛'], ['🎛'.repeat(50), '🎛'.repeat(40)]]) assert.equal(name(n), is, JSON.stringify(n));
+});
+
 test('a scanned link is read with no page around it, and one that lost a part is not', () => {
   const link = `https://connect.example/#pair=${'A'.repeat(26)}&v=1&r=relay.example%2Frelay&m=${'a'.repeat(22)}&k=${'B'.repeat(43)}&n=acme-api`;
   const L = fromText(link);
   assert.deepEqual([L.relay, L.machine, L.pin, L.name], ['relay.example/relay', 'a'.repeat(22), 'B'.repeat(43), 'acme-api']);
   assert.equal(linkHash(L), link.slice(link.indexOf('#')));
   for (const part of ['pair', 'v', 'r', 'm', 'k']) assert.equal(parse(link.slice(link.indexOf('#') + 1).split('&').filter((x) => !x.startsWith(`${part}=`)).join('&')).bad, true, part);
+});
+
+test('a long body goes no further ahead of the machine than it was told to, and all at once where it was not', async () => {
+  const MB = 1024 * 1024, body = new Uint8Array(2 * MB).map((_, i) => i * 7), out = (t) => t.sent.filter((h) => h.body).reduce((n, h) => n + h.body.length, 0);
+  const all = fake(), once = carrier(all); once.request({ id: '1', method: 'POST', path: '/api/attach', body }, () => {}); await settle();
+  assert.equal(out(all), 2 * MB); assert.equal(all.of('ping').length, 0);
+  const a = fake(), c = carrier(a, { ahead: MB }); c.request({ id: '1', method: 'POST', path: '/api/attach', body }, () => {});
+  let said = 0, most = 0;
+  for (let i = 0; i < 20 && out(a) < 2 * MB; i++) {
+    await settle(); const pings = a.of('ping'), held = pings.slice(0, said).at(-1);
+    // What had gone before the last ping that was answered is what the machine has said it holds.
+    const known = held ? a.sent.slice(0, a.sent.findIndex((h) => h.n === held.n)).filter((h) => h.body).reduce((n, h) => n + h.body.length, 0) : 0;
+    most = Math.max(most, out(a) - known); if (pings[said]) a.says({ t: 'pong', n: pings[said++].n });
+  }
+  assert.equal(out(a), 2 * MB, 'and all of it went'); assert.ok(most <= MB + 64 * 1024, `${most} bytes ahead`); assert.ok(most > MB / 2, 'not one part at a time');
+  assert.deepEqual(new Uint8Array(await new Blob(a.sent.filter((h) => h.body).map((h) => h.body)).arrayBuffer()), body, 'in order');
+  for (const p of a.of('ping')) assert.ok(p.n >= 2 ** 32, 'no number that a timer gives its own');
+  once.close(); c.close();                         // or their two minutes hold this file open
+});
+
+test('photos handed over at once go one after another, and together no further ahead than one', async () => {
+  const KB = 1024, body = (n) => new Uint8Array(400 * KB).fill(n), a = fake(), c = carrier(a, { ahead: 256 * KB });
+  for (const n of [1, 2, 3]) c.request({ id: String(n), method: 'POST', path: '/api/attach', body: body(n) }, () => {});
+  c.request({ id: 'said', method: 'POST', path: '/api/send', body: new Uint8Array(10) }, () => {}); await settle();
+  assert.ok(a.of('req').some((h) => h.path === '/api/send'), 'what is short does not wait for them');
+  const sizes = () => a.sent.filter((h) => h.body?.length > 10 || h.t === 'ping'); let held = 0, said = 0, most = 0;
+  for (let i = 0; i < 40 && held < 1200 * KB; i++) {
+    await settle(); let out = 0, at = 0; for (const h of sizes()) { if (h.t === 'ping') { if (at++ < said) held = out; } else out += h.body.length; }
+    most = Math.max(most, out - held); const p = a.of('ping'); if (p[said]) a.says({ t: 'pong', n: p[said++].n }); else if (out === 1200 * KB) break;
+  }
+  const order = a.sent.filter((h) => h.body?.length > 10).map((h) => h.body[0]);
+  assert.equal(order.length * 32 * KB >= 1200 * KB, true, 'all three went'); assert.deepEqual(order, [...order].sort(), 'none begins before the one ahead of it has left');
+  assert.ok(most <= (256 + 32) * KB, `${most / KB} KB ahead`); assert.ok(most > 128 * KB, 'and not one part at a time'); c.close();
+});
+
+test('a photo behind another grows old only while the line stands still', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const parts = 8, body = new Uint8Array(parts * R.BODY_CHUNK);
+  const two = () => {
+    const a = fake(), said = [], c = carrier(a, { ahead: 2 * R.BODY_CHUNK }), went = { 1: 0, 2: 0 }; let heard = 0;
+    for (const id of ['1', '2']) c.request({ id, method: 'POST', path: '/api/attach', body, moving: () => { went[id]++; } }, (res, error) => said.push([id, res?.status ?? error]));
+    // `ms` go by, and then the machine says that it holds what came, and answers a photo it has whole.
+    const step = async (ms) => {
+      t.mock.timers.tick(ms); const p = a.of('ping'); if (p[heard]) a.says({ t: 'pong', n: p[heard++].n });
+      for (const q of a.of('req')) if (a.sent.filter((h) => h.id === q.id).length === parts) a.says({ t: 'res', id: q.id, status: 200, end: true });
+      await settle();
+    };
+    return { a, said, c, step, went };
+  };
+  // Twelve seconds a part: the second's turn comes after a minute and a half, and it is through after three.
+  const slow = two(); await settle();
+  for (let i = 0; i < 24 && slow.said.length < 2; i++) await slow.step(12000);
+  assert.deepEqual(slow.said, [['1', 200], ['2', 200]]); slow.c.close();
+  assert.deepEqual(slow.went, { 1: parts, 2: 2 * parts }, 'and whoever counts its time is told of each part, its own or not');
+  // A long message, or a voice note, behind the same photo: 45 seconds after its press it is over, and said so then.
+  const with_ = two(); let at = 0; await settle();
+  with_.c.request({ id: 'm', method: 'POST', path: '/api/verb', body }, (res, error) => { at = Date.now(); with_.said.push(['m', res?.status ?? error]); });
+  const pressed = Date.now(); for (let i = 0; i < 24 && with_.said.length < 3; i++) await with_.step(12000);
+  assert.deepEqual([with_.said, at - pressed, with_.a.of('req').map((h) => h.path)], [[['m', 'it did not run'], ['1', 200], ['2', 200]], 48000, ['/api/attach', '/api/attach']]); with_.c.close();
+  // The phone slept in the middle of the first: nobody expects the second any more.
+  const slept = two(); await settle(); await slept.step(1000); await slept.step(46000);
+  for (let i = 0; i < 24 && slept.said.length < 2; i++) await slept.step(1000);
+  assert.deepEqual([slept.said, slept.a.of('req').length], [[['2', 'it did not run'], ['1', 200]], 1]); slept.c.close();
+});
+
+test('photos that waited on a line that ended go on the next', async () => {
+  const body = new Uint8Array(200 * 1024), a = fake(), c = carrier(a, { ahead: 64 * 1024 }), said = [];
+  for (const id of ['1', '2']) c.request({ id, method: 'POST', path: '/api/attach', body }, (res, error) => said.push([id, error]));
+  await settle(); assert.equal(a.of('req').length, 1); c.dropped(); const b = fake(); c.attach(b); await settle();
+  assert.equal(b.of('recheck').length, 1, 'the one that had left is asked about'); assert.equal(b.of('req').length, 1, 'the one that had not goes'); c.close();
+});
+
+test('an answer and a message are counted as they come: past the most they may be nothing of them is kept', async () => {
+  const MB = 1024 * 1024, part = new Uint8Array(32 * 1024), a = fake(), c = carrier(a, { most: MB }), got = [];
+  c.request({ id: '1', method: 'GET', path: '/x' }, (res, error) => got.push([res?.status, res?.body.length, error]));
+  c.request({ id: '2', method: 'POST', path: '/x' }, (res, error) => got.push([res?.status, res?.body.length, error])); await settle();
+  const [one, two] = a.of('req').map((h) => h.id); a.says({ t: 'res', id: one, status: 200, headers: {} });
+  for (let i = 0; i < 31; i++) a.says({ t: 'data', id: one }, part); assert.equal(got.length, 0);
+  a.says({ t: 'data', id: one, end: true }, part); assert.deepEqual(got.pop(), [200, MB, ''], 'as much as it may be');
+  a.says({ t: 'res', id: two, status: 200, headers: {} }); for (let i = 0; i < 40; i++) a.says({ t: 'data', id: two }, part); assert.deepEqual(got, [[502, 0, '']], 'and one part more');
+  const shut = []; c.open('s', '/ws', { open() {}, message() { shut.push('said'); }, close: (code) => shut.push(code) }); await settle(); const id = a.of('ws')[0].id;
+  a.says({ t: 'wsopen', id }); a.says({ t: 'wsmsg', id, bin: true, end: false }, part); for (let i = 0; i < 40; i++) a.says({ t: 'data', id }, part); assert.deepEqual(shut, [1009]); c.close();
+});
+
+test('a phone without a browser\'s crypto gives the bytes for an idem itself', async () => {
+  const a = fake(), had = Object.getOwnPropertyDescriptor(globalThis, 'crypto'); let asked = 0;
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+  const c = carrier(a, { random: (n) => { asked = n; return new Uint8Array(n).fill(255); } });
+  try { c.request({ id: '1', method: 'POST', path: '/api/send' }, () => {}); } finally { Object.defineProperty(globalThis, 'crypto', had); }
+  await settle(); assert.equal(asked, 16); assert.equal(a.of('req')[0].idem, `${'_'.repeat(21)}w`); c.close();
 });
