@@ -170,7 +170,9 @@ page the server behind an app does not have (`offers(view)` false, or an adapter
 
 Above the routes sits the app the person chose (`mode.jsx`, docs/ghosts.md). The adapter's
 `uiMode()` answers `{ mode, ask }`, and only `ask: true` puts the chooser up, so a server that
-predates the choice opens the app as it always did. In Ghosts-only (`mode: 'ghosts'`) the
+predates the choice opens the app as it always did. While that answer is out nothing is drawn, and
+after five seconds the page says the computer isn't answering, with Try again (`ModeLate`); only an
+answer opens an app from there. In Ghosts-only (`mode: 'ghosts'`) the
 sidebar has Ghosts and Settings only, and `ghostsOnlyRoute` sends every other address to
 `#/ghosts`.
 

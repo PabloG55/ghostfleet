@@ -28,7 +28,7 @@ import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
 import { EnrolNoticeHost } from './enrol-notice.jsx';
-import { ModeChooser, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
+import { ModeChooser, ModeLate, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
 import { skipsChooser, awaitsProjects } from './mode-skip.js';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
@@ -199,8 +199,9 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
     return fleet.offers ? fleet.offers(view) : true;
   };
   // Not read yet: the ground the gate stood on, for the moment it takes, rather than the whole
-  // fleet drawn and then taken away again from someone who chose Ghosts.
-  if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
+  // fleet drawn and then taken away again from someone who chose Ghosts. Past a few seconds that is
+  // an empty page, and it says so.
+  if (ui.state !== 'ready') return ui.late ? <ModeLate name={name} sub={sub} fleet={fleet} /> : <div class="auth" aria-busy="true" />;
   // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
   // first question a new install asks, as over every page after it.
   if (ui.mode === null && (skip || (!waited && awaitsProjects(projects)))) return <div class="auth" aria-busy="true" />;

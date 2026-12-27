@@ -16,31 +16,61 @@
 import { useState, useEffect } from 'preact/hooks';
 import { Gate, LangToggle } from './gate.jsx';
 import { Ship } from './fleet.jsx';
+import { Unread } from './unread.jsx';
 import { t } from './i18n.js';
 
 export const MODES = ['ghostfleet', 'ghosts'];
 export const offersMode = (fleet) => !fleet.fixedMode && typeof fleet.uiMode === 'function' && typeof fleet.setUiMode === 'function' && typeof fleet.ghosts === 'function';
 
-// state: 'idle' (not read yet) | 'loading' | 'ready'. mode: null until chosen.
+// state: 'idle' (not read yet) | 'loading' | 'ready'. mode: null until chosen. `late`: still loading, LATE_MS on.
 let cur = { state: 'idle', mode: null };
 const subs = new Set();
 const emit = (next) => { cur = next; for (const f of subs) f(cur); };
 
-async function load(fleet) {
-  emit({ state: 'loading', mode: null });
-  if (MODES.includes(fleet.fixedMode)) return emit({ state: 'ready', mode: fleet.fixedMode });
-  if (!offersMode(fleet)) return emit({ state: 'ready', mode: 'ghostfleet' });
+// A READ THAT IS NEVER ANSWERED IS SAID, AND OPENS NOTHING. Until this read is in there is no app to draw,
+// and it has no time limit: a computer asleep or far away left the page empty, with no word, for as long as
+// the request hung. So after LATE_MS the card says the computer isn't answering, with Try again (ModeLate).
+//   The read goes on under it, and the first answer to come opens the app, whichever read it was of. Nothing
+// but an answer does: somebody who chose Ghosts must not be shown the fleet on a guess. A read that ends with
+// no answer once that is said is asked again by itself, so the app still opens when the computer is back.
+//   `of` is whose reading it is: an answer to somebody who has signed out decides nothing for the next one.
+const LATE_MS = 5000;
+let whose = 0;
+const later = (f) => setTimeout(f, LATE_MS);
+
+async function ask(fleet, of, again) {
+  const open = () => of === whose && cur.state === 'loading';
+  if (!open()) return;
   try {
     // { mode, ask }: a stored choice wins; with none, only a server that asks gets the chooser, and
     // anything else (an older daemon, a stub) is the whole app, as it was before there was a choice.
     const r = await fleet.uiMode();
+    if (!open()) return;
     const m = r && typeof r === 'object' ? r.mode : r;
     emit({ state: 'ready', mode: MODES.includes(m) ? m : r && r.ask === true ? null : 'ghostfleet' });
-  } catch {
-    // An answer that did not come is not a choice: the full app, with no chooser in the way, and
+  } catch (e) {
+    if (!open()) return;
+    if (cur.late && !e?.status) { if (again) later(() => ask(fleet, of, true)); return; }
+    // A read that fails before that is not a choice: the full app, with no chooser in the way, and
     // the next sign-in asks the server again.
     emit({ state: 'ready', mode: 'ghostfleet', unread: true });
   }
+}
+
+function load(fleet) {
+  const of = whose;
+  emit({ state: 'loading', mode: null });
+  if (MODES.includes(fleet.fixedMode)) return emit({ state: 'ready', mode: fleet.fixedMode });
+  if (!offersMode(fleet)) return emit({ state: 'ready', mode: 'ghostfleet' });
+  later(() => { if (of === whose && cur.state === 'loading') emit({ ...cur, late: true }); });
+  ask(fleet, of, true);
+}
+
+// The card in the gate's place while that read is late. Try again asks anew beside the one still out, and
+// gives its button back after LATE_MS: this one may never be answered either.
+export function ModeLate({ name, sub, fleet }) {
+  const retry = () => Promise.race([ask(fleet, whose, false), new Promise(later)]);
+  return <Gate name={name} sub={sub} top={<LangToggle />}><Unread say={t('phone.offlineNever')} retry={retry} /></Gate>;
 }
 
 export function useUiMode(fleet) {
@@ -61,7 +91,7 @@ export async function chooseMode(fleet, mode) {
 
 export { skipsChooser, awaitsProjects } from './mode-skip.js';
 
-export function resetUiMode() { cur = { state: 'idle', mode: null }; }
+export function resetUiMode() { whose++; cur = { state: 'idle', mode: null }; }
 
 // The card. Two true peers (data-hick="equal"): neither is the default, so neither is drawn as
 // the primary; each says what the person will see, in a sentence, beside a picture of it.

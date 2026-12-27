@@ -40191,6 +40191,31 @@ else
   skip "a send with no answer and a failed read" "node missing"
 fi
 
+# THE FIRST READ OF ALL, LATE (test/helpers/mode-late-check.mjs, its own server). Until the app knows which app the person
+# uses there is nothing to draw, and that read had no time limit: a computer that did not answer left an empty page with no
+# word, for as long as the request hung. The rows also hold what must not come of saying so: no sentence on an ordinary
+# start, and never the fleet, however short, for somebody who chose Ghosts. Red on the client before: every row but the
+# ordinary start, which is there for the other direction.
+group "phone client: a computer that does not answer the first read is said, and only an answer opens the app"
+if command -v node >/dev/null 2>&1; then
+  MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
+  node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
+  mlcrc=$?
+  if grep -q '^#SKIP' "$MLC/out" 2>/dev/null; then
+    skip "a first read that is late" "no chrome to run the client in"
+  else
+    is "mode-late-check ran"            "0" "$mlcrc"
+    is "...without complaining"         ""  "$(head -2 "$MLC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 34 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$MLC/out"
+  fi
+  rm -rf "${MLC:?}"
+else
+  skip "a first read that is late" "node missing"
+fi
+
 # ── what an agent is doing, step by step ─────────────────────────────────────────────────
 # "Lets add steps here to know that is doing smth": the chat said only that it was working, with
 # the ship. Now the ship's row says the step and its number while a turn runs, and each answer
