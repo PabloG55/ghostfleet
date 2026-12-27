@@ -30977,7 +30977,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node "$ROOT/test/helpers/jarvis-wall-check.mjs" > "$JWC/out" 2> "$JWC/err"; jwrc=$?
   is "jarvis-wall-check ran"          "0" "$jwrc"
   is "...without complaining"         ""  "$(head -2 "$JWC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 99 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$JWC/out")" -ge 106 ] && echo yes || echo "no: $(wc -l < "$JWC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$JWC/out"
   rm -rf "${JWC:?}"
 else
@@ -31915,7 +31915,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   ptcrc=$?
   is "pair-tools-check ran"           "0" "$ptcrc"
   is "...without complaining"         ""  "$(head -2 "$PTC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 144 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PTC/out")" -ge 150 ] && echo yes || echo "no: $(wc -l < "$PTC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PTC/out"

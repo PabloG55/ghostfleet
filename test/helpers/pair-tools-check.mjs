@@ -88,7 +88,11 @@ const W = (name, body) => fs.writeFileSync(path.join(RT, 'bin', name), body, { m
 // \`-- <session> <prompt>\`.
 // One session is always refused, as a finished worker is, so the row about a file that lands and a
 // send that does not has something to read.
-W('fleet-send', stub(`case " $* " in *" shipped "*) echo "fleet-send: shipped already finished its task"; exit 1 ;; esac
+// With MH_RAN.unsure there it warns as the real one does when no turn was seen to start: its own
+// line, read out of bin/fleet-send, on stderr and with exit 0.
+const UNSURE = (/^ *SENT_OUT=unconfirmed\n *(echo "fleet-send: → .*" >&2)$/m.exec(fs.readFileSync(path.join(SRC, 'bin', 'fleet-send'), 'utf8')) || [])[1] || 'echo "no such line in fleet-send" >&2';
+W('fleet-send', stub(`[ -e "$MH_RAN.unsure" ] && { SESSION=master; ${UNSURE}; }
+case " $* " in *" shipped "*) echo "fleet-send: shipped already finished its task"; exit 1 ;; esac
 if [ -n "\${CLAUDE_FLEET_SOCK:-}" ]; then
   while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
   [ "\${1:-}" = -- ] && shift
@@ -651,6 +655,43 @@ clearRan();
 o = await tellIt('scratch@vm');
 is('...and then written to, its lead and nobody else', 'Sent to scratch@vm 1', `${o.text.slice(0, 18)} ${ranLines(B, /^fleet-send .*\[-s\] \[cf-personal-scratch\].*\[master\] \[From Jarvis, the agent/).length}`);
 is('...not marked as the owner speaking', 0, ranLines(B, /\[--owner\]|\[--human-approved\]/).length);
+// NO TURN SEEN TO START, THERE. The warning is on the vm's stderr with exit 0, so it crosses as a
+// field of its own: Jarvis is told, and nobody else's answer changes by a letter.
+const alsoSaid = (text) => fs.appendFileSync(path.join(jconf, 'jarvis-personal.heard'), JSON.stringify({ ts: Date.now(), src: 'owner', text }) + '\n');
+const tellVm = (words) => jarvis.call('fleet_tell_lead', { project: 'scratch@vm', words, done: 'it is done' });
+const plainSend = () => lapLead.call('fleet_send', { project: 'toolbox@vm', session: 'w1', prompt: 'the same words' });
+const phoneSend = async () => (await signed(vmOnA.out, 'POST', '/api/verb', { tool: 'fleet_send', args: { project: 'toolbox', session: 'w1', prompt: 'from the phone' } }, 'phone')).res;
+const sure = [await plainSend(), await phoneSend()];
+fs.writeFileSync(`${B.ran}.unsure`, '');
+alsoSaid('ask scratch on the vm to prune the old images');
+o = await tellVm('prune the old images');
+is('a message to the vm that nobody saw read is answered as not confirmed',
+   "Not confirmed: the message for scratch@vm's lead was handed over, but nothing showed that it was read, so it may not have arrived. Do not send it again. Tell the owner in one line that you could not confirm it and that they should look at scratch@vm's lead, and end your turn.", o.text);
+is('...and is not an error', false, o.isError);
+o = await tellVm('prune the old images');
+is('...and the same words sent again are refused', true, no(o));
+const unsure = [await plainSend(), await phoneSend()];
+is('...while a lead\'s own fleet_send to the vm answers as it did', JSON.stringify(sure[0]), JSON.stringify(unsure[0]));
+is('...and so does the phone\'s, with no new field', `200 ${JSON.stringify(sure[1].json)}`, `${unsure[1].status} ${JSON.stringify(unsure[1].json)}`);
+// A VM FROM BEFORE THE FIELD: the same daemon, still warning, with the field taken out on the way.
+{
+  const old = http.createServer((q, s) => { const parts = []; q.on('data', d => parts.push(d)); q.on('end', () => {
+    const up = http.request(`${B.base}${q.url}`, { method: q.method, headers: { ...q.headers, host: new URL(B.base).host } }, (r) => { const got = []; r.on('data', d => got.push(d)); r.on('end', () => {
+      let out = Buffer.concat(got);
+      try { const { not_confirmed, ...rest } = JSON.parse(out); if (not_confirmed) dropped++; out = Buffer.from(JSON.stringify(rest)); } catch {}
+      s.writeHead(r.statusCode, { 'content-type': 'application/json' }); s.end(out); }); });
+    up.on('error', () => s.destroy()); up.end(Buffer.concat(parts)); }); });
+  let dropped = 0;
+  await new Promise(done => old.listen(0, '127.0.0.1', done));
+  const kept = fs.readFileSync(A.peers, 'utf8'), v = JSON.parse(kept);
+  v.peers[0].url = `http://localhost:${old.address().port}`;
+  fs.writeFileSync(A.peers, JSON.stringify(v));
+  alsoSaid('ask scratch on the vm to empty the scratch folder');
+  o = await tellVm('empty the scratch folder');
+  fs.writeFileSync(A.peers, kept); old.closeAllConnections?.(); old.close();
+  is('a vm too old to say so still gets "Sent to"', 'false true 1', `${o.isError} ${/^Sent to scratch@vm's lead/.test(o.text)} ${dropped}`);
+}
+fs.rmSync(`${B.ran}.unsure`);
 
 // ── a machine that does not answer ──────────────────────────────────────────────────
 try { process.kill(B.kid.pid, 'SIGKILL'); } catch {}

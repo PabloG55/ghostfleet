@@ -149,7 +149,10 @@ function refusal(peer, tool, r, write) {
 
 // ONE TOOL CALL ON THE PEER. `me` is the calling session (fleet-dispatch self()), resolved by the
 // caller from the live $TMUX, never from an argument.
-export async function runRemote(p, me, env = process.env) {
+//   `unconfirmed` is called for the answer when the peer says a send ran there and no turn was seen
+// to start (`not_confirmed`, bin/fleet-serve.mjs runVerb). A peer from before that field does not
+// send it, and its answer is read as it always was.
+export async function runRemote(p, me, { env = process.env, unconfirmed = null } = {}) {
   const who = P.agentId(me);
   const pv = pairings(env);
   if (pv.error) return fail(pv.error);
@@ -178,6 +181,7 @@ export async function runRemote(p, me, env = process.env) {
   audit({ client: who, verb: p.tool, project: p.address, subject: args.session || args.name || p.address, host: peer.label,
           args: clip({ ...args, project: p.address }), result: !r.status ? 'unreachable' : ok ? 'ran' : 'refused', output: (ok ? said(r) : refusal(peer, p.tool, r, p.write)).slice(0, 500) }, env);
   if (!ok) return fail(refusal(peer, p.tool, r, p.write));
+  if (unconfirmed && r.json.not_confirmed === true) return unconfirmed();
   // LABELLED: the answer says which machine it came from, so a lead reading two `w1`s — one per
   // machine — can tell whose it is.
   const back = ticket ? `\nits answer comes back to this session when that turn ends, once: an ANSWERED row in your fleet_inbox and a line here, as a local reply does. The whole reply stays on ${peer.label}: fleet_read on ${p.address}` : '';
@@ -252,7 +256,7 @@ export async function sendFile(p, me, env, peer, selfLabel) {
     ? `\nopened on ${peer.label}: yes. Its system's opener took the file and was told to stay in the background; nobody checked the screen`
     : `\nopened on ${peer.label}: NO. ${open.why}`;
   if (sp.kind === 'fail') return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} was refused here: ${sp.text.replace(/^error: /, '')}${openLine}`);
-  const sent = await runRemote(sp, me, env);
+  const sent = await runRemote(sp, me, { env });
   if (sent && sent.isError)
     return fail(`the file is on ${peer.label} at ${stored}, but telling ${p.args.session} failed: ${sent.text.replace(/^error: /, '')}. `
       + `Send that path with fleet_send on ${p.address} once it can be told${openLine}`);
