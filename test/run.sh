@@ -40806,13 +40806,15 @@ fi
 # two leave nothing that a later request of another session could open.
 # And the app redrawn between an address and the news of it, which took the new address for the page they were on: red in
 # one run of four by chance, and in every one with the news held back.
+# At a phone's width, a notification tapped with the menu open, which lies over every dialog: red before in Ghosts and in
+# the whole app.
 group "Ghosts: a session's request, a link into a project and how many wait reach whoever has projects"
 if command -v node >/dev/null 2>&1; then
   FFG="$(mktemp -d "$TEST_RUNS.$$.fromghosts.XXXXXX")"
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 81 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 85 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"

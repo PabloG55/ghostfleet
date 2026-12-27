@@ -13,6 +13,7 @@ import { openAsks } from '../ui/asks.jsx';
 import * as push from './push.js';
 import { FleetProvider, useFleet } from '../ui/adapter.jsx';
 import { FleetApp } from '../ui/app.jsx';
+import { closeMenu } from '../ui/shell.jsx';
 import { Toasts, usePoll, ago, Btn, toast } from '../ui/ui.jsx';
 import { SkelLine } from '../ui/skeleton.jsx';
 import { go } from '../ui/history.js';
@@ -226,11 +227,13 @@ if (!api.bridged() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
   push.askShellVersion();
   navigator.serviceWorker.addEventListener('message', (ev) => {
+    const what = ev?.data?.open, to = what === 'jarvis' || what === 'asks' ? '/' : what === 'waiting' ? '/queue' : null;
+    if (!to) return;
+    closeMenu();
     // Opened over the page they are on, where that one draws them: a ghost's chat is not left for it.
-    if (ev?.data?.open === 'asks' && openAsks()) return;
-    if (ev?.data?.open === 'jarvis') askHome();
-    const to = ev?.data?.open === 'jarvis' || ev?.data?.open === 'asks' ? '/' : ev?.data?.open === 'waiting' ? '/queue' : null;
-    if (to) { if (api.haveAccess()) go(to); else wantPlace = to; }
+    if (what === 'asks' && openAsks()) return;
+    if (what === 'jarvis') askHome();
+    if (api.haveAccess()) go(to); else wantPlace = to;
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) { hadController = true; return; }

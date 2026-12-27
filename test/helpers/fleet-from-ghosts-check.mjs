@@ -126,6 +126,19 @@ try {
     is(`${at}...and no number when none does`, '', await onRow());
 
     const T = W['mode.elsewhere.title'] || 'no such words', GO = W['mode.elsewhere.go'] || 'no such words', STAY = W['mode.elsewhere.stay'] || 'no such words';
+    // The phone's menu lies over every dialog, so what a tapped notification opened was under it.
+    if (phone) {
+      const tapped = async (what) => { await menu(); const was = await ev(() => !!document.querySelector('.side.open'));
+        await ev((o) => { navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: o } })); return null; }, what); await sleep(1200);
+        return [was, ...await ev(() => { const m = document.querySelector('.scrim .modal'), r = m?.getBoundingClientRect(); return [!!document.querySelector('.side.open'), !!m && m.contains(document.elementFromPoint(r.left + 40, r.top + 20))]; })]; };
+      await open('#/ghosts/steady-heron'); await until(() => !!document.querySelector('.ghost-menu')); const asked = await tapped('asks'); await shot('menu-was-open');
+      await open('#/ghosts/steady-heron'); await until(() => !!document.querySelector('.ghost-menu'));
+      is(`${at}a notification tapped with the menu open: the menu goes, and what it opened is on top`, [[true, false, true], [true, false, true]], [asked, await tapped('waiting')]);
+      await open('#/', { 'ui-mode.json': { ok: true, mode: 'ghostfleet', chosen: true } }); await until(() => !!document.querySelector('.menu-btn'));
+      const whole = await tapped('waiting');
+      is(`${at}...and in the whole app the page it opened is not left under the menu`, [true, false, '#/queue'], [whole[0], whole[1], await here()]);
+    }
+
     // Slow, and with no words of their own: once at each width.
     if (lang === 'en') {
       const one = (fp, session) => ({ ...ASKS, asks: [{ ...ASKS.asks[0], session, prompt: { ...ASKS.asks[0].prompt, fingerprint: fp } }] }), nobody = { ...ASKS, asks: [] };

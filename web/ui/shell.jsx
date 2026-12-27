@@ -207,12 +207,16 @@ export function Sidebar({ name, sub, route, projects, hosts, open, onClose, nav,
 // THE DRAWER, OPENED FROM A PAGE'S OWN HEADER. Ghosts-only on a phone has no top bar over a ghost's
 // chat (the ghost's row is the top of the screen, ghosts.jsx), so its menu button opens this.
 export const MenuOpen = createContext(null);
+// The menu lies over every page and every dialog, so what is opened from outside it, a tapped notification, closes it.
+const MENU_CLOSE = 'gf-menu-close';
+export const closeMenu = () => dispatchEvent(new Event(MENU_CLOSE));
 
 export function Frame({ name, sub, title = name, route, projects, hosts, nav, menuBadge, menuAlert = null, live, below, foot, topEnd, listNote, banner, after, settings, lean = false, class: extra = '', children }) {
   const [menu, setMenu] = useState(false);
   const need = needOf(projects);
   useEffect(() => { document.title = need ? `(${need}) ${title}` : title; }, [need, title]);
   const close = () => setMenu(false), open = () => setMenu(true);
+  useEffect(() => { addEventListener(MENU_CLOSE, close); return () => removeEventListener(MENU_CLOSE, close); }, []);
   // The drawer lies over a request as a sheet does (ui.jsx useStill). Its dark is what fills the screen.
   const dark = useRef(null);
   useCover(dark, menu);
