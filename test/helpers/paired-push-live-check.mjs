@@ -64,8 +64,8 @@ try {
   }
 
   // ── the phone and a desk's browser, subscribed on the laptop alone ────────
-  const S = ['api-2', 'docs', 'late', 'held', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8'];
-  for (const s of S) rec(B, 'toolbox', s, 'working');
+  const S = ['api-2', 'docs', 'late', 'held', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8', 'w9'];
+  for (const s of HALF === 'one' ? S : [...S, 'master']) rec(B, 'toolbox', s, 'working');
   for (const h of [A, B]) { await setApple(h, h === A ? LAPTOP : VM); await h.cli('push', 'apns', '--details', 'on'); }
   const desktop = await browser('desktop');
   const subscribe = async (who, h, body, from = '') => { if (from) put(FROM, from); const r = await who.api(h.base, 'POST', '/api/push/subscribe', body); fs.rmSync(FROM, { force: true }); return r.status; };
@@ -119,7 +119,7 @@ try {
   for (const p of ['toolbox', 'ghosts']) put(path.join(B.fleet, `cf-${p}.pair`), 'hide\n'); const priv = await watch(); for (const p of ['toolbox', 'ghosts']) fs.rmSync(path.join(B.fleet, `cf-${p}.pair`));
   const says = (w) => ['push', 'ghosts', 'unread'].map(k => w[k] ?? null);
   is('a machine that cannot read its sessions says so, and the same with all of them private', [[null, null, ['push', 'ghosts']], [null, null, ['push', 'ghosts']]], [says(torn), says(priv)]);
-  fs.rmdirSync(path.join(B.fleet, 'torn.json')); is('...and what waited there all along is not news after it', [[], []], both(await rang(0, 2500)));
+  await sleep(2500); fs.rmdirSync(path.join(B.fleet, 'torn.json')); is('...and what waited there all along is not news after it', [[], []], both(await rang(0, 2500)));
   // The whole folder: every session is out of its sight, and one of them comes to need him meanwhile.
   fs.renameSync(B.fleet, `${B.fleet}.away`); fs.writeFileSync(B.fleet, ''); const blind = await watch(); await sleep(2500);
   fs.rmSync(B.fleet); const back = `${B.fleet}.away`; put(path.join(back, 'toolbox-w2.json'), JSON.stringify({ session_id: 'toolbox-w2', sock: 'cf-toolbox', slot: 'w2', cwd: '/x', status: 'need-you', ts: now() })); fs.renameSync(back, B.fleet);
@@ -136,6 +136,8 @@ try {
   // ── at the desk, and a machine that goes away ─────────────────────────────
   desk(true); await later(6); rec(B, 'toolbox', 'held', 'need-you'); await sleep(2500); const at = both(await rang(0, 0)); rec(B, 'toolbox', 'held', 'working'); await sleep(1500); desk(false); await later(6);
   is('at the desk it is held, and dropped when it is answered there', [[[], []], [[], []]], [at, both(await rang(0, 2500))]);
+  desk(true); await later(6); rec(B, 'toolbox', 'held', 'need-you'); await sleep(2500); const quiet = both(await rang(0, 0)); desk(false); await later(6);
+  is('...and rings when he leaves, if it still waits there', [[[], []], [['laptop: held needs you, toolbox on vm'], ['needs-you: held, toolbox on vm']]], [quiet, both(await rang(1, 1500))]);
   await B.stop(); await sleep(2500); await B.start(); rec(B, 'toolbox', 'late', 'need-you');
   is('a machine that was away rings for what is new and for nothing that stood there', [['laptop: late needs you, toolbox on vm'], ['needs-you: late, toolbox on vm']], both(await rang(1, 2500, 12000)));
 
@@ -162,7 +164,11 @@ try {
   is('it stops answering: what it rang for does not ring again here', [], (await rang(0, 3000)).app);
   await later(130);
   is('...until two minutes are over and it is still silent, for it may never have sent it', ['laptop'], (await rang(1)).app.map(a => a.by));
-  await B.start(); await B.cli('push', 'apns', 'off'); await sleep(2500);
+  await B.start(); await B.cli('push', 'apns', 'off'); await phone.assert(A.base); await subscribe(phone, A, app(false), PHONE); await sleep(2500);
+  // The lead comes to need him in the same moment, so there is a push to look at and not only a silence.
+  for (const s of ['w9', 'master']) rec(B, 'toolbox', s, 'need-you');
+  is('workers off here is off for that machine\'s too: of a worker and a lead, the lead', ['laptop: master needs you, toolbox on vm'], both(await rang(1, 4000, 12000))[0]);
+  await subscribe(phone, A, app(true), PHONE); await sleep(1500);
   is('a machine without the key to send names no app, so one key on one machine is enough', ['laptop'], await turn('w8'));
 
   // ── two browsers of one phone ─────────────────────────────────────────────
@@ -170,10 +176,15 @@ try {
   await tablet.assert(A.base); await tabletB.assert(B.base);
   const siteB = await browser('site-b'), again = await subscribe(tabletB, B, { ...siteB.sub(), workers: true });
   const webs = async (s) => { const a = desktop.got().length, b = siteB.got().length; rec(B, 'toolbox', s, 'need-you'); await until(() => siteB.got().length > b); await sleep(1500); return [desktop.got().length - a, siteB.got().length - b]; };
-  for (const s of ['x1', 'x2']) rec(B, 'toolbox', s, 'working'); await sleep(2500);
+  for (const s of ['x1', 'x2', 'x3']) rec(B, 'toolbox', s, 'working'); await sleep(2500);
   is('two browsers nothing ties together are both told', [1, 1], await webs('x1'));
   is('control: both subscribe, and again from one address', [201, 201, 201], [again, await subscribe(tablet, A, { ...desktop.sub(), workers: true }, '100.64.0.1'), await subscribe(tabletB, B, { ...siteB.sub(), workers: true }, '100.64.0.1')]); await sleep(1500);
   is('...and from one tailnet address they are one, told by the machine it happened on', [0, 1], await webs('x2'));
+  // The first one goes: while it is there, that machine does tell this device.
+  await tabletB.api(B.base, 'POST', '/api/push/unsubscribe', { endpoint: siteB.sub().endpoint });
+  const refused = await browser('refused', 500); await subscribe(tabletB, B, { ...refused.sub(), workers: true }, '100.64.0.1'); await sleep(1500);
+  const n = desktop.got().length; rec(B, 'toolbox', 'x3', 'need-you'); await until(() => desktop.got().length > n, 9000); await sleep(1500);
+  is('...and one that its push service refuses there is told from here after all', [true, 1], [refused.got().length > 0, desktop.got().length - n]);
   }
   is(`what is asked is in neither log (${HALF})`, [], [A.log, B.log].filter(f => !read(f) || read(f).includes('invoice')).map(f => path.basename(path.dirname(f))));
   is(`no connection was made off this machine (${HALF})`, [], [...new Set(read(path.join(T, 'net.log')).split('\n').filter(l => l && !/^(localhost|127\.0\.0\.1|::1) /.test(l)))]);

@@ -1620,7 +1620,8 @@ A digest says "the same one as before" and nothing else. No text, command or too
 with the subscription runs the rules of this section over those rows as over its own, so the desk, the quiet
 window, the burst, the workers' switch and "already answered" count for them too. Its first look at a machine
 is a baseline. A machine that does not answer has said nothing: its last state is kept, and nothing rings
-again when it is back.
+again when it is back, which this machine notices within ten seconds. A session that started meanwhile and
+already waits by then does not ring: it is seen for the first time, as after a restart of `fleet-serve`.
 
 **Not read is not nothing.** When that machine cannot read its own sessions, its dialogs or its ghosts just
 now, the answer says so in `unread`, one word for each and never whose or why, and the other machine keeps

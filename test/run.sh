@@ -32101,7 +32101,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   PB="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/paired-push-live-check.mjs" > "$PB/out" 2> "$PB/err"
   is "paired-push-live-check ran"     "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PB/out")" -ge 48 ] && echo yes || echo "no: $(wc -l < "$PB/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PB/err") $(tail -3 "$PB/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PB/out")" -ge 51 ] && echo yes || echo "no: $(wc -l < "$PB/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PB/err") $(tail -3 "$PB/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PB/out"

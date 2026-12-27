@@ -85,9 +85,9 @@ export async function pair(A, B) {
   return async (onBehalf = 'push') => (await P.peerRequest(toB, { method: 'GET', pathq: '/api/logins', onBehalf, timeout: 15000 })).json;
 }
 // The push service of a browser: what it subscribes with, and what it was sent.
-export async function browser(name) {
+export async function browser(name, status = 201) {
   const sub = path.join(T, `${name}-sub.json`), out = path.join(T, `${name}.jsonl`);
-  kids.push(spawn(process.execPath, [path.join(HERE, 'push-probe.mjs'), '--port', '0', '--status', '201', '--sub', sub, '--out', out], { stdio: 'ignore' }));
+  kids.push(spawn(process.execPath, [path.join(HERE, 'push-probe.mjs'), '--port', '0', '--status', String(status), '--sub', sub, '--out', out], { stdio: 'ignore' }));
   await until(() => fs.existsSync(sub));
   return { sub: () => JSON.parse(read(sub)), got: () => read(out).split('\n').filter(Boolean).map(l => JSON.parse(l).payload) };
 }
