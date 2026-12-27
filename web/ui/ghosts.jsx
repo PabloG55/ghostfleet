@@ -493,7 +493,7 @@ function useWide() {
   return w;
 }
 
-export function Ghosts({ id, signin = null, openAt = null, way = false }) {
+export function Ghosts({ id, signin = null, openAt = null, way = false, asking = 0 }) {
   const waits = id === WAITS;
   const fleet = useFleet();
   const wide = useWide();
@@ -656,7 +656,7 @@ export function Ghosts({ id, signin = null, openAt = null, way = false }) {
             <ul class="ghost-list">{ghosts.map(row)}</ul>
           )}
           {/* Between the list and the line at its foot: the list is what gives it room, so it moves neither. */}
-          {way ? <ToFleet cls="ghost-to-fleet" /> : null}
+          {way ? <ToFleet cls="ghost-to-fleet" waits={asking} /> : null}
           {/* Always drawn, a line tall before the first read, so nothing under the roster moves. With a
               paired machine it is this machine's, and says so: the other's is on its heading. */}
           <button type="button" class="ghost-count muted small" aria-haspopup="dialog" disabled={!data?.memory} onClick={() => setMemOpen(true)}>

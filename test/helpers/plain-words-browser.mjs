@@ -89,7 +89,7 @@ try {
       // ── the first open ──
       const menu = async () => { await browser.evaluate((p) => { if (p) document.querySelector('.menu-btn')?.click(); }, width === 390); await sleep(500); };
       const seen = () => browser.evaluate((p) => ({ only: !!document.querySelector('.app.ghosts-only'), app: !!document.querySelector('.app .main'),
-        way: document.querySelector(p ? '.side .to-fleet' : '.ghost-roster .to-fleet')?.textContent.trim() ?? null, kept: localStorage.getItem('gf.fixture.uimode') }), width === 390);
+        way: document.querySelector(p ? '.side .to-fleet .grow' : '.ghost-roster .to-fleet .grow')?.textContent.trim() ?? null, kept: localStorage.getItem('gf.fixture.uimode') }), width === 390);
       await open('empty=1', '/', lang, null);
       await sleep(1200);
       await shot(`${width}-${lang}-new-install-first-open`);

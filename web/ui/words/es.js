@@ -2156,6 +2156,10 @@ export default {
   'mode.ghostfleet': 'Todo',
   'mode.toFleet': 'Tus proyectos y su trabajo',
   'mode.wayBack': 'Aquí está todo. En Ajustes vuelves a ver solo tus ghosts.',
+  'mode.elsewhere.title': 'Esto está en tus proyectos',
+  'mode.elsewhere.body': 'Ahora ves solo tus ghosts. Si lo abres, verás todo, y en Ajustes puedes volver.',
+  'mode.elsewhere.go': 'Abrirlo',
+  'mode.elsewhere.stay': 'Quedarme aquí',
   "settings.appMode": "Vista",
   'settings.appModeHint': 'Solo tus ghosts, o todo: tus proyectos, su trabajo, el mapa y también tus ghosts. Es igual en todos tus dispositivos.',
   // DESDE QUE TE FUISTE (since.jsx)

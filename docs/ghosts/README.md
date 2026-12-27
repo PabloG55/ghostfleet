@@ -15,7 +15,8 @@ digests are recorded in `test/helpers/name-sweep.mjs`.
 
 - `desk-1440-demo.png`: what somebody new opens on: Ghosts, with the ghosts in a list and the
   first one's chat beside it. At the foot of the list, over what the ghosts use, "Your projects and
-  their work" leads to the whole app; it is there because the demo's fleet has projects.
+  their work" leads to the whole app; it is there because the demo's fleet has projects, and its
+  number is how many of their sessions wait for an OK.
 - `desk-1440-ghosts-only.png`: Ghosts-only, with Quiet Tern working and its first question waiting
   at the foot of its chat: one input, Send and Skip. The chat has the ghost's words and the
   owner's, with no tool rows, no read-aloud beside the names and no row of tabs. The header has

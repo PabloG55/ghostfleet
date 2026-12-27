@@ -44,10 +44,15 @@ const whoOf = (a) => `${a.project}/${a.session}`;
 const WAIT_MS = 15_000;
 let wantOpen = false;
 const OPEN_EVENT = 'fleet-asks-open';
-export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} }
+// True when a page that draws them is up and has opened them: there is nowhere to go for it then.
+export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} return !wantOpen; }
+// How many sessions wait, those of the projects in `but` (a Set of names) aside.
+export const asksWaiting = (asks, but) => new Set(asks.filter(a => !but.has(a.project)).map(whoOf)).size;
 
 // `line={false}` draws the dialog alone, for a screen that has no place for the line: only a push opens it there.
-export function Asks({ line: withLine = true }) {
+// That is Ghosts, for whoever has projects (app.jsx): they answer over their ghosts and are where they were. With
+// nothing to open it again, its cross waits as its answers do. `onList` hears what waits, for the number in the menu.
+export function Asks({ line: withLine = true, onList = null }) {
   const fleet = useFleet();
   const has = typeof fleet.asks === 'function';
   const { data, reload } = usePoll(() => (has ? fleet.asks() : Promise.resolve([])), 4000, [has], { key: 'asks' });
@@ -78,6 +83,7 @@ export function Asks({ line: withLine = true }) {
     const give = setTimeout(() => setOpen(false), WAIT_MS);
     return () => clearTimeout(give);
   }, [open, count]);
+  useEffect(() => { onList?.(asks); }, [asks.map(keyOf).join(' ')]);
   if (!count) return null;
   const nowS = Math.floor(Date.now() / 1000);
   const answer = async (a, text) => {
@@ -113,7 +119,7 @@ export function Asks({ line: withLine = true }) {
     ) : null}
     {/* Beside the line, not inside it: the line is a positioned layer of the sea, and a dialog drawn
         inside it would stack inside it. */}
-    {open ? <Modal sheet wide title={title} at={wait.at} onClose={close}>
+    {open ? <Modal sheet wide title={title} at={wait.at} wait={withLine ? null : wait} onClose={close}>
       <div class="modal-body asks-body">
         <ul class="asks-list">
           {asks.map(a => {

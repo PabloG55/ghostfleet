@@ -46,7 +46,7 @@ and says the ghost was made but did not start.
 
 The app opens in **Ghosts** for everyone who has not chosen otherwise, with projects or without. It
 is Ghosts and Settings and nothing else, and every other address lands on Ghosts, a fleet link
-someone sent them and a deep link from a notification included. On a desk there is no sidebar,
+someone sent them and a deep link from a notification included (what is said there is below). On a desk there is no sidebar,
 because it would hold one link to the page already open. Settings is the gear in the Ghosts header,
 and it leads back with "← Ghosts". A phone keeps its menu.
 
@@ -58,6 +58,18 @@ Nobody is asked which; there are two ways from one to the other:
   ghosts has no such row: the project the ghosts themselves live in is none of theirs, and the server
   marks it in its list (`ghosts: true` in `/api/projects`).
 - **Settings → View** has both, "Only your ghosts" and "Everything", for everybody.
+
+What the projects have to say still reaches whoever has them, in Ghosts:
+
+- a push about a session that waits for an OK opens the request over the ghosts, or over the chat that
+  was open. It is answered there, and nothing is chosen by answering;
+- any other address into the fleet, a link or a push about the queue, opens Ghosts with a small dialog:
+  "This is in your projects". **Open it** switches to the whole app and goes to that page; **Stay here**
+  does neither. It does not come back by itself, a reload included; the same link pressed again asks again;
+- **Your projects and their work** carries the number of sessions that wait for an OK, a ghost's own not
+  among them.
+
+An address of a ghost's own session opens its chat. Whoever has only ghosts sees none of the three.
 
 Either one is the person's choice from then on, and the server keeps it, not the browser, so every
 device and every reload opens the same app. On `fleet-serve` it is the owner's, in

@@ -1,8 +1,8 @@
 // web/ui/mode.jsx — which app a person uses: Ghosts (only their ghosts) or Ghostfleet (everything).
 //
 // Nobody is asked. Without a choice the app opens in the default (lib/ui-mode.mjs: Ghosts), and the
-// two ways to the other one are a row at the foot of the ghosts' menu (ToFleet, below) and the
-// switch in Settings (views.jsx). A choice is the SERVER's to keep (fleet-serve /api/ui-mode for
+// ways to the other one are a row at the foot of the ghosts' menu (ToFleet, below), the dialog an
+// address into the fleet opens (Elsewhere), and the switch in Settings (views.jsx). A choice is the SERVER's to keep (fleet-serve /api/ui-mode for
 // the owner of a machine, the team server's per-account `uiMode`), so a reload, another browser
 // and the phone all open on the same app.
 //
@@ -17,7 +17,7 @@
 import { useState, useEffect } from 'preact/hooks';
 import { MODES, knownMode, modeOf } from '../../lib/ui-mode.mjs';
 import { useFleet } from './adapter.jsx';
-import { toast } from './ui.jsx';
+import { Btn, Modal, toast, useStill } from './ui.jsx';
 import { Icon } from './icon.jsx';
 import { later } from './late.jsx';
 import { t } from './i18n.js';
@@ -103,20 +103,51 @@ export function resetUiMode() { whose++; cur = { state: 'idle', mode: null }; }
 // THE WAY TO THE REST, at the foot of the ghosts' menu (the roster, and the phone's drawer): whoever has projects sees
 // that they are here too, and one press goes there and says where the way back is. It is the choice Settings makes, made
 // from here, so it is kept like that one. FleetApp draws it only for somebody who has projects.
-export function ToFleet({ cls = '', close }) {
+//   `waits`: how many of their sessions wait for an OK (asks.jsx), as "Waiting on you" over the ghosts has it: where the
+// chevron stands and not beside it, which cut the words short in both languages.
+export function ToFleet({ cls = '', close, waits = 0 }) {
+  const [busy, press] = useToFleet();
+  return (
+    <button type="button" class={`${cls} to-fleet`} onClick={() => press('/', () => { close?.(); toast(t('mode.wayBack'), '', 'gear', 7000); })} aria-busy={busy ? 'true' : undefined}>
+      <Icon name="map" /><span class="grow ellipsis">{t('mode.toFleet')}</span>{waits ? <span class="badge need">{waits}</span> : <Icon name="chevron" />}</button>
+  );
+}
+// The choice, and then the page: `done` is between them, once the choice is kept. A refusal is said, and nothing moves.
+function useToFleet() {
   const fleet = useFleet();
   const [busy, setBusy] = useState(false);
-  const press = async () => {
+  const press = async (to, done) => {
     if (busy) return;
     setBusy(true);
     try { await chooseMode(fleet, 'ghostfleet'); }
     catch (e) { toast(e.message || String(e), 'bad'); setBusy(false); return; }
-    close?.();
-    fleet.go('/');
-    toast(t('mode.wayBack'), '', 'gear', 7000);
+    done();
+    fleet.go(to);
   };
+  return [busy, press];
+}
+
+// AN ADDRESS INTO THE FLEET, FOR SOMEBODY IN GHOSTS: a push about the queue, a link somebody sent. It landed on the
+// ghosts without a word, and what they had pressed was nowhere. So it is said that the page is in their projects, with one
+// button that goes to it (ToFleet's choice, then `at`, the page that was asked for) and one that stays. FleetApp draws it
+// for whoever has projects, once the server has said which app this is. Each press of a link or a push asks: a push has the
+// same address every time, and one put away yesterday is not about today's. Nothing else brings it back, a reload included.
+//   It opens by itself, so its answers, its cross and a press beside it wait (ui.jsx useStill). It says what the button
+// changes before it is pressed, so nothing is left to say after.
+export function Elsewhere({ at, onClose }) {
+  const [busy, press] = useToFleet(), wait = useStill(at);
+  const notReady = wait.still ? undefined : 'true';
   return (
-    <button type="button" class={`${cls} to-fleet`} onClick={press} aria-busy={busy ? 'true' : undefined}>
-      <Icon name="map" /><span class="grow ellipsis">{t('mode.toFleet')}</span><Icon name="chevron" /></button>
+    <Modal title={t('mode.elsewhere.title')} onClose={onClose} at={wait.at} wait={wait} sheet>
+      <div class="modal-body"><p>{t('mode.elsewhere.body')}</p></div>
+      <footer class="confirm-foot">
+        <Btn aria-disabled={notReady} onClick={() => { if (wait.take()) onClose(); }}>{t('mode.elsewhere.stay')}</Btn>
+        <Btn kind="primary" disabled={busy} aria-disabled={notReady} onClick={() => { if (wait.take()) press(at, onClose); }}>{busy ? t('common.wait') : t('mode.elsewhere.go')}</Btn>
+      </footer>
+    </Modal>
   );
 }
+// The first page has no address of its own to tell a push about it from an app that is only opened: the push says so.
+let forHome = false;
+export const askHome = () => { forHome = true; };
+export const homeAsked = () => { const v = forHome; forHome = false; return v; };

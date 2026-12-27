@@ -199,7 +199,9 @@ second it opens all the same, on what this device showed last.
 
 **The app opens in Ghosts, and asks nothing first.** A card used to ask how you wanted to use it before you had seen
 either. Now it opens on your ghosts, and if you have projects, **Your projects and their work** at the foot of the menu
-takes you to everything with one press. Settings → View goes back and forth. If you had chosen already, nothing changes
+takes you to everything with one press. When one of your sessions waits for your OK, its notification opens the request
+right over your ghosts, and that row shows how many wait. A link into a project says where it leads and lets you go there
+or stay. Settings → View goes back and forth. If you had chosen already, nothing changes
 for you; if you never had, this is what you will see on your next visit, on every device, until you switch.
 
 **Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which

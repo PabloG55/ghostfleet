@@ -28,7 +28,8 @@ import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
 import { EnrolNoticeHost } from './enrol-notice.jsx';
-import { ToFleet, offersMode, useUiMode, resetUiMode } from './mode.jsx';
+import { ToFleet, Elsewhere, homeAsked, offersMode, useUiMode, resetUiMode } from './mode.jsx';
+import { Asks, asksWaiting } from './asks.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
@@ -114,8 +115,9 @@ export const SCREENS = {
   // #/ghosts/<ghost>/signin/<sign-in>: back to a sign-in from Settings → SMS codes (ghost-logins.jsx).
   // #/ghosts/<ghost>/at/<row>: its chat, opened at a question or a held call (ghost-waits.js), and
   // #/ghosts/_waiting is the list those are opened from.
-  // `way`: this person has projects, and the page's foot leads to them (mode.jsx ToFleet).
-  ghosts: (r, p) => <Ghosts id={r.id} way={p.way} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} openAt={r.rest[1] === 'at' ? r.rest[2] || null : null} />,
+  // `way`: this person has projects, and the page's foot leads to them (mode.jsx ToFleet); `waits`, how
+  // many of their sessions wait for an OK.
+  ghosts: (r, p) => <Ghosts id={r.id} way={p.way} asking={p.waits} signin={r.rest[1] === 'signin' ? r.rest[2] || null : null} openAt={r.rest[1] === 'at' ? r.rest[2] || null : null} />,
   automations: (r, p) => <Automations key={r.id || 'list'} projects={p.projects} id={r.id} />,
   // #/reviews/<host>/<profile>/<run>: `-` is "this machine" (reviews.jsx reviewRoute).
   reviews: (r) => (r.rest.length >= 3
@@ -136,7 +138,8 @@ export const SCREENS = {
 
 // GHOSTS-ONLY (mode.jsx): what opens unless the person chose otherwise, and the app is that page and Settings.
 // Every other address, a fleet link sent to them or a deep link from a notification included,
-// lands on Ghosts, because a page this app does not show cannot be the one it opens on. An app
+// lands on Ghosts, because a page this app does not show cannot be the one it opens on. Whoever has
+// projects is asked there whether to go to it (mode.jsx Elsewhere). An app
 // may keep pages of its OWN beside them (`extra.keep`): the team's Administration, for an admin.
 export const GHOSTS_ONLY = ['ghosts', 'settings'];
 export const ghostsOnlyRoute = (route, keep = []) => (GHOSTS_ONLY.includes(route.view) || keep.includes(route.view) ? route : { view: 'ghosts', id: null, rest: [], q: '' });
@@ -154,10 +157,30 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   const route = only ? ghostsOnlyRoute(asked, ownKept) : asked;
   // Not on a guess (mode.jsx): the address is kept as it was asked for, so when the server says Ghostfleet
   // after all, the page a link or a notification named is the one that opens.
-  useEffect(() => { if (only && !ui.guess && route !== asked) go('/ghosts', { replace: true }); }, [only, ui.guess, asked.view]);
+  const [elsewhere, setElsewhere] = useState(null);      // the address into the fleet that was asked for
+  useEffect(() => {
+    if (ui.state !== 'ready' || ui.guess) return;
+    const home = homeAsked();
+    if (!only || route === asked) return;
+    if (asked.view !== 'home' || home) setElsewhere({ at: location.hash.slice(1) || '/', project: asked.project, session: asked.session });
+    go('/ghosts', { replace: true });
+  }, [ui.state, only, ui.guess, asked.view]);
   // Whoever has projects is told, at the foot of the ghosts' menu, that they are here too. The one
   // the ghosts themselves live in is none of theirs.
   const way = only && offersMode(fleet) && (projects || []).some(p => !p.ghosts);
+  // And what of theirs reaches them in Ghosts: a request for their OK, how many wait, and an address
+  // into the fleet. Not on a guess: it is Home's to show if the server says Ghostfleet.
+  const told = way && !ui.guess;
+  const [asks, setAsks] = useState([]), ghostly = new Set((projects || []).filter(p => p.ghosts).map(p => p.name));
+  const waits = told ? asksWaiting(asks, ghostly) : 0;
+  // Once the projects are known: an address of a ghost's own session is its chat, and one that leads
+  // nowhere this person can go is forgotten, not kept for the day they have a project.
+  const mine = !!elsewhere && ghostly.has(elsewhere.project);
+  useEffect(() => {
+    if (!elsewhere || !projects || (way && !mine)) return;
+    setElsewhere(null);
+    if (mine && elsewhere.session && route.view === 'ghosts' && !route.id) go(`/ghosts/${encodeURIComponent(elsewhere.session)}`, { replace: true });
+  }, [elsewhere, projects]);
   const [asOpen, setAsOpen] = useState(() => kept('gfw.asOpen', false));
   const [railOpen, setRailOpen] = useState(() => kept('gfw.rail', typeof innerWidth === 'number' && innerWidth > 900));
   useEffect(() => keep('gfw.rail', railOpen), [railOpen]);
@@ -199,7 +222,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   if (own) main = own(route);
   else if (home) main = <Home projects={projects} hosts={hosts} />;
   else if (SHARED.includes(route.view) && !offers(route.view)) main = <NotHere view={route.view} />;
-  else main = SCREENS[route.view](route, { projects, usage, way });
+  else main = SCREENS[route.view](route, { projects, usage, way, waits });
 
   const hideRail = () => { setRailOpen(false); setPeek(false); };
   const toggleRail = (close) => { close(); if (rail) hideRail(); else { setRailOpen(true); setPeek(true); } };
@@ -227,7 +250,7 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            menuAlert={only ? null : usageAlert(usage)}
            below={frame.below}
            foot={(close) => <>
-             {way ? <ToFleet cls="nav" close={close} /> : null}
+             {way ? <ToFleet cls="nav" close={close} waits={waits} /> : null}
              {frame.foot ? frame.foot(close, only) : only ? (
                // Settings by its name: a gear alone at the foot of a list of names is a symbol to learn.
                <div class="side-foot">
@@ -246,6 +269,8 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
            after={<>
              <ClaudeSigninHost />
              <EnrolNoticeHost />
+             {told ? <Asks line={false} onList={setAsks} /> : null}
+             {told && elsewhere && !mine ? <Elsewhere key={elsewhere.at} at={elsewhere.at} onClose={() => setElsewhere(null)} /> : null}
              {rail ? <TaskRail projects={projects} onClose={hideRail} /> : null}
              {panel
                ? <Assistant route={route} projects={projects} onClose={() => setAsOpen(false)} chip={tasked && !rail ? <TaskChip onClick={() => setRailOpen(true)} /> : null} />

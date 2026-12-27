@@ -2161,6 +2161,10 @@ export default {
   'mode.ghostfleet': 'Everything',
   'mode.toFleet': 'Your projects and their work',
   'mode.wayBack': 'This is everything. Settings takes you back to only your ghosts.',
+  'mode.elsewhere.title': 'This is in your projects',
+  'mode.elsewhere.body': 'You are seeing only your ghosts. If you open it, you will see everything, and Settings takes you back.',
+  'mode.elsewhere.go': 'Open it',
+  'mode.elsewhere.stay': 'Stay here',
   "settings.appMode": "View",
   'settings.appModeHint': 'Only your ghosts, or everything: your projects, their work, the map and your ghosts too. It is the same on all your devices.',
   // SINCE YOU LEFT (since.jsx): the card the first page opens on after an absence

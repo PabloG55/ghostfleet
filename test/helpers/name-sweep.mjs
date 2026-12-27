@@ -746,13 +746,13 @@ const BINARY_REVIEWED = new Set([
   '0a394e4a625d88dc',   // docs/ghosts/phone-393-ask-first.png
   '08d65f4c81940cb2',   // docs/ghosts/phone-393-skills.png
   'cfff93090323d774',   // docs/ghosts/phone-393-learned.png
-  'e57b399732d23f03',   // docs/ghosts/desk-1440-demo.png
+  '5b454d2045537951',   // docs/ghosts/desk-1440-demo.png
   '2961ec53084e4f9d',   // docs/ghosts/desk-1440-ghostfleet-mode.png
   '4495f2df5c50c011',   // docs/ghosts/desk-1440-ghosts-only.png
   '33204669267e91a2',   // docs/ghosts/desk-1440-new-ghost.png
   'a97afb934e7d7b46',   // docs/ghosts/desk-1440-remove.png
   'a9c368856d8d1cc9',   // docs/ghosts/phone-393-chat.png
-  '5ddc01767f1f658b',   // docs/ghosts/phone-393-drawer.png
+  'bcc6d70dd1136fdf',   // docs/ghosts/phone-393-drawer.png
   '5180fa0c81e39e5a',   // docs/ghosts/phone-393-edit.png
   '5708a2d96fa15a5a',   // docs/ghosts/phone-393-first-open.png
   'b24b125efc7ebf31',   // docs/ghosts/phone-393-key-saved.png
