@@ -193,8 +193,17 @@ before the sheet opened, so an app closed in that moment never offered it again.
 
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
-nothing at all, for as long as it took. After five seconds it now says that your computer isn't answering, with a Try
-again button, and opens by itself when the answer comes. You stay signed in meanwhile.
+nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't
+answering, with a Try again button, and opens by itself when the answer comes. You stay signed in meanwhile. Without the
+second it opens all the same, on what this device showed last.
+
+**The app opens in Ghosts, and asks nothing first.** A card used to ask how you wanted to use it before you had seen
+either. Now it opens on your ghosts, and if you have projects, **Your projects and their work** at the foot of the menu
+takes you to everything with one press. When one of your sessions waits for your OK, its notification opens the request
+right over your ghosts, and that row shows how many wait. On a phone, what a notification opens is no longer left under
+the menu when that was open. A link into a project says where it leads and lets you go there or stay. Settings → View goes
+back and forth. If you had chosen already, nothing changes for you; if you never had, this is what you will see on your
+next visit, on every device, until you switch.
 
 **Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which
 opens the web page, and that page used the code: the app was left without one. The QR for use from anywhere still
@@ -340,6 +349,14 @@ is told once when they can tell it is one phone. Both computers need this versio
 computers" setting that cannot be read now counts as set. See
 [docs/mobile.md](docs/mobile.md#for-the-sessions-of-a-paired-machine).
 
+**A restart no longer loses a notification, or repeats one.** Whatever began to wait for you while `fleet-serve`
+was being updated, or the computer was off, never rang, and what was being held because you sat at the keyboard
+was forgotten. A sign-in, a secret or a crashed ghost you had been told about rang again at every start. Now a
+small file remembers what you were told: after a gap you get one notification for all that began meanwhile, and
+none for the rest. The same goes for a paired computer that was away and a laptop that slept. After more than
+ten minutes only what still waits rings, not answers. See
+[docs/mobile.md](docs/mobile.md#what-began-while-nobody-looked).
+
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about
@@ -388,14 +405,18 @@ asking the next. Each ghost restarts once, when idle, to learn this, and keeps i
 name and a color, and its own session is on the Ghosts screen with the conversation it already had. Nothing is copied,
 restarted or written in its project, and it stays the lead it was. One press in its Edit turns it back. It keeps
 the permissions it had, so Ask me first does not cover it, but a purchase or a payment that can be read asks you
-every time. Only sessions of the ghosts' own profile that run Claude Code are offered. Other ghosts cannot ask it
-anything yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
+every time. Only sessions of the ghosts' own profile that run Claude Code are offered. It is on your other computer's
+Ghosts screen too, when its project is shared with that one and both are updated: you can talk to it from there, and
+change it or answer what Claude asks before a payment on the computer it runs on. Other ghosts cannot ask it anything
+yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
 
 **A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
 it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what
 you wrote to it and keeps a clear correction as one plain sentence. You get one short summary in its chat, with Keep
-and Undo on each, and a line on Telegram where you have it. It reads only your own words, never a page, a file or
-another agent's message, and it never learns a permission: what a ghost asks first is still only in its settings.
+and Undo on each, a notification, and a line on Telegram where you have it. The notification comes to a phone that
+is subscribed only on your other computer too, once both are updated. It reads only your own words, never a page, a
+file or another agent's message, and it never learns a permission: what a ghost asks first is still only in its
+settings.
 Edit → Routines has the list and a switch. It is on, and starts from what you write after this update. See
 [What it learns from your corrections](docs/ghosts.md#what-it-learns-from-your-corrections).
 
@@ -627,6 +648,14 @@ connecting.
 everything it had to say was put on the line at once, and a message sent beside a film waited behind the whole
 of it. Now the computer keeps little on the line, short answers go before the next piece of a long one, and the
 phones take turns.
+
+**Over the relay, a slow phone keeps its connection.** The relay ends a connection for which more than a megabyte
+waits, and a phone that took things in more slowly than the computer sent them ran into that: printing three
+megabytes in a terminal, on a phone at 300 KB/s, closed everything it had open. A large photo did the same the other
+way, to a computer that takes them in slowly. The phone and the computer now tell each other how far they have got,
+and neither sends far ahead. The relay is unchanged. One connection carries half a megabyte for each trip there and
+back, which on a very far line is slower than before: about 1.4 MB/s at 300 ms. It needs the new version on the
+computer and the page loaded anew; with either one older, it is as it was.
 
 Restart `fleet-serve` after the sync. A phone's page from before this keeps working: what it sends has no age
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no

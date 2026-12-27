@@ -45,6 +45,9 @@ function answerLabel(prompt, label) {
   const key = SCREEN_ANSWERS[prompt.screen]?.[String(label || '').trim().toLowerCase()];
   return key ? t(key) : label;
 }
+// What a menu asks: Claude's own two screens in the app's words, every other one in Claude's.
+const questionOf = (prompt, ghost) => (prompt.screen === 'bypass' ? (ghost ? t('sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent'))
+  : prompt.screen === 'default-mode' ? t('sess.mode.ask') : prompt.question);
 // WHAT A TOOL CALL IS, APART FROM WHAT IS SAID ABOUT IT (lib/permission-dialog.mjs `parts`). The box used to
 // hold all of it in one run of small type: the command, Claude's own description, its tip about auto mode and
 // "Hook PreToolUse:Bash requires confirmation for this command: … [settings] settings.json to update hooks".
@@ -70,7 +73,9 @@ function CallParts({ prompt }) {
 // the card under the answers rather than in a toast, which on a phone lay over the first of them.
 // `waiting`: it has only just come up (ui.jsx useStill), so its answers are drawn and announced as not
 // ready. They keep taking the press, which `onAnswer` refuses and which starts the wait again.
-export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, setTyped, ghost = null, said = '' }) {
+// `there`: the machine it is answered on, when it is not this one. What it asks and offers is then words, with that
+// machine's name under them: four answers nobody can press said nothing of why, and looked like a page that hangs.
+export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, setTyped, ghost = null, said = '', there = '' }) {
   const notReady = waiting ? 'true' : undefined;
   // Two lines are kept for it whether or not there is anything to say, so the line appearing moves
   // no answer under the finger about to press it again.
@@ -90,6 +95,16 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
         <div class="ask-head"><b>{permissionTitle(prompt, t)}</b></div>
         {prompt.command ? <pre class="ask-cmd">{prompt.command}</pre> : null}
         <p>{t('sess.signinOwnerOnly', { server: prompt.server || t('sess.aTool') })}</p>
+      </div>
+    );
+  }
+  if (there) {
+    return (
+      <div class={`ask ${prompt.kind === 'permission' ? 'permission' : 'question'}`}>
+        {prompt.kind === 'permission' ? <><div class="ask-head"><b>{permissionTitle(prompt, t)}</b></div><CallParts prompt={prompt} /></>
+          : <p class="ask-q">{questionOf(prompt, ghost)}</p>}
+        {prompt.kind !== 'permission' && prompt.options?.length ? <ul class="ask-offers">{prompt.options.map(o => <li key={o.n}>{answerLabel(prompt, o.label)}</li>)}</ul> : null}
+        <p><b>{t('sess.requestOn', { host: there })}</b></p>
       </div>
     );
   }
@@ -124,9 +139,9 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           exit" and "Yes, I accept". What it means is said here instead, and the link is offered as
           a link. Nothing is chosen for the person: the choice stays theirs. */}
       {prompt.screen === 'bypass' ? <>
-        <p class="ask-q">{ghost ? t('sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent')}</p>
+        <p class="ask-q">{questionOf(prompt, ghost)}</p>
         <p class="muted small"><a href={BYPASS_DOCS} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('sess.bypass.more')}</a></p>
-      </> : <p class="ask-q">{prompt.screen === 'default-mode' ? t('sess.mode.ask') : prompt.question}</p>}
+      </> : <p class="ask-q">{questionOf(prompt, ghost)}</p>}
       {prompt.typing ? (
         <form class="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onAnswer(typed.trim(), false); }}>
           <input class="grow" disabled={busy} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} placeholder={t('sess.yourAnswer')} autoFocus />
@@ -1115,7 +1130,7 @@ function useFitted(ref, options) {
   return options[Math.min(n, options.length - 1)];
 }
 
-export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, prelude = null, cards = null, hideMsg = null, eventOf = null, openAt = null, onOpened = null }) {
+export function SessionView({ project, name, card, waiting = false, onChanged, onGone, onStep = null, tool: routeTool = null, embedded = false, quiet = false, startLead = null, keepName = false, speaker = null, simple = false, answerOn = null, prelude = null, cards = null, hideMsg = null, eventOf = null, openAt = null, onOpened = null }) {
   const fleet = useFleet();
   const ownerPicker = useSlot('ownerPicker'), presence = useSlot('presence');
   const [tab, setTab] = useState('chat');
@@ -1307,7 +1322,9 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
   const wait = useStill(request.open ? prompt.fingerprint : null);
   const showRequest = () => { clearTimeout(typingPause.current); setComposerRecent(false); request.show(); };
   const quota = useRequest(`quota:${project}/${name}`, card ? (st === 'limit' ? String(card.limit_at || 'limit') : null) : undefined, available && !prompt);
-  const canAnswer = !fleet.canAnswer || fleet.canAnswer(project);
+  // `answerOn`: the machine Claude's own question is answered on, when it is not this one (ghosts.jsx). An answer to it
+  // crosses for no project, and the sheet offered one all the same, refused it and said to try again in a moment.
+  const canAnswer = !answerOn && (!fleet.canAnswer || fleet.canAnswer(project));
   const [typedAnswer, setTypedAnswer] = useState('');
   // Why the last answer did not go in (refused, below): kept for the prompt it was about only.
   const [answerSaid, setAnswerSaid] = useState('');
@@ -1700,8 +1717,8 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
 
       {request.open ? <Modal sheet title={t(prompt.kind === 'permission' ? 'sess.asksPermission' : 'sess.asks')} at={wait.at} onClose={request.close}>
         <PromptCard key={prompt.fingerprint} prompt={prompt} onAnswer={answer} busy={busy || !canAnswer} waiting={!wait.still} typed={typedAnswer} setTyped={setTypedAnswer}
-                    ghost={simple ? speaker : null} said={answerSaid} />
-        {!canAnswer ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
+                    ghost={simple ? speaker : null} said={answerSaid} there={answerOn || ''} />
+        {!canAnswer && !answerOn ? <p class="modal-body muted small">{t('sess.requestReadonly')}</p> : null}
       </Modal> : null}
 
       {/* `simple` (a ghost's chat, ghosts.jsx): the conversation is the whole session, so the pane

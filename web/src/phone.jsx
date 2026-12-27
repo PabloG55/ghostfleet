@@ -13,12 +13,13 @@ import { openAsks } from '../ui/asks.jsx';
 import * as push from './push.js';
 import { FleetProvider, useFleet } from '../ui/adapter.jsx';
 import { FleetApp } from '../ui/app.jsx';
+import { closeMenu } from '../ui/shell.jsx';
 import { Toasts, usePoll, ago, Btn, toast } from '../ui/ui.jsx';
 import { SkelLine } from '../ui/skeleton.jsx';
 import { go } from '../ui/history.js';
 import { useLang } from '../ui/lang.js';
 import { LateGate, later } from '../ui/late.jsx';
-import { useModeLate, modeLateAlready, askModeAgain } from '../ui/mode.jsx';
+import { useModeLate, modeLateAlready, askModeAgain, askHome } from '../ui/mode.jsx';
 import { unbind } from '../ui/agent.js';
 import { t } from '../ui/i18n.js';
 import { phoneAdapter } from './adapter.js';
@@ -41,6 +42,7 @@ const WAYS_IN = { '#jarvis': '/', '#waiting': '/queue', '#reviews': '/reviews', 
 let wantPlace = WAYS_IN[location.hash] || null;
 // The permission push opens the app FOR the cards: they open by themselves (asks.jsx is folded otherwise).
 if (location.hash === '#asks') openAsks();
+if (location.hash === '#jarvis') askHome();
 if (wantPlace) { try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch {} }
 // A LINK IS THE OTHER THING THAT SAYS WHERE TO GO: an address naming a place (a link opened, a desk
 // tab reloaded after its session ran out) is where the FIRST unlock of this page lands. Spent once:
@@ -119,7 +121,7 @@ function Phone() {
   const old = !data && last ? last.at : 0;
   const asOf = old ? () => <AsOfLast at={old} /> : undefined;
   return (
-    <FleetApp name="ghostfleet" sub={t('lock.tagline')} late={false} projects={shown?.projects} hosts={shown?.hosts}
+    <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
               frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
                        topEnd: asOf, listNote: asOf }} />
   );
@@ -225,9 +227,13 @@ if (!api.bridged() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
   push.askShellVersion();
   navigator.serviceWorker.addEventListener('message', (ev) => {
-    if (ev?.data?.open === 'asks') openAsks();
-    const to = ev?.data?.open === 'jarvis' || ev?.data?.open === 'asks' ? '/' : ev?.data?.open === 'waiting' ? '/queue' : null;
-    if (to) { if (api.haveAccess()) go(to); else wantPlace = to; }
+    const what = ev?.data?.open, to = what === 'jarvis' || what === 'asks' ? '/' : what === 'waiting' ? '/queue' : null;
+    if (!to) return;
+    closeMenu();
+    // Opened over the page they are on, where that one draws them: a ghost's chat is not left for it.
+    if (what === 'asks' && openAsks()) return;
+    if (what === 'jarvis') askHome();
+    if (api.haveAccess()) go(to); else wantPlace = to;
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) { hadController = true; return; }

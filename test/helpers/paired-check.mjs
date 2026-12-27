@@ -24,6 +24,7 @@
 // a remote project is drawn as its name and its machine, never as `acme-api@vm`, and this machine
 // has projects of the same names, which is what the address is for.
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,8 +43,8 @@ let b = null, srv = null;
 try {
   srv = await serveDir(WEB);
   try {
-    b = await launch({ width: 1600, height: 900, scale: 1, mobile: false,
-      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] });
+    b = await wholeApp(launch({ width: 1600, height: 900, scale: 1, mobile: false,
+      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] }));
   } catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { skipGroup('the paired client', 'no chrome to look in'); done(0); }
     throw e;

@@ -1,7 +1,7 @@
 // PLAIN WORDS, drawn (web/ui/app.jsx, mode.jsx, session.jsx, phonepair.jsx): the demo backend in a
 // headless Chrome at a phone's width and a computer's. What it holds:
-//   - a fleet with no projects opens on Ghosts, with no chooser, and keeps that as its choice;
-//   - a fleet with projects is asked, as before;
+//   - somebody new opens on Ghosts, with projects or without, and is not asked: the demo is what a new
+//     person sees, with the way to the rest at the foot of the menu, and nothing kept until they switch;
 //   - a permission card draws each recognised option as its plain sentence (no key hint, no
 //     "accept edits"), an option it does not know under its own label, and a tap sends the option's
 //     own number whatever the label says; a question with four answers shows four different ones;
@@ -40,7 +40,6 @@ try {
     const json = (v) => Promise.resolve(new Response(JSON.stringify(v), { status: 200 }));
     window.fetch = (url, opts) => {
       const u = String(url);
-      if (u.includes('/fixtures/ui-mode.json') && q.get('asked') === '1') return json({ mode: null, ask: true });
       if (u.includes('/fixtures/projects.json') && q.get('empty') === '1')
         return real(url, opts).then(r => r.json()).then(j => new Response(JSON.stringify({ ...j, projects: [] }), { status: 200 }));
       if (u.includes('/fixtures/pane-acme-api-api-fix.json') && q.get('extra'))
@@ -71,12 +70,13 @@ try {
   const until = async (fn, n = 60) => { for (let i = 0; i < n; i++) { if (await browser.evaluate(fn)) return true; await sleep(100); } return false; };
   const unlock = () => until(() => {
     const b = [...document.querySelectorAll('.auth-card button')].find(b => /^(continue without|continuar sin)/i.test(b.textContent.trim())); if (b) b.click();
-    return !!document.querySelector('.ghosts-split, .mode-pick, .sea-stage, .session, .page');
+    return !!document.querySelector('.ghosts-split, .sea-stage, .session, .page');
   }, 80);
-  const open = async (query, hash, lang = 'en') => {
+  // `mode`: the app this person chose. The rest of what is drawn here is the whole app's; null is somebody new.
+  const open = async (query, hash, lang = 'en', mode = 'ghostfleet') => {
     await browser.call('Page.navigate', { url: `${srv.base}/blank?${query}` });
     await until(() => document.readyState === 'complete');
-    await browser.evaluate((l) => { for (const k of Object.keys(localStorage)) if (k !== 'gf.base') localStorage.removeItem(k); localStorage.setItem('gfw.lang', l); }, lang);
+    await browser.evaluate((l, m) => { for (const k of Object.keys(localStorage)) if (k !== 'gf.base') localStorage.removeItem(k); localStorage.setItem('gfw.lang', l); if (m) localStorage.setItem('gf.fixture.uimode', m); }, lang, mode);
     await browser.call('Page.navigate', { url: `${srv.base}/?${query}#${hash}` });
     await sleep(300);
     return unlock();
@@ -87,21 +87,29 @@ try {
     await sleep(300);
     for (const lang of ['en', 'es']) {
       // ── the first open ──
-      await open('asked=1&empty=1', '/', lang);
+      const menu = async () => { await browser.evaluate((p) => { if (p) document.querySelector('.menu-btn')?.click(); }, width === 390); await sleep(500); };
+      const seen = () => browser.evaluate((p) => ({ only: !!document.querySelector('.app.ghosts-only'), app: !!document.querySelector('.app .main'),
+        way: document.querySelector(p ? '.side .to-fleet .grow' : '.ghost-roster .to-fleet .grow')?.textContent.trim() ?? null, kept: localStorage.getItem('gf.fixture.uimode') }), width === 390);
+      await open('empty=1', '/', lang, null);
       await sleep(1200);
-      const fresh = await browser.evaluate(() => ({ chooser: !!document.querySelector('.mode-pick'), ghosts: !!document.querySelector('.ghosts-split, .ghosts-only'),
-        only: !!document.querySelector('.ghosts-only'), kept: localStorage.getItem('gf.fixture.uimode') }));
-      is(`${width} ${lang}: a new install (no projects) opens on Ghosts, with no chooser`, [false, 'ghosts'], [fresh.chooser, fresh.kept]);
-      // The app is really in this language: the shots named es were once English, because the helper wrote the wrong storage key.
-      is(`${width} ${lang}: ...and it is drawn in that language`, true, await browser.evaluate((w) => document.body.textContent.includes(w), W[lang]['ghosts.new']));
       await shot(`${width}-${lang}-new-install-first-open`);
-      await open('asked=1', '/', lang);
+      // The app is really in this language: the shots named es were once English, because the helper wrote the wrong storage key.
+      is(`${width} ${lang}: a new install is drawn in its language`, true, await browser.evaluate((w) => document.body.textContent.includes(w), W[lang]['ghosts.new']));
+      await menu();
+      const fresh = await seen();
+      is(`${width} ${lang}: a new install (no projects) opens on Ghosts, and nothing is kept; nowhere else is offered`, [true, null, null], [fresh.only, fresh.kept, fresh.way]);
+      await open('x=1', '/', lang, null);
       await sleep(1200);
-      const old = await browser.evaluate(() => ({ chooser: !!document.querySelector('.mode-pick'), title: document.querySelector('.mode-pick h1')?.textContent || '',
-        opts: [...document.querySelectorAll('.mode-opt b')].map(b => b.textContent), kept: localStorage.getItem('gf.fixture.uimode') }));
-      is(`${width} ${lang}: a fleet with projects is still asked`, [true, null], [old.chooser, old.kept]);
-      is(`${width} ${lang}: ...and the two apps carry the plain names`, [W[lang]['mode.ghostfleet'], W[lang]['mode.ghosts']], old.opts);
-      await shot(`${width}-${lang}-fleet-with-projects-chooser`);
+      await shot(`${width}-${lang}-demo-first-open`);
+      await menu();
+      const demo = await seen();
+      is(`${width} ${lang}: the demo opens as it does for a new person with projects: on Ghosts, the way to the rest at the foot of the menu, nothing kept`,
+         [true, W[lang]['mode.toFleet'], null], [demo.only, demo.way, demo.kept]);
+      await shot(`${width}-${lang}-demo-menu`);
+      await browser.evaluate((p) => { document.querySelector(p ? '.side .to-fleet' : '.ghost-roster .to-fleet')?.click(); }, width === 390);
+      await until(() => !!document.querySelector('.app .main') && !document.querySelector('.app.ghosts-only'));
+      const whole = await seen();
+      is(`${width} ${lang}: ...one press opens the whole app, and that is kept`, [false, true, 'ghostfleet'], [whole.only, whole.app, whole.kept]);
     }
 
     // ── an idle ghost: up, nothing to do, waiting for its owner. Not «Inactiva»: that read as broken ──

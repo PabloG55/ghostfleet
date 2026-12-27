@@ -7,11 +7,12 @@ import path from 'node:path';
 import { fixture } from './phone-screen-fixture.mjs';
 import en from '../../web/ui/words/en.js';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 test('shared phone screens render and call their adapters', {timeout:120000}, async t => {
  const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'phone-screen-test-'));
  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
  const site = await fixture(scratch), server = await serveDir(site); t.after(()=>server.close());
- const b = await launch({width:390,height:844,cspRow:false}); t.after(()=>b.close());
+ const b = await wholeApp(launch({width:390,height:844,cspRow:false})); t.after(()=>b.close());
  const until = async fn => { for(let i=0;i<80;i++) {if(await b.evaluate(fn)) return;await sleep(50);} assert.fail('Screen did not settle'); };
  const go = async (route, query = '') => {await b.call('Page.navigate',{url:`${server.base}/?screen=${route}-${Date.now()}&${query}#${route}`}); await until(()=>document.querySelector('.page') && !document.body.textContent.includes('Loading…'));await sleep(180);};
  const shows = async text => assert.ok((await b.evaluate(()=>document.body.textContent)).includes(text),text);

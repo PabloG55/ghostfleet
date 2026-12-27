@@ -3,12 +3,13 @@
 // ship and run here exactly as they are written there: a change to one of them is a change to what
 // these rows run, not to a copy kept beside them.
 //
-//   mode.jsx     a server with one app to offer names it (`fixedMode`), and the chooser is never
-//                drawn nor the server asked; without it the chooser still comes (both directions)
+//   mode.jsx     a server with one app to offer names it (`fixedMode`), and is not asked which;
+//                without it the account's own choice is read, and an account that has made none
+//                opens in Ghosts where it may have ghosts and in the whole app where it may not
 //   app.jsx      Ghosts-only sends every other address to Ghosts, except the pages an app keeps of
 //                its own: the team's Administration, for an admin
 //   adapter.js   spaces mode offers the Ghosts app and nothing of Ghostfleet's: no route, tasks,
-//                activity, automations or chooser to reach them by
+//                activity, automations or switch to reach them by
 //   auth.jsx     the invite token leaves the address bar on the first read and survives a reload
 //   first-run.jsx  the first-run stepper opens by itself while the space has no Claude, and not once
 //                Claude is connected or the account carries its mark; with the company's key it
@@ -24,6 +25,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MODES, knownMode, modeOf, saysMode } from '../../../lib/ui-mode.mjs';
+import { selfUser } from '../server/users.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const src = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -38,27 +41,52 @@ function lift(text, name) {
   return f[0].replace(/^export /, '');
 }
 
-test('a server that offers Ghosts only gets Ghosts: no chooser drawn, no question asked', async () => {
-  const mode = src('web/ui/mode.jsx');
-  const emitted = [];
-  // `later` is the sentence for a computer that does not answer (web/ui/late.jsx), which is not asked about here.
-  const m = new Function('subs', 'later', `let cur = { state: 'idle', mode: null }, whose = 0;\n${['emit', 'MODES', 'offersMode', 'ask', 'load'].map((n) => lift(mode, n)).join('\n')}\nreturn { offersMode, load };`)([(v) => emitted.push(v)], () => {});
+// The read of which app, as mode.jsx does it: what each fleet comes to, on a browser that keeps nothing. `later` is the
+// few seconds given to a server that does not answer, which is not asked about here (test/helpers/mode-late-check.mjs).
+function modeReader() {
+  const mode = src('web/ui/mode.jsx'), emitted = [];
+  const m = new Function('subs', 'later', 'MODES', 'knownMode', 'modeOf', 'lastSeen', 'keepLast',
+    `let cur = { state: 'idle', mode: null }, whose = 0;\n${['emit', 'offersMode', 'ask', 'load'].map((n) => lift(mode, n)).join('\n')}\nreturn { offersMode, load };`)(
+    [(v) => emitted.push(v)], () => {}, MODES, knownMode, modeOf, () => null, () => {});
   // The read goes on after load() has returned, so what it came to is looked at once it has been answered.
-  const load = async (fleet) => { m.load(fleet); await new Promise((r) => setImmediate(r)); };
+  return { offersMode: m.offersMode, load: async (fleet) => { m.load(fleet); await new Promise((r) => setImmediate(r)); return emitted.at(-1); } };
+}
+
+test('a server that offers Ghosts only gets Ghosts, and is not asked which app', async () => {
+  const m = modeReader();
   let asked = 0;
-  const full = { ghosts: async () => ({}), uiMode: async () => { asked++; return { mode: null, ask: true }; }, setUiMode: async () => {} };
+  const full = { ghosts: async () => ({}), uiMode: async () => { asked++; return saysMode('ghostfleet'); }, setUiMode: async () => {} };
 
   assert.equal(m.offersMode(full), true, 'a fleet with both apps offers the choice');
-  await load(full);
-  assert.deepEqual(emitted.at(-1), { state: 'ready', mode: null }, 'and asks the server, whose answer is the chooser');
+  assert.deepEqual(await m.load(full), { state: 'ready', mode: 'ghostfleet' }, 'and asks the server, whose answer is the app');
   assert.equal(asked, 1);
 
   asked = 0;
   const one = { ...full, fixedMode: 'ghosts' };
   assert.equal(m.offersMode(one), false, 'Settings draws no app switch');
-  await load(one);
-  assert.deepEqual(emitted.at(-1), { state: 'ready', mode: 'ghosts' });
+  assert.deepEqual(await m.load(one), { state: 'ready', mode: 'ghosts' });
   assert.equal(asked, 0, 'the server is not asked which app');
+});
+
+// From the account as the server keeps it (server/users.mjs selfUser, which /api/me answers) to the app that opens.
+test('an account that has not chosen opens in Ghosts where it may have ghosts, and in the whole app where it may not', async () => {
+  const file = src('ee/team/web/src/adapter.js'), line = src('ee/team/web/src/api.js').match(/^ {2}uiMode: (.*),$/m)[1];
+  const opens = async (account, { mode = 'real' } = {}) => {
+    const user = selfUser({ id: 'u1', name: 'Sam', color: 'teal', ...account });
+    const api = new Proxy({ uiMode: new Function('call', 'saysMode', `return ${line};`)(async () => ({ user }), saysMode) }, { get: (o, k) => o[k] || (() => {}) });
+    const adapter = new Function('api', 'teamScreenExtras', 'spacesAdapter', 'place', 't', 'claudeFirst', 'location', 'ATTACH_PER_MESSAGE', 'teamSlots',
+      `${lift(file, 'teamAdapter')}\nreturn teamAdapter;`)(api, () => ({}), null, () => null, (k) => k, (f) => f, { origin: 'https://team.example' }, 1, () => ({}));
+    const fleet = adapter({ admin: user.role === 'admin', mode, me: user, usersById: {}, signIn() {}, go() {} });
+    const m = modeReader();
+    return { ...await m.load(fleet), switch: m.offersMode(fleet), stored: user.uiMode, whose: fleet.uiModeFor() };
+  };
+  const got = async (...a) => { const { mode, switch: s, stored } = await opens(...a); return [mode, s, stored]; };
+  assert.deepEqual(await got({ role: 'admin' }), ['ghosts', true, null], 'an admin of a real fleet has ghosts: that is the default, and it is not written down');
+  assert.deepEqual(await got({ role: 'admin', uiMode: 'ghostfleet' }), ['ghostfleet', true, 'ghostfleet'], 'whoever chose the whole app keeps it');
+  assert.deepEqual(await got({ role: 'admin', uiMode: 'ghosts' }), ['ghosts', true, 'ghosts']);
+  assert.deepEqual(await got({ role: 'member' }), ['ghostfleet', false, null], 'a member has no ghosts, so there is one app and no switch');
+  assert.deepEqual(await got({ role: 'admin' }, { mode: 'demo' }), ['ghostfleet', false, null], "nor has the demo's admin");
+  assert.equal((await opens({ role: 'admin' })).whose, 'https://team.example u1', 'what a browser saw last is kept by account, since two people may share one');
 });
 
 test('Ghosts-only sends every other page to Ghosts, and keeps the pages an app names', () => {
@@ -75,7 +103,12 @@ test('Ghosts-only sends every other page to Ghosts, and keeps the pages an app n
   // admin only: a member keeps nothing.
   assert.match(app, /ghostsOnlyRoute\(asked, ownKept\)/);
   assert.match(app, /const ownKept = extra\?\.keep \|\| \[\];/);
-  assert.match(src('ee/team/web/src/main.jsx'), /keep: spaces && admin \? \['admin'\] : \[\],/);
+  // Not only in spaces mode: an admin who has chosen nothing opens in Ghosts on any team server, and Settings and the
+  // licence's line lead to Administration. And with no sidebar on a wide screen, Settings is where they sign out.
+  assert.match(src('ee/team/web/src/main.jsx'), /keep: admin \? \['admin'\] : \[\],/);
+  assert.match(src('ee/team/web/src/main.jsx'), /\{only && admin \? <a href="#\/admin" class="icon-btn"/);
+  assert.match(app, /frame\.foot\(close, only\)/);
+  assert.match(src('ee/team/web/src/slots.jsx').split('function SpacesPeople')[0], /onClick=\{ctx\.logout\}>\{t\('nav\.logout'\)\}/);
 });
 
 test('the spaces adapter offers the Ghosts app and nothing of Ghostfleet', () => {

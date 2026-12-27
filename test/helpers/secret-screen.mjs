@@ -18,8 +18,8 @@ if (!findChrome()) { for (const l of [...labels, cspLabel]) console.log(`#SKIP\x
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-secret-screen-'));
 const fleet = path.join(dir, '.claude-personal/fleet'); fs.mkdirSync(fleet, { recursive: true });
-// This owner already chose the whole app (web/ui/mode.jsx). A home with no choice opens on the
-// chooser after the unlock, and a page asked for by address waits behind it: "Settings did not open".
+// This owner chose the whole app, which is the one these rows are about: a home with no choice opens in Ghosts
+// (lib/ui-mode.mjs).
 fs.mkdirSync(path.join(dir, '.config/ghostfleet'), { recursive: true });
 fs.writeFileSync(path.join(dir, '.config/ghostfleet/ui-mode'), 'ghostfleet\n');
 const env = { ...process.env, HOME: dir, CLAUDE_FLEET_DIR: fleet, CLAUDE_CONFIG_DIR: path.dirname(fleet),

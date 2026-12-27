@@ -108,8 +108,9 @@ function Shell({ me, mode, spaces, onLogout, onAccount }) {
       <FleetApp name={NAME} sub={mode === 'demo' ? t('nav.demo') : t('nav.fleet')} projects={projects} me={me} canonical={canonical}
                 badges={{ automations: fresh.length }}
                 extra={{
-                  // Ghosts-only (spaces mode) keeps an admin's Administration beside Ghosts.
-                  keep: spaces && admin ? ['admin'] : [],
+                  // Ghosts-only keeps an admin's Administration beside Ghosts: it is what an admin who has chosen
+                  // nothing opens in, and Settings and the licence's line both lead there.
+                  keep: admin ? ['admin'] : [],
                   parse: (parts) => (parts[0] === 'admin' ? { view: 'admin', section: parts[1] || null } : null),
                   screens: { admin: (r) => <Admin ctx={ctx} section={r.section} /> },
                   nav: (route, close) => (admin ? <NavLink to="/admin" active={route.view === 'admin'} onClick={close}><Icon name="lock" /> {t('nav.admin')}</NavLink> : null),
@@ -117,11 +118,11 @@ function Shell({ me, mode, spaces, onLogout, onAccount }) {
                 frame={{
                   class: mode === 'demo' ? ' is-demo' : '',
                   below: quotas ? <UsageMeter data={usage} /> : null,
-                  foot: (close) => (
+                  foot: (close, only) => (
                     <div class="side-foot">
                       <Avatar user={me} size={28} />
                       <span class="grow ellipsis">{me.name}</span>
-                      {spaces && admin ? <a href="#/admin" class="icon-btn" title={t('nav.admin')} aria-label={t('nav.admin')} onClick={close}><Icon name="lock" /></a> : null}
+                      {only && admin ? <a href="#/admin" class="icon-btn" title={t('nav.admin')} aria-label={t('nav.admin')} onClick={close}><Icon name="lock" /></a> : null}
                       <a href="#/settings" class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} onClick={close}><Icon name="gear" /></a>
                       <button class="icon-btn" title={t('nav.logout')} aria-label={t('nav.logout')} onClick={ctx.logout}><Icon name="logout" /></button>
                     </div>

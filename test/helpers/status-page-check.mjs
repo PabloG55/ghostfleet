@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -72,7 +73,7 @@ const INJECT = `(() => {
 
 try {
   srv = await serveDir(path.join(ROOT, 'web'));
-  try { b = await launch({ width: 390, height: 844, scale: 2, mobile: true }); }
+  try { b = await wholeApp(launch({ width: 390, height: 844, scale: 2, mobile: true })); }
   catch (e) { if (/no chrome/i.test(String(e && e.message))) { rows.push(['#SKIP', 'the Status page, drawn', 'no chrome to draw it in'].join(US)); await done(0); } throw e; }
   const errors = [];
   b.onEvent((m, p) => { if (m === 'Runtime.exceptionThrown') errors.push(String(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text).split('\n')[0]); });

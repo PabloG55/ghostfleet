@@ -337,20 +337,21 @@ try {
     reset(); talk([turn(at(0, 12), 'Siempre en español')]); wroteAt = at(0, 20);
     for (const h of [5, 9]) await S.ghostLearnTick({ now: () => at(1, h), wrote: () => wroteAt, room: () => true, busy: async () => false, calm: async () => true });
   };
-  // A device, as a subscription is kept: on its client, in the serve config.
-  const devices = (n) => fs.writeFileSync(process.env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify({ clients: [{ id: 'phone', name: 'phone', push: Array.from({ length: n }, (_, i) => ({ endpoint: `https://push.example/${i}`, keys: {} })) }] }));
-  const later = (min, f) => { const real = Date.now; Date.now = () => real() + min * MIN; try { return f(); } finally { Date.now = real; } };
+  // A look of the push watch some minutes after it was told, `last` being when it looked before (null: never).
+  const looks = (min, last = { since: 1 }) => { const real = Date.now; Date.now = () => at(1, 9) + min * MIN; try { return S.learnEvents(() => last); } finally { Date.now = real; } };
   const sent = async (n) => { for (let i = 0; i < 200 && posts.length < n; i++) await new Promise(r => setTimeout(r, 50)); return posts.map(([m, b]) => [m, String(b.chat_id), b.text]); };
   // A folder of its own that never has a config, or the one written below could reach a send begun here.
   process.env.GHOSTFLEET_TELEGRAM_DIR = path.join(tmp, 'no-tg');
-  devices(0); await morning(); devices(1);
-  const nobody = S.learnEvents();
   await morning();
-  const unreached = later(11, S.learnEvents);
+  const nobody = [looks(1, null), looks(2)];
   await morning();
-  const plain = later(5, S.learnEvents);
-  is('a lesson told with nobody subscribed does not ring for the device that subscribes later, nor one that no device could be reached for', [[], []], [nobody, unreached]);
-  const noTg = [plain, S.learnEvents().length, posts.length];
+  const unreached = looks(11);
+  await morning();
+  const plain = looks(5);
+  is('a lesson told with nobody subscribed does not ring for the device that subscribes later, nor one that no device could be reached for', [[[], []], []], [nobody, unreached]);
+  const lately = (min) => G.toldLately(10 * MIN, at(1, 9) + min * MIN);
+  is('what was told is named for a paired machine for ten minutes, by its ghost and its summary alone', [[{ slug: SG, id: state().days.at(-1).id }], []], [lately(5), lately(11)]);
+  const noTg = [plain, looks(6).length, posts.length];
   process.env.GHOSTFLEET_TELEGRAM_DIR = path.join(tmp, 'tg');
   fs.mkdirSync(process.env.GHOSTFLEET_TELEGRAM_DIR, { recursive: true });
   fs.writeFileSync(path.join(tmp, 'tg', 'token'), `7:${'x'.repeat(30)}`);
@@ -358,7 +359,7 @@ try {
   fs.writeFileSync(path.join(tmp, 'tg', 'config.json'), JSON.stringify({ secret_cmd: `cat '${tmp}/tg/'"$1"` }));
   meta({ name: '--file' });
   await morning();
-  is('fleet-serve\'s own tick queues one push, as an answer of that ghost, and with no Telegram set up writes nowhere', [[{ kind: 'answer', project: G.projectName(), session: SG, sock: t.sock }], 0, 0], noTg);
+  is('fleet-serve\'s own look finds one push, once, as an answer of that ghost, and with no Telegram set up writes nowhere', [[{ kind: 'answer', project: G.projectName(), sock: t.sock, session: SG, ghost: true, told: true }], 0, 0], noTg);
   is('...and with Telegram set up, one line goes out by the real fleet-telegram, without the lesson, for a ghost named as an option too', [['sendMessage', '9900004242', 'file aprendió una cosa de lo que le escribiste. Está en su chat, para conservar o deshacer.']], await sent(1));
   console.log = say0;
   is('...and with none set up it did not try either: nothing in the log says a line was not sent', [], said.filter(x => /not sent/.test(x)));

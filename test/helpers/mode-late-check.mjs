@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// test/helpers/mode-late-check.mjs — the two reads the app cannot open without, late: is the sign-in this page holds still
-// good (web/src/phone.jsx), and which app does the person use (web/ui/mode.jsx). After a few seconds the page says the
-// computer isn't answering, with Try again, and nothing but an answer opens the app or the lock. The real client in a real
-// browser, at 390 and at 1280, in English and in Spanish, against a server that answers those reads when told to.
+// test/helpers/mode-late-check.mjs — the first two reads of a launch, late: is the sign-in this page holds still good
+// (web/src/phone.jsx), and which app does the person use (web/ui/mode.jsx). Without the first there is nothing to show:
+// after a few seconds the page says the computer isn't answering, with Try again, and nothing but an answer opens the app
+// or the lock. Without the second the app opens all the same, as this browser showed it last and else in Ghosts, and the
+// server is asked until it says. The real client in a real browser, at 390 and at 1280, in English and in Spanish, against
+// a server that answers those reads when told to.
 //
 //     node test/helpers/mode-late-check.mjs                  # one "name <US> want <US> got" row per check
 //     node test/helpers/mode-late-check.mjs --web <dir>      # another built client (how each row was seen red)
@@ -10,9 +12,10 @@
 //     node test/helpers/mode-late-check.mjs --only signin    # one of: mode, signin
 //
 // THE PAGE WRITES DOWN EVERY STATE IT DRAWS, in order, from the moment the read goes out: `empty`, `said` (the sentence),
-// `lock` (the sign-in), `ghosts` or `fleet` (which app is on the screen). The person here chose Ghosts, so `fleet` anywhere is the app opened
-// on a guess, however short; and `said` on an ordinary start is a sentence that flashed. The client's times are its own,
-// and are measured against a timer of the page's, started with the read: a machine that is late is late for both.
+// `lock` (the sign-in), `ghosts` or `fleet` (which app is on the screen). So a `fleet` nobody's answer and nobody's last
+// visit stands behind is seen however short it was, and `said` on an ordinary start is a sentence that flashed. The
+// client's times are its own, and are measured against a timer of the page's, started with the read: a machine that is
+// late is late for both.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -32,10 +35,11 @@ const US = '\x1f';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 // `plan` is what the first read of a path, the second and so on get: a number of ms, 'never', { drop: ms }, the connection
-// ended with no answer, or a promise, answered when it is kept and with a 401 when it is kept with one. Past the plan's end
-// a read is answered at once. `signed`: a server that wants a sign-in, and has `out` once it has said 401.
+// ended with no answer, { code }, that refusal, or a promise, answered when it is kept and with a 401 when it is kept with
+// one. Past the plan's end a read is answered at once. `mode` is what the person's choice is, and `made` counts the ghosts
+// asked for. `signed`: a server that wants a sign-in, and has `out` once it has said 401.
 async function server() {
-  const st = { plan: {}, reads: {}, hits: [], held: [], signed: false, out: false };
+  const st = { plan: {}, reads: {}, hits: [], held: [], mode: 'ghosts', page: 0, made: 0, signed: false, out: false };
   const json = (res, code, j) => { if (res.destroyed) return; res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify(j)); };
   const s = http.createServer((req, res) => {
     const p = new URL(req.url, 'http://x').pathname;
@@ -52,8 +56,13 @@ async function server() {
     st.hits.push(p);
     const bye = () => { st.out = true; json(res, 401, { ok: false, text: '' }); };
     if (st.signed && (st.out || req.headers.authorization !== 'Bearer held')) return json(res, 401, { ok: false, text: '' });
+    if (p === MODE && req.method === 'POST') {
+      let body = ''; req.on('data', d => { body += d; });
+      return void req.on('end', () => { st.mode = JSON.parse(body).mode; json(res, 200, { ok: true, mode: st.mode }); });
+    }
+    if (p === '/api/ghosts/setup') { if (String(req.headers.referer).endsWith(`?n=${st.page}`)) st.made++; return json(res, 503, { ok: false, text: 'not here' }); }
     const says = {
-      [MODE]: { ok: true, mode: 'ghosts', ask: false },
+      [MODE]: { ok: true, mode: st.mode, chosen: true },
       [SIGNIN]: { ok: true, jarvis_enabled: false, hosts: [], projects: [
         { name: 'acme-api', profile: 'work', path: '/Users/you/gf-demo/acme-api', agent: null, model: null, sched: null, sessions: { need: 0, working: 0, parked: 0, total: 1 } }] },
     }[p];
@@ -62,6 +71,7 @@ async function server() {
       reads.push(Date.now());
       if (how === 'never') return void st.held.push(req.socket);
       if (how.drop != null) return void setTimeout(() => req.socket.destroy(), how.drop);
+      if (how.code) return json(res, how.code, { ok: false, text: '' });
       const answer = (code) => (code === 401 ? bye() : json(res, 200, says));
       return void (how.then ? how.then(answer) : setTimeout(answer, how));
     }
@@ -74,7 +84,9 @@ async function server() {
 
 // `held`: the page opens with a sign-in and a passkey of its own, as after a reload. Every face asked for is counted, and
 // none is given.
-const PAGE = (lang, first, held) => `(() => {
+// `fresh`: a browser that has never been here.
+const PAGE = (lang, first, held, fresh) => `(() => {
+  if (${fresh}) localStorage.clear();
   localStorage.setItem('gfw.lang', ${JSON.stringify(lang)});
   sessionStorage.clear(); localStorage.removeItem('gf.cred:' + location.origin);
   if (${held}) {
@@ -128,59 +140,74 @@ async function look(w, h) {
     const at8 = async (p, answer, code) => { await sleep(Math.max(0, (st.reads[p]?.[0] || 0) + 8000 - Date.now())); answer(code); };
     const shot = async (name) => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); const r = await b.call('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64')); };
     const all = ['empty', 'said', 'ghosts'];
-    const open = async (lang, plan, signin) => {
+    const open = async (lang, plan, signin, { mode = 'ghosts', fresh = true, at = '/' } = {}) => {
       const first = signin ? SIGNIN : MODE;
       if (script) await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: script });
-      ({ identifier: script } = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PAGE(lang, first, !!signin) }));
-      st.plan = { [MODE]: plan, [SIGNIN]: signin }; st.reads = {}; st.hits = []; st.signed = !!signin; st.out = false;
-      await b.call('Page.navigate', { url: `${srv.base}/?n=${++n}` });
+      ({ identifier: script } = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PAGE(lang, first, !!signin, fresh) }));
+      st.plan = { [MODE]: plan, [SIGNIN]: signin }; st.reads = {}; st.hits = []; st.mode = mode; st.page = ++n; st.made = 0; st.signed = !!signin; st.out = false;
+      await b.call('Page.navigate', { url: `${srv.base}/?n=${n}#${at}` });
       await until(() => reads(first) > 0, 15000);
     };
-    const when = async () => {
+    const when = async (state = 'said') => {
       await until(() => ev(() => !!window.__five), 15000);
-      const [said, five, asked] = await ev(() => [window.__seen.find(k => k.s === 'said')?.at || 0, window.__five, window.__asked]);
+      const [said, five, asked] = await ev((x) => [window.__seen.find(k => k.s === x)?.at || 0, window.__five, window.__asked], state);
       return said && Math.abs(said - five) < 1000 ? 'about 5 s' : said ? `${(said - asked) / 1000} s, where 5 s took ${(five - asked) / 1000}` : 'never';
     };
 
-    if (ONLY !== 'signin') for (const [lang, words] of [['en', en], ['es', es]]) {
-      const at = `${lang} · `;
+    // WHICH APP. `there` is the address the page has kept, and `ghost` whether its first ghost was made for somebody.
+    const there = () => ev(() => location.hash);
+    if (ONLY !== 'signin') for (const lang of ['en', 'es']) {
+      const at = `${lang} · `, promise = () => { let keep; return [new Promise(ok => { keep = ok; }), keep]; };
       await open(lang, [1000]);
       await now('ghosts', 8000);
-      is(`${at}answered after 1 s: the app, and no sentence before it`, ['empty', 'ghosts'], await drew(['empty', 'ghosts']));
+      is(`${at}answered after 1 s: the app, and nothing before it`, ['empty', 'ghosts'], await drew(['empty', 'ghosts']));
 
-      let answer;
-      await open(lang, [new Promise(ok => { answer = ok; })]);
-      await now('said', 15000);
-      const c = await card();
-      is(`${at}no answer yet: the page says so after a few seconds, with Try again`, ['about 5 s', words['phone.offlineNever'], words['phone.retry'], false], [await when(), c?.says, c?.button, c?.off]);
-      is(`${at}...the sentence and its button inside the card, nothing sideways${w < 500 ? ', the button a finger tall' : ''}`, [true, false, true], [c?.inside, c?.sideways, w < 500 ? c?.tall >= 44 : c?.tall > 0]);
-      await shot(`late-${w}-${lang}`);
+      // Somebody who uses Ghostfleet, on a browser that has never been here, sent to a project by a link.
+      let [whole, answer] = promise();
+      await open(lang, [whole, 'never'], null, { mode: 'ghostfleet', at: '/p/acme-api' });
+      await now('ghosts', 15000);
+      is(`${at}no answer, and never here before: after a few seconds Ghosts, not the whole app and not a card`, [['empty', 'ghosts'], 'about 5 s'], [await drew(['empty', 'ghosts']), await when('ghosts')]);
+      await shot(`guess-${w}-${lang}`);
       await at8(MODE, answer);
-      await now('ghosts', 9000);
-      is(`${at}...and answered after 8 s, the app opens by itself, the one the person chose`, [all, 1], [await drew(all), reads()]);
+      await now('fleet', 6000);
+      is(`${at}...the answer, when it comes, is the app: Ghostfleet, at the address that was asked for, and no ghost made meanwhile`,
+        [['empty', 'ghosts', 'fleet'], '#/p/acme-api', 0], [await drew(['empty', 'ghosts', 'fleet']), await there(), st.made]);
 
-      // The second try ends with no answer, the third is never answered, the fourth is.
-      await open(lang, ['never', { drop: 50 }, 'never', 0]);
-      await now('said', 15000);
-      await sleep(3000);
-      is(`${at}never answered: the sentence stays`, ['said', 1, false], [(await states()).at(-1), reads(), (await card())?.off]);
-      await press();
-      await until(() => reads() === 2, 4000);
-      await until(async () => (await card())?.off === false, 9000);
-      is(`${at}...Try again asks anew with the first still out; no answer to it opens nothing, and it can be pressed again`, [2, 'said', false], [reads(), (await states()).at(-1), (await card())?.off]);
-      await press();
-      await until(() => reads() === 3, 4000);
-      const busy = (await card())?.off, back = await until(async () => (await card())?.off === false, 9000);
-      is(`${at}...a try that is never answered either: its button is off, and comes back`, [3, true, true, 'said'], [reads(), busy, back, (await states()).at(-1)]);
-      await press();
+      // The same browser again: Ghostfleet is what it showed last. The person has since switched to Ghosts, somewhere else.
+      [whole, answer] = promise();
+      await open(lang, [whole, 'never'], null, { fresh: false });
+      await now('fleet', 15000);
+      is(`${at}no answer, and Ghostfleet was here last: Ghostfleet`, [['empty', 'fleet'], 'about 5 s'], [await drew(['empty', 'fleet']), await when('fleet')]);
+      await at8(MODE, answer);
       await now('ghosts', 6000);
-      is(`${at}...one that is answered opens the app, and the fleet was never on the screen`, [all, 4], [await drew(all), reads()]);
+      await until(async () => await there() === '#/ghosts', 3000);      // written a moment after it is drawn
+      is(`${at}...and the answer is the app here too`, [['empty', 'fleet', 'ghosts'], '#/ghosts'], [await drew(['empty', 'fleet', 'ghosts']), await there()]);
 
+      // Read once more with no answer at all: what the server said last is what is kept, and not what was drawn on a guess.
+      await open(lang, [{ drop: 50 }, 0], null, { fresh: false });
+      await now('ghosts', 4000);
+      is(`${at}a read that fails: the app at once, as it was here last`, [['empty', 'ghosts'], 1], [await drew(['empty', 'ghosts']), reads()]);
       if (lang !== 'en') continue;
-      // The browser gives up on a request in the end, or the computer goes to sleep under it.
-      await open(lang, [{ drop: 7000 }]);
-      await now('ghosts', 16000);
-      is(`${at}a read that ends with no answer once that is said opens nothing: it is asked again by itself, and that answer opens the app`, [all, 2], [await drew(all), reads()]);
+
+      await open(lang, [{ code: 500 }, { drop: 50 }, 0], null, { mode: 'ghostfleet' });
+      await now('ghosts', 4000);
+      is(`${at}a server that fails, and never here before: Ghosts at once`, [['empty', 'ghosts'], 1], [await drew(['empty', 'ghosts']), reads()]);
+      await now('fleet', 14000);
+      is(`${at}...asked again by itself until it says`, [['empty', 'ghosts', 'fleet'], 3], [await drew(['empty', 'ghosts', 'fleet']), reads()]);
+
+      await open(lang, [{ code: 404 }], null, {});
+      await now('fleet', 4000); await sleep(5500);
+      is(`${at}a server from before there was a choice has no Ghosts: Ghostfleet, and that is an answer`, [['empty', 'fleet'], 1], [await drew(['empty', 'fleet']), reads()]);
+
+      // Never answered: two are out and no more. Then the person switches, and the first read, from before it, comes in.
+      [whole, answer] = promise();
+      await open(lang, [whole, 'never', 'never'], null, { at: '/settings' });
+      await now('ghosts', 15000); await sleep(6000);
+      is(`${at}never answered: two reads out at most`, 2, reads());
+      await ev((x) => { [...document.querySelectorAll('.seg [role=radio]')].find(o => o.textContent.trim() === x)?.click(); return null; }, en['mode.ghostfleet']);
+      await now('fleet', 4000);
+      st.mode = 'ghosts'; answer(); await sleep(800);
+      is(`${at}...a switch made meanwhile stands, whatever a read from before it says`, ['empty', 'ghosts', 'fleet'], await drew(['empty', 'ghosts', 'fleet']));
     }
 
     // THE SIGN-IN THIS PAGE HOLDS, asked about first of all. Silence changes what is shown and nothing else.

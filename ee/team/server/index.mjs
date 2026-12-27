@@ -359,8 +359,8 @@ async function route(req, res, url) {
     audit({ user: me.id, verb: 'password', subject: me.name, result: 'ran' });
     return send(res, 200, { ok: true, user: selfUser(me) });
   }
-  // Which app this person chose at their first sign-in: kept on their account, so every device
-  // they sign in on opens the same one (web/ui/app.jsx ModeChooser).
+  // Which app this person switched to: kept on their account, so every device they sign in on opens
+  // the same one (web/ui/mode.jsx). An account that never switched has none, and gets the default.
   if (p === '/api/ui-mode' && req.method === 'POST') {
     const b = await body(req);
     if (b.mode !== 'ghostfleet' && b.mode !== 'ghosts') throw httpErr(400, "mode is 'ghostfleet' or 'ghosts'");
@@ -396,6 +396,8 @@ async function route(req, res, url) {
   if (p === '/api/projects') {
     const list = await mine();
     for (const pr of list) for (const s of pr.sessions) s.owner = state.owners[key(pr.name, s.name)] || null;
+    // The project the ghosts themselves live in is said to be that, as fleet-serve says it: it is none of the person's.
+    if (MODE === 'real') try { const own = ghosts.ghostsProject()?.name; for (const pr of list) if (pr.name === own) pr.ghosts = true; } catch {}
     return send(res, 200, { projects: list });
   }
   if (p === '/api/grid') {

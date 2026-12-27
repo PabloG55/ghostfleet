@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -81,7 +82,7 @@ const go = async (hash, sel) => {
 
 try {
   srv = await serveDir(COPY);
-  b = await launch({ width: 1280, height: 900, scale: 2, mobile: false });
+  b = await wholeApp(launch({ width: 1280, height: 900, scale: 2, mobile: false }));
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });

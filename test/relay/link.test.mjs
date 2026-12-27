@@ -12,6 +12,7 @@ import http from 'node:http';
 import * as N from '../../lib/relay/noise.mjs';
 import { defaultBackend } from '../../lib/relay/backend.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
+import * as R from '../../lib/relay/records.mjs';
 import { RelayLink } from '../../lib/relay/machine.mjs';
 import { openTunnel } from '../../lib/relay/tunnel.mjs';
 import { carrier } from '../../lib/relay/carry.mjs';
@@ -499,8 +500,10 @@ test('a phone that asks about changes nobody can vouch for writes one line a min
 
 test('a body that stops halfway does not hold its place: the change is refused when its time is over', async () => {
   const m = await machine({ limits: { changeWhole: 300, requests: 1 } }), a = await client(await phoneFor(m), m);
+  let res = null;
+  a.tun.claim((h) => h.id === 'r1', (r) => { res = r.header; });
   await a.tun.send({ t: 'req', id: 'r1', method: 'POST', path: '/api/attach', headers: {}, idem: 'change-half', beat: a.tun.beat, end: false }, Buffer.alloc(10));
-  const res = (await a.tun.next((h) => h.t === 'res' && h.id === 'r1', 2000)).header;
+  await until(() => res);
   assert.deepEqual([res.status, res.headers['x-relay-not-run']], [408, '1']);
   assert.equal(await told(a.post('/api/send')), '200', 'and there is room for the next');
   assert.equal(runs(m, '/api/attach'), 0);
@@ -550,6 +553,20 @@ test('a ping holds a session open past the silence that ends one without it, and
   kept.close(); m.link.stop();
 });
 
+test('how much a phone has taken is said on a ping: it is not answered, keeps no session open, and a phone that takes nothing is let go', async () => {
+  const m = await machine({ limits: { sessionSilence: 400 } }), told = [];
+  for (const says of [(tun) => ({ n: R.TOOK, took: tun.has }), () => ({ n: 7 }), (tun) => ({ n: 7, took: tun.has })]) {
+    const { tun } = await client(await phoneFor(m), m); tun.counts = false; tun.has = 0;
+    let pongs = 0; tun.onRecord((r) => { if (r?.header.t === 'pong') pongs++; });
+    // Its tunnel has said that it counts. An answer larger than the smallest window, and then it pings for as long as three silences last.
+    await tun.send({ t: 'req', id: 'r1', method: 'GET', path: '/x?big=200000', headers: {}, end: true });
+    const from = Date.now(); while (!tun.closed && Date.now() - from < 1200) { await sleep(60); tun.has = tun.taken; if (!tun.closed) await tun.send({ t: 'ping', ...says(tun) }).catch(() => {}); }
+    told.push([!!tun.closed, pongs > 0]); tun.close();
+  }
+  assert.deepEqual(told, [[true, false], [true, false], [false, true]], 'which was let go, and which had an answer');
+  m.link.stop();
+});
+
 test('a revoked device\'s open session is closed at its next record', async () => {
   const m = await machine(), ph = await phoneFor(m);
   const t = await connect(ph, m);
@@ -558,6 +575,36 @@ test('a revoked device\'s open session is closed at its next record', async () =
   await assert.rejects(t.request('GET', '/b', { ms: 3000 }), { code: 'closed' });
   assert.ok(!m.ran.some((x) => x.url === '/b'));
   m.link.stop();
+});
+
+// What the computer waits after each cut, on a line that held so long each time.
+function waits(held, cuts, why = 'closed', before = 0) {
+  const link = new RelayLink({ url: 'ws://127.0.0.1:1', machine: 'm', hooks: {}, limits: { jitter: 0 } }), out = [];
+  link.stopped = false; link._connect = () => {}; link._later = (_f, ms) => out.push(ms); if (before) link.backoff = before;
+  for (let i = 0; i < cuts; i++) { link.upAt = Date.now() - held; link._drop(why); }
+  return out.map((ms) => Math.round(ms / 1000));
+}
+test('a poor line is made again at once each time; one that dies as it is made still waits up to a minute', () => {
+  assert.deepEqual(waits(0, 8), [1, 2, 4, 8, 16, 32, 60, 60]);
+  assert.deepEqual(waits(45000, 8), Array(8).fill(1), 'cut every 45 seconds: four of those were a minute away');
+  assert.deepEqual(waits(30000, 40), Array(40).fill(1), 'and so is one that holds half a minute');
+  // What was piled up while nothing could be reached goes with the time the line then holds.
+  assert.equal(waits(60000, 1, 'closed', 60000)[0], 15); assert.equal(waits(3 * 60000, 1, 'closed', 60000)[0], 1);
+  // Shorter than that and it climbs, but slower than one that never held, and not as far.
+  const short = waits(15000, 30); assert.ok(short.every((w, i) => !i || w >= short[i - 1]) && short[3] < 5, String(short)); assert.equal(short.at(-1), 42);
+  assert.equal(waits(-3600e3, 1)[0], 1, 'a clock that was set back in the meantime adds nothing'); assert.equal(waits(-3600e3, 2)[1], 2);
+});
+test('two computers with one key do not take the place from each other more often than they did', () => {
+  // Each holds it for as long as the other waits, so forgetting for that would have settled at every half minute.
+  assert.deepEqual(waits(60000, 3, 'replaced', 60000), [60, 60, 60]); assert.equal(waits(5 * 60000, 1, 'replaced', 60000)[0], 1);
+});
+test('over a real relay: cut six times, the computer is back as fast as the first time', async () => {
+  const m = await machine({ limits: { backoffMax: 60000, backoffForget: 50, jitter: 0 } }), was = [];
+  for (let i = 0; i < 6; i++) {
+    await until(() => m.link.state === 'up'); await new Promise((r) => setTimeout(r, 80));
+    const down = new Promise((r) => m.link.once('state', r)); router.machines.get(m.id).ws.terminate(); assert.equal(await down, 'down'); was.push(m.link.nextTry - m.link.since);
+  }
+  assert.ok(was.every((ms) => ms <= 60), String(was)); await until(() => m.link.state === 'up'); m.link.stop();
 });
 
 test('the newest link wins, and the replaced one says so and comes back', async () => {

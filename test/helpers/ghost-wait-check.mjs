@@ -25,6 +25,7 @@ import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -137,7 +138,7 @@ const srv = await serveDir(WEB);
 let b = null;
 try {
   for (const [w, h, touch] of [[390, 844, true], [1280, 800, false]].filter(x => !process.env.ONLY_W || String(x[0]) === process.env.ONLY_W)) {
-    b = await launch({ width: w, height: h, scale: 2, mobile: touch });
+    b = await wholeApp(launch({ width: w, height: h, scale: 2, mobile: touch }));
     if (touch) await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(${install.toString()})()` });
     const errors = [];

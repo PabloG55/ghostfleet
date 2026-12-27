@@ -282,6 +282,7 @@ is('...not once it is answered, nor once he has opened the app', [[], []], [plan
 is('the shared alert waits its minute too when Apple did not take it', [false, true], [59, 60].map(n => plan([], [...three, K('g', { group: true, tried: T0 })], { now: T0 + n }).sound));
 const end = { kind: 'answer', sock: 'cf-ghosts', session: 'swift-wren' }, asked = [H('a', { sock: 'cf-ghosts' })];
 is('the end of the turn that asked is not an answer too', true, G.endedOnRequest(end, asked, T0 + 119));
+is('...and what it learned is said all the same, since that is no turn\'s end', false, G.endedOnRequest({ ...end, told: true }, asked, T0));
 is('...but a later turn is, and so is another ghost\'s, another kind, or a namesake in another project or on a paired machine', [false, false, false, false, false],
    [G.endedOnRequest(end, asked, T0 + 120), G.endedOnRequest({ ...end, session: 'calm-finch' }, asked, T0), G.endedOnRequest({ ...end, kind: 'needs-you' }, asked, T0), G.endedOnRequest({ ...end, sock: 'cf-acme-api' }, asked, T0), G.endedOnRequest(end, [{ ...asked[0], host: 'vm' }], T0)]);
 

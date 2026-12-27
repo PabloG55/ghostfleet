@@ -205,7 +205,9 @@ the socket opens, because this endpoint runs commands. See [docs/mobile.md](docs
 for the design and the threat model.
 
 The same client also opens on the Mac itself, with no Tailscale: `ghostfleet web` opens
-`http://localhost:8787` (the daemon listens on `127.0.0.1` too). The Mac enrols its own
+`http://localhost:8787` (the daemon listens on `127.0.0.1` too). It opens in
+[Ghosts](docs/ghosts.md), on the phone as on the Mac, with your projects one press away at the foot
+of its menu; Settings → View switches between the two. The Mac enrols its own
 passkey with Touch ID the first time, through `fleet-serve enroll`, because any process on
 the machine can reach localhost
 ([docs/mobile.md](docs/mobile.md#on-the-mac-itself-httplocalhost8787)).
@@ -531,7 +533,7 @@ says so and prints the `git clone` to run, and changes nothing. Keep the old clo
 anything only it holds has been copied out.
 
 **Or from Settings, with one tap.** When a release is out, Settings → About (or its own
-panel in Simple mode) says so and offers **Update**, on the computer's web page and on the
+panel in Ghosts) says so and offers **Update**, on the computer's web page and on the
 phone. The tap runs the same `fleet-update` in the background and shows its steps: getting
 the new version, installing it, restarting ghostfleet on the computer, and moving your
 sessions to it. The page loses the computer for a few seconds while it restarts, reconnects

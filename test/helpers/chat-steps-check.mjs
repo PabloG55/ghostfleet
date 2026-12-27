@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 import { setLangSource, translate } from '../../web/ui/i18n.js';
@@ -115,7 +116,7 @@ const expectLinks = (file, lang) => fx(file).messages.filter(m => m.role === 'as
 const srv = await serveDir(WEB);
 let browser;
 try {
-  browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
 } catch (e) {
   if (/no chrome/.test(String(e && e.message))) { console.log(['#SKIP', 'chat steps drawn', 'no chrome to render them in'].join('\x1f')); process.stdout.write(rows.join('\n') + '\n'); process.exit(0); }
   throw e;

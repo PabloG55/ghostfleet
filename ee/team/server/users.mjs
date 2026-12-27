@@ -27,7 +27,7 @@ export function tempPassword() {
 export const publicUser = (u) => u && ({ id: u.id, name: u.name, color: u.color });
 // What a person may know about their own account, and what the admin panel lists.
 export const selfUser = (u) => u && ({ ...publicUser(u), role: u.role, projects: u.projects || {}, mustChange: !!u.mustChange, lang: u.lang || null,
-  // Ghostfleet or Ghosts, chosen at this person's first sign-in (web/ui/app.jsx ModeChooser); null until then.
+  // Ghostfleet or Ghosts, once this person has switched (web/ui/mode.jsx); null is "has not chosen".
   uiMode: u.uiMode === 'ghosts' || u.uiMode === 'ghostfleet' ? u.uiMode : null });
 export const adminUser = (u) => u && ({ ...selfUser(u), disabled: !!u.disabled, tokenCap: u.tokenCap ?? null, created: u.created || null });
 

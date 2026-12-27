@@ -152,8 +152,8 @@ export function LinkedSettings({ ghost, onClose, onDone, onGone }) {
 
 // WHERE ITS CHAT WOULD BE, when its session is not open or its fleet did not answer. There is no Start: the
 // session is its project's to open, and what is opened there under its name is what this row then shows. In
-// Ghosts-only (`only`) there is no page for a project, so there is no button to it either.
-export function LinkedAway({ g, only }) {
+// Ghosts-only its button is the same address, and that one is answered with the way there (mode.jsx Elsewhere).
+export function LinkedAway({ g }) {
   const fleet = useFleet();
   const closed = g.status === 'closed', at = `/p/${encodeURIComponent(g.project)}`, project = g.project_name;
   return (
@@ -161,7 +161,7 @@ export function LinkedAway({ g, only }) {
       <Ship state="idle" size={64} hull={g.color} />
       <p>{t(closed ? 'ghosts.link.closedSay' : 'ghosts.link.unknownSay', { name: g.name })}</p>
       <p class="muted small">{t(closed ? 'ghosts.link.closedHint' : 'ghosts.link.unknownHint', { project })}</p>
-      {closed && !only ? <Btn kind="primary" onClick={() => fleet.go(at)}>{t('ghosts.link.open', { project })}</Btn> : null}
+      {closed ? <Btn kind="primary" onClick={() => fleet.go(at)}>{t('ghosts.link.open', { project })}</Btn> : null}
     </div>
   );
 }

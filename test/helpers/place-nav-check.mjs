@@ -19,6 +19,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -32,7 +33,7 @@ process.on('uncaughtException', (e) => { console.log(rows.join('\n')); console.e
 const srv = await serveDir(WEB);
 let b = null;
 try {
-  try { b = await launch({ width: 390, height: 844, scale: 1, mobile: true }); }
+  try { b = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true })); }
   catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { skipRow('a place in the address', 'no chrome to reload in'); srv.close(); done(0); }
     throw e;

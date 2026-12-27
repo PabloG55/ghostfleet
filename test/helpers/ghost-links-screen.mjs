@@ -14,6 +14,7 @@ import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -47,7 +48,7 @@ const STUB = `(() => {
 const srv = await serveDir(WEB);
 let b = null;
 try {
-  b = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+  b = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
   await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true });
   await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
@@ -119,6 +120,15 @@ try {
     is(`${n}: closed by its owner, it is still listed and says so, with the way to its project and no Start`, [T('link.closed'), [T('link.closedSay', at), T('link.closedHint', at)], [T('link.open', at)]], [(await row())?.[1], ...(await box() || [])]);
     await shot(`closed-${w}-${lang}`);
     await press(T('link.open', at), '.ghost-chat'); is(`${n}: ...which that button opens`, true, !!await until(() => location.hash === '#/p/acme-api'));
+    // In Ghosts-only its page of the project is one step further, and the button is there all the same.
+    await open(lang, '/ghosts/notes', { 'gls.state': 'closed', 'gf.fixture.uimode': 'ghosts' }); await there('.ghost-chat .ghost-stopped');
+    const alone = await box(); await shot(`closed-ghosts-${w}-${lang}`);
+    await press(T('link.open', at), '.ghost-chat'); await there('.scrim .modal');
+    const said1 = await b.evaluate(() => [document.querySelector('.scrim .modal')?.getAttribute('aria-label') ?? null, location.hash]); await shot(`closed-ghosts-asked-${w}-${lang}`);
+    await until(() => { const x = [...document.querySelectorAll('.scrim .modal footer .btn')]; return x.length > 0 && x.every(e => !e.getAttribute('aria-disabled')); });   // it takes no answer as it arrives
+    await press(W['mode.elsewhere.go'], '.scrim .modal');
+    is(`${n}: ...and in Ghosts-only too, where it says the project is in the projects and goes there in one press`, [[T('link.open', at)], [W['mode.elsewhere.title'], '#/ghosts/notes'], true],
+       [alone?.[1], said1, !!await until(() => location.hash === '#/p/acme-api')]);
     await open(lang, '/ghosts/notes', { 'gls.state': 'unknown' }); await there('.ghost-chat .ghost-stopped');
     is(`${n}: a fleet that did not answer is not "not open"`, [[T('link.unknownSay', at), T('link.unknownHint', at)], []], await box());
     await open(lang, '/ghosts/notes', { 'gls.state': 'working' }); await there('.ghost-chat .msg');

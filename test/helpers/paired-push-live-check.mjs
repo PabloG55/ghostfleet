@@ -24,7 +24,7 @@ if (!HALF) {
   process.stdout.write(done.map(d => d.out).join(''));
   process.exitCode = done.some(d => d.code !== 0) ? 1 : 0;
 } else {
-const { FROM, T, apple, is, sleep, until, read, put, now, later, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
+const { FROM, T, apple, is, sleep, until, read, put, now, later, learned, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
 
 const SECRET = 'pay the acme-web invoice', APP = 'a1'.repeat(32), LAPTOP = 'com.example.app', VM = 'com.example.vm';
 const rec = (h, project, slot, status, more = {}) => put(path.join(h.fleet, `${project}-${slot}.json`), JSON.stringify({ session_id: `${project}-${slot}`, sock: `cf-${project}`, slot, cwd: '/x', status, ts: now(), ...more }));
@@ -53,7 +53,7 @@ try {
   rec(B, 'toolbox', 'master', 'ready'); led(B, 'toolbox', 1); rec(B, 'toolbox', 'old-one', 'need-you'); rec(B, 'billing-svc', 'master', 'need-you'); led(B, 'billing-svc', 3); rec(B, 'billing-svc', 'tax-run', 'need-you');
   const w1 = await watch();
   is('a session crosses as its project, its name and a word, and a lead with a digest for each item',
-     [[['cf-toolbox', 'master', 'ready', 'toolbox'], ['cf-toolbox', 'old-one', 'need-you', 'toolbox']], [['items', 'project', 'sock'], 1, true]],
+     [[['cf-toolbox', 'master', 'ready', 'toolbox'], ['cf-toolbox', 'old-one', 'need-you', 'toolbox']], [['ago', 'items', 'project', 'sock'], 1, true]],
      [w1.push?.sessions.map(r => ['sock', 'slot', 'status', 'project'].map(k => r[k])).sort((a, b) => (a[1] < b[1] ? -1 : 1)), w1.push?.leads.flatMap(l => [Object.keys(l).sort(), l.items.length, digest.test(l.items[0])])]);
   is('a private project sends neither its name nor a count', [false, 2, 1], [/billing|tax-run/.test(JSON.stringify(w1)), w1.push?.sessions.length, w1.push?.leads.length]);
   is('...nor does anything of what is asked cross', false, JSON.stringify(w1).includes('invoice'));
@@ -96,6 +96,9 @@ try {
   is('a lead\'s new items, two of them once', [1, ['waiting']], [r2.app.length, r2.web.map(p => p.kind)]);
   hold(B, 'amber-otter'); const r3 = await rang();
   is('a ghost\'s held act: the app has its alert with the buttons, the browser a need-you', [['n1'], ['needs-you: amber-otter, ghosts on vm']], [r3.app.map(a => a.category), both(r3)[1]]);
+  learned(B, 'amber-otter', SECRET); const w4 = await watch(), r7 = await rang();
+  is('what a ghost there learned rings here in the morning, once', [['laptop: amber-otter has an answer, ghosts on vm'], ['answer: amber-otter, ghosts on vm']], both(r7));
+  is('...and crosses as which ghost, never what', [['id', 'project', 'slot', 'sock'], false], [Object.keys(w4.push?.told?.[0] || {}).sort(), JSON.stringify(w4).includes('invoice')]);
   rec(B, 'billing-svc', 'tax-run', 'working'); await sleep(1500); rec(B, 'billing-svc', 'tax-run', 'need-you');
   is('a session of a private project rings nowhere', [[], []], both(await rang(0, 2500)));
 
@@ -149,6 +152,8 @@ try {
   const turn = async (s, n = 1, settle = 2000) => { rec(B, 'toolbox', s, 'need-you'); return (await rang(n, settle, 9000)).app.map(a => a.by).sort(); };
   await subscribe(phoneB, B, app(true), PHONE); await rang(1, 2000);          // its own ghost's requests, which stood there
   is('subscribed on both, the machine it happened on rings, and the other does not', ['vm'], await turn('w1'));
+  learned(B, 'amber-otter', SECRET);
+  is('...and so with what a ghost there learned: that machine tells it, and the other does not', ['vm'], (await rang(0, 3000)).app.map(a => a.by));
   await subscribe(phoneB, B, app(false), PHONE); await sleep(1500);
   is('workers off there and on here: this one rings, for that one would not', ['laptop'], await turn('w2'));
   await subscribe(phone, A, app(false), PHONE); await subscribe(phoneB, B, app(true), PHONE); await sleep(1500);

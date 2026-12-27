@@ -129,9 +129,11 @@ export function teamAdapter(ctx) {
     activity: () => api.activity().then(r => ({ ...r, rows: (r.rows || []).map(x => (x.args?.owner !== undefined
       ? { ...x, detail: ctx.usersById[x.args.owner]?.name || t('activity.nobody') } : x)) })),
     saveLang: api.setLang,
-    // Which app this person chose at their first sign-in (web/ui/app.jsx ModeChooser), on their account.
+    // Which app this person uses (web/ui/mode.jsx), on their account; and whose it is, since several
+    // people may sign in on one browser, and what one of them saw last is nothing to the next.
     uiMode: api.uiMode,
     setUiMode: api.setUiMode,
+    uiModeFor: () => `${location.origin} ${ctx.me.id}`,
     // Ghosts are an admin's (server/index.mjs): anyone else has no such page, and no choice of it.
     // Ghosts run on the server's own machine, so only a real server's admin has them (the server's
     // /api/ghosts is 404 for anyone else); without them there is no app to choose (web/ui/mode.jsx).

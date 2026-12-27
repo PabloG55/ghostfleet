@@ -78,7 +78,7 @@ const HOME = path.join(T, 'home');
 fs.mkdirSync(path.join(HOME, '.config', 'ghostfleet'), { recursive: true });
 fs.mkdirSync(path.join(HOME, '.claude', 'fleet'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.config/ghostfleet/local-trust'), 'off\n');
-// The mode is chosen already, or the chooser covers the app and "unlocked" never draws.
+// This owner chose the whole app: with nothing chosen it opens in Ghosts, and "unlocked" never draws.
 fs.writeFileSync(path.join(HOME, '.config/ghostfleet/ui-mode'), 'ghostfleet\n');
 fs.mkdirSync(path.join(T, 'scratch'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.config/ghostfleet/projects'), `scratch\t${path.join(T, 'scratch')}\twork\n`);

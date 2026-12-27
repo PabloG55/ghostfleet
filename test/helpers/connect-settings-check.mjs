@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = path.resolve(process.argv[2] || path.join(ROOT, 'web'));
@@ -43,8 +44,8 @@ const errors = [];
 try {
   srv = await serveDir(WEB);
   try {
-    b = await launch({ width: 1440, height: 900, scale: 2, mobile: false,
-      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] });
+    b = await wholeApp(launch({ width: 1440, height: 900, scale: 2, mobile: false,
+      args: ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2'] }));
   } catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { rows.push('#SKIP' + US + 'connected apps in Settings, in a browser' + US + 'no chrome'); done(0); }
     throw e;

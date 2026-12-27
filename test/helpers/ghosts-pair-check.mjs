@@ -51,8 +51,12 @@ if (!process.env.TMUX_TMPDIR) { process.env.TMUX_TMPDIR = path.join(T, 'tx'); fs
 // ghosts. Only the sessions this script made are ever killed, each by its exact name.
 const tx = (...a) => spawnSync('tmux', ['-u', '-L', 'cf-ghosts', '-f', '/dev/null', ...a], { encoding: 'utf8', timeout: 10000, env: { ...process.env, TMUX: '' } });
 const upSessions = [];
+// The vm's project of its own, for the lead that is a ghost there: a server of its own, ended by name.
+const tb = (...a) => spawnSync('tmux', ['-u', '-L', 'cf-toolbox', '-f', '/dev/null', ...a], { encoding: 'utf8', timeout: 10000, env: { ...process.env, TMUX: '' } });
+let leadUp = false;
 async function finish(code = 0) {
   for (const s of upSessions) tx('kill-session', '-t', `=${s}`);
+  if (leadUp) tb('kill-session', '-t', '=master');
   try { await browser?.close(); } catch {}
   for (const k of kids) { try { process.kill(k.pid, 'SIGKILL'); } catch {} }
   console.log(rows.join('\n'));
@@ -88,6 +92,9 @@ fs.writeFileSync(path.join(RT, 'bin/fleet-grid.mjs'), `// '--json'
 import fs from 'node:fs';
 let cards = [];
 if (/^cf-(\\w+-)?ghosts$/.test(process.argv[2] || '')) { try { cards = JSON.parse(fs.readFileSync(process.env.GP_CARDS, 'utf8')); } catch {} }
+// A project's lead, for a session that is a ghost; with a .slow beside it, a fleet that takes its time.
+else { try { cards = JSON.parse(fs.readFileSync(process.env.GP_CARDS + '.lead', 'utf8')); } catch {}
+  if (cards.length && fs.existsSync(process.env.GP_CARDS + '.slow')) await new Promise(r => setTimeout(r, 7000)); }
 console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: [], sessions: [],
   counts: { need_you: 0, working: 0, ready: 0, parked: 0, lost: 0, total: cards.length } }));
 `);
@@ -419,6 +426,54 @@ const openHolds = (h, slug) => (h.meta(slug)?.holds || []).filter(x => !x.state)
   is('...and shared again, the vm\'s ghosts are listed again', true, (back.ghosts || []).some(g => g.host_key === 'vm') && (back.hosts || []).some(h => h.key === 'vm' && h.online));
 }
 
+// ── a session of the vm's that is a ghost (lib/ghost-links.mjs) ─────────────────────
+// It crosses with its own project: listed here at that project's address, talked to as that project's lead,
+// and changed on the vm. Kept from paired machines, its project takes it along and the ghosts stay.
+const lead = (over = {}) => fs.writeFileSync(`${B.cards}.lead`, JSON.stringify([{ name: 'master', lead: true, status: 'ready', agent: 'claude', age: 90, msg: 'the dentist said Thursday', ...over }]));
+{
+  lead();
+  fs.writeFileSync(path.join(B.pages, 'master.json'), JSON.stringify({ session: 'master', total: 2, stamp: 'a', next_before: null, messages: [
+    { role: 'user', ts: now - 300, text: 'Which day is the visit?' }, { role: 'assistant', ts: now - 290, text: 'It is on the list for this week.' }] }));
+  const made = await B.api('POST', '/api/ghosts/link', { project: 'toolbox', name: 'Notes', color: 'green' });
+  const v = await roster(), it = of(v, 'notes', 'vm') || {};
+  is('A SESSION THAT IS A GHOST ON THE VM IS LISTED HERE, at its own project\'s address and not the ghosts\'', [200, 'Notes', 'vm', true, 'toolbox@vm', 'master', 'ready'],
+     [made.status, it.name, it.host, it.linked, it.project, it.session, it.status]);
+  is('...with no word of its conversation', false, /dentist/.test(JSON.stringify(v)));
+  const ma = A.mark(), mb = B.mark(), r = await A.api('POST', '/api/verb', { tool: 'fleet_send', args: { project: it.project, session: it.session, prompt: 'Put the visit on Friday.' } });
+  is('...a message to it from here reaches that session on the vm, and nothing here', [200, 1, true, 0], [r.status, B.sentSince(mb).length, /-s cf-toolbox\b.*\bmaster\b.*Put the visit on Friday/.test(B.sentSince(mb)[0] || ''), A.sentSince(ma).length]);
+  const page = await A.api('GET', `/api/session?project=${encodeURIComponent(it.project)}&session=master`);
+  is('...and its conversation is read from the vm', true, JSON.stringify(page.json || {}).includes('It is on the list for this week.'));
+  const nb = B.audit_().length, tries = [];
+  for (const [verb, body] of [['link-edit', { slug: 'notes', patch: { name: 'Mine' } }], ['unlink', { slug: 'notes' }], ['link', { project: 'toolbox', name: 'Two' }]]) {
+    const x = await A.api('POST', `/api/ghosts/${verb}`, { host: 'vm', ...body }); tries.push([x.status, x.json?.setting === true, /change this on vm/.test(x.json?.text || '')]);
+  }
+  is('...changing it, turning it back and making another are refused here, by name, and the vm is never asked', [Array(3).fill([400, true, true]), 0], [tries, B.audit_().slice(nb).length]);
+
+  // A machine from before this asks as it always did, and would give it the ghosts' address.
+  const slugs = (j) => (j?.ghosts || []).map(g => g.slug);
+  is('a machine that does not say it knows them is not given it, so it opens no chat that is not its own', [['amber-otter', 'quiet-tern'], true],
+     [slugs((await signed('GET', '/api/ghosts')).json).slice(0, 2), !slugs((await signed('GET', '/api/ghosts')).json).includes('notes')]);
+
+  const hide = path.join(B.fleet, 'cf-toolbox.pair');
+  fs.writeFileSync(hide, 'hide\n');
+  const hid = await roster(), raw = await signed('GET', '/api/ghosts?sessions=1');
+  is('ITS PROJECT KEPT FROM PAIRED MACHINES: it is not listed nor named, and the vm\'s ghosts still are', [true, null, false], [slugs(hid).includes('amber-otter'), of(hid, 'notes', 'vm'), /toolbox|Notes|linked/.test(JSON.stringify(raw.json))]);
+  fs.rmSync(hide);
+  const gone = path.join(B.fleet, 'cf-ghosts.pair');
+  fs.writeFileSync(gone, 'hide\n');
+  const none = await signed('GET', '/api/ghosts?sessions=1');
+  is('...and the ghosts kept from them, with its project shared: nothing says it is one', [403, false], [none.status, /Notes|toolbox/.test(JSON.stringify(none.json))]);
+  fs.rmSync(gone);
+
+  // Its fleet takes longer to answer than this machine waits for the vm's whole list.
+  await sleep(2700);
+  fs.writeFileSync(`${B.cards}.slow`, '');
+  const slow = await signed('GET', '/api/ghosts?sessions=1');
+  is('its fleet slow to answer costs the list nothing: the ghosts come, and it is there, not read', [200, true, 'unknown'], [slow.status, slugs(slow.json).includes('amber-otter'), (slow.json?.ghosts || []).find(g => g.slug === 'notes')?.status ?? null]);
+  fs.rmSync(`${B.cards}.slow`);
+  await until(async () => of(await roster(), 'notes', 'vm')?.status === 'ready', 15000);
+}
+
 // ── the screen ──────────────────────────────────────────────────────────────────────
 let launch = null;
 try { ({ launch } = await import(pathToFileURL(path.join(HERE, '..', '..', 'lib', 'browser.mjs')).href)); } catch {}
@@ -520,6 +575,33 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
        [/Change this on vm\./.test(words), /Ask me first, Use this computer, Use the screen,/.test(words), await browser.evaluate(() => document.querySelectorAll('.modal .ghost-form').length),
         await browser.evaluate(() => document.querySelectorAll('.ghost-mac, .ghost-screen, #ghost-sw-screen').length)]);
     await both2('ghosts-peer-settings-refused', async () => !!(await sheet()));
+    await closeModals();
+
+    // The vm's session that is a ghost: its conversation here, what is refused across not offered.
+    lead({ status: 'working', age: 2 });
+    await size(1440); await go('#/ghosts/notes@vm');
+    const notes = () => browser.evaluate(() => (/It is on the list/.test(document.querySelector('.ghost-chat')?.textContent || '') ? [document.querySelector('.ghost-head .ghost-name')?.textContent.trim(),
+      [...document.querySelectorAll('.ghost-head .ghost-on')].map(x => x.textContent.trim()), document.querySelector('.ghost-head .ghost-st')?.textContent.trim(), document.querySelectorAll('.ghost-head .ghost-turn').length] : null));
+    const atWork = await until(async () => { const n = await notes(); return n && n[2] === 'Working' ? n : null; }, 15000);
+    is('a session of the vm\'s that is a ghost opens here: its machine, that it is a session, its conversation, and no Stop, which would be refused', ['Notes', ['vm', 'Session'], 'Working', 0], atWork || await notes());
+    await both2('ghosts-peer-session', async () => !!(await notes()));
+    await browser.evaluate(() => document.querySelector('.ghost-head .ghost-edit')?.click());
+    await until(async () => !!(await sheet()), 6000);
+    is('...its Edit says what it is, that the vm is where it is changed, and that whatever Claude asks is answered there, not a payment alone', [true, true, true, false], [/session of toolbox on vm\./.test(await sheet()), /Change this on vm\./.test(await sheet()), /answering anything Claude asks/.test(await sheet()), /its rules/.test(await sheet())]);
+    await both2('ghosts-peer-session-edit', async () => !!(await sheet()));
+    await closeModals();
+    // Claude asks before a payment: read here, answered there.
+    leadUp = tb('new-session', '-d', '-x', '110', '-y', '46', '-s', 'master', `cat '${path.join(HERE, '..', 'fixtures', 'claude-permission-dashed.txt')}'; sleep 900`).status === 0;
+    lead({ status: 'need-you', age: 3 });
+    const asked = () => browser.evaluate(() => { const m = document.querySelector('.modal'); return m && [m.querySelector('.ask-head b')?.textContent ?? '', m.querySelector('.ask-cmd')?.textContent ?? '', m.querySelector('.ask p b')?.textContent ?? '', m.querySelectorAll('button.opt, input').length]; }), CMD = 'mkdir -p build/cache && rm -rf build/cache';
+    is('what Claude asks there is read here as a request of this machine is, with where to answer it and no answer that would be refused', ['Run a command', CMD, 'Answer this on vm.', 0], await until(asked, 20000));
+    await both2('ghosts-peer-session-asks', async () => !!(await asked()));
+    const inLang = async (l) => { await browser.evaluate((x) => localStorage.setItem('gfw.lang', x), l); await browser.call('Page.reload', {}); };
+    await inLang('es');
+    const inSpanish = async () => { const a = await asked(); return a && /^Resp/.test(a[2]) ? a : null; };
+    is('...in the owner\'s language', ['Ejecutar un comando', CMD, 'Respóndelo en vm.', 0], await until(inSpanish, 20000));
+    await both2('ghosts-peer-session-asks-es', async () => !!(await inSpanish()));
+    await inLang('en'); await until(asked, 20000);
     await closeModals();
 
     // New ghost: which machine, this one picked; made on the vm when the vm is picked.

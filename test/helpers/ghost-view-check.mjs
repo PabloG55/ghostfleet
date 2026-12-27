@@ -36,6 +36,7 @@ import * as GB from '../../lib/ghost-browser.mjs';
 import * as GS from '../../lib/ghost-state.mjs';
 import * as CA from '../../lib/connect-auth.mjs';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -615,7 +616,7 @@ try {
     fs.writeFileSync(path.join(siteDir, 'index.html'), `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>The live view</title>${css.map(n => `<link rel="stylesheet" href="./${n}">`).join('')}<body><main id="app"></main><script type="module" src="./harness.js"></script></body></html>`);
     srv = await serveDir(siteDir);
-    b = await launch({ width: 390, height: 844, scale: 1, mobile: true });
+    b = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
     const ev = (fn, ...a) => b.evaluate(fn, ...a);
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const open = async (q) => {

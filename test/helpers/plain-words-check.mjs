@@ -9,7 +9,8 @@
 //      exemption; it is checked to exist and to be opened by a button, not skipped silently.
 //   2. the PERMISSION LABELS (web/ui/permission-labels.js): each recognised Claude option maps to
 //      its plain sentence, an unknown one keeps its own label, and no label carries a key hint.
-//   3. the CHOOSER's skip (mode.jsx skipsChooser): only a list that has arrived and is empty skips.
+//   3. WHICH APP, with nobody asked (lib/ui-mode.mjs): Ghosts for whoever has not chosen, the choice for whoever
+//      has, and on a read that says nothing the app this browser showed last, never the whole one on a guess.
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 import { permissionNote, permissionOption, permissionOptions, permissionTitle } from '../../web/ui/permission-labels.js';
 import { promptOn, promptSummary } from '../../lib/permission-dialog.mjs';
-import { skipsChooser, awaitsProjects } from '../../web/ui/mode-skip.js';
+import { MODES, DEFAULT_MODE, saysMode, modeOf } from '../../lib/ui-mode.mjs';
 
 const WEB = path.resolve(new URL('../../web', import.meta.url).pathname);
 const rows = [];
@@ -40,7 +41,7 @@ const NAMED = ['ghosts.signinSay', 'ghosts.signinHint', 'ghosts.needsSignin', 'p
   'sea.empty', 'sea.emptyGhosts', 'secrets.scope', 'secrets.scopeHost', 'connect.hint', 'status.asleep.hint',
   'status.limit', 'status.limit.hint', 'status.parked.hint', 'sess.quotaBack', 'sess.resumeOnQuota', 'acct.exhausted', 'acct.profExhausted',
   'phone.event.limit', 'phone.event.limit.hint', 'phone.event.limit.verb', 'phone.state.limit', 'look.warn', 'group.rest.hint',
-  'mode.title', 'mode.ghostfleet', 'mode.ghostfleetBody', 'mode.ghosts', 'mode.ghostsBody', 'settings.appMode', 'settings.appModeHint',
+  'mode.ghosts', 'mode.ghostfleet', 'mode.toFleet', 'mode.wayBack', 'settings.appMode', 'settings.appModeHint',
   'phone.code', 'phone.callback', 'phone.finishLogin', 'phone.noSensor', 'phone.forget'];
 // Keys built from a variable (lock.scan.${why}, pair.missing.${r}, dev.${kind}.enrol) are read as their whole families.
 const FAMILIES = Object.keys(en).filter(k => /^(lock|pair|dev)\./.test(k));
@@ -182,10 +183,16 @@ is('answers: the ones of Claude\'s that are still in its own words', [], [...own
 is('title: the captures whose title is not known', [], asked.map(([f]) => [f, promptSummary(fs.readFileSync(path.join(FIX, f), 'utf8'))])
   .filter(([, p]) => p?.kind === 'permission' && permissionTitle(p, () => '') !== '').map(([f, p]) => `${f}: ${p.tool}`));
 
-// ── the chooser's skip ──
-is('chooser: an empty list skips it', true, skipsChooser([]));
-is('chooser: a list with a project does not', false, skipsChooser([{ name: 'acme-api' }]));
-is('chooser: a list not yet arrived (undefined) or not offered (null) is not an empty fleet', [false, false], [skipsChooser(undefined), skipsChooser(null)]);
-is('chooser: only an undefined list is waited for', [true, false, false], [awaitsProjects(undefined), awaitsProjects(null), awaitsProjects([])]);
+// ── which app ──
+is('which app: the default is Ghosts, and it is one of the two', ['ghosts', true], [DEFAULT_MODE, MODES.includes(DEFAULT_MODE)]);
+is('which app: a server says the app and whether it was chosen', [['ghosts', false], ['ghosts', false], ['ghosts', true], ['ghostfleet', true]],
+   [null, 'neither', 'ghosts', 'ghostfleet'].map(saysMode).map(x => [x.mode, x.chosen]));
+const app = (o) => { const v = modeOf(o); return [v.mode, v.guess]; };
+is('which app: the answer decides, whatever was seen last', [['ghosts', false], ['ghostfleet', false]],
+   [app({ said: { mode: 'ghosts' }, last: 'ghostfleet' }), app({ said: { mode: 'ghostfleet' }, last: 'ghosts' })]);
+is('which app: a server from before the default, whose owner has not chosen, is the default too', ['ghosts', false], app({ said: { mode: null, ask: true }, last: 'ghostfleet' }));
+is('which app: a server from before there was a choice has no Ghosts', ['ghostfleet', false], app({ status: 404, last: 'ghosts' }));
+is('which app: no answer is a guess, the one seen last and else Ghosts', [['ghostfleet', true], ['ghosts', true], ['ghosts', true], ['ghosts', true]],
+   [app({ last: 'ghostfleet' }), app({ last: 'ghosts' }), app({}), app({ status: 500, last: 'neither' })]);
 
 process.stdout.write(rows.join('\n') + '\n');

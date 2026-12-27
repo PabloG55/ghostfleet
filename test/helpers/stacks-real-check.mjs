@@ -5,6 +5,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 const WEB = new URL('../../web/', import.meta.url).pathname;
 export async function realStackChecks(shots = '', web = WEB) {
   const rows = [], errors = [];
@@ -12,7 +13,7 @@ export async function realStackChecks(shots = '', web = WEB) {
   const server = await serveDir(web);
   let b;
   try {
-    b = await launch({ width:1280, height:900, scale:2 });
+    b = await wholeApp(launch({ width:1280, height:900, scale:2 }));
     b.onEvent((m,p)=>{if(m==='Runtime.exceptionThrown') errors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text);});
     const until = async (fn,...args) => {
       for(let i=0;i<150;i++) { const r=await b.evaluate(fn,...args); if(r) return r; await sleep(100); }

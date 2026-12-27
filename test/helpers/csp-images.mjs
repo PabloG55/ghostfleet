@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const BASE = String(process.argv[2] || '').replace(/\/$/, '');
 const SHOTS = process.env.CSP_SHOTS || '';
@@ -49,7 +50,7 @@ const save = (name, data) => { fs.mkdirSync(SHOTS, { recursive: true }); fs.writ
 
 try {
   if (!BASE) throw new Error('usage: csp-images.mjs <base>');
-  b = await launch({ width: 1280, height: 800, scale: 2, mobile: false, cspRow: false });
+  b = await wholeApp(launch({ width: 1280, height: 800, scale: 2, mobile: false, cspRow: false }));
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') errors.push((p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || '').split('\n')[0]);
   });

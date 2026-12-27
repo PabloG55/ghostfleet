@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const wi = process.argv.indexOf('--web');
@@ -77,7 +78,7 @@ const MOUSE = ['--blink-settings=primaryPointerType=4,availablePointerTypes=4,pr
 
 let b = null, srv = null;
 const start = async (opts) => {
-  try { b = await launch(opts); }
+  try { b = await wholeApp(launch(opts)); }
   catch (e) {
     if (/no chrome/i.test(String(e && e.message))) { skipGroup('what a person reaches for', 'no chrome to reach in'); done(0); }
     throw e;

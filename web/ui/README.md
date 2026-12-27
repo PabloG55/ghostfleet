@@ -172,13 +172,13 @@ page the server behind an app does not have (`offers(view)` false, or an adapter
 `member` the page needs) has no link, and its address says so. The team app adds its own:
 `#/admin/…`.
 
-Above the routes sits the app the person chose (`mode.jsx`, docs/ghosts.md). The adapter's
-`uiMode()` answers `{ mode, ask }`, and only `ask: true` puts the chooser up, so a server that
-predates the choice opens the app as it always did. While that answer is out nothing is drawn, and
-after five seconds the page says the computer isn't answering, with Try again (`late.jsx`); only an
-answer opens an app from there. In Ghosts-only (`mode: 'ghosts'`) the
-sidebar has Ghosts and Settings only, and `ghostsOnlyRoute` sends every other address to
-`#/ghosts`.
+Above the routes sits the app the person uses (`mode.jsx`, docs/ghosts.md): Ghosts until they switch
+(`lib/ui-mode.mjs`). The adapter's `uiMode()` answers `{ mode, chosen }`. While that answer is out
+nothing is drawn; a read that fails, or five seconds with no answer, opens the app this browser showed
+last for `uiModeFor()`, else Ghosts, as a guess (`guess: true`) that the answer then settles. On a
+guess nothing is written, no first ghost is made and the address is left as it was asked for. In
+Ghosts-only (`mode: 'ghosts'`) the sidebar has the ghosts, the way to the projects for somebody who
+has any (`ToFleet`) and Settings, and `ghostsOnlyRoute` sends every other address to `#/ghosts`.
 
 ## Back and the history
 
@@ -355,8 +355,9 @@ same names the apps show.
 | `runAutomation(id)` | → `{ ok, running?, text? }` | Run now; phone requests the same passkey as save when required | `POST /api/automations/run` |
 | `automationAI(messages, draft)` | → `{ reply, automation? }` | Build a reviewable draft in the editor | `POST /api/automations/draft` |
 | `automationsSeen()` | optional, → promise | Mark daemon notices seen; the team uses the shared local seen timestamp | `POST /api/automations/seen` |
-| `uiMode()` | → `{ mode: 'ghostfleet' \| 'ghosts' \| null, ask }` | Which app opens; `ask: true` shows the chooser | `GET /api/ui-mode` (team: `GET /api/me`, the user's `uiMode`) |
-| `setUiMode(mode)` | → `{ ok }` | The chooser's and Settings' choice, kept by the server | `POST /api/ui-mode` |
+| `uiMode()` | → `{ mode: 'ghostfleet' \| 'ghosts', chosen }` | Which app opens, and whether the person picked it or it is the default. A `mode` of null (a server from before the default) is the default; a 404 is a server from before Ghosts | `GET /api/ui-mode` (team: `GET /api/me`, the user's `uiMode`) |
+| `setUiMode(mode)` | → `{ ok }` | The person's choice, from Settings or from the row at the foot of the ghosts' menu, kept by the server | `POST /api/ui-mode` |
+| `uiModeFor()` | optional, → string | Whose choice it is, a machine or an account: what this browser showed last is kept by it. Empty, or without it, nothing is kept | none |
 | `ghosts()` | optional, → `{ project, home, max, automations, ghosts: [{ name, slug, color, role, principal, created, heartbeat, routines, status, age, msg, card, setup?, asks?, holds?, signin?, sms? }] }` | The Ghosts roster, and from its last five what waits on the owner (`ghost-waits.js`; `sms` is `{ at }`, a text being waited for); an adapter without it has no Ghosts page (the team's, unless an admin on a real fleet) | `GET /api/ghosts` |
 | `ghostVerb(verb, body)` | → `{ ok, ghost?, text? }` | `new`, `edit`, `principal`, `heartbeat`, `routine-add`, `routine-remove`, `start`, `remove`, `computer` (Use this computer, `{slug, on}`); the phone asks for the passkey for `new`, `remove` and turning `computer` on | `POST /api/ghosts/<verb>` |
 | `passkeySetup` | optional, `{ able(), prepare(), ready(), make() }` | A passkey for this computer's own app: `prepare` opens the one-use window and fetches its challenge before the tap, `make` creates and registers the passkey inside it. A switch turned on there with none rejects with `needs: 'passkey-setup'`, which opens the sheet | `POST /api/desk-enrol`, then `/api/auth/register` |

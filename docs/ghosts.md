@@ -42,19 +42,52 @@ composer. If the trust dialog shows anyway, the start fails at once: the session
 the message says what was seen and how to trust the folder by hand. `fleet-ghost new` then exits 1
 and says the ghost was made but did not start.
 
-## Choosing the app at sign-in
+## Which app opens
 
-The first time someone passes the lock, a card asks which app they want:
+The app opens in **Ghosts** for everyone who has not chosen otherwise, with projects or without. It
+is Ghosts and Settings and nothing else, and every other address lands on Ghosts, a fleet link
+someone sent them and a deep link from a notification included (what is said there is below). On a desk there is no sidebar,
+because it would hold one link to the page already open. Settings is the gear in the Ghosts header,
+and it leads back with "← Ghosts". A phone keeps its menu.
 
-- **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar;
-- **Ghosts**, where the app is only Ghosts and Settings, and every other address lands on Ghosts.
-  That includes a fleet link someone sent them and a deep link from a notification. On a desk
-  there is no sidebar, because it would hold one link to the page already open. Settings is the
-  gear in the Ghosts header, and it leads back with "← Ghosts". A phone keeps its menu.
+The other one is **Ghostfleet**, the whole fleet, where Ghosts is one more page in the sidebar.
+Nobody is asked which; there are two ways from one to the other:
 
-The choice is kept on the server, not in the browser, so every device and every reload opens the
-same app. On `fleet-serve` it is the owner's, in `~/.config/ghostfleet/ui-mode` (`ghostfleet` or
-`ghosts`). In the team app it is kept per user, on their account. Settings → App changes it.
+- whoever has projects sees **Your projects and their work** at the foot of the ghosts' list, and of
+  the phone's menu. One press opens the whole app and says that Settings leads back. Whoever has only
+  ghosts has no such row: the project the ghosts themselves live in is none of theirs, and the server
+  marks it in its list (`ghosts: true` in `/api/projects`).
+- **Settings → View** has both, "Only your ghosts" and "Everything", for everybody.
+
+What the projects have to say still reaches whoever has them, in Ghosts:
+
+- a push about a session that waits for an OK opens the request over the ghosts, or over the chat that
+  was open. It is answered there, and nothing is chosen by answering;
+- any other address into the fleet, a link or a push about the queue, opens Ghosts with a small dialog
+  over the page they were on: "This is in your projects". **Open it** switches to the whole app and goes to that page; **Stay here**
+  does neither. It does not come back by itself, a reload included; the same link pressed again asks again;
+- **Your projects and their work** carries the number of sessions that wait for an OK, a ghost's own not
+  among them.
+
+An address of a ghost's own session opens its chat. Whoever has only ghosts sees none of the three.
+
+Either one is the person's choice from then on, and the server keeps it, not the browser, so every
+device and every reload opens the same app. On `fleet-serve` it is the owner's, in
+`~/.config/ghostfleet/ui-mode` (`ghostfleet` or `ghosts`). In the team app it is kept per user, on
+their account, and somebody whose account may not have ghosts has the whole app and no switch. An
+admin there keeps Administration beside Ghosts, and Settings is where they sign out on a wide screen.
+
+**Not having chosen is not a choice.** Nothing is written until the person switches: the file is not
+there, and the account's `uiMode` is null. The default is in one place, `lib/ui-mode.mjs`, and
+`GET /api/ui-mode` answers both halves, `{ mode, chosen }`: the app to open, and whether somebody
+picked it.
+
+**When the server does not say,** the app is not held back for it. A read that fails, or that has had
+no answer for five seconds, opens the app this browser showed last for that machine (or that
+account), and Ghosts where it has shown none: never the whole fleet on a guess. The server is asked
+again every five seconds until it answers, and its answer is then the app. Until it has answered,
+nothing is decided for the person: the address they asked for is kept, and no first ghost is made. A
+server with no such address (404) is older than Ghosts, so it is Ghostfleet.
 
 ## Making a ghost: its introduction
 
@@ -127,6 +160,21 @@ with the next call after you make it a ghost and ends when you turn it back.
 - **If agents may approve tool calls** is on for its project, another agent there can answer this question too.
 - **If you moved the ghosts** with `CLAUDE_FLEET_GHOSTS_HOME`, set it where your sessions start as well as for
   `fleet-serve`. A session that does not have it looks in `~/ghosts` and does not know that it is one.
+
+**From a paired computer.** It is listed there too, under the computer it runs on, when both the ghosts and its
+own project are shared with that one (`fleet-project`'s pair setting). Its project kept from paired computers takes
+it off their list, and nothing there says it exists. What works on it from there is what already works on any
+session of a shared project:
+
+| From the other computer | |
+|---|---|
+| Read its conversation, write to it, send a photo or a file, wake or reopen it | Yes |
+| **Stop** its turn | No: a project's session is not stopped across, so there is no button |
+| Answer Claude's own question, the one before a payment included | No: it can be read there, and it says which computer to answer it on |
+| Change its name or color, turn it back, make another one | No, only on the computer it runs on |
+
+Both computers need this version. One from before it is told nothing of the session, since it would have opened
+the wrong chat.
 
 ## What the owner sees
 
@@ -218,8 +266,8 @@ it stops and leaves the list, and its folder is set aside, not deleted.
 
 In Ghosts-only the app is called **Ghosts**: in the header, the drawer and the tab. On a phone the
 ≡ sits in the ghost's own header row, left of its ship, and opens the drawer: each ghost with its
-ship, its name and its state in a word, then **New ghost**, and **Settings** at the foot. Tapping a
-ghost opens its chat and closes the drawer. There is no row with a way back above it.
+ship, its name and its state in a word, then **New ghost**, and at the foot the way to the projects,
+if there are any, and **Settings**. Tapping a ghost opens its chat and closes the drawer. There is no row with a way back above it.
 
 **Settings** in Ghosts-only keeps the language, the app switch, the ghosts' **Keys** and
 notifications, which read "Tell this device when a ghost needs you". The session, the fleet
@@ -886,8 +934,10 @@ guard ever reads one: with "you may pay without asking" written into the file by
 for you.
 
 **You are told once a day, from 08:00**, and only when something changed: one card in its chat, in the language
-you write in, with **Keep** and **Undo** on each lesson, and the push a ghost's answer sends. Where Telegram is
-set up, one line there says there is something to look at, and not what.
+you write in, with **Keep** and **Undo** on each lesson, and the push a ghost's answer sends, also to a phone
+subscribed only on a paired computer the ghosts are shared with. It rings once, near the time it was told, also
+when `fleet-serve` was restarted just then ([docs/mobile.md](mobile.md#what-began-while-nobody-looked)). Where
+Telegram is set up, one line there says there is something to look at, and not what.
 
 **New for 7 days, and put away when it is not wanted.** A lesson is in use at once and marked new. If you say
 otherwise, it is put away at the next reading. One that nothing you asked for needed in 60 days is put away too,
@@ -1003,7 +1053,6 @@ This is the first slice. Still to come:
 
 - a ghost **asking a session that is a ghost** and getting only its answer, with your yes. Until then nothing
   stops another ghost with Use this computer on from reading that session's files, as it could before;
-- a session that is a ghost **on a paired computer**: the other computer is told nothing of it yet;
 - a way to hand a ghost a key it did not ask for;
 - **connections** to mail, calendar and the like;
 - a **library of guides** a ghost can be handed;

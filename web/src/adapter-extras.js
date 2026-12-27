@@ -116,6 +116,8 @@ export const adapterExtras = {
   // so those ask for the passkey first, inside the tap, before anything is awaited.
   uiMode: api.getUiMode,
   setUiMode: api.setUiMode,
+  // Whose choice it is, for what this browser remembers of it: the machine this page talks to.
+  uiModeFor: () => (api.mode() === 'server' ? api.baseUrl() : ''),
   ghosts: () => { tellLang(); return api.getGhosts(); },
   ghostSessions: api.getGhostSessions,
   saveLang: (l) => tellLang(l),

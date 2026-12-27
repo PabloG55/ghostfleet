@@ -426,6 +426,9 @@ The same client opens on the Mac without Tailscale: `ghostfleet web` (or `fleet-
 opens `http://localhost:<port>` in the default browser. It starts nothing; if `fleet-serve`
 is not running, it says so and prints the command that starts it.
 
+What opens, there and on the phone, is Ghosts until you switch to the whole app
+([docs/ghosts.md](ghosts.md)): the screens this document describes are the whole app's.
+
 `fleet-serve` listens on **`127.0.0.1`** on the same port, beside its tailnet address.
 Nothing about the tailnet listener changes, and the phone sees no difference.
 
@@ -1467,7 +1470,9 @@ LAN-only and does not help from a café.
 > (`command`, `edit`, `fetch`, `mcp`, `tool`), never the command: that is in the dialog the tap
 > opens, `GET /api/asks` on the first page (`web/ui/asks.jsx`). The page shows one line at the foot
 > of the sea; the line, or the push, opens the app's own dialog (a modal on a desk, a bottom sheet
-> on a phone), which draws each dialog with the chat's own card: the command alone in its box, and above it, in plain words, why it is asked (the prompt's `parts`, which `lib/permission-dialog.mjs` reads apart; a line it cannot place stays on the card). Approve and Deny are `fleet_answer` with the dialog's fingerprint, so a tap
+> on a phone), which draws each dialog with the chat's own card: the command alone in its box, and above it, in plain words, why it is asked (the prompt's `parts`, which `lib/permission-dialog.mjs` reads apart; a line it cannot place stays on the card).
+> Somebody in Ghosts who has projects gets the same dialog over their ghosts, with no line ([Which app opens](ghosts.md#which-app-opens)).
+> Approve and Deny are `fleet_answer` with the dialog's fingerprint, so a tap
 > whose dialog was answered at the desk or replaced since is refused (409, nothing typed) and
 > the card is read again. The list is not a pairing read and a session's tools cannot reach it:
 > `fleet_answer` does not cross a pairing, and an agent has no business holding the list of what
@@ -1614,17 +1619,20 @@ with an older one, a machine says and hears what it did before: nothing new, and
 **State crosses, not events.** The push watch already asks each paired machine for its sign-ins. To that
 reader alone, `/api/logins` now also answers with:
 
-- `push.sessions`: project, session name, status word, and whether it is a ghost;
-- `push.leads`: for each lead, one digest for each item that waits on the owner;
+- `push.sessions`: project, session name, status word, whether it is a ghost, and for one that needs him how many
+  seconds ago that began;
+- `push.leads`: for each lead, one digest for each item that waits on the owner, and how long each has;
 - `push.asks`: for each permission dialog, where it is, a digest, and whether its lead was told;
+- `push.told`: for each ghost whose morning summary of what it learned was told in the last ten minutes, which
+  ghost and a digest. It rings once, as that ghost's answer;
 - `rings`: the devices that machine rings itself, below.
 
 A digest says "the same one as before" and nothing else. No text, command or tool name crosses. The machine
 with the subscription runs the rules of this section over those rows as over its own, so the desk, the quiet
 window, the burst, the workers' switch and "already answered" count for them too. Its first look at a machine
 is a baseline. A machine that does not answer has said nothing: its last state is kept, and nothing rings
-again when it is back, which this machine notices within ten seconds. A session that started meanwhile and
-already waits by then does not ring: it is seen for the first time, as after a restart of `fleet-serve`.
+again when it is back, which this machine notices within ten seconds. What began to wait there meanwhile
+rings then: [below](#what-began-while-nobody-looked).
 
 **Not read is not nothing.** When that machine cannot read its own sessions, its dialogs or its ghosts just
 now, the answer says so in `unread`, one word for each and never whose or why, and the other machine keeps
@@ -1644,7 +1652,7 @@ minute after, and then every five minutes.
 - **Read on its own machine only:** a ghost that crashed, a ghost that lost its sign-in, and a wake that
   never reached a lead. A phone that should ring for those is subscribed on that machine.
 - What comes in is checked field by field, and a row that is not exactly one is dropped. The lists end at
-  500 sessions, 100 leads with 100 items each, 100 dialogs and 40 devices.
+  500 sessions, 100 leads with 100 items each, 100 dialogs, 100 summaries and 40 devices.
 
 **A phone subscribed on both machines is told once**, by the machine it happened on. Each names in `rings`
 the devices it would really send to, and the other leaves those out for that machine's events. When in
@@ -1663,6 +1671,43 @@ doubt, the phone rings twice; it is never left out:
   silent keeps its word for those two minutes; if it is still silent then, the event is sent from here.
 - **A third machine** paired with both does not know which of them rings, so both do. The three alerts a
   ghost may have side by side are counted by each machine for itself.
+
+### What began while nobody looked
+
+`fleet-serve` stops: an update, a reboot, a night with the machine off. A paired machine goes away, or the
+laptop sleeps. **A wait is news when it began after this machine last looked**, however long that was
+(`lib/push-state.mjs`). So an install rings for the session that stopped on a question in between, once,
+and for none he was told about.
+
+**What it knew is kept in one file**, `serve-push-state.json` (0600, beside `serve.json`): the last status of
+each session, digests and ids of what already rang (a lead's items, permission dialogs, sign-ins, secrets, a
+ghost's requests, what a ghost learned), what the desk is holding, and when each machine was last read. Names,
+status words, ids and times: never a text, a question or a command, and a device by its digest. It is written
+when any of that changes, and once a minute, always after the push it is about was sent or held: a stop in
+between rings once more and never leaves him without. With no device subscribed there is no file.
+
+| After a gap | |
+|---|---|
+| A status that changed | Rings as it would have |
+| A session, or a lead's first item, that was not there | Rings when its record is not older than the last look |
+| A session that waited then too | Rings when its record is of a later wait |
+| Held at the desk before | Still held, and rings when he leaves if it still waits. The gap does not count in its ten minutes |
+| An answer, what a ghost learned, or an account that was switched | Rings after a short gap. After more than ten minutes only what still waits does |
+
+- **All of it is one push**, "10 sessions need you", as whatever one look finds is.
+- **Nothing drops it.** A phone that polls is quiet about what happens in front of it, but nothing says that what
+  began while nobody looked was on the list it read. The burst window delays it. When the push reached nobody,
+  because a machine that has just started is not on the network yet, it is tried every half minute for ten minutes.
+- **A paired machine says how many seconds ago**, not when, so the two clocks need not agree. One with an older
+  version does not say it, and what is new there at first sight is a baseline.
+- **A reminder is no new wait.** A minute into a dialog Claude reminds, and that writes the session's record again.
+  The mod's own note in it says when the dialog came up, and that is the time that counts. A session without the
+  mod has only the time of its record.
+- **A session first seen with its turn over does not ring.** Claude's reminder that it is idle writes that record
+  again, so its date does not say when it answered.
+- **A file that is torn, from another version or not readable** is said once in `serve.log`, and is a first look:
+  the sessions, items and dialogs that wait are a baseline. What never had one (a sign-in, a secret, a ghost that
+  crashed) rings once, as at the first start with this version. It never keeps `fleet-serve` from starting.
 
 ## 10. What this does not do
 

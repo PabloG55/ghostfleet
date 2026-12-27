@@ -130,6 +130,7 @@ is('a need-you that is working again is', true, pushResolved(need, 'working'));
 is('an answer still sitting there is not', false, pushResolved(ans, 'ready'));
 is('an answer replied to (working again) is', true, pushResolved(ans, 'working'));
 is('a session that is gone is', true, pushResolved(ans, undefined));
+is('what a ghost learned is told whether it sleeps or works', [false, false], [undefined, 'working'].map(s => pushResolved({ ...ans, told: true }, s)));
 
 // 6. expired: ten minutes at the Mac and it is dropped, even when he then leaves
 let r6 = holdStep(r2.held, { ...base, events: [], here: false, now: 1000 + 600 });
