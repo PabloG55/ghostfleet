@@ -396,7 +396,9 @@ It cannot tell which route a record is for.
       opens it has its turn and does not make up for the time. A `bye` passes a shut window. A phone that
       pings and has taken nothing for 45 seconds, with something on its way, is let go.
     - *What it costs:* half a megabyte for each trip there and back, so one session gets about 4 MB/s at
-      60 ms, 2.5 at 150 and 1.4 at 300, however fast the line is.
+      60 ms, 2.5 at 150 and 1.4 at 300, however fast the line is. The way there and back is the shortest
+      the session has seen, so a line that gets much longer during a session slows a large answer until
+      the next connection.
     - *Either end may be older.* A page that never says it has no window, as before. A machine that does not
       know the number answers it like any `ping`, and the page then stops saying it.
 - **An older page, or an older machine.** Neither has the unsafe answer left:

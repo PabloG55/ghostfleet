@@ -9,7 +9,8 @@
 // answer, a bye that waits or is not the last, the beat put in when the record is queued, the pongs not
 // counted, the pace taken from the first bytes, never lowered or lowered by a quiet minute, a session's
 // share and its most, a write said to be done at once, a terminal that is never stopped, what has had its
-// turn kept for ever, and a limit under what goes by between two pings.
+// turn kept for ever, a limit under what goes by between two pings, a phone's words kept each, or for as
+// long as it makes its way there and back, and its pings after a long answer read as a slower line.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -294,6 +295,28 @@ test('a phone\'s window is what it takes in half a second and on the way: 64 KB 
       t += 60000; film(q, a, 'film', 100); await q.all(); t += far + 2 * REC / kbs; q.up.took(a, a.sent - a.flow.flying + 2 * REC);
       assert.ok(a.flow.most >= most * 0.9, `${kbs} KB/s in a long answer after a quiet minute: ${Math.round(a.flow.most)}`);
     }
+  } finally { performance.now = real; }
+});
+
+test('what a phone says without end costs no more for each time it says it', async () => {
+  const real = performance.now; let t = 0; performance.now = () => t;
+  try {
+    // It takes 40 seconds over its first bytes, so that the way there and back looks that long, and then says the same thousand times a second.
+    const q = queue(), a = q.session('a'); q.up.took(a, 0); film(q, a, 'film', 20); await q.all();
+    const n = a.flow.marks[0].to; t += 40000; q.up.took(a, n); assert.ok(a.flow.near >= 40000, `${a.flow.near} ms there and back`);
+    for (let i = 0; i < 60000; i++) { t += 1; q.up.took(a, n); if (i % 5000 === 0) await settle(); }
+    assert.ok(a.flow.heard.length < 600, `${a.flow.heard.length} of its words are kept`);
+  } finally { performance.now = real; }
+});
+
+test('what a phone says once it has everything is no slower line', async () => {
+  const real = performance.now; let t = 0; performance.now = () => t;
+  try {
+    const q = queue({ sessionMost: Infinity }), a = q.session('a'); q.up.took(a, 0); film(q, a, 'film', 200); await q.all();
+    while (a.flow.flying) { t += 40; q.up.took(a, Math.min(a.sent, a.flow.back + 40 * 1000)); await q.all(); }       // 1 MB a second
+    const most = a.flow.most; assert.ok(most > 400e3, `${most}`);
+    for (let i = 0; i < 4; i++) { t += 15000; q.up.took(a, a.sent); }
+    assert.equal(a.flow.most, most, 'its pings while nothing is on its way');
   } finally { performance.now = real; }
 });
 
