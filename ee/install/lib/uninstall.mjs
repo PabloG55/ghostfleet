@@ -21,6 +21,19 @@ function script(ctx, rel) {
 }
 const lines = (s) => s.split('\n').map((l) => l.trim()).filter(Boolean);
 
+// A space whose container and network are gone and whose volume stays is what the provisioner calls `archived`,
+// and `start` makes the rest of it anew. Left as `running` nobody would start it: its person waited for ever after the
+// next install. → the new text, or null when there is nothing to put away.
+function putAway(text) {
+  const list = JSON.parse(text);
+  let n = 0;
+  for (const s of Object.values(list.spaces || {})) {
+    if (s.state === 'archived') continue;
+    Object.assign(s, { state: 'archived', archivedAt: Date.now() }); delete s.stuck; delete s.gaveUp; n++;
+  }
+  return n ? JSON.stringify(list, null, 2) : null;
+}
+
 export function survey(ctx) {
   const { sys, docker } = ctx;
   const d = (args) => (docker ? sys.run(docker, args) : { status: 1, stdout: '' });
@@ -121,6 +134,13 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
       if (r.status !== 0) ctx.out(`    (kept ${ref}: ${(r.stderr || '').trim().split('\n')[0]})`);
     }));
   }
+
+  // The provisioner has stopped by now, so nobody writes over it, and the containers are gone.
+  if (keepData && docker && sys.exists(P.provList)) steps.push(step('docker', `${P.provList}: the spaces are put away, for the next install to bring back`, [['edit', P.provList]], async () => {
+    const own = sys.owner(P.provList), mode = sys.lstat(P.provList).mode & 0o777;
+    let text; try { text = putAway(sys.readText(P.provList)); } catch (e) { throw new Error(`${P.provList}: ${e.message}`); }
+    if (text) { sys.write(P.provList, text, mode); sys.chown(P.provList, own.uid, own.gid); }
+  }));
 
   if (sv.sandbox) {
     // Root's own copy put it there, and knows all of it: the release in use may be from before the timer.

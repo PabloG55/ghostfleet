@@ -724,6 +724,8 @@ npx ghostfleet-cli uninstall                # removes the units, the tables, the
                                             #   --keep-data keeps the volumes and GFW_DATA)
 ```
 
+After an uninstall with `--keep-data`, the next install brings each person's space back when they come in.
+
 `uninstall` takes the sandbox out of Docker's list and undoes the people's disk as well. With `--keep-data` the
 old disk's file stays, with a copy of everybody's files on it, and the last lines name it. `volumes.before`, which
 the disk's `--move` left, is never deleted for you: it holds the volumes of every program on that Docker.

@@ -381,6 +381,37 @@ test('the sandbox goes with the uninstall also when its script says it is not in
   assert.ok(!did(await runMain(main, plain, ['uninstall', '--yes'])).some((c) => /gvisor/.test(c)), 'and nothing is asked of a machine that never had one');
 });
 
+test('--keep-data: a space whose container goes is written down as put away, so the next install brings it back', async (t) => {
+  // The list said `running` of a container that was gone. Nobody starts a space that runs, so after the next install
+  // its person waited for ever, with all their files there.
+  const f = '/var/lib/ghostfleet-prov/spaces.json', made = async (name) => { const vm = await on(t, name, COMPANY); fs.mkdirSync(vm.sys.at('/var/lib/ghostfleet-prov'), { recursive: true }); return vm; };
+  const vm = await made('kept-list');
+  const spaces = { a: { uid: 20001, token: 'x', state: 'running', archivedAt: null, stuck: 5, gaveUp: true }, b: { uid: 20002, token: 'y', state: 'stopped', archivedAt: null }, c: { uid: 20003, token: 'z', state: 'archived', archivedAt: 1700000000000 } };
+  vm.sys.write(f, JSON.stringify({ nextUid: 20004, spaces }), 0o600); vm.sys.chown(f, 996, 995);
+  // On a real disk a file that is written again is root's.
+  const write = vm.sys.write; vm.sys.write = (p, ...rest) => { write(p, ...rest); if (p === f) vm.sys.chown(p, 0, 0); };
+  const before = Date.now(), un = await runMain(main, vm, ['uninstall', '--keep-data', '--yes']);
+  assert.equal(un.code, 0, un.err);
+  const now = JSON.parse(vm.sys.readText(f));
+  assert.deepEqual([now.nextUid, Object.values(now.spaces).map((s) => [s.uid, s.token, s.state, s.stuck, s.gaveUp])], [20004, [[20001, 'x', 'archived', undefined, undefined], [20002, 'y', 'archived', undefined, undefined], [20003, 'z', 'archived', undefined, undefined]]]);
+  assert.ok(now.spaces.a.archivedAt >= before && now.spaces.b.archivedAt >= before); assert.equal(now.spaces.c.archivedAt, 1700000000000, 'and the one put away before keeps its day');
+  // Still the provisioner's own, and nobody else's: each space's token is in it.
+  assert.deepEqual([vm.sys.owner(f), vm.sys.lstat(f).mode & 0o777], [{ uid: 996, gid: 995 }, 0o600]);
+  assert.ok(un.out.lastIndexOf('put away') > un.out.lastIndexOf('stop ghostfleet-provisioner'), 'after the program that writes it has stopped');
+
+  // With no Docker to ask, the containers are still there, and so is the word on them.
+  const deaf = await made('kept-deaf'); deaf.sys.write(f, JSON.stringify({ spaces: { a: { state: 'running' } } }), 0o600);
+  deaf.world.bins.docker = null; await runMain(main, deaf, ['uninstall', '--keep-data', '--yes']);
+  assert.equal(JSON.parse(deaf.sys.readText(f)).spaces.a.state, 'running');
+
+  const odd = await made('kept-odd'); odd.sys.write(f, 'not json', 0o600);
+  const r = await runMain(main, odd, ['uninstall', '--keep-data', '--yes']);
+  assert.equal(r.code, 1); assert.match(r.err, /spaces\.json/); assert.equal(odd.sys.readText(f), 'not json');
+  // Without --keep-data the list goes with the rest.
+  const all = await made('kept-none'); all.sys.write(f, JSON.stringify({ spaces }), 0o600);
+  assert.doesNotMatch((await runMain(main, all, ['uninstall', '--yes'])).out, /put away/); assert.equal(all.sys.exists(f), false);
+});
+
 test('the old disk of the files is not left behind unsaid', async (t) => {
   const again = async (name, flags) => {
     const vm = await on(t, name, COMPANY, { pkgRoot: hostPkg });

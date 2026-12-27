@@ -57,6 +57,7 @@ export const P = {
   journalConf: '/etc/systemd/journald.conf.d/ghostfleet.conf',
   dockerWalls: '/etc/systemd/system/docker.service.d/ghostfleet-walls.conf',
   provState: '/var/lib/ghostfleet-prov',
+  provList: '/var/lib/ghostfleet-prov/spaces.json',   // written by the provisioner: who has a space, and how it stands
   provRun: '/run/ghostfleet-prov',
   socket: '/run/ghostfleet-prov/provisioner.sock',
   units: '/etc/systemd/system',
