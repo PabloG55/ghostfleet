@@ -90,12 +90,12 @@ went to the end.
 as closed, in red, and as opened when it came back. Now nothing is said until it is known. The ghost ship stands at
 a project that is on the map, under its name: it used to stay over nothing once a project's last session closed.
 
+**A page that could not be read says why, in words.** Activity, the paired machines in Settings, Automations,
+Ghosts, a project's page, the Queue, held items, reviews, Status and Search printed what was thrown, such as
+"Failed to fetch". Each now says what it could not read and why, with a Try again button, and so do Stacks.
+
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
-
-**So do the other pages.** Activity, the paired machines in Settings, Automations, Ghosts, a project's page, the
-Queue, held items, reviews, Status and Search printed the same raw text. Each now says what it could not read and
-why, with a Try again button, and so do Stacks.
 
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
