@@ -23,7 +23,7 @@ const ROLE = words(['admin', 'member'], 'role');
 const DAY = 86400;
 export const day = (sec) => new Date(sec * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'long', year: 'numeric' });
 const when = (sec) => new Date(sec * 1000).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const PILL = { active: 'c-green', 'setting-up': 'c-yellow', stopped: 'c-grey', deactivated: 'c-grey' };
+const PILL = { active: 'c-green', 'setting-up': 'c-yellow', stopped: 'c-grey', deactivated: 'c-grey', stuck: 'c-red' };
 
 function Seg({ value, options, onPick, label }) {
   return (
@@ -92,7 +92,8 @@ function Editor({ ctx, u, retentionDays, onSaved, onCode }) {
   const self = u.id === ctx.me.id;
   const off = u.state === 'deactivated';
   const run = async (fn, ok) => {
-    try { await fn(); toast(ok, 'good'); onSaved(); } catch (x) { toast(x.message, 'bad'); }
+    try { await fn(); toast(ok, 'good'); } catch (x) { toast(x.message, 'bad'); }
+    onSaved();   // after a refusal too: an account can be closed although its space would not stop
   };
   const keepUntil = Math.floor(Date.now() / 1000) + retentionDays * DAY;
   return (
@@ -104,7 +105,12 @@ function Editor({ ctx, u, retentionDays, onSaved, onCode }) {
         <div class="grow"><h2>{u.name}{self ? <span class="muted"> · {t('settings.you')}</span> : null}</h2>
           <small class="muted">{t(`spaces.state.${u.state}`)}{u.created ? ` · ${t('spaces.people.joined', { date: day(u.created) })}` : ''}</small></div>
       </div>
-      <Numbers u={u} />
+      {/* Said of a closed account too: its space is still up, and the server cannot put it away until then. */}
+      {u.stuck ? <div class="stack">
+        <p>{t('spaces.stuck.admin')}</p>
+        <code class="temp-pw invite-link">sh /opt/ghostfleet/current/ee/ghosts-team/host/gvisor.sh end gfc-{u.id}</code>
+        <p class="muted small">{t('spaces.stuck.then')}</p>
+      </div> : <Numbers u={u} />}
       {off ? <p class="muted">{t('spaces.people.until', { date: day(u.until) })}</p> : (
         <div class="field"><span>{t('users.globalRole')}</span>
           <Seg label={t('users.globalRole')} value={u.role} options={ROLE}

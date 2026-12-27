@@ -399,8 +399,8 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   spaces.stop(userId)    → {state}               // deactivate, at once
   spaces.archive(userId) → {state, archivedAt}   // deactivate, after the stop
   spaces.remove(userId)  → {state:'absent'}      // delete now, or the retention sweep
-  spaces.status(userId)  → {state, archivedAt} | {state:'absent'}
-  spaces.list()          → [{id, state, archivedAt}]
+  spaces.status(userId)  → {state, archivedAt, stuck} | {state:'absent'}
+  spaces.list()          → [{id, state, archivedAt, stuck?}]
   spaces.gate(userId, path, {method, body})  → {status, json}   // /gate/login/*, /gate/usage
   spaces.relay(req, res, me, path, opts)     // a browser request → `me`'s gate, for `me` only
   spaces.route(req, res, url, me, deps)      // spaces mode's routes, after sign-in
@@ -410,10 +410,16 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/models`,
   `/api/attach`, and `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
   routes spaces mode adds are its own: `GET /api/space/state` answers
-  `{state: running|stopped|archived|absent, archivedAt, ready}`, where `ready` means the space's
+  `{state: running|stopped|archived|absent|stuck, archivedAt, ready}`, where `ready` means the space's
   gate answered its health check (on a first start that comes a few seconds after `running`,
   and it is what "Setting up your space…" waits on), and `/api/space/login/{start,code,status}`
   is Connect Claude. Neither carries the space's address or gate token.
+
+  **A space whose sandbox is dead** (`stuck`, the provisioner's word) runs as far as Docker knows, nothing in
+  it answers, and only root can end it. Every verb for it is a 503. So it is never said to start: the
+  person's page says that their ghosts are stopped and that it has to be mended on the server, and goes on
+  by itself when the space is back. In the app it is `failed` with `stuck: true`. Administration says **Down** and
+  shows the line that ends it. Nobody is told of it unasked: an admin sees it there and nowhere else.
 
   The relay takes the container from the **signed-in person**, never from the request: there is
   no parameter that names whose space. A deactivated person has no login, so no relay.
@@ -494,7 +500,8 @@ the first address that is not one. Unlisted, everyone behind that proxy shares o
   are dropped, its passkeys stop being accepted, `spaces.stop`, then `spaces.archive`. The data
   is kept for `GFW_RETENTION_DAYS` (30 by default), and the sheet says until when. This is the way to
   close a space. On a server for people it is kept at least 30 days, whatever that setting says, since
-  their privacy page says so.
+  their privacy page says so. If the space cannot be stopped the person is out all the same, the admin
+  is told, and the server tries again every minute until it is put away.
 - **Reactivate** within the window: `spaces.start` brings the container back from the kept
   volume.
 - **Delete now** (only for somebody already deactivated, and a confirm sheet where the admin types the
@@ -503,7 +510,8 @@ the first address that is not one. Unlisted, everyone behind that proxy shares o
 - **Leaving by oneself.** Settings → **Delete my account**, one confirmation and the passkey: the
   container, the volume, the passkeys, the sign-ins, the relay's record of the space and the account, at
   once and with no window. Each step is written down before it is done, so a restart goes on with it. The
-  only admin cannot. In the app its own Settings have it, and `/delete` is a page that says how and does
+  only admin cannot. A space that cannot be removed keeps its account, and the page says that nothing was
+  deleted. In the app its own Settings have it, and `/delete` is a page that says how and does
   it with no app at all.
 - **The sweep** runs hourly: every archived space older than the window is removed, one audit row
   each. Its clock is a parameter, which is how a row proves it.

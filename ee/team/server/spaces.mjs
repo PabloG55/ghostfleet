@@ -14,6 +14,9 @@ import { createClient } from '../../ghosts-team/provisioner/client.mjs';
 import { ID_RE, GATE_PORT } from '../../ghosts-team/provisioner/spec.mjs';
 
 const fail = (status, text) => Object.assign(new Error(text), { status });
+// A space whose sandbox is dead (`stuck`, the provisioner's word): Docker says that it runs, nothing in it
+// answers, and only root on that machine can end it. It is not one that starts, and waiting is no use.
+const stuck = () => Object.assign(fail(503, 'your ghosts are stopped by a failure on the server, which has to be mended there'), { state: 'stuck' });
 
 // Paths of the single-person Ghosts API that go through as they are, to the person's own
 // fleet-serve (the gate allowlists the same set again on the other side).
@@ -52,6 +55,7 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     if (typeof id !== 'string' || !ID_RE.test(id)) throw fail(400, 'not a space id');
     const r = await prov.call(verb, id);
     if (verb !== 'status' && verb !== 'list') targets.delete(id);
+    if (r.status === 503) throw stuck();
     if (r.status >= 400) throw fail(r.status === 404 ? 404 : r.status === 409 ? 409 : 502, (r.json && r.json.text) || `provisioner answered ${r.status}`);
     return r.json;
   };
@@ -60,6 +64,7 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     const t = targets.get(id);
     if (!fresh && t && now() - t.at < TTL) return t;
     const s = await ask('status', id);
+    if (s.stuck) throw stuck();
     if (s.state !== 'running' || !s.address || !s.gateToken)
       throw Object.assign(fail(503, s.state === 'running' ? 'your space is starting' : 'your space is not running'), { state: s.state });
     // The provisioner states the gate's whole endpoint, `ip:port`.
@@ -110,7 +115,7 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     async archive(id) { const r = await ask('archive', id); return { state: r.state, archivedAt: r.archivedAt }; },
     async remove(id) { const r = await ask('delete', id); return { state: r.state }; },
     async status(id) {
-      try { const r = await ask('status', id); return { state: r.state, archivedAt: r.archivedAt || null }; }
+      try { const r = await ask('status', id); return { state: r.state, archivedAt: r.archivedAt || null, stuck: r.stuck || null }; }
       catch (e) { if (e.status === 404) return { state: 'absent' }; throw e; }
     },
     async list() { const r = await prov.call('list'); if (r.status !== 200) throw fail(502, 'provisioner list failed'); return r.json.spaces; },
@@ -158,11 +163,11 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
       if (p === '/api/space/state' && req.method === 'GET') {
         const s = await api.status(me.id);
         let ready = false;
-        if (s.state === 'running') {
+        if (s.state === 'running' && !s.stuck) {
           try { ready = (await withTarget(me.id, (t) => toGate(t, 'GET', '/api/health', null, { collect: true }))).status === 200; }
           catch {}
         }
-        deps.send(res, 200, { ok: true, state: s.state, archivedAt: s.archivedAt || null, ready });
+        deps.send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state, archivedAt: s.archivedAt || null, ready });
         return true;
       }
 

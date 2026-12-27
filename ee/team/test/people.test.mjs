@@ -270,7 +270,7 @@ test("the admin's people answer is numbers and states: no ghost name, message, f
   const r = await s.call('GET', '/api/admin/people', undefined, admin);
   assert.equal(r.status, 200);
   for (const junk of [...Object.values(JUNK), 'notes/plan.md']) assert.ok(!r.text.includes(junk), `the answer carried ${junk}`);
-  const KEYS = ['id', 'name', 'color', 'role', 'state', 'until', 'tokensToday', 'tokensMonth', 'cap', 'created', 'lastActive'].sort();
+  const KEYS = ['id', 'name', 'color', 'role', 'state', 'stuck', 'until', 'tokensToday', 'tokensMonth', 'cap', 'created', 'lastActive'].sort();
   for (const p of r.body.people) {
     assert.deepEqual(Object.keys(p).sort(), KEYS);
     for (const k of ['tokensToday', 'tokensMonth', 'lastActive']) assert.equal(typeof p[k], 'number', k);
@@ -398,7 +398,7 @@ test('usage numbers: UTC days, this month only, and nothing but numbers', () => 
 });
 
 // ── in-process: the clock is the row's ──────────────────────────────────────────────────────
-function unit(t, { days = 30, hosted = false } = {}) {
+function unit(t, { days = 30, hosted = false, lateMs } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-people-unit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   let now = Date.UTC(2026, 11, 1) ;
@@ -414,7 +414,7 @@ function unit(t, { days = 30, hosted = false } = {}) {
   const license = createLicense({ dir: root, users: () => store.list, readJson, writeJson, audit: (r) => audit.push(r), httpErr, clock: () => new Date(now) });
   // Enough of a request for route() in process: `as` is who is signed in, and send() keeps the answer.
   let as = null;
-  const people = createPeople({ dir: root, store, spaces, clock, audit: (r) => audit.push(r), license, origin: ORIGIN, retentionDays: days, hosted, activity: { drop() {} },
+  const people = createPeople({ dir: root, store, spaces, clock, audit: (r) => audit.push(r), license, origin: ORIGIN, retentionDays: days, hosted, lateMs, activity: { drop() {} },
     dropLogins: (id) => seq.push(['dropLogins', store.find(id)?.disabled ?? null]), httpErr, readJson, writeJson,
     whoIs: () => (as ? { user: as } : null), asUser: () => {}, body: async () => ({}), send: (res, status, json) => { res.status = status; res.json = json; } });
   const get = async (user, p) => { as = user; const res = {}; await people.route({ method: 'GET', headers: {} }, res, new URL(p, ORIGIN), { ip: '127.0.0.1' }); return res; };
@@ -458,6 +458,41 @@ test("the setting-up screen starts a live person's stopped space, at most every 
   r = await u.get(lee, '/api/me/space');
   assert.equal(r.json.state, 'deactivated');
   assert.deepEqual(starts(), ['sam-rivera', 'sam-rivera'], 'a deactivated space is not started');
+});
+
+// Closed is closed for the person at once. The space behind it is another matter, and until it is stopped
+// their ghosts and the phone paired with it go on.
+test('an account closed while its space cannot be stopped: said, and tried until it is', async (t) => {
+  const u = unit(t, { lateMs: 20 }), admin = await u.add('admin', 'admin'), sam = await u.add('sam-rivera'), lee = await u.add('toolbox');
+  const stop = u.spaces.stop; let dead = true, tries = 0;
+  u.spaces.stop = async (id) => { tries++; if (dead) throw Object.assign(new Error('its sandbox is dead'), { status: 503, state: 'stuck' }); return stop(id); };
+  const until = async (what, fn) => { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`waited 2 s for ${what}`); };
+  await assert.rejects(u.people.deactivate(admin, sam), (e) => e.status === 502 && /account is closed, but its space/.test(e.message));
+  await assert.rejects(u.people.deactivate(admin, lee));
+  assert.equal(sam.disabled, true, 'the person is out');
+  await until('it to be tried again, by itself', () => tries > 5);
+  assert.equal((await u.spaces.status('sam-rivera')).state, 'running');
+  // Opened again before it could be stopped: nothing is to be stopped any more.
+  await u.people.reactivate(admin, lee);
+  const day = sam.deactivatedAt;
+  u.tick(3); dead = false;
+  await until('the space to be put away', async () => (await u.spaces.status('sam-rivera')).state === 'archived');
+  assert.equal((await u.spaces.status('toolbox')).state, 'running');
+  assert.equal(sam.deactivatedAt, day, 'the days are counted from when it was closed');
+  const n = tries; await new Promise((r) => setTimeout(r, 100));
+  assert.equal(tries, n, 'and then it is left alone');
+});
+
+test('retention: a space that will not go keeps its account, so that it is not left behind with nobody\'s name', async (t) => {
+  const u = unit(t), admin = await u.add('admin', 'admin'), sam = await u.add('sam-rivera'); let dead = true;
+  for (const op of ['stop', 'remove']) { const f = u.spaces[op]; u.spaces[op] = async (id) => { if (dead) throw Object.assign(new Error('its sandbox is dead'), { status: 503, state: 'stuck' }); return f(id); }; }
+  await assert.rejects(u.people.deactivate(admin, sam));
+  u.tick(31);
+  assert.deepEqual(await u.people.sweep(), []);
+  assert.ok(u.store.find('sam-rivera'));
+  dead = false;
+  assert.deepEqual(await u.people.sweep(), ['sam-rivera']);
+  assert.equal(u.spaces.all.has('sam-rivera'), false);
 });
 
 test('retention: day 29 keeps, day 31 removes, one audit row', async (t) => {

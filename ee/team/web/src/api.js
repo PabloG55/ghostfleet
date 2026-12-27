@@ -12,8 +12,10 @@ async function call(method, path, body) {
   let j = null;
   try { j = await res.json(); } catch {}
   if (!res.ok || (j && j.ok === false)) {
-    const e = new Error((j && j.text) || `error ${res.status}`);
+    const stuck = j?.state === 'stuck';   // the space is dead (server/spaces.mjs): main.jsx says so
+    const e = new Error(stuck ? t('spaces.stuck.now') : (j && j.text) || `error ${res.status}`);
     e.status = res.status; e.body = j;
+    if (stuck) dispatchEvent(new Event('gfw:stuck'));
     throw e;
   }
   return j;

@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spacesServer } from './helpers/spaces-rig.mjs';
+import { fakeProvisioner } from '../../ghosts-team/test/fake-provisioner.mjs';
 import { phoneOf } from './helpers/phone.mjs';
 import { sleep, findChrome } from '../../../lib/browser.mjs';
 
@@ -310,4 +311,45 @@ for (const lang of ['en', 'es']) row(`${lang}: hosted: the page that deletes an 
   assert.deepEqual([...a.threw, ...q.threw], []);
   // The only admin, on the same page: refused, and told that nothing was deleted.
   if (lang === 'en') { await a.open('/delete'); await a.tap(W.del); await a.tap(W.yes); await a.says(W.back); }
+});
+
+// ── a space whose sandbox is dead ────────────────────────────────────────────────────────────
+// The real server and the real spaces.mjs over a pretended provisioner, because the demo has no such space.
+const DEAD = {
+  en: { title: 'Your ghosts are stopped', say: 'We have to mend it', goes: 'it goes on when they are back', not: 'Your account was not deleted', later: 'nothing can be deleted', pill: 'Down' },
+  es: { title: 'Tus ghosts están detenidos', say: 'Tenemos que arreglarla nosotros', goes: 'sigue sola cuando vuelvan', not: 'Tu cuenta no se eliminó', later: 'no se puede eliminar nada', pill: 'Caído' },
+};
+for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on the server is said to be, with the page open, and the page goes on when it is back`, async (t) => {
+  const { ghosts } = JSON.parse(fs.readFileSync(new URL('../../../web/fixtures/ghosts.json', import.meta.url), 'utf8'));
+  const prov = await fakeProvisioner(t, { ghosts: () => ghosts.slice(0, 2) }), W = MINE[lang], D = DEAD[lang];
+  const s = await server(t, { ...HOSTED, ...prov.env, GFW_MODE: '', TEST_SPACES_REAL: '1' }), first = await s.firstAdmin();
+  const p = await phone(t, s, { lang });
+  // Their Claude is connected from the start here, so the code leads straight to their ghosts.
+  await p.open(`/code#${await consoleCode(s, 'Sam')}`);
+  await p.tap(W.plan); await p.type('.auth-card input', 'Sam'); await p.tap(W.make); await p.says('Steady Heron');
+  const id = [...prov.spaces.keys()].at(-1);   // the admin's was made first
+  // It dies while the page is open, and nobody touches anything.
+  prov.spaces.get(id).stuck = Date.now(); s.advance(60000);
+  await p.says(D.title); await p.says(D.say); await p.says(D.goes);
+  assert.equal(await p.b.evaluate(() => !!document.querySelector('.space-up')), false, 'nothing is under way, so no bar');
+  assert.doesNotMatch(await p.text(), COMPANY); await p.shot('dead-space');
+  // Deleting: said not to be done, on the sheet, and the account is still there.
+  await p.open('/delete'); await p.tap(W.del); await p.tap(W.yes);
+  await p.says(D.not); await p.says(D.later); await p.shot('dead-space-delete');
+  assert.doesNotMatch(await p.text(), COMPANY);
+  assert.equal(prov.spaces.has(id), true);
+  // Administration: which one it is, and the line that mends it.
+  const a = await phone(t, s, { lang }), [name, value] = first.login.split('=');
+  await s.call('POST', '/api/lang', { lang }, first.login);
+  await a.b.call('Network.setCookie', { name, value, url: ORIGIN });
+  await a.open('/#/admin/users');
+  await a.until('Administration', () => { if (document.querySelector('.admin-users')) return true; [...document.querySelectorAll('.auth-card .link-btn')].find(x => /Admin/.test(x.innerText))?.click(); return false; });
+  await a.says(D.pill); await a.shot('dead-space-people');
+  await a.b.evaluate(() => [...document.querySelectorAll('.admin-users .row-item')].find(x => /Sam/.test(x.innerText)).click());
+  await a.says(`gvisor.sh end gfc-${id}`); await a.shot('dead-space-person');
+  // Ended by root, and started again: the page that waits goes on, untouched.
+  await p.open('/'); await p.says(D.title);
+  delete prov.spaces.get(id).stuck;
+  await p.says('Steady Heron');
+  assert.deepEqual([...p.threw, ...a.threw], []);
 });

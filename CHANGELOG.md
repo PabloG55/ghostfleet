@@ -233,6 +233,13 @@ or on the page `/delete`. With `--relay-domain` the relay gets a name of its own
 `--old-domain` the computers that joined at the name before go on working. Docker starts no space there before the
 firewall is up, not at a restart of the machine either, and the system's log keeps 30 days.
 
+**A space that has died on a Team server says so.** When the sandbox around one person's space dies, Docker goes on
+calling it running, and the person's page said "Setting up your space" for ever. It now says that their ghosts are
+stopped by a failure on the server, and goes on by itself when they are back. Administration shows the space as
+Down with the line that ends it. An account deleted in the meantime is not said to be deleted. And an account closed
+while its space could not be stopped used to leave that space running behind a closed door, its phone still
+connected: the server now tries again every minute until it is stopped.
+
 **Somebody with no computer can sign up in the phone app.** On such a server the app takes the code and a name, the
 server makes the space, and the phone pairs with it over the relay as it does with a computer. Whoever loses their
 phone gets a code for a new one from you, and the old one is out once the new one is in. A ghost's own browser is

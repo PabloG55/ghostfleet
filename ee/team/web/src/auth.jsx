@@ -223,10 +223,10 @@ export function SettingUp({ mode, admin, onReady, onAdmin, onLogout }) {
       try {
         const r = await api.spaceState();
         ready = r.ready === true; st = r.state;
-        if (!ready && st !== 'running' && Date.now() - nudged.current > 5000) { nudged.current = Date.now(); await api.mySpace().catch(() => {}); }
+        if (!ready && st !== 'running' && st !== 'stuck' && Date.now() - nudged.current > 5000) { nudged.current = Date.now(); await api.mySpace().catch(() => {}); }
       } catch (e) {
         if (e.status !== 404) st = null;
-        else { const m = await api.mySpace().catch(() => null); ready = m?.state === 'active'; st = m?.state === 'stopped' ? 'stopped' : 'absent'; }
+        else { const m = await api.mySpace().catch(() => null); ready = m?.state === 'active'; st = ['stopped', 'stuck'].includes(m?.state) ? m.state : 'absent'; }
       }
       if (!on) return;
       if (ready) { onReady(); return; }
@@ -237,12 +237,14 @@ export function SettingUp({ mode, admin, onReady, onAdmin, onLogout }) {
     tick();
     return () => { on = false; clearTimeout(timer); };
   }, []);
-  const again = state === 'stopped' || state === 'archived';
+  const again = state === 'stopped' || state === 'archived', stuck = state === 'stuck';
   return (
     <Shell mode={mode} spaces>
-      <h1 aria-live="polite">{again ? t('spaces.up.starting') : t('spaces.up.title')}</h1>
-      <div class="space-up" role="progressbar" aria-busy="true" aria-label={t('spaces.up.title')}><i /></div>
-      <p class="muted">{slow ? t('spaces.up.slow') : t('spaces.up.how')}</p>
+      <h1 aria-live="polite">{stuck ? t('spaces.stuck.title') : again ? t('spaces.up.starting') : t('spaces.up.title')}</h1>
+      {/* No bar for a space that is dead: nothing is under way that a bar could be of. */}
+      {stuck ? <p>{t('spaces.stuck.say')}</p>
+             : <div class="space-up" role="progressbar" aria-busy="true" aria-label={t('spaces.up.title')}><i /></div>}
+      <p class="muted">{stuck ? t('spaces.stuck.wait') : slow ? t('spaces.up.slow') : t('spaces.up.how')}</p>
       <div class="row wrap">
         {admin ? <button type="button" class="link-btn" onClick={onAdmin}>{t('spaces.up.admin')}</button> : null}
         <span class="grow" />

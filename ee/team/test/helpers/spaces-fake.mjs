@@ -39,27 +39,30 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
   // something was asked. The login code is the one body never written down (login.mjs's rule).
   const more = (rest) => (rest.length ? { args: rest } : {});
   const must = (id) => { const s = all.get(id); if (!s) throw Object.assign(new Error('no such space'), { status: 404 }); return s; };
-  const out = (s) => (s ? { state: s.state, uid: 20001, archivedAt: s.archivedAt ?? null } : { state: 'absent' });
+  const out = (s, id) => (s ? { state: s.state, uid: 20001, archivedAt: s.archivedAt ?? null, ...(stuck(id) ? { stuck: Date.now() } : {}) } : { state: 'absent' });
   // TEST_SPACES_FAIL_FILE: the verbs that fail right now, one a line, so that a row can put them right again.
   const failing = (op) => { try { return fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').includes(op); } catch { return false; } };
   // The same file puts a space to sleep, once for each `sleep <id>` line that is new in it.
   const slept = new Set();
   const nap = (id) => { let n = 0; try { n = fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').filter((l) => l === `sleep ${id}`).length; } catch {} const s = all.get(id); for (let i = 0; i < n; i++) if (s && !slept.has(`${id} ${i}`)) { slept.add(`${id} ${i}`); s.state = 'stopped'; } };
-  const maybeFail = (op) => { if (fail.has(op) || failing(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
+  // And `stuck <id>`: its sandbox is dead for as long as the line is there. Said to run, and it refuses every verb.
+  const stuck = (id) => { try { return !!id && fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').includes(`stuck ${id}`); } catch { return false; } };
+  const maybeFail = (op, id) => { if (stuck(id)) throw Object.assign(new Error('its sandbox is dead'), { status: 503, state: 'stuck' }); if (fail.has(op) || failing(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
   const logins = new Map();
 
   return {
     calls, all,
     async create(id, ...rest) { await pause(); note('create', id, more(rest)); maybeFail('create'); if (all.has(id)) throw Object.assign(new Error('exists'), { status: 409 }); const s = { state: 'running', archivedAt: null }; all.set(id, s); return out(s); },
-    async start(id, ...rest) { await pause(); note('start', id, more(rest)); maybeFail('start'); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
-    async stop(id, ...rest) { await pause(); note('stop', id, more(rest)); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
-    async archive(id, ...rest) { await pause(); note('archive', id, more(rest)); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
-    async remove(id, ...rest) { await pause(); note('remove', id, more(rest)); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
-    async status(id) { await pause(); nap(id); return out(all.get(id)); },
-    async list() { await pause(); return [...all].map(([id, s]) => ({ id, ...out(s) })); },
+    async start(id, ...rest) { await pause(); note('start', id, more(rest)); maybeFail('start', id); const s = must(id); s.state = 'running'; s.archivedAt = null; return out(s); },
+    async stop(id, ...rest) { await pause(); note('stop', id, more(rest)); maybeFail('stop', id); const s = must(id); s.state = 'stopped'; return out(s); },
+    async archive(id, ...rest) { await pause(); note('archive', id, more(rest)); maybeFail('archive', id); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
+    async remove(id, ...rest) { await pause(); note('remove', id, more(rest)); maybeFail('remove', id); all.delete(id); return { state: 'absent' }; },
+    async status(id) { await pause(); nap(id); return out(all.get(id), id); },
+    async list() { await pause(); return [...all].map(([id, s]) => ({ id, ...out(s, id) })); },
     async gate(id, p, { method = 'GET', body } = {}) {
       note('gate', id, { path: p, ...(body && Object.keys(body).length && p !== '/gate/login/code' ? { body } : {}) });
       const s = all.get(id);
+      if (s && stuck(id)) maybeFail('gate', id);
       if (!s || s.state !== 'running') return { status: 503, json: { ok: false } };
       if (p === '/gate/usage') {
         const today = new Date(sec() * 1000).toISOString().slice(0, 10);

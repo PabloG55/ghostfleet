@@ -139,7 +139,7 @@ function loginView(json, code) {
 export function createPeople({ dir, store, spaces, clock = () => Date.now(), audit, license, origin, retentionDays = 30, maxPeople = 0, privacy = null, relay = null,
   hosted = false, contact = null, trial = false, activity = null,
   mintLogin, dropLogins, cookie, idle = 12 * 3600, whoIs, body, send, httpErr, companyKey = null, readJson, writeJson,
-  mode = 'real', asUser = () => {}, gateTimeoutMs = 4000, delay = (ms) => new Promise(r => setTimeout(r, ms)) }) {
+  mode = 'real', asUser = () => {}, gateTimeoutMs = 4000, lateMs = 60000, delay = (ms) => new Promise(r => setTimeout(r, ms)) }) {
   const now = () => toSec(clock());
   const keys = createPasskeys({ origin, clock: now });
   // People on a hosted server are told thirty days (its privacy page), so there no setting makes it fewer.
@@ -223,6 +223,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   const stateOf = (u, s) => {
     if (u.disabled) return 'deactivated';
     if (!s || s.state === 'absent') return 'setting-up';
+    if (s.stuck) return 'stuck';
     return s.state === 'running' ? 'active' : s.state === 'archived' || s.state === 'stopped' ? 'stopped' : 'setting-up';
   };
   const untilOf = (u, s) => {
@@ -249,6 +250,12 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     return { state: stateOf(u, s) };
   }
 
+  // Its sandbox is dead (spaces.mjs): nothing can be done to it until root has ended it, a deletion neither.
+  // Asked before anything of the person is touched, so that a refusal has changed nothing.
+  const isStuck = async (id) => { try { return !!(await spaces.status(id)).stuck; } catch { return false; } };
+  const gone = (e, u) => (e.state === 'stuck' ? err(503, 'people.err.stuckOf', { name: u.name }) : err(502, 'people.err.space'));
+  const noGate = (e) => t(e?.state === 'stuck' ? 'spaces.stuck.now' : 'people.err.space');
+
   async function usageOf(id) {
     try {
       const r = await Promise.race([spaces.gate(id, '/gate/usage', { method: 'GET' }),
@@ -271,11 +278,36 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       await spaces.stop(u.id);
       archivedAt = secondsOf((await spaces.archive(u.id))?.archivedAt);
     } catch (e) {
-      audited({ user: me.id, verb: 'deactivate', subject: u.name, about: u.id, result: 'refused', output: t('people.err.space') });
-      throw err(502, 'people.err.space');
+      audited({ user: me.id, verb: 'deactivate', subject: u.name, about: u.id, result: 'refused', output: t('people.err.closing') });
+      closeLater();
+      throw err(502, 'people.err.closing');
     }
     if (archivedAt) { u.deactivatedAt = archivedAt; store.save(); }
     audited({ user: me.id, verb: 'deactivate', subject: u.name, about: u.id, result: 'ran', output: t('people.until', { date: new Date((u.deactivatedAt + WINDOW) * 1000).toISOString().slice(0, 10) }) });
+  }
+  // A closed account whose space could not be stopped then: it runs on behind a closed door, with the phone
+  // that is paired with it and whatever its ghosts do by the clock. Nobody can ask for it again, because the
+  // account is closed already. So it is tried every minute until it is done, and with every sweep.
+  let later = null;
+  function closeLater() {
+    if (later) return;
+    later = setTimeout(async () => { later = null; try { if (await closeAll(await spaces.list())) closeLater(); } catch { closeLater(); } }, lateMs);
+    later.unref?.();
+  }
+  // → how many are still open.
+  async function closeAll(list) {
+    let left = 0;
+    for (const s of list) {
+      const u = store.find(s.id), closed = () => u.disabled && !going.has(u.id);
+      if (!u || !closed() || !['running', 'stopped'].includes(s.state)) continue;
+      try {
+        if (s.state === 'running') await spaces.stop(u.id);
+        // Opened again meanwhile: its space is started by whoever comes in (ensureSpace). The day the
+        // account was closed stays the one that counts: it is what the person was told.
+        if (closed()) await spaces.archive(u.id);
+      } catch { left++; }
+    }
+    return left;
   }
   async function reactivate(me, u) {
     const may = () => { if (!store.find(u.id) || (u.deactivatedAt || 0) + WINDOW <= now()) throw err(410, 'people.err.pastWindow'); assertRoom(); };
@@ -294,9 +326,9 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     const was = u.deactivatedAt;
     u.disabled = false; delete u.deactivatedAt; store.save();
     try { await spaces.start(u.id); }
-    catch {
+    catch (e) {
       u.disabled = true; u.deactivatedAt = was; store.save(); dropLogins(u.id);
-      throw err(502, 'people.err.space');
+      throw gone(e, u);
     }
     app.watch(u.id);
     audited({ user: me.id, verb: 'reactivate', subject: u.name, about: u.id, result: 'ran' });
@@ -375,23 +407,25 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   // if it cannot be removed the account is still there, so that somebody can ask again.
   const going = new Set();
   async function leave(u, { unused = false } = {}) {
+    if (await isStuck(u.id)) throw err(503, 'people.err.stuck');
     if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
     going.add(u.id);
     try {
       dropLogins(u.id);
-      try { await spaces.remove(u.id); } catch (e) { if (e.status !== 404) throw err(502, 'people.err.space'); }
+      try { await spaces.remove(u.id); } catch (e) { if (e.state === 'stuck') throw err(503, 'people.err.stuck'); if (e.status !== 404) throw err(502, 'people.err.space'); }
       forget(u.id);
       audited({ user: hosted || unused ? 'system' : u.id, verb: unused ? 'unused_remove' : 'leave', subject: goneName(u), result: 'ran' });
     } finally { going.delete(u.id); }
   }
   async function removeNow(me, u) {
     if (u.id === me.id) throw err(409, 'people.err.deleteSelf');
+    if (await isStuck(u.id)) throw err(503, 'people.err.stuckOf', { name: u.name });
     if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
     // Logins first, so nothing acts as them while the space goes.
     dropLogins(u.id);
     going.add(u.id);
     try {
-      try { await spaces.remove(u.id); } catch { throw err(502, 'people.err.space'); }
+      try { await spaces.remove(u.id); } catch (e) { throw gone(e, u); }
       forget(u.id);
     } finally { going.delete(u.id); }
     audited({ user: me.id, verb: 'delete_person', subject: goneName(u), result: 'ran' });
@@ -414,12 +448,13 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       try { dropOld(dir, now()); } catch (e) { console.error(`people: codes: ${e.message}`); }
       try { await app.sweep(); await offRelay(); } catch (e) { console.error(`people: ${e.message}`); }
       const list = await spaces.list();
-      const due = new Map();
+      if (await closeAll(list)) closeLater();
+      const due = new Map(), space = new Map(list.map(s => [s.id, s]));
       for (const s of list) {
         const at = secondsOf(s.archivedAt);
         if (s.state === 'archived' && at && at + WINDOW <= now()) due.set(s.id, s);
       }
-      for (const u of store.list) if (u.disabled && u.deactivatedAt && u.deactivatedAt + WINDOW <= now() && !due.has(u.id)) due.set(u.id, null);
+      for (const u of store.list) if (u.disabled && u.deactivatedAt && u.deactivatedAt + WINDOW <= now() && !due.has(u.id)) due.set(u.id, space.get(u.id) || null);
       for (const [id, s] of due) {
         const u = store.find(id);
         if (u && !u.disabled) continue;
@@ -727,17 +762,18 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     // the one state the relay's enum has for it.
     if (p === '/api/space/state' && m === 'GET') {
       const s = await spaces.status(me.id).catch(() => ({ state: 'absent' }));
-      const up = s.state === 'running';
-      send(res, 200, { ok: true, state: s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up });
+      const up = s.state === 'running' && !s.stuck;
+      send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up });
       return true;
     }
 
     // Connect Claude: the signed-in person's own gate, and only theirs.
     if (p === '/api/space/login/start' && m === 'POST') {
-      const r = await spaces.gate(me.id, '/gate/login/start', { method: 'POST', body: {} }).catch(() => null);
+      let no = null;
+      const r = await spaces.gate(me.id, '/gate/login/start', { method: 'POST', body: {} }).catch((e) => { no = e; return null; });
       audited({ user: me.id, verb: 'claude_login', subject: 'start', result: r?.status === 200 ? 'ran' : 'refused' });
       if (r?.status === 200) sawLogin(me, r.json);
-      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
+      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: noGate(no) });
       return true;
     }
     if (p === '/api/space/login/code' && m === 'POST') {
@@ -745,9 +781,9 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       let code = typeof b.code === 'string' ? b.code : '';
       b = null;
       if (!code || code.length > 4096) throw err(400, 'people.err.code');
-      let r = null;
-      try { r = await spaces.gate(me.id, '/gate/login/code', { method: 'POST', body: { code } }); } catch {}
-      const view = r ? loginView(r.json, code) : { state: 'failed', error: t('people.err.space') };
+      let r = null, no = null;
+      try { r = await spaces.gate(me.id, '/gate/login/code', { method: 'POST', body: { code } }); } catch (e) { no = e; }
+      const view = r ? loginView(r.json, code) : { state: 'failed', error: noGate(no) };
       code = '';
       if (r?.status === 200) sawLogin(me, view);
       audited({ user: me.id, verb: 'claude_login', subject: 'code', result: r?.status === 200 ? 'ran' : 'refused', output: 'login code relayed' });
@@ -755,9 +791,10 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       return true;
     }
     if (p === '/api/space/login/status' && m === 'GET') {
-      const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch(() => null);
+      let no = null;
+      const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch((e) => { no = e; return null; });
       if (r?.status === 200) sawLogin(me, r.json);
-      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
+      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: noGate(no) });
       return true;
     }
 
@@ -787,7 +824,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
         const s = spaceById?.get(u.id) || null;
         const state = stateOf(u, s);
         const use = state === 'active' ? await usageOf(u.id) : null;
-        return { id: u.id, name: u.name, color: u.color, role: u.role, state, until: untilOf(u, s),
+        return { id: u.id, name: u.name, color: u.color, role: u.role, state, stuck: !!s?.stuck, until: untilOf(u, s),
                  tokensToday: use?.tokensToday ?? null, tokensMonth: use?.tokensMonth ?? null,
                  cap: u.tokenCap?.monthly ?? null, created: u.created || null,
                  lastActive: Math.max(use?.lastTurnAt || 0, u.lastSeen || 0) || null };

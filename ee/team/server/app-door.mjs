@@ -80,7 +80,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
   };
 
   // ── a space, up and on the relay ─────────────────────────────────────────────────────────
-  // → { state: 'up', g } | 'making' | 'waking' | 'failed' | 'off'. Each call takes the next step
+  // → { state: 'up', g } | 'making' | 'waking' | 'failed' | 'stuck' | 'off'. Each call takes the next step
   // that is due and returns; whoever asked asks again. A space that is not up three minutes after
   // somebody began to wait for it is said to have failed, and is still tried.
   const since = new Map(), tried = new Map();
@@ -100,6 +100,8 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     // Asked after the await: an account closed or deleted meanwhile must not have its space started.
     const live = () => { const x = store.find(u.id); return !!x && !x.disabled && !people.leaving(u.id); };
     if (!live()) return { state: 'off' };
+    // Its sandbox is dead (spaces.mjs). Asking again does nothing for it, so it is said at once.
+    if (s.stuck) return { state: 'stuck' };
     try {
       // Only a live account comes this far, so a space that is down was not stopped by an admin:
       // it slept, or the machine was restarted.
@@ -283,7 +285,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     for (;;) {
       const s = await bring(u);
       if (s.state === 'off') return no(res, 410, 'off');
-      if (s.state === 'failed') return no(res, 502, 'space');
+      if (s.state === 'failed' || s.state === 'stuck') return no(res, 502, 'space', s.state === 'stuck');
       if (s.state === 'up') {
         const l = await linkFor(u, hash);
         if (l === 'paired') return no(res, 409, 'paired');
@@ -301,6 +303,8 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     if (c.out) return { state: 'new-phone' };
     if (u.disabled) return { state: 'off' };
     const s = (await bring(u)).state;
+    // `failed` with a word more: an app that does not know the word still says that we have to look at it.
+    if (s === 'stuck') return { state: 'failed', stuck: true, again: 30 };
     return s === 'up' ? { state: 'ready', again: AGAIN } : s === 'off' ? { state: 'gone' } : { state: s, again: s === 'failed' ? 30 : AGAIN };
   }
   async function remove(res, c) {
@@ -311,7 +315,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     // A code for a lost phone, not used yet to pair one, is no power over the account.
     if (c.back && !c.paired) return no(res, 409, 'not-paired');
     try { await people.leave(u); }
-    catch (e) { return no(res, e.status === 409 ? 409 : 502, e.status === 409 ? 'last-admin' : 'space'); }
+    catch (e) { return no(res, e.status === 409 ? 409 : 502, e.status === 409 ? 'last-admin' : 'space', e.status === 503); }
     send(res, 200, { ok: true, state: 'deleted' });
   }
 
@@ -334,7 +338,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
   }
 
   // `why` and no sentence: the app has words of its own for each, in the person's language.
-  const no = (res, status, why) => { send(res, status, { ok: false, why }); };
+  const no = (res, status, why, stuck = false) => { send(res, status, { ok: false, why, ...(stuck ? { stuck } : {}) }); };
   // True when answered. The version comes before everything: an app from a store lives for months
   // beside a server that goes on, and one that is too old must spend nothing and be told so.
   async function route(req, res, p, ip) {

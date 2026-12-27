@@ -157,6 +157,13 @@ function App() {
     addEventListener('popstate', at);
     return () => removeEventListener('popstate', at);
   }, []);
+  // The person's space died while the app was open (server/spaces.mjs): the wait says so, and goes on by
+  // itself. Administration and Settings stay: neither is in the space, and an admin has to see it there.
+  useEffect(() => {
+    const down = () => { if (!/^#\/(admin|settings)/.test(location.hash)) setUp(false); };
+    addEventListener('gfw:stuck', down);
+    return () => removeEventListener('gfw:stuck', down);
+  }, []);
   const l = useLang();
   const check = () => api.health().then(r => {
     if (r.hosted) addWords(hostedWords);   // before anything is drawn: the words of a server that is not a company's

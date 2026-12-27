@@ -5,79 +5,15 @@
 // person and nothing else, and that leaving closes the way in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { spacesServer } from '../../team/test/helpers/spaces-rig.mjs';
-
-const listen = (srv, ...a) => new Promise((r) => srv.listen(...a, r));
-
-// One gate per space: it answers only to the token its provisioner gave it, and says whose it is.
-// Its Claude login is `logins.get(id)`, connected unless a row says otherwise.
-async function fakeGate(id, gateToken, seen, logins) {
-  const srv = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => {
-      seen.push({ space: id, method: req.method, url: req.url, auth: req.headers.authorization, cookie: req.headers.cookie, body });
-      const out = (st, o) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-      if (req.headers.authorization !== `Bearer ${gateToken}`) return out(401, { ok: false });
-      if (req.url === '/gate/usage') return out(200, { days: {}, lastTurnAt: 0 });
-      if (req.url === '/gate/login/status') return logins.get(id) === 'down' ? out(503, { ok: false }) : out(200, logins.get(id) || { state: 'connected', account: `${id}@acme.example` });
-      out(200, { ok: true, space: id, url: req.url, ghosts: [{ slug: `${id}-ghost` }] });
-    });
-  });
-  await listen(srv, 0, '127.0.0.1');
-  return srv;
-}
-
-// The provisioner's socket protocol (provisioner/client.mjs): a verb and an id, a bearer token.
-async function fakeProvisioner(t) {
-  // A unix socket path has a length limit (104 bytes on macOS); keep it short.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir().length < 60 ? os.tmpdir() : '/tmp', 'gfr-'));
-  const socket = path.join(dir, 'p.sock'), tokenFile = path.join(dir, 'p.token');
-  const token = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(tokenFile, token, { mode: 0o600 });
-  const spaces = new Map(), calls = [], seen = [], logins = new Map();
-  let uid = 20001;
-  const view = (id, s) => ({ id, state: s.state, uid: s.uid, gateToken: s.gateToken, archivedAt: s.archivedAt,
-    address: s.state === 'running' ? `127.0.0.1:${s.gate.address().port}` : null });
-  const srv = http.createServer(async (req, res) => {
-    const out = (st, o) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-    if (req.headers.authorization !== `Bearer ${token}`) return out(401, { ok: false, text: 'no token' });
-    const m = /^\/v1\/spaces(?:\/([a-z0-9-]{1,32})(?:\/(create|start|stop|archive|delete))?)?$/.exec(req.url);
-    if (!m) return out(404, { ok: false, text: 'no such route' });
-    const [, id, verb] = m;
-    calls.push([verb || (id ? 'status' : 'list'), id || null]);
-    if (!id) return out(200, { spaces: [...spaces].map(([i, s]) => ({ id: i, state: s.state, archivedAt: s.archivedAt })) });
-    const s = spaces.get(id);
-    if (verb === 'create') {
-      if (s) return out(409, { ok: false, text: 'exists' });
-      const gateToken = crypto.randomBytes(32).toString('hex');
-      const n = { state: 'running', uid: uid++, gateToken, archivedAt: null, gate: await fakeGate(id, gateToken, seen, logins) };
-      spaces.set(id, n);
-      return out(201, view(id, n));
-    }
-    if (!s) return out(404, { ok: false, text: 'no such space' });
-    if (!verb) return out(200, view(id, s));
-    if (verb === 'stop') s.state = 'stopped';
-    if (verb === 'archive') { s.state = 'archived'; s.archivedAt = Math.floor(Date.now() / 1000); }
-    if (verb === 'start') { s.state = 'running'; s.archivedAt = null; }
-    if (verb === 'delete') { s.gate.close(); spaces.delete(id); return out(200, { id, state: 'absent' }); }
-    out(200, view(id, s));
-  });
-  await listen(srv, socket);
-  t.after(() => { srv.close(); for (const s of spaces.values()) s.gate.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return { env: { GFW_PROVISIONER_SOCKET: socket, GFW_PROVISIONER_TOKEN_FILE: tokenFile }, spaces, calls, seen, logins };
-}
+import { fakeProvisioner } from './fake-provisioner.mjs';
 
 // Two people, each signed up with a passkey and each with a space of their own: bob, the first
 // admin (the console's invite), and alice, whom he invited. Two, because two seats are free.
 async function company(t) {
   const prov = await fakeProvisioner(t);
-  const s = await spacesServer(t, { preload: false, env: prov.env });
+  // The real spaces.mjs, with a clock a row can move on.
+  const s = await spacesServer(t, { env: { ...prov.env, TEST_SPACES_REAL: '1' } });
   const b = await s.firstAdmin('bob');
   const inv = await s.invite(b.login, 'alice');
   assert.equal(inv.status, 200, inv.text);
@@ -215,4 +151,51 @@ test('a ghost is not made or started without Claude: a clear code and the words,
   const down = await s.call('POST', '/api/ghosts/new', { name: 'Scout' }, alice.login);
   assert.equal(down.status, 502, down.text);
   assert.equal(relayed().length, n, 'a create reached a space whose login could not be read');
+});
+
+test('a space whose sandbox is dead says so, is not said to start, and nothing of its person is deleted', async (t) => {
+  const { s, prov, alice, bob } = await company(t);
+  const get = async (p, who = alice) => (await s.call('GET', p, undefined, who.login)).body;
+  const mine = prov.spaces.get(alice.id);
+  const leave = async (login) => {
+    const o = await s.call('POST', '/api/me/delete/options', {}, login);
+    return s.call('POST', '/api/me/delete', { confirm: true, credential: alice.auth.get(o.body.options, { origin: 'https://ghosts.acme.example' }) }, login);
+  };
+  // The other direction first: one that really is starting runs without an address too.
+  mine.starting = true;
+  s.advance(60000);                       // past the address the server remembers
+  assert.deepEqual([(await get('/api/ghosts')).state, (await get('/api/space/state')).state, (await get('/api/me/space')).state], ['running', 'running', 'active']);
+  mine.starting = false; mine.stuck = Date.now(); prov.calls.length = 0;
+  const no = await s.call('GET', '/api/ghosts', undefined, alice.login);
+  assert.deepEqual([no.status, no.body.state], [503, 'stuck']);
+  assert.doesNotMatch(no.body.text, /starting|looked at/, 'nor that somebody knows of it: nobody is told');
+  const st = await get('/api/space/state');
+  assert.deepEqual([st.state, st.ready], ['stuck', false]);
+  assert.equal((await get('/api/me/space')).state, 'stuck');
+  assert.match((await get('/api/space/login/status')).error, /has to be mended there/);
+  assert.deepEqual((await get('/api/admin/people', bob)).people.map((p) => [p.id, p.state]).sort(), [[alice.id, 'stuck'], [bob.id, 'active']].sort());
+  assert.equal((await get('/api/space/state', bob)).ready, true, 'somebody else\'s space is not touched by it');
+  // Their own deletion, and the admin's: refused before anything, and still signed in.
+  const left = await leave(alice.login);
+  assert.equal(left.status, 503); assert.match(left.body.text, /nothing can be deleted/);
+  assert.equal((await s.call('POST', '/api/admin/people/delete', { id: alice.id, name: 'alice' }, bob.login)).status, 503);
+  assert.equal((await s.call('GET', '/api/me', undefined, alice.login)).status, 200);
+  assert.deepEqual(prov.calls.filter(([v]) => !['status', 'list'].includes(v)), [], 'nothing was asked of it that it cannot do');
+  // Closed by the admin: the person is out at once, it is said that the space is not, and the list goes on saying it.
+  const closed = await s.call('POST', '/api/admin/people/deactivate', { id: alice.id }, bob.login);
+  assert.equal(closed.status, 502); assert.match(closed.body.text, /account is closed, but its space could not be stopped/);
+  assert.equal((await s.call('GET', '/api/me', undefined, alice.login)).status, 401);
+  const row = (await get('/api/admin/people', bob)).people.find((p) => p.id === alice.id);
+  assert.deepEqual([row.state, row.stuck], ['deactivated', true]);
+  for (const [verb, more] of [['reactivate', {}], ['delete', { name: 'alice' }]]) {
+    const r = await s.call('POST', `/api/admin/people/${verb}`, { id: alice.id, ...more }, bob.login);
+    assert.equal(r.status, 503, verb); assert.match(r.body.text, /is down until root has ended it.*Nothing was changed/, verb);
+  }
+  // Root ended it: the account opens again, its space is up, and now it can go.
+  delete mine.stuck;
+  assert.equal((await s.call('POST', '/api/admin/people/reactivate', { id: alice.id }, bob.login)).status, 200);
+  alice.login = (await s.signIn(alice.auth)).login;
+  assert.equal((await get('/api/space/state')).ready, true);
+  assert.equal((await leave(alice.login)).status, 200);
+  assert.equal(prov.spaces.has(alice.id), false);
 });

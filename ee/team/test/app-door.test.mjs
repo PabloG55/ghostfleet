@@ -218,6 +218,26 @@ test('a space that cannot be removed: the account is still there, and the next t
   assert.equal((await r.app('delete', { claim, confirm: true })).body.state, 'deleted');
 });
 
+test('a space whose sandbox is dead: failed and stuck at once, never waking, and a deletion is not called done', async (t) => {
+  const flag = path.join('/tmp', `gfw-stuck-${process.pid}`);
+  t.after(() => fs.rmSync(flag, { force: true }));
+  const r = await rig(t, { env: { TEST_SPACES_FAIL_FILE: flag } }), claim = claimOf(), code = await r.code();
+  await r.start({ code, name: 'Ana', claim });
+  const was = r.gate().ana.links.length;
+  r.advance(11000); r.clearSpaces(); fs.writeFileSync(flag, 'stuck ana');
+  assert.deepEqual((await r.app('state', { claim })).body, { ok: true, state: 'failed', stuck: true, again: 30 });
+  const again = await r.app('start', { claim }), no = await r.app('delete', { claim, confirm: true });
+  assert.deepEqual([again.status, again.body], [502, { ok: false, why: 'space', stuck: true }]);
+  assert.deepEqual([no.status, no.body, r.users().length], [502, { ok: false, why: 'space', stuck: true }, 1]);
+  assert.deepEqual([r.spaces(), r.gate().ana.links.length], [[], was], 'nothing is asked of it');
+  // A failure of another kind does not say it.
+  fs.writeFileSync(flag, 'remove');
+  assert.deepEqual((await r.app('delete', { claim, confirm: true })).body, { ok: false, why: 'space' });
+  fs.writeFileSync(flag, '');
+  assert.equal((await r.app('state', { claim })).body.state, 'ready');
+  assert.equal((await r.app('delete', { claim, confirm: true })).body.state, 'deleted');
+});
+
 test('nobody paired in a day: the space goes and the place is free; a paired one stays', async (t) => {
   const r = await rig(t), a = claimOf(), b = claimOf(), code = await r.code('--people', '2');
   await r.start({ code, name: 'Ana', claim: a });
