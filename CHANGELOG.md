@@ -484,8 +484,15 @@ changes no longer push another's out of the computer's memory either.
 
 **Over the relay, nothing you sent runs long after you sent it.** Whoever holds the relay could keep a change
 back and let it through up to an hour later. The computer now refuses one that is more than 45 seconds old, by
-its own clock, and closes a terminal rather than type an old key into it. A long photo has 2 minutes more. And
-a recorded pairing message, repeated, no longer closes the window on the phone you are connecting.
+its own clock, and closes a terminal rather than type an old key into it. A long photo has 2 minutes more. What
+could not leave your phone for 45 seconds, because there was no connection, is not sent later either: the phone
+says that it did not run. And recorded pairing messages no longer close the window on the phone you are
+connecting.
+
+**Over the relay, a film or another phone does not hold up what you send.** On a computer with a slow way up,
+everything it had to say was put on the line at once, and a message sent beside a film waited behind the whole
+of it. Now the computer keeps little on the line, short answers go before the next piece of a long one, and the
+phones take turns.
 
 Restart `fleet-serve` after the sync. A phone's page from before this keeps working: what it sends has no age
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no

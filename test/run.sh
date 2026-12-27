@@ -46595,17 +46595,20 @@ fi
 #   For what a relay can make of a change: the code as it was (12 rows), and then each rule taken out
 # alone: the refusal of what a phone was told did not run, `sure` whatever the list reaches back to
 # or whichever start the beat is from, a list for all phones, a locked phone's refusals kept, the age
-# of a change, of its body and of what is typed, an older page told at once, a pairing's first
-# message counted again, and in the client `sure` not asked for, the refusal read as an answer, an
-# old beat used and no wait for room at the socket. And a clock that takes the larger step of two (1.9
-# times as fast, read in a loop), one that never looks at the wall, and a route's own x-relay- header.
+# of a change, of its body and of what is typed, an older page told at once, and in the client `sure`
+# not asked for, the refusal read as an answer, an old beat used, no wait for room at the socket, the
+# time from the press not looked at or by one clock alone, and a refused photo that goes on. And a
+# clock that takes the larger step of two (1.9 times as fast, read in a loop), one that never looks at
+# the wall, a route's own x-relay- header, a sleep noticed by the timer alone or by the steady clock
+# alone, half a body waited for, and a line in the log for each question. The way up's own rules are
+# listed in uplink.test.mjs, whose first row takes most of a minute, as the fault did.
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
-          "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
+          "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/uplink.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 149 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 163 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else

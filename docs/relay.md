@@ -303,7 +303,9 @@ It cannot tell which route a record is for.
 
 - **The machine's link** reconnects after 1 second, doubling to at most 60, with 20% jitter, and
   back to 1 second once it has been up for 5 minutes. It also reconnects at once when the clock
-  jumps, which means the machine just woke. It sends a WebSocket ping every 25 seconds, and the
+  jumps, which means the machine just woke. That is asked of every record before it is looked at, and
+  not only of a timer: a change the relay had ready for that moment would otherwise run after the
+  phone was told that it did not (below), for its refusal ends by the same clock. It sends a WebSocket ping every 25 seconds, and the
   relay closes a link that sent nothing for 75. 25 seconds is under the idle timeouts that
   proxies and home routers commonly use.
 - **The phone** reconnects when the app comes forward, because iOS suspends an app's sockets in
@@ -347,9 +349,31 @@ It cannot tell which route a record is for.
   run. A change with a long body (a photo) must also be whole within 2 minutes of its first record,
   which is as long as the phone waits for its answer. What is typed in a terminal has the same 45
   seconds; past them it is not typed, and the terminal closes. The phone's clock decides nothing. It
-  is used once, to save an honest change from being refused: over a connection quiet for 20
+  is used to save an honest change from being refused: over a connection quiet for 20
   seconds, the phone asks for a new beat before it sends one, and it sends no more while 256 KB
   still wait at its socket, where a beat would grow old behind a photo.
+  - **That age begins when the change leaves,** so the phone counts the time before it too, by its own
+    clock. A change that could not leave for 45 seconds after the press (there was no connection, or
+    no room on it) is not sent when it could, and the phone says that it did not run. None of it left,
+    so that is certain.
+  - **A photo that was refused, or not answered in time, stops where it is.** The machine lets go of a
+    body that is not whole after its 2 minutes, and refuses the change.
+- **What the machine sends up is a short queue, and its phones take turns in it** (`lib/relay/uplink.mjs`).
+  With everything sealed as it came, a film on a computer with 60 KB/s up put 10 MB before the next
+  beat. The beat was minutes old when the phone got it, and 15 of 19 honest messages were refused, with
+  nobody attacking.
+  - *How much is let go at a time:* half a second's worth at the pace the line has shown, and at least
+    64 KB. It is counted by WebSocket pings to the relay, one every 16 KB, whose pongs say what has
+    arrived. The machine's own socket says nothing of what the system and the router still hold.
+  - *What goes next:* whoever has been given the least bytes, first among the phones and then among
+    what one phone is being told. A short answer goes before the next piece of a long one. A phone
+    that asks for all it can get, locked or not, on one session or several, has its share and no more.
+    The records of one request, or of one terminal, keep their order.
+  - *The order is chosen before a record is sealed,* because a sealed record has its number, and the
+    phone ends a session in which one is missing. The beat is put in at that moment too.
+  - *What waits:* a long answer waits at its route while 256 KB of its session do, and a terminal's
+    program is read no faster than the phone takes it. A session with 4 MB waiting, which only a flood
+    of requests makes, is closed. A `bye` goes before all that waits, and nothing of its session after it.
 - **An older page, or an older machine.** Neither has the unsafe answer left:
   - *An older page and a machine with beats.* The page names no beat, so its changes have no age
     limit: a relay can hold one for as long as the session lives, up to 60 minutes. It believes
@@ -423,8 +447,8 @@ https://<client-host>/#pair=<code, 26 chars>&v=1&r=<pilot-host>/relay&m=<machine
   rest as params beside it. `POST /api/relay/pair` returns the same link with the QR as rows of
   `1` and `0`, as `/api/phone-pair` does.
 - `k` is what the phone pins. It changes only when the phone pairs again.
-- `pair` is 128 random bits, good for one use and five minutes. Five failed attempts close the
-  window. It is written in base32 (A-Z and 2-7), because `pairLink` keeps only the letters and
+- `pair` is 128 random bits, good for one use and five minutes. Wrong attempts are not counted: no
+  number of them finds 128 bits, and the relay could use the count up (§6.4). It is written in base32 (A-Z and 2-7), because `pairLink` keeps only the letters and
   digits of a code and upper-cases them: base64url would lose its `-`, `_` and lower case, and
   pair nothing.
 - Everything after `#` is a fragment, which the browser sends to no server: not to
@@ -559,7 +583,7 @@ It cannot complete a handshake as either side.
 | a passkey assertion | its challenge is used once and bound to the session it was issued on (§8) |
 | the QR | the code is good once and for five minutes, so a screenshot taken after pairing is dead |
 | the machine's sign-in at the relay | a fresh challenge every time, with the relay's URL inside the signature |
-| the first message of a pairing | a copy of one already seen in that pairing window is closed unanswered and does not count as one of its five tries (§6.2). Counted, five copies of one message closed the window on a phone whose code was good |
+| the first message of a pairing | it opens nothing: whoever says it again cannot read the answer, and the pairing needs a record under the code. It is counted nowhere. Counted, it was a way to close the window on a phone whose code was good, for the message reads without the code: the relay could say five it had written down, of this pairing or of earlier ones |
 | a change, after a reconnect | the phone does not send it again: it asks (`recheck`), and the machine answers from what it kept under the change's `idem` for 10 minutes. One it does not hold is refused if it arrives after all, and when the machine cannot be sure that it never ran, the phone says it is not known (§5.5). A change sent twice anyway would still run once, because the machine answers a repeated `idem` with its stored result |
 
 The last row is not the relay resending ciphertext. It is the relay cutting the connection just
@@ -942,9 +966,10 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
 
 On the machine: more than 20 failed handshakes in a minute stops new streams for 60 seconds and
-writes one log line. Five failed pairing attempts close the pairing window; a copy of an attempt's
-first message is not another attempt (§6.4). What a change did is kept for 10 minutes, 256 changes
-for each phone, and a change is not run more than 45 seconds after it was sent (§5.5).
+writes one log line. Pairing attempts are not counted (§6.4). What a phone asks about and the machine
+cannot vouch for writes one line a minute for each phone. What a change did is kept for 10 minutes, 256 changes
+for each phone, and a change is not run more than 45 seconds after it was sent (§5.5). At most 256 KB
+of a session's long answers wait for the link, and a session with 4 MB waiting is closed (§5.5).
 
 **What the relay logs.** One JSON line per event, in a file per UTC day. A line is kept until it
 is 14 full days old, so 15 day files can exist at once:
@@ -1121,8 +1146,12 @@ Each check runs in both directions:
 - a change the relay held back while the phone asked about it does not run when it is let go; one
   that ran before the machine started again is called not known, and never "it did not run"; and one
   behind pings let through one at a time does not run once it is 45 seconds old;
+- one that arrives in the moment the machine wakes does not run, though its refusal ran out while the
+  machine slept; and one that could not leave its phone for 45 seconds is not sent;
+- at 60 KB/s up, with a film of 12 MB on the same phone or a locked phone that loads all it can, every
+  message runs;
 - a paired phone, signed in or locked, pushes out nothing another phone's change did;
-- one recorded first message of a pairing, said five times, leaves the window open;
+- recorded first messages of pairings, of this window or of earlier ones, leave the window open;
 - one machine's settings are not readable from another machine's frame.
 
 The phone's rows (the pinned key, the codes, the assertion, the frame, the flipped byte, and the

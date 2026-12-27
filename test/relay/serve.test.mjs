@@ -331,16 +331,20 @@ test('a half pairing outlives a daemon restart, and one an older version left wi
   assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
 });
 
-test('five wrong codes close the window, and the right one is refused after', async () => {
+test('wrong codes do not close the window: the right one pairs after them, and that closes it', async () => {
   const L = await openPairing();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
     await assert.rejects(connect(x, { code: P.codeText(Buffer.alloc(16, i + 1)) }), (e) => e instanceof PhoneError && e.code !== 'bad_code');
   }
-  await until('the window to close', () => relayJson().pair === null);
-  const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
-  await assert.rejects(connect(x, { code: L.code }), PhoneError);
+  assert.match((await cli('relay', 'status')).out, /pairing\s+open, \d+s left\n/);
+  const t = await connect(await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT }), { code: L.code }), done = await t.pair('acme-web');
+  assert.equal(done.t, 'auth_ok', JSON.stringify(done));
+  t.close();
+  assert.equal(relayJson().pair, null);
+  await assert.rejects(connect(await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT }), { code: L.code }), PhoneError);
   assert.match((await cli('relay', 'status')).out, /pairing\s+closed/);
+  assert.equal((await cli('relay', 'revoke', done.device)).code, 0);
 });
 
 test('relay pair draws the link as a QR as enroll does: on a terminal or with --qr, and not into a pipe', async () => {

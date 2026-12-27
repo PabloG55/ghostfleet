@@ -108,6 +108,47 @@ test('a change none of which left is sent on the new tunnel, and an aborted one 
   assert.deepEqual(told, []);
 });
 
+test('a change pressed too long ago to leave now is not sent, and its phone is told so, by its own clock', async () => {
+  const wall = Date.now, mono = performance.now;
+  // A phone that slept may have stopped one clock, and somebody may have set the other back.
+  for (const [ms, both, want] of [[46000, 'wall', 0], [46000, 'mono', 0], [44000, 'wall', 1]]) {
+    const a = fake(), b = fake(), told = [], asked = [];
+    a.closed = { code: 'closed' };
+    const c = carrier(a, { checking: (n) => ({ done: (how) => asked.push([n, how]) }) });
+    c.request({ id: '1', method: 'POST', path: '/api/send' }, (res, err) => told.push(err));
+    c.request({ id: '2', method: 'GET', path: '/api/fleet' }, () => {});
+    await settle();
+    c.dropped();
+    try {
+      if (both === 'wall') Date.now = () => wall() + ms; else { performance.now = () => mono.call(performance) + ms; Date.now = () => wall() - 3600000; }
+      c.attach(b);
+      await settle();
+      assert.deepEqual([b.of('req').map((h) => h.path), told, asked], want ? [['/api/send', '/api/fleet'], [], []] : [['/api/fleet'], ['it did not run'], [[1, 'not_run']]], `${ms} ms, ${both}`);
+    } finally { Date.now = wall; performance.now = mono; c.close(); }
+  }
+  // There is a line, and no room on it for as long: it does not leave after that either.
+  const t = fake(), told = [];
+  let go;
+  t.fresh = () => new Promise((r) => { go = r; });
+  const c = carrier(t);
+  c.request({ id: '1', method: 'POST', path: '/api/send' }, (res, err) => told.push(err));
+  try { Date.now = () => wall() + 46000; go(); await settle(); assert.deepEqual([t.sent, told], [[], ['it did not run']]); } finally { Date.now = wall; }
+});
+
+test('a photo that was answered, or given up on, sends no more of itself', async () => {
+  const a = fake(), told = [];
+  let room = [];
+  a.room = () => new Promise((r) => room.push(r));
+  const c = carrier(a), go = async () => { for (const r of room.splice(0)) r(); await settle(); };
+  c.request({ id: '1', method: 'POST', path: '/api/attach', body: new Uint8Array(20 * R.BODY_CHUNK) }, (res, err) => told.push(err));
+  await settle(); await go();
+  const out = () => a.sent.length;
+  assert.equal(out(), 2);
+  a.says({ t: 'res', id: a.of('req')[0].id, status: 408, headers: { 'x-relay-not-run': '1' }, end: true });
+  await go(); await go();
+  assert.deepEqual([told, out()], [['it did not run'], 2]);
+});
+
 test('a stream: opened, a long message put together, a long paste cut up, and its close told to the machine', async () => {
   const a = fake(), got = [];
   const c = carrier(a);

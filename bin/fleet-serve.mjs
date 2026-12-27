@@ -5626,7 +5626,7 @@ async function api(req, res, url, ip) {
       let r = null;
       try { r = relayState(); } catch {}
       const mine = (x) => x && (!by || x.by === by);
-      const w = r?.pair && r.pair.exp > now() && (r.pair.fails || 0) < RS.PAIR_FAILS && mine(r.pair) ? r.pair : null;
+      const w = r?.pair && r.pair.exp > now() && mine(r.pair) ? r.pair : null;
       const u = mine(r?.pair_used) ? r.pair_used : null, ud = u && r.devices.find((d) => d.id === u.device);
       return send(res, 200, { ok: true, joined: !!r, name: r?.label || '', tailnet: !phoneAt(c).missing,
         // A phone that has the code and is still making its passkey has spent the window, and
@@ -7812,7 +7812,7 @@ function relayHeaderRefused(req) {
   return null;
 }
 
-// The pairing window: five minutes, one phone, five wrong tries (relay.md §6.2). The code itself
+// The pairing window: five minutes, one phone (relay.md §6.2). The code itself
 // goes into the link and is not kept; only the key it makes is.
 // `by` is the device that opened it from Connect a phone ('' for local trust and the terminal), so
 // GET /api/relay/pair tells only that device about it, as /api/phone-pair does.
@@ -7823,7 +7823,7 @@ function relayOpenPair(name = '', by = '', first = false) {
   const r = relayUpdate((cur) => {
     if (!cur) return { value: { error: 'this machine has not joined a relay — fleet-serve relay join <join-code>' } };
     if (!cur.identity) return { value: { error: `${RELAY_JSON} has no identity — run fleet-serve relay rotate --identity` } };
-    cur.pair = { psk: b64u(RS.pskOf(code)), exp, fails: 0, wid, by, ...(first ? { first: true } : {}) };
+    cur.pair = { psk: b64u(RS.pskOf(code)), exp, wid, by, ...(first ? { first: true } : {}) };
     return { write: cur, value: cur };
   });
   if (r.error) return r;
@@ -7888,20 +7888,7 @@ function relayHooks(server) {
     },
     pairing() {
       const w = relayState()?.pair;
-      return w && w.exp > now() && (w.fails || 0) < RS.PAIR_FAILS ? { psk: new Uint8Array(Buffer.from(w.psk, 'base64url')) } : null;
-    },
-    pairFailed() {
-      const closed = relayUpdate((cur) => {
-        if (!cur?.pair) return { value: false };
-        cur.pair.fails = (cur.pair.fails || 0) + 1;
-        const shut = cur.pair.fails >= RS.PAIR_FAILS;
-        if (shut) cur.pair = null;
-        return { write: cur, value: shut };
-      });
-      if (closed) {
-        log(`relay: ${RS.PAIR_FAILS} failed pairing attempts — the pairing window is closed`);
-        auditAppend({ ts: now(), client: '-', ip: 'relay:pairing', verb: 'relay_pair', subject: '-', result: 'refused', output: `${RS.PAIR_FAILS} failed attempts closed the window` });
-      }
+      return w && w.exp > now() ? { psk: new Uint8Array(Buffer.from(w.psk, 'base64url')) } : null;
     },
     // The first record of a pairing session. The code has already been proved (the record
     // decrypted under keys it was mixed into); this spends the window and makes the device.
@@ -7910,7 +7897,7 @@ function relayHooks(server) {
       const id = rand(12);
       const dev = relayUpdate((cur) => {
         const w = cur?.pair;
-        if (!w || w.exp <= now() || (w.fails || 0) >= RS.PAIR_FAILS) return { value: null };
+        if (!w || w.exp <= now()) return { value: null };
         if (cur.devices.some((d) => d.pub === tun.pub)) { cur.pair = null; return { write: cur, value: null }; }
         // A window local trust opened alone, before any passkey existed, closes once one does
         // (windowGate, enrolRefusal): the same rule as a code's, on the relay's own door.
@@ -8219,7 +8206,7 @@ async function relayCli(argv) {
     say(`link     ${!st ? 'no running fleet-serve has reported' : !live ? `down — no fleet-serve is running (it last said ${st.state})` : `${st.state}${st.error ? ` — ${st.error}` : ''} · since ${new Date(st.since).toISOString().slice(0, 16).replace('T', ' ')}${st.state === 'up' ? ` · ${st.streams} open session${st.streams === 1 ? '' : 's'}` : ''}`}`);
     const n = r.devices.filter((d) => !d.pending).length;
     say(`devices  ${n}${n ? `: ${r.devices.filter((d) => !d.pending).map((d) => d.name).join(', ')}` : ''}`);
-    say(`pairing  ${r.pair && r.pair.exp > now() ? `open, ${r.pair.exp - now()}s left, ${r.pair.fails || 0} failed attempt${r.pair.fails === 1 ? '' : 's'}` : 'closed'}`);
+    say(`pairing  ${r.pair && r.pair.exp > now() ? `open, ${r.pair.exp - now()}s left` : 'closed'}`);
     return;
   }
 

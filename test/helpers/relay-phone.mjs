@@ -22,6 +22,24 @@ import { Authenticator } from './serve-client.mjs';
 const b64u = (u) => Buffer.from(u).toString('base64url');
 const fromB64u = (s) => new Uint8Array(Buffer.from(String(s), 'base64url'));
 
+// The browser's WebSocket, which the phone's own client is written on (lib/relay/tunnel.mjs). Node 20 has
+// none, and CI runs it.
+globalThis.WebSocket ??= class extends EventTarget {          // node 20 has none
+  constructor(url) {
+    super();
+    const say = (type, more = {}) => this.dispatchEvent(Object.assign(new Event(type), more));
+    wsConnect(url, { maxMessage: P.MAX_NOISE }).then((ws) => {
+      this.ws = ws;
+      ws.on('message', (m, bin) => say('message', { data: bin ? Uint8Array.from(m).buffer : m }));
+      ws.on('close', (code, reason) => say('close', { code, reason }));
+      say('open');
+    }, () => say('close', { code: 1006, reason: '' }));
+  }
+  get bufferedAmount() { return this.ws?.bufferedAmount || 0; }
+  send(x) { this.ws.send(typeof x === 'string' ? x : Buffer.from(x)); }
+  close(code) { this.ws?.close(code); }
+};
+
 export class PhoneError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 
 export class TestPhone {
