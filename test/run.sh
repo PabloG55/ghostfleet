@@ -32653,7 +32653,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   : > "$OD/log/web-nav"
   "${OD_ENV[@]}" FLEET_MOD_RELOAD_WAIT=2 HOME="$OD/home" "$ROOT/bin/fleet-mod" reload --only cf-acme-api --apply > "$OD/rl" 2>&1
   is "the auto-reload leaves it alone"            "no key · running" "$(od_keys api-fix)"
-  is "...and still types into the idle one"       "RAN /reload-plugins" "$(grep '^RAN' "$OD/log/web-nav" || grep web-nav "$OD/rl" || cat "$OD/rl")"
+  is "...and still types into the idle one"       "RAN /reload-plugins" "$(grep '^RAN' "$OD/log/web-nav" || { grep web-nav "$OD/rl" || cat "$OD/rl"; echo "its screen now:"; tmux -L cf-acme-api capture-pane -p -t web-nav 2>&1 | grep . | tail -12; })"
 
   # WHAT EACH SCREEN CALLS IT. web-nav is idle and rate-limit quotes the dialog: both stay ready.
   # onboarding is on the second screen.
