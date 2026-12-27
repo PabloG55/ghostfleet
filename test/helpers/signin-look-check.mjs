@@ -55,7 +55,7 @@ const starts = (f = () => true) => calls().filter(l => l.startsWith('s ') && f(l
 const forget = () => fs.writeFileSync(CALLS, '');
 
 const OUT = 'Not logged in · Please run /login\n❯ \n', IDLE = '❯ \n', ORG = fixture('claude-org-dialog-80col-no-blanks.txt');
-const { createLook } = await lib('lib/signin-look.mjs'), { accountPaneLease, accountPrivacyFile } = await lib('lib/account-logins.mjs');
+const { createLook } = await lib('lib/signin-look.mjs'), { accountPrivacyFile } = await lib('lib/account-logins.mjs');
 const FS = await lib('bin/fleet-serve.mjs');
 const E = 1800000000;
 let t = 0;                                                   // seconds, for the look's age and for its clock
@@ -140,7 +140,13 @@ try {
     fs.writeFileSync(shut, ''); const still = [await reads(look, () => {}), org(await look.ask([A], { fresh: true }))]; fs.rmSync(shut);
     is('one that printed nothing is unread while its sign-in is submitted, and not after', [[], [[], true], [[], false]], [...still, [[], (await reads(look, () => {}), org(await look.ask([A], { fresh: true })))?.[1] ?? false]]);
     is('no lease is left behind', [], fs.readdirSync(dir).filter(f => f.endsWith('.readers')).flatMap(f => fs.readdirSync(path.join(dir, f))));
-    const free = accountPaneLease(dir, a, 'api-1'); free(); gone(a); }
+    gone(a);
+    // One turn at a time, and a server that hangs has it: the healthy fleet's reading is in line behind it.
+    const H = proj('hung'), leases = () => fs.readdirSync(dir).filter(f => f.endsWith('.readers')).flatMap(f => fs.readdirSync(path.join(dir, f))).length; let free, during2 = -1;
+    const line = mk({ most: 1, tmux: async (sock, args) => { if (sock === H.sock) return new Promise(r => { free = () => r({ err: { code: 1 }, out: '' }); });
+      if (args[0] === 'list-sessions') return { err: null, out: `api-1\t%5\t7\t${E + t}\n` }; during2 = leases(); return { err: { code: 1 }, out: '' }; } });
+    const asked = line.ask([A, H], { fresh: true }); await until(() => free); await sleep(50); const inLine = leases(); free(); await asked;
+    is('a reading that waits for its turn holds no pane, and one that has it does', [0, 1, 0], [inLine, during2, leases()]); }
   { t += 100; for (const s of ['api-1', 'api-2', 'docs']) say(a, s, IDLE, t - 5); const look = mk(); await look.ask([A], { fresh: true });
     for (const s of ['api-1', 'api-2', 'docs']) say(a, s, OUT, t + 2); fs.rmSync(path.join(STUB, `${a}.api-2.txt`)); t += 9; const r = await look.ask([A], { fresh: true });
     is('a pane that went away in between costs the others nothing', [['acme-api/api-1', 'acme-api/docs'], true], [asking(r), org(r)?.[1]]);
