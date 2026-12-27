@@ -130,6 +130,9 @@ const fixture = (f) => path.join(root, 'test/fixtures', f);
 const CAPTURES = [['2.1.332', 'claude-bypass-consent-80col-2.1.332.txt'], ['2.1.352', 'claude-bypass-consent-80col-2.1.352.txt']];
 const ES_WAITING = (n) => `${n} está esperando tu respuesta para empezar: Claude pregunta si puede trabajar sin preguntarte antes de cada paso. Respóndele en el chat de ${n}.`;
 const EN_WAITING = (n) => `${n} is waiting for your answer before it starts: Claude asks whether it may work without asking you before each step. Answer it in ${n}'s chat.`;
+// Claude's other question before a start, about its permission mode, which fleet-companion waits out the same way.
+const MODE_WAITING = { es: (n) => `${n} está esperando tu respuesta para empezar: Claude pregunta si debe decidir por su cuenta cuándo preguntarte, en cada sesión nueva. Respóndele en el chat de ${n}.`,
+  en: (n) => `${n} is waiting for your answer before it starts: Claude asks whether it should decide by itself when to ask you, in every new session. Answer it in ${n}'s chat.` };
 
 try {
   fs.mkdirSync(CFG, { recursive: true }); fs.mkdirSync(path.join(HOME, '.claude/fleet'), { recursive: true });
@@ -242,6 +245,12 @@ try {
        /fleet-companion|showed no prompt|enter to confirm|esc to cancel/i.test(r.json?.text || '') || (r.json?.text || '').includes(slug));
     is(`...and the pane is left on the consent, where it can still be answered (${l})`, 'bypass',
        (await api('GET', `/api/pane?project=${project}&session=${slug}`)).json?.prompt?.screen || null);
+  }
+  for (const l of ['es', 'en']) {
+    await lang(l);
+    end(); fs.writeFileSync(MODE, `${fixture('claude-auto-default-56col.txt')} 3`);
+    const r = await api('POST', '/api/ghosts/start', { slug });
+    is(`a start left on the question about the permission mode says that one, and is not called slow (${l})`, { status: 409, text: MODE_WAITING[l]('Held Wren') }, { status: r.status, text: r.json?.text || r.text });
   }
   const audit = read(env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
     .filter(x => x && x.verb === 'ghost_start' && x.result !== 'ran').pop();

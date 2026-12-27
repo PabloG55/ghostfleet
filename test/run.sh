@@ -31784,6 +31784,7 @@ rm -rf "${CSS_D:?}"
 # reach this person, in English and Spanish, with the pattern itself shown to catch the old words;
 # pins each recognised permission option to its plain sentence and an unknown one to its own label, and
 # no two answers of one question to the same words ("Yes, and switch to auto mode" was a second "Yes");
+# says of each title of Claude's what will happen, and names any capture whose title it does not know;
 # and the chooser's skip (only an arrived, empty list skips). plain-words-browser.mjs draws it: a new
 # install opens on Ghosts with no chooser and a fleet with projects is still asked, the permission
 # card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31796,7 +31797,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 37)" "yes" "$([ "${pw_n:-0}" -ge 37 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 56)" "yes" "$([ "${pw_n:-0}" -ge 56 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -33074,6 +33075,48 @@ else
   skip "permission dialogs reach the phone" "tmux, node or curl missing"
 fi
 
+# WHAT WOULD RUN, APART FROM WHAT IS SAID ABOUT IT (test/helpers/ask-parts-check.mjs), on Claude's own questions
+# captured with a hook that asks for them. The app's command box held one run of words: the command, Claude's
+# description, its tip about auto mode, and "Hook PreToolUse:Bash requires confirmation for this command: ... [settings]
+# settings.json to update hooks". A person asked about a payment had to find the command in it. A line that goes
+# missing from such a question is worse than an ugly one, so the rows also ask, of every capture there is, whether each
+# word of it is still in one of the parts. Watched red with the reader broken one way at a time: the unplaced lines
+# dropped (3), a rule taken for one in any column, which lets a command write its own frame (7), any tip dropped (5),
+# a command's lines joined (1), the hook looked for inside the box (14).
+group "a permission question: the command apart from what is said about it, and no word of it lost"
+if command -v node >/dev/null 2>&1; then
+  APC_D="$(mktemp -d "$TEST_RUNS.$$.askparts.XXXXXX")"
+  node "$ROOT/test/helpers/ask-parts-check.mjs" > "$APC_D/rows" 2> "$APC_D/err"
+  is "ask parts helper exits cleanly" "0" "$?"
+  is "...and produced its rows (it prints 33)" "yes" "$([ "$(grep -c "$US" "$APC_D/rows")" -ge 33 ] && echo yes || echo "no: $(wc -l < "$APC_D/rows") rows; $(head -c 300 "$APC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$APC_D/rows"
+  rm -rf "${APC_D:?}"
+else
+  skip "a permission question's parts" "node missing"
+fi
+
+# THE SAME QUESTIONS AS THE APP DRAWS THEM (test/helpers/ask-card-check.mjs), at 390 and 1280 wide, in English and
+# Spanish: a title that says what will happen (Claude's is a tool's name), the box, the reason above it, "Make auto mode your default permission mode?" in the page's words on the
+# options they are about, and the state after a No, which was "Interrupted" in red to the person who had just said it.
+# Watched red on the card before this (42 rows), and with one thing broken at a time: the tool's name for a title (16), somebody's rule shown as
+# ghostfleet's own sentence (10), the start answers taken by position (4) or on any question (2), the old light (2),
+# a crashed ghost (2) or a failed sign-in (2) drawn as a stopped turn.
+group "a permission question, drawn: the command alone in its box, the start question in our words, a No that is no error"
+ACC_D="$(mktemp -d "$TEST_RUNS.$$.askcard.XXXXXX")"
+node "$ROOT/test/helpers/ask-card-check.mjs" "$ROOT/web" > "$ACC_D/rows" 2> "$ACC_D/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$ACC_D/err"; then
+  skip "permission questions drawn" "no chrome to render it in"
+else
+  is "ask card helper ran headlessly" "0" "$rc"
+  is "...and produced its rows (it prints 79)" "yes" "$([ "$(grep -c "$US" "$ACC_D/rows")" -ge 79 ] && echo yes || echo "no: $(wc -l < "$ACC_D/rows") rows; $(head -c 300 "$ACC_D/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r label want got; do
+    [ -z "$label" ] || is "$label" "$want" "$got"
+  done < "$ACC_D/rows"
+fi
+rm -rf "${ACC_D:?}"
+
 # THE PERMISSION DIALOG'S CARDS AS THE APP DRAWS THEM FROM THE DEMO DATA (test/helpers/asks-dialog-check.mjs),
 # at 390x844 and 1280x800. The chat's card keeps two empty lines for a refusal so one appearing moves
 # no answer under the finger; inside the dialog that pair was a 56px hole between the last answer and
@@ -33093,6 +33136,8 @@ else
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$ADC_D/rows"
   is "...an answer nobody can say was taken among them, at both widths" "2" "$(grep -c "nobody can say was taken" "$ADC_D/rows" || true)"
+  # At each of its two widths. The count above is of the rows before these.
+  is "...and the folded line says what will happen, at both widths" "2" "$(grep -c "says of the first what will happen" "$ADC_D/rows")"
 fi
 rm -rf "${ADC_D:?}"
 

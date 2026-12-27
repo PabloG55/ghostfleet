@@ -84,6 +84,8 @@ try {
     await load();
     const opened = await openAsks();
     is(`${w}: the folded line opens the permission dialog`, true, opened);
+    // The first of the demo data's two is a command, and Claude calls it "Bash command".
+    is(`${w}: ...and says of the first what will happen, not what the tool is called`, `api-fix: ${en['sess.title.command']}`, await b.evaluate(() => document.querySelector('.asks-first')?.textContent.trim() || 'no line'));
     if (opened) {
       const c = await cards();
       // The flex gap between them is 10px; the empty pair of lines made it 56.

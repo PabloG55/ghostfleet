@@ -18,7 +18,7 @@
 // stands on the bottom of the screen moves even the ones above.
 //
 // A ONE-LINE SUMMARY ON THE PAGE, THE CARDS IN A DIALOG. At the foot of the sea, as an overlay that
-// moves nothing: "2 waiting for your OK · api-fix: Bash command". Tapping it opens the cards in the
+// moves nothing: "2 waiting for your OK · api-fix: Run a command". Tapping it opens the cards in the
 // app's own dialog (ui.jsx Modal, sheet): a centred modal on a desk, a bottom sheet on a phone, the
 // same one the Claude sign-in and the new-passkey notice open in. Anything raised to the owner
 // while they are on a screen opens that way and is never an inline card. Drawn in place, open on
@@ -30,6 +30,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
+import { permissionTitle } from './permission-labels.js';
 import { t } from './i18n.js';
 import { askKey as keyOf, answered, waiting, answerWords } from './asked.js';
 
@@ -104,7 +105,7 @@ export function Asks({ line: withLine = true }) {
         <header class="asks-head">
           <button ref={line} type="button" class="asks-fold" aria-haspopup="dialog" aria-expanded={open ? 'true' : 'false'} onClick={() => setOpen(true)}>
             <h2>{title}</h2>
-            <span class="asks-first muted">{first.session}: {first.prompt.tool || t('asks.tool')}</span>
+            <span class="asks-first muted">{first.session}: {permissionTitle(first.prompt, t)}</span>
             <span class="asks-chev" aria-hidden="true">▸</span>
           </button>
         </header>

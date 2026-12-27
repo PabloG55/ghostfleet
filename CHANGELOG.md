@@ -79,6 +79,20 @@ closed it, and it stayed away until the app was opened again; the first offer to
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
 closes at once, and so does the first tap on a sheet you opened yourself.
 
+**A request shows the command, and nothing else, as the command.** The box also held Claude's description, its tip
+about auto mode and the technical words around a rule that asked: "Hook PreToolUse:Bash requires confirmation for this
+command". Now the box is what would run. Why you are asked stands above it: "This spends money. Notes is a ghost, so
+you are asked every time.", or a rule in your own Claude settings, quoted. And the title says what will happen, in your
+language: "Run a command", "Change a file", "Use a connected app", where it was "Bash command" or "Tool use". A line or
+a title ghostfleet does not know stays as Claude wrote it, and so does everything a command draws to look like one.
+
+**Claude's question about auto mode says what you are agreeing to.** Its Yes reads "let Claude decide by itself in every
+new session from now on", and that it is written into your Claude settings. A ghost that waits at that question says so
+now, where it said it was not ready and to try again.
+
+**Saying no is not an error.** A session you told no, or stopped halfway, said "Interrupted" in red. It is
+"Unfinished" now, in grey, and goes on when you write to it.
+
 **A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
 them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
 session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does

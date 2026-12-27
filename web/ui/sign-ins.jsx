@@ -22,7 +22,7 @@ export function SignInCard({ row, one = false, onChanged = () => {} }) {
   const expired = row.kind !== 'connector' && (row.status === 'expired' || (row.status === 'pending' && !left));
   const state = done || row.status === 'done' ? 'ready' : expired ? 'expired'
     : pending || row.status === 'needs-login' || (row.kind === 'connector' && row.status === 'pending') ? 'need-you' : 'failed';
-  const status = ['expired', 'failed'].includes(state) ? 'interrupted' : state;
+  const status = ['expired', 'failed'].includes(state) ? 'lost' : state;
   const stateLabel = state === 'expired' ? t('phone.expired') : state === 'failed' ? t('phone.signInFailed') : null;
   const start = async () => {
     setBusy(true);

@@ -43,3 +43,26 @@ export function permissionOptions(options, say) {
   });
   return all.map(({ label, ...o }) => ({ ...o, text: all.filter(x => x.text === o.text).length > 1 ? label : o.text }));
 }
+
+// ── WHAT WILL HAPPEN, over the card ──────────────────────────────────────────────────────────
+// Claude's title is a tool's name, "Bash command" or "Tool use", in English on every phone. Ours says what a yes
+// sets going. Known by the whole title and nothing less, each one off a real pane (test/fixtures); one that is not
+// here stays as the agent wrote it. "Bash command · unsandboxed" is one of its own, since that is the news in it.
+const TITLES = {
+  'Bash command': 'command', 'Bash command · unsandboxed': 'open',
+  'Create file': 'create', 'Overwrite file': 'replace', 'Edit file': 'edit', 'Edit notebook': 'edit', 'Read file': 'read',
+  Fetch: 'page', 'Tool use': 'tool', 'Run a dynamic workflow': 'agents', 'Enter plan mode': 'plan', 'Ready to code?': 'build',
+  // codex and cursor, opencode, agy
+  'shell command': 'command', 'Shell command': 'command', command: 'command',
+};
+export function permissionTitle(prompt, say) {
+  const tool = String(prompt?.tool || '').trim(), { about = '', command = '' } = prompt?.parts || {};
+  if (prompt?.signin) return say('sess.title.signin');
+  const skill = /^Use skill "(.+)"\?$/.exec(tool);
+  if (skill) return say('sess.title.skill', { name: skill[1] });
+  // One title for many tools. What Claude writes over the box tells a connected app's, and its own search is by name.
+  if (tool === 'Tool use' && / \(MCP\)$/.test(about)) return say('sess.title.app');
+  if (tool === 'Tool use' && /^Web Search\("/.test(command)) return say('sess.title.search');
+  const key = Object.hasOwn(TITLES, tool) ? TITLES[tool] : tool ? null : 'tool';
+  return key ? say(`sess.title.${key}`) : tool;
+}

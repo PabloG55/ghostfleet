@@ -383,7 +383,7 @@ textarea { resize: vertical; }
    from a name already drawn; that made the bar two lines, which is not what was asked for. So the
    state follows the name at every width, never wraps and is never cut, and a name too long for
    what is left ends in an ellipsis. The cost is named here so nobody fixes it back: when the
-   state's word changes width ("Ready" to "Interrupted") a cut name is cut a little more or less,
+   state's word changes width ("Ready" to "Unfinished") a cut name is cut a little more or less,
    and the state slides along by that much. Nothing else in the bar moves, and its height never
    changes (phone-check.mjs, "nothing else it had drawn has moved"). */
 /* The controls' room on a desk (session.jsx .acts-room): the widest set, in the controls' own cell
@@ -472,6 +472,11 @@ textarea { resize: vertical; }
 .ask.question .ask-head b { color: var(--yellow); }
 .ask-head span { color: var(--dim); font-family: var(--mono); font-size: 12.5px; }
 .ask-cmd { margin: 0; background: var(--gf-abyss); border: 1px solid var(--hair); border-radius: var(--r); padding: .7em .9em; color: var(--white); white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+/* What is said about a call, around the box that holds the call (session.jsx CallParts). */
+.ask-why, .ask-about, .ask-extra { margin: 0; overflow-wrap: anywhere; }
+.ask-why { color: var(--white); }
+.ask-about { color: var(--dim); }
+.ask-extra { color: var(--dim); font-size: 13px; white-space: pre-wrap; }
 .ask-q { margin: 0; color: var(--white); }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { display: flex; align-items: center; gap: .6em; text-align: left; cursor: pointer; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: .55em .9em; max-width: 100%; }

@@ -57,7 +57,7 @@ const stateOf = (g) => (introducing(g) ? 'new' : g.status);
 // owner's to do, up or not, so it is drawn as the need-you it is. Restarting on its own chat to load
 // a change (`reloading`) is coming back too, by choice rather than after a crash.
 const KEPT = { restarting: { ship: 'starting', color: 'green' }, reloading: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' },
-               crashed: { ship: 'interrupted', color: 'red' }, signin: { ship: 'need-you', color: 'yellow' } };
+               crashed: { ship: 'lost', color: 'red' }, signin: { ship: 'need-you', color: 'yellow' } };
 const shipState = (status) => (status === 'stopped' || status === 'new' || status === 'closed' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
 // A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
 // or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.

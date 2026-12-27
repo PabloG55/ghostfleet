@@ -16,8 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
-import { permissionOption, permissionOptions } from '../../web/ui/permission-labels.js';
-import { promptOn } from '../../lib/permission-dialog.mjs';
+import { permissionOption, permissionOptions, permissionTitle } from '../../web/ui/permission-labels.js';
+import { promptOn, promptSummary } from '../../lib/permission-dialog.mjs';
 import { skipsChooser, awaitsProjects } from '../../web/ui/mode-skip.js';
 
 const WEB = path.resolve(new URL('../../web', import.meta.url).pathname);
@@ -113,6 +113,37 @@ is('permission: ...and in none of them do two answers read the same, or does a l
 const sj = fs.readFileSync(path.join(WEB, 'ui/session.jsx'), 'utf8');
 is('permission: a tap still sends the option\'s own number', true, /onClick=\{\(\) => onAnswer\(String\(o\.n\), false\)\}/.test(sj));
 is('permission: the original label is no longer drawn under a recognised one', false, /op\.sub/.test(sj));
+// ── the card's title ──
+// WHAT WILL HAPPEN, and not what the tool is called. Each of Claude's titles, read off a pane that shows it.
+const said = (table) => (k, p = {}) => String(table[k] ?? `no ${k}`).replace(/\{(\w+)\}/g, (m, n) => p[n] ?? m);
+const onPane = (f) => promptSummary(fs.readFileSync(path.join(FIX, `claude-${f}.txt`), 'utf8'));
+const TITLED = [
+  ['hook-ours-56col', 'Bash command', 'Run a command', 'Ejecutar un comando'],
+  ['permission-unsandboxed-56col', 'Bash command · unsandboxed', 'Run a command without its usual limits', 'Ejecutar un comando sin sus límites habituales'],
+  ['permission-create-56col', 'Create file', 'Make a new file', 'Crear un archivo'],
+  ['permission-overwrite-56col', 'Overwrite file', 'Replace a whole file', 'Reemplazar un archivo completo'],
+  ['permission-edit-56col', 'Edit file', 'Change a file', 'Cambiar un archivo'],
+  ['permission-notebook-56col', 'Edit notebook', 'Change a file', 'Cambiar un archivo'],
+  ['permission-read-56col', 'Read file', 'Read a file', 'Leer un archivo'],
+  ['permission-fetch-56col', 'Fetch', 'Read a web page', 'Leer una página web'],
+  ['permission-search-56col', 'Tool use', 'Search the web', 'Buscar en internet'],
+  ['permission-mcp-tool-120col', 'Tool use', 'Use a connected app', 'Usar una app conectada'],
+  ['permission-mcp-tool-30col', 'Tool use', 'Use a connected app', 'Usar una app conectada'],
+  ['hook-skill-56col', 'Use skill "release-notes"?', 'Use the skill “release-notes”', 'Usar la habilidad “release-notes”'],
+  ['permission-workflow-56col', 'Run a dynamic workflow', 'Put several agents to work at once', 'Poner a trabajar a varios agentes a la vez'],
+  ['permission-plan-enter-56col', 'Enter plan mode', 'Make a plan first, and change nothing yet', 'Hacer primero un plan, sin cambiar nada todavía'],
+  ['permission-plan-exit-56col', 'Ready to code?', 'Start on this plan', 'Empezar con este plan'],
+  ['permission-mcp-signin', 'mcp__acme_stub__complete_authentication', 'Sign in to a connected app', 'Iniciar sesión en una app conectada'],
+];
+for (const [f, theirs, inEn, inEs] of TITLED) { const p = onPane(f); is(`title: "${theirs}" (${f}) says what will happen, in both languages`, [theirs, inEn, inEs], [p?.tool, permissionTitle(p, said(en)), permissionTitle(p, said(es))]); }
+// One it does not know, or knows only the beginning of, is Claude's own.
+const STRANGE = ['Delete file', 'Bash command · as root', 'Create file and share it', 'constructor'];
+is('title: one it does not know stays as Claude wrote it', STRANGE, STRANGE.map(tool => permissionTitle({ tool }, said(es))));
+is('title: a tool that only mentions an app or a search is not taken for one', ['Use a tool', 'Use a tool', 'Use a tool'],
+   [{ about: 'Asks about (MCP) things' }, { command: 'Look up Web Search("x")' }, undefined].map(parts => permissionTitle({ tool: 'Tool use', parts }, said(en))));
+// EVERY CAPTURE THERE IS, of any agent: the ones whose title we do not know. A new one shows up here by name.
+is('title: the captures whose title is not known', [], asked.map(([f]) => [f, promptSummary(fs.readFileSync(path.join(FIX, f), 'utf8'))])
+  .filter(([, p]) => p?.kind === 'permission' && permissionTitle(p, () => '') !== '').map(([f, p]) => `${f}: ${p.tool}`));
 
 // ── the chooser's skip ──
 is('chooser: an empty list skips it', true, skipsChooser([]));
