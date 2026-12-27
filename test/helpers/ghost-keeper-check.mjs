@@ -76,6 +76,11 @@ case "$mode" in
   chat) exec bash '${CHAT}' ;;
   cold*|spin|again*) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
   gone) exit 3 ;;
+  consent|automode)
+    '${process.execPath}' '${fileURLToPath(new URL('./claude-consent-stub.mjs', import.meta.url))}' "$([ "$mode" = consent ] && echo '${path.join(root, 'test/fixtures/claude-bypass-consent-80col-2.1.352.txt')}' || echo '${path.join(root, 'test/fixtures/claude-auto-default-56col.txt')}')"
+    [ $? = 42 ] || exit 1
+    [ ! -e '${MODES}/'"$me".slow ] || sleep 4
+    printf chat > '${MODES}/'"$me"; exec bash '${CHAT}' ;;
   ranout)
     [ -n "\${CLAUDE_FLEET_FRESH:-}" ] || { cat '${REOPENED}'; exec sleep 300; }
     printf '%s\\n' " Welcome" "" "${rule}" "❯ " "${rule}"
@@ -474,6 +479,111 @@ try {
   fs.rmSync(path.join(FLEET, `${SOCK}.ash-wren.stopped`), { force: true });
   is('a ghost found running signed out, started some other way, is read once and written down', [{ slug: 'ash-wren', signin: 'Claude account sign-in' }], await keep3(5));
   is('...and not read as one more time after that', [], await keep3(5));
+
+  // ── CLAUDE'S OWN QUESTION BEFORE IT STARTS: its owner's, however long they take ──
+  // A new ghost on a computer where Claude never ran without asking first stood on Claude's consent. The list
+  // said "Ready"; its start gave up after half a minute and what it was told to help with was gone; a message
+  // sent to it was the Enter on "No, exit"; and after that No the keeper put the question back three times and
+  // called it crashed. The stand-in takes keys as Claude was measured to (claude-consent-stub.mjs), and the
+  // keys here are fleet-send's and fleet-answer's own.
+  {
+    const cmd = (bin, ...a) => { const r = spawnSync(path.join(RT, 'bin', bin), ['-s', SOCK, ...a], { encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
+    const grid = async () => ({ json: JSON.parse(execFileSync(process.execPath, [path.join(RT, 'bin/fleet-grid.mjs'), SOCK, '--json'], { encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } })) });
+    const seen = async (slug) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: { grid } })).json.ghosts.find(g => g.slug === slug);
+    const of = (slug, did) => did.filter(d => d.slug === slug);
+    const said = (words) => { try { return fs.readFileSync(GOT, 'utf8').split('\n').filter(l => l.split('\x1f')[2] === words).length; } catch { return 0; } };
+    const ring = (slug) => [...S.ghostOpeningEvents(), ...S.ghostOpeningEvents()].filter(e => e.session === slug);
+    const on = (slug) => G.opensOn(t, slug)?.asks ?? null;
+    const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { if (await fn()) return true; await sleep(100); } return false; };
+    const told = [];
+    const introduce = async (name, role, how = 'consent') => {
+      const post = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps: { assertion: () => ({ ok: true }), send: async (tt, slug) => { told.push(slug); return { ok: true }; } } });
+      const slug = (await post({ new: true })).json?.ghost?.slug;
+      mode(slug, how);
+      await post({ slug, answer: { step: 'name', name } }); await post({ slug, answer: { step: 'color', color: 'teal' } });
+      return { slug, last: () => post({ slug, answer: { step: 'role', role } }) };
+    };
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+    const crane = await introduce('Tide Crane', 'Keeps the tide table'), c = crane.slug;
+    const last = await crane.last();
+    is('a new ghost that stands on Claude\'s consent: made, waiting for its owner, and what it was told is held',
+       [200, false, 'asking', 'consent', true, true, []],
+       [last.status, last.json?.started, last.json?.ghost?.opening?.state, meta(c)?.opening?.why, meta(c)?.opening?.role, meta(c)?.run?.want, told]);
+    is('...its row says that it waits, by the grid\'s own read of its screen', ['need-you', 'need-you'], [(await seen(c))?.status, (await seen(c))?.card?.status]);
+    const rang = ring(c);
+    is('...and its owner is told once, as of any ghost that waits', [1, 'needs-you', false], [rang.length, rang[0]?.kind, S.pushResolved(rang[0], 'idle')]);
+    const n0 = startsOf(c).length;
+    is('five minutes on it still waits: not started again, no strike, not rung again', [[], 'consent', 0, 0, 0],
+       [of(c, [...await keep3(30), ...await keep3(270)]), on(c), startsOf(c).length - n0, (meta(c)?.restarts || []).length, ring(c).length]);
+    const heartbeat = cmd('fleet-send', c, 'Look at the plants');
+    is('a message sent to it meanwhile is refused, and answers nothing for its owner', [true, true, 'consent', true],
+       [heartbeat.code !== 0, /consent to run without asking first/.test(heartbeat.text), on(c), !fs.existsSync(path.join(FLEET, `${SOCK}.${c}.exited`))]);
+    is('...nor does another agent\'s answer, a Yes or a No', [3, 3, 'consent'], [cmd('fleet-answer', c, '2').code, cmd('fleet-answer', c, '1').code, on(c)]);
+    fs.writeFileSync(path.join(MODES, `${c}.slow`), '');
+    is('its owner\'s Yes goes in', 0, cmd('fleet-answer', '--human-approved', c, '2').code);
+    await until(() => on(c) === null);
+    is('...nothing is said to it while its Claude has no prompt yet, and what it was told is still held', [false, [], 'asking', true], [G.opensOn(t, c)?.ready, of(c, await keep3(5)), meta(c)?.opening?.state, meta(c)?.opening?.role]);
+    fs.rmSync(path.join(MODES, `${c}.slow`), { force: true });
+    await until(() => G.opensOn(t, c)?.ready);
+    is('...and it starts, and is told what it was made to help with', [[{ slug: c, opened: true, role: true }], null, true],
+       [of(c, await keep3(5)), meta(c)?.opening ?? null, await until(() => said('Keeps the tide table'))]);
+    is('...once, and its owner is no longer told that it waits', [[], 1, 0, true, false],
+       [of(c, await keep3(5)), said('Keeps the tide table'), ring(c).length, S.pushResolved(rang[0], 'idle'), (await seen(c))?.status === 'need-you']);
+
+    // "NO, EXIT" is their own stop.
+    const plover = await introduce('Salt Plover', 'Counts the buoys'), p = plover.slug;
+    await plover.last(); ring(p);
+    is('its owner\'s No goes in too', 0, cmd('fleet-answer', '--human-approved', p, '1').code);
+    await until(() => fs.existsSync(path.join(FLEET, `${SOCK}.${p}.exited`)));
+    is('...and at once its row says stopped: not ready, not restarting', 'stopped', (await seen(p))?.status);
+    const n1 = startsOf(p).length;
+    is('...the keeper leaves it stopped: no question put back, no restart, no crash', [[{ slug: p, declined: true }], false, 0, null, 0, false],
+       [of(p, [...await keep3(5), ...await keep3(10), ...await keep3(60), ...await keep3(200), ...await keep3(700)]), sessions().includes(p), startsOf(p).length - n1,
+        meta(p)?.crashed ?? null, (meta(p)?.restarts || []).length, meta(p)?.run?.want]);
+    is('...its row says stopped, and nobody is told that it waits', ['stopped', null, 0], [(await seen(p))?.status, (await seen(p))?.card ?? null, ring(p).length]);
+    const again = await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: p }, deps });
+    is('started again by its owner it asks them again, which is said as a wait and not as a failure', [200, 'asking', true, 1, true],
+       [again.status, again.json?.ghost?.opening?.state, meta(p)?.opening?.role, ring(p).length, /waiting for your answer/.test(again.json?.text || '')]);
+
+    // THE MACHINE RESTARTS while it waits: asked again, under the same wait.
+    const since = meta(p)?.opening?.at; await sleep(1100);
+    await goneBy(p);
+    await keep3(1); const back = of(p, await keep3(6));
+    is('gone with its machine while it waits, it is put back on the question: the same wait, no strike, not rung again', [[{ slug: p, opening: 'consent' }], since, 0, 0, 'consent'],
+       [back, meta(p)?.opening?.at, (meta(p)?.restarts || []).length, ring(p).length, on(p)]);
+    cmd('fleet-answer', '--human-approved', p, '2'); await until(() => G.opensOn(t, p)?.ready); await keep3(5);
+    is('...and answered at last, it is told what it was made for', true, await until(() => said('Counts the buoys')));
+
+    // A NO WHILE ITS START STILL WAITS, which comes back then and not when its time is up.
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '25';
+    const teal = await introduce('Kelp Teal', 'Sorts the charts'), k = teal.slug, t0 = Date.now();
+    const going = teal.last(); await until(() => on(k)); cmd('fleet-answer', '--human-approved', k, '1');
+    const shut = await going;
+    is('a No while the start still waits ends that wait, and says who stopped it', [true, false, 'no', true, true],
+       [Date.now() - t0 < 15000, shut.json?.started, shut.json?.ghost?.opening?.state, meta(k)?.opening?.role, /is stopped: you answered "No, exit"/.test(shut.json?.text || '')]);
+    is('...and it stays stopped', [0, null, 'stopped', false], [of(k, [...await keep3(5), ...await keep3(40), ...await keep3(200)]).filter(d => !d.declined).length, meta(k)?.crashed ?? null, (await seen(k))?.status, sessions().includes(k)]);
+    // The same to a start of the owner's, and to one of the keeper's: held by agent-here this time, or gone.
+    const own = G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: k }, deps }); await until(() => on(k)); await sleep(1500); cmd('fleet-answer', '--human-approved', k, '1');
+    is('a No to the owner\'s own Start is no failure either', [200, 'no', true], await own.then(r => [r.status, r.json?.ghost?.opening?.state, /is stopped: you answered/.test(r.json?.text || '')]));
+    await keep3(5);
+    fs.writeFileSync(path.join(GH, k, '.ghost.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(GH, k, '.ghost.json'), 'utf8')), run: { want: true, at: 1, by: 'seen' }, opening: null }));
+    fs.rmSync(path.join(FLEET, `${SOCK}.${k}.stopped`), { force: true });
+    await keep3(5); const its = keep3(6); await until(() => on(k)); cmd('fleet-answer', '--human-approved', k, '1');
+    is('...nor to one the keeper made: no strike, and not made again', [[{ slug: k, declined: true }], 0, false], [of(k, [...await its, ...await keep3(60), ...await keep3(200)]), (meta(k)?.restarts || []).length, sessions().includes(k)]);
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+
+    // CLAUDE'S OTHER QUESTION, and a ghost found on one that nothing of ours started.
+    const rail = await introduce('Fern Rail', 'Files the receipts', 'automode'), f = rail.slug;
+    await rail.last();
+    is('the question about its default mode is waited for the same way', ['mode', 'asking', true, 'need-you', 1], [meta(f)?.opening?.why, meta(f)?.opening?.state, meta(f)?.opening?.role, (await seen(f))?.status, ring(f).length]);
+    const fm2 = JSON.parse(fs.readFileSync(path.join(GH, f, '.ghost.json'), 'utf8')); delete fm2.opening; fm2.run = { want: false, at: 1, by: 'stop' };
+    fs.writeFileSync(path.join(GH, f, '.ghost.json'), JSON.stringify(fm2)); fs.rmSync(path.join(FLEET, `${SOCK}.${f}.stopped`), { force: true });
+    is('a ghost found standing on one, started some other way, is written down as waiting', [[{ slug: f, opening: 'mode' }], 'asking'], [of(f, await keep3(5)), meta(f)?.opening?.state]);
+    for (const s of [c, p, f]) spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', `=${s}`], { timeout: 10000 });
+    for (const s of [c, p, k, f]) { fs.rmSync(path.join(GH, s), { recursive: true, force: true }); mode(s, null); }
+  }
 
   // ── SIGNED IN FROM THE SHEET: every ghost waiting on it starts again by itself ──
   // The sign-in is done in a pane of its own (lib/ghosts.mjs SIGNIN_PANE), never a ghost's, so no

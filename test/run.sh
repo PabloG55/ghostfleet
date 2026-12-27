@@ -32879,6 +32879,35 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   done
   od_pane api-fix dialog "$odm" 56; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
   is "...and the owner's Yes"                      "ENTER CHOSE Yes, set auto mode as my default permission mode · running" "$(od_keys api-fix)"
+
+  # ── CLAUDE'S CONSENT TO RUN WITHOUT ASKING FIRST, which a new ghost stands on ──
+  # Its highlight is on "No, exit": the Enter after a pasted message closed the session its owner was still
+  # reading about, and the send said it went. The same senders, each held to the same two things.
+  odc_cap=claude-bypass-consent-80col-2.1.352.txt; od_pane api-fix dialog "$odc_cap" 80
+  odc_row() {                        # <what> <rc> <command...>
+    local what="$1" want="$2" out rc; shift 2
+    [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog "$odc_cap" 80
+    out="$(od_run "$@")"; rc=$?
+    is "the consent, $what: no key, and says whose it is" "no key · running $want yes" \
+       "$(od_keys api-fix) $rc $(grep -qF "consent to run without asking first" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
+  }
+  odc_row "fleet-send"                  1 fleet-send -s cf-acme-api api-fix "run the suite"
+  odc_row "fleet-send --now"            1 fleet-send -s cf-acme-api --now api-fix "run the suite"
+  odc_row "fleet-send --nudge --anyway" 1 fleet-send -s cf-acme-api --nudge --anyway api-fix continue
+  odc_row "fleet-answer 2"              3 fleet-answer -s cf-acme-api api-fix 2
+  odc_row "fleet-answer --key Enter"    3 fleet-answer -s cf-acme-api --key Enter api-fix
+  odc_row "fleet-pause --interrupt"     1 fleet-pause -s cf-acme-api --interrupt api-fix
+  odc_row "fleet-model"                 1 fleet-model -s cf-acme-api api-fix sonnet
+  is "...its status: list, grid and agent all say that it waits" "need-you need-you 0" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null | jq -r '.cards[] | select(.name == "api-fix") | .status') $(od_run fleet-agent blocked api-fix -s cf-acme-api >/dev/null; printf '%s' "$?")"
+  is "...the inbox asks for the owner by it"      "api-fix" \
+     "$(od_run fleet-inbox -s cf-acme-api | sed -n '/^ASKING THE OWNER (1).*consent/,/^  Tell/p' | grep -E '^  [a-z-]+$' | tr -d ' ')"
+  jq -n --argjson ts "$odts" '{session_id:"sid-api-fix",sock:"cf-acme-api",slot:"api-fix",status:"ready",ts:$ts}' > "$ODF/sid-api-fix.json"
+  is "...and hibernate leaves it up, saying so"   "on Claude Code's consent to run without asking first — it needs the owner" "$(od_run fleet-hibernate --idle-hours 0 --json | jq -r '.[] | select(.slot == "api-fix") | .why')"
+  od_pane api-fix dialog "$odc_cap" 80; od_run fleet-answer -s cf-acme-api --human-approved api-fix 2 >/dev/null
+  is "...its owner's own Yes goes in"             "DOWN ENTER CHOSE Yes, I accept · running" "$(od_keys api-fix)"
+  od_pane api-fix dialog "$odc_cap" 80; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
+  is "...and their own No"                        "ENTER QUIT No, exit" "$(od_keys api-fix | sed 's/ · .*//')"
   tmux -L cf-acme-api kill-server 2>/dev/null
   rm -rf "${OD:?}"
 else

@@ -9,11 +9,13 @@
 # symlink, so each caller has already resolved its own). ORG_DIALOG_WHY is what a person is told.
 #
 # IT ANSWERS FOR A SECOND ONE TOO, "Make auto mode your default permission mode?" (onModeAsk there): the
-# places that must not press a key are the same. ORG_DIALOG_KIND says which it was, `org` or `mode`, and
-# ORG_DIALOG_WHY is that one's sentence, both as of the last pane read.
+# places that must not press a key are the same. AND FOR A THIRD, Claude's consent to run without asking
+# first (onConsentAsk), where the Enter after a pasted message is "No, exit". ORG_DIALOG_KIND says which
+# it was, `org`, `mode` or `consent`, and ORG_DIALOG_WHY is that one's sentence, both as of the last pane read.
 
 _ORG_WHY="it is stopped on Claude Code's \"This session belongs to another organization\" dialog. Enter or Escape there can quit the session, so nothing is typed into it. The owner opens the session in its own terminal and chooses there."
 _MODE_WHY="it is on Claude Code's question \"Make auto mode your default permission mode?\". The answer is written into the owner's own settings, so nothing is typed into it from here and no agent answers it. The owner answers it in the session's chat in the app, or in its own terminal."
+_CONSENT_WHY="it is on Claude Code's consent to run without asking first (\"No, exit\" / \"Yes, I accept\"). Enter there ends the session, so nothing is typed into it from here and no agent answers it. The owner answers it, in its chat in the app or in its own terminal."
 ORG_DIALOG_WHY="$_ORG_WHY"; ORG_DIALOG_KIND=""
 
 # org_dialog_in <pane text> -> exit 0 when the pane is on the dialog, or when that cannot be told.
@@ -27,6 +29,7 @@ org_dialog_in() {
   case "$rc" in
     10) return 1 ;;
     11) ORG_DIALOG_KIND=mode; ORG_DIALOG_WHY="$_MODE_WHY" ;;
+    12) ORG_DIALOG_KIND=consent; ORG_DIALOG_WHY="$_CONSENT_WHY" ;;
     *)  ORG_DIALOG_KIND=org ;;
   esac
 }
@@ -40,7 +43,8 @@ org_dialog_on() {
 }
 
 # org_dialog_names <sock> <session>... -> the names of those on it, one a line, with a tab and `mode`
-# after a name that is on the question about the default mode instead. For a status over a
+# after a name that is on the question about the default mode instead, and `consent` after one on the
+# consent to run without asking first. For a status over a
 # whole fleet: ONE tmux call however many sessions there are, and one node only when some pane has
 # the words. A name ending in ";" would read as a command separator, and a session that vanishes
 # part-way fails the chain; either way they are read one at a time instead.

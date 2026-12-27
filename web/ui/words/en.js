@@ -1589,6 +1589,7 @@ export default {
   "ghosts.intro.waking": "Getting {name} ready…",
   "ghosts.intro.status": "New",
   "ghosts.notRunning": "{name} is not running.",
+  "ghosts.saidNo": "You answered \"No, exit\" to Claude. Start it when you want, and Claude asks you again.",
   "ghosts.start": "Start",
   "ghosts.starting": "Starting…",
   "ghosts.started": "{name} is starting.",

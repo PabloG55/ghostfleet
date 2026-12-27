@@ -1585,6 +1585,7 @@ export default {
   "ghosts.intro.waking": "Preparando a {name}…",
   "ghosts.intro.status": "Nuevo",
   "ghosts.notRunning": "{name} no está en marcha.",
+  "ghosts.saidNo": "Le respondiste «No, salir» a Claude. Inícialo cuando quieras y Claude te vuelve a preguntar.",
   "ghosts.start": "Iniciar",
   "ghosts.starting": "Iniciando…",
   "ghosts.started": "{name} se está iniciando.",

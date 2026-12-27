@@ -718,7 +718,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
   const start = async () => {
     setBusy(true);
-    try { const r = await fleet.ghostVerb('start', onHost(g, { slug: g.slug })); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
+    try { const r = await fleet.ghostVerb('start', onHost(g, { slug: g.slug })); toast(r.text || t('ghosts.started', { name: g.name }), r.ghost?.opening ? '' : 'good'); onChanged(); }
     catch (e) { said(e); onChanged(); }
     finally { setBusy(false); }
   };
@@ -765,7 +765,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
       const r = await fleet.ghostVerb('setup', onHost(g, { slug: g.slug, answer: ans }));
       setAhead(r.ghost);
       if (r.started) setWaking(Date.now());
-      else if (r.started === false) { setWaking(0); toast(r.text, 'bad'); }
+      else if (r.started === false) { setWaking(0); toast(r.text, r.ghost?.opening ? '' : 'bad'); }   // Claude asks its owner something first: no failure
       onChanged();
       return true;
     } catch (e) {
@@ -898,7 +898,13 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
                 <p>{t('ghosts.memorySay', { name: g.name })}</p>
                 {g.waitingFor ? <p class="muted small">{locale() === 'es' ? g.waitingFor.es : g.waitingFor.en}</p> : null}
               </>
-            ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
+            ) : (
+              <>
+                <p>{t('ghosts.notRunning', { name: g.name })}</p>
+                {/* Its owner's own answer to what Claude asks before it starts (lib/ghosts.mjs CLAUDE'S OWN QUESTION). */}
+                {g.opening?.state === 'no' && status === 'stopped' ? <p class="muted small">{t('ghosts.saidNo')}</p> : null}
+              </>
+            )}
           {/* Its one button stays where Start is: Sign in to Claude while that is what it waits for. */}
           {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t(ranOut ? 'claudeSignin.renew' : 'claudeSignin.btn')}</Btn>
             : <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>

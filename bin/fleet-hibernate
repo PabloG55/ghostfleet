@@ -1107,6 +1107,7 @@ veto_for() {
     ORG_DIALOG_LIB="$BIN_DIR/../lib"
     [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ] && . "$ORG_DIALOG_LIB/org-dialog.sh" && org_dialog_on "$sock" "$slot" \
       && { if [ "${ORG_DIALOG_KIND:-}" = mode ]; then printf "on Claude Code's question about its default mode — it needs the owner"
+           elif [ "${ORG_DIALOG_KIND:-}" = consent ]; then printf "on Claude Code's consent to run without asking first — it needs the owner"
            else printf "stopped on Claude Code's other-organization dialog — it needs the owner"; fi; return; }
   fi
   # ── A PROMPT WAITING IN THE QUEUE IS A PROMPT A SLEEP WOULD STRAND ──────────

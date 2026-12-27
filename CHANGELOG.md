@@ -148,6 +148,13 @@ it in the session's chat in the app, or in its terminal. Its task waits three mi
 answered by then it is not sent and the inbox says so. It is the same for the other questions a session can start
 on, such as whether you trust the folder.
 
+**A new ghost that waits for your yes to Claude says that it waits.** Where Claude never worked without asking before
+each step, it asks you for that first, and a new ghost stands on the question. The list said "Ready", nobody told you,
+and if you took more than half a minute the ghost started without what you had asked of it. A message from a schedule
+or another agent answered "No, exit" for you, and after that No the ghost was called crashed. Now it says that it is
+waiting for you, you are told once, and it waits as long as you take: when you accept, it starts on what you asked.
+After "No, exit" it is stopped, and says how to start it. Only you can answer that question.
+
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not
 sent although the session had it, and trying again sent it a second time. Now it is looked for there first: found,

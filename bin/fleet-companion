@@ -118,6 +118,7 @@ CONF_F=(); [ -f "$CONF" ] && CONF_F=(-f "$CONF")
 # — but going through the dispatcher means an explicit CLAUDE_FLEET_AGENT is honoured
 # instead of silently ignored, which is the whole point of having one entry point.
 #   -f only counts when this starts the server; a running one has read its config already.
+[ -n "$AS" ] && rm -f "$FDIR/$SOCK.$name.exited" 2>/dev/null    # an older one's, read as this one's by the wait below
 sid="$(env CLAUDE_CONFIG_DIR="$CFG_DIR" CLAUDE_FLEET_DIR="$FDIR" ${_prof:+CLAUDE_FLEET_PROFILE="$_prof"} \
   tmux -L "$SOCK" ${CONF_F[@]+"${CONF_F[@]}"} new-session -d -P -F '#{session_id}' -s "$name" -c "$DIR" \
   -e "CLAUDE_CONFIG_DIR=$CFG_DIR" -e "CLAUDE_FLEET_DIR=$FDIR" ${PROF_E[@]+"${PROF_E[@]}"} -e "CLAUDE_FLEET_SOCK=$SOCK" \
@@ -149,11 +150,23 @@ if [ -n "$AS" ]; then
   START_TIMEOUT="${CLAUDE_FLEET_START_TIMEOUT:-30}"
   case "$START_TIMEOUT" in ''|*[!0-9]*) START_TIMEOUT=30 ;; esac
   tick=0; pane=""
+  # ITS CLAUDE ENDED BEFORE IT DREW ONE: no prompt will come, and waiting for one kept every other change to a
+  # ghost waiting too. On a question of Claude's own that is its owner's answer ("No, exit"), so it is said as
+  # that, off the last screen seen here: one answered within seconds leaves no pane to read (agent-here holds
+  # none for an agent that ran that short). lib/ghosts.mjs reads this line (CLOSED_ON).
+  ORG_DIALOG_LIB="$(cd "$(dirname "$_src")/../lib" 2>/dev/null && pwd)"
+  ended() {
+    if [ -n "$pane" ] && [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ] && . "$ORG_DIALOG_LIB/org-dialog.sh" && org_dialog_in "$pane" && [ "$ORG_DIALOG_KIND" != org ]; then
+      echo "fleet-companion: '$name' closed on Claude's own question ($ORG_DIALOG_KIND)" >&2
+    else echo "fleet-companion: '$name' $1" >&2; fi
+    exit 1
+  }
   while :; do
+    [ ! -e "$FDIR/$SOCK.$name.exited" ] || ended "closed before it drew a prompt"
     if ! grep -qxF -- "$sid" <<< "$(tmux -u -L "$SOCK" list-sessions -F '#{session_id}' 2>/dev/null)"; then
-      echo "fleet-companion: '$name' started and closed at once — its pane said nothing more" >&2; exit 1
+      ended "started and closed at once — its pane said nothing more"
     fi
-    pane="$(tmux -L "$SOCK" capture-pane -p -t "$sid" 2>/dev/null)"
+    now="$(tmux -L "$SOCK" capture-pane -p -t "$sid" 2>/dev/null)" && pane="$now"    # gone between the two: the one before
     if grep -qiE 'do you trust|is this a project you|i trust this folder' <<< "$pane"; then
       tmux -L "$SOCK" kill-session -t "$sid" 2>/dev/null
       # What was SEEN, not why: the record may well be in $CFG_DIR/.claude.json and the claude
