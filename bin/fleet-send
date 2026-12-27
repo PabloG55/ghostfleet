@@ -216,6 +216,13 @@ MSG="$*"
 [ -n "$WHY" ] && [ -n "$MSG" ] && MSG="$MSG
 
 Why: $WHY"
+# A TEXT IS WORDS, AND A CONTROL BYTE IN IT IS A KEY. The raw bytes of Shift+Tab or of ctrl+x in a message are a
+# keypress in the pane, and fleet-answer refuses both from an agent (lib/mode-keys.mjs). tmux 3.7b makes a paste's
+# control bytes visible; what an older one does with them is not left to it. So every byte below a space but tab and
+# newline goes, and 0x7f; a CR becomes the newline it stood for. HERE, before anything reads the words, so the
+# queue, the records and the mod's road carry what the pane gets. In the C locale, or tr stops at a bad character.
+case "$MSG" in *$'\r'*) MSG="${MSG//$'\r\n'/$'\n'}"; MSG="${MSG//$'\r'/$'\n'}" ;; esac
+MSG="$(printf '%s.' "$MSG" | LC_ALL=C tr -d '\000-\010\013-\037\177')"; MSG="${MSG%.}"
 
 [ -n "$SOCK" ]    || { echo "fleet-send: no socket (run inside a fleet session, or pass -s <socket>)" >&2; exit 1; }
 # The drain's delivery records its own pid in the journal first thing, so a drain that took

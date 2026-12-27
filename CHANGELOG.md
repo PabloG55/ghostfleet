@@ -69,6 +69,11 @@ start many agents at once, was not recognised as a request, so another agent cou
 show it. Entering plan mode was not either, and leaving it only in a wide window. All three are now in your list of
 requests, and only you can say yes.
 
+**An agent cannot change what another session may do without asking.** `fleet-answer` sent Shift+Tab, which moves a
+session to its next permission mode, and ctrl+x, which starts the keys that allow what its sandbox has just stopped.
+Both are refused from an agent now, also with "agents can approve tool calls" on. You still can. And a message one
+session sends another carries words only: any control key hidden in its text is taken out first.
+
 **A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
 closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still

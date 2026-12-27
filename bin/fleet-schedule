@@ -13,6 +13,9 @@ set -uo pipefail
 
 SOCK="${1:?socket}"; SESSION="${2:?session}"; TARGET="${3:?target-epoch}"; shift 3
 MSG="${*:-continue}"
+# Words and no keys, as in fleet-send, which says why.
+case "$MSG" in *$'\r'*) MSG="${MSG//$'\r\n'/$'\n'}"; MSG="${MSG//$'\r'/$'\n'}" ;; esac
+MSG="$(printf '%s.' "$MSG" | LC_ALL=C tr -d '\000-\010\013-\037\177')"; MSG="${MSG%.}"
 
 # resolve sibling helpers (works via the ~/.local/bin symlink or a direct path)
 src="${BASH_SOURCE[0]}"

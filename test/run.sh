@@ -10994,6 +10994,7 @@ SH
   out="$(env -u TMUX CLAUDE_FLEET_DIR="$ASF" HOME="$AS" "$ROOT/bin/fleet-answer" -s cf-ansset t1 1 2>&1; echo "rc=$?")"
   is "project on: an approving key is sent"      "1" "$(grep -c 'agents can approve tool calls" is on' <<< "$out" || true)"
   is "...and reaches the pane"                   "1" "$(as_answered t1)"
+  is "...but no key that changes the permission mode (lib/mode-keys.mjs)" "rc=3 rc=3" "$(for k in BTab C-x; do env -u TMUX CLAUDE_FLEET_DIR="$ASF" HOME="$AS" "$ROOT/bin/fleet-answer" -s cf-ansset t1 --key $k 2>/dev/null; echo "rc=$?"; done | paste -sd' ' -)"
   rm -f "$ASF/cf-ansset.agents-approve"
   # session on — the sub-master may, its sibling may not
   : > "$ASF/cf-ansset.sub.agents-approve"
@@ -11013,6 +11014,71 @@ SH
   rm -rf "$AS"
 else
   skip "agents-approve setting" "tmux or node missing"
+fi
+
+# A PERMISSION MODE IS NOT A TOOL CALL (lib/mode-keys.mjs). Shift+Tab moves an idle session to the next mode, and
+# "ctrl+x y" allows what its sandbox has just stopped; fleet-answer sent both for any agent, since no dialog was
+# open. The spellings are checked against what the tmux of this run really sends for each: the pane writes down
+# its bytes, and a spelling is refused exactly when they are one of the two keys. Then the verb, on a pane that is
+# idle, and with the reader gone. That the setting for tool calls does not matter is a row of the group above.
+group "fleet-answer sends no key that changes a permission mode, unless a person says so"
+if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  MK="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$MK/fleet"
+  cat > "$MK/bytes.cjs" <<'JS'
+const fs = require('fs'); process.stdin.setRawMode(true); process.stdout.write('READY\n'); process.stdin.on('data', (b) => fs.appendFileSync(process.argv[2], b.toString('hex')));
+JS
+  tmux -L cf-modekey kill-server 2>/dev/null
+  : > "$MK/log"; tmux -L cf-modekey new-session -d -s w1 -x 100 -y 30 "node $MK/bytes.cjs $MK/log" 2>/dev/null
+  i=0; while [ "$i" -lt 100 ] && ! grep -q READY <<< "$(tmux -L cf-modekey capture-pane -p -t w1 2>/dev/null)"; do i=$((i+1)); sleep 0.1; done
+  # The log once it has stopped growing, emptied for the next.
+  mk_got() { local a="" b="" i=0; while [ "$i" -lt 30 ]; do sleep 0.05; b="$(cat "$MK/log")"; [ -n "$b" ] && [ "$a" = "$b" ] && break; a="$b"; i=$((i+1)); done; : > "$MK/log"; printf '%s' "$b"; }
+  mk_is() { node "$ROOT/lib/mode-keys.mjs" "$@" >/dev/null 2>&1; case $? in 21) printf refused ;; 20) printf sent ;; *) printf unknown ;; esac; }
+  off=""; mk_n=0
+  for k in BTab btab S-BTab M-BTab C-x c-x C-X ^X ^x C-S-x S-C-x M-C-x 0x18 Tab C-i Enter Escape Up Down Space BSpace x X M-x 1 y 0x78 C-c C-o C-r C-z F1 BackTab C-Tab; do
+    tmux -L cf-modekey send-keys -t w1 "$k"; b="$(mk_got)"; want=sent
+    case "$b" in "") want="no bytes" ;; *18*|*1b5b5a*) want=refused ;; esac
+    [ "$(mk_is --key "$k")" = "$want" ] || off="$off $k($b)"; mk_n=$((mk_n+1))
+  done
+  is "every spelling is refused exactly when this tmux sends one of the two keys for it" "34:" "$mk_n:$off"
+  is "in pieces, and as tmux writes them with extended keys on" "refused refused refused refused refused refused" \
+     "$(mk_is --key Escape --key '[' --key Z) $(mk_is --key M-[ --key Z) $(mk_is --key S-Tab) $(mk_is --text $'\x1b[9;2u') $(mk_is --text $'\x1b[27;5;120~') $(mk_is --text $'\x1b[120;133u')"
+  is "...and what only looks like one is sent" "sent sent sent sent sent" \
+     "$(mk_is --key Escape --key Z) $(mk_is --text $'\x1b[9;1u') $(mk_is --text 'press ctrl+x or shift+tab [Z') $(mk_is --text $'\x1b[120;1u') $(mk_is --key Escape)"
+  mk() { env -u TMUX CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" "$ROOT/bin/fleet-answer" -s cf-modekey "$@" 2>&1; echo "rc=$?"; }
+  : > "$MK/log"
+  out="$(mk w1 --key BTab)"
+  is "Shift+Tab from an agent is refused, by name" "1 1" "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'REFUSED — Shift+Tab is not sent' <<< "$out" || true)"
+  is "...saying what to do instead"          "1" "$(grep -c 'tell the owner which session needs it' <<< "$out" || true)"
+  out="$(mk w1 --key C-x --key y)"
+  is "ctrl+x, then y, the same"              "1 1" "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'REFUSED — ctrl+x is not sent' <<< "$out" || true)"
+  is "...in a text, with the -- and with --check" "rc=3 rc=3 rc=3" "$(mk --no-enter w1 $'\x1b[Z' | tail -1) $(mk -- w1 $'go on\x18y' | tail -1) $(mk --check w1 $'\x18' | tail -1)"
+  is "...and none of it reached the pane"    "" "$(sleep 0.3; cat "$MK/log")"
+  is "a person's yes sends it"               "rc=0 1b5b5a" "$(mk --human-approved w1 --key BTab | tail -1) $(mk_got)"
+  is "...and an agent's other keys go as before" "rc=0 1b5b42 rc=0 310d" "$(mk w1 --key Down | tail -1) $(mk_got) $(mk w1 1 | tail -1) $(mk_got)"
+  # A MESSAGE carries no key either: fleet-send and fleet-schedule take the control bytes out themselves. Read where
+  # they hand the words to tmux, by a tmux in front of the real one, because 3.7b cleans a paste on its own and the
+  # pane would look right either way.
+  mkdir -p "$MK/bin"; cat > "$MK/bin/tmux" <<SH
+#!/bin/bash
+case " \$* " in *" set-buffer "*) printf '%s' "\${!#}" > "$MK/handed" ;; esac
+exec "$(command -v tmux)" "\$@"
+SH
+  chmod +x "$MK/bin/tmux"
+  mk_send() { : > "$MK/handed"; env -u TMUX PATH="$MK/bin:$PATH" CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" CLAUDE_FLEET_AWAKE=off CLAUDE_FLEET_SUBMIT_DELAY=0 "$@" >/dev/null 2>&1; cat "$MK/handed"; printf .; }
+  mk_raw=$'go\x1b[Z on\x18y\x7f\x01\x0c\ttab\r\nCR\rñ 你 ✻\x9b'; mk_words=$'go[Z ony\ttab\nCR\nñ 你 ✻\x9b.'
+  is "fleet-send hands tmux the words and no key" "$mk_words" "$(mk_send "$ROOT/bin/fleet-send" --now --anyway -s cf-modekey w1 -- "$mk_raw")"
+  is "...and so does fleet-schedule"        "$mk_words" "$(mk_send "$ROOT/bin/fleet-schedule" cf-modekey w1 0 "$mk_raw")"
+  is "...a text of plain words as it was, to its last blank line" "$mk_words" "$(mk_send "$ROOT/bin/fleet-schedule" cf-modekey w1 0 "${mk_words%.}")"
+  is "...and a message of nothing but keys is no message" "." "$(mk_send "$ROOT/bin/fleet-send" --now --anyway -s cf-modekey w1 -- $'\x18\x1b')"
+  mk_got >/dev/null
+  # The reader gone: node ends with 1 on its own then, and that must not read as "no such key".
+  mkdir -p "$MK/rt/bin"; cp "$ROOT/bin/fleet-answer" "$MK/rt/bin/"; cp -R "$ROOT/lib" "$MK/rt/lib"; rm -f "$MK/rt/lib/mode-keys.mjs"
+  out="$(env -u TMUX CLAUDE_FLEET_DIR="$MK/fleet" HOME="$MK" "$MK/rt/bin/fleet-answer" -s cf-modekey w1 --key BTab 2>&1; echo "rc=$?")"
+  is "without the reader nothing is taken for harmless" "1 1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(grep -c 'could not check whether these keys' <<< "$out" || true) $(sleep 0.3; cat "$MK/log")"
+  tmux -L cf-modekey kill-server 2>/dev/null
+  rm -rf "$MK"
+else
+  skip "permission-mode keys" "tmux or node missing"
 fi
 
 # THE SETTINGS HAVE ONE WRITER AND FOLLOW THE SESSION: fleet-project writes them (the grid
