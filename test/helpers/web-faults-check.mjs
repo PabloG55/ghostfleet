@@ -285,6 +285,17 @@ const PAGES = [
 ];
 // The errors that say something: a page can keep an empty one for later.
 const alerts = (o) => o.b.evaluate(() => [...document.querySelectorAll('.main .err')].map(n => n.innerText.trim()).filter(Boolean).join(' | '));
+// A PRESS THE BUTTON GOT. A panel above it can come in between the measuring of the button and the click (Settings
+// reads each of its panels by itself), and the click then lands where the button was: 33 px of another panel. Nothing
+// is read, and the row would say the button does nothing. Such a press is made again, as a person makes it.
+async function press(o) {
+  for (let i = 0; i < 4; i++) {
+    await o.b.evaluate(() => { window.__got = false; document.addEventListener('click', (e) => { window.__got = !!e.target.closest('.unread button'); }, { capture: true, once: true }); });
+    if (!await o.tap('.main .unread button', 'Try again', 1500)) return false;
+    if (await o.b.evaluate(() => window.__got)) return true;
+  }
+  return false;
+}
 async function unread() {
   for (const [name, at, hit, what] of PAGES) {
     for (const [how, why, size, scheme] of [['drop', 'your computer isn\'t answering', [390, 844], 'dark'], ['502', 'the computer answered with an error', [1280, 850], 'light']]) {
@@ -299,12 +310,13 @@ async function unread() {
         await o.shot(`unread-${name.replace(/[^a-z]+/gi, '-')}-${size[0]}-${scheme}`);
         // The page asks again by itself too, seconds apart: the button's read is one that comes at once.
         const before = o.st.hits.length;
-        const pressed = await o.tap('.main .unread button', 'Try again', 1500);
-        const asked = pressed && await o.wait(() => o.st.hits.slice(before).some(h => { const [p, s = ''] = h.split('?'); return hit(p, s ? `?${s}` : ''); }), 900);
-        is('...and Try again asks for it again', true, !!asked);
+        const pressed = await press(o);
+        const reads = () => o.st.hits.slice(before).filter(h => { const [p, s = ''] = h.split('?'); return hit(p, s ? `?${s}` : ''); }).length;
+        const asked = pressed && await o.wait(reads, 900);
+        is('...and Try again asks for it again', true, !!asked || (pressed ? 'the button got the press, and nothing was read in 900 ms' : 'the button never got a press'));
         o.st.fail = () => '';
-        await o.tap('.main .unread button', 'Try again', 1500);
-        is('...and what it says goes once the read answers', true, !!pressed && !!(await o.until(() => !document.querySelector('.main .unread'), null, 3000)));
+        const again = await press(o);
+        is('...and what it says goes once the read answers', true, !!again && !!(await o.until(() => !document.querySelector('.main .unread'), null, 3000)));
       });
     }
   }

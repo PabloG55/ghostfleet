@@ -364,6 +364,10 @@ async function look(at, size, srv, rows) {
   }
   // An option once it takes an answer: one that has just come up or moved waits (ui.jsx useStill).
   const READY = '.foryou-choices .btn:not([aria-disabled=true])';
+  // WHERE A THING STANDS IS MEASURED IN THE PAGE'S OWN LETTERS. The faces come in after the first paint
+  // (font-display: swap), and a line set in the stand-in is not as tall: the demo's bar, above everything a page
+  // holds room for, moved it all by a pixel on a Linux runner where the row was measured before and after.
+  const fontsIn = () => ev(() => document.fonts.ready.then(() => true));
   const to = (h) => ev((x) => { location.hash = x; return null; }, h);
   const settled = async (count) => {
     if (!await until(async () => (await queue()).cards === count)) await never(`${count} cards did not come in 8 s`);
@@ -403,7 +407,9 @@ async function look(at, size, srv, rows) {
     await step(`${at} · while it waits`, async () => {
       await open(size, 'lang=en&hold=1', '#/queue');
       const at0 = (sel) => ev((q) => { const x = document.querySelector(q); if (!x) return null; const r = x.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }, sel);
-      const row = await until(() => at0('.sk-chips')), card = await at0('.extra-grid.sk');
+      await until(() => at0('.sk-chips'));
+      await fontsIn();
+      const row = await at0('.sk-chips'), card = await at0('.extra-grid.sk');
       await sleep(300); await shot(`${at}-queue-waiting-en`);
       await ev(() => { window.__go = 1; return null; });
       await settled(11);
@@ -539,7 +545,7 @@ async function look(at, size, srv, rows) {
     // its skeleton stood.
     await open(size, 'lang=en&hold=1', '#/p/acme-web/queue');
     const box = (sel) => ev((s) => { const x = document.querySelector(s); if (!x) return null; const r = x.getBoundingClientRect(); return [r.left, r.width, r.top].map(Math.round); }, sel);
-    await until(() => box('.project-queue .extra-grid.sk')); await sleep(300);
+    await until(() => box('.project-queue .extra-grid.sk')); await fontsIn(); await sleep(300);
     const tab0 = await box('.queue-tab'), card0 = await box('.project-queue .extra-grid.sk'), none = await page();
     is(`${at} · tab · while it waits it neither counts nor says that nothing waits`, 'Queue / ', `${none.on} / ${none.empty}`);
     await shot(`${at}-project-queue-waiting-en`);
