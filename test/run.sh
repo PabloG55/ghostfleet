@@ -32096,6 +32096,38 @@ else
   skip "push to a native app, ghosts" "node missing"
 fi
 
+# A phone subscribed on one machine rings for the sessions of the one paired with it. First the rules with no
+# server: what a machine says of itself, what is dropped of what another one says, and who rings when both could.
+group "push for a paired machine: what crosses, what is dropped, and which of the two rings"
+if command -v node >/dev/null 2>&1; then
+  PR="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/paired-push-check.mjs" > "$PR/out" 2> "$PR/err"
+  is "paired-push-check ran"          "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PR/out")" -ge 36 ] && echo yes || echo "no: $(wc -l < "$PR/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PR/err") $(tail -3 "$PR/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PR/out"
+  rm -rf "${PR:?}"
+else
+  skip "push for a paired machine" "node missing"
+fi
+
+# Then two real, paired daemons, twice over and side by side: the phone subscribed on one of them, for every
+# kind of event and for what stays local; and on both, where one ring is right and none is the bug.
+group "push for a paired machine: two real fleet-serves, and a phone on one of them or on both"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  PB="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/paired-push-live-check.mjs" > "$PB/out" 2> "$PB/err"
+  is "paired-push-live-check ran"     "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PB/out")" -ge 51 ] && echo yes || echo "no: $(wc -l < "$PB/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PB/err") $(tail -3 "$PB/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PB/out"
+  rm -rf "${PB:?}"
+else
+  skip "push for a paired machine, live" "node or tmux missing"
+fi
+
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
 # THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
 # absence and per surface, the card's order, window and links, and the daemon's push decision —
