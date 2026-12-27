@@ -10623,7 +10623,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   mw_n=0
   while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
     < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
-  is "the check gave every row"               "38" "$mw_n"
+  is "the check gave every row"               "39" "$mw_n"
 else
   skip "a message waits for an answer" "tmux or node missing"
 fi

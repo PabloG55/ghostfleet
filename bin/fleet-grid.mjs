@@ -39,6 +39,7 @@ import { capturePanes } from '../lib/pane-capture.mjs';
 import { onOrgDialog, onModeAsk } from '../lib/org-dialog.mjs';
 import { occupants } from '../lib/occupants.mjs';
 import { rulesCount } from '../lib/roles.mjs';
+import { schedFile, schedPending, readSched as readSchedFile } from '../lib/sched-marker.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
 // group runs a COPY of this file from a temp directory, where a static import of ../lib
 // resolves to nothing and the whole control plane fails to load. A grid that cannot start
@@ -1312,7 +1313,7 @@ function gatherRows({ lead = false, sub = '' } = {}) {
     const ageBase = s.lostAt || tmt || st?.ts || 0;
     const age = ageBase ? Math.max(0, nowS - ageBase) : null;
     const mk = readSched(s.name);                 // socket-namespaced marker
-    const sched = (mk && (mk.at > nowS || schedHeld(mk))) ? mk : null;
+    const sched = schedPending(mk, nowS) ? mk : null;
     // A SWITCH WAITING ON THIS SESSION'S TURN (lib/agent-switch.sh) takes the message line:
     // the session goes on looking exactly as it did until the switch fires, and "why is it
     // still claude?" is the question the card is asked meanwhile. One field, so the phone's
@@ -1523,16 +1524,11 @@ function clockLabel(epoch) {
 // projects that share one profile's fleet dir. dir/sock default to this grid's
 // own project; the projects screen passes another project's fleet dir + socket so
 // it can schedule a message to that project's master.
-function schedMarker(session, dir = FLEET_DIR, sock = SOCK) { return path.join(dir, `${sock}.${session}.sched`); }
-function readSched(session, dir = FLEET_DIR, sock = SOCK) {
-  try { return JSON.parse(fs.readFileSync(schedMarker(session, dir, sock), 'utf8')); } catch { return null; }
-}
-// Past its time and still not sent: bin/fleet-schedule found a question on the pane and waits for its
-// answer. The card goes on showing it, because what is not shown cannot be cancelled.
-function schedHeld(m) {
-  if (!m.held || !(m.pid > 0)) return false;
-  try { process.kill(m.pid, 0); return true; } catch { return false; }
-}
+// The name of the file and what it means are lib/sched-marker.mjs, for the limit resumer reads it too.
+// One past its time is still a schedule while bin/fleet-schedule holds it behind a question: the card goes
+// on showing it, because what is not shown cannot be cancelled.
+function schedMarker(session, dir = FLEET_DIR, sock = SOCK) { return schedFile(dir, sock, session); }
+function readSched(session, dir = FLEET_DIR, sock = SOCK) { return readSchedFile(dir, sock, session); }
 function cancelSchedule(session, dir = FLEET_DIR, sock = SOCK) {
   // kill the waiter (it's a detached process-group leader, so -pid kills its
   // sleep + caffeinate too) and drop the marker.
@@ -2900,7 +2896,7 @@ function renderSchedule() {
   let buf = '\x1b[H';
   buf += ` ${C.bold}schedule a message${C.reset} ${C.dim}→ ${schedFor}${C.reset}\x1b[K\n`;
   const existing = readSched(schedFor);
-  if (existing && (existing.at > Math.floor(Date.now() / 1000) || schedHeld(existing)))
+  if (schedPending(existing))
     buf += ` ${C.yellow}currently: @${clockLabel(existing.at)} "${existing.msg}"${existing.held ? ' (waits for an answer)' : ''}${C.reset} ${C.dim}— a new time replaces it; empty + ⏎ cancels${C.reset}\x1b[K\n`;
   else
     buf += '\x1b[K\n';
@@ -4562,7 +4558,7 @@ function pRender() {
       else { line = 'no sessions yet'; color = C.grey; }
       // a message scheduled to this project's master shows as @<time> on the card
       const sm = readSched('master', path.join(profileDir(it.project.profile), 'fleet'), sockOf(it.project));
-      if (sm && (sm.at > Math.floor(Date.now() / 1000) || schedHeld(sm))) line += `  @${clockLabel(sm.at)}`;
+      if (schedPending(sm)) line += `  @${clockLabel(sm.at)}`;
       // Show the project's default agent beside its profile, but only when it HAS one
       // — the overwhelming case is claude, and printing it on every card would be noise
       // that hides the single project which actually differs.
@@ -4713,7 +4709,7 @@ function pRenderSchedule() {
   let buf = '\x1b[H';
   buf += ` ${C.bold}schedule a message${C.reset} ${C.dim}→ ${proj.name} · master${C.reset}\x1b[K\n`;
   const existing = readSched('master', dir, sock);
-  if (existing && (existing.at > Math.floor(Date.now() / 1000) || schedHeld(existing)))
+  if (schedPending(existing))
     buf += ` ${C.yellow}currently: @${clockLabel(existing.at)} "${existing.msg}"${existing.held ? ' (waits for an answer)' : ''}${C.reset} ${C.dim}— a new time replaces it; empty + ⏎ cancels${C.reset}\x1b[K\n`;
   else
     buf += '\x1b[K\n';

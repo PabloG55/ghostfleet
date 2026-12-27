@@ -948,10 +948,10 @@ const IGNORED = new Set(['fleet_worktree_remove.branch']);
 // and `fleet-project rm`). The rest are things the GRID does by writing a marker file
 // from inside the TUI, and there is no command that owns those formats:
 //
-//   fleet_schedule       <sock>.<session>.sched + bin/fleet-schedule — which writes the
-//                        UN-namespaced <session>.sched, a different path from the one the
-//                        grid reads, so wiring it up as-is would set a schedule no card
-//                        ever shows
+//   fleet_schedule       <sock>.<session>.sched (lib/sched-marker.mjs), with the pid of the
+//                        bin/fleet-schedule it starts. That command takes its marker away again
+//                        and does not write one, so called by itself it would set a schedule no
+//                        card ever shows
 //   fleet_label          <sock>.<session>.label
 //   fleet_nudge          <sock>[.<session>].notify-lead[-off]
 //   fleet_budget         the per-project budget-ceiling marker
@@ -978,7 +978,7 @@ function projectModel(t) {
 }
 
 const NOT_YET = {
-  fleet_schedule: 'the schedule marker is written by the grid; bin/fleet-schedule writes a different, un-namespaced path',
+  fleet_schedule: 'the schedule marker is written by the grid; bin/fleet-schedule by itself writes none, so no card would show the schedule',
   fleet_label: 'the card label is a marker file only fleet-grid.mjs writes',
   fleet_nudge: 'the notify-lead markers are written by the grid\'s settings screen',
   fleet_budget: 'the budget-ceiling marker is written by the grid\'s settings screen',

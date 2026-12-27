@@ -19,7 +19,6 @@ src="${BASH_SOURCE[0]}"
 while [ -L "$src" ]; do t="$(readlink "$src")"; case "$t" in /*) src="$t" ;; *) src="$(dirname "$src")/$t" ;; esac; done
 BIN_DIR="$(cd "$(dirname "$src")" && pwd)"
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
-MARK="$FLEET_DIR/$SESSION.sched"
 
 now="$(date +%s)"
 delay=$(( TARGET - now )); [ "$delay" -lt 0 ] && delay=0
@@ -43,6 +42,14 @@ if command -v node >/dev/null 2>&1 && [ -f "$BIN_DIR/../lib/fleet-env.mjs" ] \
   IFS=$'\x1f' read -r _ _d _ <<< "$_env"
   [ -n "$_d" ] && _pdir="$_d"
 fi
+# The marker the grid wrote for this process (lib/sched-marker.mjs has its name), and nobody else's: a
+# prompt scheduled by hand must not end the one that is on the card.
+_marker() {
+  local m="$_pdir/$SOCK.$SESSION.sched"
+  # A quote inside the message is written \" there, so only the marker's own field matches.
+  [ "$(sed -n 's/.*[,{]"pid":\([0-9][0-9]*\)[,}].*/\1/p' "$m" 2>/dev/null)" = "$$" ] && printf '%s' "$m"
+}
+_done() { local m; m="$(_marker)"; [ -z "$m" ] || rm -f "$m" 2>/dev/null; }
 _kind=""; [ "$MSG" = continue ] && _kind=nudge
 
 # ── A SESSION THAT FELL ASLEEP WHILE THIS WAITED ─────────────────────────────
@@ -58,7 +65,7 @@ if ! tmux -L "$SOCK" has-session -t "=$SESSION" 2>/dev/null && [ -f "$_pdir/$SOC
   _nf=(); [ "$_kind" = nudge ] && _nf=(--nudge)
   CLAUDE_FLEET_SEND_REPORT="a scheduled prompt" CLAUDE_FLEET_DIR="$_pdir" \
     "$BIN_DIR/fleet-send" -s "$SOCK" --now --anyway ${_nf[@]+"${_nf[@]}"} -- "$SESSION" "$MSG" </dev/null >/dev/null 2>&1
-  rm -f "$MARK" 2>/dev/null
+  _done
   exit 0
 fi
 
@@ -83,7 +90,6 @@ _file() {                          # $1 = the kind of row, $2 = its words
   esac
   printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$SESSION" "$1" "$(printf '%s' "$2" | tr '\t\r\n' '   ' | cut -c1-300)" >> "$ib" 2>/dev/null || true
 }
-_done() { local m; m="$(_marker)"; rm -f "$MARK" ${m:+"$m"} 2>/dev/null; }
 _refuse() {                        # $1 = why. Not sent, and filed
   _file failed "a scheduled prompt not delivered — $1"
   _done
@@ -103,11 +109,6 @@ ONEKEY="$ORG_DIALOG_LIB/one-key.mjs"
 _asks() {                          # what the pane asks, on stdout; 1 when it asks nothing
   tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$ORG_DIALOG_LIB/permission-dialog.mjs" --ask 2>/dev/null
 }
-_marker() {                        # the grid's own marker, when it is this process's
-  local m="$_pdir/$SOCK.$SESSION.sched"
-  # A quote inside the message is written \" there, so only the marker's own field matches.
-  [ "$(sed -n 's/.*[,{]"pid":\([0-9][0-9]*\)[,}].*/\1/p' "$m" 2>/dev/null)" = "$$" ] && printf '%s' "$m"
-}
 # One of these processes at a time has a claim on the session: 0 when this one has it, 1 when another that
 # still runs does. The pid is on the session itself, so it goes with it. Two that start together both find
 # nothing and both write, so what was written is read back a moment later.
@@ -125,10 +126,9 @@ _claim() {                         # $1 = the claim's name
 # ONE OF THE SAME WORDS WAITS, however often they are scheduled: a command that repeats would otherwise
 # put five of them in the moment somebody answers.
 _only_one() {
-  local m
   _claim "$(printf '%s' "$MSG" | cksum | tr -cd '0-9')" && return 0
   echo "fleet-schedule: '$SESSION' has a question up, and the same prompt already waits behind it" >&2
-  m="$(_marker)"; [ -z "$m" ] || rm -f "$m"
+  _done
   exit 0
 }
 _hold() {                          # until the pane asks nothing; its session gone ends it too

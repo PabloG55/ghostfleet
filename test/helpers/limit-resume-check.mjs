@@ -101,6 +101,24 @@ const raced = { get ok() { try { fs.writeFileSync(claimFile, 'other\n', { flag: 
 const out = run(RESET + 400, { room: raced });
 row('two runners on one limit: the claim is exclusive', '1', String(sent.length));
 row('...and the loser says why', 'yes', out.some(l => /another runner/.test(l)) ? 'yes' : 'no');
+// A MESSAGE SCHEDULED FROM THE GRID is the one that goes, and `continue` does not go beside it. The marker is
+// written by the grid's own function, for the two had two names for one file and each was right about its own:
+// the rule above held in the table and never on disk.
+fs.rmSync(claimFile);
+const grid = fs.readFileSync(path.join(root, 'bin/fleet-grid.mjs'), 'utf8');
+const lifted = grid.slice(grid.indexOf('function schedMarker('), grid.indexOf('// ── text helpers')).replace('fileURLToPath(import.meta.url)', '"/x/y"');
+const M = await import(pathToFileURL(path.join(root, 'lib/sched-marker.mjs'))).catch(() => ({}));
+const G = new Function('fs', 'path', 'spawn', 'FLEET_DIR', 'SOCK', 'parseWhen', 'schedFile', 'readSchedFile', `${lifted}; return { schedule, schedMarker };`)(
+  fs, path, () => ({ pid: process.pid, unref() {} }), dir, 'cf-acme-api', Number, M.schedFile, M.readSched);
+sent.length = 0; G.schedule('api-fix', RESET + 900, 'and run the suite');
+run(RESET + 420);
+row('at its limit with a message scheduled from the grid: no `continue` beside it', '', sent.join(','));
+const mark = G.schedMarker('api-fix'), held = JSON.parse(fs.readFileSync(mark, 'utf8'));
+fs.writeFileSync(mark, JSON.stringify({ ...held, at: RESET + 60, held: true })); run(RESET + 440);
+row('...nor beside one past its time that waits behind a question', '', sent.join(','));
+fs.writeFileSync(mark, JSON.stringify({ ...held, at: RESET + 60 })); run(RESET + 460);
+row('...and one that has gone out holds nothing back', 'cf-acme-api/api-fix', sent.join(','));
+fs.rmSync(mark);
 panes['api-fix'] = fx('claude-idle-quoting-limit.txt');
 run(RESET + 500);
 row('a pane that no longer shows the limit drops the episode', 'none',

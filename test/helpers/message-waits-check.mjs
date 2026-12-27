@@ -50,9 +50,10 @@ if (process.argv[2] === '--pane') {
     const r = { pid: p.pid, code: null, out: '' }; started.push(p.pid); p.stdout.on('data', d => { r.out += d; }); p.stderr.on('data', d => { r.out += d; }); p.on('close', c => { r.code = c; }); return r; };
   const schedule = (s, words = 'continue') => run('fleet-schedule', [SOCK, s, '0', words]);
   // The grid's own marker, schedule and cancel.
+  const M = await import(path.join(root, 'lib/sched-marker.mjs'));
   const grid = fs.readFileSync(path.join(src, 'bin/fleet-grid.mjs'), 'utf8');
   const lifted = grid.slice(grid.indexOf('function schedMarker('), grid.indexOf('// ── text helpers')).replace('fileURLToPath(import.meta.url)', JSON.stringify(path.join(src, 'bin/fleet-grid.mjs')));
-  const G = new Function('fs', 'path', 'spawn', 'process', 'FLEET_DIR', 'SOCK', 'parseWhen', `${lifted}; return { schedule, cancelSchedule, readSched };`)(fs, path, spawn, { env, kill: process.kill.bind(process) }, F, SOCK, Number);
+  const G = new Function('fs', 'path', 'spawn', 'process', 'FLEET_DIR', 'SOCK', 'parseWhen', 'schedFile', 'readSchedFile', `${lifted}; return { schedule, cancelSchedule, readSched };`)(fs, path, spawn, { env, kill: process.kill.bind(process) }, F, SOCK, Number, M.schedFile, M.readSched);
   const card = (s) => { try { return JSON.parse(execFileSync(process.execPath, [path.join(src, 'bin/fleet-grid.mjs'), SOCK, '--json'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).cards.find(c => c.name === s)?.sched?.msg ?? 'none'; } catch (e) { return `no card: ${e.message}`.slice(0, 120); } };
   const book = (s, words) => G.schedule(s, Math.floor(Date.now() / 1000), words, SOCK, F, env);
   try {
@@ -88,6 +89,11 @@ if (process.argv[2] === '--pane') {
     r.answer(); await until(() => !alive(pid2));
     is('a new time takes the place of the one that waits', 'answered by its number + sent: the new words', r.log());
     is('...and what was sent leaves no marker', null, G.readSched(r.s));
+
+    const hand = await pane('codex-approval.txt', 'box', 'codex'); G.schedule(hand.s, Math.floor(Date.now() / 1000) + 600, 'for later', SOCK, F, env); started.push(G.readSched(hand.s)?.pid);
+    const ph = schedule(hand.s, 'by hand'); await until(() => ph.code !== null);
+    is('a prompt scheduled by hand goes in and leaves the one on the card', ['sent: by hand', 'for later', 'for later'], [hand.log(), G.readSched(hand.s)?.msg, card(hand.s)]);
+    G.cancelSchedule(hand.s);
 
     // ── the same words, scheduled again and again ───────────────────────────────────────────
     const five = await pane('codex-approval.txt', 'question', 'codex'), ps = [];

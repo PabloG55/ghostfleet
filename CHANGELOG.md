@@ -50,6 +50,10 @@ could run a command nobody had read. A scheduled message now waits until you hav
 card goes on showing it, so you can still cancel it, and the same words scheduled five times go in once. A message
 sent to codex goes to its queue, and one to opencode, agy or cursor is refused with what they ask.
 
+**A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
+usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
+worked for a message scheduled from the grid, so the session got both.
+
 **An agent could approve another session's request in a narrow window.** Only you may approve what another session
 wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
 a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the
