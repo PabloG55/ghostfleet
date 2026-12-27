@@ -358,12 +358,15 @@ It cannot tell which route a record is for.
     so that is certain.
   - **A photo that was refused, or not answered in time, stops where it is.** The machine lets go of a
     body that is not whole after its 2 minutes, and refuses the change.
-  - **A photo goes up no further ahead than the machine has said it holds,** 256 KB, by a `ping` behind
-    it and its `pong`. The phone's own socket says what the relay has taken, and a machine that takes a
-    photo in more slowly than the phone sends it left the rest at the relay, which closed the stream at
-    1 MB (§10). Long bodies go one after another. An upload (`/api/attach`) that waits behind another
-    does not grow old while the line moves: it does nothing in a session by itself. It does grow old
-    when the line stands still, or the phone sleeps, and so does anything else in it.
+  - **A photo goes up no further ahead than the machine has said it holds,** by a `ping` behind it and its
+    `pong`: half a second's worth at the pace the line shows, 64 KB at least and 256 KB at most
+    (`lib/relay/flow.mjs`). The phone's own socket says what the relay has taken, and a machine that takes
+    a photo in more slowly than the phone sends it left the rest at the relay, which closed the stream at
+    1 MB (§10). Less than that on a slow line, because what is pressed meanwhile waits behind it, and so
+    does the phone's word of what it has taken (below). Long bodies go one after another. An upload
+    (`/api/attach`) that waits behind another does not grow old while the line moves: it does nothing in a
+    session by itself. It does grow old when the line stands still, or the phone sleeps, and so does
+    anything else in it.
 - **What the machine sends up is a short queue, and its phones take turns in it** (`lib/relay/uplink.mjs`).
   With everything sealed as it came, a film on a computer with 60 KB/s up put 10 MB before the next
   beat. The beat was minutes old when the phone got it, and 15 of 19 honest messages were refused, with

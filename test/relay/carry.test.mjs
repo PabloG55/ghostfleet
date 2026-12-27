@@ -255,19 +255,25 @@ test('a scanned link is read with no page around it, and one that lost a part is
 test('a long body goes no further ahead of the machine than it was told to, and all at once where it was not', async () => {
   const MB = 1024 * 1024, body = new Uint8Array(2 * MB).map((_, i) => i * 7), out = (t) => t.sent.filter((h) => h.body).reduce((n, h) => n + h.body.length, 0);
   const all = fake(), once = carrier(all); once.request({ id: '1', method: 'POST', path: '/api/attach', body }, () => {}); await settle();
-  assert.equal(out(all), 2 * MB); assert.equal(all.of('ping').length, 0);
-  const a = fake(), c = carrier(a, { ahead: MB }); c.request({ id: '1', method: 'POST', path: '/api/attach', body }, () => {});
-  let said = 0, most = 0;
-  for (let i = 0; i < 20 && out(a) < 2 * MB; i++) {
-    await settle(); const pings = a.of('ping'), held = pings.slice(0, said).at(-1);
-    // What had gone before the last ping that was answered is what the machine has said it holds.
-    const known = held ? a.sent.slice(0, a.sent.findIndex((h) => h.n === held.n)).filter((h) => h.body).reduce((n, h) => n + h.body.length, 0) : 0;
-    most = Math.max(most, out(a) - known); if (pings[said]) a.says({ t: 'pong', n: pings[said++].n });
-  }
-  assert.equal(out(a), 2 * MB, 'and all of it went'); assert.ok(most <= MB + 64 * 1024, `${most} bytes ahead`); assert.ok(most > MB / 2, 'not one part at a time');
-  assert.deepEqual(new Uint8Array(await new Blob(a.sent.filter((h) => h.body).map((h) => h.body)).arrayBuffer()), body, 'in order');
-  for (const p of a.of('ping')) assert.ok(p.n >= 2 ** 32, 'no number that a timer gives its own');
-  once.close(); c.close();                         // or their two minutes hold this file open
+  const at = [out(all), all.of('ping').length]; once.close(); assert.deepEqual(at, [2 * MB, 0]);
+  // Over a line of `kbs` KB a second, `far` ms there and back: the furthest it was ahead, once a second has gone by, and how long it took.
+  const real = performance.now, over = async (kbs, far, size) => {
+    let t = 0, free = 0, said = 0, most = 0; performance.now = () => t;
+    const a = fake(), long = new Uint8Array(size).map((_, i) => i * 7), c = carrier(a, { ahead: MB }), words = []; c.request({ id: '1', method: 'POST', path: '/api/attach', body: long }, () => {});
+    try {
+      for (let held = 0, seen = 0, gone = 0; held < size;) {
+        await settle(); for (const h of a.sent.slice(seen)) { if (h.body) { gone += h.body.length; free = Math.max(free, t) + h.body.length / 1024 / kbs * 1000; } else words.push([free + far, h.n, gone]); } seen = a.sent.length;
+        if (t > 1000) most = Math.max(most, gone - held); if (!words.length) break; const [at, n, to] = words.shift(); t = Math.max(t, at); held = to; said++; a.says({ t: 'pong', n });
+      }
+      assert.equal(out(a), size, 'and all of it went'); assert.deepEqual(new Uint8Array(await new Blob(a.sent.filter((h) => h.body).map((h) => h.body)).arrayBuffer()), long, 'in order');
+      for (const p of a.of('ping')) assert.ok(p.n >= 2 ** 32, 'no number that a timer gives its own');
+      return [most / 1024, t / 1000];
+    } finally { performance.now = real; c.close(); }
+  };
+  const [fast, quick] = await over(4000, 40, 12 * MB), [slow] = await over(60, 40, 2 * MB), [mid] = await over(300, 40, 4 * MB), [, distant] = await over(4000, 600, 12 * MB);
+  assert.ok(fast > 900 && fast <= 1024 + 32, `${fast} KB ahead on a fast line`); assert.ok(quick < 4, `${quick} s for 12 MB at 4 MB/s`);
+  assert.ok(slow <= 96, `${slow} KB at 60 KB/s: what is pressed meanwhile waits a second and a half, and not four`); assert.ok(mid > 128 && mid < 240, `${mid} KB at 300 KB/s`);
+  assert.ok(distant < 14, `${distant} s with 600 ms there and back`);
 });
 
 test('photos handed over at once go one after another, and together no further ahead than one', async () => {
@@ -282,7 +288,7 @@ test('photos handed over at once go one after another, and together no further a
   }
   const order = a.sent.filter((h) => h.body?.length > 10).map((h) => h.body[0]);
   assert.equal(order.length * 32 * KB >= 1200 * KB, true, 'all three went'); assert.deepEqual(order, [...order].sort(), 'none begins before the one ahead of it has left');
-  assert.ok(most <= (256 + 32) * KB, `${most / KB} KB ahead`); assert.ok(most > 128 * KB, 'and not one part at a time'); c.close();
+  assert.ok(most <= (256 + 32) * KB, `${most / KB} KB ahead`); assert.ok(most > 32 * KB, 'and not one part at a time'); c.close();
 });
 
 test('a photo behind another grows old only while the line stands still', async (t) => {
@@ -304,6 +310,9 @@ test('a photo behind another grows old only while the line stands still', async 
   for (let i = 0; i < 24 && slow.said.length < 2; i++) await slow.step(12000);
   assert.deepEqual(slow.said, [['1', 200], ['2', 200]]); slow.c.close();
   assert.deepEqual(slow.went, { 1: parts, 2: 2 * parts }, 'and whoever counts its time is told of each part, its own or not');
+  // The first has left whole and the line stands still with the end of it: the second, whose turn it is, is not found young now and sent later.
+  const still = two(); while (still.a.sent.filter((h) => h.body).length < parts) await still.step(10); await still.step(46000); for (let i = 0; i < 6; i++) await still.step(10);
+  assert.deepEqual([still.said, still.a.of('req').length], [[['1', 200], ['2', 'it did not run']], 1]); still.c.close();
   // A long message, or a voice note, behind the same photo: 45 seconds after its press it is over, and said so then.
   const with_ = two(); let at = 0; await settle();
   with_.c.request({ id: 'm', method: 'POST', path: '/api/verb', body }, (res, error) => { at = Date.now(); with_.said.push(['m', res?.status ?? error]); });
