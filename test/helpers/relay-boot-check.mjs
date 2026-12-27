@@ -742,6 +742,27 @@ const beats = () => b.evaluate(() => ({ timers: window.__gf.beats.size, fired: w
 const raised = () => b.evaluate(() => window.__gf.fails.map((x) => x.split(' ')[0]).filter((x) => !/^(checking|ran_once|not_run|checked)$/.test(x)).join(' ') || 'nothing raised');
 const cutConn = (c) => { try { c.down.close(4002, 'machine_closed'); } catch {} try { c.up.close(1000); } catch {} };
 const holdBack = () => { let go_; tap.gate = new Promise((r) => { go_ = r; }); return () => { tap.gate = null; go_(); }; };
+// The answer to the next change, and nothing from before that change went up. A change that finds the
+// machine's last beat 20 s old asks for another first (tunnel.mjs fresh), so on a slow runner a gate set
+// before it held that answer: the change never left, and the row blamed the page. A change is known by its
+// length: it is more than one block, and a ping is one.
+const isChange = (dir, bytes) => dir === 'up' && bytes.length > 16 + 256;
+const holdAnswer = () => {
+  let go_;
+  const held = new Promise((r) => { go_ = r; });
+  tap.bin = (dir, idx, bytes) => { if (isChange(dir, bytes)) tap.gate = held; return bytes; };
+  return () => { tap.bin = null; tap.gate = null; go_(); };
+};
+
+// The sheet a machine whose Claude has no account raises by itself, once, and "Later" on it.
+const LATER_IS = (l, how) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === l); return how === 'gone' ? !b : !!b && (how !== 'ready' || b.getAttribute('aria-disabled') !== 'true'); };
+const signinSheet = async (l) => !!(await until(() => frameTrue(LATER_IS, l, 'up'), 15000));
+const putOff = async (l) => {
+  // As a reader would, once it takes a press (web/ui/ui.jsx useStill): a click before that starts its wait again.
+  await until(() => frameTrue(LATER_IS, l, 'ready'), 5000);
+  await frameEval((x) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === x)?.click(); }, l);
+  return !!(await until(() => frameTrue(LATER_IS, l, 'gone'), 5000));
+};
 
 try {
   // ── nothing paired ─────────────────────────────────────────────────────────────────────
@@ -1040,12 +1061,9 @@ try {
   // the ghosts fleet's tmux server. That is the process this check used to leave running; it is up
   // by now, and the sheet is put off ("Later") so the chat below is reachable.
   const LATER = (ES ? es : en)['claudeSignin.later'];
-  const sheetUp = await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 15000);
-  is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, !!sheetUp);
-  // As a reader would, once it takes a press (web/ui/ui.jsx useStill): a click before that starts its wait again.
-  await until(() => frameTrue((l) => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l && b.getAttribute('aria-disabled') !== 'true'), LATER), 5000);
-  await frameEval((l) => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === l)?.click(); }, LATER);
-  is('...and Later puts it off', true, !!(await until(() => frameTrue((l) => ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === l), LATER), 5000)));
+  const sheetUp = await signinSheet(LATER);
+  is('a machine whose Claude has no account: the client raises its sign-in sheet by itself', true, sheetUp);
+  is('...and Later puts it off', true, await putOff(LATER));
   // AND LETS GO OF THE START IT SENT. The stub never draws a sign-in, so the machine looks at it for
   // the whole SIGNIN_WAIT (45 s), and a request still out when the connection drops is one the page
   // asks the machine about and waits for (the drop below). Left out, it held that drop's "Checking
@@ -1108,8 +1126,7 @@ try {
   const fails0 = await b.evaluate(() => window.__gf.fails.length);
   const verbs = () => (acme.log().match(/ POST \/api\/verb -> /g) || []).length;
   const verbs0 = verbs();
-  let lift;
-  tap.gate = new Promise((r) => { lift = r; });
+  const lift = holdAnswer();
   await frameType('.composer textarea', ASK2);
   await until(() => frameTrue((t) => document.querySelector('.composer textarea')?.value === t, ASK2), 3000);
   await frameKey('Enter');
@@ -1118,7 +1135,7 @@ try {
   tap.hold = 1500;                                               // the machine's answers, slowed: long enough to see the sheet
   try { cut.down.close(1001, 'gone'); } catch {}
   try { cut.up.close(1000); } catch {}
-  tap.gate = null; lift();
+  lift();
   // Shot after its slide, like every other sheet: the held answers keep it up for 1.5 s, and taken
   // the moment it appeared, its button was still below the screen's edge.
   const checkShot = until(async () => ((await page()).fail === 'checking' ? (await shot('08d-checking'), true) : false), 20000, 30);
@@ -1709,11 +1726,10 @@ try {
   // A message whose answer never gets home: kept at the tap until its connection is cut.
   const sentUnanswered = async (text) => {
     const v0 = verbs();
-    let lift_;
-    tap.gate = new Promise((r) => { lift_ = r; });
+    const lift_ = holdAnswer();
     const sent = await say(text);
     const ran = await until(() => verbs() > v0, 20000, 100, 'the machine to take the message');
-    return { how: `${sent}, ${ran ? 'ran' : 'did not run'}`, cut: () => { cutConn(tap.last()); tap.gate = null; lift_(); } };
+    return { how: `${sent}, ${ran ? 'ran' : 'did not run'}`, cut: () => { cutConn(tap.last()); lift_(); } };
   };
   const settledAs = () => until(async () => { const f = (await page()).fail; return f && f !== 'checking' ? f : null; }, 25000, 50, 'the page to say what became of the change');
 
@@ -1976,20 +1992,26 @@ try {
   // ran it knows as little as a machine that started again: "it did not run" was its word for that
   // too, and the person who took it sent the change a second time. Of one stopped on its way it is
   // sure, for it holds every change since the beat that one named, and refuses it from then on.
+  let putOffHere = false;
   const asked = async (arrives) => {
     await go(`${SITE}/`);
     await until(async () => (await page()).machines.length === 3);
     await openRow(web.id);
     await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 20000);
+    // Its Claude has no account either. Its sheet comes when the machine has read that, which on a slow
+    // runner is before the change below: the sign-in it starts is a change too, out for up to 45 s, and
+    // "Checking whether…" stood until that one was answered. Raised once on a device, so once here.
+    if (!putOffHere) putOffHere = (await signinSheet(LATER)) && await putOff(LATER);
     const did = () => (web.log().match(/ POST \/api\/push\/unsubscribe -> /g) || []).length;
-    const n0 = did(), c = tap.last(), at = c.frames.length;
-    let lift_;
-    tap.gate = new Promise((r) => { lift_ = r; });
-    if (!arrives) tap.bin = (dir, idx, bytes, on) => (dir === 'up' && on === c ? null : bytes);
-    // Longer than one block, so its record is told from a ping's by its length.
+    const n0 = did(), c = tap.last();
+    const lift_ = holdAnswer();
+    // Stopped with all that goes up after it, and not before: see holdAnswer.
+    let gone = false;
+    if (!arrives) tap.bin = (dir, idx, bytes, on) => (on === c && (gone ||= isChange(dir, bytes)) && dir === 'up' ? null : bytes);
+    // Longer than one block, whatever its headers.
     await frameEval(() => { window.gfBridge.post({ t: 'req', id: 'late1', method: 'POST', path: '/api/push/unsubscribe', headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify({ endpoint: `https://push.example/${'n'.repeat(300)}` })).buffer }); return 1; });
-    await until(() => (arrives ? did() > n0 : c.frames.slice(at).some((f) => f.dir === 'up' && f.len > 16 + 256)), 15000, 50, 'the change to leave');
-    cutConn(c); tap.bin = null; tap.gate = null; lift_();
+    await until(() => (arrives ? did() > n0 : gone), 15000, 50, 'the change to leave');
+    cutConn(c); lift_();
     await settledAs();
     const p = await page();
     return `ran ${did() - n0}: ${p.fail} ${p.sheet}`;
