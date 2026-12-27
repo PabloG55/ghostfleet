@@ -13,6 +13,7 @@
 //
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +29,17 @@ const is = (n, w, g) => rows.push([n, JSON.stringify(w), JSON.stringify(g)].join
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const never = new Promise(() => {});
 const SITE = 'https://shop.example.com', AD = 'https://ads.example.net';
+
+// THE NAMES HERE ARE FOUND AT ONCE, AND ON NO NETWORK. Before the owner is asked about a write the engine looks up
+// where it goes (reaches), up to ten seconds, and keeps the write back meanwhile. These names were looked up for real,
+// so a runner whose name server took its time had each write asked about that much later than its row waits: eight
+// rows red on one leg, green on another at the same commit. Held back 5 s on purpose, 49 are. No write left in any.
+//   One name is found when its row says so.
+const LATE = 'late.example.com', late = { asked: false, found: null };
+dns.promises.lookup = async (name) => {
+  if (name === LATE) { late.asked = true; await new Promise((r) => { late.found = r; }); }
+  return [{ address: '93.184.215.14', family: 4 }];
+};
 
 // ── the browser that is not one ────────────────────────────────────────────────────────────────
 class Stand {
@@ -1356,6 +1368,18 @@ row(async () => {
   await e.press();
   await until(() => e.asked.some((x) => x.did?.stopped));
   is('the owner is told of it as of one stopped in the press\'s own time', [[{ method: 'POST', where: `${SITE}/order` }], 'held'], [e.did()?.stopped, e.did()?.stop]);
+});
+
+row(async () => {
+  const e = await engine({ check: held });
+  let id = '';
+  after(e, [1500, () => { id = e.stand.request('POST', `https://${LATE}/order`); }]);
+  await e.press();
+  await until(() => late.asked); await sleep(700);
+  const meanwhile = [late.asked, e.stand.became(id), e.sents().length];
+  late.found?.();
+  await until(() => e.stand.became(id));
+  is('a late write to a site whose name is not found yet: kept back for as long as that takes, with nobody asked. Then asked about, and held on a no', [[true, '', 0], 'stopped', 1], [meanwhile, e.stand.became(id), e.sents().length]);
 });
 
 // ── a page that went somewhere after it was read ─────────────────────────────────────────────────
