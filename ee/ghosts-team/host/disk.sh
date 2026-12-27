@@ -18,10 +18,20 @@
 # writes both. Where there is no systemd, whatever starts Docker has to run `disk.sh mount` first and
 # stop if it fails.
 #
+# WHAT MOUNTS IT IS A COPY OF THIS FILE, beside gVisor and outside the releases. The unit named the release's
+# own, and a machine put back to a release without it could not mount the disk at its next start, so Docker,
+# which requires that, stayed down. Going back to an older release needs no `undo`.
+#
+# A VOLUME THAT HAS A SIZE does not start on a disk without quotas ("no quota support"). So `undo` sets the
+# sizes aside, in opts.json.sized beside each, and the next `setup --move` gives them back. It also puts each
+# person's files under their own project number: a copied file has none, and one that has none can grow past
+# every share.
+#
 # Run as root. Needs xfsprogs, and the machine's kernel to have xfs (a stock Ubuntu's does).
 set -eu
 CONF=${GHOSTFLEET_DISK_CONF:-/etc/ghostfleet/disk.conf}
 UNITS=${GHOSTFLEET_UNITS:-/etc/systemd/system}
+KEEP=${GHOSTFLEET_LIB:-/usr/local/lib/ghostfleet}/disk.sh
 self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/disk.sh
 die() { echo "disk.sh: $*" >&2; exit 1; }
 [ "${1:-}" = status ] || [ "$(id -u)" = 0 ] || die "needs root"
@@ -34,6 +44,9 @@ loops() { n=0; while [ $n -lt 32 ]; do [ -e /dev/loop$n ] || mknod /dev/loop$n b
 # Not `nodev`: Docker sets a volume's size through a device node it keeps in that folder, and with
 # nodev it finds "no quota support" on a disk that has it.
 do_mount() { loops; mkdir -p "$2"; mount -t xfs -o loop,pquota,nosuid "$1" "$2" || die "could not mount $1 at $2 (does the kernel have xfs? modprobe xfs)"; }
+
+# The volumes that have a size, by their opts.json. Docker's names for volumes hold no space.
+sized() { for o in "$1"/*/opts.json; do [ -f "$o" ] && grep '"Size":[1-9]' "$o" >/dev/null && echo "$o" || :; done; }
 
 case "${1:-}" in
   setup)
@@ -48,7 +61,9 @@ case "${1:-}" in
     image=${GHOSTFLEET_DISK_IMAGE:-$(dirname "$root")/ghostfleet-spaces.xfs}
     case "$root" in */docker) image=${GHOSTFLEET_DISK_IMAGE:-$root/ghostfleet-spaces.xfs} ;; esac
     at="$root/volumes"
-    [ ! -e "$image" ] || die "$image exists; nothing was changed"
+    [ ! -e "$image" ] || die "$image exists, as an undo leaves it; nothing was changed. When the files are seen in their place, remove it and run this again"
+    # Moving today's volumes onto that name would put them INSIDE it, and copy the old ones back in.
+    [ ! -e "$at.before" ] || die "$at.before exists: the volumes from before the last setup; nothing was changed. Remove it when it is not needed, and run this again"
     want=$(( ${size%G} * 1024 * 1024 )); free=$(df -Pk "$(dirname "$image")" | awk 'NR == 2 {print $4}')
     [ "$free" -gt $((want + 2 * 1024 * 1024)) ] || die "there are $((free / 1024 / 1024)) GB free and $size would leave under 2; nothing was changed"
     fallocate -l "$size" "$image.part" || { rm -f "$image.part"; die "could not take $size"; }
@@ -64,7 +79,11 @@ case "${1:-}" in
     if [ -d "$at.before" ]; then
       # Its own device node is the old disk's; Docker makes this one's.
       cp -a "$at.before/." "$at/"; rm -f "$at/backingFsBlockDev"; chown --reference="$at.before" "$at"; chmod --reference="$at.before" "$at"
+      n=1
+      for o in "$at"/*/opts.json.sized; do [ ! -f "$o" ] || mv "$o" "${o%.sized}"; done
+      for o in $(sized "$at"); do n=$((n + 1)); said=$(xfs_quota -x -c "project -s -p ${o%/opts.json}/_data $n" "$at" 2>&1) || die "could not count what is in ${o%/opts.json}; Docker is stopped: $(echo "$said" | grep -v 'skipping special file' | tail -1)"; done
     fi
+    [ "$self" = "$KEEP" ] || { mkdir -p "$(dirname "$KEEP")"; cp "$self" "$KEEP.tmp"; chown 0:0 "$KEEP.tmp"; chmod 0755 "$KEEP.tmp"; mv "$KEEP.tmp" "$KEEP"; }
     mkdir -p "$(dirname "$CONF")"; printf 'image=%s\nat=%s\n' "$image" "$at" > "$CONF"
     if systemd; then
       cat > "$UNITS/ghostfleet-disk.service" <<UNIT
@@ -75,14 +94,14 @@ RequiresMountsFor=$(dirname "$image")
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$self mount
+ExecStart=$KEEP mount
 [Install]
 WantedBy=multi-user.target
 UNIT
       mkdir -p "$UNITS/docker.service.d"
       printf '[Unit]\nRequires=ghostfleet-disk.service\nAfter=ghostfleet-disk.service\n' > "$UNITS/docker.service.d/ghostfleet-disk.conf"
       systemctl daemon-reload; systemctl enable --now ghostfleet-disk.service >/dev/null 2>&1; systemctl start docker
-    else echo "disk.sh: no systemd here: start Docker again yourself, and have \`disk.sh mount\` run before it every time"; fi
+    else echo "disk.sh: no systemd here: start Docker again yourself, and have \`$KEEP mount\` run before it every time"; fi
     echo "disk.sh: $size for the people's files, at $at. Until Docker takes a size on it (disk.sh status) no space should start"
     [ ! -d "$at.before" ] || echo "disk.sh: the volumes as they were are in $at.before; remove it when everything is seen to work"
     ;;
@@ -112,10 +131,13 @@ UNIT
     if systemd; then systemctl stop docker.socket docker; else [ ! -e /var/run/docker.pid ] || { kill "$(cat /var/run/docker.pid)"; while [ -e /var/run/docker.pid ]; do sleep 0.3; done; }; fi
     rm -rf "$at.out"; mkdir "$at.out"; cp -a "$at/." "$at.out/"; rm -f "$at.out/backingFsBlockDev"
     chown --reference="$at" "$at.out"; chmod --reference="$at" "$at.out"
+    for o in $(sized "$at.out"); do cp -p "$o" "$o.sized"; sed 's/"Size":[0-9]*/"Size":0/' "$o.sized" > "$o"; done
     umount "$at"; rmdir "$at"; mv "$at.out" "$at"
     rm -f "$UNITS/docker.service.d/ghostfleet-disk.conf" "$UNITS/ghostfleet-disk.service" "$CONF"
     if systemd; then systemctl daemon-reload; systemctl start docker; fi
     echo "disk.sh: undone; the old disk is still in $image, remove it when everything is seen to work"
+    echo "disk.sh: nobody's files have a limit now; take \"disk\" out of provisioner.json, or no new space can be made"
+    rm -f "$KEEP"; rmdir "$(dirname "$KEEP")" 2>/dev/null || :
     ;;
   *) echo "usage: disk.sh setup <size, like 40G> [--move] | mount | status | undo" >&2; exit 2 ;;
 esac

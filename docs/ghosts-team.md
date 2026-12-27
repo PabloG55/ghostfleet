@@ -274,6 +274,13 @@ wall 3 missing.
 | `host/box.sh args`, `profile` | in a box: the flags to start it with instead of `--privileged`, and its AppArmor profile | start it as before |
 | `host/box.sh note`, `check` | in a box, from outside: one line that says whether every space answers, every wall is there, and what stands beside is as it was. It can go to a phone as it is; the details are on stderr | |
 
+**Going back does not need `disk.sh undo`.** What mounts the disk is a copy outside the releases
+(`/usr/local/lib/ghostfleet/disk.sh`), so an older release, one without the script too, runs on with the disk
+as it is. `undo` is for taking the disk away: every space starts without a limit then, and `"disk"` has to go
+from the provisioner's config, or no new space can be made. The sizes are set aside, and a later
+`setup --move` gives them back; it refuses until the old disk's file and `volumes.before` are removed, which
+are copies of people's files.
+
 All of them have `status` or say what is missing in one sentence. Order on a new machine: Docker with
 userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner.
 
