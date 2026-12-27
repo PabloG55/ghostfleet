@@ -12,11 +12,13 @@
 # Docker writes its own rules (iptables-nft, nftables backend, a daemon restart that rewrites
 # them) and it does not depend on DOCKER-USER existing.
 #
-# `flush table` before the definition makes a second load replace the first instead of adding
-# a second copy of every rule; the `table` line before it makes the flush valid on a first load.
+# `delete table` before the definition makes a second load replace the first instead of adding
+# a second copy of every rule; the `table` line before it makes that valid on a first load, and the
+# whole file is one transaction, so no packet meets an empty table. A flush would not do: it keeps
+# the sets, and in them each space's budget with the numbers it was made with.
 
 table inet ghostfleet_team
-flush table inet ghostfleet_team
+delete table inet ghostfleet_team
 
 table inet ghostfleet_team {
 	# Never a destination from a space: "this network", private, CGNAT (and so tailnets),
@@ -116,7 +118,9 @@ table inet ghostfleet_team {
 		ct state new th dport != { 53, 80, 443 } add @other_new { iifname limit rate over 30/minute burst 30 packets } counter drop
 		# Open at the same time. The table that remembers them belongs to the whole machine.
 		ct state new add @open_now { iifname ct count over 1000 } counter drop
-		add @bytes_out { iifname limit rate over 4 mbytes/second burst 64 mbytes } counter drop
+		# A wall and not a brake: a space is slowed to 4 MB/s at its own network card (host/gvisor.sh),
+		# and a connection this drops by the thousand stops rather than slows.
+		add @bytes_out { iifname limit rate over 8 mbytes/second burst 64 mbytes } counter drop
 	}
 
 	chain input {

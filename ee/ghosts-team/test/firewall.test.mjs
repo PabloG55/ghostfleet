@@ -15,7 +15,7 @@ const NFT = fs.readFileSync(path.join(HERE, '../net/ghostfleet-team.nft'), 'utf8
 const chain = (name) => (NFT.match(new RegExp(`chain ${name} \\{([\\s\\S]*?)\\n\\}`)) || [])[1] || '';
 
 test('it replaces itself on a second load instead of stacking a second copy', () => {
-  assert.match(NFT, /^table inet ghostfleet_team\nflush table inet ghostfleet_team\ntable inet ghostfleet_team \{/);
+  assert.match(NFT, /^table inet ghostfleet_team\ndelete table inet ghostfleet_team\ntable inet ghostfleet_team \{/);
 });
 
 test('every range that is not the internet is in the set a space may not reach', () => {
@@ -96,7 +96,7 @@ test('a resolv.conf cannot write a rule, and one that names nobody is refused be
 test('in a box, and only there, the metadata address is closed to everything in it, on every port but 53', (t) => {
   const box = sh(t, { box: '1' }).loaded, vm = sh(t, { box: '0' }).loaded;
   assert.doesNotMatch(vm, /ghostfleet_box/, 'a company\'s own VM keeps its cloud agent');
-  assert.match(box, /^table inet ghostfleet_box\nflush table inet ghostfleet_box$/m);
+  assert.match(box, /^table inet ghostfleet_box\ndelete table inet ghostfleet_box$/m);
   const rules = box.slice(box.indexOf('table inet ghostfleet_box {')).split('\n').map((l) => l.trim());
   assert.ok(rules.includes('ip daddr 169.254.0.0/16 th dport != 53 counter drop'));
   assert.ok(rules.includes('ip daddr 169.254.0.0/16 meta l4proto != { tcp, udp } counter drop'));

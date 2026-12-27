@@ -87,6 +87,7 @@ import * as SMS from '../lib/otp-sms.mjs';
 import * as media from '../lib/connect-media.mjs';
 import { connectingUid, peerUidLookup, peerUidKnown, peerUidAccepted } from '../lib/local-trust.mjs';
 import * as disk from '../lib/disk.mjs';
+import { spaceRoom, roomWords } from '../lib/space-room.mjs';
 import { readCache as portsCache, sessionView as portsView, isWorkDir as portsWorkDir } from '../lib/ports.mjs';
 import * as secrets from '../lib/secrets.mjs';
 import { pairLink, phoneAddress, terminalQr, MISSING } from '../lib/pair-qr.mjs';
@@ -1208,6 +1209,10 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // An automation's prompt to a ghost carries the automation's id (lib/ghosts-model.mjs
   // AUTOMATION_MARK), so its chat can say which routine or check-in it was. Only in what is
   // delivered: the audit row, the inbox and the quiet-heartbeat test below read the prompt as saved.
+  // A CHECK-IN OR A ROUTINE WAITS WHILE THE SPACE IS ALMOST FULL (lib/space-room.mjs): nobody is there to be told,
+  // and what it wrote would be lost. The owner's own words always go through.
+  const tight = tool === 'fleet_send' && client.automation && t && t.name === ghosts.projectName() ? spaceRoom() : null;
+  if (tight && tight.low) return { status: 409, json: { ok: false, why: 'disk', text: roomWords(tight)[ghosts.ownerLang() === 'es' ? 'es' : 'en'] } };
   const sendArgs = tool === 'fleet_send' && client.automation && t && t.name === ghosts.projectName()
     ? { ...args, prompt: markAutomation(client.automation, args.prompt) } : args;
   // A SESSION'S TOOLS ARE NOT THE OWNER EITHER, for the automation's reason: a lead on the

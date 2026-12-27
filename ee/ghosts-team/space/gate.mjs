@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRelay } from './relay.mjs';
+import { keepRoom } from './room.mjs';
 
 export const GATE_PORT = 8790;
 const MAX_BODY = 32 * 1048576;       // an attachment is the largest thing that comes through
@@ -204,6 +205,7 @@ if (isMain(import.meta.url)) {
   catch (e) { if (e.code !== 'ERR_MODULE_NOT_FOUND') console.error(`gate: Connect Claude is off: ${e.message}`); }
   const gate = createGate({ token, upstreamPort: () => servePort(home), login, usage: createUsage({ home }),
     relay: createRelay({ home }), home });
+  keepRoom({ home });
   const server = http.createServer((req, res) => { gate.handle(req, res); });
   server.headersTimeout = 15000;
   server.listen(GATE_PORT, '0.0.0.0', () => console.log(`gate: listening on :${GATE_PORT}`));

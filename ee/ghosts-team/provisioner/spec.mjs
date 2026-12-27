@@ -33,8 +33,9 @@ export const DEFAULT_LIMITS = Object.freeze({ pids: 512, memory: '2g', cpus: '1'
 // ghost's own code, and the browser's, meet a kernel of the container's own and not the machine's.
 // There is one name and no other choice in the config. A host without it refuses to start a space
 // (Docker: "unknown or invalid runtime name"), which is the point: falling back to the plain
-// runtime would look like a space that works and be one with a wall missing.
-export const RUNTIME = 'runsc';
+// runtime would look like a space that works and be one with a wall missing. The name is our own,
+// and host/gvisor.sh is what gives it to Docker, with the brake on a space's line beside it.
+export const RUNTIME = 'ghostfleet-space';
 // Docker's own seccomp profile plus the three calls of Chrome's sandbox (space/seccomp.json). Read
 // by the docker command from the release, which root owns.
 export const SECCOMP = fileURLToPath(new URL('../space/seccomp.json', import.meta.url));
@@ -86,13 +87,41 @@ export const names = (id, uid) => ({
 
 const labels = (id) => ['--label', LABEL, '--label', `ghostfleet.space=${id}`];
 
-export function networkCreate(id, uid) {
+// ADDRESSES. Docker's own pools hold about thirty networks, and from then on every create on the
+// machine fails: "all predefined address pools have been fully subnetted" (seen on a machine with 30).
+// So each space's network is a /28 of one /16 of ours, picked by its uid, which is given out once and
+// never again. `subnets` in the config moves the /16 for a machine whose own network is on it.
+export const DEFAULT_SUBNETS = '10.213.0.0/16';
+export function checkSubnets(v = DEFAULT_SUBNETS) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.0\.0\/16$/.exec(String(v));
+  const [a, b] = m ? [Number(m[1]), Number(m[2])] : [];
+  // Private ranges only: the firewall closes those to every space, so a neighbour's stays closed
+  // however this is set.
+  if (!m || !((a === 10 && b <= 255) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)))
+    throw new Error(`refusing a config whose 'subnets' is not a private /16, like ${DEFAULT_SUBNETS}`);
+  return `${a}.${b}.0.0/16`;
+}
+export function subnetOf(uid, subnets = DEFAULT_SUBNETS) {
+  const n = (uid - UID_MIN) * 16, [a, b] = checkSubnets(subnets).split('.');
+  if (!Number.isInteger(n) || n < 0 || n > 65520) throw new Error(`no network for uid ${uid}`);
+  return `${a}.${b}.${n >> 8}.${n & 255}/28`;
+}
+export function networkCreate(id, uid, subnets = DEFAULT_SUBNETS) {
   const n = names(id, uid);
-  return ['network', 'create', '--driver', 'bridge',
+  return ['network', 'create', '--driver', 'bridge', '--subnet', subnetOf(uid, subnets),
     '--opt', `com.docker.network.bridge.name=${n.bridge}`,
     ...labels(id), n.network];
 }
-export const volumeCreate = (id, uid) => ['volume', 'create', ...labels(id), names(id, uid).volume];
+// A person's share of the disk, kept by Docker itself on the disk host/disk.sh makes; anywhere else
+// Docker refuses a volume with a size, so a space never starts with a limit that is only written down.
+// null is no limit, which the provisioner says at every start.
+export function checkDisk(v) {
+  if (v === undefined || v === null) return null;
+  const m = /^(\d+)([mg])$/.exec(String(v)), mb = m ? Number(m[1]) * (m[2] === 'g' ? 1024 : 1) : 0;
+  if (mb < 1024 || mb > 1024 * 1024) throw new Error("refusing a config whose 'disk' is not a size from 1g to 1024g, like 4g");
+  return `${mb}m`;
+}
+export const volumeCreate = (id, uid, disk = null) => ['volume', 'create', ...labels(id), ...(disk ? ['--opt', `size=${disk}`] : []), names(id, uid).volume];
 
 // The volume's root belongs to the person's uid and nobody else may open it. A one-shot
 // container does it, as the container's root (an unprivileged host uid under userns-remap)

@@ -17,7 +17,7 @@
 #
 # apply is checked with `nft -c` before it is loaded, so a ruleset the kernel would refuse
 # leaves the table that was there rather than none. It is one transaction and idempotent: each
-# file flushes its own table first.
+# file replaces its own table.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 table="inet ghostfleet_team"

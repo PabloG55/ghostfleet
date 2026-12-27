@@ -47713,10 +47713,10 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d
   GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
     "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" \
     "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" "$ROOT/ee/ghosts-team/test/first-run.test.mjs" \
-    "$ROOT/ee/ghosts-team/test/share.test.mjs" "$ROOT/ee/ghosts-team/test/image.test.mjs" \
+    "$ROOT/ee/ghosts-team/test/share.test.mjs" "$ROOT/ee/ghosts-team/test/image.test.mjs" "$ROOT/ee/ghosts-team/test/room.test.mjs" \
     "$ROOT/ee/ghosts-team/test/gate-relay.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 80 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 88 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else

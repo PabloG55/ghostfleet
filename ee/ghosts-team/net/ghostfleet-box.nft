@@ -10,7 +10,7 @@
 # that address for a living.
 
 table inet ghostfleet_box
-flush table inet ghostfleet_box
+delete table inet ghostfleet_box
 
 table inet ghostfleet_box {
 	chain leaving {

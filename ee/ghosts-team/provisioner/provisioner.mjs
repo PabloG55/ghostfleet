@@ -36,6 +36,7 @@ export function loadConfig(file) {
     docker: raw.docker === undefined ? '/usr/bin/docker' : abs('docker'),
     image: S.checkImage(raw.image),
     limits: S.checkLimits(raw.limits),
+    disk: S.checkDisk(raw.disk), subnets: S.checkSubnets(raw.subnets),
   };
   return c;
 }
@@ -93,7 +94,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // runtime could not enter left gfc-<id> in state Created, holding the volume, so the volume
   // removal after it failed too). So the container's removal is queued BEFORE the run.
   async function runContainer(id, rec) {
-    await docker(S.networkCreate(id, rec.uid));
+    await docker(S.networkCreate(id, rec.uid, cfg.subnets));
     try { await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits)); }
     catch (e) { await undo([S.networkRemove(id, rec.uid), S.containerRemove(id, rec.uid)]); throw e; }
   }
@@ -109,8 +110,8 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       state.nextUid = uid + 1; save();
       const made = [];
       try {
-        await docker(S.networkCreate(id, uid)); made.push(S.networkRemove(id, uid));
-        await docker(S.volumeCreate(id, uid)); made.push(S.volumeRemove(id, uid));
+        await docker(S.networkCreate(id, uid, cfg.subnets)); made.push(S.networkRemove(id, uid));
+        await docker(S.volumeCreate(id, uid, cfg.disk)); made.push(S.volumeRemove(id, uid));
         await docker(S.volumeInit(id, uid, cfg.image));
         made.push(S.containerRemove(id, uid));      // before the run: see runContainer
         await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits));
@@ -237,7 +238,7 @@ if (isMain(import.meta.url)) {
     const cfg = loadConfig(process.argv[i + 1]);
     const prov = createProvisioner(cfg, { token: loadToken(cfg.tokenFile) });
     const server = await listen(cfg, prov);
-    console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}`);
+    console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}`);
     for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
   } catch (e) { console.error(e.message); process.exit(1); }
 }

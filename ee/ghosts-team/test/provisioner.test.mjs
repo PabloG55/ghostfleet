@@ -163,7 +163,7 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   for (const seq of [['--user', `${uid}:${uid}`], ['--cap-drop', 'ALL'], ['--security-opt', 'no-new-privileges:true'],
     ['--read-only'], ['--pids-limit', '512'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
     ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
-    ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'runsc'], ['--shm-size', '256m'],
+    ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'ghostfleet-space'], ['--shm-size', '256m'],
     ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2']])
     assert.ok(has(...seq), `missing ${seq.join(' ')}`);
   assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');
@@ -175,6 +175,7 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   // The bridge is named for the firewall's match.
   const net = dockerLog().find(a => a[0] === 'network' && a[1] === 'create');
   assert.ok(net.includes(`com.docker.network.bridge.name=gft${uid}`));
+  assert.equal(net[net.indexOf('--subnet') + 1], S.subnetOf(uid), 'and its addresses are its own, not one of the thirty Docker has');
   // Each person their own uid.
   assert.notEqual(prov.state().spaces.ana.uid, uid);
 });
@@ -198,6 +199,30 @@ test('the config refuses an image that is not pinned by digest, and limits that 
     fs.writeFileSync(f, JSON.stringify({ ...base, [k]: 'relative/path' }));
     assert.throws(() => loadConfig(f), /absolute/);
   }
+});
+
+test("every person's network is their own /28 of a private /16, for every uid there is", () => {
+  const seen = new Set();
+  for (let u = S.UID_MIN; u <= S.UID_MAX; u++) { const n = S.subnetOf(u); assert.match(n, /^10\.213\.\d{1,3}\.\d{1,3}\/28$/); assert.equal(Number(n.split(/[./]/)[3]) % 16, 0, n); seen.add(n); }
+  assert.equal(seen.size, S.UID_MAX - S.UID_MIN + 1);
+  assert.equal(S.subnetOf(S.UID_MIN + 17, '172.30.0.0/16'), '172.30.1.16/28');
+  // One the firewall does not close would let a neighbour in; one with an option in it would reach docker.
+  for (const bad of ['8.8.0.0/16', '172.32.0.0/16', '10.0.0.0/8', '10.300.0.0/16', '10.1.2.0/16', '--opt', '', 10]) assert.throws(() => S.checkSubnets(bad), /private \/16/, String(bad));
+});
+
+test("a person's volume has the size the config gives, and a size that means none is refused", async () => {
+  const f = path.join(dir, 'disk.json'), base = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  const load = (x) => { fs.writeFileSync(f, JSON.stringify({ ...base, ...x })); return loadConfig(f); };
+  assert.equal(load({}).disk, null);
+  for (const [v, want] of [['4g', '4096m'], ['1500m', '1500m']]) assert.equal(load({ disk: v }).disk, want);
+  for (const disk of ['0g', '100m', '4', '4gb', '-1g', '2t', 4, '9999g', '']) assert.throws(() => load({ disk }), /'disk'/, String(disk));
+  assert.throws(() => load({ subnets: '1.2.0.0/16' }), /'subnets'/);
+  const calls = [], p = createProvisioner({ ...load({ disk: '4g', subnets: '10.77.0.0/16' }), stateDir: path.join(dir, 'state-disk') },
+    { token: Buffer.from(TOKEN), runtime: async (a) => { calls.push(a); return ''; } });
+  await p.verbs.create('dora').catch(() => {});
+  const vol = calls.find((a) => a[0] === 'volume' && a[1] === 'create'), net = calls.find((a) => a[1] === 'create' && a[0] === 'network');
+  assert.equal(vol[vol.indexOf('--opt') + 1], 'size=4096m');
+  assert.equal(net[net.indexOf('--subnet') + 1], '10.77.0.0/28');
 });
 
 test('a short token file stops it rather than letting a guess match', () => {
