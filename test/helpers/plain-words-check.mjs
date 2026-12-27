@@ -11,6 +11,7 @@
 //      its plain sentence, an unknown one keeps its own label, and no label carries a key hint.
 //   3. the CHOOSER's skip (mode.jsx skipsChooser): only a list that has arrived and is empty skips.
 // Prints one row per line, name \x1f want \x1f got.
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
