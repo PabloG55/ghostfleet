@@ -33,7 +33,7 @@ import { keyReader } from '../lib/keys.mjs';
 import { budgetFile, budgetIgnored } from '../lib/projects.mjs';
 import { matchIndices, stepMatch, matchSpan } from '../lib/grid-search.mjs';
 import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-limit.mjs';
-import { accountLoginReason } from '../lib/account-login-shape.mjs';
+import { accountLoginReason, RAN_OUT, signinRanOut } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 import { capturePanes } from '../lib/pane-capture.mjs';
 import { onOrgDialog, onModeAsk } from '../lib/org-dialog.mjs';
@@ -1299,7 +1299,7 @@ function gatherRows({ lead = false, sub = '' } = {}) {
     if (!gone && agent === 'claude' && (!busy || (ms && nowS - tmt > 60))) {
       let pane = '';
       try { pane = paneText(SOCK, s.name, true); } catch {}
-      if (!busy) loginReason = accountLoginReason(pane);
+      if (!busy) loginReason = accountLoginReason(pane) || (signinRanOut(pane) ? RAN_OUT : null);
       orgStopped = onOrgDialog(pane);
       // Claude's question about its default mode, at a session's start, waits on the owner the same way.
       modeAsk = !orgStopped && onModeAsk(pane);

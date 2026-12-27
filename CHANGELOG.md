@@ -218,6 +218,14 @@ sent" to any code, so after a wrong or expired one you waited half a minute, and
 quarters more and failed: Claude was on a screen that asks for Enter, which nobody knew. Now it says within
 about a second that the code didn't work, and Try again brings a new page to sign in on.
 
+**When your sign-in to Claude runs out, the app says so, and Sign in again is one tap.** Claude goes on saying it is
+signed in until something uses a sign-in that ran out, and a ghost then answered your message with a line about
+`/login` and nothing else: no notification, no card, and the app called Claude connected. Now the ghost says that your
+sign-in ran out, you are told once, and Sign in again opens the same three steps, with your passkey. The sign-in you
+had is left alone until the new one is accepted, so stopping halfway or a wrong code changes nothing. Afterwards the
+ghosts that were waiting start again by themselves on the same conversation. The message that got no answer is not
+sent twice for you: send it once more. Sign in again is also there when Claude is signed in, for another account.
+
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
 nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't

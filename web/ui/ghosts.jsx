@@ -397,7 +397,7 @@ const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.q
 function waitWords({ kind, g, ask, hold, step }) {
   if (kind === 'ask') return ask.q;
   if (kind === 'intro') return t(step === 'name' ? 'ghosts.intro.hi' : `ghosts.intro.${step}`, { name: g.setup.from });
-  if (kind === 'signin') return t('ghosts.signinSay', { name: g.name });
+  if (kind === 'signin') return g.signin?.ran ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name });
   if (kind === 'sms') return t('ghosts.waits.smsSay', { name: g.name });
   const acts = hold.acts || [], login = acts.find(a => typeof a.login === 'string');
   const words = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : acts.map(a => actWords(a, g.name)).filter(Boolean).join(' · ');
@@ -731,7 +731,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   // machine, which is the Claude that sheet signs in. Once it is signed in the ghost starts again by
   // itself (lib/ghosts.mjs keep), so there is no Start to press after it.
   const signinHere = status === 'signin' && !g.host_key && !!fleet.openClaudeSignin;
-  const signIn = () => claudeSignin.open({ name: g.name });
+  const ranOut = !!g.signin?.ran, signIn = () => claudeSignin.open({ name: g.name, ran: ranOut });
   const turnAct = async (tool) => {
     if (busy) return;
     if (tool === 'signin') { signIn(); return; }
@@ -745,7 +745,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     finally { setBusy(false); }
   };
   const control = !card ? null
-    : signinHere ? ['signin', t('claudeSignin.btn')]
+    : signinHere ? ['signin', t(ranOut ? 'claudeSignin.renew' : 'claudeSignin.btn')]
     // Not for a session on another machine: a project's session is not stopped across, and this is one.
     : status === 'working' ? (g.linked && g.host_key ? null : ['stop', t('sess.stopTurn')])
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
@@ -889,7 +889,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
             : status === 'reloading' ? <p>{t('ghosts.reloadingSay', { name: g.name })}</p>
             : status === 'signin' ? (
               <>
-                <p>{t('ghosts.signinSay', { name: g.name })}</p>
+                <p>{ranOut ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name })}</p>
                 <p class="muted small">{signinHere ? t('claudeSignin.hint') : t('ghosts.signinHint')}</p>
               </>
             )
@@ -900,7 +900,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
               </>
             ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
           {/* Its one button stays where Start is: Sign in to Claude while that is what it waits for. */}
-          {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t('claudeSignin.btn')}</Btn>
+          {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t(ranOut ? 'claudeSignin.renew' : 'claudeSignin.btn')}</Btn>
             : <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>
               {KEPT[status]?.ship === 'starting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>}
         </div>

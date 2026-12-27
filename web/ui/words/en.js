@@ -1506,6 +1506,8 @@ export default {
   "claudeSignin.failedCode": "That code didn't work. Open Claude again for a new one.",
   "claudeSignin.failedCheck": "Claude hasn't said it's signed in yet. Try again.",
   "claudeSignin.later": "Later",
+  "claudeSignin.ran": "Your sign-in to Claude ran out. Sign in again, then send your ghost its last message once more.",
+  "claudeSignin.renew": "Sign in again",
   "claudeSignin.again": "Try again",
   "ghosts.mem.machine": "this machine",
   "ghosts.mem.space": "this space",

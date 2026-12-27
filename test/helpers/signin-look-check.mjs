@@ -114,6 +114,12 @@ try {
     // It expires, is well for three seconds, and expires again.
     for (const text of [OUT, OUT, IDLE, OUT, OUT, IDLE, OUT]) { say(a, 'api-1', text, t); rang.push(FS.loginEventsFrom((await look.ask([A], { fresh: true })).needs, seen).length); t += 3; }
     is('an account that expires, recovers and expires again is told each time', [1, 0, 0, 1, 0, 0, 1], rang); }
+  // One that ran out says so in its last answer and nowhere else, and is told apart: a ghost's keeper is sent to look at it.
+  { const RAN = fixture('claude-login-expired-80col.txt'), later = fixture('claude-login-renewed-reopened-80col.txt');
+    is('a session whose sign-in ran out is told within 15 s too', true, await told(RAN, r => asking(r).length === 1) <= 15);
+    gone(a); t += 100; say(a, 'api-1', RAN, t - 5); say(a, 'docs', OUT, t - 5); say(a, 'w1', later, t - 5); const look = mk();
+    is('...as one that ran out, which one that never signed in is not, nor one that only still shows the line', [['api-1', true], ['docs', null]],
+       (await look.ask([A], { fresh: true })).needs.map(n => [n.session, n.ran ?? null]).sort()); }
   { gone(a); t += 100; say(a, 'api-1', OUT, t - 5); const look = mk(); await look.ask([A], { fresh: true }); const before = asking(await look.ask([A], { fresh: true })); say(a, 'api-1', IDLE, t); t += 3;
     is('one that is signed in again is off the list at the next ask', [['acme-api/api-1'], []], [before, asking(await look.ask([A], { fresh: true }))]); }
 

@@ -31922,6 +31922,9 @@ rm -rf "${ACL:?}"
 # `claude` is signed in is told its ghosts need a sign-in of their own; and a sign-in finished in
 # the browser Claude opens by itself, with no code pasted, is seen and said as done. Watched red on
 # staging's client (16: one old line for every reason, no own-sign-in line, done never seen).
+# A SIGN-IN THAT RAN OUT is one Claude still calls signed in, so nothing here may be read from that: the ghost and
+# its sheet say that it ran out, Sign in again is asked for in so many words and with a passkey, and it is done when
+# the sign-in itself says so. Watched red on a client that judged it by "signed in" and on one with no such button.
 #   Offered only once, it was closed unread by a finger already tapping where Later or its cross comes, or
 # beside it: those six rows were red on the client whose closing did not wait.
 group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
@@ -31931,7 +31934,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 75)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 75 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 107)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 107 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -49692,6 +49695,10 @@ fi
 # screen no sign-in answers is ended, and the refusal says what it showed; a plain `claude` is asked
 # with no config dir, never let update itself. Watched red on staging's runtime (7, and then the
 # helper stops at the plain `claude` row, which staging has no function for).
+# A sign-in that ran out, and one made again over it: a ghost that says so in its last answer is written down once and
+# its owner told once; a sign-in asked for again needs the word and the passkey, is made while Claude reads signed in
+# before, during and after, and ends by its own pane's words alone. Left halfway or refused it stops no ghost and is no
+# new sign-in; taken, the ghosts it ran out on start again once, and the old line on their screens starts nothing.
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"

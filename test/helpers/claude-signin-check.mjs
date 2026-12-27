@@ -18,7 +18,10 @@
 //     gives (lib/ghosts.mjs openSignin), the generic line for anything else, inside the sheet, with
 //     Try again, and with nothing in the sheet moving as the line is drawn;
 //   - a sign-in finished in the browser Claude opened by itself (no code pasted) is seen, and the
-//     sheet says done.
+//     sheet says done;
+//   - a ghost whose sign-in ran out says so, in the sentence that says what to do, and never that Claude is connected;
+//     signing in again is offered there and where the sheet finds Claude signed in already, is begun by that press alone,
+//     and is done when the sign-in itself says so: Claude reads signed in before it, during it and after a code it refused.
 // Prints one row per line, name \x1f want \x1f got. argv[2]: the web dir; argv[3]: where to put
 // the screenshots, if anywhere.
 import fs from 'node:fs';
@@ -66,22 +69,27 @@ try {
         window.__asked = (window.__asked || 0) + 1;
         // hold=1: the answer that raises the sheet comes when the row says so (window.__go).
         if (q.get('hold') && !window.__go) return new Promise(res => { window.__raise = () => { window.__go = true; res(window.fetch(url, opts)); }; });
-        return json({ signedIn: window.__account === 'true' ? true : window.__account === 'false' ? false : null, waiting: [] });
+        return json({ signedIn: window.__account === 'true' ? true : window.__account === 'false' ? false : null, waiting: [], ...(window.__renewed ? { renewed: window.__renewed } : {}) });
       }
       if (u.includes('/fixtures/claude-signin.json')) {
-        window.__opens++;
+        const again = u.includes('again=1');
+        window.__opens++; if (again) window.__agains = (window.__agains || 0) + 1;
+        // A machine whose Claude reads signed in answers that, unless it was asked for again in so many words.
+        if (!again && window.__account === 'true') return json({ signedIn: true });
+        if (again && q.get('off') && window.__agains === 1) return Promise.reject(Object.assign(new Error('off'), { name: 'NotAllowedError' }));
         if (signin === 'hold') return new Promise(() => {});
         if (signin) return new Promise(res => setTimeout(() => res(new Response(JSON.stringify({ ok: false,
           text: 'Claude is up, but not on a sign-in screen. Claude is showing: at its prompt (Claude Code 2.1.332)',
           ...(signin === 'other' ? {} : { reason: signin }) }), { status: 409 })), 600));
         return json({ signedIn: false, id: '0123abcd', url: 'https://claude.com/cai/oauth/authorize?code=true&state=placeholder-state&code_challenge=placeholder',
-          expires: Date.now() + 600000, project: 'ghosts', session: 'claude_signin', ...(q.get('other') ? { otherSignin: true } : {}) }, 400);
+          expires: Date.now() + 600000, project: 'ghosts', session: 'claude_signin', ...(q.get('other') ? { otherSignin: true } : {}), ...(again ? { renewed: window.__renewed || 0 } : {}) }, 400);
       }
       if (u.includes('/fixtures/ghosts.json'))
         return real(url, opts).then(r => r.json()).then(j => {
           const base = j.ghosts.find(g => g.slug === 'amber-otter');
           j.ghosts = [...j.ghosts, { ...base, name: 'Pale Finch', slug: 'pale-finch', color: 'teal', routines: [], status: 'signin', card: null,
-            msg: '', role: 'Sorts the mail every morning.', about: 'Sorts the mail' }];
+            msg: '', role: 'Sorts the mail every morning.', about: 'Sorts the mail',
+            ...(q.get('ran') ? { signin: { at: 1798300000, why: 'Claude account sign-in ran out', ran: true } } : {}) }];
           return new Response(JSON.stringify(j), { status: 200 });
         });
       if (u.includes('/api/verb')) {
@@ -89,6 +97,8 @@ try {
         window.__calls.push({ tool: b.tool, project: b.args.project, id: b.args.id, code: b.args.code === ${JSON.stringify(CODE)},
           assertion: !!(h['X-Fleet-Assertion'] || h['x-fleet-assertion']) });
         if (finishOk) window.__account = 'true';
+        // slow=1: the code was taken, and the machine has not read the sign-in's own word yet (window.__renewed, set by the row).
+        if (finishOk && !q.get('slow')) window.__renewed = (window.__renewed || 0) + 1000;
         return json({ ok: finishOk, text: finishOk ? 'signed in' : 'the code was refused' }, 250);
       }
       return real(url, opts);
@@ -326,6 +336,66 @@ try {
        [true, 0, 'Listo'], [!!elsewhere, await browser.evaluate(() => window.__calls.length),
         await browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].map(b => b.textContent.trim()).join())]);
     await shot(`${width}-es-done-elsewhere`);
+
+    // ── a sign-in that ran out, which Claude still counts as one ──
+    const word = (k) => ({ en: en[k], es: es[k] });
+    const foot = () => browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].map(b => [b.textContent.trim(), b.classList.contains('primary')]));
+    const status = () => browser.evaluate(() => document.querySelector('.modal.sheet .cs-status')?.textContent || '');
+    const footPress = (label) => browser.evaluate((l) => [...document.querySelectorAll('.modal.sheet footer button')].find(b => b.textContent.trim() === l)?.click(), label);
+    const paste = async () => {
+      await browser.evaluate((code) => { const i = document.querySelector('.modal.sheet .cs-paste input'); i.value = code; i.dispatchEvent(new Event('input', { bubbles: true })); }, CODE);
+      await sleep(100);
+      await browser.evaluate(() => document.querySelector('.modal.sheet .cs-paste button').click());
+    };
+    const linked = () => until(() => !!document.querySelector('.modal.sheet .cs-steps a.btn'), 80);
+    for (const lang of ['en', 'es']) {
+      const w = (k) => word(k)[lang];
+      await open(`account=true&ran=1&off=1&lang=${lang}`, '/ghosts/pale-finch', { offered: true });
+      const there = await until((l) => [...document.querySelectorAll('.ghost-stopped button')].some(b => b.textContent.trim() === l), 80, w('claudeSignin.renew'));
+      is(`${width} ${lang}: a ghost whose sign-in ran out says so and what to do, with Sign in again as its one button`,
+         [true, w('claudeSignin.ran'), [w('claudeSignin.renew')]],
+         [there, await browser.evaluate(() => document.querySelector('.ghost-stopped p')?.textContent), await browser.evaluate(() => [...document.querySelectorAll('.ghost-stopped button')].map(b => b.textContent.trim()))]);
+      await shot(`${width}-${lang}-ran-ghost`);
+      await press(w('claudeSignin.renew'));
+      const offered = await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, w('claudeSignin.renew'));
+      is(`${width} ${lang}: ...its sheet says the same, never that Claude is signed in, and has begun nothing`,
+         [true, w('claudeSignin.ran'), '', [[w('claudeSignin.later'), false], [w('claudeSignin.renew'), true]], ['now', 'todo', 'todo'], 0],
+         [offered, await browser.evaluate(() => document.querySelector('.modal.sheet .cs > p')?.textContent), await status(), await foot(), await now(), await browser.evaluate(() => window.__agains || 0)]);
+      await shot(`${width}-${lang}-ran-sheet`);
+      await footPress(w('claudeSignin.renew')); await sleep(700);
+      is(`${width} ${lang}: ...a passkey called off leaves it as it was`, [[[w('claudeSignin.later'), false], [w('claudeSignin.renew'), true]], ''], [await foot(), await status()]);
+      await footPress(w('claudeSignin.renew'));
+      is(`${width} ${lang}: ...pressed, Claude's page is there to open, asked for again in so many words`, [true, 2], [await linked(), await browser.evaluate(() => window.__agains)]);
+      await sleep(4600);
+      is(`${width} ${lang}: ...and Claude reading signed in is not taken for it`, ['now', 'todo', 'todo'], await now());
+      await paste();
+      const ok = await until(() => document.querySelector('.modal.sheet .cs-status.cs-ok'), 80);
+      is(`${width} ${lang}: ...a code it takes is done, with the ghost starting again`, [true, w('claudeSignin.doneGhost').replace('{name}', 'Pale Finch'), [[w('claudeSignin.doneBtn'), true]]], [!!ok, await status(), await foot()]);
+    }
+    // A code it refused, over a sign-in Claude goes on calling one.
+    await open('account=true&ran=1&finish=fail', '/ghosts/pale-finch', { offered: true });
+    await press(en['claudeSignin.renew']); await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, en['claudeSignin.renew']);
+    await footPress(en['claudeSignin.renew']); await linked(); await paste();
+    const no = await until(() => document.querySelector('.modal.sheet .cs-status.err'), 80);
+    await sleep(4600);
+    is(`${width}: a refused code is refused, though Claude still says signed in, then and later`, [true, en['claudeSignin.failedCode']], [!!no, await status()]);
+    await footPress(en['claudeSignin.again']);
+    is(`${width}: ...and Try again asks for it again, not whether Claude is signed in`, [true, 2], [await linked(), await browser.evaluate(() => window.__agains)]);
+    // Taken, and heard of late: not done until the machine has read it.
+    await open('account=true&ran=1&slow=1', '/ghosts/pale-finch', { offered: true });
+    await press(en['claudeSignin.renew']); await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, en['claudeSignin.renew']);
+    await browser.evaluate(() => { window.__renewed = 500; });
+    await footPress(en['claudeSignin.renew']); await linked(); await paste(); await sleep(2500);
+    const waits = await status();
+    await browser.evaluate(() => { window.__renewed = 900; });
+    const heard = await until(() => document.querySelector('.modal.sheet .cs-status.cs-ok'), 80);
+    is(`${width}: a sign-in made before this one is not taken for it: it checks until the machine says there is a new one`, [en['claudeSignin.checking'], true], [waits, !!heard]);
+    // NOT RUN OUT, AND SIGNED IN: the sheet says so as it did, and signing in again is there for whoever wants another account.
+    await open('account=true', '/ghosts/pale-finch', { offered: true });
+    await press(en['claudeSignin.btn']); await until(() => document.querySelector('.modal.sheet .cs-status.cs-ok'), 60);
+    is(`${width}: signed in already, it says so, with Sign in again beside Done and nothing begun`,
+       [en['claudeSignin.already'], [[en['claudeSignin.renew'], false], [en['claudeSignin.doneBtn'], true]], 0], [await status(), await foot(), await browser.evaluate(() => window.__agains || 0)]);
+    await shot(`${width}-already`);
   }
 } catch (e) { console.error(e.stack); process.exitCode = 1; }
 finally { if (browser) await browser.close(); await new Promise(r => (srv.close(), r())); console.log(rows.join('\n')); }

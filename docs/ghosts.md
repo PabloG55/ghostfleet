@@ -1044,6 +1044,13 @@ stopped, its card shows the last lines its pane printed, and you get one need-yo
 While memory is full the restart waits, and the card says so. A ghost you stopped, or one that is
 asleep, is not restarted, and one that is asking for a Claude sign-in is not counted as a crash.
 
+**A sign-in to Claude that runs out** shows in one place: the ghost's answer to the next message, "Login
+expired · Please run /login". Claude calls itself signed in until then. The ghost is marked as needing a
+sign-in, you get one need-you, and the app says that it ran out. **Sign in again** makes a new sign-in over the old one, with your
+passkey, and the old one stays as it was until Claude accepts the new. Only then are the ghosts that waited
+started again, on their own conversation. The message that got no answer is not sent again for you: a
+message that ran twice could send an email twice.
+
 In the team app, Ghosts belongs to an admin, and is only there on a real fleet. A ghost is a
 session the host starts under its owner's Claude login, and no other role is trusted with that.
 

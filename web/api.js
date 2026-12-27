@@ -1618,14 +1618,15 @@ export async function getClaudeAccount() {
 }
 // A refusal carries its reason (`json.reason`, lib/ghosts.mjs openSignin), and the sheet says it in
 // words: so a fixture's refusal carries its JSON too, as the daemon's does through authFetch.
-export async function openClaudeSignin({ signal } = {}) {
+// `again` is over a sign-in Claude still counts as one, and the server asks a passkey for it.
+export async function openClaudeSignin({ signal, again = false, assertion = null } = {}) {
   if ((await ready()).mode !== 'server') {
-    const r = await net('./fixtures/claude-signin.json', { cache: 'no-store', ...(signal ? { signal } : {}) });
+    const r = await net(`./fixtures/claude-signin.json${again ? '?again=1' : ''}`, { cache: 'no-store', ...(signal ? { signal } : {}) });
     const j = await r.json().catch(() => null);
     if (!r.ok) throw Object.assign(new OfflineError((j && j.text) || 'fixture claude-signin.json is not available'), { status: r.status, json: j });
     return j;
   }
-  return autoPost('ghost_signin', '/api/ghosts/signin', {}, null, { signal });
+  return autoPost('ghost_signin', '/api/ghosts/signin', again ? { again: true } : {}, assertion, { signal });
 }
 
 // ── the Mac's ears (every session's talk) ─────────────────────────────────

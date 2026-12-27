@@ -1502,6 +1502,8 @@ export default {
   "claudeSignin.failedCode": "Ese código no funcionó. Abre Claude otra vez para obtener uno nuevo.",
   "claudeSignin.failedCheck": "Claude todavía no confirma la sesión. Vuelve a intentarlo.",
   "claudeSignin.later": "Más tarde",
+  "claudeSignin.ran": "Tu sesión de Claude se venció. Inicia sesión de nuevo y vuelve a enviarle a tu ghost el último mensaje.",
+  "claudeSignin.renew": "Iniciar sesión de nuevo",
   "claudeSignin.again": "Volver a intentar",
   "ghosts.mem.machine": "esta máquina",
   "ghosts.mem.space": "este espacio",

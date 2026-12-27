@@ -3041,7 +3041,13 @@ export function ghostSigninEvents(rows = ghostSigninRows()) {
   });
 }
 // The account rows a ghost's own need-you already covers, as loginPushEvents keys them.
-export const ghostSaidSignin = (rows = ghostSigninRows()) => new Set(rows.map(r => `${r.sock}/account:${r.session}`));
+// One whose sign-in ran out is the keeper's to write down within a tick, and is said then: not here first,
+// which would ring twice for one thing.
+export const ghostSaidSignin = (rows = ghostSigninRows()) => {
+  const said = new Set(rows.map(r => `${r.sock}/account:${r.session}`));
+  if (ghosts.keeping() && ghosts.seenRanOut().length) { try { const t = ghosts.ghostsProject(); if (t) for (const s of ghosts.seenRanOut()) said.add(`${t.sock}/account:${s}`); } catch {} }
+  return said;
+};
 const loginSeen = new Set();
 async function loginPushEvents() {
   const { items, stopped } = await loginsNow(shownToPhone(), { fresh: true });
@@ -4130,6 +4136,9 @@ async function callPeer(peer, opts, { fan = false } = {}) {
 const signins = createLook();
 async function loginsNow(shown, how) {
   const { needs, stopped } = await signins.ask(shown, how);
+  // A ghost whose sign-in ran out is up and says so only in its last answer: the keeper is told to look.
+  const gt = needs.some(n => n.ran) ? (() => { try { return ghosts.ghostsProject(); } catch { return null; } })() : null;
+  if (gt && ghosts.keeping()) for (const n of needs) if (n.ran && n.sock === gt.sock) ghosts.sawRanOut(n.session);
   return { items: loginList(shown, Date.now(), needs), stopped };
 }
 // A paired machine's rows, its projects by their address here. Each field is copied by name: what

@@ -60,6 +60,11 @@ const screen = (name, fixture) => {
 const SIGNIN = screen('signin-screen.txt', 'claude-account-login-80col.txt');
 const FIRSTRUN = screen('firstrun-screen.txt', 'claude-first-run-theme-80col.txt');
 const LOGGEDOUT = screen('loggedout-screen.txt', 'claude-logged-out-start-80col.txt');
+//   A SIGN-IN THAT RUNS OUT WHILE IT IS UP (`ranout`): at its prompt until modes/<slug>.out appears, then the last
+// answer 2.1.354 gives (claude-login-expired-*), and reopened, the same conversation drawn again by a Claude that
+// is signed in by then (claude-login-renewed-reopened-*).
+const RANOUT = screen('ranout-screen.txt', 'claude-login-expired-80col.txt');
+const REOPENED = screen('reopened-screen.txt', 'claude-login-renewed-reopened-80col.txt');
 fs.mkdirSync(MODES, { recursive: true });
 fs.writeFileSync(path.join(RT, 'bin/claude-here'), `#!/bin/sh
 printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_FRESH:-resume}" >> '${STARTS}'
@@ -69,8 +74,13 @@ me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
   chat) exec bash '${CHAT}' ;;
-  cold*|spin) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
+  cold*|spin|again*) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
   gone) exit 3 ;;
+  ranout)
+    [ -n "\${CLAUDE_FLEET_FRESH:-}" ] || { cat '${REOPENED}'; exec sleep 300; }
+    printf '%s\\n' " Welcome" "" "${rule}" "❯ " "${rule}"
+    while [ ! -f '${MODES}/'"$me.out" ]; do sleep 0.2; done
+    printf '\\033[2J\\033[H'; cat '${RANOUT}'; exec sleep 300 ;;
   signin|signin-exit|firstrun|loggedout)
     case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
@@ -620,6 +630,90 @@ try {
   fs.rmSync(mark, { force: true });
   is('...and goes once nobody is, with nothing more started', [[], false], [await keepIn(5), sessions().includes(G.SIGNIN_PANE)]);
   is('...nor anything after that', [], await keepIn(600));
+
+  // ── SIGNED IN AGAIN, over a sign-in that Claude still counts as one ──
+  // Claude's own answer is "signed in" from here to the end, before, during and after: it says nothing about any of it.
+  {
+    const RAN = 'Claude account sign-in ran out', yes = { assertion: (want) => ({ ok: true, purpose: want }), serialize: (fn) => fn(), audit: (r) => audit.push(r) };
+    const post = (body, d = yes) => G.route({ method: 'POST', p: '/api/ghosts/signin', body, deps: { account: async () => ({ signedIn: true }), ...d } });
+    const seen = (signedIn = true) => G.route({ method: 'GET', p: '/api/ghosts/claude', deps: { account: async () => ({ signedIn }) } }).then(r => r.json);
+    const roster = async (cards) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: { grid: async () => ({ json: { cards } }) } })).json.ghosts;
+    const typeIn = (s) => { tmux('send-keys', '-t', `=${G.SIGNIN_PANE}:`, '-l', s); tmux('send-keys', '-t', `=${G.SIGNIN_PANE}:`, 'Enter'); };
+    const paneSays = async (re) => { for (let i = 0; i < 60; i++) { if (re.test(tmux('capture-pane', '-p', '-J', '-t', `=${G.SIGNIN_PANE}:`).stdout || '')) return true; await sleep(100); } return false; };
+    const mine = () => sessions().filter(s => s !== G.SIGNIN_PANE && !s.startsWith('_')), pids = () => Object.fromEntries(mine().map(s => [s, panePid(s)]));
+    mode('fern-tern', 'ranout');
+    const fern = await G.create({ name: 'Fern Tern', color: 'teal', role: 'Sorts the post' });
+    is('a ghost is up and signed in, and nothing says otherwise', [true, null, false], [fern.started, meta('fern-tern')?.signin ?? null, 'ranOut' in await seen()]);
+    fs.rmSync(TYPED, { force: true }); signinMode('again 1');
+    const none = Object.keys((await seen())).includes('renewed');
+    is('asked without the word, the answer is what it was: signed in, with nothing opened or typed', [200, true, false, []],
+       [...await post({}).then(r => [r.status, r.json.signedIn]), sessions().includes(G.SIGNIN_PANE), typed()]);
+    is('asked with it and no passkey, it is refused for one, and nothing is opened', [428, 'passkey', false],
+       [...await post({ again: true }, { ...yes, assertion: () => null }).then(r => [r.status, r.json.needs]), sessions().includes(G.SIGNIN_PANE)]);
+    is('...and a ghost cannot ask for it at all', 403, (await post({ again: true }, { ...yes, caller: 'fern-tern' })).status);
+    is('...the passkey is asked for by its own purpose', ['signin ghost'], await (async () => { const w = []; await post({ again: true }, { ...yes, assertion: (x) => { w.push(x); return null; } }); return w; })());
+    const before = pids();
+    // Beside an ordinary one that is still asking Claude: that one's answer, that it is signed in, is no answer to this.
+    const slowly = { ...yes, account: async () => { await sleep(400); return { signedIn: true }; } };
+    const [plain, opened] = await Promise.all([post({}, slowly), sleep(100).then(() => post({ again: true }))]);
+    is('an ordinary one asked for beside it has its own answer', true, plain.json.signedIn);
+    is('with both, the sign-in is made over the one that is there: /login at its prompt, and Claude\'s page',
+       [200, false, 0, true, ['enter "/login" on idle', 'enter "" on chooser']],
+       [opened.status, opened.json.signedIn, opened.json.renewed, /^https:\/\/claude\.ai\/oauth\/authorize\?/.test(opened.json.url || ''), typed()]);
+    // The ghost finds out meanwhile. Nobody read its pane yet; the roster's own reading of it says so to the keeper.
+    fs.writeFileSync(path.join(MODES, 'fern-tern.out'), '');
+    for (let i = 0; i < 50 && G.signinOnPane(t, 'fern-tern') !== RAN; i++) await sleep(100);
+    is('while it is open the keeper leaves its pane and every ghost alone, though Claude says signed in', [[], [], true, before],
+       [await keepIn(5), await keepIn(600), sessions().includes(G.SIGNIN_PANE), pids()]);
+    const card = [{ name: 'fern-tern', status: 'need-you', age: 3, login_reason: RAN }];
+    const row = (await roster(card)).find(g => g.slug === 'fern-tern');
+    is('a ghost whose sign-in ran out needs a sign-in, and its row says that it ran out', ['signin', true, RAN], [row?.status, row?.signin?.ran, row?.signin?.why]);
+    is('...and nothing says connected over it, whatever Claude says of itself', [true, true, ['fern-tern']], await seen().then(v => [v.signedIn, v.ranOut, v.waiting.map(w => w.slug)]));
+    // Its owner is told once: the pushes' own reading of every pane finds the same line, and leaves this one to the keeper.
+    is('...before the keeper has it, the account\'s own need-you for it is left out, and that of a session that is no ghost is not', [true, false, 0],
+       [S.ghostSaidSignin().has(`${SOCK}/account:fern-tern`), (G.sawRanOut('docs'), S.ghostSaidSignin().has(`${SOCK}/account:docs`)), needYous('fern-tern')]);
+    is('...the keeper writes it down once, and stops nobody', [[{ slug: 'fern-tern', signin: RAN }], [], before], [await keepIn(5), await keepIn(5), pids()]);
+    is('...and then its owner is told, once', [1, 0, true], [needYous('fern-tern'), needYous('fern-tern'), S.ghostSaidSignin().has(`${SOCK}/account:fern-tern`)]);
+    is('...since when is what the row said', [row?.signin?.at, true], [meta('fern-tern')?.signin?.at, (await roster(card)).find(g => g.slug === 'fern-tern')?.signin?.ran]);
+    typeIn('bad#code');
+    is('a code Claude refuses ends nothing: no new sign-in is said, its pane stays, and no ghost is stopped', [true, none, true, true, before],
+       [await paneSays(/OAuth error/), 'renewed' in await seen(), (await seen()).ranOut, sessions().includes(G.SIGNIN_PANE), await keepIn(5).then(pids)]);
+    const back = await post({ again: true });
+    is('...asked again, the same pane goes on to a new link', [200, true, true], [back.status, !!back.json.url, sessions().includes(G.SIGNIN_PANE)]);
+    fs.writeFileSync(mark, '');
+    typeIn('good#code');
+    is('a code it takes is read once nobody is typing in its pane', [true, none], [await paneSays(/Login successful/), 'renewed' in await seen()]);
+    fs.rmSync(mark, { force: true });
+    const said = await seen();
+    is('...and then the sheet hears it from the sign-in itself, and its pane goes', [true, false, false], [said.renewed > 0, sessions().includes(G.SIGNIN_PANE), !!said.ranOut]);
+    is('...the ghost it ran out on starts again by itself, on its own conversation, and the rest are left alone',
+       [[{ slug: 'fern-tern', signedIn: true, started: true }], ['resume'], null, Object.entries(before).filter(([s]) => s !== 'fern-tern')],
+       [await keepIn(5), startsOf('fern-tern').slice(1), meta('fern-tern')?.signin ?? null, Object.entries(pids()).filter(([s]) => s !== 'fern-tern')]);
+    // The old line is in its conversation for good, so it is on its screen again.
+    is('...once: its screen still shows the old line, and that is read as what was said, not as asking', [true, null, [], [], 1],
+       [/Login expired/.test(tmux('capture-pane', '-p', '-J', '-t', '=fern-tern:').stdout || ''), G.signinOnPane(t, 'fern-tern'), await keepIn(5), await keepIn(600), startsOf('fern-tern').length - 1]);
+    // LEFT HALFWAY, and closed: as if it had not been.
+    const then = pids(), mark0 = (await seen()).renewed;
+    await post({ again: true }); endSignin();
+    is('one left halfway stops no ghost and says nothing new', [[], [], then, mark0, false], [await keepIn(5), await keepIn(600), pids(), (await seen()).renewed, 'ranOut' in await seen()]);
+    // SIGNED IN THE ORDINARY WAY, which is the usual one: the turn that finds out empties what Claude stored, and it
+    // says signed out from then on. The ghost nobody had read is started again all the same, once Claude says signed in.
+    fs.rmSync(path.join(MODES, 'fern-tern.out'), { force: true });
+    mode('wren-vale', 'ranout');
+    await G.create({ name: 'Wren Vale', color: 'teal', role: 'Keeps the diary' });
+    fs.writeFileSync(path.join(MODES, 'wren-vale.out'), '');
+    for (let i = 0; i < 50 && G.signinOnPane(t, 'wren-vale') !== RAN; i++) await sleep(100);
+    fs.writeFileSync(ACCOUNT, '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}\n');
+    spawnSync('tmux', ['-u', '-L', SOCK, 'new-session', '-d', '-s', G.SIGNIN_PANE, 'sleep', '300'], { timeout: 10000 });
+    await settle();
+    const w0 = pids();
+    is('signed out, it waits', [[], w0], [await keepIn(5), pids()]);
+    fs.writeFileSync(ACCOUNT, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
+    await settle();
+    is('...and signed in, by whatever way, it starts again on its own conversation, though nobody had read its pane',
+       [[{ slug: 'wren-vale', signedIn: true, started: true }], ['resume'], false], [await keepIn(5), startsOf('wren-vale').slice(1), sessions().includes(G.SIGNIN_PANE)]);
+    signinMode(null);
+  }
   fs.rmSync(ACCOUNT, { force: true });
   process.env.CLAUDE_FLEET_START_TIMEOUT = '20';
 

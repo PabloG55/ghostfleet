@@ -1,0 +1,40 @@
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · Login expired
+ ▝▝   ▝▝   /tmp/w
+
+
+❯ say hi                                                                        
+
+● Hello from the stand-in.
+
+✻ Crunched for 0s · done 7:08 PM
+
+❯ and now                                                                       
+
+∷ Login expired · Please run /login
+
+❯ and after                                                                     
+
+● Hello from the stand-in.
+
+✻ Brewed for 0s · done 7:09 PM
+
+❯ dead again                                                                    
+
+∷ Login expired · Please run /login
+
+────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                         
+                                                    Not logged in · run /login
+                                                            ◐ medium · /effort
+
+
+
+
+
+
+
+
+
