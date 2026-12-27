@@ -20,7 +20,9 @@ const SAID = Date.UTC(2026, 11, 20, 3, 0) / 1000;            // 2026-12-19 22:00
 const RESET = Date.UTC(2026, 11, 20, 3, 20) / 1000;          // 2026-12-19 22:20 EST
 
 // ── the detector, both directions, over every capture there is ─────────────
-const LIMITS = { 'claude-limit-hit.txt': '5h', 'claude-limit-hit-30col.txt': '5h', 'claude-limit-weekly.txt': '7d', 'claude-limit-weekly-30col.txt': '7d' };
+const LIMITS = { 'claude-limit-hit.txt': '5h', 'claude-limit-hit-30col.txt': '5h', 'claude-limit-weekly.txt': '7d', 'claude-limit-weekly-30col.txt': '7d',
+  // 2.1.354's name for the same window. Before it was known here the stop was seen and its limit was not named.
+  'claude-limit-5-hour-stopped-120col.txt': '5h', 'claude-limit-5-hour-stopped-30col.txt': '5h' };
 for (const [f, lim] of Object.entries(LIMITS)) {
   const r = L.limitStop(fx(f), SAID);
   row(`stopped on a limit: ${f}`, lim, r ? r.limit : 'none');
@@ -35,6 +37,9 @@ for (const f of fs.readdirSync(FX).filter(f => f.endsWith('.txt') && !(f in LIMI
 row('silent on every other capture (idle, working, dialogs, sign-ins, quoting, other agents)', 'none', loud.join(',') || 'none');
 row('...and there are enough of them to mean something', 'yes', others >= 150 ? 'yes' : `only ${others}`);
 row('...the one that QUOTES the sentence among them', 'none', L.limitStop(fx('claude-idle-quoting-limit.txt'), SAID) ? 'matched' : 'none');
+row('...and the one that quotes it in its new words', 'none', L.limitStop(fx('claude-idle-quoting-5-hour-limit.txt'), SAID) ? 'matched' : 'none');
+// Claude's default since 2.1.354: it goes on by itself at the reset, and says so under the limit. A `continue` from here would be a second one.
+row('...and the one that Claude itself continues at the reset', 'none', L.limitStop(fx('claude-limit-5-hour-120col.txt'), SAID) ? 'matched' : 'none');
 row('...and the expired login (it needs a person at /login, not a clock)', 'none', L.limitStop(fx('claude-account-time-limit-synthetic.txt'), SAID) ? 'matched' : 'none');
 
 // Built from the real capture, one change each, so each says what that change alone does.

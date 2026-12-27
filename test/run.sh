@@ -21279,6 +21279,13 @@ is "really limited -> limit"         "limit" "$(lim "$FIX/claude-limit-hit.txt")
 is "merely quoting  -> ready"        "ready" "$(lim "$FIX/claude-idle-quoting-limit.txt")"
 # and an ordinary idle pane, which mentions no limit at all, is untouched
 is "a plain idle pane -> ready"      "ready" "$(lim "$FIX/claude-idle.txt")"
+# THE SAME LIMIT UNDER ITS NEW NAME. Claude 2.1.354 says "5-hour limit" where it said "session
+# limit", and every session stopped on one read as ready. Captured from that version, in the
+# three states: Claude set to go on by itself, stopped for good, and a session quoting the line.
+is "\"5-hour limit\", set to go on by itself -> limit" "limit" "$(lim "$FIX/claude-limit-5-hour-120col.txt")"
+is "\"5-hour limit\", stopped -> limit"   "limit" "$(lim "$FIX/claude-limit-5-hour-stopped-120col.txt")"
+is "...the quoting pane carries the same sentence" "1" "$(matches "$LIM_RE" "$FIX/claude-idle-quoting-5-hour-limit.txt")"
+is "...and its own 15% keeps it ready"    "ready" "$(lim "$FIX/claude-idle-quoting-5-hour-limit.txt")"
 # the status must exist, be counted apart from ready, and never be folded into it
 is "the grid has a 'limit' status"   "1" "$(grep -ac '^  limit: ' "$ROOT/bin/fleet-grid.mjs" || true)"
 is "...counted apart from ready"     "1" "$(grep -acE "limit: +n\('limit'\)" "$ROOT/bin/fleet-grid.mjs" || true)"
@@ -21315,6 +21322,9 @@ for loc in utf8 C; do
 done
 is "claude's own limited pane reads as before"     "10:20pm" "$(node "$CXL" claude < "$FIX/claude-limit-hit.txt")"
 is "...and claude's quoting pane still does not"   "none"    "$(node "$CXL" claude < "$FIX/claude-idle-quoting-limit.txt" 2>/dev/null || echo none)"
+is "...and its \"5-hour limit\", with the reset it names" "7:34am 7:34am" \
+   "$(node "$CXL" claude < "$FIX/claude-limit-5-hour-120col.txt") $(node "$CXL" claude < "$FIX/claude-limit-5-hour-stopped-120col.txt")"
+is "...and not where that is quoted"               "none"    "$(node "$CXL" claude < "$FIX/claude-idle-quoting-5-hour-limit.txt" 2>/dev/null || echo none)"
 # the ERE twin used by bash readers answers the same in both locales on the marker line
 CXRE="$("$ROOT/bin/fleet-agent" field codex limit_re)"
 is "[C] the ERE finds the marker line"   "1" "$(LC_ALL=C grep -cE -- "$CXRE" "$FIX/codex-limit-hit-80col.txt" || true)"
@@ -21326,13 +21336,13 @@ if command -v tmux >/dev/null 2>&1; then
   CX="$(cd "$(mktemp -d)" && pwd -P)"; CXF="$CX/fleet"; mkdir -p "$CXF" "$CX/cfg"
   CXS=cfcodexlim
   tmux -L "$CXS" kill-server 2>/dev/null
-  cx_up() {   # $1=session $2=capture $3=columns
+  cx_up() {   # $1=session $2=capture $3=columns $4=rows
     mkdir -p "$CX/wt/$1"
     printf 'codex\n' > "$CXF/$CXS.$1.agent"
     # a hook status of `working`, stale on purpose: the pane must beat it
     printf '{"sock":"%s","slot":"%s","cwd":"%s","folder":"%s","branch":"main","status":"working","ts":%s}\n' \
       "$CXS" "$1" "$CX/wt/$1" "$1" "$(date +%s)" > "$CXF/$1.json"
-    tmux -L "$CXS" new-session -d -s "$1" -c "$CX/wt/$1" -x "$3" -y 30 "cat '$FIX/$2'; sleep 300" 2>/dev/null
+    tmux -L "$CXS" new-session -d -s "$1" -c "$CX/wt/$1" -x "$3" -y "${4:-30}" "cat '$FIX/$2'; sleep 300" 2>/dev/null
   }
   cx_up c-wide   codex-limit-hit-235col.txt     235
   cx_up c-narrow codex-limit-hit-80col.txt       80
@@ -21352,6 +21362,14 @@ if command -v tmux >/dev/null 2>&1; then
   # ONE inbox row per episode, however many readers look
   cxgrid >/dev/null; cxgrid >/dev/null
   is "one inbox row per limited session, filed once" "2" "$(grep -c 'need-you' "$CXF/$CXS.inbox" 2>/dev/null || true)"
+  # Claude's own card, on its "5-hour limit" (2.1.354) and on a pane that quotes one. Started
+  # after the rows above, which count codex's inbox rows alone.
+  cl_up() { cx_up "$1" "$2" 120 50; rm -f "$CXF/$CXS.$1.agent"; }
+  cl_up h-auto claude-limit-5-hour-120col.txt; cl_up h-stop claude-limit-5-hour-stopped-120col.txt
+  cl_up h-quote claude-idle-quoting-5-hour-limit.txt
+  wait_for 10 "the three panes to draw" '[ "$(for p in h-auto h-stop h-quote; do tmux -L "$CXS" capture-pane -p -t "$p" 2>/dev/null; done | grep -c "hit your 5-hour limit")" = 3 ]' || true
+  is "grid: claude at its \"5-hour limit\" reads limit with the reset, and the pane quoting one does not" \
+     "h-auto=limit/7:34am h-quote=idle/- h-stop=limit/7:34am" "$(cxgrid | cxst h-auto,h-stop,h-quote)"
   is "...and none for the healthy or the quoting pane" "0" "$(grep -cE 'c-(ok|quote|cut)' "$CXF/$CXS.inbox" 2>/dev/null || true)"
   is "...naming the reset"                           "1" "$([ "$(grep -c 'resets Nov 11 12:04am' "$CXF/$CXS.inbox" 2>/dev/null || true)" -ge 1 ] && echo 1 || echo 0)"
   # fleet-list reads the hook status, which says working
@@ -22414,6 +22432,9 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   LIM="limit: You've hit your session limit · resets 10:20pm (America/New_York)"
   is "a usage limit, when the notification said limit" "$LIM" "$(ny_ask claude-limit-hit.txt --limit)"
   is "...at 30 columns, wrapped over three lines"      "$LIM" "$(ny_ask claude-limit-hit-30col.txt --limit)"
+  is "...and under its new name, \"5-hour limit\", at both widths" \
+     "limit: You've hit your 5-hour limit · resets 7:34am (America/New_York)|limit: You've hit your 5-hour limit · resets 7:35am (America/New_York)" \
+     "$(ny_ask claude-limit-5-hour-stopped-120col.txt --limit)|$(ny_ask claude-limit-5-hour-stopped-30col.txt --limit)"
   # the other direction: a pane asking nothing gives nothing, and its status says so; and a
   # limit in the transcript is not an ask unless the notification was about one
   for f in claude-idle.txt claude-busy.txt claude-composer-typed.txt claude-limit-hit.txt; do
@@ -41606,6 +41627,11 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
      "$(lh "You've hit your weekly limit · resets Oct 29 at 1am (America/New_York)" $ON)|$(lh "You've hit your weekly limit · resets Oct 29, 1am (America/New_York)" $ON)|$(lh "You've hit your weekly limit · resets Jan 2, 2027 at 1:30am (UTC)" $ON)"
   is "out: a bare time is the next one after the failure, across midnight" "5h 1792808400" \
      "$(lh "You've hit your session limit · resets 10:20pm (America/New_York)" $(node -e 'console.log(Date.parse("2026-10-23T23:00:00Z")/1000)'))"
+  # 2.1.354 calls that window "5-hour limit". Without the name the account was still marked out
+  # until the right time, and which limit it was stayed empty.
+  is "out: the same window under its new name, in the sentence and on the panes that carry it" \
+     "5h 1792808400|5h 1798374840|5h 1798374840|5h 1798374900" \
+     "$(lh "You've hit your 5-hour limit · resets 10:20pm (America/New_York)" $(node -e 'console.log(Date.parse("2026-10-23T23:00:00Z")/1000)'))|$(F5=$(node -e 'console.log(Date.parse("2026-12-27T11:30:00Z")/1000)'); for f in 120col stopped-120col stopped-30col; do lh "$ROOT/test/fixtures/claude-limit-5-hour-$f.txt" "$F5"; done | paste -sd'|' -)"
   # The captured 5h panes and the weekly ones at 30 columns, where the sentence is three
   # lines. (The pane is not the signal — a session QUOTING the line reads the same — but it
   # is the same text, and this is where it was measured.)
@@ -41638,6 +41664,15 @@ if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   pfail 1 $((T + 120)) "$W5"
   is "out: main hits its 5h limit -> the stale backup, because that beats stopping" "backup $R5 null" \
      "$(ptick $((T + 180))) $(pst .accounts.main.out.until) $(pst .exhausted)"
+
+  # ...and under the new name: the same move, and the store says which limit it was
+  fresh main backup
+  rd backup 0 $((T + 70*H)) $((T - 72*H))
+  prec 10 $((T + 4*H)) 30 $((T + 130*H)) "$T"
+  ptick $((T + 60)) >/dev/null
+  pfail 1 $((T + 120)) "${W5/session limit/5-hour limit}"
+  is "out: main hits its \"5-hour limit\" -> backup too, marked as the 5h one" "backup $R5 5h 5-hour limit" \
+     "$(ptick $((T + 180))) $(pst .accounts.main.out.until) $(pst .accounts.main.out.limit) $(pst .accounts.main.out.why)"
 
   # ── (f) staleness is the 7d figure's own: a fresh 5h reading does not vouch for it ──
   # A session record keeps only the windows the binary reported, so one can bring a 5h

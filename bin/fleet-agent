@@ -220,8 +220,11 @@ agent_field() {
         # glyph would have called the reader limited too. The caller pairs this with the
         # session's OWN 5h figure (>=100%), which is machine-painted per session and is
         # the part prose cannot forge: really-limited read 102%, the quoter 15%.
-        limit_re)    printf '%s' "You've hit your (session|usage) limit" ;;
-        limit_re_js) printf '%s' "You've hit your (?:session|usage) limit" ;;
+        #   THE NAME HAS CHANGED ONCE: 2.1.354 says "5-hour limit" where "session limit" stood,
+        # and with only the old one here a session at 100% read as ready. Both stay: a session
+        # started before an update goes on printing the old one.
+        limit_re)    printf '%s' "You've hit your (session|usage|5-hour) limit" ;;
+        limit_re_js) printf '%s' "You've hit your (?:session|usage|5-hour) limit" ;;
         limit_fig_js)   printf '%s' '[^:0-9](\d+)%\(' ;;
         limit_fig_kind) printf 'used' ;;
         limit_at_js)    printf '%s' 'resets\s+(\d{1,2}:\d{2}\s*[ap]m)' ;;

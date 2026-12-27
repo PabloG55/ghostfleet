@@ -209,6 +209,11 @@ not plainly done stops the rest, and what did not run never runs by itself, afte
 that is running gets it the next time it starts. The Mac's screen helper is the same, so your two switches
 stay as they are. See [Use the screen](docs/ghosts.md#use-the-screen).
 
+**A session at its 5-hour limit says so again.** Claude Code 2.1.354 calls it "your 5-hour limit" where it used to
+say "your session limit", and its card went on saying ready, with nothing to tell it from a session waiting for
+work. The card shows the limit and the time it resets, and with several Claude accounts the one that ran out is
+marked with the limit it hit. The old wording is still read.
+
 **A Status page says which project needs you.** One row per project, in the order they need you: waiting on
 you, red, working, a PR open, only old questions, up to date. Each says what to look at first, how many
 sessions are working, the PRs merged in eight weeks and how long they take, the open ones with their CI, and
