@@ -136,6 +136,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', space = false,
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [none, setNone] = useState(false);
+  const [away, setAway] = useState(false);
   const view = useBrowserView(g);
   const [signins, setSignins] = useState(!!open);
   const [modeNow, setModeNow] = useState(null);
@@ -196,7 +197,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', space = false,
                                       const v = e.currentTarget.checked;
                                       // Not on until the sheet says yes: the switch stays where it was under it.
                                       e.currentTarget.checked = on;
-                                      if (!v) turn(false); else if (shut) setNone(true); else setAsking(true);
+                                      if (!v) turn(false); else if (shut) setNone(true); else if (fleet.browserFrom) setAway(true); else setAsking(true);
                                     }} /><i /></span>
       </label>
       <div class="ghost-browser-cell" data-mode={mode}>
@@ -222,6 +223,18 @@ export function useBrowserSetting({ g, here = 'ok', install = '', space = false,
                       <p class="muted">{t('ghosts.browser.kept')}</p></>}
                onYes={() => turn(true)}
                onClose={() => setAsking(false)} />
+    );
+  } else if (away) {
+    // Turning it on takes a passkey the machine itself knows, and an app that signs in some other way
+    // (the Team's page, `browserFrom`) has none to give: 'app' is where one is, 'none' that nowhere is.
+    ask = (
+      <Modal key="browser-away" sheet title={t(fleet.browserFrom === 'app' ? 'ghosts.browser.app.title' : 'ghosts.browser.app.noTitle')} onClose={() => setAway(false)}>
+        <div class="modal-body">
+          {fleet.browserFrom === 'app' ? <><p>{t('ghosts.browser.app.body', { name: g.name })}</p><p class="muted">{t('ghosts.browser.app.get')}</p></>
+            : <p>{t('ghosts.browser.app.no', { name: g.name })}</p>}
+        </div>
+        <footer><Btn kind="primary" onClick={() => setAway(false)}>{t('common.close')}</Btn></footer>
+      </Modal>
     );
   } else if (none) {
     // What this machine said to install, under the words for it: the server's sentence is the

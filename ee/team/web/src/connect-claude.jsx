@@ -176,15 +176,18 @@ export function ConnectClaude({ onClose, onConnected }) {
 
 // The Settings panel: whether the person's space has a Claude account, and the way to connect one.
 // With the company's API key in use there is nothing to connect, and it says so instead.
+//   A SIGN-IN THAT RAN OUT is signed in for Claude until somebody uses it, and after that it is as if
+// there had never been one. The ghost whose turn ended on it knows (`signin.ran`), so its word goes first.
 export function ClaudeAccount() {
   const [ai, setAi] = useState(null);
   const [st, setSt] = useState(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     api.mySpace().then(r => setAi(r.ai || 'own')).catch(() => setAi('own'));
-    api.claudeStatus().then(setSt).catch(() => setSt({ state: 'idle' }));
+    Promise.all([api.claudeStatus().catch(() => ({ state: 'idle' })), api.ghosts().catch(() => null)])
+      .then(([s, g]) => setSt({ ...s, ranOut: !!g?.ghosts?.some((x) => x.signin?.ran === true) }));
   }, []);
-  const on = st?.state === 'connected';
+  const on = (st?.state === 'connected' || st?.signedIn === true) && !st.ranOut;
   return (
     <section class="panel">
       <h2>{t('spaces.claude.title')}</h2>
@@ -194,8 +197,9 @@ export function ClaudeAccount() {
           <div class="row wrap">
             <span class="grow">{on
               ? <><span class="pill sm c-green">{t('spaces.claude.on')}</span> {st.account ? <span class="muted">{t('spaces.claude.as', { account: st.account })}</span> : null}</>
+              : st.ranOut ? <><span class="pill sm c-yellow">{t('spaces.claude.ran')}</span> <span class="muted">{t('spaces.claude.ranSay')}</span></>
               : <span class="muted">{t('spaces.claude.off')}</span>}</span>
-            <Btn kind={on ? '' : 'primary'} onClick={() => setOpen(true)}>{on ? t('spaces.claude.again') : t('spaces.claude.connect')}</Btn>
+            <Btn kind={on ? '' : 'primary'} onClick={() => setOpen(true)}>{t(on ? 'spaces.claude.again' : st.ranOut ? 'spaces.claude.ranBtn' : 'spaces.claude.connect')}</Btn>
           </div>
         )}
       {open ? <ConnectClaude onClose={() => setOpen(false)} onConnected={(account) => setSt({ state: 'connected', account })} /> : null}

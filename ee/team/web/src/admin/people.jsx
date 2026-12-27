@@ -1,6 +1,7 @@
 // Administration → Users, in spaces mode (GFW_SPACES=1, server/people.mjs): the same page as
 // users.jsx, for a company where every person has a space of their own and signs in with a
-// passkey. A person is invited (a link that works once), never created with a password; leaving
+// passkey. A person is invited (a link that works once) or given a code (codes.jsx), never created
+// with a password. On a hosted server there is the code alone. Leaving
 // is Deactivate (signed out, space stopped and archived, data kept for the retention window) and,
 // from there, Reactivate or Delete now.
 //
@@ -15,6 +16,7 @@ import { t, locale } from '../i18n.js';
 import { words } from '../../../shared/i18n/index.js';
 import { LICENSE_EVENT } from './license.jsx';
 import { fmtTokens } from './usage.jsx';
+import { NewCode, ShownCode, Codes } from './codes.jsx';
 import './usage.css';
 
 const ROLE = words(['admin', 'member'], 'role');
@@ -85,7 +87,7 @@ function Numbers({ u }) {
   );
 }
 
-function Editor({ ctx, u, retentionDays, onSaved }) {
+function Editor({ ctx, u, retentionDays, onSaved, onCode }) {
   const [confirm, setConfirm] = useState(null);
   const self = u.id === ctx.me.id;
   const off = u.state === 'deactivated';
@@ -112,7 +114,13 @@ function Editor({ ctx, u, retentionDays, onSaved }) {
         {off ? <>
           <Btn onClick={() => run(() => api.admin.reactivate(u.id), t('spaces.people.reactivated', { name: u.name }))}>{t('spaces.people.reactivate')}</Btn>
           <Btn kind="danger" onClick={() => setConfirm('delete')}>{t('spaces.people.delete')}</Btn>
-        </> : <Btn kind="danger" disabled={self} title={self ? t('err.disableSelf') : ''} onClick={() => setConfirm('deactivate')}>{t('spaces.people.deactivate')}</Btn>}
+          <small class="muted">{t('spaces.del.hint', { name: u.name })}</small>
+        </> : <>
+          {/* For whoever lost their phone and their passkey: it lets in this one person, to the space they have. */}
+          <Btn onClick={async () => { try { onCode(await api.admin.makeCode({ person: u.id, days: 7 })); } catch (x) { toast(x.message, 'bad'); } }}>{t('code.person')}</Btn>
+          <Btn kind="danger" disabled={self} title={self ? t('err.disableSelf') : ''} onClick={() => setConfirm('deactivate')}>{t('spaces.people.deactivate')}</Btn>
+          {self ? null : <small class="muted">{t('spaces.deact.hint', { days: retentionDays })}</small>}
+        </>}
       </div>
       {confirm === 'deactivate' ? <Confirm sheet danger title={t('spaces.deact.title', { name: u.name })} action={t('spaces.people.deactivate')}
         body={<p>{t('spaces.deact.body', { name: u.name, date: day(keepUntil) })}</p>}
@@ -151,6 +159,8 @@ export function People({ ctx }) {
   const [pick, setPick] = useState(null);
   const [adding, setAdding] = useState(false);
   const [shown, setShown] = useState(null);
+  const [coding, setCoding] = useState(false);
+  const [code, setCode] = useState(null);
   // Every reload follows a change to who is in, and the count against the license moved with it.
   const load = () => api.admin.people().then(setData).then(() => window.dispatchEvent(new Event(LICENSE_EVENT))).catch(x => toast(x.message, 'bad'));
   useEffect(() => { load(); }, []);
@@ -160,24 +170,29 @@ export function People({ ctx }) {
     : u.state === 'active' && u.tokensMonth != null ? `${fmtTokens(u.tokensMonth)} ${t('spaces.people.month.short')}` : t(`spaces.state.${u.state}`));
   return (
     <div class="admin-users">
-      <div class="row"><h2 class="grow">{t('users.people')} <span class="muted">{data.people.length}</span></h2>
-        <Btn kind="primary" icon="plus" onClick={() => setAdding(true)}>{t('spaces.people.invite')}</Btn></div>
+      <div class="row wrap"><h2 class="grow">{t('users.people')} <span class="muted">{data.people.length}</span></h2>
+        {ctx.hosted ? <Btn kind="primary" icon="plus" onClick={() => setCoding(true)}>{t('code.new')}</Btn> : <>
+          <Btn onClick={() => setCoding(true)}>{t('code.new')}</Btn>
+          <Btn kind="primary" icon="plus" onClick={() => setAdding(true)}>{t('spaces.people.invite')}</Btn></>}</div>
       <div class="admin-split">
         <div class="rows" role="list">
           {data.people.map(u => (
             <button key={u.id} role="listitem" class={`row-item${u.id === pick ? ' on' : ''}${u.state === 'deactivated' ? ' off' : ''}`} onClick={() => setPick(u.id)}>
               <Avatar user={u} />
-              <span class="grow"><b>{u.name}</b><small class="muted ellipsis admin-sum">{summary(u)}</small></span>
+              <span class="grow"><b>{u.name}</b><small class="muted admin-sum">{summary(u)}</small></span>
               {u.state === 'active' ? <span class={`pill sm ${u.role === 'admin' ? 'c-cyan' : 'c-grey'}`}>{ROLE[u.role]}</span>
                 : <span class={`pill sm ${PILL[u.state] || 'c-grey'}`}>{t(`spaces.state.${u.state}`)}</span>}
             </button>
           ))}
         </div>
-        {sel ? <Editor ctx={ctx} u={sel} retentionDays={data.retentionDays || 30} onSaved={load} />
+        {sel ? <Editor ctx={ctx} u={sel} retentionDays={data.retentionDays || 30} onSaved={load} onCode={(r) => { setCode(r); load(); }} />
              : <p class="muted admin-empty">{t('spaces.people.pick')}</p>}
       </div>
+      <Codes list={data.codes || []} room={data.room} onChanged={load} />
       <Invites list={data.invites || []} onChanged={load} />
       {adding ? <Invite onClose={() => setAdding(false)} onDone={(r) => { setAdding(false); setShown(r); load(); }} /> : null}
+      {coding ? <NewCode onClose={() => setCoding(false)} onDone={(r) => { setCoding(false); setCode(r); load(); }} /> : null}
+      {code ? <ShownCode {...code} onClose={() => setCode(null)} /> : null}
       {shown ? <Link invite={shown.invite} link={shown.link} onClose={() => setShown(null)} /> : null}
     </div>
   );

@@ -8,11 +8,12 @@ import { canPasskey, createPasskey, getPasskey, passkeyWords } from './passkey.j
 
 // Set when the person flips the language here, so signing in makes that choice their account's.
 let picked = false;
+export const keepLang = () => { if (picked) api.setLang(lang()).catch(() => {}); };
 
 // The shared card (web/ui/gate.jsx, the phone's lock is the same one), with the team's name. In
 // spaces mode the app behind it is Ghosts and nothing else, so the card is called what the app
 // calls itself once inside.
-function Shell({ mode, spaces, children }) {
+export function Shell({ mode, spaces, children }) {
   return (
     <Gate name={spaces ? 'Ghosts' : 'ghostfleet team'} sub={spaces ? t('ghosts.tagline') : t('auth.tagline')} top={<LangToggle onPick={() => { picked = true; }} />}>
       {mode === 'demo' ? <p class="demo-note">{t('auth.demoNote')}</p> : null}
@@ -106,7 +107,8 @@ export function SpacesSetup({ mode, onRetry }) {
 }
 
 // A discoverable passkey: no name is typed, the device offers the accounts it holds for this site.
-export function SpacesSignIn({ mode, onDone }) {
+// Beside it, the way in for who has none yet: a code (code.jsx).
+export function SpacesSignIn({ mode, onDone, onCode }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const can = canPasskey();
@@ -115,7 +117,7 @@ export function SpacesSignIn({ mode, onDone }) {
     try {
       const { options } = await api.passkeyOptions();
       const r = await api.passkeySignIn(await getPasskey(options));
-      if (picked) api.setLang(lang()).catch(() => {});
+      keepLang();
       onDone(r.user);
     } catch (e) { setErr(passkeyWords(e, t)); } finally { setBusy(false); }
   };
@@ -126,6 +128,7 @@ export function SpacesSignIn({ mode, onDone }) {
       {err ? <p class="err" role="alert">{err}</p> : null}
       {can ? <Btn kind="primary" onClick={go} disabled={busy}>{busy ? t('spaces.signin.busy') : t('spaces.signin.btn')}</Btn>
            : <p class="err">{t('spaces.passkey.none')}</p>}
+      <Btn onClick={onCode}>{t('code.door')}</Btn>
       <p class="muted small">{t('spaces.signin.new')}</p>
     </Shell>
   );
@@ -173,7 +176,7 @@ export function Join({ mode, onDone }) {
     try {
       const { options } = await api.joinOptions(token, name.trim());
       const r = await api.joinFinish(token, name.trim(), await createPasskey(options));
-      if (picked) api.setLang(lang()).catch(() => {});
+      keepLang();
       leaveJoin();
       onDone(r.user);
     } catch (x) { setErr(passkeyWords(x, t)); } finally { setBusy(false); }

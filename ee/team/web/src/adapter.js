@@ -62,11 +62,15 @@ export function spacesAdapter(ctx) {
     fixedMode: 'ghosts',
     ghosts: api.ghosts,
     ghostVerb: claudeFirst(api.ghostVerb, true),
+    // A ghost's browser is turned on with a passkey its space knows, which a phone paired with it has.
+    browserFrom: ctx.app ? 'app' : 'none',
     // New ghost waits for the person's Claude (first-run.jsx; web/ui/ghosts.jsx reads it).
     ghostGate,
     // A ghost shared with a teammate as a copy, through this server (server/share.mjs). Accept
     // makes a ghost, so it waits for the same Claude New ghost does, and opens the same stepper.
-    share: {
+    //   Not on a hosted server (GFW_HOSTED): the people there do not know each other, and choosing one
+    // would show them all. The server has none of it either.
+    share: ctx.hosted ? null : {
       people: api.sharePeople,
       offers: api.shareOffers,
       look: api.shareLook,

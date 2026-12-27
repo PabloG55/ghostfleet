@@ -144,8 +144,10 @@ export function createPasskeys({ origin, clock = () => Math.floor(Date.now() / 1
     },
     // What navigator.credentials.get() is given: no credential list, so the authenticator offers
     // the passkeys it holds for this rp id and nobody types a name.
-    request() {
-      return { challenge: issue('signin'), rpId: RP_ID, userVerification: 'required', timeout: CHALLENGE_TTL * 1000, allowCredentials: [] };
+    // For something that a sign-in is not enough for, `purpose` names it, and `ids` are the person's
+    // own passkeys: the answer to one purpose is refused for another.
+    request(purpose = 'signin', ids = []) {
+      return { challenge: issue(purpose), rpId: RP_ID, userVerification: 'required', timeout: CHALLENGE_TTL * 1000, allowCredentials: ids.map(id => ({ type: 'public-key', id })) };
     },
     // body: {id, client_data, attestation} (base64url). Returns {cred, userHandle} or {error}.
     verifyRegistration(body, purpose) {
@@ -173,7 +175,7 @@ export function createPasskeys({ origin, clock = () => Math.floor(Date.now() / 1
     // body: {id, client_data, authenticator_data, signature, user_handle?}. `find(credId)` gives
     // the stored credential or null. On success the counter is advanced IN the returned cred;
     // the caller saves it.
-    verifyAssertion(body, find) {
+    verifyAssertion(body, find, purpose = 'signin') {
       for (const k of ['id', 'client_data', 'authenticator_data', 'signature'])
         if (typeof body?.[k] !== 'string' || !body[k]) return { error: `assertion is missing '${k}'` };
       const cred = find(body.id);
@@ -182,7 +184,7 @@ export function createPasskeys({ origin, clock = () => Math.floor(Date.now() / 1
       if (cred.rp !== RP_ID) return { error: 'that passkey was made for another address' };
       if (body.user_handle && cred.handle && body.user_handle !== cred.handle) return { error: 'the passkey answered for another person' };
       const raw = buf(body.client_data);
-      const cd = clientData(raw, 'webauthn.get', 'signin');
+      const cd = clientData(raw, 'webauthn.get', purpose);
       if (cd.error) return cd;
       const adRaw = buf(body.authenticator_data);
       let ad;

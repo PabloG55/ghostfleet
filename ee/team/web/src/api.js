@@ -87,10 +87,18 @@ export const api = {
   joinLook: (token) => call('POST', '/api/join/look', { token }),
   joinOptions: (token, name) => call('POST', '/api/join/options', { token, name }),
   joinFinish: (token, name, credential) => call('POST', '/api/join/finish', { token, name, credential }),
+  // A code to come in with (server/codes.mjs): it goes up once, and what goes on from it is a ticket.
+  codeLook: (code) => call('POST', '/api/code/look', { code }),
+  codeOptions: (ticket, name) => call('POST', '/api/code/options', { ticket, name }),
+  codeFinish: (ticket, name, credential) => call('POST', '/api/code/finish', { ticket, name, credential }),
   passkeyOptions: () => call('POST', '/api/passkey/options'),
   passkeySignIn: (credential) => call('POST', '/api/passkey/signin', { credential }),
   // What the person's space is, by the Team server's account (and it starts a stopped one), and
   // whether it answers yet, by the relay (spaces.mjs): the setting-up screen asks the second.
+  // A code for their own phone's app, and deleting their own account (leave.jsx).
+  appCode: () => call('POST', '/api/me/app-code', {}),
+  deleteOptions: () => call('POST', '/api/me/delete/options', {}),
+  deleteMe: (credential) => call('POST', '/api/me/delete', { confirm: true, credential }),
   mySpace: () => call('GET', '/api/me/space'),
   spaceState: () => call('GET', '/api/space/state'),
   // Connect Claude. The code goes up once, in a body, and is never kept on this side.
@@ -104,6 +112,8 @@ export const api = {
     people: () => call('GET', '/api/admin/people'),
     invite: (name, role) => call('POST', '/api/admin/invites', { name, role }),
     revokeInvite: (id) => call('POST', '/api/admin/invites/revoke', { id }),
+    makeCode: (b) => call('POST', '/api/admin/codes', b),
+    codeOff: (id) => call('POST', '/api/admin/codes/off', { id }),
     deactivate: (id) => call('POST', '/api/admin/people/deactivate', { id }),
     reactivate: (id) => call('POST', '/api/admin/people/reactivate', { id }),
     deletePerson: (id, name) => call('POST', '/api/admin/people/delete', { id, name }),

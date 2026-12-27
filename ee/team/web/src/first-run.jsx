@@ -30,7 +30,7 @@ export function firstRunSteps(ai) {
 }
 // Whether a ghost still needs the person's Claude before it can be made or started.
 export function needsClaude(s) {
-  return s.ai !== 'company-key' && s.login?.state !== 'connected';
+  return s.ai !== 'company-key' && s.login?.state !== 'connected' && s.login?.signedIn !== true;
 }
 // Whether the stepper opens by itself: never once the account has its mark; before that, while
 // Claude is not connected, and with the company's key until the last step is handed over.

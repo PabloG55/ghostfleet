@@ -13,6 +13,10 @@
 // /gate/login/* runs the REAL space/login.mjs, with the stub claude (TEST_STUB_CLAUDE) in a tmux
 // under the row's own TMUX_TMPDIR, so Connect Claude is driven end to end from the Team route to
 // the pane and back. Without TEST_STUB_CLAUDE the login gate answers 503.
+//
+// /gate/relay* (ee/ghosts-team/space/relay.mjs) answers out of a file, TEST_RELAY_FILE: { [id]:
+// { joined, machine, up, phones, links } }. A row "pairs" a phone by writing one into it, as the
+// space's own list would have it, and reads there which links were given and which phones put out.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -36,7 +40,12 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
   const more = (rest) => (rest.length ? { args: rest } : {});
   const must = (id) => { const s = all.get(id); if (!s) throw Object.assign(new Error('no such space'), { status: 404 }); return s; };
   const out = (s) => (s ? { state: s.state, uid: 20001, archivedAt: s.archivedAt ?? null } : { state: 'absent' });
-  const maybeFail = (op) => { if (fail.has(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
+  // TEST_SPACES_FAIL_FILE: the verbs that fail right now, one a line, so that a row can put them right again.
+  const failing = (op) => { try { return fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').includes(op); } catch { return false; } };
+  // The same file puts a space to sleep, once for each `sleep <id>` line that is new in it.
+  const slept = new Set();
+  const nap = (id) => { let n = 0; try { n = fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').filter((l) => l === `sleep ${id}`).length; } catch {} const s = all.get(id); for (let i = 0; i < n; i++) if (s && !slept.has(`${id} ${i}`)) { slept.add(`${id} ${i}`); s.state = 'stopped'; } };
+  const maybeFail = (op) => { if (fail.has(op) || failing(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
   const logins = new Map();
 
   return {
@@ -46,7 +55,7 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
     async stop(id, ...rest) { await pause(); note('stop', id, more(rest)); maybeFail('stop'); const s = must(id); s.state = 'stopped'; return out(s); },
     async archive(id, ...rest) { await pause(); note('archive', id, more(rest)); maybeFail('archive'); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
     async remove(id, ...rest) { await pause(); note('remove', id, more(rest)); maybeFail('remove'); all.delete(id); return { state: 'absent' }; },
-    async status(id) { await pause(); return out(all.get(id)); },
+    async status(id) { await pause(); nap(id); return out(all.get(id)); },
     async list() { await pause(); return [...all].map(([id, s]) => ({ id, ...out(s) })); },
     async gate(id, p, { method = 'GET', body } = {}) {
       note('gate', id, { path: p, ...(body && Object.keys(body).length && p !== '/gate/login/code' ? { body } : {}) });
@@ -64,6 +73,21 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
         if (p === '/gate/login/start' && method === 'POST') return { status: 200, json: await l.start() };
         if (p === '/gate/login/code' && method === 'POST') return { status: 200, json: await l.code(String(body?.code)) };
         if (p === '/gate/login/status') return { status: 200, json: await l.status() };
+      }
+      if (p.startsWith('/gate/relay') && process.env.TEST_RELAY_FILE) {
+        const file = process.env.TEST_RELAY_FILE, now = sec();
+        const db = JSON.parse(fs.readFileSync(file, 'utf8')), r = db[id] || (db[id] = { joined: false, machine: null, up: false, phones: [], links: [] });
+        // Whole or not at all: the rows read it while this server writes it.
+        const done = (status, json) => { fs.writeFileSync(`${file}.s`, JSON.stringify(db)); fs.renameSync(`${file}.s`, file); return { status, json }; };
+        if (r.silent) return { status: 502, json: null };
+        if (p === '/gate/relay') return done(200, { joined: r.joined, machine: r.machine, up: r.up, phones: r.phones });
+        if (p === '/gate/relay/join') {
+          if (r.refuse) return done(r.refuse, { ok: false, why: 'relay' });
+          return done(200, Object.assign(r, { joined: true, machine: `m-${id}`.padEnd(22, '0'), up: !r.slow, joinedWith: body.code }) && { joined: true, machine: r.machine });
+        }
+        if (!r.joined) return done(409, { ok: false, why: 'not-joined' });
+        if (p === '/gate/relay/pair') { const link = `https://connect.acme.example/#${id}-${r.links.length + 1}`; r.links.push({ link, name: body.name }); return done(200, { link, expires_at: now + 300 }); }
+        if (p === '/gate/relay/revoke') { if (r.stuck) return done(500, { ok: false }); r.phones = r.phones.filter((x) => x.id !== body.id); (r.out ||= []).push(body.id); return done(200, { ok: true }); }
       }
       return { status: 404, json: { ok: false } };
     },

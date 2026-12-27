@@ -116,10 +116,11 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     async list() { const r = await prov.call('list'); if (r.status !== 200) throw fail(502, 'provisioner list failed'); return r.json.spaces; },
 
     // A call to a person's gate on behalf of the Team server itself (/gate/login/*, /gate/usage,
-    // and /gate/share/*, the copies one person shares with another: share.mjs).
+    // /gate/share/*, the copies one person shares with another: share.mjs, and /gate/relay*, the
+    // space's place on the relay and the phones paired with it: app-door.mjs).
     // `body` is an object or null. The answer is JSON; an error carries no part of the body.
     async gate(id, path, { method = 'GET', body = null } = {}) {
-      if (!/^\/gate\/(login\/(start|code|status)|usage|share\/(out|in|back))$/.test(path)) throw fail(400, 'not a gate path');
+      if (!/^\/gate\/(login\/(start|code|status)|usage|share\/(out|in|back)|relay(\/(join|pair|revoke))?)$/.test(path)) throw fail(400, 'not a gate path');
       const buf = body == null ? null : Buffer.from(JSON.stringify(body));
       try { return await withTarget(id, (t) => toGate(t, method, path, buf, { collect: true })); }
       catch (e) { throw e.status ? e : fail(502, 'your space did not answer'); }

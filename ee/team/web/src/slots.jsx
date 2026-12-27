@@ -11,6 +11,8 @@ import { Avatar } from './avatar.jsx';
 import { t } from './i18n.js';
 import { PASSWORD_MIN } from '../../shared/password.js';
 import { ClaudeAccount } from './connect-claude.jsx';
+import { PhoneApp } from './phone-code.jsx';
+import { LeavePanel } from './leave.jsx';
 
 // Settings' people (web/ui/views.jsx `settingsPeople`): the team, this account's password and the way out: on a
 // wide screen the app that is only ghosts has no sidebar, and so no foot to sign out from.
@@ -54,6 +56,8 @@ function SpacesPeople({ ctx }) {
           <p class="muted">{t('spaces.settings.adminWhere')} <a href="#/admin/users">{t('nav.admin')} → {t('admin.users')}</a>.</p>
         </section>
       ) : null}
+      {ctx.app ? <PhoneApp /> : null}
+      <LeavePanel onDone={ctx.left} />
     </>
   );
 }

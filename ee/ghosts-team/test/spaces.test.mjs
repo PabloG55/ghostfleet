@@ -63,7 +63,7 @@ async function rig() {
     return { status: r.status, json: await r.json().catch(() => null), headers: r.headers };
   };
   const close = () => { server.close(); gates.alice.close(); gates.bob.close(); };
-  return { req, seen, calls, audits, close };
+  return { req, seen, calls, audits, spaces, close };
 }
 
 test('a person reaches only their own space, however the request names someone else', async () => {
@@ -146,6 +146,20 @@ test('the login code reaches the gate and appears in no audit row and no answer'
     assert.equal(JSON.stringify(r.audits).includes('SENTINEL'), false, 'the code is in the audit');
     assert.equal(JSON.stringify(a.json).includes('SENTINEL'), false, 'the code came back in the answer');
     assert.equal(r.audits.at(-1).output, 'login code relayed');
+  } finally { r.close(); }
+});
+
+test('a gate is asked what the Team server has to ask it, its place on the relay too, and nothing else', async () => {
+  const r = await rig();
+  try {
+    for (const p of ['/gate/relay', '/gate/relay/join', '/gate/relay/pair', '/gate/relay/revoke', '/gate/usage']) {
+      await r.spaces.gate('alice', p, { method: 'POST', body: {} });
+      assert.equal(r.seen.at(-1).url, p);
+    }
+    const n = r.seen.length;
+    for (const p of ['/gate/relay/', '/gate/relay/link', '/gate/relayx', '/gate/relay/pair?x=1', '/gate/share/../relay', '/api/ghosts'])
+      await assert.rejects(r.spaces.gate('alice', p), { status: 400 }, p);
+    assert.equal(r.seen.length, n);
   } finally { r.close(); }
 });
 

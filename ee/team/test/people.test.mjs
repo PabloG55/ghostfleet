@@ -398,7 +398,7 @@ test('usage numbers: UTC days, this month only, and nothing but numbers', () => 
 });
 
 // ── in-process: the clock is the row's ──────────────────────────────────────────────────────
-function unit(t, { days = 30 } = {}) {
+function unit(t, { days = 30, hosted = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-people-unit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   let now = Date.UTC(2026, 11, 1) ;
@@ -414,7 +414,7 @@ function unit(t, { days = 30 } = {}) {
   const license = createLicense({ dir: root, users: () => store.list, readJson, writeJson, audit: (r) => audit.push(r), httpErr, clock: () => new Date(now) });
   // Enough of a request for route() in process: `as` is who is signed in, and send() keeps the answer.
   let as = null;
-  const people = createPeople({ dir: root, store, spaces, clock, audit: (r) => audit.push(r), license, origin: ORIGIN, retentionDays: days,
+  const people = createPeople({ dir: root, store, spaces, clock, audit: (r) => audit.push(r), license, origin: ORIGIN, retentionDays: days, hosted, activity: { drop() {} },
     dropLogins: (id) => seq.push(['dropLogins', store.find(id)?.disabled ?? null]), httpErr, readJson, writeJson,
     whoIs: () => (as ? { user: as } : null), asUser: () => {}, body: async () => ({}), send: (res, status, json) => { res.status = status; res.json = json; } });
   const get = async (user, p) => { as = user; const res = {}; await people.route({ method: 'GET', headers: {} }, res, new URL(p, ORIGIN), { ip: '127.0.0.1' }); return res; };
@@ -497,4 +497,32 @@ test('retention follows GFW_RETENTION_DAYS, and reactivation past the window is 
   u.tick(1.01);
   await assert.rejects(u.people.reactivate(admin, sam), /already gone/);
   assert.deepEqual(await u.people.sweep(), ['sam-rivera']);
+});
+
+// The privacy page of a hosted server promises the thirty days, so no setting makes them fewer.
+test('hosted: a closed space is kept 30 days, whatever the setting says, and comes back until then', async (t) => {
+  for (const days of [1, 45]) {
+    const u = unit(t, { days, hosted: true }), kept = Math.max(30, days);
+    const admin = await u.add('admin', 'admin'), sam = await u.add('sam-rivera'), lee = await u.add('toolbox');
+    await u.people.deactivate(admin, sam); await u.people.deactivate(admin, lee);
+    u.tick(kept - 0.01);
+    assert.deepEqual(await u.people.sweep(), [], `${days}`);
+    assert.equal((await u.spaces.status('sam-rivera')).state, 'archived');
+    await u.people.reactivate(admin, lee);
+    assert.equal(u.store.find('toolbox').disabled, false);
+    u.tick(0.02);
+    assert.deepEqual(await u.people.sweep(), ['sam-rivera']);
+  }
+});
+
+test('an older sign-in that still works is enough for a ghost, while a new one has failed or is not finished', async (t) => {
+  const u = unit(t), sam = await u.add('sam-rivera'), gate = u.spaces.gate;
+  const answers = async (login) => {
+    u.spaces.gate = async (id, p, o) => (p === '/gate/login/status' ? { status: 200, json: login } : gate(id, p, o));
+    return [(await u.people.claudeFirst(sam))?.status ?? null, (await u.get(sam, '/api/space/login/status')).json];
+  };
+  assert.deepEqual(await answers({ state: 'failed', error: 'no', signedIn: true }), [null, { state: 'failed', error: 'no', signedIn: true }]);
+  assert.deepEqual(await answers({ state: 'waiting-code', signedIn: true }), [null, { state: 'waiting-code', signedIn: true }]);
+  assert.deepEqual(await answers({ state: 'failed', error: 'no' }), [409, { state: 'failed', error: 'no' }]);
+  assert.deepEqual(await answers({ state: 'failed', signedIn: 'yes' }), [409, { state: 'failed' }], 'a word is not a yes');
 });
