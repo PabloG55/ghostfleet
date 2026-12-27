@@ -31,6 +31,16 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**An agent could approve another session's request in a narrow window.** Only you may approve what another session
+wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
+a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the
+question was missing from your list of requests. It is now read whole, however many lines it takes.
+
+**Three more of Claude's questions wait for you, and not for another agent.** "Run a dynamic workflow?", which can
+start many agents at once, was not recognised as a request, so another agent could say yes for you and the app did not
+show it. Entering plan mode was not either, and leaving it only in a wide window. All three are now in your list of
+requests, and only you can say yes.
+
 **A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
 closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still

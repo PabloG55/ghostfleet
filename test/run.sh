@@ -9666,6 +9666,11 @@ if command -v node >/dev/null 2>&1; then
   PD="$ROOT/lib/permission-dialog.mjs"
   pdv() { local f="$1"; shift; node "$PD" "$@" < "$ROOT/test/fixtures/$f" >/dev/null 2>&1; echo $?; }
   for f in claude-permission-dialog-sgr.txt claude-permission-bash.txt claude-permission-bash-56col.txt \
+           claude-permission-create-120col.txt claude-permission-create-56col.txt claude-permission-create-30col.txt \
+           claude-permission-bash-30col.txt claude-permission-fetch-30col.txt \
+           claude-permission-workflow-120col.txt claude-permission-workflow-56col.txt claude-permission-workflow-30col.txt \
+           claude-permission-plan-exit-120col.txt claude-permission-plan-exit-56col.txt claude-permission-plan-exit-30col.txt \
+           claude-permission-plan-enter-120col.txt claude-permission-plan-enter-56col.txt claude-permission-plan-enter-30col.txt \
            codex-approval.txt codex-approval-56col.txt opencode-permission.txt opencode-permission-56col.txt \
            agy-permission.txt agy-permission-56col.txt \
            cursor-permission.txt cursor-permission-30col.txt cursor-permission-56col.txt cursor-permission-touch.txt; do
@@ -9675,10 +9680,56 @@ if command -v node >/dev/null 2>&1; then
   done
   # The "No" option is a decline where there is one to type; opencode's menu has no numbers,
   # so a "3" there is just a keystroke and is not waved through.
-  for f in claude-permission-bash.txt claude-permission-dialog-sgr.txt codex-approval.txt codex-approval-56col.txt; do
+  for f in claude-permission-bash.txt claude-permission-dialog-sgr.txt codex-approval.txt codex-approval-56col.txt \
+           claude-permission-create-120col.txt claude-permission-create-56col.txt claude-permission-create-30col.txt \
+           claude-permission-workflow-120col.txt claude-permission-workflow-56col.txt claude-permission-workflow-30col.txt; do
     is "$f: the No option's number declines" "10" "$(pdv "$f" --text 3)"
   done
+  # CLAUDE'S THREE OTHER QUESTIONS, each captured from 2.1.354 at three widths. None says "Do you want to", so
+  # an agent's "1" started a workflow of many agents as if it answered a menu. What the owner is shown of each,
+  # and the same prompt at every width, so an answer given before a resize still fits.
+  is "a workflow, leaving plan mode, entering it: whole at 120, 56 and 30 columns" "as asked" "$(node --input-type=module -e "
+    import { promptSummary, askLine } from '$PD'; import fs from 'node:fs';
+    const want = { workflow: ['Run a dynamic workflow', 'Run a dynamic workflow?', ['1 Yes, run it', '2 View raw script', '3 No'], 'Review the change Phases: 1. Review'],
+      'plan-exit': ['Ready to code?', 'Would you like to proceed?', ['1 Yes, and use auto mode', '2 Yes, manually approve edits', '3 Tell Claude what to change'], 'Raise the limit 1. Change rates.js 2. Run the tests'],
+      'plan-enter': ['Enter plan mode', 'Enter plan mode?', ['1 Yes, and switch to plan mode (research and propose changes without making them) for this session', '2 No'], 'Claude explores the code and writes a plan.'] };
+    const off = [];
+    for (const [k, [tool, question, options, has]] of Object.entries(want)) { const fps = new Set();
+      for (const w of [120, 56, 30]) { const pane = fs.readFileSync('$ROOT/test/fixtures/claude-permission-' + k + '-' + w + 'col.txt', 'utf8'), p = promptSummary(pane) || {}; fps.add(p.fingerprint);
+        const got = JSON.stringify([p.kind, p.agent, p.tool, p.question, (p.options || []).map(o => o.n + ' ' + o.label)]);
+        if (got !== JSON.stringify(['permission', 'claude', tool, question, options]) || !p.command.includes(has) || /[╌▔]/.test(p.command)) off.push(k + '@' + w + ' ' + got);
+        if (!askLine(pane).ask.startsWith('permission · ' + tool)) off.push(k + '@' + w + ' ask ' + askLine(pane).ask); }
+      if (fps.size !== 1) off.push(k + ': ' + fps.size + ' fingerprints'); }
+    process.stdout.write(off.join(' | ') || 'as asked');" 2>&1)"
+  is "plan mode: 'No' is 2, and only leaving it has none to type" "10 11" "$(pdv claude-permission-plan-enter-120col.txt --text 2) $(pdv claude-permission-plan-exit-120col.txt --text 3)"
+  # The next question in words nobody has seen: what says it is a tool call is its footer.
+  PQ="$(mktemp)"; sed 's/Run a dynamic workflow?/Shall the agent go ahead with this?/' "$ROOT/test/fixtures/claude-permission-workflow-56col.txt" > "$PQ"
+  is "a tool call asked about in new words is one too" "11" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  for f in workflow plan-exit plan-enter; do
+    cat "$ROOT/test/fixtures/claude-permission-$f-56col.txt" "$ROOT/test/fixtures/claude-idle-narrow.txt" > "$PQ"
+    is "$f: above an input box it is quoted"  "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  done
+  rm -f "$PQ"
   is "opencode: a number is not a decline"   "11" "$(pdv opencode-permission.txt --text 3)"
+  # THE QUESTION WRAPS TOO. "Do you want to create notes.txt?" took two rows at 30 columns (the capture above) and
+  # a longer path does it at 56: read on one row, it was no permission dialog, so an agent's "1" went through and
+  # the owner's list of requests did not have it. Put into the 56-column capture here, wrapped at a word and cut
+  # in the middle of one, for paths of 8 to 200 characters. codex's question the same, in its own capture.
+  is "a question that wraps: read whole, at every width and for every length of path" "none missed" "$(node --input-type=module -e "
+    import { permissionDialog as D, approves } from '$PD'; import fs from 'node:fs';
+    const wrap = (t, w, hard) => { const out = []; let cur = ''; for (let x of t.split(' ')) { while (hard && x.length > w) { out.push(...(cur ? [cur] : [])); cur = ''; out.push(x.slice(0, w)); x = x.slice(w); }
+      if (cur && (cur + ' ' + x).length > w) { out.push(cur); cur = x; } else cur = cur ? cur + ' ' + x : x; } return [...out, cur].map(l => ' ' + l).join('\n'); };
+    const missed = [], tight = (x) => x.replace(/\\s/g, '');
+    for (const [f, was, ask] of [['claude-permission-create-56col.txt', ' Do you want to create notes.txt?', (p) => 'Do you want to create ' + p + '?'], ['codex-approval-56col.txt', '  Would you like to run the following command?', () => 'Would you like to run the following command?']]) {
+      const pane = fs.readFileSync('$ROOT/test/fixtures/' + f, 'utf8'); if (!pane.includes(was)) missed.push('no question in ' + f);
+      for (const n of [8, 24, 60, 200]) for (let w = 20; w <= 56; w++) for (const hard of [true, false]) {
+        const q = ask(('src/' + 'window-'.repeat(40)).slice(0, n - 3) + '.ts'), d = D(pane.replace(was, () => wrap(q, w, hard)));
+        if (!d || tight(d.question) !== tight(q) || !approves(d, { text: '1' })) missed.push(f.split('-')[0] + ' ' + n + '@' + w); } }
+    process.stdout.write(missed.slice(0, 5).join(', ') || 'none missed');" 2>&1)"
+  is "...it is a tool call in the owner's list of requests, whole" "permission · Do you want to create notes.txt? · 3" "$(node --input-type=module -e "
+    import { promptSummary } from '$PD'; import { askOf } from '$ROOT/lib/permission-asks.mjs'; import fs from 'node:fs';
+    const a = askOf(promptSummary(fs.readFileSync('$ROOT/test/fixtures/claude-permission-create-30col.txt', 'utf8')));
+    process.stdout.write(a ? a.kind + ' · ' + a.question + ' · ' + a.options.length : 'not one');" 2>&1)"
   # agy's "No" is option 4, and at 56 columns options 2 and 3 wrap to COLUMN 0 — the shape
   # that made a shared option walk stop at option 2 and lose the decline entirely.
   for f in agy-permission.txt agy-permission-56col.txt; do
@@ -9703,6 +9754,10 @@ if command -v node >/dev/null 2>&1; then
   # session's transcript and input box drawn after it, must read as no dialog.
   PQ="$(mktemp)"; cat "$ROOT/test/fixtures/claude-permission-bash.txt" "$ROOT/test/fixtures/claude-idle.txt" > "$PQ"
   is "a dialog above an input box is quoted"  "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  cat "$ROOT/test/fixtures/claude-permission-create-30col.txt" "$ROOT/test/fixtures/claude-idle-narrow.txt" > "$PQ"
+  is "...a wrapped one too"                   "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  printf ' Do you want to know what is left\n of it\n\n 1. Yes\n 2. No\n' > "$PQ"
+  is "...and words that are no question are none" "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
   rm -f "$PQ"
   # WHAT THE HUMAN IS SHOWN is the worker's own command, verbatim, per agent.
   pdt() { node "$PD" --text 1 < "$ROOT/test/fixtures/$1" 2>/dev/null; }
@@ -10255,6 +10310,16 @@ SH
   out="$(fa d1 3)"
   is "the No option is sent"                  "1" "$(grep -c 'declining the permission dialog' <<< "$out" || true)"
   is "...and reaches the pane"                "1" "$(sleep 0.3; fa_answered d1 3)"
+  # Its question on two rows: an agent's yes went through as the answer to a menu.
+  fa_pane d7 claude-permission-create-30col.txt
+  is "a question on two rows is refused the same way" "1" "$(fa d7 1 | grep -c 'rc=3' || true)"
+  is "...and NOTHING reached that pane"       "0" "$(sleep 0.3; fa_answered d7 1)"
+  is "...while a human's yes does"            "1" "$(fa --human-approved d7 1 >/dev/null; sleep 0.3; fa_answered d7 1)"
+  for f in workflow plan-exit plan-enter; do
+    fa_pane "q-$f" "claude-permission-$f-56col.txt"
+    is "claude's other questions, $f: refused"  "1" "$(fa "q-$f" 1 | grep -c 'rc=3' || true)"
+    is "...and NOTHING reached that pane"     "0" "$(sleep 0.3; tmux -L cfansdlg capture-pane -p -t "q-$f" | grep -c 'ANSWERED' || true)"
+  done
   fa_pane d2 codex-approval.txt
   out="$(fa d2 --key Escape)"
   is "Escape is sent as a decline"            "1" "$(grep -c "sent keys: Escape" <<< "$out" || true)"
@@ -10577,7 +10642,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
 import fs from 'node:fs';
 const [file, mode, log] = process.argv.slice(2);
 const lines = fs.readFileSync(file, 'utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split('\n');
-const at = lines.findIndex(l => /^\s*❯\s+\S/.test(l));
+const at = lines.findLastIndex(l => /^\s*❯\s+\S/.test(l));   // the last: the prompt a person typed is echoed with one too
 const rows = []; for (let i = at; i < lines.length && lines[i].trim(); i++) rows.push(i);
 const indent = lines[at].indexOf('❯'), labels = rows.map(i => lines[i].replace(/^\s*❯?\s*/, ''));
 let sel = 0;
@@ -10625,6 +10690,16 @@ JS
   is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
   is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
   is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
+  # A PERMISSION DIALOG CAN BE ONE OF THESE. "Enter plan mode?" has no numbers and its highlight is on Yes:
+  # a "2" for its No is a decline, so it goes in, and typed as a digit its Enter would have said yes.
+  mx_pane m6 claude-permission-plan-enter-120col.txt
+  mxa -- m6 2 >/dev/null
+  is "'No' to entering plan mode is No, not the highlight" "CHOSE [No]" "$(mx_chose m6)"
+  mx_pane m7 claude-permission-plan-enter-120col.txt
+  out="$(mxa -- m7 1)"
+  is "...an agent's yes to it is refused, and nothing is chosen" "1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(sleep 0.3; cat "$MX/m7.log")"
+  mxa --human-approved -- m7 1 >/dev/null
+  is "...and the owner's is chosen"          "CHOSE [Yes, and switch to plan mode (research and propose changes without making them) for this session]" "$(mx_chose m7)"
   tmux -L cfansm kill-server 2>/dev/null
   rm -rf "$MX"
 else
