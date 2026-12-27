@@ -115,6 +115,10 @@ sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each wa
 nothing at all, for as long as it took. After five seconds it now says that your computer isn't answering, with a Try
 again button, and opens by itself when the answer comes. You stay signed in meanwhile.
 
+**Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which
+opens the web page, and that page used the code: the app was left without one. The QR for use from anywhere still
+names the camera, since the app does not read that one yet.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 

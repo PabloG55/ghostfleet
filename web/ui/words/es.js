@@ -829,6 +829,7 @@ export default {
   'pair.onComputer': 'Para conectar otro teléfono, abre ghostfleet en la propia computadora.',
   'pair.title': 'Conectar un teléfono',
   'pair.scan': 'Escanéalo con la cámara del teléfono.',
+  'pair.scanApp': 'Escanéalo en la app ghostfleet. Si el teléfono no la tiene, usa su cámara.',
   'pair.qr': 'Código QR para conectar un teléfono',
   'pair.making': 'Creando un código…',
   'pair.hintPasskey': 'Primero te pide tu cara, huella o PIN.',
