@@ -2007,6 +2007,7 @@ export default {
   "ghosts.hold.delete": "Delete {name}, outside its folder",
   "ghosts.hold.change": "Change {name}, outside its folder",
   "ghosts.hold.email": "Send an email",
+  "ghosts.hold.emailWith": "Send an email with {app}",
   "ghosts.hold.run": "Run {name}",
   "ghosts.hold.use": "Use {app}: {what}",
   "ghosts.hold.useApp": "Use {app}",

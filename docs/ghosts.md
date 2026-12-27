@@ -360,7 +360,7 @@ wget with their flags, WebFetch's URL and an app tool's name. **A call it cannot
 is on: "it could not check" is never "it may".
 
 **A held call is a box in the ghost's chat**, in the shape of its questions: "Can I do this?", what
-the call would do in words ("Send a POST to 127.0.0.1:8899/orders"), why it asked ("Changes data ·
+the call would do in words ("Send a POST to 127.0.0.1:8899/orders", "Send an email with Gmail"), why it asked ("Changes data ·
 Spends money · A new web address"), and three answers of the same size:
 
 - **Allow once**: the ghost is told, and that exact call runs once. A second copy is held again.

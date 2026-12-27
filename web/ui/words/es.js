@@ -2003,6 +2003,7 @@ export default {
   "ghosts.hold.delete": "Borrar {name}, fuera de su carpeta",
   "ghosts.hold.change": "Cambiar {name}, fuera de su carpeta",
   "ghosts.hold.email": "Enviar un correo",
+  "ghosts.hold.emailWith": "Enviar un correo con {app}",
   "ghosts.hold.run": "Ejecutar {name}",
   "ghosts.hold.use": "Usar {app}: {what}",
   "ghosts.hold.useApp": "Usar {app}",
