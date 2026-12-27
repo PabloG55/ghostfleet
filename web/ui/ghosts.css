@@ -395,12 +395,18 @@
 .ghost-chat .ghost-lessons li + li { margin-top: 5px; padding-top: 9px; border-top: 1px solid var(--hair); }
 /* One put away is not one in use: its sentence is dimmed, as the line that says why is. */
 :is(.ghost-chat .ghost-lessons .is-away .ghost-hold-what, .ghost-form .ghost-learnt .is-away .ghost-skill > span) { color: var(--dim); }
-.ghost-chat .ghost-lesson-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; }
-.ghost-chat .ghost-lesson-row > .ghost-hold-why { flex: 1 1 76px; min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
-.ghost-chat .ghost-lesson-row > .ghost-hold-why > svg { flex: none; }
+.ghost-chat .ghost-lesson-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.ghost-chat .ghost-lesson-row > * { grid-area: 1 / 1; }
+.ghost-chat .ghost-lesson-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 8px; }
+.ghost-chat .ghost-lesson-ask.is-gone { visibility: hidden; }
+/* Never narrower than its longest word, and broken only between words: beside the buttons "Conservada" came out
+   as "Conservad" and "a". What was done lies over the unseen buttons and has the whole row. */
+.ghost-chat .ghost-lesson-ask > .ghost-hold-why { flex: 1 1 76px; min-width: min-content; }
+.ghost-chat .ghost-lesson-row .ghost-hold-why { overflow-wrap: normal; }
+.ghost-chat .ghost-lesson-end { display: flex; align-items: center; gap: 6px; }
+.ghost-chat .ghost-lesson-end > svg { flex: none; }
 .ghost-chat .ghost-lesson-acts { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .ghost-chat .ghost-lesson-acts .btn { min-height: 40px; padding-inline: 10px; }
-.ghost-chat .ghost-lesson-acts.is-gone { visibility: hidden; }
 .ghost-chat .ghost-lesson-setting { margin: .75em 0 0; }
 
 /* ── a ghost's question (ghosts.jsx AskCard): the introduction's look, with one box in it ── */

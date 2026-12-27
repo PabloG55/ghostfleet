@@ -1341,8 +1341,8 @@ function LearnCard({ g, d, onAnswered, enter = null }) {
     catch (e) { toast(e.message || String(e), 'bad'); }
     finally { setBusy(''); }
   };
-  // Open when this card was first drawn. One answered while it is looked at keeps the room of its buttons,
-  // unseen: nothing under them moves, and the next lesson can be answered at once (useStill waits after a card
+  // Open when this card was first drawn. One answered while it is looked at keeps the room of its line and its
+  // buttons, unseen, with what was done laid over them: nothing under them moves, and the next lesson can be answered at once (useStill waits after a card
   // that changed its shape). One answered before has no buttons, and no hole where they were.
   const [asked] = useState(() => new Set(d.lines.filter(l => l.state === 'open').map(l => l.id)));
   const lead = d.lines.some(l => l.what === 'learned') ? 'ghosts.learn.lead' : 'ghosts.learn.leadAway';
@@ -1357,12 +1357,14 @@ function LearnCard({ g, d, onAnswered, enter = null }) {
             <li key={l.id} class={l.state === 'undone' ? (l.what === 'away' ? '' : 'is-away') : l.what === 'away' || l.state === 'away' ? 'is-away' : ''}>
               <span class="ghost-hold-what">{l.text}</span>
               <div class="ghost-lesson-row">
-                <span class="ghost-hold-why">{l.state === 'open' ? (l.what === 'learned' ? say('ghosts.learn.new') : awayWords(say, l))
-                  : <><Icon name={done === 'kept' || done === 'back' ? 'check' : 'close'} />{say(`ghosts.learn.${done}`)}</>}</span>
-                {l.state === 'open' || asked.has(l.id) ? <span class={`ghost-lesson-acts${l.state === 'open' ? '' : ' is-gone'}`}>
-                  {acts.map(k => <Btn key={k} disabled={l.state !== 'open' || busy === l.id} aria-disabled={wait.still ? undefined : 'true'} aria-label={say(`ghosts.learn.${k}One`, { line: l.text })}
-                                      onClick={() => answer(l, k)}>{say(`ghosts.learn.${k}`)}</Btn>)}
-                </span> : null}
+                {l.state === 'open' || asked.has(l.id) ? <div class={`ghost-lesson-ask${l.state === 'open' ? '' : ' is-gone'}`}>
+                  <span class="ghost-hold-why">{l.what === 'learned' ? say('ghosts.learn.new') : awayWords(say, l)}</span>
+                  <span class="ghost-lesson-acts">
+                    {acts.map(k => <Btn key={k} disabled={l.state !== 'open' || busy === l.id} aria-disabled={wait.still ? undefined : 'true'} aria-label={say(`ghosts.learn.${k}One`, { line: l.text })}
+                                        onClick={() => answer(l, k)}>{say(`ghosts.learn.${k}`)}</Btn>)}
+                  </span>
+                </div> : null}
+                {l.state === 'open' ? null : <span class="ghost-hold-why ghost-lesson-end"><Icon name={done === 'kept' || done === 'back' ? 'check' : 'close'} />{say(`ghosts.learn.${done}`)}</span>}
               </div>
             </li>
           );

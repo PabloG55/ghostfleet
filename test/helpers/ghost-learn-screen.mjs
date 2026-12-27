@@ -4,6 +4,8 @@
 //     whole ("Conservar" and "Deshacer" at 320 left it one letter wide), in the language the reading noted
 //     and not the app's;
 //   - two lessons can be answered one right after the other, and nothing in the card moves when they are;
+//   - what each says then is one whole word or line, in either language ("Conservada" beside the room its
+//     buttons keep came out as "Conservad" and "a"), and a long line breaks only between words;
 //   - Edit has the same lessons with Undo, both ways, and the switch;
 //   - a restart that only loads what it learned is not a line in the chat, and one that loads more is.
 // The two routes behind them are ghost-learn-check.mjs's.
@@ -58,11 +60,31 @@ try {
   };
   const shot = async (n) => { if (shots) fs.writeFileSync(path.join(shots, `${n}.png`), Buffer.from((await b.call('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
   // Each lesson: its sentence, its line, its buttons that can be seen.
-  const card = () => b.evaluate(() => [...document.querySelectorAll('.ghost-lessons li')].map(li => [li.querySelector('.ghost-hold-what').textContent, li.querySelector('.ghost-hold-why').textContent.trim(),
+  const card = () => b.evaluate(() => [...document.querySelectorAll('.ghost-lessons li')].map(li => [li.querySelector('.ghost-hold-what').textContent, [...li.querySelectorAll('.ghost-hold-why')].find(x => getComputedStyle(x).visibility !== 'hidden').textContent.trim(),
     [...li.querySelectorAll('button')].filter(x => getComputedStyle(x).visibility !== 'hidden').map(x => x.textContent.trim())]));
+  // Each of `texts` put in each line of the card that can be seen (`end`: the ones that say what was done), and
+  // what does not hold there: a word on two lines, one past its row's edge, or an end word that wraps at all.
+  const broken = (texts, end) => b.evaluate((list, last) => {
+    const out = [];
+    for (const [n, li] of [...document.querySelectorAll('.ghost-lessons li')].entries()) {
+      const at = [...li.querySelectorAll('.ghost-hold-why')].find(x => getComputedStyle(x).visibility !== 'hidden' && !!x.querySelector('svg') === last);
+      const node = at && [...at.childNodes].find(x => x.nodeType === 3), edge = li.querySelector('.ghost-lesson-row').getBoundingClientRect();
+      if (!node) { out.push(`${n}: no line`); continue; }
+      const was = node.nodeValue;
+      for (const t of list) {
+        node.nodeValue = t;
+        const rects = (a, z) => { const r = document.createRange(); r.setStart(node, a); r.setEnd(node, z); return [...r.getClientRects()].filter(x => x.width > 0); };
+        const lines = new Set(rects(0, t.length).map(x => Math.round(x.top))).size;
+        if (last && lines !== 1) out.push(`${n}: "${t}" on ${lines} lines`);
+        for (const m of t.matchAll(/\S+/g)) { const r = rects(m.index, m.index + m[0].length); if (new Set(r.map(x => Math.round(x.top))).size !== 1 || r.some(x => x.right > edge.right + 1 || x.left < edge.left - 1)) out.push(`${n}: "${m[0]}" of "${t}"`); }
+      }
+      node.nodeValue = was;
+    }
+    return out;
+  }, texts, end);
   const place = () => b.evaluate(() => [...document.querySelectorAll('.ghost-lessons li, .ghost-lessons li button')].map(x => { const r = x.getBoundingClientRect(), t = document.querySelector('.ghost-lessons').getBoundingClientRect(); return `${Math.round(r.x)},${Math.round(r.y - t.y)},${Math.round(r.height)}`; }).join(' '));
   const press = (i, label) => b.evaluate((n, l) => { const x = [...document.querySelectorAll('.ghost-lessons li')][n]?.querySelectorAll('button'); [...(x || [])].find(e => e.textContent.trim() === l)?.click(); }, i, label);
-  for (const [w, h, lang, W] of [[320, 780, 'es', es], [390, 844, 'en', en], [390, 844, 'es', es], [1280, 800, 'en', en]]) {
+  for (const [w, h, lang, W] of [[320, 780, 'es', es], [320, 780, 'en', en], [390, 844, 'en', en], [390, 844, 'es', es], [1280, 800, 'es', es], [1280, 800, 'en', en]]) {
     await b.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
     const n = `${w} ${lang}`, L = (k) => W[`ghosts.learn.${k}`];
     // The app in the other language: the card keeps the one the reading noted.
@@ -76,11 +98,14 @@ try {
        [await b.evaluate(() => document.querySelector('.ghost-lessons').previousElementSibling.textContent), ...(await card()).map(x => x.slice(1)), await b.evaluate(() => document.querySelector('.ghost-lesson-setting')?.textContent)]);
     is(`${n}: ...the two buttons on one line, their line at least a word wide, and all of it inside the card`, [true, true, true], fit);
     await until(() => [...document.querySelectorAll('.ghost-lessons button')].every(x => x.getAttribute('aria-disabled') !== 'true'));
+    const LONG = ['new', 'away.contradicted', 'away.kept', 'away.unused', 'away.full'], END = ['kept', 'undone', 'back', 'away'];
+    is(`${n}: ...and every line it can say beside its buttons breaks only between words, inside the card`, [], await broken(LONG.map(L), false));
     const before = await place();
     await press(1, L('keep')); await sleep(120); await press(0, L('undo')); await sleep(120); await press(2, L('undo'));
     await until((k) => [...document.querySelectorAll('.ghost-lessons li')].at(-1).textContent.includes(k), L('back'));
     is(`${n}: ...answered one right after the other, each says what was done, and nothing in the card moved`, [[L('undone'), []], [L('kept'), []], [L('back'), []], true],
        [...(await card()).map(x => x.slice(1)), before === await place()]);
+    is(`${n}: ...each in whole words on one line, whichever of the four it is`, [], await broken(END.map(L), true));
     await shot(`card-${w}-${lang}`);
     const tall = () => b.evaluate(() => Math.round(document.querySelector('.ghost-lessons').getBoundingClientRect().height)), was = await tall();
     await b.evaluate(() => { location.hash = '/ghosts/amber-otter'; }); await until(() => !document.querySelector('.ghost-lessons'));

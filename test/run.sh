@@ -47928,8 +47928,9 @@ fi
 
 # test/helpers/ghost-learn-screen.mjs: the day's card in the chat and the list in Edit, from the demo data, at
 # 320, 390 and 1280, in English and Spanish. Watched red with the buttons beside a label they squeezed to one
-# letter a line, with the answered ones gone (the next press was not taken), with their hole left for good, and with the app's
-# language.
+# letter a line, with the answered ones gone (the next press was not taken), with their hole left for good, with the app's
+# language, and with what was done written beside the unseen buttons instead of over them: "Conservada" came out
+# as "Conservad" and "a" at 390.
 group "Ghosts: what a ghost learned, as its chat and its Edit sheet draw it"
 GLS="$(mktemp -d "$TEST_RUNS.$$.gls.XXXXXX")"
 node "$ROOT/test/helpers/ghost-learn-screen.mjs" "$ROOT/web" > "$GLS/rows" 2> "$GLS/err"; rc=$?
@@ -47937,7 +47938,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLS/err"; then
   skip "what a ghost learned, drawn" "no chrome to render it in"
 else
   is "learn screen helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 23)" "yes" "$([ "$(grep -c "$US" "$GLS/rows")" -ge 23 ] && echo yes || echo "no: $(wc -l < "$GLS/rows") rows; $(head -c 300 "$GLS/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 43)" "yes" "$([ "$(grep -c "$US" "$GLS/rows")" -ge 43 ] && echo yes || echo "no: $(wc -l < "$GLS/rows") rows; $(head -c 300 "$GLS/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     [ -z "$name" ] || is "$name" "$want" "$got"
   done < "$GLS/rows"
