@@ -490,8 +490,16 @@ try {
       try { Object.defineProperty(window, 'localStorage', { get: t, configurable: true }); } catch {} })()` });
     await reenter();
     await b.evaluate(() => document.querySelector('.topbar .icon-btn')?.click());
+    // Nor can the choice of the whole app be read (whole-app.mjs): it opens in Ghosts, and is left by the row a person has.
+    await until(() => !!document.querySelector('.side.open .to-fleet'));
+    await b.evaluate(() => document.querySelector('.side.open .to-fleet')?.click());
+    await until(() => location.hash === '#/' && !document.querySelector('.to-fleet'));
+    await b.evaluate(() => { location.hash = '#/settings'; }); await sleep(400);
+    await b.evaluate(() => { location.hash = '#/'; }); await sleep(400);
+    await b.evaluate(() => { if (!document.querySelector('.side.open')) document.querySelector('.topbar .icon-btn')?.click(); });
     await until(() => !!document.querySelector('.side.open .side-prof'));
-    is('with storage refused the list still draws, all open', 'acme-api,acme-web,billing-svc,scratch,toolbox', await rowsNow());
+    is('with storage refused the way out of Ghosts is taken all the same, and holds for the visit', ['#/', 0], await b.evaluate(() => [location.hash, document.querySelectorAll('.to-fleet').length]));
+    is('...and the list still draws, all open', 'acme-api,acme-web,billing-svc,scratch,toolbox', await rowsNow());
     await clickProf('work');
     await sleep(200);
     is('...and a tap still folds', 'scratch', await rowsNow());
