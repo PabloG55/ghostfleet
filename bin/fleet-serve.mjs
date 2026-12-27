@@ -2972,7 +2972,7 @@ async function pushTick() {
   const subs = allSubs();
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; learnTold.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
   for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -2981,7 +2981,7 @@ async function pushTick() {
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
-                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0), ...learnEvents(),
+                 ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
                  ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
   // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
   const filtering = subs.some(s => !workersOn(s));
@@ -2997,6 +2997,7 @@ async function pushTick() {
     if (filtering) fresh.push(...PA.untoldEvents(news, shown, askWait, { worker, wake: a => PA.leadWake(fleetDirs(), a), now: now(), grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
     else askWait.clear();
   } catch (e) { log('push: asks failed:', e.message); }
+  fresh.push(...learnEvents());
   fresh.unshift(...secretPushEvents(await asks));
   // Keep transition sampling before the peer await, and put authorizations in the bounded
   // named payload first so an answer in the same burst cannot hide their server names.
@@ -3165,15 +3166,21 @@ function armGhostKeeper() {
 // a ghost's answer is: the same push, by the same rules, and one line on Telegram where that is set up, which
 // says there is something to look at and never what. That line goes by the shared planner, as a session's own
 // fleet_telegram_send does: this file runs no command of its own for it, and no request can start it.
+//   RUNG ONCE, NEAR WHEN IT WAS TOLD, OR NOT AT ALL. Kept only while a device is subscribed, and for ten minutes:
+// one subscribed later, or one that could not be reached for days, does not ring for an old morning. The card is
+// in the chat all the same.
 const learnTold = [];
-export const learnEvents = () => learnTold.splice(0);
+const LEARN_RING = 600;
+export const learnEvents = () => learnTold.splice(0).filter(x => now() - x.at < LEARN_RING).map(({ at, ...ev }) => ev);
 export function ghostLearnTick(opts = {}) {
   return ghosts.learnTick({
     serialize,
     audit: (row) => auditAppend({ ts: now(), client: 'learner', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
       by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
     told: (x) => {
-      learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock });
+      let subscribed = false;
+      try { subscribed = allSubs().length > 0; } catch {}
+      if (subscribed) learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock, at: now() });
       if (!fs.existsSync(path.join(voice.telegramDir(), 'config.json'))) return;
       callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })
         .then(r => { if (r.code !== 0) log(`ghosts: the line on Telegram was not sent: ${r.isError ? 'refused' : `exit ${r.code}`}`); }, e => log('ghosts: the line on Telegram was not sent:', e.message));

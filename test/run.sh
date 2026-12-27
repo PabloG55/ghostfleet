@@ -47931,7 +47931,7 @@ if command -v node >/dev/null 2>&1; then
   GLC="$(mktemp -d "$TEST_RUNS.$$.glc.XXXXXX")"
   node "$ROOT/test/helpers/ghost-learn-check.mjs" > "$GLC/rows" 2> "$GLC/err"
   is "learn helper exits cleanly" "0" "$?"
-  is "learn helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLC/rows")" -ge 71 ] && echo yes || echo "no: $(wc -l < "$GLC/rows") rows; $(head -c 300 "$GLC/err" | tr '\n' ' ')")"
+  is "learn helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLC/rows")" -ge 72 ] && echo yes || echo "no: $(wc -l < "$GLC/rows") rows; $(head -c 300 "$GLC/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
