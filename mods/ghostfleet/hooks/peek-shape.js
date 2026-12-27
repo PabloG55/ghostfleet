@@ -14,7 +14,7 @@
 //           tmux is asked, when a preview opens, which terminal the person is looking through
 //           (lookingClient). Inside tmux or over SSH the picture goes as PNG bytes, never as a
 //           file name: the terminal there cannot read this machine's files (pictureSource).
-//   cells   everywhere else: a card of half-block cells, `▀`, two pixels a cell, each with its
+//   cells   everywhere else: a card of half-block cells, `▄`, two pixels a cell, each with its
 //           own colour. Any true-colour terminal draws it, through tmux too; it shows a
 //           screenshot's layout, not text you can read. Also what `kitty` falls back to when
 //           the engine says it draws its pictures as their alt here (drawsAlt), which is how a
@@ -435,6 +435,9 @@ export const DEFAULT_COLOR = 0x01000000
 // A picture -> the `Raster` that draws it in at most cols x rows cells:
 // { cols, rows, cells } with `cells` the base64 of [codePoint, fg, bg] u32 triplets.
 // A pixel that is mostly transparent is the terminal's own background, not black.
+//   `▄` ON THE UPPER PIXEL'S COLOUR, not `▀` on the lower one's. A terminal that takes the block from
+// the font can draw it shorter than the cell (macOS's own does, by a quarter), and what is left over,
+// above it, is background: with `▀` every row of the picture opened with a strip of the pixel below.
 export function rasterOf(pic, cols, rows) {
   const fit = fitCells(pic.width, pic.height, cols, rows)
   if (!fit.cols) return null
@@ -451,7 +454,8 @@ export function rasterOf(pic, cols, rows) {
     const i = (cy * fit.cols + cx) * 3
     if (top === DEFAULT_COLOR && bottom === DEFAULT_COLOR) { words[i] = SPACE; words[i + 1] = DEFAULT_COLOR; words[i + 2] = DEFAULT_COLOR }
     else if (top === DEFAULT_COLOR) { words[i] = LOWER; words[i + 1] = bottom; words[i + 2] = DEFAULT_COLOR }
-    else { words[i] = UPPER; words[i + 1] = top; words[i + 2] = bottom }
+    else if (bottom === DEFAULT_COLOR) { words[i] = UPPER; words[i + 1] = top; words[i + 2] = DEFAULT_COLOR }
+    else { words[i] = LOWER; words[i + 1] = bottom; words[i + 2] = top }
   }
   // Little-endian, as the Raster wants, whatever this machine's own order is.
   const bytes = new Uint8Array(words.length * 4)

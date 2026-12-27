@@ -3947,6 +3947,18 @@ const SHIP = [
   '▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▀      ',
   '  ▀▀▀█████████████████▀▀        ',
 ];
+// IN APPLE'S TERMINAL A BLOCK IS SHORTER THAN ITS CELL (lib/pair-qr.mjs has the measure), and what is
+// left over, above it, cut the ship into strips. There a full cell is a space on a white background,
+// which fills it, and `▀` is `▄` in reverse video: a white cell whose lower half is the window's own
+// background, whatever colour that is. `▄` already stands on the cell's bottom edge. The full cell is
+// not a white `█` on white, because that terminal has a step that adjusts a text colour to what is behind it.
+//   Only there. Every terminal that draws its blocks to the cell's edges gets the bytes it always got:
+// in a see-through window the lower half of a reversed cell can show as a patch, for no gain.
+//   Inside tmux TERM_PROGRAM is tmux's own, and the bundle id the server was started with is what is left.
+const SHORT_BLOCKS = process.env.TERM_PROGRAM === 'Apple_Terminal' || (!!process.env.TMUX && process.env.__CFBundleIdentifier === 'com.apple.Terminal');
+const WHITE_BG = '\x1b[48;5;231m';
+const shipRow = (l) => `${C.white}${!SHORT_BLOCKS ? l : l.replace(/█+|▀+/g, (run) => (run[0] === '█'
+  ? `${WHITE_BG}${' '.repeat(run.length)}\x1b[49m` : `${C.rev}${'▄'.repeat(run.length)}${C.unrev}`))}${C.reset}`;
 // Costs eight rows, a real bite out of a short window — and the cards are the point
 // of both screens. Below either threshold, and whenever the `rest` of the frame needs the
 // rows, the caller draws its one-line header instead.
@@ -3960,7 +3972,7 @@ function banner(beside) {
   // margin, so a header that starts there too is the only one that looks attached
   // to them.
   const pad = Math.max(0, Math.floor((SHIP.length - beside.length) / 2));
-  return SHIP.map((l, i) => ` ${C.white}${l}${C.reset}   ${beside[i - pad] || ''}`);
+  return SHIP.map((l, i) => ` ${shipRow(l)}   ${beside[i - pad] || ''}`);
 }
 
 function readProjects() {

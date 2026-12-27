@@ -274,11 +274,14 @@ if (cmd === 'mode') {
   }
 } else if (cmd === 'cells') {
   const pic = P.decodePng(new Uint8Array(cases()[0].bytes))
-  let over = 0, unsquare = 0
+  let over = 0, unsquare = 0, uppers = 0
   for (let cols = 4; cols <= 160; cols++) for (const rows of [3, 10, 40]) {
     const r = P.rasterOf(pic, cols, rows)
     if (!r || r.cols > cols || r.rows > rows) { over++; continue }
-    if (P.fromBase64(r.cells).length !== r.cols * r.rows * 12) over++
+    const bytes = P.fromBase64(r.cells), v = new DataView(bytes.buffer, bytes.byteOffset)
+    if (bytes.length !== r.cols * r.rows * 12) over++
+    // An upper half over a colour: what a short block leaves of the cell is then the wrong pixel's.
+    for (let i = 0; i < r.cols * r.rows; i++) if (v.getUint32(i * 12, true) === 0x2580 && v.getUint32(i * 12 + 8, true) !== P.DEFAULT_COLOR) uppers++
     // Square pixels: width : height in pixels is the picture's, within one pixel's rounding.
     const ratio = r.cols / (r.rows * 2), true_ = W / H
     if (r.cols > 8 && Math.abs(ratio - true_) / true_ > 0.2) unsquare++
@@ -288,7 +291,7 @@ if (cmd === 'mode') {
   const b = P.fromBase64(r.cells), v = new DataView(b.buffer, b.byteOffset)
   const mid = (5 * r.cols + 18) * 12
   const hole = [v.getUint32(mid, true), v.getUint32(mid + 4, true), v.getUint32(mid + 8, true)]
-  console.log(over, unsquare, `${r.cols}x${r.rows}`, hole[0] === 0x20 && hole[1] === P.DEFAULT_COLOR && hole[2] === P.DEFAULT_COLOR ? 'hole=default' : `hole=${hole.map(x => x.toString(16))}`)
+  console.log(over, unsquare, uppers, `${r.cols}x${r.rows}`, hole[0] === 0x20 && hole[1] === P.DEFAULT_COLOR && hole[2] === P.DEFAULT_COLOR ? 'hole=default' : `hole=${hole.map(x => x.toString(16))}`)
 } else {
   console.error('usage: peek-check.mjs mode|targets|stored|shrink DIR|png|ffmpeg DIR|noff DIR|cells')
   process.exit(2)

@@ -17,6 +17,7 @@ import { startRouter } from '../helpers/relay-router.mjs';
 import { TestPhone, PhoneError } from '../helpers/relay-phone.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
 import { stopChild, stillRunning } from '../helpers/serve-up.mjs';
+import { qrIn } from '../helpers/term-cells.mjs';
 import * as PEERS from '../../lib/peers.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { createRequire } from 'node:module';
@@ -32,14 +33,8 @@ function decodeQr(m, quiet = 4, s = 4) {
   }
   return jsQR(px, n, n)?.data ?? null;
 }
-// The terminal's QR, read back from the escape sequences it printed: two rows of modules a line.
-const INK = '\x1b[38;5;16m\x1b[48;5;231m';
-function terminalQrRows(out) {
-  const lines = out.split('\n').filter((l) => l.startsWith(INK) && l.endsWith('\x1b[0m')).map((l) => l.slice(INK.length, -4));
-  const m = [];
-  for (const l of lines) { m.push([...l].map((c) => c === '█' || c === '▀')); m.push([...l].map((c) => c === '█' || c === '▄')); }
-  return m.slice(0, lines.length ? [...lines[0]].length : 0);
-}
+// The terminal's QR, read back from the colours it painted: two rows of modules a line.
+const terminalQrRows = (out) => { const q = qrIn(out); return q.m.slice(0, q.width); };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
@@ -60,6 +55,9 @@ fs.mkdirSync(env.HOME, { recursive: true });
 const RELAY = path.join(D, 'relay');
 
 const cli = (...args) => new Promise((res) => execFile(process.execPath, [SERVE, ...args], { env, encoding: 'utf8', timeout: 20000 },
+  (err, stdout, stderr) => res({ code: err ? err.code ?? 1 : 0, out: stdout, err: stderr })));
+// The same in a window of a size: a pipe has none, so one is put on its stdout.
+const cliIn = ([cols, rows], ...args) => new Promise((res) => execFile(process.execPath, [`--import=data:text/javascript,process.stdout.columns=${cols};process.stdout.rows=${rows}`, SERVE, ...args], { env, encoding: 'utf8', timeout: 20000 },
   (err, stdout, stderr) => res({ code: err ? err.code ?? 1 : 0, out: stdout, err: stderr })));
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const until = async (what, fn, ms = 8000) => {
@@ -353,8 +351,17 @@ test('relay pair draws the link as a QR as enroll does: on a terminal or with --
   const m = terminalQrRows(r.out);
   assert.ok(m.length > 20, `a QR was drawn (${m.length} rows)`);
   assert.equal(decodeQr(m, 0), link, 'the QR holds the link printed under it');
+  // Below it a phone's camera is told what else there is, and the window named gets one with no block
+  // glyph, with every line under it, wrapped, and a prompt still on the screen.
+  const [cols, rows] = r.out.match(/If it does not read, open the link\. A window of (\d+)x(\d+) draws a larger one\./).slice(1).map(Number);
+  const b = await cliIn([cols, rows], 'relay', 'pair', '--name', 'acme-api', '--qr'), q = qrIn(b.out);
+  assert.equal(q.glyphs, ' ', 'no block glyph where the window has the room');
+  const now = b.out.match(/https:\/\/\S+#\S+/)[0];
+  assert.equal(decodeQr(q.m, 0), now, 'and it reads');
+  const tall = b.out.replace(/\n$/, '').split('\n').slice(q.at[0]).reduce((n, l) => n + Math.max(1, Math.ceil(l.replace(/\x1b\[[0-9;]*m/g, '').length / cols)), 0) + 1;
+  assert.ok(tall <= rows, `${tall} lines from the QR's top to the prompt, in ${rows}`);
   // And it is the window that is open now: the code in it pairs.
-  const L = TestPhone.parseLink(link);
+  const L = TestPhone.parseLink(now);
   const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
   const t = await connect(x, { code: L.code });
   const done = await t.pair('acme-web');

@@ -6853,7 +6853,7 @@ bnr() {   # cols rows -> 1 if the ship rendered
     -e CLAUDE_FLEET_PROJECTS="$T/.config/ghostfleet/projects" \
     "node '$ROOT/bin/fleet-grid.mjs' - --screen projects; sleep 8" 2>/dev/null
   sleep 2
-  local n; n="$(tmux -L cfbtest capture-pane -p 2>/dev/null | grep -c '█' || true)"
+  local n; n="$(tmux -L cfbtest capture-pane -p 2>/dev/null | grep -c '▄▄▄' || true)"
   tmux -L cfbtest kill-server 2>/dev/null
   [ "${n:-0}" -gt 0 ] && echo 1 || echo 0
 }
@@ -6861,6 +6861,30 @@ if command -v tmux >/dev/null 2>&1; then
   is "roomy window draws the ship"      "1" "$(bnr 100 30)"
   is "short window falls back to 1 line" "0" "$(bnr 100 20)"
   is "narrow window falls back to 1 line" "0" "$(bnr 50 30)"
+  # THE SAME PICTURE IN APPLE'S TERMINAL, PAINTED ANOTHER WAY. That terminal draws a block shorter than its
+  # cell, and the ship made of them came out cut into strips. There a full cell is a background and an upper
+  # half is a reversed lower one, and every other terminal gets the bytes it always got. Two frames, so
+  # what is compared is what each cell shows (test/helpers/term-cells.mjs), not the characters.
+  bship() {   # VAR=value... -> the banner as that terminal is sent it
+    tmux -L cfbtest kill-server 2>/dev/null
+    tmux -L cfbtest new-session -d -x 100 -y 30 -e HOME="$T" -e CLAUDE_FLEET_PROJECTS="$T/.config/ghostfleet/projects" \
+      "env -u __CFBundleIdentifier $* node '$ROOT/bin/fleet-grid.mjs' - --screen projects; sleep 8" 2>/dev/null
+    local i=0
+    while [ "$i" -lt 100 ] && ! grep -q 'add project' <<< "$(tmux -L cfbtest capture-pane -p 2>/dev/null)"; do sleep 0.1; i=$((i+1)); done
+    tmux -L cfbtest capture-pane -e -p 2>/dev/null | sed -n '1,8p'
+    tmux -L cfbtest kill-server 2>/dev/null
+  }
+  bblocks() { local g; for g in █ ▀ ▄; do case "$1" in *"$g"*) printf '%s' "$g" ;; esac; done; }
+  bother="$(bship TERM_PROGRAM=ghostty)"; bapple="$(bship TERM_PROGRAM=Apple_Terminal)"
+  is "any terminal but Apple's gets the ship in blocks, as always" "█▀▄" "$(bblocks "$bother")"
+  is "Apple's Terminal gets no full block and no upper half"       "▄"   "$(bblocks "$bapple")"
+  bwant="$(node "$ROOT/test/helpers/term-cells.mjs" ship <<< "$bother")"
+  is "...and the ship is there to compare"                          "16 yes" \
+     "$(wc -l <<< "$bwant" | tr -d ' ') $(grep -q '#################' <<< "$bwant" && echo yes || echo no)"
+  is "...the same picture, half cell for half cell"                "$bwant" "$(node "$ROOT/test/helpers/term-cells.mjs" ship <<< "$bapple")"
+  # Inside tmux TERM_PROGRAM is tmux's, and the bundle id the server was started with is what says it.
+  is "...and inside tmux on it too"                                "▄"   "$(bblocks "$(bship TERM_PROGRAM=tmux __CFBundleIdentifier=com.apple.Terminal)")"
+  unset -f bship bblocks
 else
   skip "banner rendering" "tmux not available"
 fi
@@ -8397,7 +8421,8 @@ EOF
      "$(node --no-warnings "$ROOT/test/helpers/peek-check.mjs" png 2>&1)"
   # The half-block cells at every width from 4 to 160: never larger than given, the picture's
   # shape kept, and a transparent pixel left as the terminal's own background.
-  is "peek: the cells fit every width, keep the shape, leave transparency to the terminal" "0 0 37x12 hole=default" \
+  # And no `▀` over a colour: a font's block can be shorter than the cell, and what it leaves is above it.
+  is "peek: the cells fit every width, keep the shape, no short block shows the pixel below, leave transparency to the terminal" "0 0 0 37x12 hole=default" \
      "$(node --no-warnings "$ROOT/test/helpers/peek-check.mjs" cells 2>&1)"
   # With no ffmpeg on PATH the decoder exits 127, which the mod reads as "say so in words".
   is "peek: no ffmpeg is exit 127" "127" \
