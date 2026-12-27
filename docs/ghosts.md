@@ -282,7 +282,11 @@ Spends money · A new web address"), and three answers of the same size:
   was filled in again, the same press is asked again.
 - **Always**: that method on that host and path, that program or that app tool runs from then on
   without asking. Edit lists it under **Always allowed**, where it can be taken back, and the
-  ghost asks again.
+  ghost asks again. **What pays has no Always**: a button that pays, a request or an app tool that spends
+  money, and a script whose readable part does are Allow once or Don't, every time. One kept from before
+  is still listed, and counts for nothing. The owner's one standing word about money is the **Spends money**
+  switch: off for a ghost, what it does in its own browser, its requests and its app tools are not held for
+  paying, only for whatever else they do. A button that pays on the screen is asked about even then.
 - **Don't**: the ghost is told the owner said no, and not to try another way. A Don't to the
   person's mouse and keyboard alone is a no to them, not to the job
   ([Use the screen](#use-the-screen)).
@@ -633,7 +637,7 @@ none. Skip permissions covers all three while it is on, and they come back as th
 
 **A button that spends money is held too, always**: Pay, Pay now, Pay $20, Buy now, Place order,
 Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own,
-and Skip permissions does not cover it: with nobody there to answer, it waits.
+and neither Skip permissions nor an Always covers it: with nobody there to answer, it waits.
 The words are the ones the ghost's own browser already holds paying by, in one list both read
 (`lib/ghost-guard.mjs`, `PAY_WORDS`). A name that only has those letters, or only names a thing, is not
 held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar. Neither
@@ -642,7 +646,7 @@ so: Confirm, Continue, Place bid, Transfer, Renew, a bare PayPal.
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
 Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so
-in a browser it is that button on every site. It is asked before any way is tried, background or not, and the person's mouse and
+in a browser it is that button on every site; a button that pays has none. It is asked before any way is tried, background or not, and the person's mouse and
 keyboard are a second question after it. The owner's own rules name a button as the app shows it:
 `fleet-ghost rule <id> --click "Print*"`.
 

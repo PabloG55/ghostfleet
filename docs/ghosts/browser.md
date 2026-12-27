@@ -626,7 +626,8 @@ owner's rules and Always:
   - An owner's rule that matches the press still holds it.
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
-  as on the screen.
+  as on the screen. A press that pays gets none and reads none (`pay`, in `ONCE_ONLY`): it is asked about
+  every time, unless Spends money is off.
 - **`password` / `code` into a frame whose origin is not the sign-in's own** is denied, not held.
   A password is never typed into another site.
 - **`password` goes only into a password field, and `code` only into a field that reads as one**:

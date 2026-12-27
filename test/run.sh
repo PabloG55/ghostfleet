@@ -48516,7 +48516,7 @@ fi
 # Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
 # 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
 #   And a sign-in in a window that closes itself, from beginning to end.
-# 107 rows with no browser here (the engine's are one skip), 158 with.
+# 108 rows with no browser here (the engine's are one skip), 159 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
@@ -49058,9 +49058,14 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # What pays is asked with it on as with it off. Red with a paying press let through again (2), a paying
 # call (3), what a script can be read to pay (1), the owner's Spends money off not honoured in it (1), and
 # with the ghost's own text silent about it or the older one not known (2 and 1).
+#   AND IT IS ASKED EVERY TIME: Once or No. An Always for Pay in the owner's own browser was Pay on every site.
+# 6 rows are red on the tree before it. Red too with an Always read for a request (1), what a script can be read to
+# pay not looked for (3), money left out where a rule of the owner's holds it too (1), an Always there to keep (1),
+# pay (3) or money (3) out of the once-only list, the server's reason (1) or the card's list (1) without it. The screen's own and the browser's are in
+# ghost-screen-check.mjs and ghost-browser-guard-check.mjs, one row each red with an Always read there.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "41" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "48" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

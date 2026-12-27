@@ -218,6 +218,13 @@ try {
     const getForm = { method: 'get', action: `${O}/q` };
     is('Enter in a field is judged by the button it presses: "Pay now" holds it as money, "Search" does not', ['hold pay', 'allow'],
        [v(dec(key('enter', field('Card', { form: getForm, button: 'Pay now' })))), v(dec(key('enter', field('Search', { form: getForm, button: 'Search' }))))]);
+    // WHAT PAYS IS ASKED EVERY TIME: no Always covers it, nor one for each kind it is, nor one for the very press.
+    const given = { ...ON, allows: ['pay', 'send', 'submit'].map((action, i) => ({ id: `aaaaa${i}`, at: 1, kind: 'browser', origin: O, action })) };
+    const itself = (r) => ({ ...ON, allows: [{ id: 'aaaaaa', at: 1, kind: 'call', fp: dec(r).fp, label: 'kept' }] });
+    const pay = click(btn('Pay now')), both = click(btn('Pay and send', { submits: true, form: postForm() })), send = click(btn('Send', { submits: true, form: postForm() }));
+    is('an Always for paying on that site is not read, nor one for each kind of a press that sends as it pays, nor one for the very press; one for Send still counts there, and Spends money off is still the owner\'s word',
+       ['hold pay', 'hold pay,send,submit', 'hold pay', 'hold pay,send,submit', 'allow', 'allow'],
+       [dec(pay, given), dec(both, given), dec(pay, itself(pay)), dec(both, itself(both)), dec(send, given), dec(pay, with_('money', false))].map(d => (d.verdict === 'hold' ? `hold ${[...d.acts[0].reasons].sort().join(',')}` : d.verdict)));
     const confirm = btn('Confirm transfer', { type: 'button' }), sent = { method: 'POST', url: `${O}/transfer-do` };
     is('a press the page sent a write after is a submit (data), whatever made it; not with data off, and a read is no write', ['allow', 'hold submit', 'allow', 'allow'],
        [v(dec(click(confirm))), v(dec(click(confirm, { sent }))), v(dec(click(confirm, { sent }), with_('data', false))),

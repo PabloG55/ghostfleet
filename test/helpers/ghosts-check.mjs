@@ -882,7 +882,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   {
     // The three answers, on a POST with every switch on (the default).
     await switchesTo(SW4);
-    const ORDER = ['Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=1' }];
+    const ORDER = ['Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/notes -d item=1' }];
     const first = call(AM, ...ORDER), h1 = openHolds(AM).at(-1);
     const n0 = notesTo(AM).length;
     const once = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h1?.id, answer: 'once' });
@@ -892,12 +892,12 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        ['held', 200, true, 'runs', true, 'held'], [first, once.status, toldOnce, r1, ran, r2]);
     const h2 = openHolds(AM).at(-1);
     const always = await api('POST', '/api/ghosts/hold-answer', { slug: AM, id: h2?.id, answer: 'always' });
-    const a1 = call(AM, ...ORDER), a2 = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=2' });
-    const elsewhere = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders/7/cancel' });
+    const a1 = call(AM, ...ORDER), a2 = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/notes -d item=2' });
+    const elsewhere = call(AM, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/notes/7/close' });
     await sayNo(AM);
     const allows = (((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === AM)?.guard?.allows || []);
     is('Always: that method on that host and path runs from then on, a different path still asks, and the allow is listed',
-       [200, 'runs', 'runs', 'held', [{ kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/orders' }]],
+       [200, 'runs', 'runs', 'held', [{ kind: 'http', method: 'POST', host: '127.0.0.1:8899', path: '/notes' }]],
        [always.status, a1, a2, elsewhere, allows.map(({ id, at, ...x }) => x)]);
     const back = await api('POST', '/api/ghosts/allow-remove', { slug: AM, id: allows[0]?.id });
     const again = call(AM, ...ORDER), h3 = openHolds(AM).at(-1);
@@ -2040,7 +2040,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     await closeModals();
     await browser.evaluate(() => { location.hash = '#/ghosts/steady-heron'; });
     await until(() => browser.evaluate(() => document.querySelector('.ghost-chat .ghost-name')?.textContent.trim() === 'Steady Heron'));
-    const held = call(SH, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/orders -d item=1' });
+    const held = call(SH, 'Bash', { command: 'curl -s -X POST http://127.0.0.1:8899/notes -d item=1' });
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-hold-answers')), 10000);
     await until(() => browser.evaluate(() => document.querySelector('.ghost-head-line .ghost-st')?.textContent.trim() === 'Waiting on you'), 8000);
     const card = await browser.evaluate(() => {
@@ -2053,7 +2053,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     });
     await docShot('desk-1440-hold'); await docShot('phone-393-hold');
     is('a held call in the chat: what it would do in words, why it asks, three answers of one size; the ghost is waiting on you, here and in the list',
-       ['held', 'Can I do this?', ['Send a POST to 127.0.0.1:8899/orders'], ['Changes data · Spends money · A new web address'], ['Allow once', 'Always', 'Don\'t'], true, 'Waiting on you', 'Waiting on you'],
+       ['held', 'Can I do this?', ['Send a POST to 127.0.0.1:8899/notes'], ['Changes data · A new web address'], ['Allow once', 'Always', 'Don\'t'], true, 'Waiting on you', 'Waiting on you'],
        [held, ...card]);
     // Each answer on one line, the three of one height, inside their box, down to a 320 phone. At
     // 393 "Allow once" broke onto two lines in a third of the row while the other two did not: a
@@ -2126,7 +2126,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // lib/ghost-guard.mjs onceOnly, the server took the port's Always ([409, 409, 200, 409]).
       const cards = [], always = [];
       for (const [i, command] of ['grep -r notes ~', 'cat "$(printf .bro)wser/profile/Default/Cookies"', 'curl -s http://127.0.0.1:9222/json/list', 'grep -R notes .',
-                                  'curl -s -X POST https://box.example.test/api/desk-enrol'].entries()) {
+                                  'curl -s -X POST https://box.example.test/api/desk-enrol', 'curl -s -X POST http://127.0.0.1:8899/orders -d item=1'].entries()) {
         // The newest card is the last one in the chat; an older one still open would come first.
         const rows = () => browser.evaluate(() => document.querySelectorAll('.ghost-chat .ghost-hold-answers').length);
         const n = (meta(SH)?.holds || []).length, r0 = await rows();
@@ -2177,7 +2177,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       is('…and a route that makes a device: held with its own words beside the call\'s, Allow once or Don\'t',
          ['held', ['Send a POST to box.example.test/api/desk-enrol', 'Reach the page that adds a passkey or a device to ghostfleet'],
           ['Changes data · A new web address', 'A passkey made there could turn on what only your passkey turns on'], ['Allow once', 'Don\'t'], two], cards[4]);
-      is('…and the server refuses an Always for each of the five, as asked of it by hand', [409, 409, 409, 409, 409], always);
+      is('…and what spends money, which is asked about every time', ['held', ['Send a POST to 127.0.0.1:8899/orders'], ['Changes data · Spends money · A new web address'], ['Allow once', 'Don\'t'], two], cards[5]);
+      is('…and the server refuses an Always for each of the six, as asked of it by hand', Array(6).fill(409), always);
     }
     // Edit: the switches in words, all on.
     await browser.evaluate(() => document.querySelector('.ghost-chat .ghost-edit')?.click());

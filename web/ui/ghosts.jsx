@@ -1253,11 +1253,12 @@ function allowWords(x) {
 // onceOnly: a walk over the folder that holds them or one that follows links, a path built as the
 // command runs, a browser's debugging port). One Always would let every later run of the same words
 // through; the server refuses to keep one either way. And a sign-in's first submit (login), whose
-// Once names its login page: the card asks that question instead of its own.
+// Once names its login page: the card asks that question instead of its own. And what pays, which is asked
+// about every time.
 //   NONE OF THEM IS TAKEN FROM A CARD THAT HAS JUST COME UP OR JUST MOVED (ui.jsx useStill): a line that
 // lands under it, or the next held call, put Allow once under a finger that was tapping something else.
 const ANSWERS = ['once', 'always', 'no'];
-const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login', 'enrol']);
+const ONCE_ONLY = new Set(['sweep', 'built', 'cdp', 'login', 'enrol', 'pay', 'money']);
 const answersOf = (h) => ((h.acts || []).some(a => (a.reasons || []).some(r => ONCE_ONLY.has(r))) ? ['once', 'no'] : ANSWERS);
 function HoldCard({ g, h, onAnswered, enter = null }) {
   const fleet = useFleet();

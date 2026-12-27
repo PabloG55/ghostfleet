@@ -76,10 +76,12 @@ is('… whatever the switches say, since none is its own: the three off, and Spe
    [verdict(click('Pay'), { screen: { issue: false, void: false, unknown: false } }), verdict(click('Pay'), { switches: { money: false } })]);
 is('… and one that sends as it pays is held for both', 'hold issue,pay', verdict(click('Submit payment')));
 {
-  // Allow once and Always, as for any press.
-  const act = G.screenDecide(click('Pay'), {}).acts?.[0] || {}, always = { allows: G.allowsFor(act).map((x, i) => ({ id: `aaaaa${i}`, at: 1, ...x })) };
-  is('an Always given to it is that button in that program: it is not held again, and Pay in another program, or another button, still is', ['allow', 'hold pay', 'hold pay'],
-     [verdict(click('Pay'), always), verdict({ ...click('Pay'), window: { title: 'Acme Shop', process: 'acme-shop' } }, always), verdict(click('Buy'), always)]);
+  // Allow once or No, every time: an Always kept from before, by its name or for the very press, covers none.
+  const paid = G.screenDecide(click('Pay'), {}), act = paid.acts?.[0] || {}, one = (name) => ({ kind: 'screen', process: 'powershell', name, type: 'Button' });
+  const kept = { allows: [one('pay'), one('submit payment'), one('send'), { kind: 'call', fp: paid.fp, label: 'Pay' }].map((x, i) => ({ id: `aaaaa${i}`, at: 1, ...x })) };
+  is('an Always for it is not read, whether it names the button or the very press, with Skip permissions on or off; one for Send in that program still counts', Array(2).fill([['hold', ['pay']], ['hold', ['issue', 'pay']], ['allow', null]]),
+     [false, true].map(skip => ['Pay', 'Submit payment', 'Send'].map(n => { const d = G.screenDecide(click(n), kept, { skip }); return [d.verdict, (d.ran || d.acts)?.[0].reasons ?? null]; })));
+  is('… and there is none to keep: it is Allow once or No', [true, []], [G.onceOnly(act), G.allowsFor(act, paid.fp)]);
   is('… and an Always for the person\'s mouse in that program is not one for the button', 'hold pay', verdict(click('Pay'), { allows: [{ id: 'aaaaaa', at: 1, kind: 'screen', hands: true, process: 'powershell' }] }));
   is('Skip permissions does not let it through, as it does Send: it is held as without it, and so is one that sends as it pays', ['hold', ['pay'], 'hold', ['issue', 'pay'], 'allow', ['issue']],
      ['Pay', 'Submit payment', 'Send'].flatMap(n => { const d = G.screenDecide(click(n), {}, { skip: true }); return [d.verdict, (d.ran || d.acts)?.[0].reasons]; }));

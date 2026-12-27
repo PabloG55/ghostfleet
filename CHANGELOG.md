@@ -150,10 +150,13 @@ Pay, Pagar or Buy did not. Now those wait, with Pay now, Place order, Checkout, 
 already did in a ghost's own browser. Payment history, Payee or a Buyers tab do not.
 
 **What pays always waits for you, also with Skip permissions on.** With that switch on, a ghost pressed Pay on
-the screen without asking, as it does Send. Now a button that pays is held whatever the switches say, in an app,
-in your own browser and in the ghost's, and with nobody there to answer it stays held. The same for a request or
-an app's tool that spends money, which Use this computer let run. Skip permissions still covers sending, deleting
-and what can't be checked first. An Always you gave such a button still counts. A ghost with either switch on
+the screen without asking, as it does Send. Now a button that pays is held every time, in an app, in your own
+browser and in the ghost's, and with nobody there to answer it stays held. The same for a request or an app's tool
+that spends money, which Use this computer let run. The answer is Allow once or Don't: there is no Always for it
+any more, and one you gave before no longer counts, since an Always for Pay in your browser was Pay on every site.
+Your own word about money still stands: with Spends money off for a ghost, what it does in its own browser, its
+requests and its apps' tools are not held for paying, only for whatever else they do. A button on the screen is.
+Skip permissions still covers sending, deleting and what can't be checked first. A ghost with either switch on
 restarts once after the update, on the same chat, to learn it.
 
 **Jarvis is back, smaller, and off until you turn it on for one profile.** It says how your projects
