@@ -66,5 +66,18 @@ export async function browse(t, { user = 'admin', lang = 'en', width = 1280, hei
     await b.call('Page.navigate', { url: `${base}/#${hash}` });
     await until(sel, (s) => !!document.querySelector(s), sel);
   };
-  return { r, b, cookie, base, press, click, until, go };
+  // The assistant is the panel its menu row opens, on every page, the first one included: the home
+  // page has no card of its own (the sea replaced it). On a phone the row is in the drawer the menu
+  // button opens, so the drawer is opened first.
+  const openAssistant = async () => {
+    if (width < 700) { await click('.menu-btn'); await sleep(300); }
+    await click('.side .as-entry');
+    await until('the assistant panel', () => !!document.querySelector('.assistant .as-head'));
+  };
+  const closeAssistant = async () => {
+    if (!(await b.evaluate(() => !!document.querySelector('.assistant')))) return;
+    await click('.assistant .as-head .x');
+    await until('the panel to close', () => !document.querySelector('.assistant'));
+  };
+  return { r, b, cookie, base, press, click, until, go, openAssistant, closeAssistant };
 }

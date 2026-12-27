@@ -1,0 +1,129 @@
+name: ee-team
+
+# THE TEAM TIER'S TESTS. ee/team/test is the browser app's own suite (access, spaces,
+# connect-claude, company key, fleet security, the screens). test.yml's `./test/run.sh` calls a few
+# of its files and skips what needs the team's own packages, which nothing there installs. So most
+# of them ran when somebody remembered to: one change moved the first page to a sea and left ten of
+# them waiting for elements that were gone.
+#
+# A PATH FILTER, AND IT HAS TO BE COMPLETE: a path missing from it is a change that merges with this
+# job never having run. The list is ee/team itself and everything it reaches outside its folder, by
+# import or by reading the file. The two lists below are the same one; keep them so.
+#
+#   ee/team/**           the app and its tests
+#   web/**               web/ui is the screens the team app is made of; web/{ansi,grid,md,api,term,
+#                        passkey}.js and xterm are imported by them; web/src is read by one-base
+#                        (the phone and the team app are one app); web/fixtures feed the demo
+#   lib/**               the server imports it (fleet scan, logins, ghosts, voice, the terminal),
+#                        and the tests drive Chrome with lib/browser.mjs
+#   bin/**               the server runs fleet-grid, fleet-schedule and fleet-tab from the checkout,
+#                        and lib/ imports fleet-experimental and fleet-jarvis
+#   mcp/**               the server calls mcp/fleet-dispatch.mjs, and lib/ imports from there
+#   mods/ghostfleet/hooks/**
+#                        screen-source.mjs reads the ledger with the mod's own ledger.js
+#   brand/**             tokens.css is in the team bundle, and no-emoji reads the brand pages
+#   ee/ghosts-team/**    a space's sign-in (space/login.mjs), the provisioner, and the stub claude
+#   ee/seats/**          the licence the server checks seats against
+#   test/helpers/*       the four the Team tests import from the root suite
+#   package.json, pnpm-lock.yaml
+#                        those helpers build with the root's vite and preact
+#   this file
+#
+# NOT A REQUIRED CHECK, and with a path filter it cannot become one as it stands: a PR that touches
+# none of these paths gets no check at all, which a required check waits on for ever.
+on:
+  push:
+    branches: [staging]
+    paths:
+      - 'ee/team/**'
+      - 'web/**'
+      - 'lib/**'
+      - 'bin/**'
+      - 'mcp/**'
+      - 'mods/ghostfleet/hooks/**'
+      - 'brand/**'
+      - 'ee/ghosts-team/**'
+      - 'ee/seats/**'
+      - 'test/helpers/phone-screen-check.mjs'
+      - 'test/helpers/phone-screen-fixture.mjs'
+      - 'test/helpers/reap.mjs'
+      - 'test/helpers/request-arrival.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/ee-team.yml'
+  # `edited` is left out for the reason test.yml gives: a body edit must not start a second run.
+  pull_request:
+    branches: [staging]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'ee/team/**'
+      - 'web/**'
+      - 'lib/**'
+      - 'bin/**'
+      - 'mcp/**'
+      - 'mods/ghostfleet/hooks/**'
+      - 'brand/**'
+      - 'ee/ghosts-team/**'
+      - 'ee/seats/**'
+      - 'test/helpers/phone-screen-check.mjs'
+      - 'test/helpers/phone-screen-fixture.mjs'
+      - 'test/helpers/reap.mjs'
+      - 'test/helpers/request-arrival.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/ee-team.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  team:
+    name: team (ubuntu-latest)
+    runs-on: ubuntu-latest
+    # A hung Chrome or tmux would otherwise sit on the runner's 6 h default.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same Node as test.yml, and the oldest one the package supports on purpose: the test
+      # helpers keep a node 20 path (module.register) beside the newer one (registerHooks).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # No runner image ships tmux, and without it the sign-in tests skip, which test-ci.sh
+      # refuses. The distro's own, as in suite-shard.yml; bounded, so a slow mirror is this
+      # step's red rather than the job's clock.
+      - name: Install tmux
+        run: |
+          sudo timeout --kill-after=15s 5m bash -c \
+            'apt-get -o Acquire::Retries=2 update && apt-get -o Acquire::Retries=2 install -y --no-install-recommends tmux'
+
+      - name: Versions
+        run: |
+          node --version
+          tmux -V
+          jq --version
+          # the browser tests skip, not fail, without Chrome; this line fails the job instead
+          google-chrome --version
+
+      # THE ROOT'S PACKAGES TOO. Some Team tests import the root suite's helpers (the phone
+      # screens' fixture builds with vite), and those resolve their packages from the root, not
+      # from ee/team. A worktree hides this: it links the root's node_modules in, a clean checkout
+      # has none. pnpm as test.yml runs it, for the reason suite-shard.yml gives.
+      - name: Install (repo root)
+        run: npx --yes pnpm@10 install --frozen-lockfile
+
+      - name: Install (ee/team)
+        working-directory: ee/team
+        run: npx --yes pnpm@10 install --frozen-lockfile
+
+      # The screens are served from web/dist, and the tests that read the built bundle or drive a
+      # browser against it fail without it.
+      - name: Build
+        working-directory: ee/team
+        run: npx --yes pnpm@10 build
+
+      - name: Tests
+        working-directory: ee/team
+        run: scripts/test-ci.sh
