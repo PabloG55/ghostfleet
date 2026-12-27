@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "sessions": [
+    { "project": "acme-web", "project_name": "acme-web", "session": "master", "status": "working", "age": 40 },
+    { "project": "billing-svc", "project_name": "billing-svc", "session": "master", "status": "ready", "age": 1260 },
+    { "project": "toolbox", "project_name": "toolbox", "session": "master", "status": "asleep", "age": 93600 }
+  ]
+}

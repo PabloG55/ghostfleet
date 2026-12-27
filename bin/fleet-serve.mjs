@@ -63,7 +63,7 @@ import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
 import * as K from '../lib/know.mjs';
 import { ATTACH_PER_MESSAGE, ATTACH_FILE_MAX_BYTES, PAIR_FILE_MAX_BYTES, enforceQuota, storePhoto, storeFile, defaultFleetDir } from '../lib/attach.mjs';
-import { pairScope, pairSees, fleetDirFor, projects as registered } from '../lib/projects.mjs';
+import { pairScope, pairSees, fleetDirFor, cfgFor, projects as registered } from '../lib/projects.mjs';
 import { handOver } from '../lib/hand-over.mjs';
 import { statusReport, mergeStatus, digestSoon } from '../lib/status.mjs';
 import { openStored } from '../lib/open-there.mjs';
@@ -75,6 +75,7 @@ import * as PP from '../lib/paired-push.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
+import * as links from '../lib/ghost-links.mjs';
 import { HEARTBEAT_PROMPT, markAutomation } from '../lib/ghosts-model.mjs';
 import { loginList, loginRecords, finishLogin } from '../lib/logins.mjs';
 import { startAccountLogin, finishAccountLogin, accountPaneLease } from '../lib/account-logins.mjs';
@@ -6802,6 +6803,9 @@ async function uiModeRoute(req, res, body, ip) {
 //                   … pair): hidden, a paired machine is answered as if ghosts did not cross at
 //                   all, in the words any route outside the pairing gets
 //   BOTH AUDITS     this host records that it forwarded (or refused), the other that it ran
+//   A SESSION AS A GHOST (lib/ghost-links.mjs) does not cross yet: it is listed after this machine's
+//                   ghosts, to this machine's own clients, and to a paired machine it is not there.
+//                   Its project has a pair setting of its own, and the roster asks the ghosts' only
 // With no paired machine nothing here changes: no field is added to the roster's answer.
 const ghostPeerKept = new Map();    // key -> { at, j }: the last roster a machine gave; j null = it answered and offers none
 const GHOST_FAN_TIMEOUT = 5000;
@@ -6829,6 +6833,8 @@ const GHOST_SETTING = {
   // Whether a ghost has a browser of its own, and what it may press there, are its machine's; only
   // the owner's hands on it (browser-show, browser-hide, the answer to its ask) cross.
   browser: 'Use a browser', 'browser-check': 'what a ghost\'s browser may press',
+  // Which session is a ghost is said on the machine that session runs on.
+  link: 'making a session a ghost', 'link-edit': 'a ghost\'s name, colour and what it is for', unlink: 'turning a ghost back into a session',
   // Its own tools' and its own questions': asked by its session on the machine it runs on.
   watch: 'what a ghost watches', 'ask-withdraw': 'a ghost\'s own questions',
   learn: 'whether a ghost learns from corrections',
@@ -6893,12 +6899,57 @@ async function ghostRoutes(p, req, res, body, c, ip) {
     if (!g) return;
     gated = g.first ? null : g.confirmed;
   }
+  const own = await linkRoutes(p, req, body, c, ip, caller);
+  if (own) return send(res, own.status, own.json);
   // Asked of every paired machine at the moment this one reads its own, not after.
   const fan = req.method === 'GET' && p === '/api/ghosts' ? fanOut('/api/ghosts', req, GHOST_FAN_TIMEOUT) : null;
   const r = await ghosts.route({ method: req.method, p, body, deps: ghostDeps(req, c, ip, caller, gated) });
   if (req.method === 'POST' && r.status < 400) { gridDrop(); digestKept = null; }
-  if (fan && r.status === 200) return send(res, 200, mergeGhosts(r.json, await fan));
+  if (fan && r.status === 200) return send(res, 200, mergeGhosts(await withLinked(r.json), await fan));
+  if (req.method === 'GET' && p === '/api/ghosts' && r.status === 200) return send(res, 200, await withLinked(r.json));
   return send(res, r.status, r.json);
+}
+// ── A SESSION AS A GHOST (lib/ghost-links.mjs) ───────────────────────────────────────────────
+//   GET  /api/ghosts/sessions    the leads that are open here and can become one
+//   POST /api/ghosts/link        { project, name, color, about }
+//   POST /api/ghosts/link-edit   { slug, patch: { name, color, about } }
+//   POST /api/ghosts/unlink      { slug }
+// The owner's, all of them: a ghost that names itself (`by`) is refused. NO PASSKEY, because nothing starts
+// or stops and nothing is handed over: a message to that session takes none today, and this is less.
+// The projects are the ones this server shows (shownToPhone), so Jarvis's own is not among them while
+// Jarvis is off.
+function linkWhere() {
+  let t = null;
+  try { t = ghosts.ghostsProject(); } catch {}
+  return { home: ghosts.ghostsHome(), cfg: t ? t.cfg : cfgFor(ghosts.wantProfile()), ghostSock: t ? t.sock : '' };
+}
+const linkGrid = (t, opt) => gridJson(t, '', opt);
+async function withLinked(j) {
+  try {
+    const rows = await links.linkedRows({ where: linkWhere(), list: shownToPhone(), grid: linkGrid, taken: j.ghosts.map(g => g.slug) });
+    return rows.length ? { ...j, ghosts: [...j.ghosts, ...rows] } : j;
+  } catch (e) { log(`ghosts: the sessions that are ghosts are left out of the list: ${e.message}`); return j; }
+}
+async function linkRoutes(p, req, body, c, ip, caller) {
+  const verb = p.slice('/api/ghosts/'.length);
+  const look = verb === 'sessions' && req.method === 'GET';
+  if (!look && !(req.method === 'POST' && links.LINK_VERBS.includes(verb))) return null;
+  const where = linkWhere(), list = shownToPhone();
+  if (look) return { status: 200, json: { ok: true, sessions: await links.openLeads({ where, list, grid: linkGrid }) } };
+  const { audit } = ghostDeps(req, c, ip, caller);
+  const row = (subject, ok, output) => audit({ verb: `ghost_${verb.replace('-', '_')}`, subject, ok, output });
+  try {
+    if (caller) throw Object.assign(new Error('only the owner says which session is a ghost, from the Ghosts screen'), { status: 403 });
+    const existing = ghosts.list();
+    const g = await serialize(async () => (verb === 'link' ? links.link(body, { where, list, grid: linkGrid, existing, ensure: ghosts.ensureProject })
+      : verb === 'link-edit' ? links.editLink(body, { where, existing }) : links.unlink(body, { where })));
+    const text = verb === 'link' ? `${g.name} is a ghost: the same session, unchanged` : verb === 'link-edit' ? `${g.name} is changed` : `${g.name} is a plain session again, unchanged`;
+    row(g.slug, true, text);
+    return { status: 200, json: { ok: true, ghost: { slug: g.slug, name: g.name, color: g.color, about: g.about }, text } };
+  } catch (e) {
+    row(typeof body?.slug === 'string' ? body.slug.slice(0, 64) : '-', false, e.message);
+    return { status: e.status || 500, json: { ok: false, text: e.message || 'internal error' } };
+  }
 }
 // This machine's roster with each paired machine's after it. This machine's rows keep their order
 // and their bare slugs, so nothing a one-machine screen keyed on moves.

@@ -734,7 +734,7 @@ const SHELL = [
   './fixtures/jarvis.json', './fixtures/grid-jarvis.json', './fixtures/session-jarvis-master.json',
   './fixtures/waiting.json', './fixtures/since.json', './fixtures/asks.json',
   './fixtures/usage.json', './fixtures/status.json',
-  './fixtures/ghosts.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
+  './fixtures/ghosts.json', './fixtures/ghost-sessions.json', './fixtures/session-ghosts-steady-heron.json', './fixtures/ui-mode.json',
   './fixtures/paired.json',
   './fixtures/shots.json',
   './fixtures/connect-apps.json',

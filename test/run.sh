@@ -49395,6 +49395,38 @@ else
   skip "Ghosts across a pairing" "node missing"
 fi
 
+# ── A session as a ghost (lib/ghost-links.mjs) ──
+# test/helpers/ghost-links-check.mjs: a project's lead that is open is shown on the Ghosts screen under a name
+# of its own, and does not notice. The daemon, fleet-grid, fleet-send and fleet-ghost are the ones that ship,
+# and the session a real tmux session: photographed before, while it is a ghost and after (process, pane,
+# options, screen, every file of its project and its fleet), with its worker, another lead, Telegram and the
+# owner writing to it each time and arriving with the same words. What the list says of it has no word of its
+# conversation, which its own card does have. An entry that names the wrong project, socket or profile is not
+# listed; a session the owner closed is, as closed; a fleet that cannot be read is unknown.
+#   Watched red, one fault at a time, each turning the rows that name it: its last message on the row, the whole
+# card passed on, any profile offered, a marker left beside its fleet, a tmux option set on it, a file left in its
+# project by going back, its project found by name alone, closed ones left out, unread read as closed, the file
+# not protected from a ghost's writes, a broken file written over, and a ghost let make the link itself.
+#   Its sockets have a short folder of their own. Under the temp folder the other profile's server never
+# started (a Mac holds a socket path of 103 bytes), and "nothing of another profile is offered" passed with
+# nothing there to offer: the first row now asks that those sessions are up.
+group "Ghosts: a session that becomes a ghost does not notice, and the list has no word of its conversation"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  GLK="$(mktemp -d "$TEST_RUNS.$$.glinks.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-links-check.mjs" > "$GLK/rows" 2> "$GLK/err"
+  is "ghost-links helper exits cleanly" "0" "$?"
+  is "...without complaining"           ""  "$(head -2 "$GLK/err" | tr '\n' ' ' | sed 's/ *$//')"
+  # 38 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 38 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GLK/rows"
+  rm -rf "$GLK"
+else
+  skip "A session as a ghost" "node or tmux missing"
+fi
+
 group "a file's mtime is one epoch, under a GNU-shaped stat too"
 # bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right
 # on macOS and wrong on GNU/Linux: there `-f` is --file-system, %m is read as a second file,

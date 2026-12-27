@@ -1425,6 +1425,13 @@ const lessons = (() => {
   };
   return { roster, verb };
 })();
+// THE OPEN SESSIONS THAT CAN BECOME A GHOST (lib/ghost-links.mjs openLeads): each project's lead, with
+// its state and none of its words. Making one a ghost is the verb `link`, changing it `link-edit`, and
+// turning it back `unlink`, all by ghostVerb above; none starts or stops anything, so none takes a passkey.
+export async function getGhostSessions() {
+  if ((await ready()).mode !== 'server') return fixture('ghost-sessions.json');
+  return get('/api/ghosts/sessions');
+}
 // ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
 // The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
 // state kept in this page, so every sheet of web/ui/ghost-logins.jsx can be opened and used
