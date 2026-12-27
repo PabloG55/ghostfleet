@@ -14,7 +14,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { startRelay, LIMITS } from '../server.mjs';
+import { startRelay, parseArgs, LIMITS } from '../server.mjs';
 import { run as admin } from '../admin.mjs';
 import * as S from '../store.mjs';
 import * as P from '../../../lib/relay/protocol.mjs';
@@ -228,6 +228,27 @@ test('a link that never signs in is closed; so is a phone socket with no first f
 });
 
 // ── routing ───────────────────────────────────────────────────────────────────────────────────
+test('a machine that is held gets no link from that moment, and its own word for it; let go, it is back at once', async () => {
+  const r = await relay(), m = await enrol(r);
+  const set = (on) => S.updateDb(r.dir, (db) => { if (on) db.machines[m.id].held = new Date().toISOString(); else delete db.machines[m.id].held; });
+  // Not a second later, when the relay looks at its list anyway: a space signs in as it starts.
+  for (let i = 0; i < 3; i++) {
+    set(true);
+    await assert.rejects(signIn({ url: r.url, machine: m.id, linkKey: m.key }), { reason: 'held' });
+    set(false);
+    (await signIn({ url: r.url, machine: m.id, linkKey: m.key })).ws.close();
+  }
+  const s = await signIn({ url: r.url, machine: m.id, linkKey: m.key }), shut = new Promise((ok) => s.ws.once('close', (c) => ok(c)));
+  set(true);
+  const how = await Promise.race([shut, new Promise((ok) => setTimeout(ok, 4000, 'still open'))]);
+  assert.ok(Number.isInteger(how) && how !== 4010, `an open link is cut, and not as one that was removed: ${how}`);
+  let out = '';
+  admin(['--data', r.dir, 'list'], { env: {}, out: (x) => { out += x; } });
+  assert.match(out, /  held  /);
+  admin(['--data', r.dir, 'enable', m.id], { env: {}, out: () => {} });
+  await assert.rejects(signIn({ url: r.url, machine: m.id, linkKey: m.key }), { reason: 'held' }, 'enable is about disable');
+});
+
 test('a phone reaches a live machine and frames pass unchanged both ways; offline, unknown and disabled are one answer', async () => {
   const r = await relay();
   const m = await enrol(r);
@@ -404,6 +425,20 @@ test('over its month a machine\'s streams close and new ones are told to come ba
   // The count survives a restart.
   await r.close();
   assert.ok(S.readUsage(r.dir).bytes[m.id] >= 240000);
+});
+
+test('a machine that was taken off leaves no count of its bytes, and the others keep theirs', async () => {
+  const r = await relay({ usageFlush: 50 });
+  const gone = await enrol(r), stays = await enrol(r);
+  for (const m of [gone, stays]) { await machineLink(r, m, { echo: false }); const ph = await phone(r, m.id); ph.ws.send(crypto.randomBytes(5000)); }
+  const until = async (ok) => { for (let i = 0; i < 60 && !ok(S.readUsage(r.dir).bytes); i++) await sleep(50); return S.readUsage(r.dir).bytes; };
+  const both = await until((b) => b[gone.id] >= 5000 && b[stays.id] >= 5000);
+  assert.ok(both[gone.id] >= 5000 && both[stays.id] >= 5000, JSON.stringify(both));
+  S.updateDb(r.dir, (d) => { delete d.machines[gone.id]; });
+  const left = await until((b) => !(gone.id in b));
+  assert.deepEqual(Object.keys(left), [stays.id]);
+  assert.ok(left[stays.id] >= 5000);
+  await r.close();
 });
 
 test('sockets per address: the 17th that has shown nothing is refused, and X-Forwarded-For counts only behind a trusted proxy', async () => {
@@ -598,6 +633,35 @@ test('rotate moves the enrolment to a new key signed on the same challenge; leav
   await until('the live link to be cut', () => L.closed);
   assert.equal(r.db.machines[m.id], undefined);
   await assert.rejects(signIn({ url: r.url, machine: m.id, linkKey: k2 }), { reason: 'unknown' });
+});
+
+test('a relay that moved to another host: its machines sign in and change their key at the old address, and nobody joins at it', async () => {
+  const pair = () => crypto.generateKeyPairSync('ed25519').privateKey, key = pair(), next = pair();
+  const first = await relay(), OLD = first.url, NEW = OLD.replace('127.0.0.1', 'localhost'), here = { data: first.dir, port: first.port, url: NEW };
+  const m = await signIn({ url: OLD, kind: 'join', invite: invite(first), linkKey: key });
+  m.ws.close(); await first.close();
+
+  const alone = await relay({}, here);
+  await assert.rejects(signIn({ url: OLD, machine: m.machine, linkKey: key }), { reason: 'unknown' }, 'a relay that knows only its new address has lost it');
+  await alone.close();
+
+  const r = await relay({}, { ...here, oldUrls: [OLD] });
+  const s = await signIn({ url: OLD, kind: 'control', machine: m.machine, linkKey: key });
+  await controlCall(s, { t: 'rotate', link_pub: linkPub(next), sig: signLink(next, OLD, s.challenge) }, 'rotated');
+  s.ws.close();
+  for (const url of [OLD, NEW]) (await signIn({ url, machine: m.machine, linkKey: next })).ws.close();
+  await assert.rejects(signIn({ url: OLD, machine: m.machine, linkKey: key }), { reason: 'unknown' }, 'the key it had before');
+  const code = invite(r, 'acme-web');
+  await assert.rejects(signIn({ url: OLD, kind: 'join', invite: code, linkKey: key }), { reason: 'bad_signature' });
+  (await signIn({ url: NEW, kind: 'join', invite: code, linkKey: key })).ws.close();
+});
+
+test('the relay\'s settings: its old addresses, from the flag or the environment, and one that is no address is refused', () => {
+  const need = ['--url', 'https://relay.example/relay', '--data', '/x'];
+  assert.deepEqual(parseArgs(need, {}).oldUrls, []);
+  assert.deepEqual(parseArgs(need, { GFR_OLD_URLS: 'https://a.example/relay, https://b.example/relay' }).oldUrls, ['https://a.example/relay', 'https://b.example/relay']);
+  assert.deepEqual(parseArgs([...need, '--old-url', 'https://a.example/relay'], {}).oldUrls, ['https://a.example/relay']);
+  assert.throws(() => parseArgs(need, { GFR_OLD_URLS: 'a.example' }));
 });
 
 test('relay-admin: list, caps and remove, by id or label', async () => {

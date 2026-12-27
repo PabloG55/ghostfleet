@@ -186,7 +186,8 @@ The machine dials `wss://<pilot-host>/relay/v1/machine` and keeps one WebSocket 
 An unknown id and a bad signature get the same answer on the wire, `unknown`, so a stranger
 cannot use the answer to learn which ids exist. The relay's own log keeps the real reason.
 `disabled` is said only after a signature that verifies: only the machine can learn it is
-disabled. A phone asking for an unknown, disabled or offline machine gets the same `offline`,
+disabled. So is `held`, for a machine that may not link for the moment and asks again every 5 seconds: a
+person's space whose lost phone has not been put out yet (docs/ghosts-team.md §5). A phone asking for an unknown, disabled or offline machine gets the same `offline`,
 and `last_seen` is given only for a machine that exists and is enabled.
 
 Joining is the same exchange with `join {v: 1, invite, link_pub, sig}` in place of `auth`. The
@@ -197,7 +198,9 @@ Why this shape:
 
 - **A signature, not a shared secret.** The relay stores only public keys, so a copy of its
   database lets nobody sign in as any machine. The signed text includes the relay's URL, so a
-  signature made for one relay cannot be replayed at another.
+  signature made for one relay cannot be replayed at another. A relay that moves to a new address would
+  refuse every machine it has, with the right key, so it can be told the ones it had before
+  (`GFR_OLD_URLS`, `--old-url`): they stay good for the machines on its list, and nobody new joins at one.
 - **A WebSocket on 443.** It passes both Caddys unchanged, needs no port, and gets out through
   company proxies that allow HTTPS.
 - **The link key is not the identity key.** `link.key` only signs the machine in at the relay.
@@ -1023,6 +1026,8 @@ is 14 full days old, so 15 day files can exist at once:
 - `limit`: which limit, and for which machine or address;
 - `admin`: the verb and the machine.
 
+A machine's count of bytes for the month goes with it when it is taken off the list.
+
 Client addresses go into the log shortened to their network (/24 for IPv4, /48 for IPv6). The
 full address stays in memory, for the limits, and is never written. **Never logged:** a frame's
 bytes, a Noise message, any header other than the path, or a User-Agent. The relay cannot read
@@ -1107,6 +1112,7 @@ Proposed for phase 2:
 | the UI's bridge transport | `web/api.js` | MIT |
 | the relay: sign-in, routing, limits, the log | `ee/relay/server.mjs` | Team |
 | `relay-admin invite`, `list`, `disable`, `enable`, `remove`, `caps` | `ee/relay/admin.mjs` | Team |
+| the relay's second door: a person's space is put on the relay, held or taken off by the Team server on the same VM, over a unix socket | `ee/relay/door.mjs` | Team |
 | `install --relay`: the unit and the Caddy route | `ee/install/` | Team |
 
 The split follows the design. Everything that holds a key or decides anything is in the core.

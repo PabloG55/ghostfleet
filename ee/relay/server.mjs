@@ -85,6 +85,11 @@ export async function startRelay(opts = {}) {
   const proxies = trustedProxies(opts.trustedProxies || '');
   const trust = !!opts.trustProxy;
   let url = opts.url ? P.normalizeRelayUrl(opts.url) : null;
+  // The addresses this relay had before. The one a machine joined at is inside its signature, so a
+  // relay that moved to another host refused every machine it already had: "bad signature", with the
+  // right key. They stay good for who is enrolled, and for nobody new: a join names the present one.
+  const before = (opts.oldUrls || []).map((u) => P.normalizeRelayUrl(u));
+  const signedHere = (pub, challenge, sig) => [url, ...before].some((u) => verifyLink(pub, u, challenge, sig));
 
   let db = S.readDb(dir), dbStamp = S.stampOf(S.files(dir).db);
   let usage = S.readUsage(dir), usageDirty = false;
@@ -94,7 +99,7 @@ export async function startRelay(opts = {}) {
   let stopping = false;
 
   const capsOf = (id) => ({ ...L, ...(db.machines[id]?.caps || {}) });
-  const isOk = (id) => !!db.machines[id] && !db.machines[id].disabled;
+  const isOk = (id) => !!db.machines[id] && !db.machines[id].disabled && !db.machines[id].held;
   // One `limit` line per limit and key a minute: a client knocking at a limit is one fact, not
   // a thousand lines on a shared disk.
   function limitHit(which, fields) {
@@ -108,7 +113,7 @@ export async function startRelay(opts = {}) {
     if (st === dbStamp) return;
     try { db = S.readDb(dir); dbStamp = st; } catch (e) { process.stderr.write(`relay: ${e.message} — keeping the list it had\n`); return; }
     // A machine the admin removed or disabled is cut now, not at its next sign-in.
-    for (const [id, link] of live) if (!isOk(id)) dropLink(link, db.machines[id] ? 'disabled' : 'removed');
+    for (const [id, link] of live) if (!isOk(id)) dropLink(link, !db.machines[id] ? 'removed' : db.machines[id].disabled ? 'disabled' : 'held');
   }
   function save(fn) { const r = S.updateDb(dir, fn); db = r.db; dbStamp = S.stampOf(S.files(dir).db); return r.value; }
 
@@ -139,7 +144,11 @@ export async function startRelay(opts = {}) {
       if (link) for (const st of [...link.streams.values()]) endStream(link, st, 'limit');
     }
   }
-  function flushUsage() { if (usageDirty) { usageDirty = false; try { S.writeUsage(dir, usage); } catch {} } }
+  // A machine that was taken off leaves no count behind.
+  function flushUsage() {
+    for (const id of Object.keys(usage.bytes)) if (!db.machines[id]) { delete usage.bytes[id]; usageDirty = true; }
+    if (usageDirty) { usageDirty = false; try { S.writeUsage(dir, usage); } catch {} }
+  }
 
   // ── streams ─────────────────────────────────────────────────────────────────────────────────
   // A stream ends once, whichever side ends it, and the log line says which and why.
@@ -216,13 +225,18 @@ export async function startRelay(opts = {}) {
         const j = bin ? null : json(m);
         if (!j || j.v !== P.PROTOCOL_V) return refuse(ws, link, 'protocol', null, 'the relay speaks protocol 1');
         if (j.t === 'auth') {
+          // The list as it is now, not as it was a second ago: a space that has just been started signs
+          // in at once, and it may have been held right before (door.mjs).
+          reload();
           const id = String(j.machine || ''), rec = P.ID_RE.test(id) ? db.machines[id] : null;
           link.id = P.ID_RE.test(id) ? id : null;
           // An unknown id and a bad signature get the same answer, so a stranger learns nothing
           // about which ids exist; the log keeps which it was.
           if (!rec) return refuse(ws, link, 'unknown', 'unknown_id', 'this relay does not know this machine or its link key');
-          if (!verifyLink(rec.pub, url, challenge, j.sig)) return refuse(ws, link, 'unknown', 'bad_signature', 'this relay does not know this machine or its link key');
+          if (!signedHere(rec.pub, challenge, j.sig)) return refuse(ws, link, 'unknown', 'bad_signature', 'this relay does not know this machine or its link key');
           if (rec.disabled) return refuse(ws, link, 'disabled', null, 'this relay has disabled this machine');
+          // A word of its own: told `disabled`, a machine asks again only after a minute.
+          if (rec.held) return refuse(ws, link, 'held', null, 'this relay takes no link of this machine for the moment');
           clearTimeout(timer);
           ws.send(JSON.stringify({ t: 'ok', machine: id, label: rec.label || '' }));
           if (j.control) { link.control = true; link.state = 'control'; link.challenge = challenge; return controlTimer(); }
@@ -267,7 +281,7 @@ export async function startRelay(opts = {}) {
         if (j?.t === 'rotate') {
           // The new key signs the same challenge this link signed in with: whoever holds the old
           // key (it signed in) and the new one (this) moves the enrolment. Phones notice nothing.
-          if (!verifyLink(j.link_pub, url, link.challenge, j.sig)) { ws.send(JSON.stringify({ t: 'refused', reason: 'bad_signature' })); return; }
+          if (!signedHere(j.link_pub, link.challenge, j.sig)) { ws.send(JSON.stringify({ t: 'refused', reason: 'bad_signature' })); return; }
           save((d) => { if (d.machines[link.id]) d.machines[link.id].pub = b64u(fromB64u(j.link_pub)); });
           log.write('rotate', { machine: link.id });
           ws.send(JSON.stringify({ t: 'rotated' }));
@@ -406,18 +420,21 @@ export async function startRelay(opts = {}) {
 
 // ── the command line ────────────────────────────────────────────────────────────────────────
 const USAGE = `usage: server.mjs --url <https://host/relay> --data <dir> [--port 8791] [--bind 127.0.0.1]
-                  [--trust-proxy] [--trusted-proxies <cidr,...>] [--limits <json>]
+                  [--old-url <https://host/relay>]... [--trust-proxy] [--trusted-proxies <cidr,...>]
+                  [--limits <json>]
+--old-url is an address this relay had before: the machines that joined at it go on signing in.
 Each flag may come from the environment instead: GFR_URL, GFR_DATA, GFR_PORT, GFR_BIND,
-GFR_TRUST_PROXY=1, GFR_TRUSTED_PROXIES, GFR_LIMITS.`;
+GFR_OLD_URLS (separated by commas), GFR_TRUST_PROXY=1, GFR_TRUSTED_PROXIES, GFR_LIMITS.`;
 export function parseArgs(argv, env = process.env) {
   const o = {
-    url: env.GFR_URL || '', data: env.GFR_DATA || '', port: env.GFR_PORT ? Number(env.GFR_PORT) : 8791,
+    url: env.GFR_URL || '', oldUrls: (env.GFR_OLD_URLS || '').split(',').map((u) => u.trim()).filter(Boolean), data: env.GFR_DATA || '', port: env.GFR_PORT ? Number(env.GFR_PORT) : 8791,
     bind: env.GFR_BIND || '127.0.0.1', trustProxy: env.GFR_TRUST_PROXY === '1', trustedProxies: env.GFR_TRUSTED_PROXIES || '',
     limits: env.GFR_LIMITS ? JSON.parse(env.GFR_LIMITS) : {},
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === '--url') o.url = v();
+    else if (a === '--old-url') o.oldUrls.push(v());
     else if (a === '--data') o.data = v();
     else if (a === '--port') o.port = Number(v());
     else if (a === '--bind') o.bind = v();
@@ -429,7 +446,7 @@ export function parseArgs(argv, env = process.env) {
   }
   if (o.help) return o;
   if (!o.url) throw new Error('--url is required: the relay URL machines are given, https://<host>/relay');
-  P.normalizeRelayUrl(o.url);
+  for (const u of [o.url, ...o.oldUrls]) P.normalizeRelayUrl(u);
   if (!o.data) throw new Error('--data is required');
   if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) throw new Error('--port is a port number');
   for (const k of Object.keys(o.limits)) if (!(k in LIMITS)) throw new Error(`--limits: unknown limit ${k}`);

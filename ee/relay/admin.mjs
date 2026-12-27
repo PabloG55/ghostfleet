@@ -53,6 +53,21 @@ function findMachine(db, name) {
   throw new Error(hits.length ? `${hits.length} machines are labelled "${name}": name one by its id (relay-admin list)` : `no machine "${name}" (relay-admin list)`);
 }
 
+// One invite, stored as its hash: { code, join }, the only time either exists. `join` is '' without a
+// URL. The relay's door makes them too (door.mjs), for spaces that join on their own.
+export function makeInvite(dir, { label, url = '', client = DEFAULT_CLIENT_ORIGIN, ttl = S.INVITE_TTL, now = () => Date.now() }) {
+  const code = S.newInviteCode();
+  // Made before the invite is stored, so a URL or an origin that does not parse leaves no
+  // invite behind that nobody was shown a way to use.
+  const join = url ? joinCode({ url, invite: code, client }) : '';
+  S.updateDb(dir, (db) => {
+    // Used and expired invites are kept a day for `list`, then dropped.
+    db.invites = db.invites.filter((i) => Date.parse(i.expires) + 24 * 3600 * 1000 > now());
+    db.invites.push({ hash: S.inviteHash(code), label, created: new Date(now()).toISOString(), expires: new Date(now() + ttl).toISOString() });
+  });
+  return { code, join };
+}
+
 export function run(argv, { env = process.env, out = (s) => process.stdout.write(s + '\n'), now = () => Date.now() } = {}) {
   const args = [...argv];
   let dir = env.GFR_DATA || DEFAULT_DATA;
@@ -72,15 +87,7 @@ export function run(argv, { env = process.env, out = (s) => process.stdout.write
     const ttl = ttlH === undefined ? S.INVITE_TTL : Number(ttlH) * 3600 * 1000;
     if (!(ttl > 0 && ttl <= S.INVITE_TTL)) throw new Error('--ttl is a number of hours, at most 24');
     if (rest.length) throw new Error(`unexpected: ${rest.join(' ')}`);
-    const code = S.newInviteCode();
-    // Made before the invite is stored, so a URL or an origin that does not parse leaves no
-    // invite behind that nobody was shown a way to use.
-    const join = url ? joinCode({ url, invite: code, client }) : '';
-    S.updateDb(dir, (db) => {
-      // Used and expired invites are kept a day for `list`, then dropped.
-      db.invites = db.invites.filter((i) => Date.parse(i.expires) + 24 * 3600 * 1000 > now());
-      db.invites.push({ hash: S.inviteHash(code), label: label.trim(), created: new Date(now()).toISOString(), expires: new Date(now() + ttl).toISOString() });
-    });
+    const { code, join } = makeInvite(dir, { label: label.trim(), url, client, ttl, now });
     log().write('admin', { verb: 'invite', label: label.trim() });
     const hours = Math.round(ttl / 3600000);
     // The invite stays the first line: scripts read it there.
@@ -106,7 +113,7 @@ export function run(argv, { env = process.env, out = (s) => process.stdout.write
     for (const id of ids) {
       const m = db.machines[id];
       const gb = ((usage.bytes[id] || 0) / 2 ** 30).toFixed(2);
-      out(`${id}  ${m.label || '(no label)'}${m.disabled ? '  DISABLED' : ''}  joined ${m.created?.slice(0, 10) || '?'}  last seen ${m.last_seen?.slice(0, 16).replace('T', ' ') || 'never'}  ${gb} GB this month${m.caps ? `  caps: ${fmtCaps({ ...LIMITS, ...m.caps })}` : ''}`);
+      out(`${id}  ${m.label || '(no label)'}${m.disabled ? '  DISABLED' : ''}${m.held ? '  held' : ''}  joined ${m.created?.slice(0, 10) || '?'}  last seen ${m.last_seen?.slice(0, 16).replace('T', ' ') || 'never'}  ${gb} GB this month${m.caps ? `  caps: ${fmtCaps({ ...LIMITS, ...m.caps })}` : ''}`);
     }
     const open = db.invites.filter((i) => !i.used && Date.parse(i.expires) > now());
     for (const i of open) out(`invite  ${i.label}  expires ${i.expires.slice(0, 16).replace('T', ' ')}`);
