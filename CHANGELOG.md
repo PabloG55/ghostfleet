@@ -31,6 +31,11 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**An agent could approve a file change when the question did not fit on one line.** Only you may approve what
+another session wants to do. But in a narrow window, or with a long path, Claude's "Do you want to create ...?"
+takes two lines, and then it was not recognised: another agent's `1` said yes for you, and the question was missing
+from your list of requests. It is now read whole, however many lines it takes.
+
 **A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
 closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
