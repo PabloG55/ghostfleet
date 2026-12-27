@@ -720,6 +720,9 @@ the wordmark's place in the top bar. The lock screen shows the server's address 
 **Search on the sign-in picker.** When a connected app asks which session it may talk to, there
 is now a field above the list that filters by session or project name, project leads included.
 
+**On the sea, names come and go with a fade.** A small zoom put every session's name on the water in one frame,
+and it read as more sessions appearing.
+
 **The phone's first page is a sea.** Every project is a fleet on a night sea, its lead the big
 boat and each session a boat in the colour of what it is doing. A fleet that needs you glows,
 flares and shows its count from the whole view. Tap a fleet (or press Enter on it) and the camera

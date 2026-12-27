@@ -957,6 +957,15 @@ try {
     await key('+'); await settle(); await key('+'); await settle();
     d = await crowding();
     is(`${size}: ...zoomed in, still none touch, and the names are drawn`, 'none touch, names drawn', `${d.touch}, ${d.names ? 'names drawn' : 'no names'}`);
+    // Every name is drawn from one scale up and no flag is crowded a step closer, so each of them came
+    // in one frame. What is asked is the change on the way: a name let go of and a flag crowded out are
+    // still there in the next style, with the fade that takes them.
+    is(`${size}: ...and a name, and a crowded flag, come and go with a fade`, 'name fades, flag fades', await b.evaluate(() => {
+      const m = document.querySelector('.sea-map'), n = document.querySelector('.sea-world a.fboat[data-project="acme-api"]:not(:focus-visible):not(:hover) .fboat-name'), f = [...document.querySelectorAll('.sea-world .sea-flag:not(.crowd)')].find(x => !x.matches(':focus-visible'));
+      const fades = (el, off, on) => { if (!el || +getComputedStyle(el).opacity < 1) return 'was not drawn'; off(); const now = +getComputedStyle(el).opacity, going = el.getAnimations().some(x => x.transitionProperty === 'opacity'); on(); return now > 0 && going ? 'fades' : 'gone at once'; };
+      return `name ${fades(n, () => m.removeAttribute('data-names'), () => m.setAttribute('data-names', ''))}, flag ${fades(f, () => f.classList.add('crowd'), () => f.classList.remove('crowd'))}`;
+    }));
+    await settle();
     await key('-'); await settle(); await key('-'); await settle(); await key('-'); await settle();
     d = await crowding();
     is(`${size}: ...zoomed out, none touch either`, 'none touch', d.touch);
