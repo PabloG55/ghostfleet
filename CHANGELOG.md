@@ -169,6 +169,12 @@ after an hour of quiet. **If you had Jarvis on, it is off after this update.** T
 `fleet-jarvis enable --profile <profile>`; it gets a new home with empty logs, and the old one is left as
 it was. The installer no longer asks about it. See [Jarvis](docs/jarvis.md).
 
+**Jarvis says so when it cannot confirm that a message reached a project.** It told you your words were
+passed on also when they had only been handed over and nothing showed that the project's lead had read them,
+so a request could sit unread with nobody looking. Now it tells you that it could not confirm it and to look
+at that lead, and it does not send the words twice. The same goes for a project on a paired computer, once
+that computer has this version too.
+
 **With worker notifications off, a worker that has workers of its own is quiet too.** A phone with
 *Notify me about workers too* off, and a desktop with `popup-workers-off`, still heard any worker that had
 started a helper, on every turn it ended: up to 35 pushes in an hour on one busy computer. Now only a

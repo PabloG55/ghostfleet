@@ -1325,7 +1325,11 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // A SEND KILLED AT ITS TIME LIMIT may have typed the prompt before it died, so it is not a plain
   // "did not arrive": the app says it could not be confirmed, and leaves sending again to the person.
   const unconfirmed = undelivered && out.code === -1 && /timed out after/.test(out.text);
-  return { status: refused ? 400 : 200, json: { ok: !refused, text, ...(unconfirmed ? { unconfirmed } : {}), ...(queued ? { queued } : {}), ...(into ? { into } : {}) } };
+  //   `not_confirmed` is another thing: the send RAN and fleet-send saw no turn start, which it says
+  // on stderr with exit 0. Only for a session on the paired machine (mcp/fleet-remote.mjs), so the
+  // phone's answer is what it was.
+  const notConfirmed = !refused && !!client.agent && tool === 'fleet_send' && out.notConfirmed === true;
+  return { status: refused ? 400 : 200, json: { ok: !refused, text, ...(unconfirmed ? { unconfirmed } : {}), ...(notConfirmed ? { not_confirmed: true } : {}), ...(queued ? { queued } : {}), ...(into ? { into } : {}) } };
 }
 
 // ── reads: proxy, never reimplement (§3, one producer) ───────────────────────

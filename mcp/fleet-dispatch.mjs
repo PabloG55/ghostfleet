@@ -186,11 +186,18 @@ const combined = (e) => `${e.stdout || ''}${e.stderr || ''}`.trim() || `error: $
 // The one thing fleet-send says on stderr after a send that WORKED which the calling agent
 // has to read; the rest of its stderr is progress notes, dropped as before.
 const NO_REPLY_NOTE = /^fleet-send: note — no --reply-to\b/;
-function execPlan(p, { failed = combined } = {}) {
+// EXIT 0 IS NOT "IT ARRIVED". fleet-send also exits 0 when it pasted the words, or handed them to
+// the session's mod, and saw no turn start; it says so on stderr only. Read here by its words, so
+// jarvis-wall-check holds every place fleet-send prints them to this pattern. A caller that has to
+// tell the two apart passes `unconfirmed` (or, async, reads `notConfirmed` beside the text); every
+// other caller's answer is what it was.
+export const NOT_CONFIRMED = /^fleet-send: → .*\(warning: could not confirm submit\b/m;
+function execPlan(p, { failed = combined, unconfirmed = null } = {}) {
   const { file, argv, env, cwd } = invocation(p);
   if (p.cmd === 'fleet-send') {
     const r = spawnSync(file, argv, { encoding: 'utf8', env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     if (r.error || r.status !== 0) return failed({ stdout: r.stdout, stderr: r.stderr, message: r.error?.message || `fleet-send exited ${r.status}` });
+    if (unconfirmed && NOT_CONFIRMED.test(r.stderr || '')) return unconfirmed();
     const note = (r.stderr || '').split('\n').filter(l => NO_REPLY_NOTE.test(l)).map(l => `${l}\n`).join('');
     return `${r.stdout || ''}${note}` || '(no output)';
   }
@@ -205,7 +212,7 @@ function execPlan(p, { failed = combined } = {}) {
 // DID collect alongside the error, so a naive `stdout || stderr` returns a payload cut off
 // mid-value — which for JSON fails loudly at the parse, and for text does not fail at all:
 // it looks like a short answer. So it is named rather than merged into the generic path.
-//   `status: true` resolves {text, code} instead of the text alone, for the one caller that
+//   `status: true` resolves {text, code} (and notConfirmed, for a send) instead of the text alone, for the one caller that
 // has to tell a command which RAN AND FAILED from one that worked: the phone's send. Without
 // it fleet-send's exit 1 ("not delivered") came back as a string, the daemon answered 200,
 // and the phone cleared the composer over a message that never arrived. Opt-in, because
@@ -213,10 +220,10 @@ function execPlan(p, { failed = combined } = {}) {
 function execPlanAsync(p, { timeout = 0, maxBuffer = 1024 * 1024, status = false } = {}) {
   const { file, argv, env, cwd } = invocation(p);
   return new Promise((done) => {
-    const resolve = (text, code) => done(status ? { text, code } : text);
+    const resolve = (text, code, more = {}) => done(status ? { text, code, ...more } : text);
     execFile(file, argv, { encoding: 'utf8', env, cwd, timeout, maxBuffer },
       (err, stdout, stderr) => {
-        if (!err) return resolve(stdout || '(no output)', 0);
+        if (!err) return resolve(stdout || '(no output)', 0, p.cmd === 'fleet-send' && NOT_CONFIRMED.test(stderr || '') ? { notConfirmed: true } : {});
         // A killed-by-timeout child has usually printed nothing, so say what happened
         // rather than handing back an empty string that reads like success.
         if (err.killed && timeout && err.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
@@ -909,16 +916,20 @@ function tellLead(a, { me, here, away, go }) {
     const done = (out) => {
       if (out && out.isError) return out;
       recordPassed({ ts: Date.now(), heard: t.row.ts, project: key, name: label, words: a.words.trim(), done: a.done.trim() });
+      // On file as passed and not an error, both on purpose: the words may well have arrived, and
+      // an error invites a second send.
+      if (out && out.notConfirmed) return `Not confirmed: the message for ${label}'s lead was handed over, but nothing showed that it was read, so it may not have arrived. Do not send it again. Tell the owner in one line that you could not confirm it and that they should look at ${label}'s lead, and end your turn.`;
       return `Sent to ${label}'s lead, from you and not from the owner. Its answer comes back to you by itself when its turn ends. Tell the owner in one line that you passed it on, and end your turn.`;
     };
     const out = run({ session: LEAD, prompt: JS.leadMessage(a, t.row), reply_to: true });
     return out && typeof out.then === 'function' ? out.then(done) : done(out);
   };
+  const unconfirmed = () => ({ notConfirmed: true });
   if (addressOf(a.project)) return away(a.project).then(r => (r.refuse ? fail(r.refuse)
-    : send(a.project, a.project, (args) => runRemote(plan('fleet_send', { project: a.project, ...args }), me))));
+    : send(a.project, a.project, (args) => runRemote(plan('fleet_send', { project: a.project, ...args }), me, { unconfirmed }))));
   const r = here(a.project);
   if (r.refuse) return fail(r.refuse);
-  return send(r.row.sock, r.row.name, (args) => go({ project: r.row.sock, ...args }, { failed: (e) => fail(`not sent: ${combined(e)}`) }, 'fleet_send'));
+  return send(r.row.sock, r.row.name, (args) => go({ project: r.row.sock, ...args }, { failed: (e) => fail(`not sent: ${combined(e)}`), unconfirmed }, 'fleet_send'));
 }
 
 // JARVIS'S CONFIRM-LIST, at the one layer every MCP call goes through. Only when the caller
