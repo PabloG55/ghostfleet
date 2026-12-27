@@ -31417,7 +31417,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   SLK="$(mktemp -d "$TEST_RUNS.$$.look.XXXXXX")"
   node "$ROOT/test/helpers/signin-look-check.mjs" > "$SLK/out" 2> "$SLK/err"
   is "signin-look-check ran"          "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SLK/out")" -ge 34 ] && echo yes || echo "no: $(wc -l < "$SLK/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SLK/err") $(tail -3 "$SLK/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SLK/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$SLK/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SLK/err") $(tail -3 "$SLK/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$SLK/out"

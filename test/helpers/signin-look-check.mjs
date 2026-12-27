@@ -96,7 +96,7 @@ try {
     is('one that printed is', ['api-1'], await reads(look, () => say(a, 'api-1', IDLE, t + 5)));
     is('...once', [], await reads(look, () => {}));
     is('one that printed in the second it was read in is read once more, and then no more', [['api-1'], ['api-1'], []], [await reads(look, () => say(a, 'api-1', IDLE, t + 9)), await reads(look, () => {}), await reads(look, () => {})]);
-    is('another pane in front, and another process in it, are read', [['api-1'], ['api-1']], [await reads(look, () => say(a, 'api-1', IDLE, 50, { pane: '%9' })) , await reads(look, () => say(a, 'api-1', IDLE, 50, { pid: 8 }))]);
+    is('another pane in front, and another process in it, are read', [['api-1'], ['api-1']], [await reads(look, () => say(a, 'api-1', IDLE, fleets[a]['api-1'].printed, { pane: '%9' })), await reads(look, () => say(a, 'api-1', IDLE, fleets[a]['api-1'].printed, { pid: 8 }))]);
     is('a time that went backwards is another time', ['api-1'], await reads(look, () => say(a, 'api-1', IDLE, 20)));
     fs.writeFileSync(path.join(A.cfg, 'fleet', `${a}.api-1.agent`), 'codex\n');
     is('a session of another agent is not read', [], await reads(look, () => say(a, 'api-1', OUT, t + 5)));
@@ -130,6 +130,12 @@ try {
     const first = await late.ask([A], { fresh: true }); t += 9; const at = Date.now(); await late.ask([A], { fresh: true });
     is('one that ran out of time is unread, with no rows of it known', [[], [[], true], true], [asking(first), org(first), Date.now() - at < 200]); }
 
+  { t += 100; let how = 'well', out = 0; const look = mk({ patience: 200, tmux: async (sock, args) => { if (how === 'hangs') { out++; return new Promise(() => {}); }
+      return how === 'late' ? { err: { code: null }, out: '' } : args[0] === 'list-sessions' ? { err: null, out: `api-1\t%5\t7\t${E + t}\n` } : { err: null, out: OUT + `\n${args.at(-1)}\n` }; } });
+    const had = asking(await look.ask([A], { fresh: true })).length; how = 'late'; t += 3; await look.ask([A], { fresh: true }); how = 'hangs';
+    for (let i = 0; i < 5; i++) { t += 3; await look.ask([A], { fresh: true }); }
+    is('a server that hangs has one process waiting on it, however often it is asked', [1, 1], [had, out]); }
+
   // ── several panes in one process ──────────────────────────────────────────
   { t += 100; for (const s of ['api-1', 'api-2', 'docs']) say(a, s, IDLE, t - 5); const look = mk(); await look.ask([A], { fresh: true });
     const dir = path.join(A.cfg, 'fleet'), shut = accountPrivacyFile(dir, a, 'api-2'); fs.writeFileSync(shut, '');
@@ -161,13 +167,13 @@ try {
     is('a reader shown one project has the rows of that one', [['acme-api/api-1', 'toolbox/docs'], ['acme-api/api-1'], []], [asking(both), asking(one), one.stopped]);
     const many = Array.from({ length: 12 }, (_, k) => proj(`q${k}`)); for (const p of many) say(p.sock, 's1', IDLE, t - 5);
     forget(); let gap = 0, last = Date.now(); const beat = setInterval(() => { gap = Math.max(gap, Date.now() - last); last = Date.now(); }, 5);
-    await mk({ patience: 9000 }).ask(many, { fresh: true }); clearInterval(beat);
+    await mk({ patience: 9000 }).ask(many, { fresh: true }); gap = Math.max(gap, Date.now() - last); clearInterval(beat);
     let out = 0, most = 0; for (const l of calls()) { out += l.startsWith('s ') ? 1 : -1; most = Math.max(most, out); }
     is('four processes at a time at most, and more than one', [true, true], [most <= 4, most > 1]);
     is('nothing in it holds the program that asks', true, gap < 150);
     mark('slow', false); for (const p of many) gone(p.sock); gone('cf-toolbox'); gone(a); }
   { t += 100; say(a, 'api-1', IDLE, t - 5); const look = mk(), lists = async (dt, how) => { t += dt; forget(); await look.ask([A], how); return starts(l => / list/.test(l)).length; };
-    is('a screen that opens looks at once, and shares the nine seconds after that', [1, 0, 1, 1], [await lists(0, {}), await lists(5, {}), await lists(5, {}), await lists(20, {})]);
+    is('a screen that opens looks at once, however lately a push watch did, and shares the nine seconds after that', [1, 0, 1, 1, 1, 0], [await lists(0, {}), await lists(5, {}), await lists(5, {}), await lists(20, { fresh: true }), await lists(1, {}), await lists(1, {})]);
     look.due('cf-other'); const other = await lists(1, { fresh: true }); look.due(a); const mine = await lists(1, { fresh: true }); look.due(); 
     is('a write makes its own fleet due, and one that names none makes all', [0, 1, 1, 0], [other, mine, await lists(1, { fresh: true }), await lists(1, { fresh: true })]); gone(a); }
 
