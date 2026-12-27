@@ -7,7 +7,9 @@
 // The stand-in speaks the browser's own protocol over the same wire (lib/browser.mjs cdpOver) and
 // answers what the engine asks of a page: one tab, with a button in it, and any frames of another site
 // a row puts beside it, each with a session of its own as Chrome gives them. `hold` keeps an answer
-// back, for a while or for good. Every row's clock is the real one, and the rows run side by side.
+// back, for a while or for good. A request is paused in the session that turned Fetch on, the browser's own before
+// a tab's, and is answered there or not at all; a tab's session that ends lets go what it held, as Chrome's does
+// (docs/ghosts/browser.md §1). Every row's clock is the real one, and the rows run side by side.
 //
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
@@ -29,7 +31,7 @@ const SITE = 'https://shop.example.com', AD = 'https://ads.example.net';
 // ── the browser that is not one ────────────────────────────────────────────────────────────────
 class Stand {
   constructor({ frames = 0, target = {} } = {}) {
-    this.sent = []; this.answers = []; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.name = 'Save'; this.options = target.options || []; this.chosen = this.options[0];
+    this.sent = []; this.answers = []; this.fetch = new Set(); this.requests = new Map(); this.there = 'about:blank'; this.holds = []; this.n = 0; this.focused = null; this.text = 'as it was'; this.name = 'Save'; this.options = target.options || []; this.chosen = this.options[0];
     this.target = { tag: 'button', type: 'button', submits: false, password: false, otp: false, editable: false, disabled: false, connected: true, called: { attrs: ['save', 'save'], hint: '', autocomplete: '' }, ...target };
     this.sessions = new Map([['S0', { frame: 'F0', url: `${SITE}/quote`, origin: SITE }]]);
     for (let i = 1; i <= frames; i++) this.sessions.set(`S${i}`, { frame: `F${i}`, url: `${AD}/part?i=${i}`, origin: AD });
@@ -40,15 +42,35 @@ class Stand {
   hold(which, ms = never, { then = null, times = Infinity, no = '' } = {}) { this.holds.push({ which, ms, then, times, no }); return this; }
   event(method, params, sessionId) { if (this.hear) this.hear(JSON.stringify({ method, params, ...(sessionId ? { sessionId } : {}) })); }
   // A session goes: what was asked of it is never answered, as in Chrome.
-  gone(sid) { this.sessions.delete(sid); this.event('Target.detachedFromTarget', { sessionId: sid }, sid === 'S0' ? undefined : 'S0'); }
+  gone(sid) {
+    this.sessions.delete(sid); this.fetch.delete(sid);
+    for (const r of this.requests.values()) if (r.by === sid && !r.state) r.state = 'left';
+    this.event('Target.detachedFromTarget', { sessionId: sid }, sid === 'S0' ? undefined : 'S0');
+  }
+  // The window goes, as one that closes itself: its frames first, then the tab.
+  closes() { for (const sid of [...this.sessions.keys()].reverse()) this.gone(sid); this.event('Target.targetDestroyed', { targetId: 'T0' }); }
+  // Something the browser starts by itself, or a page's shared worker: a session, and an id its requests name.
+  starts(sid, type = 'shared_worker', url = `${SITE}/work.js`) {
+    this.sessions.set(sid, { frame: sid, url, origin: SITE });
+    this.event('Target.attachedToTarget', { sessionId: sid, waitingForDebugger: false, targetInfo: { type, targetId: sid, url } }, type === 'shared_worker' ? 'S0' : undefined);
+  }
+  // Our word on a paused request, good only in the session that holds it, and once.
+  word(method, p, sid) {
+    const r = this.requests.get(p.requestId);
+    if (!r || r.state || r.by !== (sid || '')) return new Error('Invalid InterceptionId.');
+    r.state = method === 'Fetch.continueRequest' ? 'sent' : 'stopped';
+    return {};
+  }
   asked(m) {
     const { id, method, params: p = {}, sessionId: sid } = m, now = Date.now();
     this.sent.push({ method, p, sid, at: now });
     const answer = (x) => {
       if (sid && !this.sessions.has(sid)) return this.hear(JSON.stringify({ id, error: { code: -32001, message: 'Session with given id not found.' } }));
-      return this.hear(JSON.stringify(x instanceof Error ? { id, error: { message: x.message } } : { id, result: x }));
+      return this.hear(JSON.stringify(x instanceof Error ? { id, error: { code: -32602, message: x.message } } : { id, result: x }));
     };
-    const h = this.holds.find((x) => x.times > 0 && x.which(method, p, sid));
+    const h = this.holds.find((x) => x.times > 0 && x.which(method, p, sid)), word = /^Fetch\.(continue|fail|fulfill)Request$/.test(method);
+    if (method === 'Fetch.enable' && !h) this.fetch.add(sid || '');
+    const said = word && !h ? this.word(method, p, sid) : null;
     let wait = 0;
     if (h) { h.times--; wait = h.ms; if (h.then) setImmediate(h.then); }
     // A page's own timer is answered when it is due, on top of whatever is kept back.
@@ -60,7 +82,7 @@ class Stand {
       if (h?.no) return answer(new Error(h.no));
       if (timer) await sleep(timer); else await new Promise(setImmediate);
       if (sid && !this.sessions.has(sid)) return;      // it went with this call unanswered
-      answer(this.reply(method, p, sid));
+      answer(said || (word ? this.word(method, p, sid) : this.reply(method, p, sid)));
     })();
   }
   reply(method, p, sid) {
@@ -72,7 +94,7 @@ class Stand {
       });
       return {};
     }
-    if (method === 'Target.getTargets') return { targetInfos: [{ type: 'page', targetId: 'T0', url: `${SITE}/quote`, title: 'Quote' }] };
+    if (method === 'Target.getTargets') return { targetInfos: this.sessions.has('S0') ? [{ type: 'page', targetId: 'T0', url: this.there, title: 'Quote' }] : [] };
     if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: s.frame, url: s.url, securityOrigin: s.origin }, childFrames: sid === 'S0' ? [...this.sessions].filter(([k]) => k !== 'S0').map(([, x]) => ({ frame: { id: x.frame, url: x.url, securityOrigin: x.origin } })) : [] } };
     if (method === 'Page.createIsolatedWorld') return { executionContextId: ++this.n };
     if (method === 'DOM.resolveNode') return { object: { objectId: `o${p.backendNodeId}` } };
@@ -99,10 +121,16 @@ class Stand {
     }
     return {};
   }
-  // A request of the page's, as Chrome pauses it. `body`: what it says of the request's body.
-  request(method, url, type = 'Fetch', sid = 'S0', body = {}) { const requestId = `r${++this.n}`; this.event('Fetch.requestPaused', { requestId, request: { url, method, ...body }, resourceType: type, frameId: this.sessions.get(sid)?.frame }, sid); return requestId; }
-  // What became of it: 'sent', 'stopped', or '' while neither.
-  became(id) { const x = this.sent.find((y) => y.p.requestId === id && /^Fetch\.(continue|fail|fulfill)Request$/.test(y.method)); return !x ? '' : x.method === 'Fetch.continueRequest' ? 'sent' : 'stopped'; }
+  // A request of the page's, as Chrome pauses it: in the browser's own session where that holds, in the sender's where
+  // only that does, and let go where neither. `body`: what it says of the request's body. `frame`: whose it says it is.
+  request(method, url, type = 'Fetch', sid = 'S0', body = {}, frame = this.sessions.get(sid)?.frame) {
+    const requestId = `r${++this.n}`, by = this.fetch.has('') ? '' : sid, held = this.fetch.has(by);
+    this.requests.set(requestId, { by, state: held ? '' : 'left' });
+    if (held) this.event('Fetch.requestPaused', { requestId, request: { url, method, ...body }, resourceType: type, frameId: frame }, by || undefined);
+    return requestId;
+  }
+  // What became of it: 'sent', 'stopped', 'left' with nobody's word, or '' while it is held.
+  became(id) { return this.requests.get(id)?.state ?? ''; }
   inputs() { return this.sent.filter((x) => /^Input\.dispatch/.test(x.method)).map((x) => x.p.type); }
 }
 let made = 0;
@@ -114,7 +142,9 @@ async function engine(o = {}) {
   const check = async (r) => { asked.push(r); return o.check ? o.check(r) : { verdict: 'allow' }; };
   const gb = new GhostBrowser({ dir, state: path.join(dir, 'state'), ports: [1], check, signins: async () => ({ signins: [] }), fill: async () => ({ ok: false }), find: () => ({ ok: true, path: '/not/a/browser' }) });
   gb.startPiped = async () => { gb.b = { cdp: cdpOver(stand.wire, 30000), pid: 0, child: null, tree: { kill() {} }, via: 'pipe' }; };
+  o.first?.(stand, gb);
   const why = await gb.begin();
+  if (o.first && why) return { gb, stand, asked, why };
   if (why) throw new Error(why);
   for (let i = 0; i < 100 && gb.sessions.size < stand.sessions.size; i++) await sleep(5);
   await Promise.all(gb.armed.values());
@@ -577,13 +607,12 @@ const after = (e, ...plan) => e.stand.hold(released, 0, { times: 1, then: () => 
 const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f() && Date.now() - t0 < ms) await sleep(20); return f(); };
 const lands = (stand, url) => { stand.event('Page.frameNavigated', { frame: { id: 'F0', url } }, 'S0'); setTimeout(() => stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'), 200); };
 const order = (e, path = '/order', ...more) => e.stand.request('POST', `${SITE}${path}`, ...more);
-const starts = (stand, sid) => stand.sessions.set(sid, { frame: sid, url: `${SITE}/work.js`, origin: SITE });      // a shared worker: a session of its own, and of no page
 for (const ms of [2000, 3000]) {
   for (const [what, o, sid] of [['the page itself, from a timer', {}, 'S0'], ['a worker of no page', {}, 'W1'], ['a frame of another site than the button\'s', { frames: 2 }, 'S2']]) {
     row(async () => {
       const e = await engine({ ...o, check: held });
       let id = '';
-      if (sid === 'W1') starts(e.stand, sid);
+      if (sid === 'W1') e.stand.starts(sid);      // a shared worker: a session of its own, and of no page
       after(e, [ms, () => { id = order(e, '/order', 'Fetch', sid); }]);
       const r = await e.press();
       await until(() => id && e.stand.became(id));
@@ -886,40 +915,212 @@ for (const how of ['the ghost closes it', 'it is lost']) {
        [false, true, '', true], [gone, how === 'it is lost' ? true : at > 0 && at < closing, threw, LATER.test(`${r.text} ${later.text}`)]);
   });
 }
+// ── whoever sent it can be gone ──────────────────────────────────────────────────────────────────
+// A window that sends something and closes itself, or a frame taken out of the page: Chrome pauses such a write
+// before the tab's end is heard of, or after. Held in the browser's own session, it is there either way.
+const FATE = /could not be stopped: the browser was not holding it any more, so it may have reached the site/;
 for (const [ms, when] of [[1500, 'after the press was answered'], [300, 'in its first second']]) {
+  for (const [yes, end] of [[false, 'it is stopped, and said to be'], [true, 'on a yes it goes, once']]) {
+    row(async () => {
+      let answer, threw = '';
+      const e = await engine({ frames: 1, check: (x) => (x.sent ? new Promise((r) => { answer = () => r(yes ? { verdict: 'allow' } : held(x)); }) : { verdict: 'allow' }) });
+      process.on('unhandledRejection', (x) => { threw = String(x); });
+      let id = '';
+      after(e, [ms, () => { id = order(e, '/order', 'Fetch', 'S1'); }]);
+      const press = e.press();
+      await until(() => answer);
+      e.stand.closes();
+      await sleep(50);
+      const kept = e.stand.became(id);
+      answer();
+      const said = `${(await press).text} ${(await e.press('tabs', {})).text}`;
+      is(`a window closes while its write is being asked about, ${when}: it is kept back all the same, and ${end}`,
+         ['', yes ? 'sent' : 'stopped', 1, '', !yes, false], [kept, e.stand.became(id), e.sents().length, threw, /stopped before it left/.test(said), FATE.test(said)]);
+    });
+  }
+}
+for (const [what, goes, sid, frame] of [['a window that closes itself', (e) => e.stand.closes(), 'S0', 'F0'], ['a frame of another site that is taken out of the page', (e) => e.stand.gone('S1'), 'S1', 'F1']]) {
+  for (const [ms, when] of [[300, 'in the press\'s first second'], [1500, 'after the press was answered']]) {
+    row(async () => {
+      const each = await Promise.all([false, true].map(async (first) => {
+        const e = await engine({ frames: 1, check: held });
+        let id = '';
+        after(e, [ms, () => { if (first) goes(e); id = order(e, '/order', 'Ping', sid, {}, frame); if (!first) goes(e); }]);
+        const r = await e.press();
+        await until(() => id && e.stand.became(id));
+        const said = `${r.text} ${(await e.press('tabs', {})).text}`;
+        return [e.stand.became(id), e.sents().map((x) => [x.target.name, x.origin, x.sent.url]), (said.match(/stopped before it left/g) || []).length, FATE.test(said)];
+      }));
+      is(`${what} in the same breath as it sends, ${when}, the write heard of before its end and after: asked about by the button, its site and where it goes, stopped, and said once`,
+         [0, 1].map(() => ['stopped', [['Save', SITE, `${SITE}/order`]], 1, false]), each);
+    });
+  }
   row(async () => {
-    // Chrome lets go what a tab held back when the tab goes: measured in a real one, and no answer of ours stops it.
-    let no, threw = '';
-    const e = await engine({ frames: 1, check: (x) => (x.sent ? new Promise((r) => { no = () => r(held(x)); }) : { verdict: 'allow' }) });
-    process.on('unhandledRejection', (x) => { threw = String(x); });
+    const e = await engine({ frames: 1, check: held });
+    order(e, '/collect', 'Ping', sid);
     let id = '';
-    after(e, [ms, () => { id = order(e, '/order', 'Fetch', 'S1'); }]);
-    const press = e.press();
-    await until(() => no);
-    e.stand.gone('S1'); e.stand.gone('S0'); e.stand.event('Target.targetDestroyed', { targetId: 'T0' });
-    await sleep(50); no();
-    const said = `${(await press).text} ${(await e.press('tabs', {})).text}`;
-    is(`the page closes its tab while its write is being asked about, ${when}: nothing of ours lets it through, nothing throws, and it is said that it may have reached the site, never that it was stopped`,
-       [false, '', true, false], [e.stand.sent.some((x) => x.method === 'Fetch.continueRequest' && x.p.requestId === id), threw, /after your click on button "Save", closed while it was being asked about\. The browser lets such a write go, so it may have reached the site/.test(said), /stopped before it left/.test(said)]);
+    after(e, [1500, () => { goes(e); id = order(e, '/collect', 'Ping', sid, {}, frame); }]);
+    await e.press();
+    await until(() => id && e.stand.became(id));
+    is(`… and what ${what} was sending by itself before the press, sent once more as it goes: let through, and nobody is asked`, ['sent', 0], [e.stand.became(id), e.sents().length]);
   });
 }
+row(async () => {
+  const said = await Promise.all([['Invalid InterceptionId.'], ['Fetch domain is not enabled']].map(async ([no]) => {
+    const e = await engine({ check: held });
+    e.stand.hold((m) => m === 'Fetch.failRequest', 0, { no });
+    after(e, [1500, () => order(e)]);
+    await e.press();
+    await sleep(700);
+    const { text } = await e.press('tabs', {});
+    return [LATER.test(text), FATE.test(text)];
+  }));
+  is('a write that went with its page before it could be stopped never left, and is said to be stopped. One the browser was not holding at all may have left, and the ghost is told that and never that it was stopped', [[true, false], [false, true]], said);
+});
+
+// ── whose a request is ───────────────────────────────────────────────────────────────────────────
+// It comes with the id of a frame or of a worker, and no session. What cannot be told is asked about.
+row(async () => {
+  const each = await Promise.all([['F77', 'a frame nobody has heard of'], ['', 'no frame at all'], ['F0', 'the page']].map(async ([frame]) => {
+    const e = await engine({ check: held });
+    order(e, '/alive');
+    let id = '';
+    after(e, [1500, () => { id = order(e, '/alive', 'Fetch', 'S0', {}, frame); }]);
+    await e.press();
+    await until(() => id && e.stand.became(id));
+    return [e.stand.became(id), e.sents().length];
+  }));
+  is('a write to where the page keeps itself alive, from a frame nobody has heard of, and from none at all: asked about, never taken for the page\'s own. From the page itself it goes', [['stopped', 1], ['stopped', 1], ['sent', 0]], each);
+});
+row(async () => {
+  const each = await Promise.all([['Page.frameAttached', 'S0'], ['Page.frameNavigated', 'S1']].map(async ([m, sid]) => {
+    const e = await engine({ frames: 1, check: held });
+    e.stand.event(m, m === 'Page.frameAttached' ? { frameId: 'F5', parentFrameId: 'F0' } : { frame: { id: 'F5', parentId: 'F1', url: `${AD}/in` } }, sid);
+    order(e, '/alive');
+    const ids = [];
+    after(e, [1500, () => ids.push(order(e, '/alive', 'Fetch', 'S0', {}, 'F5'))], [1700, () => ids.push(order(e, '/order', 'Fetch', 'S0', {}, 'F5'))]);
+    await e.press();
+    await until(() => ids.length === 2 && e.stand.became(ids[1]));
+    return [ids.map((x) => e.stand.became(x)), e.sents().length];
+  }));
+  is('a frame inside the page, and one inside another site\'s frame: what the page was sending by itself goes from there too, and an order is asked about', [0, 1].map(() => [['sent', 'stopped'], 1]), each);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [];
+  e.stand.starts('W1'); e.stand.starts('W2');
+  // Chrome attaches one worker to several sessions, and one of them ending is not the worker's end.
+  e.stand.sessions.set('W1b', { frame: 'W1', url: `${SITE}/work.js`, origin: SITE });
+  e.stand.event('Target.attachedToTarget', { sessionId: 'W1b', waitingForDebugger: false, targetInfo: { type: 'shared_worker', targetId: 'W1', url: `${SITE}/work.js` } }, 'S0');
+  order(e, '/sync', 'Fetch', 'W1');
+  e.stand.gone('W1b');
+  after(e, [1500, () => ids.push(order(e, '/sync', 'Fetch', 'W1'))], [1700, () => ids.push(order(e, '/sync', 'Fetch', 'W2'))], [1900, () => ids.push(order(e, '/sync'))]);
+  await e.press();
+  await until(() => ids.length === 3 && e.stand.became(ids[2]));
+  is('a worker of no page: what it was sending by itself goes, and the same from another worker or from the page is asked about', [['sent', 'stopped', 'stopped'], 1], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+
+// ── the first request of a tab ───────────────────────────────────────────────────────────────────
+const tabOpens = (stand, id, url = `${SITE}/new`) => { stand.sessions.set(id, { frame: id, url, origin: SITE }); stand.event('Target.attachedToTarget', { sessionId: id, waitingForDebugger: true, targetInfo: { type: 'page', targetId: id, url, title: '' } }); };
+row(async () => {
+  const e = await engine({ check: held }), ids = [], seen = [];
+  after(e, [1500, () => { ids.push(order(e, '/order', 'Document', 'S0', {}, 'T7'), e.stand.request('GET', `${SITE}/new`, 'Document', 'S0', {}, 'T8')); }],
+    [1700, () => { seen.push(...ids.map((x) => e.stand.became(x))); tabOpens(e.stand, 'T7'); }]);
+  await e.press();
+  await until(() => ids.length && e.stand.became(ids[0]));
+  is('a form that sends to a new tab, its write heard of before the tab is: kept back, then asked about once and stopped. A read is not kept', [['', 'sent'], 'stopped', 1], [seen, e.stand.became(ids[0]), e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ check: held });
+  order(e, '/alive');
+  let id = '', kept;
+  after(e, [1500, () => { id = order(e, '/alive', 'Fetch', 'S0', {}, 'F6'); }], [1800, () => { kept = e.stand.became(id); e.stand.event('Page.frameAttached', { frameId: 'F6', parentFrameId: 'F0' }, 'S0'); }]);
+  await e.press();
+  await until(() => kept === '' && e.stand.became(id));
+  is('… and a frame heard of 0.3 s after its first write, which is one the page sends by itself: kept back until then, and let through', ['', 'sent', 0], [kept, e.stand.became(id), e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ frames: 1, check: held }), FLEET = 'http://127.0.0.1:1/api/ghosts';
+  const get = (url, type, sid, frame) => e.stand.request('GET', url, type, sid, {}, frame), last = () => { const { page, top } = e.gb.refused.at(-1); return [page, top]; };
+  const main = get(FLEET, 'Document', 'S0'), a = last(), inner = get(FLEET, 'Document', 'S1'), b = last(), part = get(FLEET, 'Image', 'S0'), c = last();
+  const early = get(FLEET, 'Document', 'S0', 'T7'), kept = e.stand.became(early);
+  tabOpens(e.stand, 'T7'); await sleep(50);
+  is('a place no page of a ghost\'s may go: refused in the page, in a frame of another site, as a part of the page, and as the first a new tab asks for, each put down to the right tab, and as that tab\'s own page or not',
+     [['stopped', ['T0', true]], ['stopped', ['T0', false]], ['stopped', ['T0', false]], ['', 'stopped', ['T7', true]]], [[e.stand.became(main), a], [e.stand.became(inner), b], [e.stand.became(part), c], [kept, e.stand.became(early), last()]]);
+});
+row(async () => {
+  const e = await engine({ check: held }), ids = [], get = (url, frame) => ids.push(e.stand.request('GET', url, 'Script', 'S0', {}, frame));
+  e.stand.starts('U1', 'browser_ui', 'chrome://omnibox-popup.top-chrome/'); e.stand.starts('U2', 'service_worker', 'chrome-extension://aaaa/bg.js');
+  after(e, [1500, () => { get('chrome://omnibox-popup.top-chrome/a.js', 'U1'); get('chrome-extension://aaaa/lib.js', 'U2'); ids.push(order(e, '/sync', 'Fetch', 'U2')); get('chrome://tab-search.top-chrome/b.js', 'U3'); get('chrome-extension://aaaa/lib.js', 'F0'); }],
+    [1700, () => e.stand.starts('U3', 'browser_ui', 'chrome://tab-search.top-chrome/')]);
+  await e.press();
+  await until(() => ids.length === 5 && e.stand.became(ids[3]));
+  is('what the browser starts by itself (its own bars, a built-in extension\'s worker) is let be, heard of before its first request or after. A page that asks for the same is refused', [['sent', 'sent', 'sent', 'sent', 'stopped'], 0], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+
+row(async () => {
+  // Chrome calls a tab's own page by the tab's id, and its first write can come while the engine is still asking.
+  const e = await engine({ check: held }), ids = [];
+  e.stand.hold((m, p, sid) => m === 'Page.getFrameTree' && sid === 'T7', 0, { no: 'not yet' });
+  tabOpens(e.stand, 'T7'); await sleep(50);
+  order(e, '/alive', 'Fetch', 'S0', {}, 'T7');
+  after(e, [1500, () => ids.push(order(e, '/alive', 'Fetch', 'S0', {}, 'T7'))], [1700, () => ids.push(order(e, '/order', 'Fetch', 'S0', {}, 'T7'))]);
+  await e.press();
+  await until(() => ids.length === 2 && e.stand.became(ids[1]));
+  is('a tab whose frames could not be read is still known by its own id: what it was sending by itself goes, and an order is asked about', [['sent', 'stopped'], 1], [ids.map((x) => e.stand.became(x)), e.sents().length]);
+});
+row(async () => {
+  const e = await engine({ check: held });
+  e.gb.killAll = () => {};
+  let id = '', kept = null;
+  after(e, [1500, () => { id = order(e, '/order', 'Fetch', 'S0', {}, 'F9'); }]);
+  await e.press();
+  await until(() => id);
+  kept = e.stand.became(id);
+  await e.gb.stop();
+  const closing = e.stand.sent.findIndex((x) => x.method === 'Browser.close'), at = e.stand.sent.findIndex((x) => x.p.requestId === id);
+  await sleep(1100);
+  is('the browser closes while a write waits for whose it is: it is stopped before that, nobody is asked about it, and nothing of that browser is kept', ['', 'stopped', true, 0, 0], [kept, e.stand.became(id), at > 0 && at < closing, e.sents().length, e.gb.senders.size + e.gb.unheard.size]);
+});
+
+// ── no hold, no tab ──────────────────────────────────────────────────────────────────────────────
+const isHold = (m, p, sid) => m === 'Fetch.enable' && !sid;
+row(async () => {
+  const e = await engine({ first: (stand, gb) => { stand.hold(isHold, 0, { no: 'not here' }); gb.killAll = () => {}; } });
+  const opened = await e.gb.call('open', { url: 'https://shop.example.com/quote' });
+  is('the browser cannot hold what its tabs send: it is not started, no page is opened, and it is said', [true, true, false, null, 0],
+     [/the browser did not start: .*not here/.test(e.why), !!opened.isError, e.stand.sent.some((x) => x.method === 'Page.navigate'), e.gb.b, e.gb.pages.size]);
+});
+row(async () => {
+  const e = await engine(), at = (f) => e.stand.sent.findIndex(f), holds = () => e.stand.sent.filter((x) => x.method === 'Fetch.enable').map((x) => x.sid || 'the browser');
+  const first = at((x) => x.method === 'Fetch.enable') < at((x) => x.method === 'Target.setAutoAttach'), once = holds();
+  e.gb.guarded = false;
+  const no = await e.gb.attach('T0').then(() => '', (x) => x.message);
+  is('it is one hold, the browser\'s own, turned on before any tab is reached; and with it off no tab is used', [true, ['the browser'], 'what the browser sends could not be guarded'], [first, once, no]);
+});
+row(async () => {
+  const e = await engine();
+  e.gb.killAll = () => {};
+  const n = e.stand.sent.length;
+  e.stand.fetch.clear(); e.stand.closed();
+  const held0 = [e.gb.guarded, e.gb.pages.size];
+  await e.press('signins', {}); await e.gb.call('tree', {});
+  const again = e.stand.sent.slice(n).filter((x) => /^(Fetch\.enable|Page\.navigate|Target\.setAutoAttach)$/.test(x.method)).map((x) => x.method);
+  is('the browser\'s session drops: no tab of it is left to use, and the browser started next holds before it reaches one', [[false, 0], ['Fetch.enable', 'Target.setAutoAttach', 'Target.setAutoAttach']], [held0, again]);
+});
+row(async () => {
+  const each = await Promise.all([`${SITE}/quote`, 'about:blank', 'chrome://newtab/'].map(async (there) => {
+    const e = await engine({ first: (stand) => { stand.there = there; } });
+    await sleep(50);
+    return e.stand.sent.filter((x) => x.method === 'Page.navigate').map((x) => [x.sid, x.p.url]);
+  }));
+  is('a page that was there before the hold sends past it, so it is loaded again. A blank one, and one of the browser\'s own, are left', [[['S0', `${SITE}/quote`]], [], []], each);
+});
 row(async () => {
   const e = await engine({ check: held });
   after(e, [2000, () => order(e)]);
   await e.press();
   await until(() => e.asked.some((x) => x.did?.stopped));
   is('the owner is told of it as of one stopped in the press\'s own time', [[{ method: 'POST', where: `${SITE}/order` }], 'held'], [e.did()?.stopped, e.did()?.stop]);
-});
-
-row(async () => {
-  // The answer has come, and the tab goes before the browser has said that the write is stopped.
-  const e = await engine({ frames: 1, check: held });
-  e.stand.hold((m) => m === 'Fetch.failRequest', 300, { times: 1, then: () => { e.stand.gone('S1'); } });
-  after(e, [1500, () => order(e, '/order', 'Fetch', 'S1')]);
-  await e.press();
-  await sleep(1000);
-  const { text } = await e.press('tabs', {});
-  is('… nor when it closes after the answer, as the write is being stopped', [true, false], [/may have reached the site/.test(text), /stopped before it left/.test(text)]);
 });
 
 // ── a page that went somewhere after it was read ─────────────────────────────────────────────────

@@ -1079,37 +1079,73 @@ try {
       is('one address for everything, as JSON, as a form and as a form of parts: what the page had said there by itself arrives again, an order said there after the press does not, and is asked about', [3, 3, 0, ['submit']],
          [o0 && 3, all.filter((b) => /Status|heartbeat/.test(b)).length, all.filter((b) => /order/i.test(b)).length, hAll?.acts?.[0]?.reasons]);
       await settle();
-      // KNOWN TO LEAVE, AND NOT FINE: a window that sends and closes itself takes its write with it (docs/ghosts/
-      // browser.md §1). How many got out is in the row's name and not in what it wants, since the window's end
-      // races with the browser's. WHOEVER CLOSES THIS: want 0 of `out` to arrive, and each to be asked about.
-      //   IN TWO FORMS: closed in the same breath, and closed while the question is open, which is answered 1.5 s
-      // late here (this server takes milliseconds) so that it is.
-      const out = [], before = gbx.paused, check = gbx.check;
-      let seen = 0;
-      gbx.paused = function (p, ...x) { if (p.request?.method === 'POST' && /\/transfer-do$/.test(p.request.url)) seen++; return before.call(this, p, ...x); };
-      for (const [closes, late, shut] of [['fetch', 1500, 0], ['beacon', 1500, 0], ['fetch', 200, 0], ['beacon', 200, 0], ['fetch', 1500, 200], ['beacon', 1500, 200], ['fetch', 1500, 2000], ['beacon', 1500, 2000]]) {
-        gbx.check = async (x) => { if (shut === 200 && x.sent) await pause(1500); return check(x); };
-        await tool('open', { url: `${BANK}/press?late=${late}&closes=${closes}&shut=${shut}` });
-        await tool('click', { ref: await fresh(/button "Another window"/) });
-        for (let n = 0; n < 50 && gbx.order.length < 2; n++) await pause(50);
-        await tool('focus', { tab: gbx.order.length });
+      // WHOEVER SENT IT CAN BE GONE (docs/ghosts/browser.md §1): each way a page has to send something and be gone at
+      // once, on the stub's /gone, by a fetch with keepalive, a beacon and a fetchLater, which outlive it. `slow`: the
+      // question is kept open for 1.5 s, so that the window closes while it is.
+      const check = gbx.check, gone = async (way, how, { shut = 0, late = 0, slow = false } = {}) => {
+        gbx.check = async (x) => { if (slow && x.sent) await pause(1500); return check(x); };
+        await tool('open', { url: `${BANK}/gone?way=${way}&how=${how}&shut=${shut}&late=${late}` });
+        if (way === 'self') {
+          await tool('click', { ref: await fresh(/button "Another window"/) });
+          for (let n = 0; n < 50 && gbx.order.length < 2; n++) await pause(50);
+          await tool('focus', { tab: gbx.order.length });
+        }
         let ref = null;
-        for (let n = 0; n < 40 && !(ref = await fresh(/button "Confirm later"/)); n++) await pause(50);
-        const n0 = got(), s0 = seen, from = presses.length, r = await tool('click', { ref });
+        for (let n = 0; n < 40 && !(ref = await fresh(/button "Put away"/)); n++) await pause(50);
+        const n0 = got(), from = presses.length, r = await tool('click', { ref });
         for (let n = 0; n < 100 && gbx.order.length > 1; n++) await pause(50);
-        await pause(500);
-        const said = `${r.text} ${(await tool('tabs')).text}`;
-        out.push({ shut, arrived: got() - n0, seen: seen - s0, asked: presses.slice(from).filter((x) => x.req?.sent).length, tabs: gbx.order.length, stopped: /stopped before it left/.test(said), may: /may have reached the site/.test(said) });
+        for (let n = 0; late && n < 40 && !presses.slice(from).some((x) => x.req?.sent); n++) await pause(50);
+        await pause(300);
+        const said = `${r.text} ${(await tool('tabs')).text}`, h = (await waiting())?.acts?.[0], to = presses.slice(from).find((x) => x.req?.sent)?.req.sent.url;
+        const out = { arrived: got() - n0, asked: presses.slice(from).filter((x) => x.req?.sent).length, tabs: gbx.order.length, stopped: /stopped before it left/.test(said), may: /may have reached the site/.test(said),
+          to, card: h ? [h.name, h.origin, h.sent?.method, h.sent?.path].join(' ').toLowerCase() : null };
+        gbx.check = check;
         await settle();
+        return out;
+      };
+      const V = (await gbx.b.cdp.send('Browser.getVersion')).product, OTHER = `http://localhost:${new URL(BANK).port}`;
+      const WAYS = [['(a) a window that closes itself in the same breath', 'self', ['fetch', 'beacon', 'later']], ['(a) … 1.5 s after the press, past its answer', 'self', ['fetch', 'beacon'], { late: 1500 }],
+        ['(a) … 0.2 s after its write, while that is being asked about', 'self', ['fetch', 'beacon'], { shut: 200, slow: true }], ['(a) … 2 s after its write', 'self', ['fetch'], { shut: 2000 }],
+        ['(b) a frame of another site, taken out of the page at once', 'frame', ['fetch', 'beacon', 'later'], {}, OTHER], ['(c) a worker, ended 0.6 s after', 'worker', ['fetch'], { shut: 600 }],
+        ['(d) a page that goes to another site at once', 'site', ['fetch', 'beacon']], ['(d) a page that sends its own form at once', 'form', ['fetch', 'beacon']],
+        ['(e) a window closed at once by the page that opened it', 'opener', ['fetch', 'beacon', 'later']]];
+      for (const [what, way, hows, more = {}, to = BANK] of WAYS) {
+        const all = [];
+        for (const how of hows) all.push(await gone(way, how, more));
+        is(`${what} (${V}; ${hows.join(', ')}): asked about once, by the button, its site and where it goes; stopped, and said to be; and the stub received none`,
+           hows.map(() => ({ arrived: 0, asked: 1, tabs: 1, stopped: true, may: false, to: `${to}/transfer-do`, card: `put away ${BANK} post /transfer-do` })), all);
       }
-      delete gbx.paused; gbx.check = check;
-      const V = (await gbx.b.cdp.send('Browser.getVersion')).product, at0 = out.filter((x) => !x.shut), open = out.filter((x) => x.shut === 200), sum = (k, of = at0) => of.reduce((n, x) => n + x[k], 0);
-      is(`KNOWN TO LEAVE, a hole of its own (${V}): of 4 writes by a window that closes itself in the same breath, ${sum('arrived')} reached the stub, ${sum('seen')} came to the engine and ${sum('asked')} were asked about. What it never does is say that one which left was stopped`,
-         at0.map(() => [1, false]), at0.map((x) => [x.tabs, x.arrived > 0 && x.stopped]));
-      is(`KNOWN TO LEAVE, the same hole: of 2 writes by a window that closes itself while they are being asked about, ${sum('arrived', open)} reached the stub. The ghost is told that such a write may have reached the site, never that it was stopped`,
-         open.map(() => [1, 1, true, false]), open.map((x) => [x.tabs, x.asked, x.may || !x.arrived, x.arrived > 0 && x.stopped]));
-      is('a window that closes itself 2 s after its write: asked about and stopped before it closes, and the stub received none', [[0, 1, 1, true], [0, 1, 1, true]],
-         out.filter((x) => x.shut === 2000).map((x) => [x.arrived, x.asked, x.tabs, x.stopped]));
+      const cut = await gone('worker', 'fetch');
+      is('(c) a worker ended in the same breath as it sends: the stub receives nothing, and the ghost is not told that it may have', [0, false], [cut.arrived, cut.may]);
+      // THE OTHER WAY ROUND: the same, let through by the guard when it is asked about them (the data switch is off).
+      await post('guard', { slug: HERON, switches: { data: false } });
+      const went = [];
+      for (const [way, how, more] of [['self', 'fetch'], ['self', 'beacon'], ['self', 'later'], ['self', 'beacon', { shut: 200, slow: true }], ['frame', 'beacon'], ['worker', 'fetch', { shut: 600 }], ['site', 'fetch'], ['form', 'beacon'], ['opener', 'fetch'], ['opener', 'beacon']]) {
+        const x = await gone(way, how, more);
+        went.push([way, how, x.asked, x.arrived, x.tabs, x.stopped || x.may]);
+      }
+      await post('guard', { slug: HERON, switches: { data: true } });
+      is('…and each of those ways let through when it is asked about: the stub receives it once (and the page\'s own form beside it), and the window has closed',
+         [['self', 'fetch', 1, 1, 1, false], ['self', 'beacon', 1, 1, 1, false], ['self', 'later', 1, 1, 1, false], ['self', 'beacon', 1, 1, 1, false], ['frame', 'beacon', 1, 1, 1, false], ['worker', 'fetch', 1, 1, 1, false], ['site', 'fetch', 1, 1, 1, false], ['form', 'beacon', 1, 2, 1, false], ['opener', 'fetch', 1, 1, 1, false], ['opener', 'beacon', 1, 1, 1, false]], went);
+      // A SIGN-IN IN A WINDOW THAT CLOSES ITSELF, from beginning to end: the window opens, takes the username, the
+      // password and the code, sends its analytics as it closes, and the page that opened it hears that it is signed in.
+      const mw = presses.length, lw = posts('/login'), kw = posts('/login/code'), aw = posts('/collect');
+      await tool('open', { url: `${BANK}/window` });
+      await tool('click', { ref: await fresh(/button "Sign in with a window"/) });
+      for (let n = 0; n < 50 && gbx.order.length < 2; n++) await pause(50);
+      await tool('focus', { tab: 2 });
+      await gbx.call('wait', { text: 'Sign in to the portal', timeout: 15 });
+      const tw = (await tool('tree')).text, gw = await tool('password', { signin: SE, ref: refOf(tw, /textbox "Password"/), username_ref: refOf(tw, /textbox "Username"/) });
+      const sw = await tool('click', { ref: refOf(tw, /button "Sign in"/) });
+      await gbx.call('wait', { text: 'Enter the code', timeout: 15 });
+      const cw = (await tool('tree')).text, fw = await tool('code', { signin: SE, ref: refOf(cw, /textbox "Code"/) });
+      const vw = await tool('click', { ref: refOf(cw, /button "Verify"/) });
+      for (let n = 0; n < 60 && (gbx.order.length > 1 || posts('/collect') === aw); n++) await pause(50);
+      const inW = (await tool('tree')).text;
+      is('a sign-in in a window that closes itself: password and code go in, each submit is let through as the sign-in\'s, the stub receives one POST of each and the analytics sent as it closes, nobody is asked, and the page that opened it says it is signed in',
+         [['filled', 'filled'], [false, false], ['allow signin', 'allow signin'], [1, 1, 1], 0, null, 1, true],
+         [[gw.text, fw.text], [sw.error, /stopped|may have reached/.test(vw.text)], ['Sign in', 'Verify'].map((n) => `${last(n).verdict} ${last(n).by}`), [posts('/login') - lw, posts('/login/code') - kw, posts('/collect') - aw], presses.slice(mw).filter((x) => x.req?.sent).length, await waiting(), gbx.order.length, /Signed in, in its window/.test(inW)]);
+      await settle();
       const nC = got();
       await tool('open', { url: `${BANK}/press` });
       const p5 = await tool('click', { ref: await fresh(/link "Next"/) });

@@ -103,10 +103,15 @@ the background, or a next page that sends by itself a little after it has come: 
 since the press had been answered by then. A press is as quick as before, and is now watched for ten seconds:
 what comes of it in that time waits for you as it would have at once, and the ghost is told with its next
 answer. What you had allowed goes without a second question, and what the page was already sending by itself, to
-keep you signed in say, is left alone. The first of something new on a page may cost you one question more. A
-window that sends something and closes itself at once still gets it out without your yes, as before. What else
+keep you signed in say, is left alone. The first of something new on a page may cost you one question more. What
 can still go unasked is listed in [the browser's limits](docs/ghosts/browser.md). And a ghost no longer says
 that nothing on the page changed when the page had gone somewhere else.
+
+**And what a window sends as it closes.** A pop-up that sent something and closed itself got it out without your
+yes, and so did a part of a page that was taken away as it sent, or a window closed by the page that opened it.
+Now it waits for you like the rest, and the question still names the button, the site and where it was going,
+though the window has gone. Say yes and it goes, once; say no and it never left. Signing in through a window that
+closes itself works as before, with no question more.
 
 **A ghost that uses your computer does it in fewer turns.** It can now fill the fields of a window, press the
 button and read what came in one call, up to 8 steps, where each was a turn of its own; and after a press it

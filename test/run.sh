@@ -48177,8 +48177,23 @@ fi
 # writes watched (1), or the watch ended before they press (1). A late write opening the window again (1). What is
 # said: the press (1) or the next answer (2) not waiting for the question, or for good (2), nothing said (26), said
 # twice (1), lost with the browser (3), the owner not told (1). A write not stopped as the browser goes (1), or let
-# through after (2); one whose tab closed said to be stopped (3), or before the browser has said that it is (1). And a
+# through after (2). And a
 # page that went somewhere after it was read said not to have changed (1), or not said to be on its way (1).
+#   AND WHAT SENT IT CAN BE GONE. Each tab's own session held its requests, and one that ends lets them go: a window
+# that sent something and closed itself got it out with nobody asked. The browser's session holds them all now (guard),
+# and the stand-in does as Chrome does: a paused request is answered in the session that holds it, or not at all, and
+# goes when that session ends. So a request comes with the id of a frame or a worker and no session, and whose it is
+# is looked up (whose). 21 of the 172 rows are red on the engine before. Taken out: the hold (127), our word given in the
+# hold's own session (83), the hold coming before any tab is reached (2), a browser refused that cannot hold (1), a tab
+# refused while nothing holds (1), that forgotten with a browser that went (1), a second hold in each tab (2), a page
+# from before the hold loaded again (1), but not a blank one (2) or the browser's own (1). Whose it is: the tab's own
+# id (1), its main frame (25), a frame inside it (2) and inside another site's (1), another site's frame (2), a worker
+# of no page (2), each worker's own list (1) kept until its last session ends (1), a window (1) or a frame (1) still
+# known when it has gone. A sender not known: waited for (4), but not for good (1), nor for a read (1); stopped if the
+# browser goes meanwhile (3); asked about (1) and never taken for the page (1). The browser's own let be (1), heard of
+# late too (1), and a page never taken for that (101). A refused place put down to its tab (1), and as that tab's page
+# only in its main frame (1), whatever that is called (1). And a write that went with its page said to be stopped (1),
+# one the browser was not holding never (1), and nothing of a browser that went kept (1).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
@@ -48186,7 +48201,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 151 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 172 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -48483,10 +48498,14 @@ fi
 # asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
 # keep-alive every 3 s and analytics from before the press all arrive; and at one address for everything, bodies as
 # Chrome gives them (JSON, a form, a form of parts, a beacon's blob) are told apart by what they name.
-#   KNOWN TO LEAVE: a window that sends and closes itself takes its write with it, in the same breath
-# or while the question is open. Their rows say how many got out, and want only that none of those is said to have
-# been stopped; one that closes 2 s after its write is held.
-# 107 rows with no browser here (the engine's are one skip), 147 with.
+#   WHOEVER SENT IT CAN BE GONE (docs/ghosts/browser.md §1): a window that closes itself, in the same breath and
+# later, a frame taken out of the page, a worker ended, a page that goes to another site or sends its own form, and
+# a window closed by the page that opened it; by a fetch with keepalive, a beacon and a fetchLater. Asked about once
+# each, by the button, its site and where it goes, and the stub received none; let through, it receives each once.
+# Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
+# 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
+#   And a sign-in in a window that closes itself, from beginning to end.
+# 107 rows with no browser here (the engine's are one skip), 156 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"

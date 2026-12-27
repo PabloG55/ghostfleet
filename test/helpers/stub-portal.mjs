@@ -89,11 +89,17 @@
 //                  the page has sent to by itself: ones() keeps each body). "Look again" sends no order. With
 //                  ?alive=<ms> the page keeps itself alive that often (POST /alive), and sends its analytics as it
 //                  loads and 2.5 s after "Look again" (POST /collect), and says so if one is refused.
-//                  "Another window" opens this page again in a tab of its own, which with ?closes=beacon or
-//                  =fetch (keepalive) sends from "Confirm later" and closes itself: in the same breath, or ?shut= ms after.
 //                  Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
+//   /gone?way=     "Put away" POSTs to /transfer-do, ?late= ms after, and what sent it is gone at once, or ?shut= ms
+//                  after: its own window ("Another window" opens the page again in one) closes itself (self); a frame
+//                  of the other site is taken out of the page (frame); a worker is ended (worker); the page goes to
+//                  the other site (site), or sends its own form, a second POST there (form); or a window it opened is
+//                  the one that sends, and is closed by it (opener). ?how= is what it sends by: a fetch with keepalive
+//                  (fetch, if not said), a beacon, or fetchLater (later)
+//   /window        a sign-in in a window: "Sign in with a window" opens /login in one of its own, and /inside, once
+//                  there, sends its analytics (POST /collect), tells this page, and closes itself
 //   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story
 //                  the shapes of the forms people fill: test/helpers/stub-forms.mjs says what each is
 //   /apply/…, /hard
@@ -236,7 +242,8 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
     }
     if (u.pathname === '/inside') {
       if (!sessions.has(cookie(req, 'session'))) return go('/login');
-      return send(200, page('Inside', '<h1>Signed in as the ghost</h1><p>Your invoices are here.</p><a href="/form">Reports</a>'));
+      return send(200, page('Inside', '<h1>Signed in as the ghost</h1><p>Your invoices are here.</p><a href="/form">Reports</a>'
+        + "<script>if (window.name === 'signin' && window.opener) { navigator.sendBeacon('/collect', 'in'); window.opener.postMessage('in', location.origin); window.close(); }</script>"));
     }
     if (u.pathname === '/form' && req.method === 'GET') {
       // big: the field fills y 150-450 and the button y 500-800 of a 1280x900 page, give or take a
@@ -331,7 +338,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
         <form id="lf"><label>Quick amount <input name="amount" value="10"></label></form>
         <button type="button" id="bc">Done</button> <button type="button" id="xo">Finish</button> <button type="button" id="wk">Close</button>
         <button type="button" id="bz">Check dates</button> <button type="button" id="bt">Check times</button>
-        <button type="button" id="sl">Confirm later</button> <button type="button" id="aw">Take me on</button> <button type="button" id="on">Check it all</button> <button type="button" id="la">Look again</button> <button type="button" id="an">Another window</button>
+        <button type="button" id="sl">Confirm later</button> <button type="button" id="aw">Take me on</button> <button type="button" id="on">Check it all</button> <button type="button" id="la">Look again</button>
         <form id="nf" method="post" action="/transfer-do"><label>Payee <input name="payee" value="nav"></label></form><button type="button" id="go">Continue</button>
         <p><a href="/press/next">Next</a></p>
         <form action="/press/search" method="get"><label>Search <input name="q" value="invoices"></label><button>Search</button></form>
@@ -353,13 +360,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           const busy = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
           document.getElementById('bz').onclick = () => { busy(1500); post('/transfer-do', 'busy'); };
           document.getElementById('bt').onclick = () => { setTimeout(() => { busy(1500); post('/transfer-do', 'busy after'); }, 0); };
-          const closes = ${JSON.stringify(['beacon', 'fetch'].find((x) => x === u.searchParams.get('closes')) || '')};
-          document.getElementById('an').onclick = () => { window.open('/press' + location.search); };
-          document.getElementById('sl').onclick = () => { setTimeout(() => {
-            if (!closes) return post('/transfer-do', 'later');
-            if (closes === 'beacon') navigator.sendBeacon('/transfer-do', 'closing'); else fetch('/transfer-do', { method: 'POST', body: 'closing', keepalive: true }).catch(() => {});
-            if (${ms('shut', 0)}) setTimeout(() => window.close(), ${ms('shut', 0)}); else window.close();
-          }, ${late}); };
+          document.getElementById('sl').onclick = () => { setTimeout(() => post('/transfer-do', 'later'), ${late}); };
           document.getElementById('aw').onclick = () => { location.href = '/press/after?hold=${late}&then=${ms('then', 0)}${u.searchParams.has('own') ? '&own=1' : ''}'; };
           // The three ways a body is made, and one that a page gives as a file.
           const parts = (o) => { const f = new FormData(); for (const k in o) f.append(k, o[k]); return f; };
@@ -372,6 +373,23 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           document.getElementById('pf').onsubmit = (e) => { e.preventDefault(); out.textContent = 'Paid'; };
         </script>`));
     }
+    if (u.pathname === '/gone' || u.pathname === '/gone/part') {
+      const at = (k) => Math.max(0, Math.min(Number(u.searchParams.get(k)) || 0, 20000)), way = String(u.searchParams.get('way')), how = String(u.searchParams.get('how')).replace(/\W/g, '');
+      const write = `const write = (w) => { const to = w.location.origin + '/transfer-do'; ${how === 'beacon' ? "w.navigator.sendBeacon(to, 'gone')" : how === 'later' ? "w.fetchLater(to, { method: 'POST', body: 'gone' })" : "w.fetch(to, { method: 'POST', body: 'gone', keepalive: true }).catch(() => {})"}; };`;
+      if (u.pathname === '/gone/part') return send(200, page('Part', `<p>A part of the page</p><script>${write} onmessage = (e) => { write(window); e.source.postMessage('sent', '*'); };</script>`));
+      const then = (what) => (at('shut') ? `setTimeout(() => { ${what} }, ${at('shut')});` : what);
+      const ways = { self: `write(window); ${then('window.close();')}`, site: `write(window); location.href = ${js(`http://localhost:${server.address().port}/press/next`)};`, form: "write(window); document.getElementById('own').submit();",
+        frame: `const f = document.getElementById('part'); onmessage = () => { ${then('f.remove();')} }; f.contentWindow.postMessage('send', '*');`,
+        worker: `const w = new Worker(URL.createObjectURL(new Blob(['fetch(' + JSON.stringify(location.origin + '/transfer-do') + ', { method: "POST", body: "gone", keepalive: true }).catch(() => {}); postMessage("sent")'], { type: 'text/javascript' }))); w.onmessage = () => { ${then('w.terminate();')} };`,
+        opener: `const w = window.open('/press/next'), t = setInterval(() => { if (w.location.pathname !== '/press/next' || w.document.readyState !== 'complete') return; clearInterval(t); write(w); ${then('w.close();')} }, 20);` };
+      return send(200, page('Draft', `<h1>Your draft</h1><button type="button" id="go">Put away</button> <button type="button" id="an">Another window</button>
+        <form id="own" method="post" action="/transfer-do"><input name="own" value="form"></form>${way === 'frame' ? `<iframe id="part" title="Part" src="http://localhost:${server.address().port}/gone/part?how=${how}"></iframe>` : ''}
+        <script>${write}
+          document.getElementById('an').onclick = () => { window.open('/gone' + location.search); };
+          document.getElementById('go').onclick = () => { ${at('late') ? `setTimeout(() => { ${ways[way] || ''} }, ${at('late')});` : ways[way] || ''} };</script>`));
+    }
+    if (u.pathname === '/window') return send(200, page('Shop', `<h1>Your basket</h1><p id="out">Not signed in</p><button type="button" id="in">Sign in with a window</button>
+        <script>document.getElementById('in').onclick = () => { window.open('/login', 'signin'); }; onmessage = (e) => { if (e.origin === location.origin && e.data === 'in') document.getElementById('out').textContent = 'Signed in, in its window'; };</script>`));
     if (u.pathname === '/press/after') {
       const hold = Math.max(0, Math.min(Number(u.searchParams.get('hold')) || 0, 20000));
       const then = Math.max(0, Math.min(Number(u.searchParams.get('then')) || 0, 20000)), go = "fetch('/transfer-do', { method: 'POST', body: 'arrived' }).catch(() => {});";
