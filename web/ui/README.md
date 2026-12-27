@@ -44,6 +44,7 @@ vite, and the root vite that builds `web/screens.js`).
 | `sent.js` | whether words are in a session already, asked before they are sent there again (a request's place, a chat's Try again, the Queue): a look that cannot tell sends nothing |
 | `why.js` | why a read failed, in words, for a page that would print what was thrown |
 | `unread.jsx` | that sentence on the page it was for, with a Try again button: every page that reads uses it |
+| `late-read.jsx` | Settings shows in order, so no control moves under a finger: what stands under a panel still being read is not drawn, and one unanswered after 3 s keeps one line and unfolds when asked |
 | `drafts.js` | a draft per session, kept through leaving it, a reload and a relaunch, until a send of it succeeds |
 | `agent.js`, `assistant.jsx`, `tasks.jsx`, `resolve.js` | the one assistant: the home card, the panel, what it was asked and where it stands, and Jarvis's calls waiting on a yes |
 | `voice.js`, `voices.jsx`, `speakable.js` | hearing and speaking, the voices to choose from, and what a reply sounds like |

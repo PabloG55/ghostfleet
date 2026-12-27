@@ -1826,6 +1826,14 @@ html.kb #app { position: fixed; inset: var(--app-top, 0px) 0 auto; height: var(-
 .page.settings { max-width: 760px; }
 .settings-index { display: none; }
 .settings-body > .panel { scroll-margin-top: 20px; }
+/* SETTINGS SHOWS IN ORDER (late-read.jsx): what stands under a panel still being read is laid out and not drawn, so it
+ * takes no press, no focus and no word of a screen reader. `!important` for what says `visible` of itself (the
+ * skeleton's animation, the SMS panel's stacked words). A sheet opened from a link is drawn where it is written,
+ * among the panels, and is not one of them. */
+.settings-body > [data-reading] ~ :not(.scrim), .settings-body > [data-reading] ~ :not(.scrim) * { visibility: hidden !important; animation: none; }
+.late-read { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 44px; overflow: hidden; }
+.late-read > span { min-width: 0; color: var(--dim); font-size: 13px; line-height: 1.35; }
+.late-read > .btn { flex: none; }
 @media (min-width: 901px) {
   .page.settings { margin-inline: auto; }
   /* A choice of one word is as wide as its choices, as Connection's is beside its address: the

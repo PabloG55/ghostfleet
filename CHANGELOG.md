@@ -126,6 +126,11 @@ a project that is on the map, under its name: it used to stay over nothing once 
 Ghosts, a project's page, the Queue, held items, reviews, Status and Search printed what was thrown, such as
 "Failed to fetch". Each now says what it could not read and why, with a Try again button, and so do Stacks.
 
+**Settings no longer moves under your finger.** Saved secrets, Connected apps, Notifications and Paired machines
+each read for themselves, and each answer pushed everything under it down, so a press could land on another control.
+Now what is under a panel still being read appears once it has answered. After three seconds the page stops waiting:
+that panel keeps one line, which says how much there is when the answer comes, with a Show button.
+
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 

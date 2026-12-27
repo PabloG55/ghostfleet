@@ -40510,7 +40510,10 @@ fi
 # seconds by the page's own timer. The send and Queue rows were red on the client before, but for the calm ones, and
 # the unread rows too. The rows for the head of a window opened from the Queue were already green there: they go red
 # (64 px against 41) with the margin of `.modal header h2` taken out.
-group "phone client: a send with no answer holds nothing up, and a read that failed is said in words"
+# The Settings rows (--only settings) stand every pressable control against where it was first seen, while each panel
+# that reads for itself answers at 0.2, 1 and 5 s with none, one and six items. 52 of their 60 were red on the client
+# before, with controls moving by up to 1279 px.
+group "phone client: a send with no answer holds nothing up, a failed read is said in words, and Settings holds still"
 if command -v node >/dev/null 2>&1; then
   WFC="$(mktemp -d "$TEST_RUNS.$$.webfaults.XXXXXX")"
   node "$ROOT/test/helpers/web-faults-check.mjs" > "$WFC/out" 2> "$WFC/err"
@@ -40520,7 +40523,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "web-faults-check ran"           "0" "$wfcrc"
     is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 140 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 196 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$WFC/out"

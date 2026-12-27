@@ -381,14 +381,21 @@ export async function chatAttach({ b, is }) {
     await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy }); };
   // SETTINGS_LATE_FRAME=<ms>: Settings is drawn and its first frame held back that long, as on a
   // runner slow to draw it. A press that does not wait for its target makes no click there.
-  if (process.env.SETTINGS_LATE_FRAME) await b.evaluate((ms) => {
-    const start = Document.prototype.startViewTransition;
-    document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ms)); });
-  }, Number(process.env.SETTINGS_LATE_FRAME));
   for (const [w, h] of [[1440, 900], [1920, 1000]]) {
     await b.viewport(w, h);
     await b.evaluate(() => { location.hash = '#/p/acme-api/s/api-fix'; });
     await until(() => !document.querySelector('.page.settings'), null, 4000);
+    // A FIRST VISIT, which is the one that grows: what Settings read is kept while the app is open and shown at once on
+    // the way back, so only a fresh load of the app has nothing to show in Connected apps' place.
+    await b.evaluate(() => { window.__before = 1; location.reload(); });
+    // In demo data a fresh load stands at the lock again, and is let in as the run was at its start.
+    await until(() => { if (window.__before) return false;
+      [...document.querySelectorAll('.auth-card button')].find(x => /continue without|continuar sin/i.test(x.textContent))?.click();
+      return !!document.querySelector('.app .main') && !document.querySelector('.auth-card'); }, null, 15000);
+    if (process.env.SETTINGS_LATE_FRAME) await b.evaluate((ms) => {
+      const start = Document.prototype.startViewTransition;
+      document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ms)); });
+    }, Number(process.env.SETTINGS_LATE_FRAME));
     hold = true;
     await b.evaluate(() => { location.hash = '#/settings'; });
     const got = await until(() => document.querySelector('.main .panel') && document.querySelectorAll('.settings-index button').length > 1, null, 4000) && await settings();

@@ -24,6 +24,8 @@ import { reduced } from './motion.js';
 import { UpdateNotice } from './update.jsx';
 import { notRead } from './why.js';
 import { Unread } from './unread.jsx';
+import { useKeptReads } from './adapter.jsx';
+import { useLate, useLateRead, LateLine } from './late-read.jsx';
 
 // "Ana <verb> acme-api": the verb reads right before the subject in either language.
 const VERBS = words(['fleet_send', 'attach', 'fleet_answer', 'fleet_interrupt', 'fleet_pause', 'fleet_resume', 'fleet_wake', 'fleet_reopen',
@@ -103,8 +105,10 @@ function Toggle({ label, hint, on, busy, onChange }) {
 // two are drawn together. It is a row under the first, there while the first reads on, the way
 // iOS Settings shows a notification's options only while notifications are allowed; flipping it
 // adds and removes nothing.
-function SwitchSection({ title, part, label, icon, sub }) {
-  const [st, setSt] = useState(null);
+function SwitchSection({ title, part, label, icon, sub, late }) {
+  // What was read here last time, shown at once on the way back (adapter.jsx useKeptReads).
+  const store = useKeptReads(), key = `set.${icon}`;
+  const [st, setSt] = useState(() => store.get(key)?.data ?? null);
   const [busy, setBusy] = useState(false);
   const [subWant, setSubWant] = useState(null);
   const [subBusy, setSubBusy] = useState(false);
@@ -113,7 +117,8 @@ function SwitchSection({ title, part, label, icon, sub }) {
   // flick and a wait where the person expected one slide. It shows what was asked until the state
   // is read back, which puts it right if the change did not take.
   const [want, setWant] = useState(null);
-  const load = () => part.state().then(setSt, (e) => setSt({ ready: false, why: e.message })).finally(() => { setWant(null); setSubWant(null); });
+  const load = () => part.state().then((v) => { store.set(key, { data: v, at: Date.now() }); setSt(v); }, (e) => setSt({ ready: false, why: e.message, failed: true }))
+    .finally(() => { setWant(null); setSubWant(null); });
   useEffect(() => { load(); }, []);
   const flip = async (on) => {
     setBusy(true); setWant(on);
@@ -127,12 +132,15 @@ function SwitchSection({ title, part, label, icon, sub }) {
   };
   // A switch, or a line saying why there is none: two heights, and which one is this server's
   // is known from the last time the page was open (skeleton.jsx useRoom).
-  const room = useRoom(`set.${icon}`, st == null);
+  const wait = useLateRead(st != null, late);
+  const room = useRoom(`set.${icon}`, st == null || wait.folded);
   return (
-    <section class="panel">
+    <section class="panel" data-reading={wait.reading}>
       <h2><Icon name={icon} /> {title}</h2>
-      <div class="stack-room" ref={room.ref} style={room.style}>
-      {st == null ? <Skeleton shape="toggle" n={1} />
+      <div class="stack-room" ref={room.ref} style={wait.folded ? undefined : room.style}>
+      {wait.folded ? <LateLine answered={st != null} failed={st?.failed} onShow={wait.show}
+          say={st == null ? '' : t(st.ready === false ? 'late.pushNone' : st.on ? 'late.pushOn' : 'late.pushOff')} />
+        : st == null ? <Skeleton shape="toggle" n={1} />
         : st.ready === false ? <p class="muted">{st.why}</p>
         : <>
             <Toggle label={label} hint={st.why} on={want ?? st.on} busy={busy} onChange={flip} />
@@ -145,15 +153,18 @@ function SwitchSection({ title, part, label, icon, sub }) {
 
 // Paired machines (the phone's /api/pairs): each one's name, whether it answers, and the two
 // things to do to it. Unpairing is the only way back from a pairing, so it asks first.
-function Hosts({ part }) {
-  const { data, error, reload } = usePoll(() => part.list(), 15000, []);
+function Hosts({ part, late }) {
+  const { data, error, reload } = usePoll(() => part.list(), 15000, [], { key: 'set.hosts' });
   const [asking, setAsking] = useState('');
   const hosts = data || [];
-  const room = useRoom('set.hosts', !data && !error);
+  const wait = useLateRead(!!data || !!error, late);
+  const room = useRoom('set.hosts', (!data && !error) || wait.folded);
   return (
-    <section class="panel">
+    <section class="panel" data-reading={wait.reading}>
       <h2><Icon name="map" /> {t('settings.hosts')}</h2>
-      <div class="stack-room" ref={room.ref} style={room.style}>
+      <div class="stack-room" ref={room.ref} style={wait.folded ? undefined : room.style}>
+      {wait.folded ? <LateLine answered={!!data || !!error} failed={!data && !!error} onShow={data && !hosts.length ? null : wait.show}
+          say={hosts.length ? t('late.machines', { n: hosts.length }) : t('late.noMachines')} /> : <>
       <Unread say={notRead('read.hosts', error)} retry={reload} />
       {data && !hosts.length ? <p class="muted">{t('settings.hostsNone')}</p> : null}
       {!data && !error ? <Skeleton shape="rows" n={1} /> : null}
@@ -169,6 +180,7 @@ function Hosts({ part }) {
           </div>
         ))}
       </div>
+      </>}
       </div>
     </section>
   );
@@ -336,6 +348,7 @@ export function Settings({ rest = [] }) {
   // Ghostfleet, above, brings all of it back.
   const only = useUiMode(fleet).mode === 'ghosts';
   const body = useRef(null);
+  const late = useLate();
   return (
     <div class="page settings">
       {/* Ghosts-only has no sidebar on a desk (app.jsx), so the way back is here. */}
@@ -352,21 +365,21 @@ export function Settings({ rest = [] }) {
           </section>
           {offersMode(fleet) ? <AppMode fleet={fleet} /> : null}
           {people()}
-          {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} /> : null}
+          {fleet.secrets ? <SecretSettings part={fleet.secrets} plain={only} late={late} /> : null}
           {/* Codes by text, set up once for every ghost's sign-ins (ghost-logins.jsx SmsSettings):
               a setting of this machine's, so in Simple mode too, wherever it has ghosts. */}
           {typeof fleet.ghostVerb === 'function' ? <SmsSettings rest={rest} /> : null}
           {!fleet.connect || only ? null : fleet.connect.onComputer ? <OnComputer title={t('connect.title')} say={fleet.connect.onComputer} />
-            : <ConnectSettings part={fleet.connect} />}
+            : <ConnectSettings part={fleet.connect} late={late} />}
           {/* Workers are a Ghostfleet thing: someone who chose only their ghosts has none to be told about. */}
-          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push}
+          {s.push ? <SwitchSection title={t('settings.push')} label={t(only ? 'settings.pushGhosts' : 'settings.pushLabel')} icon="bell" part={s.push} late={late}
                                    sub={only || !s.push.setWorkers ? null : { label: t('settings.pushWorkers'), key: 'workers', set: s.push.setWorkers }} /> : null}
           {/* The update notice sits where the computer's state is shown, which Simple mode has no
               panel for: there it is a panel of its own, drawn only while there is an update to offer. */}
           {only && s.update ? <UpdateNotice part={s.update} panel /> : null}
           {only ? null : <>
             {!phones ? null : phones.onComputer ? <OnComputer title={t('pair.section')} say={phones.onComputer} /> : <PhonePair part={phones} />}
-            {s.hosts ? <Hosts part={s.hosts} /> : null}
+            {s.hosts ? <Hosts part={s.hosts} late={late} /> : null}
             {s.device ? <Device part={s.device} /> : null}
             {s.connection ? <Connection part={s.connection} /> : null}
             {s.about ? <section class="panel"><h2>{t('settings.about')}</h2><p class="muted small">{s.about()}</p>
