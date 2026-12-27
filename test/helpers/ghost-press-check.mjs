@@ -353,6 +353,13 @@ row(async () => {
      [true, true, true, true, [['late', ['/note'], ['/order']]]],
      [r.error, r.ms < MOST, /sent a POST to https:\/\/shop\.example\.com\/note: whether it may be sent was not answered in the time a press has, so it was stopped/.test(r.text) || r.text, UNSURE.test(r.text), ofSent(e)]);
 });
+row(async () => {
+  const e = await engine({ check: silent });
+  e.stand.hold(isStop, never);
+  e.stand.hold(released, 0, { times: 1, then: () => { for (let i = 0; i < 25; i++) e.stand.request('POST', `${SITE}/order`); } });
+  const r = await e.press();
+  is('twenty-five writes that may have left: the ghost is told how many, and the owner\'s record has twenty at most, so that it is never too long to be kept', [true, true, [20]], [r.error, /, a POST to \S+\/order and 22 more, and whether it left is not known/.test(r.text) || r.text, ofSent(e).map((x) => x[2].length)]);
+});
 // One that comes as the page it went to loads, past the press's window, and is answered for by nobody.
 const loadsAndSends = (e) => {
   leaves(e.stand);
