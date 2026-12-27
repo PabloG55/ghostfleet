@@ -73,7 +73,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import { ghostWaits, waitRoute, awayHosts, WAITS } from '../../web/ui/ghost-waits.js';
 import { projectChips, projectKey, countedSignIns, ghostProjects, pageProject, projectShare, readChoice, keepChoice, ALL } from '../../web/ui/queue-filter.js';
@@ -278,11 +278,9 @@ async function look(at, size, srv, rows) {
     throw e;
   }
   try {
-  // THE BYPASS NEEDS THE NETWORK DOMAIN ON. Without it Chrome takes the call, says yes and bypasses
-  // nothing: every page but the first came through the app's own service worker. A worker that does
-  // not answer for the script then leaves a page with nothing on it.
-  await b.call('Network.enable');
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  // PAST THE APP'S OWN SERVICE WORKER, or every page but the first comes through it. A worker that
+  // does not answer for the script then leaves a page with nothing on it.
+  await bypassServiceWorker(b);
   await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: PAGE });
   // What this load asked for and has not had, and what its console said, for never().

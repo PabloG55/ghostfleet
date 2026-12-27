@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -19,7 +19,7 @@ const srv = await serveDir(WEB);
 let browser;
 try {
   browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(browser);
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     localStorage.setItem('gf.base','fixtures');
     const interval=window.setInterval.bind(window);

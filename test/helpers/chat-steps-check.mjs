@@ -20,7 +20,7 @@
 // argv: [web dir] [shots dir]. With a shots dir, it photographs each screen it checks.
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -122,7 +122,7 @@ try {
   throw e;
 }
 try {
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(browser);
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // The fixture backend as it is, but for two things the page can set: `live` for a session (what
   // the turn is on, as fleet-read would say it), and the permission prompt api-fix's pane carries,

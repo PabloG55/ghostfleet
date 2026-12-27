@@ -35,6 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Authenticator, request } from './serve-client.mjs';
+import { bypassServiceWorker } from '../../lib/browser.mjs';   // this tree's own, whichever tree is under test
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.argv[2] || path.join(HERE, '..', '..'));
@@ -300,8 +301,7 @@ if (process.env.PAIR_LEAD_NO_BROWSER || !launch) {
   const until = async (fn, ms = 15000) => { const end = Date.now() + ms; do { const v = await fn().catch(() => false); if (v) return v; await sleep(120); } while (Date.now() < end); return false; };
   try {
     browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
-    await browser.call('Network.enable');
-    await browser.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassServiceWorker(browser);
     await browser.call('Page.navigate', { url: `${A.base}/#/p/${encodeURIComponent('toolbox@vm')}` });
     // The header's button, by its four labels: the master card and the tree row say "lead" too.
     const btn = () => browser.evaluate(() => [...document.querySelectorAll('button')].map(b => b.textContent.trim())

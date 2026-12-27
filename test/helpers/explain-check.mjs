@@ -34,7 +34,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,7 +55,7 @@ try {
     if (/no chrome/i.test(String(e && e.message))) { process.stdout.write('no chrome\n'); process.exit(0); }
     throw e;
   }
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(b);
   b.onEvent((m, p) => {
     if (m === 'Runtime.exceptionThrown') console.error('page threw:', ((p.exceptionDetails && (p.exceptionDetails.exception?.description || p.exceptionDetails.text)) || '').split('\n')[0]);
   });

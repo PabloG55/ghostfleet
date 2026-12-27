@@ -26,7 +26,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { request } from './serve-client.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-update-')));
@@ -151,8 +151,7 @@ try {
      [g1.check?.kind, g1.current?.version, g1.check?.latest, g1.check?.available]);
 
   browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
-  await browser.call('Network.enable');
-  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(browser);
   const view = async (width, lang) => {
     await browser.call('Emulation.setDeviceMetricsOverride', { width, height: width < 600 ? 844 : 860, deviceScaleFactor: 2, mobile: width < 600 });
     await browser.call('Page.navigate', { url: `${origin}/#/settings` });

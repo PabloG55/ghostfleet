@@ -21,7 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -70,7 +70,7 @@ try {
     throw e;
   }
   await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(b);
   await b.call('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: true });
   await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: READER });

@@ -36,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Authenticator, request } from './serve-client.mjs';
+import { bypassServiceWorker } from '../../lib/browser.mjs';   // this tree's own, whichever tree is under test
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.argv[2] || path.join(HERE, '..', '..'));
@@ -235,8 +236,7 @@ const press = (word) => browser.evaluate((w) => { [...document.querySelectorAll(
   .find(b => b.getAttribute('aria-label') === w || b.textContent.trim() === w)?.click(); }, word);
 try {
   browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
-  await browser.call('Network.enable');
-  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(browser);
 
   // A tap on the asleep card wakes it, says so while the wake is out, and opens it once it is up.
   asleep();

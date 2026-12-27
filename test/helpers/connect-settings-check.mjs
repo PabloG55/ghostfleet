@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -51,7 +51,7 @@ try {
     throw e;
   }
   await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(b);
   // The fixture's app, with its setup link as an app's deep link rather than a web page.
   //   ...and nothing installed to open it, the same on every platform: the link's own navigation is
   // held here (counted, so a row can say the tap reached the link), while the app's handler on it

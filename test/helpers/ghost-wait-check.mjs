@@ -24,7 +24,7 @@
 import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 
@@ -148,7 +148,7 @@ try {
         body: Buffer.from(api.replace(VERB, `${VERB}\n  if (window.__ghost) return window.__ghost.verb(verb, body);`)).toString('base64') }).catch(() => {});
     });
     // Past the app's own service worker, which would answer for api.js out of its cache.
-    await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassServiceWorker(b);
     await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api.js' }] });
     const until = async (fn, ...a) => { for (let i = 0; i < 160; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(50); } return null; };
     const settled = () => b.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)

@@ -14661,6 +14661,31 @@ else
   skip "no wait waits on a job it did not start" "node missing"
 fi
 
+# ── 4a10b7b2. no check goes around the service worker by itself ──────────────
+# FIVE CHECKS TESTED THROUGH THE WORKER THEY MEANT TO GO AROUND. The browser takes the bypass while
+# the target's Network domain is off, answers without an error and bypasses nothing, so a check that
+# forgot the other call looked exactly like one that had it. lib/browser.mjs bypassServiceWorker()
+# makes both, and no check writes the method's name: there is no list of files that may, because the
+# one place that does is not a check, and the group that shows the fault goes through the helper too.
+#   What is matched is the method as a string, in any quotes, wherever the call is broken over lines.
+# Prose about it, unquoted, passes. The name is put together here so this file is swept like the rest.
+#   WATCHED GOING RED: on the checks before the helper, the first row named all 30 calls in 29 files;
+# and with one raw call put back in one check, that one line.
+group "no check makes the service worker bypass call itself"
+bsw_raw="Network.setBypass""ServiceWorker"
+bsw() { grep -rnE --exclude-dir=node_modules -- "['\"\`]${bsw_raw/./[.]}['\"\`]" "$@" 2>/dev/null | cut -d: -f1,2; }
+is "every check goes around the service worker by lib/browser.mjs" "" "$(cd "$ROOT" && bsw test ee/*/test | tr '\n' ' ')"
+BSW="$(mktemp -d)"
+# ...and it can SEE one, in each spelling, or it is green by blindness
+printf '%s\n' "await b.call('$bsw_raw', { bypass: true });" "b.call(\"$bsw_raw\", on)" "ws.send(\`$bsw_raw\`, p, id)" \
+  "await b.call(" "  '$bsw_raw'," "  { bypass: true });" > "$BSW/bad-check.mjs"
+is "...and the sweep would see one, in each spelling" "1 2 3 5" "$(bsw "$BSW" | sed 's/.*://' | tr '\n' ' ' | sed 's/ $//')"
+# ...in the one place that does make it, which is what the sweep would say of a check like it
+is "...and sees the call where it is made"            "1" "$(bsw "$ROOT/lib/browser.mjs" /dev/null | grep -c . || true)"
+printf '%s\n' "await bypassServiceWorker(b);" "// $bsw_raw needs the Network domain on" "await b.call('Network.enable');" > "$BSW/bad-check.mjs"
+is "...and passes the helper, and prose"              "" "$(bsw "$BSW")"
+rm -rf "${BSW:?}"
+
 # ── 4a10b7c. the slot race finishes beside a watcher that outlives it ───────
 # The sweep above holds the shape; this holds the case. It lifts the dev-stack slots group out
 # of this file AS IT STANDS and runs it in a shell that has the real watcher running in the
@@ -35005,6 +35030,30 @@ if [ -d "$ROOT/web" ]; then
   rm -rf "$CDC"
 else
   skip "a chat's drop target" "web/ not present"
+fi
+
+# WHAT ANSWERS A CHECK THAT GOES AROUND THE SERVICE WORKER (test/helpers/past-worker-check.mjs), with a
+# worker whose answers are not the server's. The app's own worker serves the app's own files, so a check
+# that went through it saw the right page and said nothing. The bypass alone is taken and does nothing;
+# with the Network domain on first, the page a worker controls is answered by the server.
+#   WATCHED GOING RED: the helper without Network.enable (2 rows: the request and the next page), and the
+# helper that ignores its `false` (1: turned off again).
+group "a check that goes around the service worker is answered by the server"
+if command -v node >/dev/null 2>&1; then
+  PWK="$(mktemp -d "$TEST_RUNS.$$.pastworker.XXXXXX")"
+  node "$ROOT/test/helpers/past-worker-check.mjs" > "$PWK/out" 2> "$PWK/err"
+  is "past-worker-check ran"          "0" "$?"
+  is "...without complaining"         ""  "$(head -2 "$PWK/err" | tr '\n' ' ' | sed 's/ *$//')"
+  if grep -q '^#SKIP' "$PWK/out" 2>/dev/null; then skip "around the service worker" "no chrome to load the pages in"
+  else
+    is "...and produced its checks"   "13" "$(grep -c "$US" "$PWK/out" || true)"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$PWK/out"
+  fi
+  rm -rf "${PWK:?}"
+else
+  skip "around the service worker" "node missing"
 fi
 
 group "phone client: the screen holds still on a touch screen, in a real browser"

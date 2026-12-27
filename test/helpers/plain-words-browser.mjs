@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -29,7 +29,7 @@ const srv = await serveDir(WEB);
 let browser;
 try {
   browser = await launch({ width: 390, height: 844, scale: 1, mobile: true });
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(browser);
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     if (location.port === '${new URL(srv.base).port}') {

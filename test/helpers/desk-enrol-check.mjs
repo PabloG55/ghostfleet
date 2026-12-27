@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
 import * as G from '../../lib/ghost-guard.mjs';
 import { signedHeaders } from '../../lib/peers.mjs';
-import { launch } from '../../lib/browser.mjs';
+import { launch, bypassServiceWorker } from '../../lib/browser.mjs';
 import { joinCode } from '../../lib/relay/join-code.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -133,8 +133,7 @@ try {
   }
   if (browser) {
     const b = browser;
-    await b.call('Network.enable');
-    await b.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassServiceWorker(b);
     await b.call('Page.enable');
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: "try { localStorage.setItem('gf.claudeSignin.offered', '1'); } catch {}" });
     await b.call('WebAuthn.enable', { enableUI: false });

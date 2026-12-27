@@ -9,7 +9,7 @@
 //
 // The upload is the fixture backend's stand-in (api.js, gf.fixture.attach): a path that names
 // nothing, in order. What was delivered is read back from the fixture's record of each call.
-import { sleep } from '../../lib/browser.mjs';
+import { sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import { press } from './press.mjs';
 
 const DIR = '/home/you/.claude/fleet/attach/demo';
@@ -361,8 +361,7 @@ export async function chatAttach({ b, is }) {
   const off = b.onEvent((m, p) => { if (m !== 'Fetch.requestPaused') return;
     if (hold) held.push(p.requestId); else b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {}); });
   const letGo = () => { hold = false; for (const id of held.splice(0)) b.call('Fetch.continueRequest', { requestId: id }).catch(() => {}); };
-  await b.call('Network.enable');
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(b);
   await b.call('Fetch.enable', { patterns: [{ urlPattern: '*connect-apps.json*' }] });
   // what is marked, against what the page shows: the section at the top, whether it is at its end,
   // and which sections' headings are on screen
@@ -432,7 +431,7 @@ export async function chatAttach({ b, is }) {
   off(); letGo();
   await b.evaluate(() => { delete document.startViewTransition; });
   await b.call('Fetch.disable');
-  await b.call('Network.setBypassServiceWorker', { bypass: false });
+  await bypassServiceWorker(b, false);
   await b.viewport(390, 844);
   await b.evaluate(() => { location.hash = '#/settings'; });
   await until(() => !!document.querySelector('.main .panel'), null, 4000);

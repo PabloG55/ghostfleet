@@ -475,8 +475,8 @@ const lead = (over = {}) => fs.writeFileSync(`${B.cards}.lead`, JSON.stringify([
 }
 
 // ── the screen ──────────────────────────────────────────────────────────────────────
-let launch = null;
-try { ({ launch } = await import(pathToFileURL(path.join(HERE, '..', '..', 'lib', 'browser.mjs')).href)); } catch {}
+let launch = null, bypassServiceWorker = null;
+try { ({ launch, bypassServiceWorker } = await import(pathToFileURL(path.join(HERE, '..', '..', 'lib', 'browser.mjs')).href)); } catch {}
 const offlineRows = async () => {
   await stop(B);
   const v1 = await roster(), v2 = await roster();
@@ -513,8 +513,7 @@ if (process.env.GHOSTS_PAIR_NO_BROWSER || !launch) {
     await browser.evaluate(() => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))); await sleep(250); } };
   try {
     browser = await launch({ width: 1440, height: 900, scale: 1, mobile: false });
-    await browser.call('Network.enable');
-    await browser.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassServiceWorker(browser);
     await browser.call('Page.navigate', { url: `${A.origin}/#/ghosts` });
     const listed = () => browser.evaluate(() => document.querySelectorAll('.ghost-host').length === 2 && document.querySelectorAll('a.ghost-row').length >= 4);
     await until(listed, 15000);

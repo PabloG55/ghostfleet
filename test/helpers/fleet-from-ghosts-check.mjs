@@ -16,7 +16,7 @@ import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassServiceWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -49,8 +49,7 @@ try {
     else if (v) b.call('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(v)).toString('base64') }).catch(() => {});
     else b.call('Fetch.continueRequest', { requestId: p.requestId }).catch(() => {});
   });
-  await b.call('Network.enable');
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassServiceWorker(b);
   await b.call('Fetch.enable', { patterns: ['asks', 'projects', 'ui-mode'].map(f => ({ urlPattern: `*/fixtures/${f}.json*` })) });
   // The news of an address, held back for as long as a row says. Before the client's own listener: they hear it in turn.
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `addEventListener('hashchange', (e) => { const ms = window.holdNews; if (!ms) return;
