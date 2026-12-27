@@ -1573,6 +1573,9 @@ button.nav:hover { background: var(--panel2); }
 .pchip:hover { border-color: var(--cyan); }
 .pchip.on { border-color: var(--cyan); background: rgba(95,215,215,.1); color: var(--white); }
 .pchip.more { font-family: var(--sans); color: var(--dim); }
+/* A request's places while they wait (ui.jsx useStill), dimmed as every answer that waits is. */
+.tk-places .pchip[aria-disabled=true] { opacity: .45; }
+.tk-places .pchip[aria-disabled=true]:hover { border-color: var(--line); }
 .as-row.ask-row { color: var(--yellow); }
 .lane-empty { grid-column: 1 / -1; text-align: center; padding: .4em; }
 /* Under the live controls' buttons, out of their flow. */

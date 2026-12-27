@@ -9,19 +9,14 @@ import { t } from './i18n.js';
 import { Icon } from './icon.jsx';
 import { PhoneScreen, joinMeta, sessionRoute } from './phone-screen.jsx';
 import { leadFirst } from './order.js';
+import { whyRead } from './why.js';
 // A paired machine's project is `<name>@<key>` and also carries `host`: drawn as both it read
 // `acme-api@vm · vm`. The heading takes the bare name beside the host; a member's label keeps
 // the machine, because a stack can hold this machine's acme-api and the other one's.
 const memberName = (m) => joinMeta(...splitAddr(m.project), m.session);
-// WHY A READ FAILED, IN WORDS. This page printed what was thrown: "Failed to fetch", the browser's own, or an address
-// and its status, which name neither the project nor what is wrong with it. An answer with no reason in it has one by
-// its status, and no answer at all is a computer that is not there. A reason the server gave in words is kept.
-const RAW = /HTTP \d{3}|^error \d{3}$/;
-const why = e => e.status === 429 ? t('chat.slowDown') : !e.status ? t('chat.offline')
-  : !RAW.test(e.message) ? e.message : t(e.status === 400 || e.status === 404 ? 'phone.whyGone' : 'phone.whyFailed');
 // `project`: whose read it was. With no answer from the computer it is every one's, so it is said of them all.
 const unread = (e, project) => !e ? null : new Error(project && e.status
-  ? t('project.readFailed', { project: joinMeta(...splitAddr(project)), why: why(e) }) : t('phone.sessionsUnread', { why: why(e) }));
+  ? t('project.readFailed', { project: joinMeta(...splitAddr(project)), why: whyRead(e) }) : t('phone.sessionsUnread', { why: whyRead(e) }));
 const keyOf = m => JSON.stringify([m.project, m.session]);
 // A grid per project with sessions in it, which is the dearest read the daemon has, so it is
 // asked every 15 s as Search asks it, not every 5: a picker is looked at for seconds, and at 5 s

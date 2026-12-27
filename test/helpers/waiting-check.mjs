@@ -30,11 +30,8 @@ const lifted = (/export const replyText = (\(row, text\) => [^\n]*);/.exec(src) 
 let replyText = null;
 try { replyText = lifted ? eval(lifted) : null; } catch {}
 is('...and its reply is testable', 'function', typeof replyText);
-// ...and it is what the screen SENDS: a reply built one way and sent another is the same silence.
-// To the session that holds the item, which is the master unless the row names another.
-is('...and it is what the screen sends to the session that holds the item', true,
-   /act\('fleet_send', \{ project: itemProject\(r\), session, prompt: replyText\(r, said\) \}\)/.test(src)
-   && /const session = r\.session \|\| 'master'/.test(src));
+// ...and that it is what the screen SENDS, and to the session that holds the item, is asked of what arrives at the
+// server (sends-once-check.mjs, queue): this row read the call's source text, and went red when a variable was named.
 
 const L = await import(new URL('../../mods/ghostfleet/hooks/ledger.js', import.meta.url).href);
 const row = { project: 'acme-api', profile: 'work', session: 'master', id: '7', text: 'merge #12 now, or wait for the billing-svc review?',

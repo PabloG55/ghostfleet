@@ -3,10 +3,9 @@ import { STATUS, StatusMark, statusOf, Btn, SendBtn, usePoll, toast, Modal, useC
 import { useRoom } from './skeleton.jsx';
 import { Select, Popover } from './select.jsx';
 import { plainText, browserCanHear, PAUSES } from './voice.js';
-import { useAgent, talk, stop, submit, setPin, setOption, canHear, busy, unframe } from './agent.js';
+import { useAgent, talk, stop, submit, setPin, setOption, canHear, busy, unframe, visit } from './agent.js';
 import { VoicePicker } from './voices.jsx';
 import { useFleet } from './adapter.jsx';
-import { go } from './history.js';
 import { t } from './i18n.js';
 import { words } from './i18n.js';
 import { Icon } from './icon.jsx';
@@ -115,7 +114,7 @@ export function Feed({ limit, empty }) {
       {!rows.length && !S.interim ? empty : null}
       {rows.map(e => (
         <div key={e.id} class={`as-row ${e.kind}${e.bad ? ' bad' : ''}${e.ask ? ' ask-row' : ''}${e.session && e.project ? ' go' : ''}`}
-             onClick={e.session && e.project ? () => go(`/p/${encodeURIComponent(e.project)}/s/${encodeURIComponent(e.session)}`) : undefined}>
+             onClick={e.session && e.project ? () => visit(`/p/${encodeURIComponent(e.project)}/s/${encodeURIComponent(e.session)}`) : undefined}>
           {e.kind === 'me' ? <><span class="tag-me">{e.voice ? <><Icon name="mic" /> {t('settings.you')}</> : t('settings.you')}</span> {unframe(e.text)}</>
             : e.kind === 'ai' ? <><span class="tag-ai">{e.project || t('common.lead')}</span>{e.title ? <em class="tag-about"> {e.title}</em> : null} {plainText(e.text)}</>
             : <><span class="tag-ev">{e.ask ? t('as.question') : t('as.live')}</span> {e.text}</>}
@@ -144,7 +143,7 @@ function Sea({}) {
           return (
             <button key={c.name} class={`buoy c-${(STATUS[s] || STATUS.unknown).color}${c.name === S.focus ? ' on' : ''}`}
                     title={`${c.label || c.name} · ${(STATUS[s] || STATUS.unknown).label}`}
-                    onClick={() => go(`/p/${encodeURIComponent(S.target)}/s/${encodeURIComponent(c.name)}`)}>
+                    onClick={() => visit(`/p/${encodeURIComponent(S.target)}/s/${encodeURIComponent(c.name)}`)}>
               <b><StatusMark status={s} /></b><span>{c.lead ? t('common.lead') : c.name}</span>
             </button>
           );

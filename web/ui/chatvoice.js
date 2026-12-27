@@ -85,7 +85,9 @@ export function useSpeakMode({ scope, send, page, status }) {
     go('listening');
     stopSpeaking();
     const common = {
-      pauseMs: PAUSES[S.pause]?.ms ?? PAUSES.normal.ms,
+      // "Until I tap I'm done" has no pause, and a chat has no such button: its one tap turns the mode off and throws
+      // the words away, so a turn went on for the three minutes a recording lasts. The long pause ends it here.
+      pauseMs: (PAUSES[S.pause] || PAUSES.normal).ms || PAUSES.larga.ms,
       onState: (s) => { if (live(g)) go(s); },
       onError: (m) => { if (live(g)) off(m); },
       onText: (text) => {

@@ -1,10 +1,9 @@
 import { useRef, useState } from 'preact/hooks';
-import { useAgent, place, tickOff } from './agent.js';
+import { useAgent, place, tickOff, visit } from './agent.js';
 import { plainText } from './voice.js';
-import { go } from './history.js';
 import { t, locale } from './i18n.js';
 import { Icon } from './icon.jsx';
-import { useCover } from './ui.jsx';
+import { useCover, useStill } from './ui.jsx';
 import { worded } from './i18n.js';
 
 // Everything asked of the assistant and where it stands. It is beside whatever page is open, so
@@ -21,25 +20,32 @@ const STATES = worded({
 const shown = (S) => S.tasks.filter(x => !x.hidden).sort((a, b) => STATES[a.status].rank - STATES[b.status].rank || a.at - b.at);
 const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 
-function Places({ task, projects }) {
+// What the taps on a place wait on: the requests that ask for one, as they stand. One that has its place leaves
+// from over the next, whose places come up under the same finger.
+const asksOf = (list) => list.filter(x => x.status === 'ask' || x.status === 'failed').map(x => `${x.id}:${x.status}`).join(' ');
+
+//   A TAP HERE SENDS, SO IT WAITS AS AN ANSWER DOES (ui.jsx useStill): a second quick tap gave the next request a
+// place nobody had read, and one on "other…" landed on the first of the names it opens.
+function Places({ task, projects, asks }) {
   const [all, setAll] = useState(false);
+  const wait = useStill(`${asks} ${all}`), notReady = wait.still ? undefined : 'true';
   const names = (projects || []).map(p => p.name).sort((a, b) => a.localeCompare(b));
   const list = all || !task.options.length ? names : task.options;
   return (
     <div class="tk-places">
-      {list.map(n => <button key={n} class="pchip" onClick={() => place(task, n)}>{n}</button>)}
-      {task.options.length && !all ? <button class="pchip more" onClick={() => setAll(true)}>{t('task.other')}</button> : null}
+      {list.map(n => <button key={n} class="pchip" aria-disabled={notReady} onClick={() => { if (wait.take()) place(task, n); }}>{n}</button>)}
+      {task.options.length && !all ? <button class="pchip more" aria-disabled={notReady} onClick={() => { if (wait.take()) setAll(true); }}>{t('task.other')}</button> : null}
     </div>
   );
 }
 
-function Task({ task, projects }) {
+function Task({ task, projects, asks }) {
   const [open, setOpen] = useState(false);
   const st = STATES[task.status];
   const last = task.replies[task.replies.length - 1];
   const where = task.session || t('common.lead');
   const waiting = task.status === 'ask' || task.status === 'failed';
-  const goTo = () => go(`/p/${encodeURIComponent(task.project)}${task.session ? `/s/${encodeURIComponent(task.session)}` : ''}`);
+  const goTo = () => visit(`/p/${encodeURIComponent(task.project)}${task.session ? `/s/${encodeURIComponent(task.session)}` : ''}`);
   return (
     <li class={`tk c-${st.color}`}>
       <div class="tk-top">
@@ -49,7 +55,7 @@ function Task({ task, projects }) {
       </div>
       <button class="tk-title" aria-expanded={open} onClick={() => setOpen(o => !o)}>{task.title}</button>
       {task.project ? <button class="tk-place" onClick={goTo}>{task.project} · {where}</button> : null}
-      {waiting ? <><p class="tk-q">{task.error || task.question}</p><Places task={task} projects={projects} /></> : null}
+      {waiting ? <><p class="tk-q">{task.error || task.question}</p><Places task={task} projects={projects} asks={asks} /></> : null}
       {last && !open ? <p class="tk-reply">{plainText(last.text).slice(0, 110)}</p> : null}
       {open ? (
         <div class="tk-more">
@@ -64,7 +70,7 @@ function Task({ task, projects }) {
 export function TaskRail({ projects, onClose }) {
   const S = useAgent();
   const list = shown(S);
-  const replied = list.filter(x => x.status === 'replied').length;
+  const replied = list.filter(x => x.status === 'replied').length, asks = asksOf(list);
   const panel = useRef(null);
   useCover(panel);
   return (
@@ -76,7 +82,7 @@ export function TaskRail({ projects, onClose }) {
         <button class="x" aria-label={t('task.hide')} onClick={onClose}>✕</button>
       </header>
       <ul class="tk-list">
-        {list.map(x => <Task key={x.id} task={x} projects={projects} />)}
+        {list.map(x => <Task key={x.id} task={x} projects={projects} asks={asks} />)}
         {!list.length && !S.deciding.length ? <li class="tk-none muted small">{t('task.none')}</li> : null}
         {S.deciding.map(d => <li key={d.id} class="tk c-grey deciding"><span class="tk-state">{t('task.deciding')}</span><p class="tk-said">“{d.text}”</p></li>)}
       </ul>

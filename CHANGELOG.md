@@ -54,6 +54,21 @@ next card moved up into its place with its options live after 0.4 seconds. Now a
 seconds and one that moved 1.5, dimmed while it does, and so do the options in the Explain sheet, again when the
 explanation arrives over them.
 
+**A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
+when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not
+sent although the session had it, and trying again sent it a second time. Now it is looked for there first: found,
+nothing is sent and it is marked as arrived, with what the session answered since; not found, it goes once. When
+that look fails nothing is sent, and it says so. A request made, placed or ticked off while the list was being read
+is no longer undone, and "clear" takes away only the answered ones you were looking at.
+And a project clicked at the moment the page beside the list was changing did nothing; the click counts now.
+
+**The assistant leaves the page alone unless you just asked for something.** It opened any session of the last
+project that started to work, hours after your last request, in the middle of a sentence or from under a question
+that waited for you. It does so now only in the quarter of an hour after a request, and never then. On a phone, a
+session tapped in the assistant or in the requests opened behind them; they close now. And Voice mode in a chat,
+with "until I tap I'm done" chosen, waited three minutes for a button it does not have: a pause of 4.5 seconds ends
+the turn there.
+
 **A note on a review is kept, marked or not.** A note typed before Approve, Reject or a step's mark showed "Saved"
 and was gone at the next visit. It is kept now, on a computer connected to this one too once both are updated, and
 the review still counts as not reviewed until you mark it. `fleet-shots --check` prints the note beside "not

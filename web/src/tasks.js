@@ -38,6 +38,7 @@ const title = (text) => {
 // session(project, name) → { messages }, grid(project) → { cards } }. `tr` is the words.
 export function createTasks(fleet, tr) {
   const open = () => load().filter(t => !t.done);
+  const where = (t) => `${t.project}\x1f${t.session || t.lead || 'master'}`;      // the session a request went to
 
   function add(d) {
     const all = load();
@@ -67,19 +68,39 @@ export function createTasks(fleet, tr) {
     const all = load();
     const t = all.find(x => x.id === tid && !x.done);
     if (!t) return null;
-    fn(t);
+    fn(t, all);
     save(all);
     return t;
   }
+  // Given again to the place it failed on its way to, it is the same request, for the same session, and may be there
+  // already: `from` goes on being when it was first sent, which is where agent.js looks from, until it is known when it
+  // went. `tried` is this time.
   const place = async (tid, project) => {
-    const t = edit(tid, (x) => Object.assign(x, { project, session: '', status: 'sending', question: '', options: [], error: '', from: now() }));
+    const t = edit(tid, (x) => {
+      const again = x.status === 'failed' && x.project === project;
+      Object.assign(x, { project, session: again ? x.session : '', status: 'sending', question: '', options: [], error: '', from: again ? x.from : now(), tried: now() });
+    });
     if (!t) throw new Error(tr('task.gone'));
     return t;
   };
-  const sent = async ({ id: tid, project, session, error }) => {
-    edit(tid, (x) => (error
-      ? Object.assign(x, { status: 'failed', error: String(error).slice(0, 300), question: tr('task.missed', { project }), options: [project] })
-      : Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session })));
+  // `from`, when the session had it already: when it arrived there, which is before this try (agent.js).
+  //   ITS ANSWERS MAY BE FILED ALREADY, under the request before it at that place, which was the last one known to have
+  // got there. What was written since it arrived is its own, and is moved.
+  const sent = async ({ id: tid, project, session, error, from }) => {
+    edit(tid, (x, all) => {
+      if (error) return Object.assign(x, { status: 'failed', error: String(error).slice(0, 300), question: tr('task.missed', { project }), options: [project] });
+      Object.assign(x, { status: x.status === 'sending' ? 'sent' : x.status, lead: session, from: from || x.tried || x.from });
+      if (!from) return x;
+      for (const y of all.filter(y => y !== x && y.project && where(y) === where(x) && y.from <= from)) {
+        const mine = y.replies.filter(r => r.ts >= from);
+        if (!mine.length) continue;
+        y.replies = y.replies.filter(r => r.ts < from);
+        x.replies = [...x.replies.filter(r => !mine.some(z => z.ts === r.ts)), ...mine].sort((a, b) => a.ts - b.ts).slice(-REPLIES);
+        if (!y.replies.length && y.status === 'replied') y.status = 'sent';
+        if (x.status === 'sent') x.status = 'replied';
+      }
+      return x;
+    });
     return { ok: true };
   };
   const done = async (tid) => {
@@ -89,43 +110,48 @@ export function createTasks(fleet, tr) {
     return { ok: true };
   };
 
+  // WHAT IS WRITTEN IS THE LIST AS IT IS NOW. Reading a place takes a while, and the list read before it was written
+  // back after it: a request made meanwhile was gone, one ticked off was back, and one just given its place asked for
+  // it again, so the next tap sent it a second time. So the list is read, changed and written in one step with no wait
+  // in it, and what a read brings is put on the requests that are there when it comes.
+  const step = (change) => { const all = load(); if (change(all)) save(all); };
+  const followed = (t) => !t.done && !!t.project && ['sent', 'working', 'need-you', 'replied'].includes(t.status) && now() - t.from < FOLLOW_S;
+
   // Each place read at most every ten seconds: agent.js asks for the list every three.
   const lastRead = new Map();
   async function watch() {
-    const all = load();
-    let changed = false;
-    for (const t of all) if (!t.done && t.status === 'sending' && now() - t.from > STUCK_S) {
-      Object.assign(t, { status: 'failed', error: tr('task.unsent'), question: '', options: [t.project] });
-      changed = true;
-    }
-    const followed = all.filter(t => !t.done && t.project && ['sent', 'working', 'need-you', 'replied'].includes(t.status) && now() - t.from < FOLLOW_S);
-    const groups = new Map();
-    for (const t of followed) {
-      const key = `${t.project}\x1f${t.session || t.lead || 'master'}`;
-      groups.set(key, [...(groups.get(key) || []), t]);
-    }
-    for (const [key, list] of groups) {
+    step((all) => {
+      const stuck = all.filter(t => !t.done && t.status === 'sending' && now() - (t.tried || t.from) > STUCK_S);
+      for (const t of stuck) Object.assign(t, { status: 'failed', error: tr('task.unsent'), question: '', options: [t.project] });
+      return stuck.length;
+    });
+    for (const key of new Set(load().filter(followed).map(where))) {
       if (Date.now() - (lastRead.get(key) || 0) < 10000) continue;
       lastRead.set(key, Date.now());
       const [project, name] = key.split('\x1f');
       let messages = [], live = '';
       try { messages = (await fleet.session(project, name)).messages || []; } catch { continue; }
       try { live = ((await fleet.grid(project)).cards || []).find(c => c.name === name)?.status || ''; } catch {}
-      for (const m of messages) {
-        if (m.role !== 'assistant' || !m.text) continue;
-        const t = [...list].sort((a, b) => a.from - b.from).filter(x => x.from <= m.ts).pop();
-        if (!t || t.replies.some(r => r.ts >= m.ts)) continue;
-        t.replies = [...t.replies, { ts: m.ts, text: String(m.text).slice(0, 4000) }].slice(-REPLIES);
-        changed = true;
-      }
-      const newest = list.reduce((a, b) => (b.from >= a.from ? b : a));
-      for (const t of list) {
-        const busy = t === newest && ['working', 'need-you'].includes(live);
-        const status = busy ? live : t.replies.length ? 'replied' : 'sent';
-        if (status !== t.status || t.live !== live) { t.status = status; t.live = live; changed = true; }
-      }
+      step((all) => {
+        const list = all.filter(t => followed(t) && where(t) === key);
+        if (!list.length) return false;
+        let changed = false;
+        for (const m of messages) {
+          if (m.role !== 'assistant' || !m.text) continue;
+          const t = [...list].sort((a, b) => a.from - b.from).filter(x => x.from <= m.ts).pop();
+          if (!t || t.replies.some(r => r.ts >= m.ts)) continue;
+          t.replies = [...t.replies, { ts: m.ts, text: String(m.text).slice(0, 4000) }].slice(-REPLIES);
+          changed = true;
+        }
+        const newest = list.reduce((a, b) => (b.from >= a.from ? b : a));
+        for (const t of list) {
+          const busy = t === newest && ['working', 'need-you'].includes(live);
+          const status = busy ? live : t.replies.length ? 'replied' : 'sent';
+          if (status !== t.status || t.live !== live) { t.status = status; t.live = live; changed = true; }
+        }
+        return changed;
+      });
     }
-    if (changed) save(all);
   }
   let watching = null;
   const tasks = async () => {

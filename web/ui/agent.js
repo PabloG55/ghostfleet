@@ -16,6 +16,9 @@ import { STATUS, statusOf } from './ui.jsx';
 import { voiceStatus, voiceBackend, listenLocal, listenBrowser, browserCanHear, speak, stopSpeaking, warmVad, PAUSES,
          unlockSpeech, voiceMissing, chooseDictation, dictationChosen } from './voice.js';
 import { command } from './resolve.js';
+import { arrivedAt, lookFailed, SKEW_S } from './sent.js';
+import { whyRead } from './why.js';
+import { typingIn } from './keys.js';
 // `t` is a task or a transcript all through this file, so the words come in as `tr`.
 import { t as tr } from './i18n.js';
 
@@ -61,6 +64,10 @@ const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn();
 const push = (e) => set({ feed: [...S.feed.slice(-60), { id: Math.random(), at: Date.now(), ...e }] });
 const projects = () => ctx?.projects || [];
 const go = (to) => ctx?.go(to);
+// A page the PERSON asked for, by a tap in the assistant or its list, or in words. At a phone's width those two are the
+// whole screen, and they stayed up over the page that was tapped for: `show` puts them away there (app.jsx), also when
+// it was the page behind them already. A page the assistant opens by itself leaves them: the talk goes on.
+export const visit = (to) => { go(to); ctx?.show?.(); };
 // The adapter, or nothing yet: a call made before bind() fails like any call to a server that is down.
 const api = new Proxy({}, { get: (_, k) => ctx?.fleet?.[k] || (() => Promise.reject(new Error(tr('agent.noServer')))) });
 
@@ -171,17 +178,37 @@ export function submit(text, voice = false) {
   const t = String(text || '').trim();
   if (t) heard(t, voice);
 }
-// A task that was waiting for a place, and the place tapped for it.
+// A task that was waiting for a place, and the place tapped for it: once, however often it is tapped. The row
+// went on asking until the list was next read, so a second tap found the same button and sent it again.
+//   FOR AS LONG AS THE LIST TAKES IT TO BE ON ITS WAY, and no longer (STUCK_S in tasks.js, and the team server's).
+// A send has no time limit, so one whose line died may never answer. The list asks again after three minutes, and
+// held until the answer, the tap on a button that looked ready did nothing: the request was never sent.
+const ON_ITS_WAY_MS = 180e3;
+const placing = new Map();     // task id -> when its last try began
 export async function place(task, project) {
+  const began = Date.now();
+  if (began - (placing.get(task.id) ?? -Infinity) < ON_ITS_WAY_MS) return;
+  placing.set(task.id, began);
+  // One that failed on its way to this same place may have got there, and only its answer was lost: it goes to the
+  // session it was for, and is looked for there from when it was first sent.
+  const before = task.status === 'failed' && task.project === project;
   try {
-    const t = await api.taskPlace(task.id, project);
+    const placed = await api.taskPlace(task.id, project), t = before ? { ...placed, session: task.session } : placed;
     setTarget(project);
-    const who = await deliver(t);
-    say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
+    set({ tasks: S.tasks.map(x => (x.id === t.id ? t : x)) });
+    const who = await deliver(t, false, before ? task.from : 0);
+    if (placing.get(task.id) === began) say(who ? tr('agent.passed', { who }) : tr('task.missed', { project }), again);
   } catch (e) { push({ kind: 'event', text: tr('agent.missed', { why: e.message }), bad: true }); }
+  finally { if (placing.get(task.id) === began) placing.delete(task.id); }
   pollTasks();
 }
-export function tickOff(id) { set({ tasks: S.tasks.filter(t => (id ? t.id !== id : t.status !== 'replied')) }); api.taskDone(id).catch(() => {}); }
+// With no id, the answered ones: the ones that are answered on this screen, each by its name. Asked of the list as
+// "every answered one", it also took one that had been answered since, with an answer nobody had read.
+export function tickOff(id) {
+  const off = id ? [id] : S.tasks.filter(t => t.status === 'replied').map(t => t.id);
+  set({ tasks: S.tasks.filter(t => !off.includes(t.id)) });
+  for (const one of off) api.taskDone(one).catch(() => {});
+}
 
 // One decision at a time, in the order things were said: each one has to see where the last went.
 let line = Promise.resolve();
@@ -191,7 +218,7 @@ function heard(text, voice) {
   push({ kind: 'me', text, voice });
   const c = command(text, projects(), context());
   if (c) {
-    if (c.go) go(c.go);
+    if (c.go) visit(c.go);
     if (c.project) setTarget(c.project, false);
     if (c.session) set({ focus: c.session });
     push({ kind: 'event', text: c.say });
@@ -233,7 +260,7 @@ async function decide(text, voice) {
   }
   if (r.action === 'go') {
     setTarget(r.project);
-    go(`/p/${encodeURIComponent(r.project)}${r.session ? `/s/${encodeURIComponent(r.session)}` : ''}`);
+    visit(`/p/${encodeURIComponent(r.project)}${r.session ? `/s/${encodeURIComponent(r.session)}` : ''}`);
     const here = tr('agent.here', { project: r.project });
     push({ kind: 'event', text: here });
     say(here, again);
@@ -258,14 +285,19 @@ async function decide(text, voice) {
 }
 
 // Sends one task. Answers who got it, or nothing if it did not get there: it stays on the list
-// either way, with what went wrong.
-async function deliver(t, quiet = false) {
+// either way, with what went wrong. `since` is when it was first sent, for one that may have arrived.
+//   Only the last try of a request says that it failed: one given up on may fail long after the next one arrived.
+const tries = new Map();       // task id -> its last try
+async function deliver(t, quiet = false, since = 0) {
+  const mine = {};
+  tries.set(t.id, mine);
   const { project, session, text, voice, context: earlier, why } = t;
   const who = session ? tr('agent.toSession', { session, project }) : tr('agent.toLead', { project });
-  if (!quiet && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
+  if (!quiet && !waitsHere() && (!ctx?.route?.session || ctx.route.project !== project)) go(`/p/${encodeURIComponent(project)}`);
   push({ kind: 'event', text: why ? tr('agent.goingWhy', { who, why }) : tr('agent.going', { who }) });
   set({ phase: 'starting', focus: session || 'master' });
   const failed = (message) => {
+    if (tries.get(t.id) !== mine) return '';
     set({ phase: 'idle' });
     push({ kind: 'event', text: message, bad: true });
     api.taskSent({ id: t.id, project, error: message }).catch(() => {});
@@ -281,14 +313,24 @@ async function deliver(t, quiet = false) {
   }
   set({ phase: 'sending' });
   try {
-    sentAt = Math.floor(Date.now() / 1000);
+    sentAt = Math.floor(Date.now() / 1000); typedAt = 0;      // the words that were being written are the ones going now
     const words = earlier ? `${tr('agent.earlier', { earlier })}\n\n${text}` : text;
-    const r = await api.act('fleet_send', { project, session: lead, prompt: frame(words, voice) });
-    if (r.queued) push({ kind: 'event', text: r.queued === 'question' ? tr('agent.queuedQ') : tr('agent.queuedTurn') });
+    let there = 0;
+    if (since) {
+      try { there = Math.floor(await arrivedAt(api, project, lead, words, { since: since - SKEW_S }, unframe)); }
+      catch (e) { return failed(lookFailed(e)); }
+    }
+    if (!there) {
+      const r = await api.act('fleet_send', { project, session: lead, prompt: frame(words, voice) });
+      if (r.queued) push({ kind: 'event', text: r.queued === 'question' ? tr('agent.queuedQ') : tr('agent.queuedTurn') });
+    }
     set({ phase: 'idle' });
-    await api.taskSent({ id: t.id, project, session: lead });
+    // When it got there, if that was before now: what was said since is its answer (tasks.js).
+    await api.taskSent({ id: t.id, project, session: lead, ...(there ? { from: there } : {}) });
     return who;
-  } catch (e) { return failed(tr('agent.missedAt', { project, why: e.message })); }
+  } catch (e) {
+    return failed(e.unconfirmed ? tr('agent.unsureAt', { project, why: e.body ? e.message : whyRead(e) }) : tr('agent.missedAt', { project, why: e.message }));
+  }
 }
 
 // ── the list, and what comes back from it ───────────────────────────────────────────────
@@ -327,6 +369,21 @@ function readNext() {
 let prev = null, sentAt = 0, lastGo = 0, loop = null, taskLoop = null;
 function resetWatch() { prev = null; }
 
+// WHEN THE PAGE MAY MOVE BY ITSELF. It follows a session that starts to work, which is the one the person just asked
+// for: within a quarter of an hour of a request, and not on any other day the project is the last one talked to. Never
+// from under a sentence: words in the box that has the focus, a terminal that has it, or a key in the last few
+// seconds. And never from under a sheet, or a session's question whose sheet was put away to be answered later.
+//   Not Jarvis's own calls that wait for a yes, once their sheet is put away: their button goes along to any page.
+const RECENT_S = 900, WRITING_MS = 5000;
+let typedAt = 0;
+const typed = () => { typedAt = Date.now(); };
+const recent = () => sentAt && Date.now() / 1000 - sentAt < RECENT_S;
+const waitsHere = () => !!document.querySelector('.scrim, .viewer, .request-return');
+function writing() {
+  const box = document.activeElement;
+  if (Date.now() - typedAt < WRITING_MS || box?.closest?.('.xterm')) return true;
+  return typingIn(box) && !/^(checkbox|radio|range|button|submit|select-one)$/.test(box.type) && !!String(box.value ?? box.textContent ?? '').trim();
+}
 async function tick() {
   if (!S.target || document.hidden) return;
   const project = S.target;
@@ -345,9 +402,9 @@ async function tick() {
       push({ kind: 'event', text: was == null ? tr('agent.opened', { name: c.name }) : c.lead ? tr('agent.leadIs', { word }) : `${c.name}: ${word}`, session: c.name, project });
       set({ focus: c.name });
       // A session the lead opened because of what this person asked is that person's.
-      if (was == null && !c.lead && !c.owner && sentAt && Date.now() / 1000 - sentAt < 900 && ctx?.fleet?.assign && ctx.me?.id) ctx.fleet.assign(project, c.name, ctx.me.id).catch(() => {});
+      if (was == null && !c.lead && !c.owner && recent() && ctx?.fleet?.assign && ctx.me?.id) ctx.fleet.assign(project, c.name, ctx.me.id).catch(() => {});
       const worth = was == null || now === 'need-you' || (now === 'working' && !c.lead);
-      if (S.follow && worth && !c.lead && Date.now() - lastGo > 3000) { lastGo = Date.now(); go(`/p/${encodeURIComponent(project)}/s/${encodeURIComponent(c.name)}`); }
+      if (S.follow && worth && !c.lead && recent() && Date.now() - lastGo > 3000 && !writing() && !waitsHere()) { lastGo = Date.now(); go(`/p/${encodeURIComponent(project)}/s/${encodeURIComponent(c.name)}`); }
     }
   }
 }
@@ -357,6 +414,7 @@ export function bind(next) {
   ctx = next;
   if (!loop) {
     loop = setInterval(tick, 2500);
+    for (const e of ['keydown', 'input']) document.addEventListener(e, typed, true);
     // Not while nobody is looking, as tick above: a read is use, and with one task open these kept
     // the phone signed in for as long as the app sat behind another.
     taskLoop = setInterval(() => { if (!document.hidden) pollTasks(); }, 3000);
@@ -365,4 +423,4 @@ export function bind(next) {
     voiceStatus(true).then(vs => { set({ vs }); if (vs.hear?.ready) warmVad(); });
   }
 }
-export function unbind() { stop(); clearInterval(loop); clearInterval(taskLoop); loop = null; heardUpTo = null; toRead = []; ctx = null; }
+export function unbind() { stop(); for (const e of ['keydown', 'input']) document.removeEventListener(e, typed, true); clearInterval(loop); clearInterval(taskLoop); loop = null; heardUpTo = null; toRead = []; ctx = null; }

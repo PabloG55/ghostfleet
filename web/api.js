@@ -1114,11 +1114,12 @@ export async function getSettings(project) {
 // the content itself is served unredacted.
 export const PAGE = 20;
 // `opts` is get()'s: { etag, signal }. Only the newest page is polled, so only it is worth
-// asking conditionally; a page reached with `before` is fetched once, when asked for.
+// asking conditionally; a page reached with `before` is fetched once, when asked for. And `limit`, for a
+// look at more of a conversation than a screen shows (web/ui/sent.js).
 export async function getSession(project, session, before = null, opts = {}) {
   if ((await ready()).mode === 'server') {
     const q = `/api/session?project=${encodeURIComponent(project || '')}&session=${encodeURIComponent(session)}` +
-              `&limit=${PAGE}` + (before ? `&before=${encodeURIComponent(before)}` : '');
+              `&limit=${opts.limit || PAGE}` + (before ? `&before=${encodeURIComponent(before)}` : '');
     return get(q, opts);
   }
   // Fixture mode paginates locally over the whole file, so the client walks the same
@@ -1139,7 +1140,7 @@ export async function getSession(project, session, before = null, opts = {}) {
   const queue = before == null ? (overlay.queue.get(session) || []).map((text, i) => ({ at: i, text })) : undefined;
   const upTo = before == null ? msgs.length : msgs.findIndex(m => String(m.ts) === String(before));
   const end = upTo < 0 ? msgs.length : upTo;
-  const start = Math.max(0, end - PAGE);
+  const start = Math.max(0, end - (opts.limit || PAGE));
   return { ...all, total: msgs.length, messages: msgs.slice(start, end),
            next_before: start > 0 ? String(msgs[start].ts) : null, ...(queue ? { queue } : {}) };
 }
