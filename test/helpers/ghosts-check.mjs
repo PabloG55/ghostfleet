@@ -2887,7 +2887,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // Its drawer is the ghosts themselves, then New ghost, the way to the projects and Settings by name: one "Ghosts" row
   // there was a tap that led only to the list. A ghost tapped opens its chat and the drawer closes.
   await browser.evaluate(() => document.querySelector('.ghost-head .ghost-menu')?.click());
-  await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3));
+  await until(() => browser.evaluate(() => document.querySelector('.side.open') && document.querySelectorAll('.side .ghost-drawer .ghost-nav').length >= 3
+    && !!document.querySelector('.side .to-fleet')));   // with the list of projects, a read later
   const drawer = await browser.evaluate(() => [
     [...document.querySelectorAll('.side .ghost-drawer .ghost-nav')].map(a => [a.querySelector('.ghost-nav-name')?.textContent.trim(), a.querySelector('.ghost-st')?.textContent.trim(),
       (a.querySelector('.fship')?.className.match(/\bh-(\w+)/) || [])[1] || 'no ship']).sort(),
@@ -3279,8 +3280,10 @@ try {
     const none = G.list().length;
     fs.writeFileSync(path.join(between, SESSIONS_FILE), JSON.stringify({ lead: { name: 'Ghost', color: 'red', about: '', project: 'acme-api', sock: 'cf-acme', session: 'master', at: 1 } }));
     const [a, b] = await twoOpens(one, say({}));
+    // Its name is either tab's too: the first took "Ghost" before the session had it, the second was offered "Ghost 2".
+    const it = a.json.ghost?.slug;
     is('setup, opened with none in two tabs and a session made a ghost in between: one ghost, the principal, and it is not the session',
-       [0, [true, 'ghost'], [false, 'ghost'], [['ghost', true]]], [none, [a.json.made, a.json.ghost?.slug], [b.json.made, b.json.ghost?.slug], G.list().map(g => [g.slug, g.principal])]);
+       [0, true, [true, it], [false, it], [[it, true]]], [none, ['ghost', 'ghost-2'].includes(it), [a.json.made, it], [b.json.made, b.json.ghost?.slug], G.list().map(g => [g.slug, g.principal])]);
     Object.assign(process.env, at); }
   const [o1, tie] = await twoOpens(say({}), say({})), o2 = await say({});
   is('setup, opened with none: "Ghost", the principal, the first colour, at its name; nothing started',
