@@ -221,6 +221,70 @@ is('...only one of these', ['A disk is filling up', 'A project is waiting on you
   'One thing waits on you', 'Something needs you', 'There is news about a Claude account'], [...new Set(said.filter(x => (x.p.n || 1) === 1 || x.p.disk).map(x => A.alertFor(x.p).title))].sort());
 is('the longest names there are still fit Apple\'s limit', true, Buffer.byteLength(A.apnsBody({ title: 'é'.repeat(4000), body: 'é'.repeat(4000) }, crypto.randomBytes(16).toString('base64url'))) <= A.MAX_PAYLOAD);
 
+// ── A GHOST'S REQUEST, AN ALERT OF ITS OWN (lib/ghost-alerts.mjs) ──────────────────────────────
+// `H` is a hold or a question as a machine's list has it, `K` the record kept of one already told.
+const G = await import(pathToFileURL(path.join(ROOT, 'lib', 'ghost-alerts.mjs')).href);
+const T0 = 1_800_000_000, H = (request, more = {}) => ({ request, what: 'hold', ghost: 'swift-wren', at: T0, host: '', ...more });
+const K = (request, more = {}) => ({ id: `i-${request}`, request, at: T0, open: 'hold', ghost: 'swift-wren', ...more });
+const names_ = (l) => l.map(x => x.request);
+const plan = (news, kept, more = {}) => { const r = G.plan(news, kept, { now: T0 + 5, open: () => true, ...more }); return { solo: names_(r.solo), again: names_(r.again), group: names_(r.group), sound: r.sound, tell: r.tell }; };
+
+is('every line an alert can say with the details off is in the list an app translates', [], [...new Set([...said.map(x => x.p), { kind: 'hold', n: 1 }, { kind: 'ask', n: 1 }].flatMap(p => { const a = A.alertFor(p); return [a.title, a.body]; }))].filter(t => !A.LINES.includes(t) && !A.LINES.includes(t.replace(/\d+/, '%@'))));
+is('...and the list has none twice', A.LINES.length, new Set(A.LINES).size);
+const alert = (p, named) => JSON.parse(A.apnsBody(A.alertFor(p, named), 'x')).aps.alert;
+is('the phone chooses the language: the sentence is the key, beside the English for whatever has none', { title: 'A ghost has a question for you', body: 'Open the app to see it', 'title-loc-key': 'A ghost has a question for you', 'loc-key': 'Open the app to see it' }, alert({ kind: 'ask', n: 1 }));
+is('...and a number goes beside it, as a string', ['2 sessions need you', '%@ sessions need you', ['2']], [alert({ kind: 'needs-you', n: 2 })].flatMap(a => [a.title, a['title-loc-key'], a['title-loc-args']]));
+is('...every key being a line of the list', [], [...said.map(x => x.p), { kind: 'hold', n: 1 }].flatMap(p => { const a = alert(p); return [a['title-loc-key'], a['loc-key']]; }).filter(k => !A.LINES.includes(k)));
+is('with the details on there is no key, or the phone would show that and not the names', ['body', 'title'], Object.keys(alert({ kind: 'needs-you', n: 1, sessions: [{ session: 'api-2', project: 'acme-api' }] }, true)).sort());
+is('a held act and a question say which of the two they are', ['A ghost asks before it goes on', 'A ghost has a question for you'], ['hold', 'ask'].map(kind => A.alertFor({ kind, n: 1 }).title));
+is('...and with the details on, whose it is', 'swift-wren needs you', A.alertFor({ kind: 'ask', n: 1, sessions: [{ session: 'swift-wren', project: 'ghosts' }] }, true).title);
+const aps = (more) => JSON.parse(A.apnsBody({ title: 't', body: 'b' }, 'x', more)).aps;
+is('an alert has a sound and no buttons unless it is given them', { alert: { title: 't', body: 'b' }, sound: 'default' }, aps());
+is('...buttons by their name', 'n2', aps({ category: 'n2' }).category);
+is('...and without a sound it lights up nothing', [undefined, 'passive'], [aps({ sound: false }).sound, aps({ sound: false })['interruption-level']]);
+
+const peer = { id: 'aa11', slug: 'amber-otter', kind: 'ask', at: T0 };
+is('a paired machine\'s row is taken for its four fields and nothing more', [{ request: 'aa11', what: 'ask', ghost: 'amber-otter', at: T0, host: 'vm' }], G.cleanRows([{ ...peer, q: 'pay it?', host: 'laptop' }], 'vm'));
+is('...and one that is not exactly a request is dropped', [], G.cleanRows([null, 7, { ...peer, id: '../x' }, { ...peer, id: '' }, { ...peer, slug: 'Amber Otter' }, { ...peer, slug: 'a'.repeat(61) }, { ...peer, kind: 'pay' }, { ...peer, at: 'now' }, { ...peer, at: 0 }], 'vm'));
+is('...a hundred of them at most, and a thing that is no list is none', [100, 0, 0], [G.cleanRows(Array(500).fill(peer), 'vm').length, G.cleanRows({ length: 3 }, 'vm').length, G.cleanRows(undefined, 'vm').length]);
+
+{ const L = G.createLook(), old = H('old', { at: T0 - 3600 }), young = H('young', { at: T0 - 30 }), vm = H('v1', { host: 'vm', at: T0 - 3600 });
+  const go = (rows, more = {}) => names_(L.next(rows, { now: T0, hosts: [''], ...more }));
+  is('the first look at a machine is not news, but what was asked in the last minutes is', ['young'], go([old, young]));
+  is('...and neither is again at the next look', [], go([old, young]));
+  is('after the first look a request is news however old it says it is', ['late'], go([old, young, H('late', { at: T0 - 9000 })]));
+  is('a paired machine has a first look of its own', [], go([old, vm], { hosts: ['', 'vm'] }));
+  is('one that does not answer has closed nothing', [], go([old], { hosts: ['', 'vm'], silent: new Set(['vm']) }));
+  is('...and what it had is not new when it is back, while what it was asked since is', ['v2'], go([old, vm, H('v2', { host: 'vm', at: T0 - 9000 })], { hosts: ['', 'vm'] })); }
+{ const L = G.createLook();
+  L.next([], { now: T0, hosts: ['', 'vm'], silent: new Set(['vm']) });
+  is('a machine silent at the first look has not had one yet', [], L.next([H('v1', { host: 'vm', at: T0 - 3600 })], { now: T0, hosts: ['', 'vm'] })); }
+
+is('three have an alert each, and the rest share one that rings', { solo: ['a', 'b', 'c'], again: [], group: ['d', 'e'], sound: true, tell: true }, plan(['a', 'b', 'c', 'd', 'e'].map(x => H(x)), []));
+is('...counting the ones he already has', { solo: ['c'], again: [], group: ['d'], sound: true, tell: true }, plan([H('c'), H('d')], [K('a'), K('b')]));
+is('one he was told of is never told again, also after a restart', { solo: [], again: [], group: [], sound: false, tell: false }, plan([H('a')], [K('a')]));
+is('...and the same id on another machine is another request', ['a'], plan([H('a', { host: 'vm' })], [K('a')]).solo);
+const three = [K('a'), K('b'), K('c')], shut = { open: (k) => !['a', 'b', 'c'].includes(k.request) };
+is('an answered one keeps its place for ten minutes, or asking and taking back would ring for ever', [[], ['d']], [plan([H('d')], three, shut).solo, plan([H('d')], three, { ...shut, now: T0 + 601 }).solo]);
+is('one that still waits keeps it as long as it waits', [], plan([H('d')], three, { now: T0 + 90000 }).solo);
+const g1 = K('g1', { group: true, heard: T0 }), g2 = K('g2', { group: true, at: T0 + 60 });
+is('a request that joins soon after the ring is shown without a sound', { solo: [], again: [], group: ['g1', 'd'], sound: false, tell: true }, plan([H('d')], [...three, g1], { now: T0 + 60 }));
+is('...and rings when the ten minutes are up', [[false, false], [true, true]], [599, 600].map(n => { const r = plan([], [...three, g1, g2], { now: T0 + n }); return [r.sound, r.tell]; }));
+is('...unless he has opened the app since', false, plan([], [...three, g1, g2], { now: T0 + 700, readAt: T0 + 100 }).tell);
+is('...and one made in the very second he looked still rings', true, plan([], [...three, g1, g2], { now: T0 + 700, readAt: g2.at }).sound);
+is('...or it is answered by then', false, plan([], [...three, g1, g2], { now: T0 + 700, open: (k) => k.request !== 'g2' }).tell);
+is('with nothing new the shared alert is never sent again', false, plan([], [...three, g1], { now: T0 + 90000 }).tell);
+is('an answered one is not counted in it', ['g2', 'd'], plan([H('d')], [...three, g1, g2], { now: T0 + 700, open: (k) => k.request !== 'g1' }).group);
+const f = (tried) => K('a', { failed: true, tried });
+is('one Apple did not take is tried again after a minute, then after as long as it has waited', [[], ['a'], [], ['a']], [[f(T0), 59], [f(T0), 60], [f(T0 + 300), 599], [f(T0 + 300), 600]].map(([k, n]) => plan([], [k], { now: T0 + n }).again));
+is('...every ten minutes at the least', ['a'], plan([], [f(T0 + 9000)], { now: T0 + 9600 }).again);
+is('...not once it is answered, nor once he has opened the app', [[], []], [plan([], [f(T0)], { now: T0 + 90, open: () => false }).again, plan([], [f(T0)], { now: T0 + 90, readAt: T0 + 50 }).again]);
+is('the shared alert waits its minute too when Apple did not take it', [false, true], [59, 60].map(n => plan([], [...three, K('g', { group: true, tried: T0 })], { now: T0 + n }).sound));
+const end = { kind: 'answer', sock: 'cf-ghosts', session: 'swift-wren' }, asked = [H('a', { sock: 'cf-ghosts' })];
+is('the end of the turn that asked is not an answer too', true, G.endedOnRequest(end, asked, T0 + 119));
+is('...but a later turn is, and so is another ghost\'s, another kind, or a namesake in another project or on a paired machine', [false, false, false, false, false],
+   [G.endedOnRequest(end, asked, T0 + 120), G.endedOnRequest({ ...end, session: 'calm-finch' }, asked, T0), G.endedOnRequest({ ...end, kind: 'needs-you' }, asked, T0), G.endedOnRequest({ ...end, sock: 'cf-acme-api' }, asked, T0), G.endedOnRequest(end, [{ ...asked[0], host: 'vm' }], T0)]);
+
 for (const s of made) s.close();
 apple.close();
 fs.rmSync(T, { recursive: true, force: true });

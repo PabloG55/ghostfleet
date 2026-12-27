@@ -31988,7 +31988,7 @@ if command -v node >/dev/null 2>&1; then
   PN="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/apns-check.mjs" > "$PN/out" 2> "$PN/err"
   is "apns-check ran"                 "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PN/err") $(tail -3 "$PN/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 124 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PN/err") $(tail -3 "$PN/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PN/out"
@@ -32015,6 +32015,23 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${PL:?}"
 else
   skip "push to a native app, live" "node missing"
+fi
+
+# A ghost's held act or question is an alert of its own there. Two real, paired daemons, ghosts on both,
+# the app subscribed on one. The rules are rows of apns-check.mjs; here is what crosses the pairing, what
+# a tap finds, the browser told as before, a restart, and an alert Apple did not take.
+group "push to a native app: a ghost's request is an alert of its own, from here and from a paired machine"
+if command -v node >/dev/null 2>&1; then
+  PG="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/ghost-alerts-live-check.mjs" > "$PG/out" 2> "$PG/err"
+  is "ghost-alerts-live-check ran"    "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PG/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$PG/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PG/err") $(tail -3 "$PG/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PG/out"
+  rm -rf "${PG:?}"
+else
+  skip "push to a native app, ghosts" "node missing"
 fi
 
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──

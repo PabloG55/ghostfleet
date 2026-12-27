@@ -70,6 +70,7 @@ import { openStored } from '../lib/open-there.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
 import * as AP from '../lib/apns.mjs';
+import * as GA from '../lib/ghost-alerts.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -2094,23 +2095,31 @@ export function openTarget(events, open = '') {
   const [e] = at.values();
   return at.size === 1 && e.project && e.session ? { open: 'session', project: e.project, session: e.session } : { open: 'home' };
 }
-function openId(client, target) {
-  const id = rand(16), tmp = `${PUSH_OPENS}.${process.pid}.tmp`;
+function writeOpens(change) {
+  const tmp = `${PUSH_OPENS}.${process.pid}.tmp`;
   try {
-    const all = [...readOpens().filter(x => now() - x.at < OPENS_KEEP), { id, client, at: now(), ...target }].slice(-OPENS_MAX);
+    const all = change(readOpens().filter(x => now() - x.at < OPENS_KEEP)).slice(-OPENS_MAX);
     fs.writeFileSync(tmp, JSON.stringify(all) + '\n', { mode: 0o600 });
     fs.renameSync(tmp, PUSH_OPENS);
-    return id;
-  } catch (e) { log('push: could not write down where an alert opens:', e.message); return ''; }
+    return true;
+  } catch (e) { log('push: could not write down where an alert opens:', e.message); return false; }
+}
+function openId(client, target) {
+  const id = rand(16);
+  return writeOpens(all => [...all, { id, client, at: now(), ...target }]) ? id : '';
 }
 // One alert to one device through Apple. The words come from the same payload a browser is sent, and
 // carry its names only when `push.apns.details` is on AND `push.detail` is not anonymous.
-async function apnsPost(s, payload, events, { force = false } = {}) {
+//   `alert` is what one of a ghost's requests has of its own: its id, which is its collapse id too, its
+// buttons, and whether it makes a sound.
+async function apnsPost(s, payload, events, { force = false, alert = {} } = {}) {
   const c = loadConfig(), setup = apnsNow(c), token = apnsToken(s);
   const wait = force ? 0 : apns.resting(setup, token);
   if (!setup.ok || wait) return { outcome: 'no', status: 0, reason: '', wait, ...(setup.ok ? { resting: true } : { why: setup.problem }) };
   const words = AP.alertFor(payload, setup.details && c.push.detail !== 'anonymous');
-  const r = await apns.send(setup, token, { body: AP.apnsBody(words, openId(s.client, openTarget(events, payload.open))), ttl: Number(c.push.ttl) || 900 }, { force });
+  const r = await apns.send(setup, token, {
+    body: AP.apnsBody(words, alert.id || openId(s.client, openTarget(events, payload.open)), alert),
+    ttl: Number(c.push.ttl) || 900, ...(alert.id ? { collapse: alert.id } : {}) }, { force });
   if (r.dead) dropSub(s.endpoint, `Apple: HTTP ${r.status} ${r.reason}`);
   return r;
 }
@@ -2118,9 +2127,9 @@ export const apnsSays = (r) => (r.status ? `HTTP ${r.status}${r.reason ? ` ${r.r
 
 // ONE PUSH TO ONE DEVICE, whichever kind it is, and what became of it: 'sent', 'maybe' (it went out
 // and nothing came back, so it may have arrived) or 'no'.
-async function pushTo(s, payload, events, tail = '') {
+async function pushTo(s, payload, events, tail = '', alert = {}) {
   if (isApns(s)) {
-    const r = await apnsPost(s, payload, events);
+    const r = await apnsPost(s, payload, events, { alert });
     if (r.outcome === 'sent') log(`push: -> ${s.client} (native app) kind=${payload.kind} n=${payload.n}${tail} id=${r.id}`);
     else if (r.outcome === 'maybe') log(`push: ${s.client} (native app): ${r.why}; it may have arrived, so it is not sent again. id=${r.id}`);
     // THE KEY'S OWN FAULT IS SAID ONCE, not at every push it stops: `fleet-serve push` goes on saying it.
@@ -2421,8 +2430,9 @@ export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(Str
 // hold until one can: they wait a window out instead of being stragglers it drops. Only while some
 // device has workers off, which is who they are for: with the last one switched on nobody will ever
 // take them, and holding them again was a release and a log line on every scan.
-export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
-  const lists = subs.map(s => ({ s, events: events.filter(e => (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
+//   `takes` leaves out what this kind of device hears of in another way (tellRequests).
+export function deviceSends(subs, events, { now: t, debounce, last, worker, takes = () => true }) {
+  const lists = subs.map(s => ({ s, events: events.filter(e => takes(s, e) && (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
                     .filter(x => x.events.length);
   const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
   const late = subs.every(workersOn) ? [] : events.filter(e => e.untold && !due.some(x => x.events.includes(e)));
@@ -2830,6 +2840,7 @@ export function pushResolved(ev, status) {
   // A ghost's held call is answered in its chat, and only that answers it: the turn that made the
   // call ended on it, so its session reads idle from the moment it was held.
   if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
+  if (ev.ask) return !requestOpen(ev.ask);
   // ...and a crashed ghost only by being started or removed: its session is gone either way.
   if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
   // ...and one asking for a sign-in by being signed in, started or removed.
@@ -2863,7 +2874,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ask ? `ask/${GA.keyOf(e.ask)}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
   // An `untold` copy is for other devices than its original, so it does not stand in for it here.
   const line = (e) => (e.untold ? `untold/${key(e)}` : key(e));
   const newer = new Set(events.map(line));
@@ -2995,6 +3006,8 @@ async function loginPushEvents() {
   const stopped = orgStoppedKept(shownToPhone()), silent = new Set();
   const low = lowDisks(shownToPhone());
   for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
+  // What the ghosts there wait on their owner for, by the same rule about a machine that did not answer.
+  peerRequests = { silent, rows: (fan || []).flatMap(({ peer, r }) => (r.status === 200 ? GA.cleanRows(r.json?.ghosts, peer.key) : [])), hosts: (fan || []).map(f => f.peer.key) };
   return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
           ...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
           ...orgEventsFrom(stopped, orgSeen, silent)];
@@ -3075,13 +3088,73 @@ export function loginEventsFrom(items, seen, saidByGhost = new Set(), { signinPa
   return events;
 }
 
+// ── WHAT A GHOST ASKS OF HIM, ON A NATIVE APP (lib/ghost-alerts.mjs) ───────────────────────────
+// Each request is an alert of its own there, with its own buttons, from the ghosts of this machine and of
+// the machines paired with it: the app holds one computer at a time, and the ghost may run on the other.
+// A browser is sent what it always was, a held act of a ghost here, among everything else in its burst.
+let peerRequests = { rows: [], silent: new Set(), hosts: [] };
+let askHeld = [], askLater = 0, requestLive = new Set(), requestSilent = new Set();
+const requestLook = GA.createLook();
+const requestOpen = (r) => requestLive.has(GA.keyOf(r)) || requestSilent.has(r.host || '');
+const requestRecords = (s) => { const to = pushDeviceId(s.endpoint); return readOpens().filter(x => x.request && x.to === to); };
+// "on", not the address's @: a payload has no name with one in it (NAME_OK), and would leave this out.
+const requestEvent = (r) => ({ kind: 'needs-you', ask: r, sock: r.sock || '', session: r.ghost, project: r.host ? `${ghosts.projectName()} on ${r.host}` : ghosts.projectName() });
+function requestsNow() {
+  const silent = new Set(peerRequests.silent), rows = [...peerRequests.rows];
+  try {
+    const t = ghosts.ghostsProject();
+    if (t) rows.unshift(...GA.cleanRows(ghosts.openRequests(), '').map(r => ({ ...r, sock: t.sock })));
+  } catch { silent.add(''); }
+  requestLive = new Set(rows.map(GA.keyOf)); requestSilent = silent;
+  return { rows, silent, hosts: ['', ...peerRequests.hosts] };
+}
+const requestPlan = (s, news) => GA.plan(news, requestRecords(s), { now: now(), open: requestOpen, readAt: lastRead.get(s.client) || 0 });
+const editRequests = (recs, change) => writeOpens(all => all.map(x => (recs.some(k => k.id === x.id) ? { ...x, ...change } : x)));
+// The desk holds these as it holds everything (holdStep, with a list of its own), and so does an app that
+// asked for something a moment ago. What they do not have is the burst's window: they neither wait for it
+// nor use it up.
+async function tellRequests(apps, every, news, { c, kb, detail }) {
+  const step = holdStep(askHeld, { events: news.map(requestEvent), here: kb.here, now: now(), hold: Number(c.push.at_mac_hold) || 600,
+                                   readAt: Math.max(0, ...apps.map(s => lastRead.get(s.client) || 0)), status: () => undefined, place: kb.place });
+  for (const l of step.log) log(l.replace('push: ', "push: ghosts' requests: ") + (/ (held|released) \d+ —/.test(l) ? kb.why : ''));
+  askHeld = step.held;
+  for (const s of apps) {
+    const quiet = now() - (lastRead.get(s.client) || 0) < (c.push.quiet_after_poll ?? 30);
+    const plan = requestPlan(s, quiet ? [] : step.send.map(e => e.ask));
+    // Not now, for what is still to be said either; looked at again in a minute, not at every scan of a
+    // day at the desk.
+    if (kb.here || quiet) { if (plan.any) askLater = now() + 60; continue; }
+    const record = (r, more) => ({ id: rand(16), client: s.client, to: pushDeviceId(s.endpoint), at: now(), open: r.what, ghost: r.ghost, request: r.request, ...(r.host ? { host: r.host } : {}), ...more });
+    const own = plan.solo.map(r => record(r)), joined = plan.join.map(r => record(r, { group: true }));
+    if (own.length + joined.length) writeOpens(all => [...all, ...own, ...joined]);
+    for (const rec of [...plan.again, ...own]) {
+      const ev = requestEvent({ ...rec, what: rec.open }), one = pushPayload([ev], detail);
+      const said = await pushTo(s, { ...one, kind: rec.open }, [ev], '', { id: rec.id, category: rec.open === 'hold' ? 'n1' : 'n2' });
+      if (said !== 'no') { if (rec.failed) editRequests([rec], { failed: false }); continue; }
+      // APPLE CERTAINLY DID NOT TAKE IT. The browser on that phone is told of a held act here, as it would
+      // be without the app; anything else is tried again while it waits.
+      let told = false;
+      if (rec.open === 'hold' && !rec.host && !rec.failed) for (const w of every.filter(x => !isApns(x) && x.from && x.from === s.from)) {
+        // Not behind the app in this scan: it speaks for the phone already, and has the event in its burst.
+        if (!(s.also || []).some(x => x.endpoint === w.endpoint)) told = true;
+        else if (await pushTo(w, one, [ev]) !== 'no') { told = true; pushLastSent.set(w.endpoint, now()); }
+      }
+      editRequests([rec], { failed: !told, tried: now() });
+    }
+    if (!plan.tell) continue;
+    const rows = [...plan.group.filter(k => k.id), ...joined];
+    const said = await pushTo(s, pushPayload(rows.map(k => requestEvent({ ...k, what: k.open })), detail), [], plan.sound ? '' : ' (no sound)', { sound: plan.sound });
+    if (plan.sound) editRequests(rows, said === 'no' ? { tried: now() } : { heard: now() });
+  }
+}
+
 async function pushTick() {
   let c;
   try { c = loadConfig(); } catch { return; }
   const every = allSubs(), subs = reachable(every);
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; requestLook.clear(); askHeld = []; return; }
   for (const ep of [...pushLastSent.keys()]) if (!every.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -3089,9 +3162,17 @@ async function pushTick() {
   const rows = scanFleet(), names = sockProjects();
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
+  // A held act goes to a browser in its burst; an app has it from tellRequests below.
+  const held = ghostHoldEvents(), holds = subs.some(s => !isApns(s)) ? held : [];
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
-                 ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
+                 ...holds, ...ghostCrashEvents(), ...ghostSigninEvents()];
+  // Every app, one that Apple is being left alone for too: what it could not be told of waits for it.
+  const apps = apnsNow(c).ok ? every.filter(isApns).map(s => subs.find(x => x.endpoint === s.endpoint) || s) : [];
+  const asked = apps.length ? requestsNow() : null;
+  if (!asked) { requestLook.clear(); askHeld = []; }
+  const news = asked ? requestLook.next(asked.rows, { now: now(), ...asked }) : [];
+  const askDue = !!asked && (news.length > 0 || askHeld.length > 0 || (now() >= askLater && apps.some(s => requestPlan(s, []).any)));
   // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
   const filtering = subs.some(s => !workersOn(s));
   let ghostSock = '';
@@ -3112,7 +3193,7 @@ async function pushTick() {
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
   // Beside the events, never instead of them: the absence's one push is its own decision.
   try { await sincePush(subs, c); } catch (e) { log('push: since failed:', e.message); }
-  if (!fresh.length && !pushHeld.length) return;
+  if (!fresh.length && !pushHeld.length && !askDue) return;
   // AT THE KEYBOARD: what would have been sent is held instead, and what was held goes when
   // he leaves (see holdStep). Read only when there is something to decide, and once per tick.
   // The keys keep their at_mac_ names: they are in owners' serve.json files, and on a host
@@ -3125,6 +3206,8 @@ async function pushTick() {
   for (const l of step.log) log(/^push: (held|released)/.test(l) ? l + kb.why : l);
   pushHeld = step.held;
   const events = step.send;
+  const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
+  if (askDue) await tellRequests(apps, every, news, { c, kb, detail });
   if (!events.length) return;
   // ONE NOTIFICATION PER BURST, leading edge — the same shape and the same default
   // window as the master nudge in hooks/fleet-event.sh, for the same reason: five
@@ -3138,7 +3221,8 @@ async function pushTick() {
   // sent nothing and has spent no window. The release and the secrets wait only when every
   // device with something to receive is inside its window; while another device can take them
   // now they go to that one, so a hold never ends up sent twice to the device that got it.
-  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
+  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker,
+                                          takes: (s, e) => !isApns(s) || !(e.ghostHold || (asked && GA.endedOnRequest(e, asked.rows, now()))) });
   const late = plan.late.map(ev => ({ ev, at: now() }));
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
@@ -3147,7 +3231,6 @@ async function pushTick() {
     return;
   }
   pushHeld.push(...late);
-  const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
   let sent = 0;
   for (const { s, events: mine } of plan.due) {
     // SUPPRESSION HAPPENS HERE, BEFORE SENDING, and it can happen nowhere else: iOS may
@@ -5979,7 +6062,12 @@ async function api(req, res, url, ip) {
     // card naming its profile (".claude") and its host says nothing a person can use, so the
     // Sign-ins card leaves both out (web/ui/sign-ins.jsx).
     const accounts = new Set(projects().map(t => t.cfg)).size, hosts = 1 + peers().peers.length;
-    return send(res, 200, { ok: true, items, accounts, hosts, disk: low,
+    // WHAT THE GHOSTS HERE WAIT ON HIM FOR, to a paired machine's push watch and to nobody else: an id, a
+    // name, which of two kinds, and when. A machine that keeps its ghosts from the other leaves the field
+    // out, and so does one with nothing open: the two must read the same.
+    let asked = [];
+    if (fresh) try { if (ghostsShared(req)) asked = ghosts.openRequests(); } catch {}
+    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}),
       stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 
@@ -6128,7 +6216,9 @@ async function api(req, res, url, ip) {
     const id = url.searchParams.get('id') || '';
     const hit = readOpens().find(x => x.id === id && x.client === req.client.id && now() - x.at < OPENS_KEEP);
     if (!hit) return send(res, 404, { ok: false, text: 'that alert is not known here any more — open the app where it was' });
-    return send(res, 200, { ok: true, open: hit.open, ...(hit.open === 'session' ? { project: hit.project, session: hit.session } : {}) });
+    // A ghost's request is answered whether or not it still waits: the app reads it and says which.
+    return send(res, 200, { ok: true, open: hit.open, ...(hit.open === 'session' ? { project: hit.project, session: hit.session } : {}),
+                            ...(hit.request ? { ghost: hit.ghost, id: hit.request, ...(hit.host ? { host: hit.host } : {}) } : {}) });
   }
 
   if (p === '/api/push/subscribe' && req.method === 'POST') {

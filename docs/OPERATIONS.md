@@ -469,11 +469,15 @@ A native app gets its notifications from Apple, and this machine sends them ther
 key from your own Apple Developer account. How it decides and what it tells Apple are in
 [docs/mobile.md](mobile.md#to-a-native-app-through-apple).
 
-**1. Make the key.** On developer.apple.com, open Certificates, Identifiers & Profiles, then Keys,
-and press **+**. Name it, tick *Apple Push Notifications service (APNs)* and press *Configure*. Choose
-the environment **Production** and the type **Topic Specific**, and pick your app, here
-`com.example.app`. A key limited to one app and one environment is worth the least to anybody who
-gets hold of it. Confirm, and download the `.p8` file: Apple lets you do that once.
+**1. Make the key.** You make this file and you move it, by hand: no agent and no command here does.
+On developer.apple.com, signed in to the account that owns the app:
+
+1. Certificates, Identifiers & Profiles, then **Keys** in the sidebar, then **+**.
+2. Type a name and tick *Apple Push Notification service*. Press **Configure** beside it.
+3. Environment **Production**, type **Topic Specific**, and pick your app, here `com.example.app`.
+4. **Continue**, look it over, **Confirm**, then **Download**. Apple gives the `.p8` file only once.
+
+A key for one app and one environment is worth the least to anybody who gets hold of it.
 
 **2. Put the file on the machine that sends**, where only you can read it:
 

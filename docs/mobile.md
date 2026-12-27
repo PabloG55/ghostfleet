@@ -1509,8 +1509,19 @@ workers switch, permission dialogs, `fleet-serve revoke`. `lib/apns.mjs` only de
 alert says what kind of thing happened and nothing about where: "A session needs you", never a
 project, a session or a question. `fleet-serve push apns --details on` gives it the words the web
 app shows, which name the project and the session. `push --detail anonymous` still wins over it. In
-either case the payload carries one random id for the tap. The words are English, as they are in the
-web app's worker.
+either case the payload carries one random id for the tap.
+
+**The phone chooses the language.** With the details off, each line goes as the plain English sentence
+and as a key for the app's own translations, and the key is that sentence:
+
+```json
+{"title": "2 sessions need you", "title-loc-key": "%@ sessions need you", "title-loc-args": ["2"],
+ "body": "Open the app to see it", "loc-key": "Open the app to see it"}
+```
+
+An app without a line for a key shows the English. `LINES` in `lib/apns.mjs` is all of them. It is the
+phone's language that counts, not one chosen inside the app. With the details on the words are English,
+as they are in the web app's worker.
 
 **One device with both kinds is told once, by the app**, when both subscribed from the same tailnet
 address: a tailnet gives each device its own, and that is the only evidence there is. The app's
@@ -1534,9 +1545,36 @@ router share an address and are taken for one.
 | No connection, or a request Apple says it did not take | Tried once more, with the same push id |
 | The request went out and nothing came back | It may have arrived, so it is **not** sent again, to the app or to the browser |
 
-All alerts share one collapse id, so a new one takes the place of the last. The token is
+All alerts share one collapse id, so a new one takes the place of the last, but for a ghost's
+requests, below. The token is
 reused for 45 minutes, on one connection, which is checked before use when it has been idle for a
 minute: a laptop sleeps.
+
+**A ghost's request is an alert of its own**, on the app only: an act it was stopped at, or a question
+it asked (`lib/ghost-alerts.mjs`). The alert can have the buttons that answer it, so it must not
+share its place with another, and its own random id is its collapse id. The browser is sent what it
+always was.
+
+- **Three at most, all machines counted together.** A request keeps its place while it waits, and for
+  ten minutes after it rang even when it is answered or taken back. The rest share the grouped alert.
+  That one rings when a request joins it, at most once in ten minutes; a request that joins in
+  between is shown without a sound, and rings when the ten minutes are up if it still waits and the
+  app has not been opened since.
+- **Ghosts of a paired machine too.** The app holds one computer at a time, and the ghost may run on
+  the other. The push watch already asks each paired machine for its sign-ins (`/api/logins`), and the
+  answer now has its ghosts' open requests: an id, the ghost's name, which of the two kinds, and when.
+  Never what is asked. A machine that keeps its ghosts from paired machines leaves the field out, and so
+  does one with nothing open. One that does not answer has said nothing: its requests stay open,
+  and none rings again when it is back. Both machines need this version.
+- **The first look at a machine is a baseline.** What had waited there for more than ten minutes is
+  not news. A request is written down when its alert goes out, so a restart does not ring again.
+- **The desk and the quiet window hold these as they hold everything.** Only the burst window does
+  not count for them. The turn that asked ends too, and its end is not sent as an answer as well.
+- **One that Apple certainly did not take** is tried again as itself, after a minute and then ever more
+  slowly, every ten minutes at the slowest, while it still waits.
+- **An alert answered somewhere else stays on the lock screen** until the app takes it away. A button
+  pressed on it is refused with 409.
+- A phone subscribed on two paired machines is told by both.
 
 **What the app does.** Behind the same sign-in as every other route:
 
@@ -1554,6 +1592,10 @@ minute: a laptop sleeps.
 - A tapped alert carries `id` beside `aps`. `GET /api/push/open?id=<id>` answers `open`:
   `session` (with `project` and `session`), `waiting`, `asks`, `jarvis`, or `home` for the app as it
   was. Only the client it was sent to is answered, for seven days. A 404 opens the app as it was.
+- A ghost's request has `aps.category`: `n1` for a held act, `n2` for a question. `open` is then
+  `hold` or `ask`, with `ghost` (its slug), `id` (the request's) and, when the ghost runs on a paired
+  machine, `host` (that machine's key). An answered request gets the same answer: the app reads the
+  request and says that it is answered. The grouped alert has no category and opens `home`.
 
 The server's environment has to match the build's: one run from Xcode has a `sandbox` device token,
 one from TestFlight or the App Store a `production` one. A mismatch reads as `BadDeviceToken`, so the

@@ -148,7 +148,7 @@ try {
   is('a session that needs the owner reaches the app, once', [1, D.a], [apple.pushes.length, p?.device]);
   is('...for the bundle id of the SERVER\'s config', 'com.example.app', p?.headers['apns-topic']);
   is('...signed with the key in the file', 'verified', checkJwt(p?.headers.authorization, key.pub).sig);
-  is('...saying only that: Apple can read it', { alert: { title: 'A session needs you', body: 'Open the app to see it' }, sound: 'default' }, b.aps);
+  is('...saying only that: Apple can read it', { alert: { title: 'A session needs you', body: 'Open the app to see it', 'title-loc-key': 'A session needs you', 'loc-key': 'Open the app to see it' }, sound: 'default' }, b.aps);
   is('...and an id, and nothing else', [['aps', 'id'], true], [Object.keys(b).sort(), /^[A-Za-z0-9_-]{22}$/.test(b.id || '')]);
   is('the log has the one trace of it, with the id Apple knows it by', true, line.includes(`push: -> phone (native app) kind=needs-you n=1 id=${p?.headers['apns-id']}`));
   const at = async (who, id) => { const r = await api(who, 'GET', `/api/push/open?id=${id}`); return [r.status, r.json.open, r.json.project, r.json.session]; };

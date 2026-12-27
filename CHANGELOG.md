@@ -164,9 +164,16 @@ the phone's list of dialogs either way, and a master's or a ghost's is sent as b
 **Notifications can go to a native app too, straight from your computer.** `fleet-serve` could only notify
 the web app. With a key from your own Apple Developer account it now sends to a native iPhone app through
 Apple, with no server in between, by the same rules for when to stay quiet. Apple can read these alerts, so
-they say "A session needs you" and name nothing until you turn the details on. A phone with both the app and
-the web app on your tailnet is told once. `fleet-serve push apns` sets it up and says what is missing. See
+they say "A session needs you", in the phone's language when the app has it, and name nothing until you turn
+the details on. A phone with both the app and the web app on your tailnet is told once. `fleet-serve push apns`
+sets it up and says what is missing. See
 [Pushing to a native app](docs/OPERATIONS.md#pushing-to-a-native-app).
+
+**In a native app, what a ghost asks you is a notification of its own.** An act a ghost was stopped at, or a
+question it asked, no longer shares one line with everything else, so the app can put the buttons that answer
+it there. Up to three stand side by side; the rest share one, which rings at most every ten minutes. Ghosts on
+a paired computer ring too, and what they ask never leaves that computer. The web app's notifications are as
+they were. See [docs/mobile.md](docs/mobile.md#to-a-native-app-through-apple).
 
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
