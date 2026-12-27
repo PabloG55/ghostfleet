@@ -83,6 +83,9 @@ async function phone(r, id, { headers = {}, first = undefined } = {}) {
   ph.answer = a && !a.bin ? JSON.parse(a.m) : null;
   return ph;
 }
+// A socket that is taken and then says nothing: what a stranger can hold.
+const silent = (r, kind) => wsConnect(P.endpoint(r.url, kind), { maxMessage: P.MAX_NOISE });
+const once = (ws, ev) => new Promise((res) => ws.once(ev, res));
 const upgradeStatus = (r, p, headers = {}) => new Promise((res) => {
   const q = http.request({ host: '127.0.0.1', port: r.port, path: p, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'), ...headers } });
   q.on('upgrade', (rs, sock) => { sock.destroy(); res(101); });
@@ -403,14 +406,14 @@ test('over its month a machine\'s streams close and new ones are told to come ba
   assert.ok(S.readUsage(r.dir).bytes[m.id] >= 240000);
 });
 
-test('sockets per address: the 17th is refused, and X-Forwarded-For counts only behind a trusted proxy', async () => {
-  const plain = await relay({ addrSockets: 3 });
-  const m = await enrol(plain);
-  await machineLink(plain, m);                         // one socket from 127.0.0.1
-  const held = [await phone(plain, m.id), await phone(plain, m.id)];
+test('sockets per address: the 17th that has shown nothing is refused, and X-Forwarded-For counts only behind a trusted proxy', async () => {
+  const plain = await relay();
+  const held = [];
+  for (let i = 0; i < 16; i++) held.push(await silent(plain, i % 2 ? 'machine' : 'phone'));
   // A client cannot buy itself a new bucket by writing the header.
   assert.equal(await upgradeStatus(plain, P.PATH_PHONE, { 'X-Forwarded-For': '203.0.113.9' }), 429);
-  held[0].ws.close(); await held[0].done;
+  assert.equal(await upgradeStatus(plain, P.PATH_MACHINE), 429, 'a computer before its sign-in is held to the same 16');
+  held[0].close(); await once(held[0], 'close');
   await until('the slot to free', async () => (await upgradeStatus(plain, P.PATH_PHONE)) === 101);
   // Behind a trusted proxy, each client address is its own bucket, and only its network is logged.
   const proxied = await relay({ addrSockets: 1 }, { trustProxy: true });
@@ -428,6 +431,76 @@ test('sockets per address: the 17th is refused, and X-Forwarded-For counts only 
   assert.equal(await upgradeStatus(perMin, P.PATH_PHONE), 101);
   assert.equal(await upgradeStatus(perMin, P.PATH_PHONE), 101);
   assert.equal(await upgradeStatus(perMin, P.PATH_PHONE), 429);
+});
+
+// One server can hold a space for each of many people, and every space is a computer that dials out
+// from that one address. With each of them counted, the seventeenth was refused for as long as the
+// others were up, and it looked like a relay that was full.
+test('a computer that has signed in does not count against its address: the 17th gets in, and one that has not still counts', async () => {
+  const r = await relay({ addrPerMin: 1000 });
+  const ms = [];
+  for (let i = 0; i < 20; i++) { ms.push(await enrol(r, `space-${i}`)); await machineLink(r, ms[i]); }
+  assert.equal(r.live.size, 20);
+  // All of them are of use: the last one's phone gets through.
+  const ph = await phone(r, ms[19].id);
+  assert.deepEqual(ph.answer, { t: 'ok' });
+  // Beside them a stranger has the 16 there always were, and not one more.
+  const held = [];
+  for (let i = 0; i < 16; i++) held.push(await silent(r, 'machine'));
+  assert.equal(await upgradeStatus(r, P.PATH_MACHINE), 429);
+  // A computer that is known waits too, as long as strangers fill the 16: it has shown nothing yet.
+  await assert.rejects(machineLink(r, ms[0]));
+  held[0].close(); await once(held[0], 'close');
+  await until('its place', async () => { try { return await machineLink(r, ms[0]); } catch { return null; } });
+  assert.equal(r.live.size, 20);
+  // The link it had is gone by now. Its place was given back when it signed in, and is not given twice.
+  await until('the old link to be gone', () => r.sockets.size === 20 + 15 + 1);
+  await silent(r, 'phone');
+  assert.equal(await upgradeStatus(r, P.PATH_MACHINE), 429, 'a computer that left let one stranger more in');
+});
+
+test('a refused sign-in, an unknown computer and a full one give no place back', async () => {
+  const r = await relay({ addrPerMin: 6, streams: 1 });
+  const m = await enrol(r);                                                     // 1: a join is not a sign-in
+  const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  await assert.rejects(signIn({ url: r.url, kind: 'auth', machine: m.id, linkKey: privateKey }));       // 2
+  await machineLink(r, m);                                                      // given back
+  assert.equal((await phone(r, S.newMachineId())).answer.t, 'offline');         // 3
+  assert.equal((await phone(r, m.id)).answer.t, 'ok');                          // given back
+  assert.equal((await phone(r, m.id)).answer.t, 'busy');                        // 4
+  (await silent(r, 'phone')).close();                                           // 5
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 101);                      // 6
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 429);
+});
+
+// A relay that starts again has every computer back at once, and from one address the 61st waited a
+// minute for it. Given back without an end, one known key could dial as fast as it liked.
+test('the minute: each computer signs in once for nothing, and the second time within it counts', async () => {
+  const r = await relay({ addrPerMin: 4 });
+  const a = await enrol(r), b = await enrol(r);                                 // 1, 2
+  await machineLink(r, a); await machineLink(r, b);
+  await machineLink(r, a);                                                      // 3
+  await machineLink(r, a);                                                      // 4
+  await assert.rejects(machineLink(r, a));
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 429);
+});
+
+// A mobile operator can put many people behind one address.
+test('phones per address: past the 16 once their computer is found, and the 65th is refused', async () => {
+  const r = await relay({ addrPerMin: 1000 });
+  const ms = [], phones = [];
+  for (let i = 0; i < 9; i++) { ms.push(await enrol(r, `acme-${i}`)); await machineLink(r, ms[i]); }
+  for (let i = 0; i < 64; i++) { const p = await phone(r, ms[i >> 3].id); assert.deepEqual(p.answer, { t: 'ok' }, `phone ${i + 1}`); phones.push(p); }
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 429);
+  // Phones fill their own number and nobody else's: a computer still gets in.
+  await machineLink(r, ms[8]);
+  phones[0].ws.close(); await phones[0].done;
+  await until('the slot to free', async () => (await upgradeStatus(r, P.PATH_PHONE)) === 101);
+  // One that has said nothing yet is a phone of the 64 as well, or 16 more could stand on top.
+  await sleep(50);
+  const s = await silent(r, 'phone');
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 429);
+  s.close();
 });
 
 test('the whole relay holds at most its socket cap', async () => {
