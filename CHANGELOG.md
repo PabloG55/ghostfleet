@@ -100,6 +100,10 @@ was open in.
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
 
+**Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which
+opens the web page, and that page used the code: the app was left without one. The QR for use from anywhere still
+names the camera, since the app does not read that one yet.
+
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 

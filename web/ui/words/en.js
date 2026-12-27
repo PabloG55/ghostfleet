@@ -834,6 +834,7 @@ export default {
   'pair.onComputer': 'To connect another phone, open ghostfleet on the computer itself.',
   'pair.title': 'Connect a phone',
   'pair.scan': 'Scan this with the phone’s camera.',
+  'pair.scanApp': 'Scan this in the ghostfleet app. If the phone doesn’t have it, use its camera.',
   'pair.qr': 'QR code that connects a phone',
   'pair.making': 'Making a code…',
   'pair.hintPasskey': 'It asks for your face, fingerprint or PIN first.',

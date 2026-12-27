@@ -132,7 +132,10 @@ function Code({ way, part, first, ready, swap, onClose }) {
     </Modal> : null}
   </>;
   return <>
-    <p class="muted">{t('pair.scan')}</p>
+    {/* The app has to scan it itself: the camera opens the link in the browser, whose page spends the
+        one use on a passkey of its own, and the app is left with none. The app does not read the
+        relay's link, so there the camera is still the way. */}
+    <p class="muted">{t(relay ? 'pair.scan' : 'pair.scanApp')}</p>
     <div class="pair-box" aria-busy={!got && !err && !idle}>
       {live && pending ? <div class="pair-over" role="status"><p>{t('pair.pending')}</p></div>
         : live ? <Qr rows={got.qr} label={t('pair.qr')} />
