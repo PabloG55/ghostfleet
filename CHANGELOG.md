@@ -191,6 +191,11 @@ was open in.
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
 
+**A sign-in code Claude does not accept is said at once, and Try again works.** Connect Claude answered "code
+sent" to any code, so after a wrong or expired one you waited half a minute, and Try again then waited three
+quarters more and failed: Claude was on a screen that asks for Enter, which nobody knew. Now it says within
+about a second that the code didn't work, and Try again brings a new page to sign in on.
+
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
 nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't

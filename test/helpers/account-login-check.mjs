@@ -201,6 +201,19 @@ export async function checkAccountLogin({ home, remote, rt, T, pushed, is, read,
     r = await finish(short);
     const shortDone = await state();
     is('...and the code for it is typed into that Claude, exactly, once', [200, typed + 1, true], [r.status, shortDone.count, shortDone.exact]);
+    // A CODE CLAUDE DOES NOT TAKE is said so, and the next start has a new link. It was "code sent"
+    // for any code, and the refusal's screen, which has no prompt, was no sign-in screen to anybody.
+    for (const [ask, why, text] of [['short-refuses', 'refused', /did not accept that code/], ['short-slow', 'refused', /did not accept that code/], ['short-partial', 'partial', /not the whole code/]]) {
+      await mode(ask);
+      const rec = read(path.join(remote.fleet, 'logins', `${(await start()).json?.id}.json`)), had = await state();
+      r = await finish(rec);
+      is(`${ask}: the answer to the code is that Claude did not take it`, [400, why, true, had.count + 1], [r.status, r.json?.reason, text.test(r.json?.text || ''), (await state()).count]);
+      const left = await state();
+      r = await start();
+      const now = await state();
+      is(`${ask}: a start after it has a link again, and types nothing but Enter`, [200, why === 'refused' ? 'prompt' : 'partial', why === 'refused' ? 2 : 0, left.stray, left.commands],
+        [r.status, now.mode, now.enters - left.enters, now.stray, now.commands]);
+    }
     tm(remote, 'kill-server'); currentSocket = 'cf-personal-acme-api'; fs.unlinkSync(control);
     const personalFleet = path.join(remote.home, '.claude-personal/fleet'); fs.mkdirSync(personalFleet, { recursive: true });
     fs.writeFileSync(path.join(remote.home, '.config/ghostfleet/projects'), `acme-api\t${remote.project}\twork\nacme-api\t${remote.project}\tpersonal\n`);

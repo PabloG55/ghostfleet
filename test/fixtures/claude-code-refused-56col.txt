@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/ghosts
+
+
+❯ /login
+
+────────────────────────────────────────────────────────
+  Login
+
+  ✘ OAuth error: That code wasn't accepted. It may be
+    incomplete, expired, already used, or from an
+    earlier sign-in attempt. Sign in again to get a
+    new code.
+
+  Press Enter to retry
+
+  esc to cancel

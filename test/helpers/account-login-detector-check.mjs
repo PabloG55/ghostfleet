@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
-const { accountLoginReason, loggedOutFooter, firstRunScreen, claudeSigninReason, accountLoginURL, accountLoginPrompt } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
+const { accountLoginReason, loggedOutFooter, firstRunScreen, claudeSigninReason, accountLoginURL, accountLoginPrompt, codeRefusal } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
 let n = 0;
 const fx0 = (f) => fs.readFileSync(path.join(root, 'test/fixtures', f), 'utf8');
 const fail = (s) => { console.error(s); process.exitCode = 1; };
@@ -16,7 +16,7 @@ const SIGN = 'Claude account sign-in', FIRST = 'Claude first-run setup';
 const sets = { login: 0, chooser: 0, footer: 0, first: 0, other: 0 };
 for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.endsWith('.txt'))) {
   const pane = fs.readFileSync(path.join(root, 'test/fixtures', file), 'utf8');
-  const login = file.startsWith('claude-account-login-') || file.startsWith('claude-login-method-') || file === 'claude-account-expired-synthetic.txt'
+  const login = file.startsWith('claude-account-login-') || file.startsWith('claude-login-method-') || file.startsWith('claude-code-refused-') || file === 'claude-account-expired-synthetic.txt'
     || file === 'claude-account-time-limit-synthetic.txt';
   const chooser = file.startsWith('claude-login-method-');
   const footer = file.startsWith('claude-logged-out-');
@@ -24,6 +24,7 @@ for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => 
   sets[chooser ? 'chooser' : login ? 'login' : footer ? 'footer' : first ? 'first' : 'other']++;
   const want = { account: login, footer, first, reason: login || footer ? SIGN : first ? FIRST : null };
   const got = { account: !!accountLoginReason(pane), footer: loggedOutFooter(pane), first: firstRunScreen(pane), reason: claudeSigninReason(pane) };
+  want.refusal = file.startsWith('claude-code-refused-') ? 'refused' : file.startsWith('claude-account-login-partial-') ? 'partial' : null; got.refusal = codeRefusal(pane);
   for (const k of Object.keys(want)) if (want[k] !== got[k]) fail(`${file}: ${k} expected ${want[k]}, got ${got[k]}`);
   n++;
 }
@@ -35,6 +36,7 @@ if (widths('claude-first-run-theme-') !== '40,56,80,120,200') fail(`first-run ca
 if (!(sets.other >= 100)) fail(`only ${sets.other} other captures to stay silent on`);
 if (widths('claude-account-login-short-link-') !== '56,80,120,200') fail(`short-link sign-in captures at ${widths('claude-account-login-short-link-')}`);
 if (widths('claude-account-login-boxed-') !== '56,80,120,200') fail(`boxed sign-in captures at ${widths('claude-account-login-boxed-')}`);
+for (const k of ['claude-code-refused-', 'claude-account-login-partial-']) if (widths(k) !== '40,56,80,120,200') fail(`${k} captures at ${widths(k)}`);
 if (widths('claude-login-method-') !== '56,80,80,120,200') fail(`login-method captures at ${widths('claude-login-method-')}`);
 // THE LINK, READ WHOLE, on every sign-in screen captured, in both of Claude's shapes. Claude breaks a
 // link wider than the pane over lines itself, and each capture's link ends in a run of placeholder
@@ -78,6 +80,8 @@ const rows = [
   ['the footer with no composer above it', '  Not logged in · run /login\n', null],
   ['/theme in a running session: the question without "Let\'s get started."',
    fx('claude-first-run-theme-80col.txt').replace(/^ Let's get started\.$/m, ''), null],
+  ['a refused code quoted in an answer', ready.replace(/^─/m, '⏺ It said:\n\n  ✘ OAuth error: That code wasn\'t accepted.\n\n  Press Enter to retry\n\n─'), null],
+  ['Press Enter to retry under anything else', fx('claude-code-refused-80col.txt').replace('OAuth error:', 'Network error:'), null],
   ['the same pane, signed out: said', fx('claude-logged-out-start-80col.txt'), SIGN],
   ['2.1.321\'s capital Run: said', fx('claude-logged-out-resume-70col.txt'), SIGN],
   ['the footer in capitals: said', fx('claude-logged-out-start-56col.txt').replace('Not logged in · run /login', 'NOT LOGGED IN · RUN /LOGIN'), SIGN],
