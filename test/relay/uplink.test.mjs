@@ -10,7 +10,8 @@
 // counted, the pace taken from the first bytes, never lowered or lowered by a quiet minute, a session's
 // share and its most, a write said to be done at once, a terminal that is never stopped, what has had its
 // turn kept for ever, a limit under what goes by between two pings, a phone's words kept each, or for as
-// long as it makes its way there and back, and its pings after a long answer read as a slower line.
+// long as it makes its way there and back, its pings after a long answer read as a slower line, none
+// of its words read as one while nothing waits, and a pace begun anew with each piece.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -159,7 +160,8 @@ test('the beat is of when a record leaves, not of when it began to wait', async 
 });
 
 test('phones take turns by bytes, whatever each asks for and on however many sessions', async () => {
-  const q = queue(), a = q.session('a'), b = [q.session('b'), q.session('b'), q.session('b')];
+  // Never more than 64 KB at a time: on a slow computer this takes long enough for a pace to be measured, and the film was all gone.
+  const q = queue({ linkHighWater: DEFAULTS.linkLow }), a = q.session('a'), b = [q.session('b'), q.session('b'), q.session('b')];
   for (const s of b) for (const id of ['1', '2', '3']) film(q, s, id, 30);
   await settle();
   film(q, a, 'film', 60);
@@ -259,7 +261,7 @@ test('a line\'s pace is what it does for a while: not its first bytes, and less 
 const LOW = DEFAULTS.phoneLow, MOST = DEFAULTS.phoneMost, REC = 33024;
 
 test('a phone that says how much it has taken gets no more than its window past that, and one that never says it gets it all', async () => {
-  const q = queue({ sessionMost: Infinity }), slow = q.session('slow'), old = q.session('old');
+  const q = queue({ sessionMost: Infinity, phoneMost: LOW }), slow = q.session('slow'), old = q.session('old');      // 64 KB, however slow this computer is
   q.up.took(slow, 0); q.up.took(old, undefined);
   film(q, slow, 'film', 100); film(q, old, 'film', 100);
   await q.all();
@@ -317,6 +319,23 @@ test('what a phone says once it has everything is no slower line', async () => {
     const most = a.flow.most; assert.ok(most > 400e3, `${most}`);
     for (let i = 0; i < 4; i++) { t += 15000; q.up.took(a, a.sent); }
     assert.equal(a.flow.most, most, 'its pings while nothing is on its way');
+  } finally { performance.now = real; }
+});
+
+// A document and a picture come in pieces of 256 KB, each asked for when the one before has come. Each leaves whole, so
+// nothing of the session waits when the phone's words come back.
+test('pieces that leave whole show how fast the line is, and that it got slower', async () => {
+  const real = performance.now; let t = 0; performance.now = () => t;
+  try {
+    for (const par of [1, 2]) {
+      const q = queue({ sessionMost: Infinity }), a = q.session('a'), way = [], far = 60; let kbs = 3000, i = 0, free = 0, has = 0, id = 0;
+      const more = async () => { await q.all(); for (; i < q.got.length; i++) { free = Math.max(free, t + far / 2) + q.got[i].n / kbs; way.push([free + far / 2, q.got[i].n, q.got[i].end]); } };
+      const ask = () => { id++; for (let n = 0; n < 8; n++) q.up.add(a, { t: 'data', id: `p${id}`, end: n === 7 }, piece); return more(); };
+      const run = async (secs) => { for (const end = t + secs * 1000; t < end;) { const [at, n, last] = way.shift(); t = Math.max(t, at); q.up.took(a, has += n); await (last ? ask() : more()); } };
+      q.up.took(a, 0); for (let n = 0; n < par; n++) await ask();
+      await run(5); assert.equal(a.flow.most, MOST, `${par} at a time at 3 MB/s`);
+      kbs = 60; await run(40); assert.equal(a.flow.most, LOW, `${par} at a time at 60 KB/s`);
+    }
   } finally { performance.now = real; }
 });
 
