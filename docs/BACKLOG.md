@@ -34,6 +34,20 @@ Example names below are the demo data in `web/fixtures/` (`acme-api`, `api-fix`,
 
 A new entry says what went wrong, how it was seen, and what "done" means.
 
+- **A ghost that asks to send an email does not say to whom.** The box says "Send an email with Gmail" and why it
+  asks, and the owner answers without knowing who gets it or what about. It was seen while the box was put in plain
+  words: of the same mail sent by an app's tool, a command and a service's address, none named a person.
+  - **Where it would be carried.** `actOf` (`lib/ghost-guard.mjs`) decides what a held call keeps in `.ghost.json` and
+    sends the screen, and it keeps no command line, body or header, so that a key typed into one is not shown again.
+    An address is none of those, but it is somebody's. So: a `to` on the act, of at most three addresses and a count of
+    the rest, read by `mailsOut` for a command and from the tool's `to`, `cc` and `bcc` for an app's (the shapes differ:
+    a string, a list, a list of `{ email }`); `holdOf` (`lib/ghosts.mjs`) passes it on as it is. Then one more line in
+    `actPlain`, in `actWords` (`web/ui/ghosts.jsx`) and in the phone app's copy of it.
+  - **To settle first.** Whether an address may be in a notification, which a locked phone shows. Always is for the
+    program or the tool and not for a person, so the button has to say that next to a name, or it reads as
+    "always to her". A subject may hold what the owner would not want kept, and it is not needed to answer.
+  - **Done** when a held mail names its first recipient on every screen, an address that cannot be read says so instead
+    of being left out, no verdict and no Always changes, and a row shows that nothing else of the call is kept.
 - **#12, a ghost's shown window on a Mac without a debugging port.** Every ghost browser is
   driven over `--remote-debugging-pipe`, which only the process that started it can reach, except
   one: the window a Mac shows the owner (`show {how:'window'}`). It is started with `open -g -n`, so

@@ -37,7 +37,7 @@ import { Icon } from './icon.jsx';
 import { useUiMode, ToFleet } from './mode.jsx';
 import { settleHeight } from './motion.js';
 import { t, translate, normLang, locale } from './i18n.js';
-import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, PLUGIN_PROMPT, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, baseName } from '../../lib/ghosts-model.mjs';
+import { GHOST_COLORS, LIMITS, SETUP_STEPS, AUTOMATION_MARK, NOTE_MARK, PLUGIN_PROMPT, SETUP_WINDOW, GUARD_SWITCHES, PRESS_SWITCHES, isHeartbeatOk, routineWords, toolWords, mailsWith, baseName } from '../../lib/ghosts-model.mjs';
 import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
@@ -1244,7 +1244,9 @@ function actWords(a, ghost = '') {
   if (a.kind === 'browser') return browserWords(a);
   if (a.kind === 'http') return READS.has(a.method) ? t('ghosts.hold.open', { where: where(a) }) : t('ghosts.hold.send', { method: a.method, where: where(a) });
   if (a.kind === 'file') return t(a.op === 'delete' ? 'ghosts.hold.delete' : 'ghosts.hold.change', { name: baseName(a.path) });
-  if (a.kind === 'program') return a.program === 'email' ? t('ghosts.hold.email') : t('ghosts.hold.run', { name: a.program });
+  const mails = mailsWith(a);
+  if (mails !== null) return mails ? t('ghosts.hold.emailWith', { app: mails }) : t('ghosts.hold.email');
+  if (a.kind === 'program') return t('ghosts.hold.run', { name: a.program });
   if (a.kind === 'tool') { const w = toolWords(a.tool); return w.what ? t('ghosts.hold.use', { app: w.app, what: w.what }) : t('ghosts.hold.useApp', { app: w.app }); }
   if (a.kind === 'ghost') return t('ghosts.hold.ghost', { name: a.ghost });
   if (a.kind === 'sweep' && a.follows) return t('ghosts.hold.sweep.links');

@@ -49559,6 +49559,30 @@ else
   skip "Ghosts: case, links, the store's key and a debugging port" "node missing"
 fi
 
+# ── Ghosts: an email is asked for as one ──
+# test/helpers/ghost-mail-words-check.mjs: what the guard makes of a mail command and of an app's tool, and the
+# sentence that comes of it in lib/ghosts-model.mjs and, lifted, in web/ui/ghosts.jsx, in both languages. Both ways:
+# what sends an email says so; what reads, lists, drafts, cancels, does more than send, or sends something else does
+# not. And what the guard decides is the same with the mark as without it: the verdict, the reasons, what an Always
+# keeps and covers, and that the box holds no address and no subject. Watched red, one break at a time: any word taken
+# after `send` (1), or before it (1), no word of mail asked for (1), every mail command said to send (4), none (4), an
+# address enough whatever stands beside it (1), the mark lost on the way to the box (4), a loop split in two (1) or
+# said by its first turn (1), the page's old words (2), no Spanish (1), and a mail that sends held for more (4).
+group "Ghosts: a call that sends an email is asked for in those words, one that only reads or drafts is not, and the guard decides as before"
+if command -v node >/dev/null 2>&1; then
+  GMW="$(mktemp -d "$TEST_RUNS.$$.gmw.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-mail-words-check.mjs" > "$GMW/rows" 2> "$GMW/err"
+  is "mail words helper exits cleanly" "0" "$?"
+  is "mail words helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GMW/rows")" -ge 12 ] && echo yes || echo "no: $(wc -l < "$GMW/rows") rows, $(tail -3 "$GMW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GMW/rows"
+  rm -rf "$GMW"
+else
+  skip "Ghosts: an email is asked for as one" "node missing"
+fi
+
 # ── Ghosts: the leak test ──
 # test/helpers/ghost-browser-leak.mjs (docs/ghosts/browser.md §4): a real fleet-serve on a throwaway
 # HOME, run from a copy of this tree with stand-in session commands; the ghost's browser tool spawned

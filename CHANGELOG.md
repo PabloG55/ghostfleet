@@ -225,6 +225,11 @@ names the camera, since the app does not read that one yet.
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
 
+**A ghost that wants to send an email says "Send an email with Gmail".** The box read the app's own name for it aloud,
+"Use Gmail: send email", which in Spanish was half in English, and a mail command came as "Run mail". Now both say it
+as you would, on the web, in a notification and to the ghost. What only reads, lists or drafts mail does not say that it
+sends, and what it cannot tell keeps the words it had. What is asked about, and what your answer allows, is the same.
+
 **A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
 time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
 seconds at most, and 40 when the page is going to another one or your computer is slow to say whether it may.
