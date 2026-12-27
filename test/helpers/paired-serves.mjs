@@ -2,6 +2,7 @@
 // for Apple, and one clock for all of it (NET_SKEW, net-record.cjs). For the checks of what a phone
 // subscribed on one of them is told: ghost-alerts-live-check.mjs and paired-push-live-check.mjs.
 //   The ghosts are folders written by the check, so nothing starts a session.
+import './isolated.mjs';
 import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import net from 'node:net';
