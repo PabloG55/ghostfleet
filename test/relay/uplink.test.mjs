@@ -8,7 +8,8 @@
 // and each taken out alone: turns between phones, turns at all, the order within a lane, a lane for each
 // answer, a bye that waits or is not the last, the beat put in when the record is queued, the pongs not
 // counted, the pace taken from the first bytes, never lowered or lowered by a quiet minute, a session's
-// share and its most, a write said to be done at once, and a terminal that is never stopped.
+// share and its most, a write said to be done at once, a terminal that is never stopped, what has had its
+// turn kept for ever, and a limit under what goes by between two pings.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -203,6 +204,29 @@ test('a bye goes next, and nothing of its session goes after it', async () => {
   await q.all();
   assert.equal(q.got.filter((h) => h.s === a.id).at(-1).t, 'bye');
   assert.equal(q.got.filter((h) => h.s === b.id && h.t === 'data').length, 20, 'the other session has all of its own');
+});
+
+test('a phone that asks under new ids without end leaves nothing behind for each', async () => {
+  const q = queue({ linkHighWater: 64 * 1024 }), a = q.session('a');
+  let n = 0, most = 0;
+  // A line's worth of short answers at a time, and always some that wait: it is never empty.
+  for (let i = 0; i < 40; i++) {
+    for (let k = 0; k < 120; k++) q.up.add(a, { t: 'res', id: `q${n++}`, status: 401, headers: { x: 'x'.repeat(500) }, end: true });
+    await q.pong();
+    assert.ok(a.waiting > 0);
+    most = Math.max(most, q.up.phones.all.get('a').lanes.all.size - a.waiting / 512);
+  }
+  assert.ok(n > 4000 && most <= 256, `${n} questions, and ${most} kept with nothing waiting`);
+  await q.all();
+  assert.equal(q.got.length, n, 'and each has its answer');
+});
+
+test('no limit is so low that the line stands still for good', async () => {
+  const q = queue({ linkLow: 1, linkHighWater: 1 }), a = q.session('a');
+  film(q, a, 'film', 20);
+  await settle();
+  await q.all();
+  assert.equal(q.got.filter((h) => h.t === 'data').length, 20);
 });
 
 test('a line\'s pace is what it does for a while: not its first bytes, and less when it does less', async () => {

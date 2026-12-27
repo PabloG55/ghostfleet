@@ -46608,7 +46608,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/uplink.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
           "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 163 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 165 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else

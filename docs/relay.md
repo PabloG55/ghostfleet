@@ -372,8 +372,11 @@ It cannot tell which route a record is for.
   - *The order is chosen before a record is sealed,* because a sealed record has its number, and the
     phone ends a session in which one is missing. The beat is put in at that moment too.
   - *What waits:* a long answer waits at its route while 256 KB of its session do, and a terminal's
-    program is read no faster than the phone takes it. A session with 4 MB waiting, which only a flood
-    of requests makes, is closed. A `bye` goes before all that waits, and nothing of its session after it.
+    program is read no faster than the machine's own line takes it. A session with 4 MB waiting, which only
+    a flood of requests makes, is closed. A `bye` goes before all that waits, and nothing of its session after it.
+  - *What this does not do yet:* a pong says that the relay has the bytes, and not that the phone does. A
+    phone that takes less than the machine sends holds nothing back, and the relay closes its stream once
+    1 MB waits for it (§10): 3 MB printed in a terminal, to a phone at 300 KB/s, end the session.
 - **An older page, or an older machine.** Neither has the unsafe answer left:
   - *An older page and a machine with beats.* The page names no beat, so its changes have no age
     limit: a relay can hold one for as long as the session lives, up to 60 minutes. It believes
