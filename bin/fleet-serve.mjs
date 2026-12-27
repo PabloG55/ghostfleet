@@ -3163,7 +3163,8 @@ function armGhostKeeper() {
 // Looked at once a minute, which is a stat per ghost: a reading is due once a day, when its owner has
 // written since the last one, and takes one small model call. What it learned is told in the morning, the way
 // a ghost's answer is: the same push, by the same rules, and one line on Telegram where that is set up, which
-// says there is something to look at and never what.
+// says there is something to look at and never what. That line goes by the shared planner, as a session's own
+// fleet_telegram_send does: this file runs no command of its own for it, and no request can start it.
 const learnTold = [];
 export const learnEvents = () => learnTold.splice(0);
 export function ghostLearnTick(opts = {}) {
@@ -3174,7 +3175,8 @@ export function ghostLearnTick(opts = {}) {
     told: (x) => {
       learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock });
       if (!fs.existsSync(path.join(voice.telegramDir(), 'config.json'))) return;
-      execFile(path.join(BIN, 'fleet-telegram'), ['send', x.line], { timeout: 60000 }, (e) => { if (e) log(`ghosts: the line on Telegram was not sent: exit ${e.code}`); });
+      callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })
+        .then(r => { if (r.code !== 0) log(`ghosts: the line on Telegram was not sent: ${r.isError ? 'refused' : `exit ${r.code}`}`); }, e => log('ghosts: the line on Telegram was not sent:', e.message));
     },
     ...opts,
   });

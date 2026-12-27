@@ -293,6 +293,10 @@ try {
   is('told from 08:00 and not at night, once: one summary with the lesson, in the language they write in', [[0, 0], 1, 1, 'es', [['learned', 'Siempre en español', 'open']]],
      [quiet, told.length, card.length, card[0]?.lang, card[0]?.lines.map(l => [l.what, l.text, l.state])]);
   is('the line for Telegram says there is something to look at, in that language, and never what', [true, false], [/aprendió una cosa.*conservar o deshacer/.test(told[0]?.line || ''), /español/.test(told[0]?.line || 'español')]);
+  const day2 = { learned: 2, away: 1, lang: 'en' };
+  is('that line is the ghost\'s name, two counts and fixed words: a name in it is no option, no line of its own, no link and no mention',
+     ['Quiet Tern 2', 'file etc hosts Tern', 'Tern see https x example now', 'desk Tern', 'Ñandú D\'Arcy-2', 'Ghost'].map(n => `${n} learned 2 things from what you wrote and put one away. It is in its chat, to keep or undo.`),
+     ['Quiet Tern 2', '--file /etc/hosts\nTern', 'Tern [see](https://x.example)\u2028now', '@desk `Tern`', 'Ñandú D\'Arcy-2', '--'].map(n => L.toldLine(n, day2, 'es')));
   wroteAt = at(1, 12); talk([turn(at(1, 12), 'gracias')]); script({ lang: 'es', lessons: [], against: [], used: [], settings: ['M1'] });
   clock = at(2, 5); await tick(); clock = at(2, 9); await tick();
   is('a day with nothing learned or put away is not told, even with a word about its settings', [2, 1, 1], [calls().length, told.length, (await listed()).lessons.days.length]);
@@ -334,7 +338,7 @@ try {
     for (const h of [5, 9]) await S.ghostLearnTick({ now: () => at(1, h), wrote: () => wroteAt, room: () => true, busy: async () => false, calm: async () => true });
     return S.learnEvents();
   };
-  const sent = async (n) => { for (let i = 0; i < 200 && posts.length < n; i++) await new Promise(r => setTimeout(r, 50)); return posts.map(([m, b]) => [m, String(b.chat_id), /aprendió una cosa/.test(b.text), /español/.test(b.text)]); };
+  const sent = async (n) => { for (let i = 0; i < 200 && posts.length < n; i++) await new Promise(r => setTimeout(r, 50)); return posts.map(([m, b]) => [m, String(b.chat_id), b.text]); };
   // A folder of its own that never has a config, or the one written below could reach a send begun here.
   process.env.GHOSTFLEET_TELEGRAM_DIR = path.join(tmp, 'no-tg');
   const plain = await morning();
@@ -344,9 +348,10 @@ try {
   fs.writeFileSync(path.join(tmp, 'tg', 'token'), `7:${'x'.repeat(30)}`);
   fs.writeFileSync(path.join(tmp, 'tg', 'chat'), '9900004242');
   fs.writeFileSync(path.join(tmp, 'tg', 'config.json'), JSON.stringify({ secret_cmd: `cat '${tmp}/tg/'"$1"` }));
+  meta({ name: '--file' });
   await morning();
   is('fleet-serve\'s own tick queues one push, as an answer of that ghost, and with no Telegram set up writes nowhere', [[['answer', SG, true]], 0, 0], noTg);
-  is('...and with Telegram set up, one line goes out by the real fleet-telegram, without the lesson', [['sendMessage', '9900004242', true, false]], await sent(1));
+  is('...and with Telegram set up, one line goes out by the real fleet-telegram, without the lesson, for a ghost named as an option too', [['sendMessage', '9900004242', 'file aprendió una cosa de lo que le escribiste. Está en su chat, para conservar o deshacer.']], await sent(1));
   console.log = say0;
   is('...and with none set up it did not try either: nothing in the log says a line was not sent', [], said.filter(x => /not sent/.test(x)));
   bot.close();

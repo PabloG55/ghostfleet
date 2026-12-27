@@ -29997,6 +29997,21 @@ is "...and fleet-model is only asked for its model list" "1 1" \
    "$(grep -c "join(BIN, 'fleet-model')" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -c "join(BIN, 'fleet-model'), \['--models', '--json'\]" "$ROOT/bin/fleet-serve.mjs" || true)"
 is "and every verb goes through it"      "1" \
    "$([ "$(grep -c 'callToolAsync(' "$ROOT/bin/fleet-serve.mjs" || true)" -ge 1 ] && echo 1 || echo 0)"
+# THE LEARNER'S LINE TO TELEGRAM (lib/ghost-learn.mjs toldLine) is a write that no request asks for, and it
+# needs no eighth name: it goes by the planner's fleet_telegram_send, as a session's own message to the owner
+# does. Its terms, all the same:
+#   (1) one call, and the line is all it is given: no file, no project, no request field. This file composes no
+#       Telegram request and names neither the command nor a token. That the line is a name held to letters, two
+#       counts and fixed words is asked in "Ghosts: a ghost learns from its owner's corrections...", row "that
+#       line is the ghost's name, two counts and fixed words", and that a name spelled as an option goes out as
+#       text, by the real fleet-telegram, in "...and with Telegram set up, one line goes out".
+#   (2) only the learner's own minute reaches it: its tick has one caller, that caller is armed once, by serve(),
+#       and nothing in the tick reads a request. Once a day for a ghost, and only where Telegram is set up, are
+#       rows of that same group.
+is "the learner's line to Telegram goes by the planner: one call, the line and nothing else, no command or request of its own" "1 1 0" \
+   "$(grep -c "fleet_telegram_send'" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cF "callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })" "$ROOT/bin/fleet-serve.mjs" || true) $(grep -cE "'fleet-telegram|api\.telegram|sendMessage" "$ROOT/bin/fleet-serve.mjs" || true)"
+is "...and no request starts it: one caller, armed once, and the tick reads none" "2 1 2 1 0" \
+   "$(grep -c 'ghostLearnTick(' "$ROOT/bin/fleet-serve.mjs" || true) $(sed -n '/^function armGhostLearner/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -c 'ghostLearnTick()' || true) $(grep -c 'armGhostLearner(' "$ROOT/bin/fleet-serve.mjs" || true) $(sed -n '/^async function serve(/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cxF '  armGhostLearner();' || true) $(sed -n '/^export function ghostLearnTick/,/^}/p' "$ROOT/bin/fleet-serve.mjs" | grep -cE 'req\.|url\.|rawArgs|body' || true)"
 is "the MCP server no longer execs"      "0" \
    "$(grep -c 'execFileSync\|execFile(' "$ROOT/mcp/fleet-mcp.mjs" || true)"
 # All six env vars, per target, in the ONE place that builds a child's environment.
@@ -47916,7 +47931,7 @@ if command -v node >/dev/null 2>&1; then
   GLC="$(mktemp -d "$TEST_RUNS.$$.glc.XXXXXX")"
   node "$ROOT/test/helpers/ghost-learn-check.mjs" > "$GLC/rows" 2> "$GLC/err"
   is "learn helper exits cleanly" "0" "$?"
-  is "learn helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLC/rows")" -ge 70 ] && echo yes || echo "no: $(wc -l < "$GLC/rows") rows; $(head -c 300 "$GLC/err" | tr '\n' ' ')")"
+  is "learn helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GLC/rows")" -ge 71 ] && echo yes || echo "no: $(wc -l < "$GLC/rows") rows; $(head -c 300 "$GLC/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
