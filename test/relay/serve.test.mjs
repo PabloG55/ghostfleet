@@ -329,16 +329,20 @@ test('a half pairing outlives a daemon restart, and one an older version left wi
   assert.equal((await cli('relay', 'revoke', p.device)).code, 0);
 });
 
-test('five wrong codes close the window, and the right one is refused after', async () => {
+test('wrong codes do not close the window: the right one pairs after them, and that closes it', async () => {
   const L = await openPairing();
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
     await assert.rejects(connect(x, { code: P.codeText(Buffer.alloc(16, i + 1)) }), (e) => e instanceof PhoneError && e.code !== 'bad_code');
   }
-  await until('the window to close', () => relayJson().pair === null);
-  const x = await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT });
-  await assert.rejects(connect(x, { code: L.code }), PhoneError);
+  assert.match((await cli('relay', 'status')).out, /pairing\s+open, \d+s left\n/);
+  const t = await connect(await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT }), { code: L.code }), done = await t.pair('acme-web');
+  assert.equal(done.t, 'auth_ok', JSON.stringify(done));
+  t.close();
+  assert.equal(relayJson().pair, null);
+  await assert.rejects(connect(await TestPhone.create({ rpId: CLIENT_HOST, origin: CLIENT }), { code: L.code }), PhoneError);
   assert.match((await cli('relay', 'status')).out, /pairing\s+closed/);
+  assert.equal((await cli('relay', 'revoke', done.device)).code, 0);
 });
 
 test('relay pair draws the link as a QR as enroll does: on a terminal or with --qr, and not into a pipe', async () => {
@@ -417,6 +421,22 @@ test('the tunnel signs in: a stored token first, then a passkey on this session\
   assert.ok(b.token);
   phoneToken = b.token;
   u.close();
+});
+
+// A phone that is not signed in is refused, and refusals are not kept: 260 of them once pushed out
+// what a change of another phone had done. Of a refused change it is still sure that it did not run.
+test('what a change did is kept for a phone that is signed in, and only then', async () => {
+  const t = await connect(phone);
+  const post = async (idem) => (await t.request('POST', '/api/push/unsubscribe', { body: { endpoint: 'https://push.example/none' }, idem })).status;
+  const asked = async (idem, beat) => { await t.send({ t: 'recheck', id: idem, idem, beat }); const { ran, sure } = (await t.next((h) => h.t === 'rechecked' && h.id === idem)).header; return { ran, sure }; };
+  await t.send({ t: 'auth', token: '' });
+  const { beat, challenge } = (await t.next((h) => h.t === 'need_passkey')).header;
+  assert.equal(await post('locked-change'), 401);
+  assert.deepEqual(await asked('locked-change', beat), { ran: false, sure: true });
+  assert.equal((await t.assert(challenge)).t, 'auth_ok');
+  assert.equal(await post('signed-change'), 200);
+  assert.deepEqual(await asked('signed-change', beat), { ran: true, sure: undefined });
+  t.close();
 });
 
 // The security half of the 15-second ping: it holds the connection and never the sign-in. Beside it,

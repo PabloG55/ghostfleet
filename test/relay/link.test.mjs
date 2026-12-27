@@ -13,6 +13,9 @@ import * as N from '../../lib/relay/noise.mjs';
 import { defaultBackend } from '../../lib/relay/backend.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { RelayLink } from '../../lib/relay/machine.mjs';
+import { openTunnel } from '../../lib/relay/tunnel.mjs';
+import { carrier } from '../../lib/relay/carry.mjs';
+import { wsConnect, wsAccept, inbox } from '../../lib/relay/ws.mjs';
 import { startRouter } from '../helpers/relay-router.mjs';
 import { TestPhone, PhoneTunnel } from '../helpers/relay-phone.mjs';
 
@@ -28,7 +31,7 @@ test.afterEach(() => { router.tap = null; router.route = null; });
 
 // One machine: a noise key, a link, a device table, a pairing window and an echo server.
 async function machine({ id = crypto.randomBytes(16).toString('base64url'), limits = {} } = {}) {
-  const m = { id, devices: new Map(), ran: [], window: null, pairFails: 0, log: [] };
+  const m = { id, devices: new Map(), ran: [], typed: [], window: null, log: [], signed: () => true };
   m.noise = await be.generateKeyPair();
   m.server = http.createServer((req, res) => {
     const parts = [];
@@ -36,19 +39,25 @@ async function machine({ id = crypto.randomBytes(16).toString('base64url'), limi
     req.on('end', () => {
       m.ran.push({ method: req.method, url: req.url, ls: req.socket.relayLs, headers: req.headers, body: Buffer.concat(parts).toString() });
       res.setHeader('content-type', 'application/json');
+      if (req.url === '/forged') { res.setHeader('x-relay-not-run', '1'); res.setHeader('X-Relay-Replayed', '1'); }
       const big = /big=(\d+)/.exec(req.url);
       if (big) { res.end(Buffer.alloc(Number(big[1]), 0x61)); return; }
       res.end(JSON.stringify({ n: m.ran.length, ls: req.socket.relayLs, host: req.headers.host, origin: req.headers.origin, auth: req.headers.authorization || null, body: Buffer.concat(parts).toString() }));
     });
   });
+  m.server.on('upgrade', (req, sock, head) => { const ws = wsAccept(req, sock, head); ws?.on('message', (x) => m.typed.push(String(x))); });
   const { privateKey } = crypto.generateKeyPairSync('ed25519');
+  // Started again, it is the same computer with nothing in its memory.
+  m.begin = async () => {
+  m.link?.stop();
+  await until(() => !router.machines.has(id));
   m.link = new RelayLink({ url: router.url, machine: id, linkKey: privateKey, noise: m.noise, backend: be, log: (l) => m.log.push(l),
     limits: { backoffMin: 50, backoffMax: 200, ...limits },
     hooks: {
       device: (pub) => m.devices.get(pub) || null,
+      signed: (tun) => m.signed(tun),
       deviceLive: (did) => [...m.devices.values()].some((d) => d.id === did),
       pairing: () => (m.window && m.window.exp > Date.now() ? m.window : null),
-      pairFailed: () => { m.pairFails++; },
       pair: async (tun, h) => {
         if (!m.window || m.window.exp <= Date.now()) return { reply: { t: 'bye', reason: 'pair_closed' }, close: true };
         m.window = null;
@@ -64,6 +73,8 @@ async function machine({ id = crypto.randomBytes(16).toString('base64url'), limi
     } });
   m.link.start();
   await until(() => router.machines.has(id));
+  };
+  await m.begin();
   return m;
 }
 async function phoneFor(m) {
@@ -96,6 +107,8 @@ test('a body larger than one record crosses in chunks, both ways', async () => {
   const big = 'b'.repeat(200 * 1024);
   const r = await t.request('POST', '/echo', { body: big, headers: { 'content-type': 'text/plain' } });
   assert.equal(r.json.body.length, big.length);
+  // Handed over by its route in one piece, and more than a session may have waiting (sessionMost).
+  assert.equal((await t.request('GET', '/a?big=6000000')).buf.length, 6000000);
   const d = await t.request('GET', '/x?big=300000');
   assert.equal(d.buf.length, 300000);
   t.close(); m.link.stop();
@@ -232,8 +245,6 @@ test('pairing: the right code pairs once; a wrong code, a used one and an expire
   m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 5000 };
   const wrong = await TestPhone.create({ backend: be });
   await assert.rejects(connect(wrong, m, { code: P.codeText(crypto.randomBytes(16)) }), { code: 'pair_refused' });
-  await until(() => m.pairFails === 1);
-  assert.equal(m.pairFails, 1, 'the wrong code counted as a failed attempt');
   const ph = await TestPhone.create({ backend: be });
   const t = await connect(ph, m, { code: P.codeText(code) });
   const r = await t.pair('a phone');
@@ -263,7 +274,6 @@ test('a pairing session answers nothing before `pair`: the code proves a phone m
   await assert.rejects(t.next((h) => h.t === 'res'), { code: 'closed' });
   assert.equal(m.ran.length, 0, 'the request did not reach the listener');
   assert.equal(m.devices.size, 0, 'and nothing was paired');
-  assert.equal(m.pairFails, 1, 'a pairing session that never paired counts as a failed attempt');
   m.link.stop();
 });
 
@@ -287,6 +297,240 @@ test('a change sent again with the same idem after a cut is answered from the st
   const r3 = await t3.request('POST', '/api/verb', { body: { tool: 'fleet_stop' }, idem });
   assert.equal(r3.headers['x-relay-replayed'], undefined);
   t2.close(); t3.close(); m.link.stop();
+});
+
+// ── what a hostile relay can make of a change (docs/relay.md §5.5, §6.4) ──────────────────────
+// Sent by the phone's own client, tunnel.mjs and carry.mjs, which the page and the app run. TestPhone
+// above is a client from before the beat, and stands for one where that is what is asked about.
+const told = async (p) => { const [res, error] = await p; return error || `${res.status}${res.headers['x-relay-replayed'] ? ' kept' : ''}`; };
+async function client(ph, m) {
+  const p = { how: [] };
+  const dial = async () => {
+    p.tun = await openTunnel({ relay: router.url, machine: m.id, pin: pin(m), device: ph.device, be, front: () => true });
+    p.sid = router.frames.at(-1).stream;
+    await p.tun.send({ t: 'auth', token: 'good' });
+    await p.tun.next((h) => h.t === 'auth_ok');
+  };
+  await dial();
+  p.c = carrier(p.tun, { checking: () => ({ done: (how) => p.how.push(how) }) });
+  let n = 0;
+  p.post = (path, body = '{}') => new Promise((r) => p.c.request({ id: `x${++n}`, method: 'POST', path, body: Buffer.from(body) }, (...a) => r(a)));
+  p.again = async () => { p.c.dropped(); await dial(); p.c.attach(p.tun); };
+  p.end = () => { p.c.close(); p.tun.close(); };
+  return p;
+}
+// The relay keeps what crosses in one direction of one stream from now on, and may let it go later.
+function hold(dir, sid, pass = 0) {
+  const kept = [];
+  router.tap = (d, s, b) => { if (d !== dir || s !== sid || pass-- > 0) return b; kept.push(b); return null; };
+  return { kept, go: (m, b = kept.shift()) => router.machines.get(m.id).ws.send(P.frame(P.DATA, sid, b)) };
+}
+// ...and lets go of a phone without a word to the computer, which goes on holding that session open.
+function cutPhone(m, sid) { const l = router.machines.get(m.id), ws = l.streams.get(sid); l.streams.delete(sid); ws.terminate(); }
+const runs = (m, url) => m.ran.filter((x) => x.url === url).length;
+
+test('a change the relay kept back while the phone asked about it does not run afterwards: sent again, it runs once', async () => {
+  const m = await machine(), a = await client(await phoneFor(m), m), first = a.sid;
+  const h = hold('up', first), out = told(a.post('/api/send'));
+  await until(() => h.kept.length);
+  router.tap = null;
+  cutPhone(m, first);
+  await a.again();
+  assert.deepEqual([await out, a.how, runs(m, '/api/send')], ['it did not run', ['not_run'], 0]);
+  h.go(m);                                                    // on the session it was sent on, still open
+  await until(() => router.frames.some((f) => f.dir === 'up' && f.stream === a.sid));
+  await sleep(150);
+  assert.equal(runs(m, '/api/send'), 0, 'what the phone was told stays true');
+  assert.equal(await told(a.post('/api/send')), '200');
+  assert.equal(runs(m, '/api/send'), 1);
+  a.end(); m.link.stop();
+});
+
+test('a change that ran is said to have run; once the computer started again, nobody knows', async () => {
+  for (const [restart, want] of [[false, ['200 kept', ['ran_once'], 1]], [true, ['not known whether it ran', ['unsure'], 1]]]) {
+    const m = await machine(), a = await client(await phoneFor(m), m);
+    hold('down', a.sid);
+    const out = told(a.post('/api/send'));
+    await until(() => runs(m, '/api/send'));
+    router.tap = null;
+    if (restart) await m.begin();
+    a.tun.close();
+    await a.again();
+    assert.deepEqual([await out, a.how, runs(m, '/api/send')], want, restart ? 'started again' : 'the control');
+    a.end(); m.link.stop();
+  }
+});
+
+test('no phone pushes out what another\'s change did, nor one that is not signed in; past its own list, nobody knows', async () => {
+  for (const [who, signed, want] of [['another', true, 'ran_once'], ['same', false, 'ran_once'], ['same', true, 'unsure']]) {
+    const m = await machine({ limits: { idemMax: 4 } }), ph = await phoneFor(m), a = await client(ph, m);
+    hold('down', a.sid);
+    const out = told(a.post('/api/send'));
+    await until(() => runs(m, '/api/send'));
+    router.tap = null;
+    a.tun.close();
+    const b = await client(who === 'same' ? ph : await phoneFor(m), m);
+    m.signed = () => signed;
+    for (let i = 0; i < 8; i++) assert.equal(await told(b.post('/api/other')), '200');
+    await a.again();
+    await out;
+    assert.deepEqual(a.how, [want], `${who} phone, ${signed ? 'signed in' : 'locked'}`);
+    a.end(); b.end(); m.link.stop();
+  }
+});
+
+test('a change held behind pings let through one at a time is too old to run, though its session never went silent', async () => {
+  const m = await machine({ limits: { sessionSilence: 1000, changeAge: 700 } }), a = await client(await phoneFor(m), m);
+  const h = hold('up', a.sid);
+  for (let i = 0; i < 4; i++) await a.tun.send({ t: 'ping', n: 100 + i });
+  const out = told(a.post('/api/send'));
+  await until(() => h.kept.length === 5);
+  router.tap = null;
+  while (h.kept.length) { await sleep(300); h.go(m); }
+  assert.deepEqual([await out, a.how, a.tun.closed, runs(m, '/api/send')], ['it did not run', ['not_run'], null, 0]);
+  assert.equal(await told(a.post('/api/send')), '200', 'the control: the same session, and nothing held');
+  a.end(); m.link.stop();
+});
+
+test('a change whose body is not whole in time does not run', async () => {
+  const m = await machine({ limits: { changeWhole: 400 } }), a = await client(await phoneFor(m), m), big = 'a'.repeat(40000);
+  const h = hold('up', a.sid, 1), out = told(a.post('/api/attach', big));
+  await until(() => h.kept.length);
+  router.tap = null;
+  await sleep(500);
+  h.go(m);
+  assert.deepEqual([await out, runs(m, '/api/attach')], ['it did not run', 0]);
+  assert.equal(await told(a.post('/api/attach', big)), '200', 'the control: the same body at once');
+  a.end(); m.link.stop();
+});
+
+test('what is typed in a terminal and kept back is not typed later: the terminal closes', async () => {
+  const m = await machine({ limits: { changeAge: 300 } }), a = await client(await phoneFor(m), m), ends = [];
+  await new Promise((r) => a.c.open('t', '/api/term', { open: r, message() {}, close: (code) => ends.push(code) }));
+  a.c.send('t', Buffer.from('ls'));
+  await until(() => m.typed.length);
+  const h = hold('up', a.sid);
+  a.c.send('t', Buffer.from(' && rm x'));
+  await until(() => h.kept.length);
+  router.tap = null;
+  await sleep(400);
+  h.go(m);
+  await until(() => ends.length);
+  assert.deepEqual([m.typed, ends], [['ls'], [1006]]);
+  a.end(); m.link.stop();
+});
+
+test('a phone from before the beat is not told "it did not run" on a list that does not reach back far enough', async () => {
+  const m = await machine({ limits: { oldPhone: 1500 } }), ph = await phoneFor(m);
+  const old = await connect(ph, m), t = await connect(ph, m), idem = b64u(crypto.randomBytes(12));
+  await t.send({ t: 'recheck', id: 'c1', idem });
+  await assert.rejects(t.next((h) => h.t === 'rechecked', 400), { code: 'timeout' });
+  // Asked about, it does not run any more, whatever the phone was told.
+  assert.equal((await old.request('POST', '/api/send', { idem })).status, 408);
+  assert.equal(runs(m, '/api/send'), 0);
+  await sleep(1500);
+  await t.send({ t: 'recheck', id: 'c2', idem: b64u(crypto.randomBytes(12)) });
+  assert.equal((await t.next((h) => h.t === 'rechecked')).header.ran, false);
+  old.close(); t.close(); m.link.stop();
+});
+
+test('a computer that can refuse no more changes says it is not sure, and the ones it refused stay refused', async () => {
+  const m = await machine({ limits: { refusedMax: 2 } }), a = await client(await phoneFor(m), m);
+  const ask = async (idem, beat = a.tun.beat) => { await a.tun.send({ t: 'recheck', id: idem, idem, beat }); return (await a.tun.next((h) => h.t === 'rechecked' && h.id === idem)).header.sure; };
+  assert.deepEqual([await ask('change-1'), await ask('change-2'), await ask('change-3'), await ask('change-1')], [true, true, false, true]);
+  // A beat this computer never said, and none at all from a client that knows of them.
+  assert.deepEqual([await ask('change-1', 'AAAAAAAA.1'), await ask('change-1', '')], [false, false]);
+  a.end(); m.link.stop();
+});
+
+test('a route cannot say that a change did not run, nor that its answer was kept: only the computer\'s end does', async () => {
+  const m = await machine(), a = await client(await phoneFor(m), m);
+  assert.deepEqual([await told(a.post('/forged')), a.how, runs(m, '/forged')], ['200', [], 1]);
+  a.end(); m.link.stop();
+});
+
+test('the computer\'s clock goes at the steady one\'s pace however often it is read, and counts a sleep', async () => {
+  const m = await machine(), wall = Date.now, t = m.link._now(), from = performance.now();
+  while (performance.now() - from < 300) m.link._now();
+  const pace = (m.link._now() - t) / (performance.now() - from);
+  assert.ok(pace > 0.98 && pace < 1.02, `${pace.toFixed(2)} times as fast`);
+  const before = m.link._now();
+  try { Date.now = () => wall() + 60000; assert.ok(m.link._now() - before >= 60000, 'a minute asleep'); } finally { Date.now = wall; }
+  const after = m.link._now();
+  assert.ok(after >= before + 60000 && after < before + 61000, 'set back, it does not go back');
+  m.link.stop();
+});
+
+test('a change that arrives as the computer wakes from a sleep does not run, though its refusal ran out meanwhile', async () => {
+  for (const [who, clock] of [['old', 'wall'], ['old', 'both'], ['new', 'wall']]) {
+    const m = await machine(), ph = await phoneFor(m), wall = Date.now, mono = performance.now;
+    m.link.tick.t = 11 * 60000;                                // on for more than the ten minutes an older page is told after
+    const idem = b64u(crypto.randomBytes(12)), a = who === 'new' ? await client(ph, m) : await connect(ph, m), sid = router.frames.at(-1).stream, h = hold('up', sid);
+    const out = who === 'new' ? told(a.post('/api/send')) : a.request('POST', '/api/send', { idem }).catch(() => {});
+    await until(() => h.kept.length);
+    router.tap = null;
+    cutPhone(m, sid);
+    let b = a;
+    if (who === 'new') { await a.again(); assert.equal(await out, 'it did not run'); }
+    else {
+      b = await connect(ph, m);
+      await b.send({ t: 'recheck', id: 'c1', idem });
+      assert.equal((await b.next((x) => x.t === 'rechecked')).header.ran, false);
+    }
+    try {
+      Date.now = () => wall() + 66 * 60000;
+      if (clock === 'both') performance.now = () => mono.call(performance) + 66 * 60000;
+      h.go(m);
+      await until(() => m.log.some((l) => /just woke/.test(l)), 1000);
+      await sleep(100);
+      assert.deepEqual([runs(m, '/api/send'), m.log.filter((l) => /just woke/.test(l)).length], [0, 1], `${who} page, ${clock}`);
+    } finally { Date.now = wall; performance.now = mono; }
+    (b.end ?? b.close).call(b); m.link.stop();
+  }
+});
+
+test('a phone that asks about changes nobody can vouch for writes one line a minute, not one each', async () => {
+  const m = await machine(), a = await connect(await phoneFor(m), m), b = await connect(await phoneFor(m), m);
+  for (let i = 0; i < 200; i++) for (const t of [a, b]) await t.send({ t: 'recheck', id: `c${i}`, idem: `change-${i}` });
+  for (const t of [a, b]) { await t.send({ t: 'ping', n: 1 }); await t.next((h) => h.t === 'pong'); }
+  assert.equal(m.log.filter((l) => /cannot vouch/.test(l)).length, 2);
+  a.close(); b.close(); m.link.stop();
+});
+
+test('a body that stops halfway does not hold its place: the change is refused when its time is over', async () => {
+  const m = await machine({ limits: { changeWhole: 300, requests: 1 } }), a = await client(await phoneFor(m), m);
+  await a.tun.send({ t: 'req', id: 'r1', method: 'POST', path: '/api/attach', headers: {}, idem: 'change-half', beat: a.tun.beat, end: false }, Buffer.alloc(10));
+  const res = (await a.tun.next((h) => h.t === 'res' && h.id === 'r1', 2000)).header;
+  assert.deepEqual([res.status, res.headers['x-relay-not-run']], [408, '1']);
+  assert.equal(await told(a.post('/api/send')), '200', 'and there is room for the next');
+  assert.equal(runs(m, '/api/attach'), 0);
+  a.end(); m.link.stop();
+});
+
+test('the relay cannot use up a pairing window with first messages it wrote down, of this window or of others', async () => {
+  const m = await machine(), code = crypto.randomBytes(16);
+  m.window = { psk: await N.pskFromCode(be, code), exp: Date.now() + 20000 };
+  // Seven phones that began to pair, with this code or with one of another day: the message reads without it.
+  const kept = [];
+  for (let i = 0; i < 7; i++) {
+    router.tap = (d, s, b) => { if (d === 'up') { kept.push(b); return null; } return b; };
+    await assert.rejects(connect(await TestPhone.create({ backend: be }), m, { code: P.codeText(i ? crypto.randomBytes(16) : code), timeout: 100 }), { code: 'no_answer' });
+  }
+  router.tap = null;
+  let answered = 0;
+  for (const first of [...kept, kept[0], kept[0]]) {
+    const ws = await wsConnect(P.endpoint(router.url, 'phone')), box = inbox(ws);
+    ws.send(JSON.stringify({ v: P.PROTOCOL_V, machine: m.id }));
+    await box.next(2000);
+    ws.send(Buffer.from(first));
+    if ((await box.next(2000))?.bin) answered++;
+    ws.close(1000);
+    await until(() => m.link.streams.size === 0);
+  }
+  assert.equal(answered, 9);
+  const ph = await TestPhone.create({ backend: be }), t = await connect(ph, m, { code: P.codeText(code) });
+  assert.equal((await t.pair('a phone')).t, 'auth_ok');
+  t.close(); m.link.stop();
 });
 
 // The silence is the one clock here, and `kept` is the older of the two sessions: when it is still

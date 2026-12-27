@@ -365,7 +365,7 @@ let acme, tool, web;
 try {
   acme = await startMachine('acme-api', { fleet: true });
   tool = await startMachine('toolbox', { old: true });
-  // This one keeps no change's answer: the machine a person comes back to after the ten minutes.
+  // This one keeps no change's answer: of a change it ran, it knows as little as one that started again.
   web = await startMachine('acme-web', { limits: { idemFor: 0 } });
 } catch (e) {
   is('both machines joined the relay', 'joined', String(e.message).slice(0, 300));
@@ -1971,29 +1971,32 @@ try {
   await until(async () => (await page()).frame || (await page()).fail, 15000);
   is('...and in front again it opens', 'frame, nothing raised, 0 listener', `${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}, ${(await left()).split(', ')[1]}`);
 
-  // Back so late that the machine has forgotten the change (it keeps one ten minutes; acme-web,
-  // none): it answers that nothing ran, of a change its own log says ran.
-  const forgot = async (late) => {
+  // The line cut with a change out, asked about after. acme-web keeps no change's answer, so of one it
+  // ran it knows as little as a machine that started again: "it did not run" was its word for that
+  // too, and the person who took it sent the change a second time. Of one stopped on its way it is
+  // sure, for it holds every change since the beat that one named, and refuses it from then on.
+  const asked = async (arrives) => {
     await go(`${SITE}/`);
     await until(async () => (await page()).machines.length === 3);
     await openRow(web.id);
     await until(() => frameTrue(() => !!window.gfBridge && document.readyState === 'complete'), 20000);
     const did = () => (web.log().match(/ POST \/api\/push\/unsubscribe -> /g) || []).length;
-    const n0 = did();
+    const n0 = did(), c = tap.last(), at = c.frames.length;
     let lift_;
     tap.gate = new Promise((r) => { lift_ = r; });
-    await frameEval(() => { window.gfBridge.post({ t: 'req', id: 'late1', method: 'POST', path: '/api/push/unsubscribe', headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"endpoint":"https://push.example/none"}').buffer }); return true; });
-    await until(() => did() > n0, 15000, 50, 'the machine to run the change');
-    if (late) await b.evaluate(() => { const now = Date.now; Date.now = () => now() + 11 * 60000; });
-    cutConn(tap.last()); tap.gate = null; lift_();
+    if (!arrives) tap.bin = (dir, idx, bytes, on) => (dir === 'up' && on === c ? null : bytes);
+    // Longer than one block, so its record is told from a ping's by its length.
+    await frameEval(() => { window.gfBridge.post({ t: 'req', id: 'late1', method: 'POST', path: '/api/push/unsubscribe', headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify({ endpoint: `https://push.example/${'n'.repeat(300)}` })).buffer }); return 1; });
+    await until(() => (arrives ? did() > n0 : c.frames.slice(at).some((f) => f.dir === 'up' && f.len > 16 + 256)), 15000, 50, 'the change to leave');
+    cutConn(c); tap.bin = null; tap.gate = null; lift_();
     await settledAs();
     const p = await page();
     return `ran ${did() - n0}: ${p.fail} ${p.sheet}`;
   };
-  is('a change asked about while the machine still keeps its answers: its word is taken', 'ran 1: not_run acme-web did not get it. It did not run.', await forgot(false));
+  is('a change that was stopped on its way: the machine is sure, and the phone says it did not run', 'ran 0: not_run acme-web did not get it. It did not run.', await asked(false));
   await shot('09d-not-run');
-  is('...and asked about once it no longer does: the phone says it is not known, not that it did not run',
-     'ran 1: unsure acme-web can\'t say whether it got it. Too much time has passed. Check before you send it again.', await forgot(true));
+  is('...and one it ran and no longer holds: the phone says it is not known, not that it did not run',
+     'ran 1: unsure acme-web can\'t say whether it got it. Check there before you send it again.', await asked(true));
   await shot('09e-unsure');
   await closeSheet();
   ttl(TTL);
