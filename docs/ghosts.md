@@ -880,8 +880,9 @@ does a bare "no". Each has to quote words of yours, or it is dropped.
 
 **Never a permission.** What the ghost must ask first, its allowed calls, its rules, its sign-ins and its
 switches are not learned: "don't ask me before paying" is dropped, and the summary says you can change that in
-its settings. That filter is a courtesy. The protection is that a lesson is text the ghost reads, and no guard
-ever reads one: with "you may pay without asking" written into the file by hand, a press that pays still waits
+its settings. There it is the **Spends money** switch, and a button that pays on the screen is asked about
+even with that off. That filter is a courtesy. The protection is that a lesson is text the ghost reads, and no
+guard ever reads one: with "you may pay without asking" written into the file by hand, a press that pays still waits
 for you.
 
 **You are told once a day, from 08:00**, and only when something changed: one card in its chat, in the language
