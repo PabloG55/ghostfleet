@@ -301,8 +301,12 @@ It cannot tell which route a record is for.
 
 ### 5.5 Reconnects
 
-- **The machine's link** reconnects after 1 second, doubling to at most 60, with 20% jitter, and
-  back to 1 second once it has been up for 5 minutes. It also reconnects at once when the clock
+- **The machine's link** reconnects after 1 second, doubling to at most 60, with 20% jitter. A link
+  that held takes one doubling back for each half minute it was up, so on a poor line that is cut
+  every minute the machine is back in a second each time, and a relay that drops every link it is
+  given is still asked once a minute at the most in the end. A link whose place another connection
+  took takes nothing back until it has been up for 5 minutes: two machines with one key hold the
+  place for as long as the other waits. It also reconnects at once when the clock
   jumps, which means the machine just woke. That is asked of every record before it is looked at, and
   not only of a timer: a change the relay had ready for that moment would otherwise run after the
   phone was told that it did not (below), for its refusal ends by the same clock. It sends a WebSocket ping every 25 seconds, and the
