@@ -199,6 +199,13 @@ it there. Up to three stand side by side; the rest share one, which rings at mos
 a paired computer ring too, and what they ask never leaves that computer. The web app's notifications are as
 they were. See [docs/mobile.md](docs/mobile.md#to-a-native-app-through-apple).
 
+**Your phone rings for the sessions of a paired computer too.** It is subscribed on one of them, and until now
+a session, a lead or a permission dialog that waited on the other one rang nowhere. Now they ring by the same
+rules, in the web app and in a native one, and a tap opens the session where it runs. Only names and "it waits"
+cross, never what is asked, and nothing of a project you keep from paired computers. A phone subscribed on both
+is told once when they can tell it is one phone. Both computers need this version. See
+[docs/mobile.md](docs/mobile.md#for-the-sessions-of-a-paired-machine).
+
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even
 when the same field took text in the background at another moment. Now the ghost looks at it again for about

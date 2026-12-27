@@ -71,6 +71,7 @@ import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
 import * as AP from '../lib/apns.mjs';
 import * as GA from '../lib/ghost-alerts.mjs';
+import * as PP from '../lib/paired-push.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -2093,7 +2094,7 @@ export function openTarget(events, open = '') {
   if (open) return { open };
   const at = new Map(events.map(e => [`${e.sock}/${e.session}`, e]));
   const [e] = at.values();
-  return at.size === 1 && e.project && e.session ? { open: 'session', project: e.project, session: e.session } : { open: 'home' };
+  return at.size === 1 && e.project && e.session ? { open: 'session', project: e.addr || e.project, session: e.session } : { open: 'home' };
 }
 function writeOpens(change) {
   const tmp = `${PUSH_OPENS}.${process.pid}.tmp`;
@@ -2127,7 +2128,15 @@ export const apnsSays = (r) => (r.status ? `HTTP ${r.status}${r.reason ? ` ${r.r
 
 // ONE PUSH TO ONE DEVICE, whichever kind it is, and what became of it: 'sent', 'maybe' (it went out
 // and nothing came back, so it may have arrived) or 'no'.
-async function pushTo(s, payload, events, tail = '', alert = {}) {
+//   A device whose last send did not surely arrive is not one this machine may answer for to the machine
+// paired with it (ringsHere).
+const pushDoubt = new Set();
+async function pushTo(s, ...a) {
+  const outcome = await pushOnce(s, ...a);
+  if (outcome === 'sent') pushDoubt.delete(s.endpoint); else pushDoubt.add(s.endpoint);
+  return outcome;
+}
+async function pushOnce(s, payload, events, tail = '', alert = {}) {
   if (isApns(s)) {
     const r = await apnsPost(s, payload, events, { alert });
     if (r.outcome === 'sent') log(`push: -> ${s.client} (native app) kind=${payload.kind} n=${payload.n}${tail} id=${r.id}`);
@@ -2352,13 +2361,16 @@ async function sincePush(subs, c) {
 // not tear them, and one MISSED buzz in the case where something else does is much
 // cheaper than a phantom one — a bell that rings for nothing is a bell you learn to
 // ignore, and §9's whole argument is that these have to be rare and true.
-export function pushEvents(rows) {
+//   `state` and `silent` are for the rows of a paired machine (lib/paired-push.mjs), which have a map of
+// their own: this machine's are read before that one is asked. What a silent machine had is kept, or it
+// would all be a first sight, which rings for nothing, when it is back.
+export function pushEvents(rows, { state = pushState, silent = new Set() } = {}) {
   const names = sockProjects(), events = [], seen = new Set();
   for (const r of rows) {
     const key = `${r.sock}/${r.slot}`;
     seen.add(key);
-    const known = pushState.has(key);
-    const prev = pushState.get(key);
+    const known = state.has(key);
+    const prev = state.get(key);
     // A RESUME TURN IS NOT AN ANSWER UNLESS IT MADE ONE. Every park and resume ends in a
     // turn, and a worker with nothing to pick up says so and stops: that was a buzz per
     // resume. The hook files the turn's verdict in the record (hooks/fleet-event.sh,
@@ -2369,15 +2381,16 @@ export function pushEvents(rows) {
     // A HEARTBEAT THE SAME WAY (hooks/fleet-event.sh HEARTBEAT_PROMPT): held while undecided, and
     // a turn that said only HEARTBEAT_OK is not an answer anybody is waiting for.
     if (known && prev === 'working' && r.status === 'ready' && r.turn === 'heartbeat') continue;
-    pushState.set(key, r.status);
+    state.set(key, r.status);
     if (!known || prev === r.status) continue;
-    const project = names.get(r.sock) || r.sock.replace(/^cf-/, '');
-    if (r.status === 'need-you') events.push({ kind: 'needs-you', project, session: r.slot, sock: r.sock });
+    const project = r.project || names.get(r.sock) || r.sock.replace(/^cf-/, '');
+    const from = r.host ? { host: r.host, addr: r.addr, ...(r.ghost ? { ghost: true } : {}) } : {};
+    if (r.status === 'need-you') events.push({ kind: 'needs-you', project, session: r.slot, sock: r.sock, ...from });
     // working -> ready is a turn that ENDED. `idle` (SessionStart) is not an answer, and
     // ready -> ready is the same session sitting where it was.
-    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed' && r.turn !== 'heartbeat-ok') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock });
+    else if (r.status === 'ready' && prev === 'working' && r.turn !== 'resumed' && r.turn !== 'heartbeat-ok') events.push({ kind: 'answer', project, session: r.slot, sock: r.sock, ...from });
   }
-  for (const k of [...pushState.keys()]) if (!seen.has(k)) pushState.delete(k);
+  for (const k of [...state.keys()]) if (!seen.has(k) && !silent.has(k.split('/')[0])) state.delete(k);
   return events;
 }
 
@@ -2398,7 +2411,7 @@ export function pushEvents(rows) {
 // `worker(sock, slot)` is the one question asked of the fleet, so the rule above is testable as a
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
-  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin) return false;
+  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin || ev.ghost) return false;
   // A WORKER'S PERMISSION DIALOG IS ITS LEAD'S FIRST, AND IS NEVER LOST. No lead may approve one
   // (bin/fleet-answer refuses an agent's key), so the owner has to hear of it from somebody: from the
   // lead when its wake for that dialog landed, and otherwise from here, as the `untold` copy
@@ -2412,6 +2425,8 @@ export function fleetWorker({ ghostSock = '' } = {}) {
   return (sock, slot) => slot !== 'master' && !(ghostSock && sock === ghostSock);
 }
 export const workersOn = (sub) => sub.workers === true;
+// Whether a device with that switch is told of this event at all.
+export const hears = (workers, ev, worker) => (workers ? !ev.untold : !isWorkerEvent(ev, worker));
 // A device's name on the wire: the first 16 characters of its endpoint's SHA-256, base64url.
 // web/src/push.js computes the same from the endpoint it holds (deviceId there).
 export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(String(endpoint)).digest('base64url').slice(0, 16);
@@ -2432,7 +2447,7 @@ export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(Str
 // take them, and holding them again was a release and a log line on every scan.
 //   `takes` leaves out what this kind of device hears of in another way (tellRequests).
 export function deviceSends(subs, events, { now: t, debounce, last, worker, takes = () => true }) {
-  const lists = subs.map(s => ({ s, events: events.filter(e => takes(s, e) && (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
+  const lists = subs.map(s => ({ s, events: events.filter(e => takes(s, e) && hears(workersOn(s), e, worker)) }))
                     .filter(x => x.events.length);
   const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
   const late = subs.every(workersOn) ? [] : events.filter(e => e.untold && !due.some(x => x.events.includes(e)));
@@ -2621,22 +2636,25 @@ export function heldScan(list, nowMs = Date.now(), cache = ledgerCache) {
 // Keyed by the master's session and the item, so a restarted master (a new ledger whose ids
 // start again at 1) cannot hide its first item behind the old session's.
 //   An item the owner replied to that then waits again HAS newly entered waiting: it rings.
-export function waitingEvents({ rows, socks }, seen) {
+export function waitingEvents({ rows, socks }, seen, silent = new Set()) {
   const cur = new Map([...socks].map(s => [s, new Set()]));
   const project = new Map();
   for (const r of rows) {
     if ((r.state !== 'waiting' && r.state !== 'question') || !cur.has(r.sock)) continue;
     cur.get(r.sock).add(r.key);
-    project.set(r.sock, r.project);
+    project.set(r.sock, r);
   }
   const events = [];
   for (const [sock, keys] of cur) {
     const before = seen.get(sock);
     seen.set(sock, keys);
     if (!before) continue;
-    if ([...keys].some(k => !before.has(k))) events.push({ kind: 'waiting', project: project.get(sock), session: 'master', sock });
+    if ([...keys].some(k => !before.has(k))) {
+      const { project: name, host, addr } = project.get(sock);
+      events.push({ kind: 'waiting', project: name, session: 'master', sock, ...(host ? { host, addr } : {}) });
+    }
   }
-  for (const k of [...seen.keys()]) if (!cur.has(k)) seen.delete(k);
+  for (const k of [...seen.keys()]) if (!cur.has(k) && !silent.has(k.split('/')[0])) seen.delete(k);
   return events;
 }
 const waitingSeen = new Map();    // sock -> the waiting keys at the last scan
@@ -2656,10 +2674,10 @@ function shownToPhone() {
 const askCache = new Map();
 const askSeen = new Map();
 const askWait = new Map();        // the workers' dialogs whose lead has not been heard to be told
-export async function fleetAsks(list = shownToPhone(), rows = scanFleet()) {
+export async function fleetAsks(list = shownToPhone(), rows = scanFleet(), cache = askCache) {
   const bySock = new Map(list.map(t => [t.sock, t]));
   const projectOf = new Map(list.map(t => [t.sock, t.name]));
-  return PA.collectAsks(rows, { projectOf, cache: askCache, now: now(),
+  return PA.collectAsks(rows, { projectOf, cache, now: now(),
     capture: async (sock, slot) => { const t = bySock.get(sock); if (!t) return null; const r = await paneCapture(t, slot, 0); return r.error ? null : r.pane; } });
 }
 
@@ -2839,7 +2857,7 @@ export function keyboardStep(readings, limit) {
 export function pushResolved(ev, status) {
   // A ghost's held call is answered in its chat, and only that answers it: the turn that made the
   // call ended on it, so its session reads idle from the moment it was held.
-  if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
+  if (ev.ghostHold) return ev.request ? !requestOpen(ev.request) : !ghostHoldLive.has(ev.ghostHold);
   if (ev.ask) return !requestOpen(ev.ask);
   // ...and a crashed ghost only by being started or removed: its session is gone either way.
   if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
@@ -2876,7 +2894,8 @@ export function holdStep(held, { events, here, now: t, hold, readAt, status, pla
   let expired = 0, seen = 0;
   const key = (e) => e.secret ? `secret/${e.id}` : e.ask ? `ask/${GA.keyOf(e.ask)}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
   // An `untold` copy is for other devices than its original, so it does not stand in for it here.
-  const line = (e) => (e.untold ? `untold/${key(e)}` : key(e));
+  //   Nor does one sent again for one device alone (PP.recheck), for the others.
+  const line = (e) => (e.only ? `only/${e.only}/${key(e)}` : e.untold ? `untold/${key(e)}` : key(e));
   const newer = new Set(events.map(line));
   for (const h of held) {
     if (t - h.at >= hold) { expired++; continue; }
@@ -3008,6 +3027,9 @@ async function loginPushEvents() {
   for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
   // What the ghosts there wait on their owner for, by the same rule about a machine that did not answer.
   peerRequests = { silent, rows: (fan || []).flatMap(({ peer, r }) => (r.status === 200 ? GA.cleanRows(r.json?.ghosts, peer.key) : [])), hosts: (fan || []).map(f => f.peer.key) };
+  // Its sessions, its leads' items and its dialogs, and the devices it rings itself (lib/paired-push.mjs).
+  const said = (fan || []).filter(f => f.r.status === 200).map(({ peer, r }) => ({ key: peer.key, ...PP.incoming(r.json?.push, peer.key), rings: PP.cleanDevices(r.json?.rings) }));
+  peerPush = { silent, said };
   return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
           ...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
           ...orgEventsFrom(stopped, orgSeen, silent)];
@@ -3088,6 +3110,68 @@ export function loginEventsFrom(items, seen, saidByGhost = new Set(), { signinPa
   return events;
 }
 
+// ── A PAIRED MACHINE'S SESSIONS RING HERE TOO (lib/paired-push.mjs) ───────────────────────────
+// The phone is subscribed on one machine and the sessions run on both. That machine's rows come with its
+// sign-ins (loginPushEvents), and the rules above run over them.
+let peerPush = { silent: new Set(), said: [] };
+let peerLeft = [];                                                    // left to the other machine: PP.recheck
+const peerState = new Map(), peerWaiting = new Map(), peerAsks = new Map(), peerHoldLook = GA.createLook();
+const statusOf = (k) => pushState.get(k) ?? peerState.get(k);
+function peerForget() { peerState.clear(); peerWaiting.clear(); peerAsks.clear(); peerHoldLook.clear(); peerLeft = []; }
+function pairedEvents({ filtering, worker, requests, grace }) {
+  const { silent, said } = peerPush, events = pushEvents(said.flatMap(p => p.rows), { state: peerState, silent });
+  events.push(...waitingEvents({ rows: said.flatMap(p => p.held.rows), socks: new Set(said.flatMap(p => [...p.held.socks])) }, peerWaiting, silent));
+  // A DIALOG THERE CANNOT BE ANSWERED FROM HERE (no fleet_answer in PAIR_VERBS, and /api/asks is not for a
+  // paired machine), so it is a need-you and not "open to approve". The session's own need-you, when both
+  // are news in one scan, is that same thing.
+  const rang = new Set(events.map(e => `${e.kind}/${e.sock}/${e.session}`));
+  for (const k of [...peerAsks.keys()]) if (!silent.has(k) && !said.some(p => p.key === k)) peerAsks.delete(k);
+  for (const p of said) {
+    if (!peerAsks.has(p.key)) peerAsks.set(p.key, { seen: new Map(), wait: new Map() });
+    const { seen, wait } = peerAsks.get(p.key), at = new Map(p.asks.map(a => [`${a.sock}/${a.session}`, a]));
+    const news = PA.askEvents(p.asks, seen).map(({ tool, ...e }) => ({ ...e, kind: 'needs-you', host: p.key, addr: at.get(`${e.sock}/${e.session}`).addr, ...(p.rows.some(r => r.ghost && r.sock === e.sock) ? { ghost: true } : {}) }));
+    events.push(...news.filter(e => !rang.has(`needs-you/${e.sock}/${e.session}`)));
+    if (filtering) events.push(...PA.untoldEvents(news, p.asks, wait, { worker, wake: a => a.lead, now: now(), grace })); else wait.clear();
+  }
+  // For a browser, a held act of a ghost there is what one of a ghost here is. The app has it from tellRequests.
+  const holds = requests.rows.filter(r => r.host && r.what === 'hold');
+  events.push(...peerHoldLook.next(holds, { now: now(), silent, hosts: said.map(p => p.key) })
+    .map(r => ({ kind: 'needs-you', ghostHold: GA.keyOf(r), request: r, host: r.host, sock: `${r.host}/ghosts`, session: r.ghost,
+                 project: `${ghosts.projectName()} on ${r.host}`, addr: P.joinAddr(ghosts.projectName(), r.host) })));
+  return events;
+}
+// WHO RINGS FOR THE OTHER MACHINE'S EVENT, when the phone is subscribed on both: that machine, if it says it
+// rings this very device for this kind of event. `test` is that kind. It is remembered, and looked at again:
+// is the device still named there at all. Not `test` again, or a switch turned meanwhile would ring twice.
+const deviceIds = (s) => ({ app: isApns(s) ? pushDeviceId(s.endpoint) : '', from: PP.deviceMark(s.from) });
+const ringsThere = (s, ev, test) => !!peerPush.said.find(p => p.key === ev.host)?.rings.some(d => PP.sameDevice(d, deviceIds(s)) && test(d));
+function leftThere(s, ev, test) {
+  if (!ev.host || !ringsThere(s, ev, test)) return false;
+  const was = peerLeft.find(l => l.ev === ev && l.endpoint === s.endpoint);
+  if (was) was.at = now(); else peerLeft.push({ ev, endpoint: s.endpoint, at: now() });
+  return true;
+}
+// ...and what this machine says of itself to the other. A device is named by the app only while its app is
+// told, and by its address only while something on it is.
+function ringsHere() {
+  try {
+    const setup = apnsNow();
+    return reachable(allSubs()).map((s) => {
+      const app = isApns(s) && !pushDoubt.has(s.endpoint) && !apns.resting(setup, apnsToken(s)), web = (isApns(s) ? s.also || [] : [s]).some(x => !pushDoubt.has(x.endpoint));
+      return app || web ? { ...(app ? { app: pushDeviceId(s.endpoint) } : {}), ...(s.from ? { from: PP.deviceMark(s.from) } : {}), workers: workersOn(s) } : null;
+    }).filter(d => d && (d.app || d.from)).slice(0, PP.MOST.devices);
+  } catch { return []; }
+}
+const pairAskCache = new Map(), pairLedgerCache = new Map();
+async function pushFacts(shown) {
+  try {
+    const rows = scanFleet(), dirs = fleetDirs();
+    let ghostSock = ''; try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
+    const asks = (await fleetAsks(shown, rows, pairAskCache)).map(a => ({ ...a, lead: PA.leadWake(dirs, a) }));
+    return PP.outgoing({ rows, shown, ghostSock, held: heldScan(shown, Date.now(), pairLedgerCache), asks });
+  } catch (e) { log('push: could not tell a paired machine what waits here:', e.message); return null; }
+}
+
 // ── WHAT A GHOST ASKS OF HIM, ON A NATIVE APP (lib/ghost-alerts.mjs) ───────────────────────────
 // Each request is an alert of its own there, with its own buttons, from the ghosts of this machine and of
 // the machines paired with it: the app holds one computer at a time, and the ghost may run on the other.
@@ -3098,7 +3182,7 @@ const requestLook = GA.createLook();
 const requestOpen = (r) => requestLive.has(GA.keyOf(r)) || requestSilent.has(r.host || '');
 const requestRecords = (s) => { const to = pushDeviceId(s.endpoint); return readOpens().filter(x => x.request && x.to === to); };
 // "on", not the address's @: a payload has no name with one in it (NAME_OK), and would leave this out.
-const requestEvent = (r) => ({ kind: 'needs-you', ask: r, sock: r.sock || '', session: r.ghost, project: r.host ? `${ghosts.projectName()} on ${r.host}` : ghosts.projectName() });
+const requestEvent = (r) => ({ kind: 'needs-you', ask: r, ...(r.host ? { host: r.host } : {}), ...(r.only ? { only: r.only } : {}), sock: r.sock || '', session: r.ghost, project: r.host ? `${ghosts.projectName()} on ${r.host}` : ghosts.projectName() });
 function requestsNow() {
   const silent = new Set(peerRequests.silent), rows = [...peerRequests.rows];
   try {
@@ -3120,7 +3204,8 @@ async function tellRequests(apps, every, news, { c, kb, detail }) {
   askHeld = step.held;
   for (const s of apps) {
     const quiet = now() - (lastRead.get(s.client) || 0) < (c.push.quiet_after_poll ?? 30);
-    const plan = requestPlan(s, quiet ? [] : step.send.map(e => e.ask));
+    const due = quiet ? [] : step.send.filter(e => (e.only ? e.only === s.endpoint : !leftThere(s, e, d => !!d.app)));
+    const plan = requestPlan(s, due.map(e => e.ask));
     // Not now, for what is still to be said either; looked at again in a minute, not at every scan of a
     // day at the desk.
     if (kb.here || quiet) { if (plan.any) askLater = now() + 60; continue; }
@@ -3154,7 +3239,7 @@ async function pushTick() {
   const every = allSubs(), subs = reachable(every);
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; requestLook.clear(); askHeld = []; return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; requestLook.clear(); askHeld = []; peerForget(); return; }
   for (const ep of [...pushLastSent.keys()]) if (!every.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -3169,15 +3254,24 @@ async function pushTick() {
                  ...holds, ...ghostCrashEvents(), ...ghostSigninEvents()];
   // Every app, one that Apple is being left alone for too: what it could not be told of waits for it.
   const apps = apnsNow(c).ok ? every.filter(isApns).map(s => subs.find(x => x.endpoint === s.endpoint) || s) : [];
-  const asked = apps.length ? requestsNow() : null;
+  const requests = requestsNow(), asked = apps.length ? requests : null;
   if (!asked) { requestLook.clear(); askHeld = []; }
   const news = asked ? requestLook.next(asked.rows, { now: now(), ...asked }) : [];
+  const mine = (l) => every.find(x => x.endpoint === l.endpoint);
+  const after = PP.recheck(peerLeft, { now: now(), covered: l => (peerPush.silent.has(l.ev.host) ? null : ringsThere(mine(l), l.ev, d => !l.ev.ask || !!d.app)),
+    // Unsubscribed, seen in the app since, answered, or still held here and decided when it is let go.
+    done: l => !mine(l) || (lastRead.get(mine(l).client) || 0) > l.at || pushResolved(l.ev, statusOf(`${l.ev.sock}/${l.ev.session}`)) || pushHeld.some(h => h.ev === l.ev) });
+  peerLeft = after.left;
+  if (after.send.length) log(`push: ${after.send.length} left to a paired machine and not sent there; sent from here`);
+  for (const { ev, endpoint } of after.send) if (ev.ask) news.push({ ...ev.ask, only: endpoint }); else fresh.push({ ...ev, only: endpoint });
   const askDue = !!asked && (news.length > 0 || askHeld.length > 0 || (now() >= askLater && apps.some(s => requestPlan(s, []).any)));
   // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
   const filtering = subs.some(s => !workersOn(s));
   let ghostSock = '';
   if (filtering) try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
-  const worker = fleetWorker({ ghostSock });
+  const local = fleetWorker({ ghostSock }), farGhosts = new Set(peerPush.said.flatMap(p => p.rows.filter(r => r.ghost).map(r => r.sock)));
+  const worker = (sock, slot) => local(sock, slot) && !farGhosts.has(sock);
+  fresh.push(...pairedEvents({ filtering, worker, requests, grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
   // ONE PUSH PER DIALOG (PA.askEvents): a session showing a permission dialog it was not showing at
   // the last scan. A device with workers off gets a worker's only when its lead was not told of it
   // (PA.untoldEvents), which can be a few scans later.
@@ -3202,7 +3296,7 @@ async function pushTick() {
   const kb = keyboardStep(limit > 0 ? await presenceReadings() : [], limit);
   const readAt = Math.max(0, ...subs.map(s => lastRead.get(s.client) || 0));
   const step = holdStep(pushHeld, { events: fresh, here: kb.here, now: now(), hold: Number(c.push.at_mac_hold) || 600, readAt,
-                                    status: (k) => pushState.get(k), place: kb.place });
+                                    status: statusOf, place: kb.place });
   for (const l of step.log) log(/^push: (held|released)/.test(l) ? l + kb.why : l);
   pushHeld = step.held;
   const events = step.send;
@@ -3222,7 +3316,8 @@ async function pushTick() {
   // device with something to receive is inside its window; while another device can take them
   // now they go to that one, so a hold never ends up sent twice to the device that got it.
   const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker,
-                                          takes: (s, e) => !isApns(s) || !(e.ghostHold || (asked && GA.endedOnRequest(e, asked.rows, now()))) });
+                                          takes: (s, e) => (!isApns(s) || !(e.ghostHold || (asked && GA.endedOnRequest(e, asked.rows, now()))))
+                                                          && hears(workersOn(s), e, worker) && (e.only ? e.only === s.endpoint : !leftThere(s, e, d => hears(d.workers, e, worker))) });
   const late = plan.late.map(ev => ({ ev, at: now() }));
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
@@ -6067,7 +6162,10 @@ async function api(req, res, url, ip) {
     // out, and so does one with nothing open: the two must read the same.
     let asked = [];
     if (fresh) try { if (ghostsShared(req)) asked = ghosts.openRequests(); } catch {}
-    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}),
+    // ...and, for the same reader and by the same rule, its sessions, leads and dialogs as facts, and the
+    // devices this machine rings itself.
+    const push = fresh ? await pushFacts(shown) : null, rings = fresh ? ringsHere() : [];
+    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}), ...(push ? { push } : {}), ...(rings.length ? { rings } : {}),
       stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 
