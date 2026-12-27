@@ -46,6 +46,11 @@ closed it, and it stayed away until the app was opened again; the first offer to
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
 closes at once, and so does the first tap on a sheet you opened yourself.
 
+**A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
+them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
+session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does
+not know is shown as Claude wrote it, and two answers of one question never read the same.
+
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
