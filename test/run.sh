@@ -31934,7 +31934,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 107)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 107 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 109)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 109 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"

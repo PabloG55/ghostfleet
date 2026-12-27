@@ -79,7 +79,7 @@ const FAILED = { 'no-start': 'claudeSignin.failedStart', 'other-screen': 'claude
 // paste), 'sending', 'checking' (the code is in; waiting for Claude to read signed in), 'done',
 // 'failed'. One primary at a time: Open until it is opened, then Finish, then Done.
 //   'offer': a ghost's sign-in ran out, and Claude still counts it as one. Nothing is done and nothing has begun, so its one
-// primary is Sign in again.
+// primary is Sign in again, where the page to open will be: with the sentence that says why, on a small screen as well.
 //   `first`: IT OPENED BY ITSELF, and is offered only this once. A tap that was meant for the page closed it as it
 // slid up, unread, and it never came back. So Later, the cross and a press beside it wait as any answer does (ui.jsx
 // useStill), until it is signed in. One the person opened closes at the first tap, and Esc closes either at once.
@@ -194,10 +194,10 @@ export function ClaudeSigninSheet({ name = null, ran = false, first = false, onC
     { title: t('claudeSignin.step1'), body: <>
       <p class="muted">{t('claudeSignin.step1Say')}</p>
       <div class="cs-act">
-        {url && !done ? (
+        {offer ? <Btn kind="primary" onClick={() => begin(true)}>{t('claudeSignin.renew')}</Btn> : url && !done ? (
           <a class={`btn${at === 0 ? ' primary' : ''}`} href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
              onClick={() => setOpened(true)} onAuxClick={() => setOpened(true)}>{opened ? t('claudeSignin.openAgain') : t('claudeSignin.open')}</a>
-        ) : <button type="button" class={`btn${at === 0 && !done && !offer && st !== 'failed' ? ' primary' : ''}`} disabled>{t('claudeSignin.open')}</button>}
+        ) : <button type="button" class={`btn${at === 0 && !done && st !== 'failed' ? ' primary' : ''}`} disabled>{t('claudeSignin.open')}</button>}
       </div>
     </> },
     { title: t('claudeSignin.step2'), body: <p class="muted">{t('claudeSignin.step2Say')}</p> },
@@ -226,8 +226,7 @@ export function ClaudeSigninSheet({ name = null, ran = false, first = false, onC
             <Btn kind="primary" onClick={onClose}>{t('claudeSignin.doneBtn')}</Btn>
           </> : <>
             <Btn aria-disabled={wait && !wait.still ? 'true' : undefined} onClick={() => { if (!wait || wait.take()) onClose(); }}>{t('claudeSignin.later')}</Btn>
-            {st === 'failed' ? <Btn kind="primary" onClick={() => begin(over.current)}>{t('claudeSignin.again')}</Btn>
-              : offer ? <Btn kind="primary" onClick={() => begin(true)}>{t('claudeSignin.renew')}</Btn> : null}
+            {st === 'failed' ? <Btn kind="primary" onClick={() => begin(over.current)}>{t('claudeSignin.again')}</Btn> : null}
           </>}
         </footer>
       </div>

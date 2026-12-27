@@ -342,6 +342,11 @@ try {
     const foot = () => browser.evaluate(() => [...document.querySelectorAll('.modal.sheet footer button')].map(b => [b.textContent.trim(), b.classList.contains('primary')]));
     const status = () => browser.evaluate(() => document.querySelector('.modal.sheet .cs-status')?.textContent || '');
     const footPress = (label) => browser.evaluate((l) => [...document.querySelectorAll('.modal.sheet footer button')].find(b => b.textContent.trim() === l)?.click(), label);
+    // Where the page to open will be: the first step's own button.
+    const offers = (label) => until((l) => document.querySelector('.modal.sheet .cs-steps .cs-act button.primary')?.textContent.trim() === l, 60, label);
+    const stepPress = () => browser.evaluate(() => document.querySelector('.modal.sheet .cs-steps .cs-act button.primary')?.click());
+    const seenWhole = () => browser.evaluate(() => { const at = (e) => { const r = e?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight; };
+      return [at(document.querySelector('.modal.sheet .cs > p')), at(document.querySelector('.modal.sheet .cs-steps .cs-act button.primary'))]; });
     const paste = async () => {
       await browser.evaluate((code) => { const i = document.querySelector('.modal.sheet .cs-paste input'); i.value = code; i.dispatchEvent(new Event('input', { bubbles: true })); }, CODE);
       await sleep(100);
@@ -357,14 +362,20 @@ try {
          [there, await browser.evaluate(() => document.querySelector('.ghost-stopped p')?.textContent), await browser.evaluate(() => [...document.querySelectorAll('.ghost-stopped button')].map(b => b.textContent.trim()))]);
       await shot(`${width}-${lang}-ran-ghost`);
       await press(w('claudeSignin.renew'));
-      const offered = await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, w('claudeSignin.renew'));
+      const offered = await offers(w('claudeSignin.renew'));
       is(`${width} ${lang}: ...its sheet says the same, never that Claude is signed in, and has begun nothing`,
-         [true, w('claudeSignin.ran'), '', [[w('claudeSignin.later'), false], [w('claudeSignin.renew'), true]], ['now', 'todo', 'todo'], 0],
+         [true, w('claudeSignin.ran'), '', [[w('claudeSignin.later'), false]], ['now', 'todo', 'todo'], 0],
          [offered, await browser.evaluate(() => document.querySelector('.modal.sheet .cs > p')?.textContent), await status(), await foot(), await now(), await browser.evaluate(() => window.__agains || 0)]);
       await shot(`${width}-${lang}-ran-sheet`);
-      await footPress(w('claudeSignin.renew')); await sleep(700);
-      is(`${width} ${lang}: ...a passkey called off leaves it as it was`, [[[w('claudeSignin.later'), false], [w('claudeSignin.renew'), true]], ''], [await foot(), await status()]);
-      await footPress(w('claudeSignin.renew'));
+      if (width === 390) {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 1, mobile: true }); await sleep(300);
+        is(`${width} ${lang}: ...on the smallest phone too, why and its button are on the screen together`, [true, true], await seenWhole());
+        await shot(`375-${lang}-ran-sheet`);
+        await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true }); await sleep(300);
+      }
+      await stepPress(); await sleep(700);
+      is(`${width} ${lang}: ...a passkey called off leaves it as it was`, [true, [[w('claudeSignin.later'), false]], ''], [await offers(w('claudeSignin.renew')), await foot(), await status()]);
+      await stepPress();
       is(`${width} ${lang}: ...pressed, Claude's page is there to open, asked for again in so many words`, [true, 2], [await linked(), await browser.evaluate(() => window.__agains)]);
       await sleep(4600);
       is(`${width} ${lang}: ...and Claude reading signed in is not taken for it`, ['now', 'todo', 'todo'], await now());
@@ -374,8 +385,8 @@ try {
     }
     // A code it refused, over a sign-in Claude goes on calling one.
     await open('account=true&ran=1&finish=fail', '/ghosts/pale-finch', { offered: true });
-    await press(en['claudeSignin.renew']); await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, en['claudeSignin.renew']);
-    await footPress(en['claudeSignin.renew']); await linked(); await paste();
+    await press(en['claudeSignin.renew']); await offers(en['claudeSignin.renew']);
+    await stepPress(); await linked(); await paste();
     const no = await until(() => document.querySelector('.modal.sheet .cs-status.err'), 80);
     await sleep(4600);
     is(`${width}: a refused code is refused, though Claude still says signed in, then and later`, [true, en['claudeSignin.failedCode']], [!!no, await status()]);
@@ -383,9 +394,9 @@ try {
     is(`${width}: ...and Try again asks for it again, not whether Claude is signed in`, [true, 2], [await linked(), await browser.evaluate(() => window.__agains)]);
     // Taken, and heard of late: not done until the machine has read it.
     await open('account=true&ran=1&slow=1', '/ghosts/pale-finch', { offered: true });
-    await press(en['claudeSignin.renew']); await until((l) => [...document.querySelectorAll('.modal.sheet footer button.primary')].some(b => b.textContent.trim() === l), 60, en['claudeSignin.renew']);
+    await press(en['claudeSignin.renew']); await offers(en['claudeSignin.renew']);
     await browser.evaluate(() => { window.__renewed = 500; });
-    await footPress(en['claudeSignin.renew']); await linked(); await paste(); await sleep(2500);
+    await stepPress(); await linked(); await paste(); await sleep(2500);
     const waits = await status();
     await browser.evaluate(() => { window.__renewed = 900; });
     const heard = await until(() => document.querySelector('.modal.sheet .cs-status.cs-ok'), 80);
