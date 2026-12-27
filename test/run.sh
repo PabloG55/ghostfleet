@@ -48336,13 +48336,21 @@ fi
 # only in its main frame (1), whatever that is called (1). And a write that went with its page said to be stopped (1),
 # one the browser was not holding never (1), and nothing of a browser that went kept (1).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
+#   AND THE BROWSER'S ANSWER TO A STOP TAKES ITS TIME. A press at its limit waited one tick for it, so with the answer
+# 2 ms late the ghost was told that all went well. The first row about it was red only beside other work: these hold
+# that answer back instead. 24 of the 195 rows are red on the engine before. Taken out alone:
+# the wait at the limit (13), a stop with no answer taken for a stop (10), the stop asked under the press's own limit
+# (8), an unsure one not an error (7), kept from the owner's record (8) or lost from it as the ghost is told (8) or
+# after the press (2), an unsure one of a press that failed (1), a stop listed twice (14), one of the page the press
+# went to left open (2) or given a second more (1), the browser gone before its stops are heard of (5), those still
+# asked about then (1) or put down as held (2), the record with no end to it (1). The record's own words are in ghost-browser-guard-check.mjs (1).
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
   GPC="$(mktemp -d "$TEST_RUNS.$$.gpc.XXXXXX")"
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 172 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 192 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

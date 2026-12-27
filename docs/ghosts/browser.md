@@ -294,7 +294,10 @@ Chrome, and each such call waited 30 s; it fails at once now, and the limit hold
 What a press says when a limit comes:
 - The page was not read in 6 s: nothing was pressed.
 - A write was still being asked about: it was stopped, and so is every later one of that press, a yes
-  that comes late included. The next press waits for that to be over, or says that nothing was pressed.
+  that comes late included. The press answers with an error, once the browser has confirmed the stop. If it has
+  not within a second, whether the write left is not known: the ghost is told that, and so is the owner's record
+  (`halt`), never that it was stopped and never that the press went well. The next press waits for that to be
+  over, or says that nothing was pressed.
 - The page had not taken the press in those 10 s, being busy or stuck: what it did is not known, and
   whatever it still sends because of it is stopped, however late, the owner's Once or not. The next
   press is not made until the page has taken that one, or is loaded again.
@@ -500,10 +503,11 @@ owner's rules and Always:
       what a worker sends, end with what sent them, so there is nothing left to send then, on a yes either.
       Measured in headless Chromium 159.0.8154.113 with the real guard, by a `fetch` with `keepalive`, a beacon and a
       `fetchLater`: none arrives unasked. Held in the tab's own session, each had left.
-      Only if the browser says that it was not holding the write is the ghost told that it may have reached the
-      site, and to tell the owner before it presses again.
+      Only if the browser says that it was not holding the write, or does not confirm the stop within a second, is
+      the ghost told that it may have reached the site, and to tell the owner before it presses again.
     - **The browser goes meanwhile**: a write still being asked about is stopped before the browser is told to
-      close, and the ghost is still told. If the tool itself is killed, nothing it held leaves either: the proxy
+      close, and the ghost is told with that same answer (`done`), or its next one when the owner took the
+      browser. If the tool itself is killed, nothing it held leaves either: the proxy
       every connection needs (§1) goes with it, and so does the browser. The owner taking the browser does not end the
       watch; their first press or key in it does.
   - How a write is stopped. A script's write (`fetch`, a beacon, a worker's) is failed with

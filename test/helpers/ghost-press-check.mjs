@@ -287,6 +287,7 @@ for (const [say, became, words] of [['hold', 'stopped', /stopped before it left\
        [1, 'POST', became, true, true], [e.sents().length, e.sents()[0]?.sent?.method, e.stand.became(id), words.test(r.text), r.ms < MOST]);
   });
 }
+const UNANSWERED = /was not answered in the time a press has, so it was stopped before it left/;
 row(async () => {
   let yes;
   const e = await engine({ check: (x) => (x.sent ? new Promise((r) => { yes = () => r({ verdict: 'allow' }); }) : { verdict: 'allow' }) });
@@ -299,7 +300,7 @@ row(async () => {
   yes(); await sleep(300); post(); await sleep(50);  // the yes comes, and one more write after it
   is('a write the owner\'s server never answers for: stopped at the limit and said so, and nothing of that press is let through after, not even by a yes that comes late',
      [true, true, true, ['stopped', 'stopped'], 'stopped', 'stopped', ['stopped', 'stopped']],
-     [r.error, r.ms < MOST, /was not answered in the time a press has, so it was stopped before it left/.test(r.text), first, later, e.stand.became(ids[3]), ids.slice(0, 2).map((x) => e.stand.became(x))]);
+     [r.error, r.ms < MOST, UNANSWERED.test(r.text) || r.text, first, later, e.stand.became(ids[3]), ids.slice(0, 2).map((x) => e.stand.became(x))]);
   is('… and the owner is told it was stopped, not that it was held', 'late', e.did()?.stop);
   const made = e.stand.inputs().length, soon = e.press('click');
   await sleep(400); post(); await sleep(50);
@@ -307,6 +308,120 @@ row(async () => {
   const next = await soon;
   is('… then it is made, and says what was stopped', [false, true, made + 3], [next.error, /After its answer, your click on button "Save" still sent a POST to .*: it was stopped before it left\./.test(next.text), e.stand.inputs().length]);
 });
+// THE BROWSER'S ANSWER TO THE STOP TAKES ITS TIME: the press waits for it, or it says that nothing happened. One that
+// does not come in a second is not taken for a yes nor for a no: whether the write left is not known, and that is said.
+const UNSURE = /sent a POST to https:\/\/shop\.example\.com\/order, and whether it left is not known: the browser did not confirm that it was stopped, so it may have reached the site/;
+const isStop = (m) => m === 'Fetch.failRequest', silent = (x) => (x.sent ? never : { verdict: 'allow' });
+const choosing = (m, p) => /'selectedIndex'/.test(p.functionDeclaration || '');
+const PRESSED = {
+  'a click': [released, 'click', { ref: 'e1' }, {}], 'a key': [(m, p) => m === 'Input.dispatchKeyEvent' && p.type === 'keyUp', 'key', { key: 'enter' }, {}],
+  'a choice of a list': [choosing, 'type', { ref: 'e1', text: 'Two' }, { tag: 'select', type: 'select-one', options: ['One', 'Two'] }] };
+// What the owner is told of what was sent: each record's, in the order they came.
+const ofSent = (e) => e.asked.filter((x) => x.did).map((x) => [x.did.stop || '', (x.did.stopped || []).map((y) => pathName(y.where)), (x.did.lost || []).map((y) => pathName(y.where))]);
+const pathName = (u) => new URL(u).pathname;
+// How each is answered: an error, in the press's own time, that says the one thing and never the other, nor that it went well.
+const told = (r, e) => [r.error, r.ms < MOST, UNANSWERED.test(r.text), UNSURE.test(r.text), /Nothing readable|changed\./.test(r.text) ? r.text : '', ofSent(e)];
+const STOPPED = [true, true, true, false, '', [['late', ['/order'], []]]], NOT_SURE = [true, true, false, true, '', [['', [], ['/order']]]];
+for (const [what, ms, want] of [['a click', 2, STOPPED], ['a click', 300, STOPPED], ['a click', 1500, NOT_SURE], ['a click', never, NOT_SURE], ['a key', 300, STOPPED], ['a key', 1500, NOT_SURE],
+  ['a choice of a list', 300, STOPPED], ['a choice of a list', 1500, NOT_SURE]]) {
+  row(async () => {
+    const [which, tool, args, target] = PRESSED[what], e = await engine({ target, check: silent });
+    e.stand.hold(isStop, ms);
+    e.stand.hold(which, 0, { times: 1, then: () => e.stand.request('POST', `${SITE}/order`) });
+    const r = await e.press(tool, args);
+    is(`${what} whose write nobody answers for, the browser's answer to the stop ${ms === never ? 'never there' : `${ms} ms late`}: an error that says ${want === STOPPED ? 'it was stopped' : 'it is not known whether it left'}, and the owner is told the same, once`, want, told(r, e));
+  });
+}
+// The page goes meanwhile: to another one, or its window closes.
+for (const [what, goes] of [['the page goes to another one', (e) => { leaves(e.stand); lands(e.stand, `${SITE}/next`); }], ['the window closes itself', (e) => e.stand.closes()]]) {
+  for (const [ms, want] of [[300, STOPPED], [1500, NOT_SURE]]) {
+    row(async () => {
+      const e = await engine({ check: silent });
+      e.stand.hold(isStop, ms);
+      e.stand.hold(released, 0, { times: 1, then: () => { e.stand.request('POST', `${SITE}/order`); setTimeout(() => goes(e), 2000); } });
+      const r = await e.press();
+      is(`… and so when ${what} meanwhile, the answer to the stop ${ms} ms late`, want, told(r, e));
+    });
+  }
+}
+row(async () => {
+  const e = await engine({ check: silent });
+  e.stand.hold(isStop, never, { times: 1 });
+  e.stand.hold(released, 0, { times: 1, then: () => { for (const p of ['/order', '/note']) e.stand.request('POST', `${SITE}${p}`); } });
+  const r = await e.press();
+  is('two writes, the stop of one confirmed and of the other not: each is said for what it is, to the ghost and to the owner',
+     [true, true, true, true, [['late', ['/note'], ['/order']]]],
+     [r.error, r.ms < MOST, /sent a POST to https:\/\/shop\.example\.com\/note: whether it may be sent was not answered in the time a press has, so it was stopped/.test(r.text) || r.text, UNSURE.test(r.text), ofSent(e)]);
+});
+row(async () => {
+  const e = await engine({ check: silent });
+  e.stand.hold(isStop, never);
+  e.stand.hold(released, 0, { times: 1, then: () => { for (let i = 0; i < 25; i++) e.stand.request('POST', `${SITE}/order`); } });
+  const r = await e.press();
+  is('twenty-five writes that may have left: the ghost is told how many, and the owner\'s record has twenty at most, so that it is never too long to be kept', [true, true, [20]], [r.error, /, a POST to \S+\/order and 22 more, and whether it left is not known/.test(r.text) || r.text, ofSent(e).map((x) => x[2].length)]);
+});
+// One that comes as the page it went to loads, past the press's window, and is answered for by nobody.
+const loadsAndSends = (e) => {
+  leaves(e.stand);
+  setTimeout(() => e.stand.event('Page.frameNavigated', { frame: { id: 'F0', url: `${SITE}/next` } }, 'S0'), 300);
+  setTimeout(() => e.stand.request('POST', `${SITE}/order`), 3000);
+  setTimeout(() => e.stand.event('Page.frameStoppedLoading', { frameId: 'F0' }, 'S0'), 4000);
+};
+for (const [ms, want] of [[300, STOPPED], [1500, NOT_SURE]]) {
+  row(async () => {
+    const e = await engine({ check: silent });
+    e.stand.hold(isStop, ms);
+    e.stand.hold(released, 0, { times: 1, then: () => loadsAndSends(e) });
+    const r = await e.press();
+    is(`a write of the page the press went to, before the press is answered, and nobody answers for it, the answer to the stop ${ms} ms late: the same`, want, told(r, e));
+  });
+}
+// That one is stopped in the second kept for it too: no later than one stopped at the limit, side by side with it.
+row(async () => {
+  const each = await Promise.all([false, true].map(async (next) => {
+    const e = await engine({ check: silent });
+    e.stand.hold(isStop, never);
+    e.stand.hold(released, 0, { times: 1, then: () => (next ? loadsAndSends(e) : e.stand.request('POST', `${SITE}/order`)) });
+    return e.press();
+  }));
+  is('… and it takes no longer than a press whose write was there from the start', [true, true, true], [...each.map((r) => UNSURE.test(r.text) || r.text), each[1].ms - each[0].ms < 600 || each.map((r) => r.ms)]);
+});
+row(async () => {
+  const e = await engine({ check: silent });
+  e.stand.hold(isStop, never);
+  e.stand.hold(released, 0, { times: 1, no: 'Internal error', then: () => e.stand.request('POST', `${SITE}/order`) });
+  const r = await e.press();
+  is('a press the browser fails, whose write may have left: the owner is told of the write all the same', NOT_SURE, told(r, e));
+});
+row(async () => {
+  const e = await engine({ check: silent });
+  e.gb.killAll = () => {};
+  e.stand.hold(isStop, never);
+  let id = '';
+  after(e, [2000, () => { id = order(e, '/order', 'Ping', 'S0', {}, 'F-unheard'); }]);
+  await e.press();
+  await until(() => id);
+  await e.gb.serial(() => e.gb.stop()); await sleep(200);
+  is('the browser goes while it is still being found out whose a late write is: it is stopped, and nobody is asked about it then', [1, 0], [e.stand.sent.filter((x) => isStop(x.method)).length, e.sents().length]);
+});
+// The browser goes with a write of an answered press still being asked about: `done`, or the owner takes it.
+for (const [what, go] of [['the ghost is done', (e) => e.press('done', {})], ['the owner takes the browser', async (e) => { await e.gb.serial(() => e.gb.stop()); return e.press('signins', {}); }]]) {
+  for (const [ms, sure] of [[300, true], [never, false]]) {
+    row(async () => {
+      const e = await engine({ check: silent });
+      e.gb.killAll = () => {};
+      let id = '';
+      e.stand.hold(isStop, ms);
+      after(e, [2000, () => { id = order(e); }]);
+      await e.press();
+      await until(() => id && e.sents().length);
+      const t0 = Date.now(), r = await go(e), quick = Date.now() - t0 < 6000;
+      is(`${what} while a late write is still being asked about, the answer to the stop ${ms === never ? 'never there' : `${ms} ms late`}: the ghost is told ${sure ? 'that it was stopped' : 'that it is not known whether it left'} with that answer, and so is the owner`,
+         [true, sure, !sure, [['', [], []], sure ? ['late', ['/order'], []] : ['', [], ['/order']]]],
+         [quick, /After its answer, your click on button "Save" still sent a POST to https:\/\/shop\.example\.com\/order: it was stopped before it left\./.test(r.text), UNSURE.test(r.text), ofSent(e)]);
+    });
+  }
+}
 row(async () => {
   const e = await engine({ check: (x) => (x.sent ? { verdict: 'hold', text: 'HELD submit' } : { verdict: 'allow' }) });
   e.gb.reaches = () => never;                        // the name it goes to is never found out
@@ -911,14 +1026,14 @@ for (const how of ['the ghost closes it', 'it is lost']) {
     const closing = e.stand.sent.findIndex((x) => x.method === 'Browser.close'), at = e.stand.sent.findIndex((x) => x.p.requestId === id);
     no(); await sleep(100);
     const gone = e.stand.sent.some((x) => x.method === 'Fetch.continueRequest' && x.p.requestId === id), later = await e.press('signins', {});
-    is(`the browser goes while a late write is being asked about, ${how}: it never leaves, ${how === 'it is lost' ? '' : 'it is stopped before the browser is told to close, '}nothing throws, and the no is still said`,
-       [false, true, '', true], [gone, how === 'it is lost' ? true : at > 0 && at < closing, threw, LATER.test(`${r.text} ${later.text}`)]);
+    is(`the browser goes while a late write is being asked about, ${how}: it never leaves, ${how === 'it is lost' ? '' : 'it is stopped before the browser is told to close, '}nothing throws, and ${how === 'it is lost' ? 'the no is still said' : 'the ghost is told with that answer'}`,
+       [false, true, '', true], [gone, how === 'it is lost' ? true : at > 0 && at < closing, threw, how === 'it is lost' ? LATER.test(later.text) : /still sent a POST to \S+\/order: it was stopped before it left\./.test(r.text)]);
   });
 }
 // ── whoever sent it can be gone ──────────────────────────────────────────────────────────────────
 // A window that sends something and closes itself, or a frame taken out of the page: Chrome pauses such a write
 // before the tab's end is heard of, or after. Held in the browser's own session, it is there either way.
-const FATE = /could not be stopped: the browser was not holding it any more, so it may have reached the site/;
+const FATE = /whether it left is not known: the browser did not confirm that it was stopped, so it may have reached the site/;
 for (const [ms, when] of [[1500, 'after the press was answered'], [300, 'in its first second']]) {
   for (const [yes, end] of [[false, 'it is stopped, and said to be'], [true, 'on a yes it goes, once']]) {
     row(async () => {

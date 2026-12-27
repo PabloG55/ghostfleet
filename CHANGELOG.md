@@ -110,6 +110,12 @@ Nothing it sends goes out sooner or unasked for that: what a press sends is watc
 answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
 does not know, where it could say that nothing had changed.
 
+**A ghost no longer says a press went well when what it sent was stopped.** With your answer not there in time, a
+ghost could be told that its click had worked and nothing had changed, though the message or order it sent had just
+been stopped, and could tell you the same. Nothing went out. A press now waits, a second at most, for the browser to
+confirm the stop, and says it as an error. If the browser does not confirm it, the ghost says that it does not know
+whether it went out, and the ghost's record says so too. The same when the ghost closes its browser, or you take it.
+
 **What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
 press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
 is watched for now until the page has taken the press, however long that takes. If that is more than 10 seconds,
