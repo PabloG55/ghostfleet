@@ -701,7 +701,7 @@ try {
     // Every call is a row in words; typing says what, but never into a secret field.
     await check({ action: 'type', url: `${O}/form`, origin: O, target: field('Note'), text: `a note ${R}`, length: 6 + R.length });
     await check({ action: 'type', url: `${O}/login`, origin: O, target: field('Password', { type: 'password', password: true }), text: `leak-${R}`, length: 5 + R.length });
-    await check({ action: 'click', url: `${O}/login`, origin: O, target: btn('Next'), did: { effect: 'navigated', url: `${O}/done?token=${R}` } });
+    await check({ action: 'click', url: `${O}/login`, origin: O, target: btn('Next'), did: { effect: 'navigated', url: `${O}/done?token=${R}`, lost: [{ method: 'POST', where: `${O}/unsure` }] } });
     // A fill the engine refused because its form would send it in an address (lib/ghost-browser.mjs unfilled).
     await check({ action: 'password', url: `${O}/get-login`, origin: O, target: field('Password', { type: 'password', password: true }), signin: 'portal', did: { effect: 'unfilled', why: 'get' } });
     await pause(200);
@@ -711,8 +711,9 @@ try {
         rowsOf.some(r => r.verb === 'ghost_browser_signin' && /sign-in/.test(r.output))]);
     is('…into a password field, only how many characters, even when the text was sent', [true, false],
        [rowsOf.some(r => r.output.includes(`${5 + R.length} characters into a password field (not kept)`)), read(AUDIT).includes(`leak-${R}`)]);
-    is('…and a press\'s did is one more row, where it went and not its query', [true, false],
-       [rowsOf.some(r => r.verb === 'ghost_browser_did' && r.output.includes(`the page went to ${O}/done`)), read(AUDIT).includes(`token=${R}`)]);
+    is('…and a press\'s did is one more row, where it went and not its query, and what may have left with it', [true, false, true],
+       [rowsOf.some(r => r.verb === 'ghost_browser_did' && r.output.includes(`the page went to ${O}/done`)), read(AUDIT).includes(`token=${R}`),
+        rowsOf.some(r => r.verb === 'ghost_browser_did' && r.output.includes(`whether it left is not known, the browser did not confirm that it was stopped: POST ${O}/unsure`))]);
     is('…and a fill the engine refused for a GET form is one too, saying so in words', true,
        rowsOf.some(r => r.verb === 'ghost_browser_did' && /password on .*: not filled: its form would have sent it in the page's address \(a GET form\)/.test(r.output)));
     is('the server refuses the check while Use a browser is off for that ghost', 'deny',
