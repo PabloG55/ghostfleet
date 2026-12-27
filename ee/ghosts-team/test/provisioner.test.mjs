@@ -180,7 +180,8 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
     ['--read-only'], ['--ulimit', 'nproc=512:512'], ['--pids-limit', '1280'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
     ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
     ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'ghostfleet-space'], ['--shm-size', '256m'],
-    ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2']])
+    ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2'],
+    ['--health-cmd', 'curl -s -m 10 -o /dev/null http://127.0.0.1:8790/'], ['--health-interval', '60s'], ['--health-timeout', '20s'], ['--health-retries', '3']])
     assert.ok(has(...seq), `missing ${seq.join(' ')}`);
   assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');
   for (const a of run) for (const f of S.FORBIDDEN) assert.ok(!f.test(a), `forbidden ${a}`);
@@ -285,6 +286,44 @@ test('stop, archive, start and delete do what they say, in docker and in the sta
   assert.equal((await client.call('delete', 'dora')).json.state, 'absent');
   assert.ok(dockerLog().map(a => a.join(' ')).includes('volume rm --force gfv-dora'));
   assert.equal((await client.call('status', 'dora')).status, 404);
+});
+
+test('a space that hangs is started again: noticed by Docker, killed whatever Docker says, at most three times an hour', async (t) => {
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 3).join(' ')).filter((l) => /^(kill|start|stop) /.test(l));
+  t.after(() => { for (const f of ['unhealthy', 'zombie', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'pulse-')); let now = Date.now(); const waited = [];
+  const p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), clock: () => now, sleep: async (ms) => { waited.push(ms); } });
+  const rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive');
+  for (const id of ['fay', 'gus', 'hal']) await p.verbs.create(id);
+  await p.verbs.stop('hal');
+  clearDocker(); await p.pulse();
+  assert.deepEqual(ran(), [], 'all well, nothing is touched');
+  // fay hangs, and so does one that was stopped on purpose; Docker says no to the kill and is wrong.
+  put('unhealthy', 'gfc-fay\ngfc-hal\ngfc-somebody-else\n'); put('zombie', '2');
+  clearDocker(); await Promise.all([p.pulse(), p.pulse()]);
+  assert.deepEqual(ran(), ['kill gfc-fay', 'start gfc-fay'], 'that one alone, once, and it is waited for');
+  assert.equal(waited.length, 2); assert.equal(p.state().spaces.hal.state, 'stopped');
+  assert.deepEqual(rows().map((r) => [r.id, r.status]), [['fay', 200]]);
+  // A start that fails leaves nothing for Docker to call unhealthy; it is tried again all the same.
+  put('unhealthy', ''); put('fail-on', 'start gfc-gus'); put('unhealthy', 'gfc-gus\n'); await p.pulse(); put('unhealthy', ''); fs.rmSync(path.join(dir, 'bin', 'fail-on'));
+  clearDocker(); await p.pulse(); assert.deepEqual(ran(), ['kill gfc-gus', 'start gfc-gus']);
+  assert.deepEqual(rows().filter((r) => r.id === 'gus').map((r) => r.status), [500, 200]);
+  // It hangs again and again: three in an hour, then it is left for somebody to look at.
+  put('unhealthy', 'gfc-fay\n'); for (let i = 0; i < 5; i++) { now += 60e3; await p.pulse(); }
+  assert.equal(rows().filter((r) => r.id === 'fay').length, 3); assert.match(rows().filter((r) => r.id === 'fay').at(-1).why, /the last time this hour/);
+  now += 3600e3; await p.pulse(); assert.equal(rows().filter((r) => r.id === 'fay').length, 4);
+});
+
+test('a hung space can be stopped and deleted, though Docker says at first that it cannot be killed', async () => {
+  const f = path.join(dir, 'bin', 'zombie'), w = [];
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'hung-')) }, { token: loadToken(cfg.tokenFile), sleep: async (ms) => { w.push(ms); } });
+  await p.verbs.create('ida');
+  try {
+    fs.writeFileSync(f, '2'); assert.equal((await p.verbs.stop('ida')).json.state, 'stopped');
+    fs.writeFileSync(f, '99'); await assert.rejects(p.verbs.stop('ida'), /zombie/, 'one that really goes on is not called stopped');
+    fs.writeFileSync(f, '2'); clearDocker(); assert.equal((await p.verbs.delete('ida')).json.state, 'absent');
+    assert.equal(dockerLog().filter((a) => a[0] === 'rm').length, 2, 'removed once it had ended');
+  } finally { fs.rmSync(f, { force: true }); }
 });
 
 test('list carries no token', async () => {

@@ -103,3 +103,13 @@ test('saved logins and switching accounts stay off in a space whatever the switc
   assert.deepEqual(ask({ GHOSTFLEET_SPACE: '' }).slice(0, 2), ['true true', 0], 'an ordinary computer keeps its switch');
   assert.match(DOCKERFILE, /> \/etc\/ghostfleet-space /, 'the image carries the mark lib/space.mjs reads');
 });
+
+test("a ghost gets nothing of the person's claude.ai account but the sign-in, and Claude Code sends no reports", () => {
+  const read = (f) => fs.readFileSync(path.join(ROOT, 'ee/ghosts-team/space', f), 'utf8'), docker = read('Dockerfile');
+  // Each is a default that is on: signed in, Claude Code fetched the account's connectors and opened a line to each.
+  assert.deepEqual(JSON.parse(read('managed-settings.json')), { disableClaudeAiConnectors: true, syncClaudeAiSkills: false, syncClaudeAiPlugins: false, enableArtifact: false });
+  assert.match(docker, /^COPY runtime\/ee\/ghosts-team\/space\/managed-settings\.json \/etc\/claude-code\/managed-settings\.json$/m, 'in /etc, where no file of a ghost can loosen it');
+  const env = docker.slice(docker.lastIndexOf('\nENV '));
+  for (const v of ['DISABLE_TELEMETRY', 'DISABLE_ERROR_REPORTING', 'DISABLE_FEEDBACK_COMMAND']) assert.match(env, new RegExp(` ${v}=1\\b`), v);
+  assert.doesNotMatch(env, /CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC/, 'it also stops the look at whether a limit was lifted');
+});

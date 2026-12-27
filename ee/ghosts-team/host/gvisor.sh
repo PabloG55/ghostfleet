@@ -55,14 +55,16 @@ case "${1:-}" in
     [ "$(id -u)" = 0 ] || die "install needs root"
     case "$(uname -m)" in aarch64|arm64) arch=aarch64; want=$SHA_aarch64 ;; x86_64|amd64) arch=x86_64; want=$SHA_x86_64 ;; *) die "no gVisor for $(uname -m)" ;; esac
     if [ ! -x "$bin" ]; then
-      tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+      # Beside its place and not in /tmp, which hardened machines mount noexec: `[ -x ]` says no there,
+      # to root too, and a good download was called one without runsc.
+      mkdir -p "$ROOT"; tmp=$(mktemp -d "$ROOT/.new.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
       curl -fsSL -o "$tmp/gvisor.tar.bz2" "$URL/$VERSION/$arch/gvisor.tar.bz2" || die "could not download gVisor $VERSION"
       echo "$want  $tmp/gvisor.tar.bz2" | sha512sum -c - >/dev/null 2>&1 || die "the gVisor that arrived is not the one this release was tested with; nothing was installed"
-      mkdir -p "$ROOT" "$tmp/new"
+      mkdir -p "$tmp/new"
       tar -xjf "$tmp/gvisor.tar.bz2" -C "$tmp/new" || die "could not unpack gVisor (is bzip2 installed?)"
       [ -x "$tmp/new/runsc" ] || die "the download holds no runsc"
       chown -R 0:0 "$tmp/new"; chmod -R go-w "$tmp/new"; chmod 0755 "$tmp/new"
-      rm -rf "$ROOT/$VERSION.part"; cp -a "$tmp/new" "$ROOT/$VERSION.part"; mv "$ROOT/$VERSION.part" "$ROOT/$VERSION"
+      rm -rf "$ROOT/$VERSION"; mv "$tmp/new" "$ROOT/$VERSION"
     fi
     how=$(edit set "$NAME" "$bin" --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST")
     if [ "$how" = changed ] || ! known; then reload in; fi

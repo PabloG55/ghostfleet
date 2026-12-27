@@ -69,6 +69,12 @@ RUN HOME=/home/ghost EDITOR=less CLAUDE_FLEET_YES=1 bash /opt/ghostfleet/install
  && mv /home/ghost /opt/ghostfleet-home \
  && chmod -R a+rX /opt/ghostfleet-home
 
+# What the person's claude.ai account would bring in by itself (managed-settings.json, beside this file).
+# In /etc, on the read-only root: Claude Code lets no other settings file loosen what it says, and a
+# ghost writes the ones in its home.
+COPY runtime/ee/ghosts-team/space/managed-settings.json /etc/claude-code/managed-settings.json
+RUN chmod 0755 /etc/claude-code && chmod 0444 /etc/claude-code/managed-settings.json
+
 # One passwd and group entry per uid the provisioner hands out (provisioner/spec.mjs UID_MIN..
 # UID_MAX): the root filesystem cannot be written at run time, and tmux, git and node's
 # os.userInfo() all ask the system who they are. The image's own `node` user (1000) is
@@ -87,9 +93,11 @@ RUN userdel -r node 2>/dev/null || true \
 # CLAUDE_CONFIG_DIR, because Claude Code keeps its account in ~/.claude.json without it and in
 # ~/.claude/.claude.json with it, and a ghost's session has it. A terminal the person opened before any
 # ghost ran had not, so what was signed in there landed where no ghost looked.
+# The last three are Claude Code's own reports to its maker. Not CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
+# which would also stop it from noticing that a usage limit was lifted.
 ENV HOME=/home/ghost CLAUDE_CONFIG_DIR=/home/ghost/.claude LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=xterm-256color \
     CLAUDE_FLEET_GHOSTS_HOME=/home/ghost/ghosts \
-    DISABLE_AUTOUPDATER=1
+    DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_FEEDBACK_COMMAND=1
 WORKDIR /home/ghost
 EXPOSE 8790
 ENTRYPOINT ["/opt/ghostfleet/ee/ghosts-team/space/entry.sh"]

@@ -291,6 +291,25 @@ Measured on arm64 under gVisor, one space of the default size, with a stand-in f
 On disk: 15 MB when made, about 40 MB after a ghost and a few turns, and 64 MB held back. The image, once
 for everybody, is under 2 GB.
 
+**A space that hangs** is started again. Docker asks each gate from inside once a minute, and after three
+times without an answer the provisioner ends the space and starts it, three times an hour at most; each is
+a `revive` line in its audit. The person loses the turn that was running, as in a restart.
+
+**What a sign-in brings.** Signed in with a subscription, Claude Code fetches by itself what the person's
+claude.ai account has: connectors (their mail, their calendar), skills and plugins, and it can publish pages
+there. A ghost runs without Claude's own permission questions, and its guard asks before a tool that sends or
+changes, not before one that reads. So all four are off in a space (`space/managed-settings.json`, on the
+read-only root, which no file in the person's home can loosen). A ghost that shall read somebody's mail does
+it by a sign-in of its own that they gave it. It stays a setting and not a wall: the sign-in itself lies in
+the space, where whatever a ghost runs can read it.
+
+**A space does not sleep.** One nobody uses goes on costing what the table says, about 190 MB and 2% of a
+core with an idle ghost: twenty of them are 4 GB. Stopping it would give that back, and it answers again in
+a second or two when it is started, its ghost in about 40. What is missing is somebody to start it. A
+ghost's timers and heartbeat run inside its space, so a stopped one misses the seven o'clock routine, and
+nothing outside knows that there was one. Before a space may sleep, it has to tell the provisioner when it
+is next needed, and the provisioner has to start it then, a minute early.
+
 **When the machine or the box restarts** the spaces that were running come back by themselves, at the
 same address, and one that was stopped stays stopped. A ghost is back with its conversation in under a
 minute. A turn that was in the middle is not taken up again: the question is there, without its answer.

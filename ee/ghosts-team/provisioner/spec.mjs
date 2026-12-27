@@ -166,6 +166,13 @@ export function containerRun(id, uid, image, token, rawLimits) {
     '--ipc', 'private',
     '--init',
     '--restart', 'unless-stopped',
+    // IS ANYBODY THERE. --restart is for a space that ends; one that hangs goes on running. Seen once, in
+    // an emulated machine: gVisor and what it runs each waiting for the other, 68 of 1280 processes and
+    // 278 MB of 2 GB in use, nothing in any log, and not even `docker exec` got an answer. So Docker asks
+    // the gate from inside, once a minute (a refusal is an answer), and the provisioner starts again
+    // what gave none three times (pulse()).
+    '--health-cmd', `curl -s -m 10 -o /dev/null http://127.0.0.1:${GATE_PORT}/`,
+    '--health-interval', '60s', '--health-timeout', '20s', '--health-retries', '3', '--health-start-period', '3m',
     ...labels(id),
     '--env', 'HOME=/home/ghost',
     '--env', `GHOST_GATE_TOKEN=${checkToken(token)}`,
@@ -174,6 +181,9 @@ export function containerRun(id, uid, image, token, rawLimits) {
 
 export const containerStart = (id, uid) => ['start', names(id, uid).container];
 export const containerStop = (id, uid) => ['stop', '--time', '10', names(id, uid).container];
+export const containerKill = (id, uid) => ['kill', names(id, uid).container];
+export const containerRunning = (id, uid) => ['inspect', '--format', '{{.State.Running}}', names(id, uid).container];
+export const unhealthy = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--filter', 'health=unhealthy', '--format', '{{.Names}}'];
 export const containerRemove = (id, uid) => ['rm', '--force', names(id, uid).container];
 export const networkRemove = (id, uid) => ['network', 'rm', names(id, uid).network];
 export const volumeRemove = (id, uid) => ['volume', 'rm', '--force', names(id, uid).volume];

@@ -26,6 +26,7 @@ import * as S from './spec.mjs';
 const VERBS = new Set(['create', 'start', 'stop', 'archive', 'delete']);
 const MAX_URL = 200, MAX_BODY = 64;
 export const AUDIT_DAYS = 30;
+export const REVIVE_MAX = 3;   // an hour
 
 const fail = (status, why) => Object.assign(new Error(why), { status });
 
@@ -52,7 +53,7 @@ export function loadToken(file) {
   return Buffer.from(t);
 }
 
-export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime } = {}) {
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const stateFile = path.join(cfg.stateDir, 'spaces.json');
   const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
@@ -104,6 +105,17 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
     } catch { return null; }
   }
 
+  // Ends a container by `args` (stop, kill or rm). Docker can say that it could not, "is zombie and can
+  // not be killed", of a hung space that is ending all the same: so what counts is whether it still runs.
+  // A person who is put out must not stay in because the first word was a no.
+  async function end(id, rec, args) {
+    try { await docker(args); return; } catch (e) {
+      const runs = async () => { try { return (await docker(S.containerRunning(id, rec.uid))) === 'true'; } catch { return false; } };
+      for (let i = 0; await runs(); i++) { if (i === 30) throw e; await sleep(1000); }
+      if (args[0] === 'rm') await docker(args);
+    }
+  }
+
   // Undo what one create made, newest first, ignoring what was never made.
   async function undo(steps) { for (const s of steps.reverse()) { try { await docker(s); } catch {} } }
 
@@ -148,7 +160,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
       if (rec.state === 'archived') return { status: 200, json: { id, state: 'archived', archivedAt: rec.archivedAt } };
-      await docker(S.containerStop(id, rec.uid));
+      await end(id, rec, S.containerStop(id, rec.uid));
       rec.state = 'stopped'; save();
       return { status: 200, json: { id, state: 'stopped' } };
     },
@@ -156,7 +168,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
       if (rec.state !== 'archived') {
-        await docker(S.containerRemove(id, rec.uid));
+        await end(id, rec, S.containerRemove(id, rec.uid));
         try { await docker(S.networkRemove(id, rec.uid)); } catch {}
         rec.state = 'archived'; rec.archivedAt = clock(); save();
       }
@@ -165,7 +177,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
     async delete(id) {
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
-      try { await docker(S.containerRemove(id, rec.uid)); } catch {}
+      try { await end(id, rec, S.containerRemove(id, rec.uid)); } catch {}
       try { await docker(S.networkRemove(id, rec.uid)); } catch {}
       await docker(S.volumeRemove(id, rec.uid));
       delete state.spaces[id]; save();
@@ -181,6 +193,37 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       return { status: 200, json: { spaces: Object.entries(state.spaces).map(([id, r]) => ({ id, state: r.state, archivedAt: r.archivedAt })) } };
     },
   };
+
+  // A SPACE THAT HANGS is started again; spec.mjs says how Docker knows. `docker restart` will not do: it
+  // gives up on such a one (end(), above). So: kill, wait until it is gone, start. Three times an hour and no more, since what
+  // hangs again at once needs somebody to look. A start that failed is tried again at the next pulse: the
+  // space is no longer running then, so Docker does not call it unhealthy either.
+  const revived = new Map(), due = new Set();
+  let pulsing = false;
+  async function pulse() {
+    if (pulsing) return;
+    pulsing = true;
+    try {
+      let names; try { names = (await docker(S.unhealthy())).split('\n'); } catch { return; }
+      for (const [id, rec] of Object.entries(state.spaces)) {
+        if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) continue;
+        const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
+        if (was.length >= REVIVE_MAX) continue;
+        let why = '', did = false;
+        await serial(async () => {
+          due.delete(id);
+          // Stopped or deleted while this waited its turn: that is what somebody wanted.
+          if (record(id) !== rec || rec.state !== 'running') return;
+          did = true; revived.set(id, [...was, t0]);
+          await end(id, rec, S.containerKill(id, rec.uid));
+          await docker(S.containerStart(id, rec.uid));
+        }).catch((e) => { why = e.message; due.add(id); });
+        if (!did) continue;
+        if (was.length + 1 === REVIVE_MAX) why += `${why ? '; ' : ''}the last time this hour`;
+        audit({ verb: 'revive', id, status: due.has(id) ? 500 : 200, ms: clock() - t0, ...(why ? { why: why.slice(0, 300) } : {}) });
+      }
+    } finally { pulsing = false; }
+  }
 
   // Printable ASCII only and short, so a refused id cannot write a second line into the audit
   // log or fill it.
@@ -227,7 +270,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       return answer(status, { ok: false, text }, e.message);
     }
   }
-  return { handle, state: () => state, verbs, trimAudit };
+  return { handle, state: () => state, verbs, trimAudit, pulse };
 }
 
 // Listen on the socket. A stale socket from a previous run is removed; anything else at that
@@ -256,6 +299,7 @@ if (isMain(import.meta.url)) {
     const prov = createProvisioner(cfg, { token: loadToken(cfg.tokenFile) });
     const server = await listen(cfg, prov);
     setInterval(() => { try { prov.trimAudit(); } catch (e) { console.error(`provisioner: the audit was not shortened: ${e.message}`); } }, 3600e3).unref();
+    setInterval(() => { void prov.pulse(); }, 60e3).unref();
     console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}`);
     for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
   } catch (e) { console.error(e.message); process.exit(1); }
