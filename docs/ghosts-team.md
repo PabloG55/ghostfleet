@@ -220,8 +220,13 @@ then the gate.
   `GET /api/ghosts`, `POST /api/ghosts/<verb>`, `GET /api/session`, `GET /api/pane`,
   `GET /api/grid`, `POST /api/act` (a fixed set of tools, all on the `ghosts` project),
   `POST /api/attach`.
-- It serves two things of its own: `/gate/login/*` (Connect Claude, below) and `GET /gate/usage`
-  (numbers only: tokens per day and the last turn's time, read from the transcripts here).
+- It serves four things of its own: `/gate/login/*` (Connect Claude, below); `GET /gate/usage`
+  (numbers only: tokens per day and the last turn's time, read from the transcripts here);
+  `/gate/relay` (the space's place on the relay and a link that pairs a phone); and `/gate/screen`.
+- `/gate/screen` is Claude Code's own sign-in menu, for whoever pays another way than a subscription:
+  `POST open`, `GET` for the text on it, `POST type` with one `text` or one `key`, `POST close`. Only
+  `claude /login` runs in it. What is typed can be an API key: no log and no error repeats it, and the
+  Team server must not either. A page shows the lines as text and links nothing but `link`.
 
 The token only lets the Team server in. Somebody inside the container already is in, so knowing
 it gains them nothing.
