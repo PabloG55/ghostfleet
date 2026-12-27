@@ -17,5 +17,7 @@ fi
 # As on a machine with systemd: the people's disk before Docker, or no Docker.
 if [ -e /etc/ghostfleet/disk.conf ]; then sh /src/ee/ghosts-team/host/disk.sh mount || exec sleep infinity; fi
 rm -f /var/run/docker.pid
+# /run is not a tmpfs here, as it is under systemd: after a hard stop the old pid names somebody else.
+rm -f /run/docker.pid
 dockerd >/var/log/dockerd.log 2>&1 &
 exec sleep infinity

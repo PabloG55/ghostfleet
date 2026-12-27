@@ -104,6 +104,12 @@ test('saved logins and switching accounts stay off in a space whatever the switc
   assert.match(DOCKERFILE, /> \/etc\/ghostfleet-space /, 'the image carries the mark lib/space.mjs reads');
 });
 
+test('a ghost in a space can keep a timer: automations are on in the home every person is given', () => {
+  const docker = fs.readFileSync(path.join(ROOT, 'ee/ghosts-team/space/Dockerfile'), 'utf8');
+  const on = docker.indexOf('fleet-experimental enable automations'), kept = docker.indexOf('mv /home/ghost /opt/ghostfleet-home');
+  assert.ok(on > docker.indexOf('install.sh --yes') && on < kept, 'after the installer, which writes the switch down as off, and before that home is put away');
+});
+
 test("a ghost gets nothing of the person's claude.ai account but the sign-in, and Claude Code sends no reports", () => {
   const read = (f) => fs.readFileSync(path.join(ROOT, 'ee/ghosts-team/space', f), 'utf8'), docker = read('Dockerfile');
   // Each is a default that is on: signed in, Claude Code fetched the account's connectors and opened a line to each.

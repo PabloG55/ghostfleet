@@ -61,9 +61,12 @@ RUN echo "ghostfleet space" > /etc/ghostfleet-space && chmod 0444 /etc/ghostflee
 # ~/.claude. The result is kept read-only at /opt/ghostfleet-home, and entry.sh copies it into
 # the person's empty volume on the first start. Every path install.sh wrote says /home/ghost,
 # which is where the volume is mounted, so nothing has to be rewritten.
+# Automations are an experiment elsewhere, off until somebody runs a command. A person here may have no
+# terminal, and a ghost without them has no timer: it was told "automations are switched off" instead.
 # EDITOR=less: a space has no editor pane, and without it --yes would fetch Neovim and LazyVim.
 RUN HOME=/home/ghost EDITOR=less CLAUDE_FLEET_YES=1 bash /opt/ghostfleet/install.sh --yes \
  && HOME=/home/ghost /home/ghost/.local/bin/fleet-serve init --bind 127.0.0.1 \
+ && HOME=/home/ghost /home/ghost/.local/bin/fleet-experimental enable automations \
  && mkdir -p /home/ghost/.config/ghostfleet \
  && echo ghosts > /home/ghost/.config/ghostfleet/ui-mode \
  && mv /home/ghost /opt/ghostfleet-home \
