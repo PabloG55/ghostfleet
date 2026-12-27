@@ -31438,6 +31438,24 @@ else
   skip "MCP phone login" "node missing"
 fi
 
+# Knowing which sessions wait for a sign-in was one tmux process for each fleet and each live session, every
+# three seconds, and synchronous: 1020 a minute with 40 sessions, and a daemon that answered nobody meanwhile.
+# Both directions: what is no longer read, and what must still be told. It rests on tmux moving a window's
+# activity time when a pane prints, so a row asks the real tmux of whatever leg this runs on.
+group "the sign-ins' look: a pane is read when it changed, nothing is lost, and nobody waits behind it"
+if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
+  SLK="$(mktemp -d "$TEST_RUNS.$$.look.XXXXXX")"
+  node "$ROOT/test/helpers/signin-look-check.mjs" > "$SLK/out" 2> "$SLK/err"
+  is "signin-look-check ran"          "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SLK/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$SLK/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SLK/err") $(tail -3 "$SLK/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$SLK/out"
+  rm -rf "${SLK:?}"
+else
+  skip "the sign-ins' look" "node or tmux missing"
+fi
+
 group "Claude account phone login: two hosts, refusals and secret hygiene"
 ACL="$(mktemp -d "$TEST_RUNS.$$.account.XXXXXX")"
 node "$ROOT/test/helpers/mcp-login-check.mjs" "$ROOT" account > "$ACL/out" 2> "$ACL/err"; rc=$?
