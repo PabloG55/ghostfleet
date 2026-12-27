@@ -32297,6 +32297,10 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   is "...the inbox asks for the owner, apart from the stopped ones" "api-fix|0" \
      "$(sed -n '/^ASKING THE OWNER (1)/,/^  Tell/p' <<< "$odi" | grep -E '^  [a-z-]+$' | tr -d ' ')|$(sed -n '/^STOPPED/,/^  Tell/p' <<< "$odi" | grep -c '^  api-fix$' || true)"
   is "...and hibernate leaves it up, saying so"   "1" "$(od_run fleet-hibernate --idle-hours 0 --json | jq -r '.[] | select(.slot == "api-fix") | .why' | grep -c 'question about its default mode' || true)"
+  # It comes up before a session's first record is written, and the app's header is this status.
+  rm -f "$ODF/sid-api-fix.json"
+  is "...and with no record of it yet"             "need-you need-you" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null | jq -r '.cards[] | select(.name == "api-fix") | .status')"
   # THE OWNER'S OWN TAP GOES IN, at the narrowest capture too, where the Yes takes two rows.
   for w in 56 30; do
     od_pane api-fix dialog "claude-auto-default-${w}col.txt" "$w"
