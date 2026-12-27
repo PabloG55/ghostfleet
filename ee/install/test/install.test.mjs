@@ -120,7 +120,7 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
 
     const fw = lines('ghostfleet-firewall');
     for (const l of ['Type=oneshot', 'RemainAfterExit=yes', 'ExecStart=/opt/ghostfleet/current/ee/ghosts-team/net/firewall.sh apply',
-      'ExecStop=/opt/ghostfleet/current/ee/ghosts-team/net/firewall.sh remove', 'Before=ghostfleet-provisioner.service', 'After=docker.service']) assert.ok(fw.has(l), `firewall: ${l}`);
+      'Before=docker.service ghostfleet-provisioner.service']) assert.ok(fw.has(l), `firewall: ${l}`);
     assert.ok(!/^User=/m.test(u('ghostfleet-firewall')), 'the firewall runs as root');
 
     const pv = lines('ghostfleet-provisioner');
@@ -304,6 +304,12 @@ test('a new package is a new release: built, switched to, restarted; the secrets
     for (const s of ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team']) assert.ok(m.includes(`systemctl restart ${s}.service`), s);
     assert.ok(!m.includes('systemctl restart ghostfleet-caddy.service'), 'Caddy does not run from the release');
     assert.ok(!m.some((c) => c.startsWith('useradd')));
+    // A run with nothing to change leaves it there too, and not only the run that made it the one before.
+    for (const r of ['0.6.0-half.partial', '0.5.0-older']) fs.mkdirSync(vm.sys.at(`/opt/ghostfleet/releases/${r}`));
+    fs.utimesSync(vm.sys.at('/opt/ghostfleet/releases/0.5.0-older'), 1, 1);
+    const twice = await runMain(main, vm, ['install', '--yes'], { pkgRoot: pkg2 });
+    assert.equal(twice.code, 0, twice.err); assert.deepEqual(vm.sys.readdir('/opt/ghostfleet/releases').map((r) => `releases/${r}`).sort(), [old, now].sort());
+    assert.match((await runMain(main, vm, ['install'], { pkgRoot: pkg2 })).out, /Nothing to change/);
     // A third release prunes the oldest.
     const pkg3 = fixturePackage(scratch('pkg3'), { version: '0.9.0' });
     assert.equal((await runMain(main, vm, ['install', '--yes'], { pkgRoot: pkg3 })).code, 0);

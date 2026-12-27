@@ -6,8 +6,8 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  P, MODES, USERS, GROUP, LABEL, ALL_SERVICES, RELAY_SERVICE, servicesFor, unitPath, units, provisionerJson, teamEnv,
-  relayEnv, caddyfile, CADDY_IMAGE, NODE_IMAGE, PNPM, CADDY_VOLUME, WEB_BUILD_CONTAINER, RELEASE_SCRIPTS,
+  P, MODES, USERS, GROUP, LABEL, ALL_SERVICES, RELAY_SERVICE, DOOR_SERVICE, hasDoor, relayUrl, servicesFor, unitPath, units,
+  provisionerJson, teamEnv, relayEnv, journalConf, dockerWalls, caddyfile, hostsOf, pathsOf, relayHostIn, CADDY_IMAGE, NODE_IMAGE, PNPM, CADDY_VOLUME, WEB_BUILD_CONTAINER, RELEASE_SCRIPTS,
   TEAM_PORT, RELAY_PORT, SYSTEMD_PATH, caddyRun, caddyVolumeArgs,
 } from './layout.mjs';
 import { copyRelease } from './release.mjs';
@@ -63,7 +63,7 @@ export function probe(ctx) {
 
   const files = {};
   for (const p of [P.etc, P.tls, P.opt, P.releases, P.varLib, P.teamData, P.caddyData, P.provJson, P.provToken,
-    P.teamKey, P.teamEnv, P.caddyfile, P.cert, P.key, P.state, P.relayData, P.relayEnv, ...ALL_SERVICES.map(unitPath)]) {
+    P.teamKey, P.teamEnv, P.caddyfile, P.cert, P.key, P.state, P.relayData, P.relayEnv, P.doorToken, P.spaceResolv, P.journalConf, P.dockerWalls, ...ALL_SERVICES.map(unitPath)]) {
     files[p] = fileState(sys, p);
   }
 
@@ -95,10 +95,23 @@ export function probe(ctx) {
     };
   }
 
+  // A script of the package that says by itself how things stand (`status`: 0, or 3 and why). null
+  // when this package has none.
+  const says = (rel) => {
+    if (!release?.list?.includes(rel)) return null;
+    const r = sys.run('sh', [path.join(ctx.pkgRoot, rel), 'status']);
+    return { ok: r.status === 0, why: (r.stderr || r.stdout).trim().split('\n').pop() };
+  };
+  let machines = 0;
+  try { machines = Object.keys(JSON.parse(sys.readText(`${P.relayData}/relay.json`) || '{}').machines || {}).length; } catch { machines = 1; }
+
   return {
     users,
     files,
     saved,
+    sandbox: says(RELEASE_SCRIPTS.gvisor),
+    disk: says(RELEASE_SCRIPTS.disk),
+    machines,
     provCfg,
     imageRef,
     imageId,
@@ -209,6 +222,32 @@ function userSteps(ctx, st) {
   return out;
 }
 
+// NO NAME IS LOST IN SILENCE. This file is written whole on every run, and two things live by a name
+// that is not in the answers: a computer that joined the relay signs the address it joined at, so it is
+// refused everywhere else; and a site or a path somebody added to the Caddyfile by hand is nowhere but in
+// it. The relay itself may be such a path, put in before the install knew one: the file says at what name.
+function keepNames(st, answers) {
+  const file = st.files[P.caddyfile]?.content, byHand = st.saved?.relay ? null : relayHostIn(file);
+  const old = st.saved?.relay ? relayUrl(st.saved) : byHand && `https://${byHand}/relay`, host = old && new URL(old).hostname;
+  if (old && answers.relay && (st.machines || byHand) && old !== relayUrl(answers) && !answers.oldDomains.includes(host) && !answers.oldSaid) {
+    throw new Error(`computers have joined the relay at ${old}, and each signs in with that address. Say what becomes of it:\n`
+      + `    --old-domain ${host}     keeps it for them\n    --old-domain none${' '.repeat(Math.max(1, host.length + 1))}lets it go; they join again`);
+  }
+  const text = caddyfile(answers), next = new Set(hostsOf(text));
+  const known = new Set([st.saved?.domain, st.saved?.relayDomain, ...(st.saved?.oldDomains || [])]);
+  const lost = hostsOf(file).filter((h) => !next.has(h) && !known.has(h));
+  if (lost.length) {
+    throw new Error(`${P.caddyfile} also serves ${lost.join(', ')}, which no answer names, and this would write it away. `
+      + `Give it as --relay-domain or --old-domain if it is one of those; if not, take it out of the file yourself first.`);
+  }
+  const ours = new Set([...pathsOf(text), ...(st.saved ? pathsOf(caddyfile(st.saved)) : [])]);
+  const gone = pathsOf(file).filter((p) => !ours.has(p));
+  if (gone.length) {
+    throw new Error(`${P.caddyfile} also has ${gone.join(', ')}, which this install did not put there, and this would write it away. `
+      + `${byHand ? 'The relay is kept with --relay. ' : ''}Anything else: take it out of the file yourself first.`);
+  }
+}
+
 export function plan(ctx, st) {
   const { sys, answers, release, docker } = ctx;
   const steps = [];
@@ -216,6 +255,13 @@ export function plan(ctx, st) {
   // installed, enabled and restarted forever (an older package run with a newer flag).
   if (answers.relay && !release.list.includes(RELEASE_SCRIPTS.relay)) {
     throw new Error(`${RELEASE_SCRIPTS.relay} is not in this package, so there is no relay to run (an older package? npx ghostfleet-cli@latest install --relay)`);
+  }
+  keepNames(st, answers);
+  if (answers.spaceDisk && !st.disk?.ok) {
+    throw new Error(st.disk ? `--space-disk ${answers.spaceDisk}: ${st.disk.why || 'the disk for it is not there'}. Make it first, as root, with the size for everybody together:\n`
+      + `    systemctl stop ghostfleet-caddy ghostfleet-team ghostfleet-provisioner\n    ${P.current}/${RELEASE_SCRIPTS.disk} setup 40G --move\n`
+      + '  (on a new VM, install without --space-disk, do that, and run the install again with it)'
+      : `--space-disk: ${RELEASE_SCRIPTS.disk} is not in this package, so Docker would refuse every person's space`);
   }
 
   steps.push(...userSteps(ctx, st));
@@ -237,6 +283,7 @@ export function plan(ctx, st) {
   for (const [p, spec, label, touches] of [
     [P.provToken, MODES.provToken, 'the provisioner token', ['ghostfleet-provisioner', 'ghostfleet-team']],
     [P.teamKey, MODES.teamKey, 'the Team key (encrypts the company API key)', ['ghostfleet-team']],
+    ...(hasDoor(answers) ? [[P.doorToken, MODES.doorToken, 'the token of the relay\'s door', [DOOR_SERVICE, 'ghostfleet-team']]] : []),
   ]) {
     const s = fileStep(ctx, st, { p, spec, label, secret: kept, touches, content: null });
     if (s) steps.push(s);
@@ -248,7 +295,7 @@ export function plan(ctx, st) {
   if (newRelease) {
     const partial = `${P.releases}/.${release.id}.partial`;
     const s = step('release', '+', `release ${release.id}: ${release.list.length} files → ${relDir} (root, 0755, read-only)`, {
-      touches: ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', ...(answers.relay ? [RELAY_SERVICE] : [])],
+      touches: ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', ...servicesFor(answers).filter((s) => s === RELAY_SERVICE || s === DOOR_SERVICE)],
       cmds: [['copy', ctx.pkgRoot, partial], ...webBuildCmds(docker, partial), ['rename', partial, relDir]],
     });
     s.run = async () => {
@@ -259,6 +306,19 @@ export function plan(ctx, st) {
       sys.rename(partial, relDir);
     };
     steps.push(s);
+  }
+
+  // Whom the spaces ask for names. The script writes it from what this machine uses, or says that it has
+  // to be chosen; its unit cannot, because it may write nowhere. Before the image, which takes minutes.
+  if (!st.files[P.spaceResolv]) {
+    const script = `${relDir}/${RELEASE_SCRIPTS.firewall}`;
+    steps.push(step('release', '+', `${P.spaceResolv}: the name servers of the spaces, by ${script} apply`, {
+      cmds: [[script, 'apply']], path: P.spaceResolv, touches: ['ghostfleet-firewall'],
+      run: async () => {
+        const r = sys.run(sys.at(script), ['apply']);
+        if (r.status !== 0) throw new Error((r.stderr || r.stdout).trim());
+      },
+    }));
   }
 
   // The space image: built from the release, and again whenever the image the config names
@@ -275,14 +335,24 @@ export function plan(ctx, st) {
   }
   ctx.image = buildImage ? null : st.imageId;
 
+  // The sandbox every space runs in, before the provisioner that starts them. It is the release's own
+  // script, so it runs from where the release will stay.
+  if (st.sandbox && !st.sandbox.ok) {
+    const script = `${relDir}/${RELEASE_SCRIPTS.gvisor}`;
+    steps.push(step('release', '+', `the sandbox a space runs in: ${script} install   (${st.sandbox.why})`, {
+      cmds: [[script, 'install']],
+      run: async () => mustRun(sys, 'sh', [sys.at(script), 'install']),
+    }));
+  }
+
   // ── config files ──
-  const provContent = () => provisionerJson({ image: ctx.image, docker });
-  const provDisplay = provisionerJson({ image: buildImage ? '<the image id build.sh prints last: sha256:…>' : st.imageId, docker });
+  const provContent = () => provisionerJson({ image: ctx.image, docker, spaceDisk: answers.spaceDisk });
+  const provDisplay = provisionerJson({ image: buildImage ? '<the image id build.sh prints last: sha256:…>' : st.imageId, docker, spaceDisk: answers.spaceDisk });
   const files = [
     { p: P.provJson, spec: MODES.provJson, content: buildImage ? undefined : provDisplay, lazy: buildImage ? provContent : null, display: provDisplay, touches: ['ghostfleet-provisioner'] },
     { p: P.teamEnv, spec: MODES.teamEnv, content: teamEnv(answers), touches: ['ghostfleet-team'] },
     { p: P.caddyfile, spec: MODES.caddyfile, content: caddyfile(answers), touches: ['ghostfleet-caddy'] },
-    ...(answers.relay ? [{ p: P.relayEnv, spec: MODES.relayEnv, content: relayEnv(answers), touches: [RELAY_SERVICE] }] : []),
+    ...(answers.relay ? [{ p: P.relayEnv, spec: MODES.relayEnv, content: relayEnv(answers), touches: [RELAY_SERVICE, ...(hasDoor(answers) ? [DOOR_SERVICE] : [])] }] : []),
   ];
   if (answers.https === 'private') {
     files.push({ p: P.cert, spec: MODES.cert, content: answers.certPem, touches: ['ghostfleet-caddy'] });
@@ -317,12 +387,16 @@ export function plan(ctx, st) {
   const target = `releases/${release.id}`;
   if (st.release.current !== target) {
     const s = step('release', st.release.current ? '~' : '+', `${P.current} → ${target}${st.release.current ? `   (was ${st.release.current})` : ''}`,
-      { touches: ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', ...(answers.relay ? [RELAY_SERVICE] : [])], cmds: [['ln', '-sfn', target, P.current]] });
+      { touches: ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', ...servicesFor(answers).filter((s) => s === RELAY_SERVICE || s === DOOR_SERVICE)], cmds: [['ln', '-sfn', target, P.current]] });
     s.run = async () => sys.symlink(target, P.current);
     steps.push(s);
   }
   // Keep this release and the one before it; anything older, and any half-made one, goes.
-  const prev = st.release.current?.replace(/^releases\//, '');
+  // Which one was before is known only to the run that changes it. A later one takes the newest of the others:
+  // it took them all, so that a second run, made to see that nothing was left to do, removed the way back.
+  const age = (r) => sys.lstat(`${P.releases}/${r}`)?.mtimeMs || 0;
+  const prev = st.release.current !== target ? st.release.current?.replace(/^releases\//, '')
+    : st.release.all.filter((r) => r !== release.id && !r.endsWith('.partial')).sort((a, b) => age(b) - age(a))[0];
   for (const r of st.release.all) {
     if (r === release.id || r === prev) continue;
     steps.push(step('release', '-', `${P.releases}/${r}   (${r.endsWith('.partial') ? 'left half-made by an earlier run' : 'an older release'})`,
@@ -345,24 +419,41 @@ export function plan(ctx, st) {
       + `systemctl stop ghostfleet-caddy; docker volume rm ${CADDY_VOLUME}), then run this again.`);
   }
 
-  // ── the relay, turned off: its service and its settings go, its list of machines stays ──
-  if (!answers.relay && (st.files[unitPath(RELAY_SERVICE)] || st.services[RELAY_SERVICE]?.active || st.services[RELAY_SERVICE]?.enabled)) {
-    const cur = st.services[RELAY_SERVICE] || {};
-    if (cur.active) steps.push(step('services', '-', `stop ${RELAY_SERVICE}   (--no-relay)`, { cmds: [['systemctl', 'stop', `${RELAY_SERVICE}.service`]],
-      run: async () => mustRun(sys, 'systemctl', ['stop', `${RELAY_SERVICE}.service`]) }));
-    if (cur.enabled) steps.push(step('services', '-', `disable ${RELAY_SERVICE}`, { cmds: [['systemctl', 'disable', `${RELAY_SERVICE}.service`]],
-      run: async () => mustRun(sys, 'systemctl', ['disable', `${RELAY_SERVICE}.service`]) }));
+  // ── the relay or its door, turned off: service and settings go, the list of machines stays ──
+  const off = [[DOOR_SERVICE, hasDoor(answers), answers.relay ? '--no-hosted' : '--no-relay', P.doorToken], [RELAY_SERVICE, answers.relay, '--no-relay', P.relayEnv]].filter(([, on]) => !on);
+  for (const [svc, , why] of off) {
+    const cur = st.services[svc] || {};
+    if (cur.active) steps.push(step('services', '-', `stop ${svc}   (${why})`, { cmds: [['systemctl', 'stop', `${svc}.service`]],
+      run: async () => mustRun(sys, 'systemctl', ['stop', `${svc}.service`]) }));
+    if (cur.enabled) steps.push(step('services', '-', `disable ${svc}`, { cmds: [['systemctl', 'disable', `${svc}.service`]],
+      run: async () => mustRun(sys, 'systemctl', ['disable', `${svc}.service`]) }));
   }
-  if (!answers.relay) {
-    for (const p of [unitPath(RELAY_SERVICE), P.relayEnv]) {
-      if (st.files[p]) steps.push(step(p === P.relayEnv ? 'files' : 'units', '-', `${p}   (--no-relay; ${P.relayData} and its machines are kept)`,
+  // ── a server for people changes two services of the machine: how long the system's log keeps, and what Docker waits for ──
+  const dropIn = (p, content) => {
+    if (!answers.hosted) return st.files[p] ? step('files', '-', `${p}   (--no-hosted)`, { path: p, run: async () => rmDropIn(sys, p) }) : null;
+    const s = fileStep(ctx, st, { p, spec: MODES.dropIn, content });
+    if (s) { const put = s.run; s.run = async () => { sys.mkdir(path.dirname(p), 0o755); await put(); }; }
+    return s;
+  };
+  const journal = dropIn(P.journalConf, journalConf()), walls = dropIn(P.dockerWalls, dockerWalls());
+  if (journal) {
+    steps.push(journal, step('services', '~', 'restart systemd-journald   (its settings changed; the log it has stays)', { cmds: [['systemctl', 'restart', 'systemd-journald.service']],
+      run: async () => mustRun(sys, 'systemctl', ['restart', 'systemd-journald.service']) }));
+  }
+
+  let unitsChanged = !!walls;
+  if (walls) steps.push(walls);
+  for (const [svc, , why, file] of off) {
+    for (const p of [unitPath(svc), file]) {
+      if (!st.files[p]) continue;
+      if (p !== file) unitsChanged = true;
+      steps.push(step(p === file ? 'files' : 'units', '-', `${p}   (${why}${svc === RELAY_SERVICE ? `; ${P.relayData} and its machines are kept` : ''})`,
         { path: p, run: async () => sys.rm(p) }));
     }
   }
 
   // ── units ──
-  const unitText = units({ docker, https: answers.https, relay: answers.relay });
-  let unitsChanged = !answers.relay && !!st.files[unitPath(RELAY_SERVICE)];
+  const unitText = units({ docker, https: answers.https, relay: answers.relay, hosted: answers.hosted });
   for (const svc of servicesFor(answers)) {
     const s = fileStep(ctx, st, { p: unitPath(svc), spec: MODES.unit, content: unitText[svc], touches: [svc] });
     if (s) { s.group = 'units'; steps.push(s); unitsChanged = true; }
@@ -401,8 +492,17 @@ export function plan(ctx, st) {
 
 // trustedProxies only when there is a list, so an install without one keeps the file it had.
 // relay the same way: an install that never had it keeps the file it had.
-export const stateJson = ({ domain, https, admin, trustedProxies, relay, invited }) =>
-  JSON.stringify({ domain, https, admin, ...(trustedProxies ? { trustedProxies } : {}), ...(relay ? { relay: true } : {}), invited: !!invited }, null, 2) + '\n';
+// Everything else the same way: only what was asked for is written down.
+const SAVED = ['trustedProxies', 'relay', 'relayDomain', 'oldDomains', 'hosted', 'trial', 'contact', 'privacyUrl', 'maxPeople', 'spaceDisk'];
+export const stateJson = (a) => JSON.stringify({ domain: a.domain, https: a.https, admin: a.admin,
+  ...Object.fromEntries(SAVED.filter((k) => (Array.isArray(a[k]) ? a[k].length : a[k])).map((k) => [k, a[k]])), invited: !!a.invited }, null, 2) + '\n';
+
+// Its folder goes too when nothing else is in it: the install made it.
+export function rmDropIn(sys, p) {
+  sys.rm(p);
+  const dir = path.dirname(p);
+  if (sys.exists(dir) && !sys.readdir(dir).length) sys.rm(dir);
+}
 
 function mustRun(sys, cmd, args, opts = {}) {
   const r = sys.run(cmd, args, opts);
@@ -519,6 +619,15 @@ export async function verify(ctx) {
     else problems.push(`the relay did not answer on 127.0.0.1:${RELAY_PORT} (${r?.error || r?.status}); see: journalctl -u ${RELAY_SERVICE} -n 50`);
   }
 
+  // The door is a socket in a folder of the Team server's group, and asked for as the Team server.
+  if (hasDoor(answers)) {
+    const ids = idsOf(sys, USERS.team, GROUP), open = () => sys.run('/usr/bin/test', ['-w', P.doorSocket], { uid: ids?.uid, gid: ids?.gid, cwd: '/' }).status === 0;
+    let there = open();
+    for (let i = 0; i < 10 && !there; i++) { await sys.sleep(1000); there = open(); }
+    if (there) out('  ✓ the Team server reaches the relay\'s door');
+    else problems.push(`the Team server cannot reach the relay's door (${P.doorSocket}); see: journalctl -u ${DOOR_SERVICE} -n 50`);
+  }
+
   let tlsr = null;
   for (let i = 0; i < 30; i++) {
     tlsr = await sys.httpsGet(answers.domain, '/api/health');
@@ -535,6 +644,16 @@ export async function verify(ctx) {
   } else {
     // Not a failure: the certificate comes once the name points here and 80/443 are reachable.
     out(`  … https://${answers.domain}/ is not answering yet: Caddy asks Let's Encrypt for its certificate once ${answers.domain} points at this VM and ports 80 and 443 reach it. Watch: journalctl -u ghostfleet-caddy -f`);
+  }
+
+  // The other names, asked of Caddy as a browser would: the relay's own answers 404 to a page, and an
+  // old one sends it on. Not a failure yet on public HTTPS, where the certificate comes later. After the
+  // first name, which is waited for: Caddy was started again a moment ago and may not listen yet.
+  for (const name of hostsOf(caddyfile(answers)).filter((h) => h !== answers.domain)) {
+    const want = name === answers.relayDomain ? 404 : 302, r = await sys.httpsGet(name, '/');
+    if (r.status === want) out(`  ✓ https://${name}/ ${want === 404 ? 'has the relay and nothing else' : `sends people to https://${answers.domain}/`}`);
+    else if (r.status || answers.https === 'private') problems.push(`https://${name}/ answered ${r.status || r.error} and not ${want}; see: journalctl -u ghostfleet-caddy -n 50`);
+    else out(`  … https://${name}/ is not answering yet: it needs its name to point at this VM, as ${answers.domain} does`);
   }
   return problems;
 }
@@ -555,14 +674,16 @@ export function inviteAdmin(ctx) {
   return { ok: r.status === 0 && !!link, link, output: `${r.stdout}${r.stderr}`.trim() };
 }
 
-export const reinviteCommand = (admin) =>
-  `sudo -u ${USERS.team} sh -c 'set -a; . ${P.teamEnv}; exec node ${P.current}/${RELEASE_SCRIPTS.adminCli} invite-admin "$0"' ${JSON.stringify(admin)}`;
+const console_ = (verb, name, more = '') =>
+  `sudo -u ${USERS.team} sh -c 'set -a; . ${P.teamEnv}; exec node ${P.current}/${RELEASE_SCRIPTS.adminCli} ${verb} "$0"${more}' ${JSON.stringify(name)}`;
+export const reinviteCommand = (admin, { another = false } = {}) => console_('invite-admin', admin, another ? ' --another' : '');
+export const makeCodeCommand = (label) => console_('make-code', label);
 
 // ── printing ──────────────────────────────────────────────────────────────────────────────
 // The install's plan reads by kind (apply() then prints each step in the order it runs);
 // the uninstall's reads in the order it runs, which is the order that matters there.
 export const INSTALL_GROUPS = ['users', 'directories', 'files', 'release', 'docker', 'units', 'services', 'admin'];
-export const UNINSTALL_GROUPS = ['services', 'firewall', 'units', 'docker', 'files', 'users'];
+export const UNINSTALL_GROUPS = ['services', 'units', 'docker', 'firewall', 'files', 'users'];
 export function printPlan(out, steps, { full = false, groups = INSTALL_GROUPS } = {}) {
   const unknown = steps.filter((s) => !groups.includes(s.group));
   if (unknown.length) throw new Error(`plan step in no printed group: ${unknown[0].group}`);

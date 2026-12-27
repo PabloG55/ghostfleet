@@ -11,10 +11,16 @@
 # Too heavy for the suite (it downloads Ubuntu's packages, Node, two pinned images and the Team
 # web's dependencies), so it is run by hand:
 #   ee/install/test/vm-rig.sh > rig.log
+#   ee/install/test/vm-rig.sh hosted > rig.log    a server for people, by an upgrade of the release that
+#                  is out, and one person in from a phone-sized browser here and out again (rig/hosted.sh,
+#                  rig/walk.mjs). It needs Chrome, and ee/team's dependencies.
 # Everything it makes carries one label and goes when it ends, by that label; the Ubuntu base
 # image goes too unless it was here before.
 #   GFI_RIG_LABEL  the label (default ghostfleet.test=install-rig)
 #   GFI_RIG_CPUS   --cpus for the rig (default 3)
+#   GFI_RIG_FROM   hosted: the commit whose package is the one that is out (default: where this branch left)
+#   GFI_RIG_KEEP   1 leaves the box up when a check failed, to look inside; what removes it is printed
+#   SHOTS          hosted: a folder for the walk's pictures
 #   GFI_RIG_LOCK   a directory to mkdir as a lock first, and rmdir after, when several people
 #                  share one Docker; if it exists, the rig does not start (exit 75)
 # Exit status: 0 when every check inside passed, 1 when any failed (its FAIL lines name them),
@@ -24,6 +30,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$HERE/../../.." && pwd -P)"
+MODE="${1:-company}"
+case "$MODE" in company|hosted) ;; *) echo "usage: vm-rig.sh [hosted]" >&2; exit 2 ;; esac
 LABEL="${GFI_RIG_LABEL:-ghostfleet.test=install-rig}"
 CPUS="${GFI_RIG_CPUS:-3}"
 LOCK="${GFI_RIG_LOCK:-}"
@@ -45,6 +53,11 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/gfi-rig.XXXXXX")"
 
 cleanup() {
   local rc=$?
+  if [ "$rc" = 1 ] && [ "${GFI_RIG_KEEP:-}" = 1 ]; then
+    rm -rf "${WORK:?}"; [ -z "$LOCK" ] || rmdir "$LOCK" 2>/dev/null || true
+    log "kept: docker exec -it $NAME bash    away with it: docker rm -f $NAME; docker volume rm $VOL; docker image rm $IMAGE"
+    exit "$rc"
+  fi
   log "removing everything labelled $LABEL"
   local ids
   ids="$(docker ps -aq --filter "label=$LABEL")";       [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1 || true
@@ -93,13 +106,16 @@ docker rm -f "$NAME-prep" >/dev/null
 log "booting the rig (systemd as PID 1, --cpus $CPUS)"
 docker volume create --label "$LABEL" "$VOL" >/dev/null
 docker run -d --name "$NAME" --hostname ghosts-vm --label "$LABEL" --cpus "$CPUS" \
-  --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
+  $([ "$MODE" = hosted ] && printf -- '-p 127.0.0.1::443') --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
   -v "$VOL:/var/lib/docker" "$IMAGE" >/dev/null
-for _ in $(seq 1 60); do
-  st="$(docker exec "$NAME" systemctl is-system-running 2>/dev/null || true)"
-  case "$st" in running|degraded) break ;; esac
-  sleep 2
-done
+booted() {
+  for _ in $(seq 1 60); do
+    st="$(docker exec "$NAME" systemctl is-system-running 2>/dev/null || true)"
+    case "$st" in running|degraded) break ;; esac
+    sleep 2
+  done
+}
+booted
 log "systemd: ${st:-?}"
 for _ in $(seq 1 60); do docker exec "$NAME" docker info >/dev/null 2>&1 && break; sleep 2; done
 docker exec "$NAME" docker info --format '{{json .SecurityOptions}}' | grep -q 'name=userns' \
@@ -107,11 +123,43 @@ docker exec "$NAME" docker info --format '{{json .SecurityOptions}}' | grep -q '
 
 # ── 3. the package, as npm packs it and npx unpacks it ──
 log "npm pack"
+# The phone client is built and not committed, and cf-sync refuses a package without it.
+(cd "$ROOT" && node scripts/build-client.mjs) >/dev/null || exit 1
 (cd "$ROOT" && npm pack --ignore-scripts --silent --pack-destination "$WORK") >/dev/null
 TGZ="$(ls "$WORK"/ghostfleet-cli-*.tgz)"
 docker cp "$TGZ" "$NAME:/root/pkg.tgz"
 docker exec "$NAME" sh -euc "mkdir -p $PKGDIR && tar -xzf /root/pkg.tgz -C $PKGDIR --strip-components=1 && chown -R root:root $PKGDIR"
 docker cp "$HERE/rig" "$NAME:/root/rig"
+
+if [ "$MODE" = hosted ]; then
+  FROM="${GFI_RIG_FROM:-$(git -C "$ROOT" merge-base HEAD origin/staging)}"
+  log "the package that is out: $(git -C "$ROOT" log -1 --format='%h, %ad' --date=short "$FROM")"
+  mkdir -p "$WORK/old/src" "$WORK/old/out"
+  git -C "$ROOT" archive "$FROM" | tar -xf - -C "$WORK/old/src"
+  # Its client is built with the very versions it was built with: another bundler's output it refuses.
+  if cmp -s "$ROOT/pnpm-lock.yaml" "$WORK/old/src/pnpm-lock.yaml"; then ln -s "$ROOT/node_modules" "$WORK/old/src/node_modules"
+  else (cd "$WORK/old/src" && npx --yes pnpm@10 install --frozen-lockfile --ignore-scripts --prefer-offline) >&2 || exit 1; fi
+  (cd "$WORK/old/src" && node scripts/build-client.mjs) >/dev/null || exit 1
+  (cd "$WORK/old/src" && npm pack --ignore-scripts --silent --pack-destination "$WORK/old/out") >/dev/null
+  docker cp "$(ls "$WORK"/old/out/*.tgz)" "$NAME:/root/old.tgz"
+  OLDDIR=/root/.npm/_npx/old/node_modules/ghostfleet-cli
+  docker exec "$NAME" sh -euc "mkdir -p $OLDDIR && tar -xzf /root/old.tgz -C $OLDDIR --strip-components=1 && chown -R root:root $OLDDIR"
+  rc=0
+  inside() { log "hosted: $1"; printf '\n== %s\n' "$1"; docker exec "$NAME" bash /root/rig/hosted.sh "$1" "$OLDDIR" "$PKGDIR" || rc=1; }
+  # Another port of this machine at every start.
+  at() { AT="$(docker port "$NAME" 443/tcp | head -1)"; }
+  reboot() { inside "set-$1"; log "hosted: the machine starts again"; docker restart -t 60 "$NAME" >/dev/null; booted; at; inside "boot-$1"; }
+  at; export GFI_RIG_WALK="$WORK/walk.json"
+  walk() { log "hosted: the walk, $1"; printf '\n== a phone outside: %s\n' "$1"; node "$ROOT/ee/install/test/rig/walk.mjs" "$1" "$AT" https://app.acme.example "${@:2}" || rc=1; }
+  inside old; inside upgrade
+  # Without an install there is nobody to walk with.
+  [ "$rc" = 0 ] || docker exec "$NAME" curl -sSfk --resolve app.acme.example:443:127.0.0.1 -o /dev/null https://app.acme.example/api/health || exit 1
+  CODE="$(docker exec "$NAME" bash /root/rig/hosted.sh code "$OLDDIR" "$PKGDIR")" || { echo "$CODE"; exit 1; }
+  docker exec -i "$NAME" sh -c 'cat > /root/code.txt' <<< "$CODE"
+  walk in "$CODE"; inside in; reboot ours; inside docker; reboot broken; reboot before; inside app; walk out; inside left; inside back; inside down
+  [ "$rc" = 0 ] && log "hosted: every check passed" || log "hosted: the FAIL lines above name what did not"
+  exit "$rc"
+fi
 
 # ── 4. what an admin would do ──
 log "running rig/inside.sh"

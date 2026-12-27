@@ -21,6 +21,8 @@ const READ_ONLY = [
   (c, a) => c === 'systemctl' && ['is-active', 'is-enabled', 'show'].includes(a[0]),
   (c, a) => c === 'nft' && a[0] === 'list',
   (c, a) => a[0] === '--version',
+  (c) => c === '/usr/bin/test',
+  (c, a) => c === 'sh' && a[1] === 'status',
 ];
 export const mutating = (calls) => calls.filter(({ cmd, args }) => !READ_ONLY.some((f) => f(cmd, args)));
 
@@ -33,7 +35,8 @@ export function scratch(name) {
 // The space image's base, pinned the way ee/ghosts-team/space/Dockerfile pins its own.
 export const SPACE_BASE = `node:22-slim@sha256:${'5e'.repeat(32)}`;
 
-export function fixturePackage(dir, { version = '0.7.0', relay = true } = {}) {
+// `host`: with the scripts for the sandbox and the disk (ee/ghosts-team/host).
+export function fixturePackage(dir, { version = '0.7.0', relay = true, host = false } = {}) {
   const w = (rel, body, mode = 0o644) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), body, { mode });
@@ -43,8 +46,10 @@ export function fixturePackage(dir, { version = '0.7.0', relay = true } = {}) {
   if (relay) {
     w('ee/relay/server.mjs', '// relay\n');
     w('ee/relay/admin.mjs', '// relay-admin\n');
+    w('ee/relay/door.mjs', '// the relay\'s door\n');
     w('ee/relay/test/server.test.mjs', '// must not be copied\n');
   }
+  if (host) for (const f of ['gvisor', 'disk']) w(`ee/ghosts-team/host/${f}.sh`, '#!/bin/sh\n', 0o755);
   w('bin/npx-install.mjs', '// entry\n', 0o755);
   w('lib/ghosts.mjs', 'export const x = 1;\n');
   w('install.sh', '#!/bin/sh\n', 0o755);
@@ -62,10 +67,10 @@ export function fixturePackage(dir, { version = '0.7.0', relay = true } = {}) {
   return dir;
 }
 
-export function makeCert(dir, host = DOMAIN, days = 30) {
+export function makeCert(dir, host = DOMAIN, days = 30, more = []) {
   const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
     '-keyout', path.join(dir, `${host}.key`), '-out', path.join(dir, `${host}.crt`), '-days', String(days),
-    '-subj', `/CN=${host}`, '-addext', `subjectAltName=DNS:${host}`], { encoding: 'utf8' });
+    '-subj', `/CN=${host}`, '-addext', `subjectAltName=${[host, ...more].map((h) => `DNS:${h}`).join(',')}`], { encoding: 'utf8' });
   if (r.status !== 0) return null;
   return { cert: path.join(dir, `${host}.crt`), key: path.join(dir, `${host}.key`) };
 }
@@ -74,7 +79,7 @@ export function readyWorld() {
   return {
     platform: 'linux',
     bins: { docker: '/usr/bin/docker', nft: '/usr/sbin/nft', node: '/usr/bin/node', useradd: '/usr/sbin/useradd',
-      userdel: '/usr/sbin/userdel', getent: '/usr/bin/getent', sudo: '/usr/bin/sudo' },
+      userdel: '/usr/sbin/userdel', getent: '/usr/bin/getent', sudo: '/usr/bin/sudo', curl: '/usr/bin/curl', bzip2: '/usr/bin/bzip2' },
     dockerVersion: 'Docker version 29.1.2, build abc',
     dockerUp: true,
     securityOptions: ['name=apparmor', 'name=seccomp,profile=builtin', 'name=userns', 'name=cgroupns'],
@@ -89,6 +94,9 @@ export function readyWorld() {
     containers: new Map(),    // name → labels
     networks: new Map(),      // name → labels
     nftTable: false,
+    boxTable: false,          // the machine's own table, which an older release's firewall.sh knows nothing of
+    sandbox: false,           // Docker knows the spaces' runtime
+    disk: false,              // the people's disk is mounted under Docker's volumes
     portsBusy: new Set(),
     buildOut: `step 1/9 …\n${IMAGE_ID}\n`,
     inviteOut: (name) => `invite for ${name}:\nhttps://${DOMAIN}/join#tok-${crypto.randomBytes(6).toString('hex')}\n`,
@@ -179,7 +187,7 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
     const [v, ...r] = a;
     const names = r.filter((x) => !x.startsWith('--')).map((x) => x.replace(/\.service$/, ''));
     const u = (n) => (W.units[n] ??= { enabled: false, active: false });
-    const known = (n) => fs.existsSync(at(`/etc/systemd/system/${n}.service`));
+    const known = (n) => n === 'systemd-journald' || fs.existsSync(at(`/etc/systemd/system/${n}.service`));
     switch (v) {
       case 'is-active': return u(names[0]).active ? ok('active\n') : no('inactive\n', 3);
       case 'is-enabled': return u(names[0]).enabled ? ok('enabled\n') : no('disabled\n');
@@ -198,7 +206,7 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
       case 'stop':
         for (const n of names) {
           u(n).active = false;
-          if (n === 'ghostfleet-firewall') W.nftTable = false;
+          if (n === 'ghostfleet-firewall' && /^ExecStop=.* remove$/m.test(fs.readFileSync(sys.at('/etc/systemd/system/ghostfleet-firewall.service'), 'utf8'))) W.nftTable = false;
           if (n === 'ghostfleet-caddy') W.containers.delete('ghostfleet-caddy');
         }
         return ok();
@@ -263,9 +271,11 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
     calls.push({ cmd, args: [...args], opts });
     const base = path.basename(cmd);
     if (base === 'docker') return docker(args);
+    if (cmd === '/usr/bin/test') return W.units['ghostfleet-relay-door']?.active && !(W.sockSlow-- > 0) ? ok() : no();
     if (cmd === 'systemctl') return systemctl(args);
     const u = users(cmd, args);
     if (u) return u;
+    if (cmd === 'nft' && args[3] === 'ghostfleet_box') { if (!W.boxTable) return no('No such file or directory'); if (args[0] === 'delete') W.boxTable = false; return ok(); }
     if (cmd === 'nft') return args[0] === 'list' ? (W.nftTable ? ok('table inet ghostfleet_team {}\n') : no('No such file or directory')) : (args[0] === 'delete' ? ((W.nftTable = false), ok()) : no());
     if (cmd.endsWith('/node') && args[0] === '--version') return ok(`${W.svcNodeVersion}\n`);
     if (cmd.endsWith('/ee/ghosts-team/space/build.sh')) {
@@ -276,7 +286,24 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
       if (base && ![...W.images.values()].some((im) => im.refs.has(base))) docker(['pull', base]);
       return W.buildFails ? no('build failed', 1) : ok(W.buildOut);
     }
-    if (cmd.endsWith('/ee/ghosts-team/net/firewall.sh')) { if (args[0] === 'remove') W.nftTable = false; if (args[0] === 'apply') W.nftTable = true; return ok(); }
+    if (cmd.endsWith('/ee/ghosts-team/net/firewall.sh')) { if (args[0] === 'remove') W.nftTable = false;
+      if (args[0] === 'apply') {
+        if (!sys.exists('/etc/ghostfleet/space-resolv.conf')) {
+          if (W.noNameServer) return no('firewall.sh: this machine names no name server a space could use.\n  Nothing was changed. Write the one its spaces shall ask, and run this again:\n    mkdir -p /etc/ghostfleet && echo \'nameserver <address>\' > /etc/ghostfleet/space-resolv.conf\n  In a container it is the host\'s own.\n  And one line more.\n');
+          sys.write('/etc/ghostfleet/space-resolv.conf', 'nameserver 192.0.2.53\n', 0o644);
+        }
+        W.nftTable = true;
+      }
+      return ok(); }
+    if (cmd === 'sh' && /\/ee\/ghosts-team\/host\/(gvisor|disk)\.sh$/.test(args[0])) {
+      if (!fs.existsSync(args[0])) return no(`sh: 0: cannot open ${args[0]}: No such file`, 2);
+      const what = args[0].includes('gvisor') ? 'sandbox' : 'disk';
+      if (args[1] === 'status') return W[what] ? ok(`${what} is there\n`) : no(`${what}.sh: not set up\n`, 3);
+      if (W.scriptFails === `${what} ${args[1]}`) return no(`${what}.sh: ${args[1]} failed\n`);
+      W[what] = args[1] === 'install' || args[1] === 'setup';
+      if (what === 'disk' && !W.disk) sys.rm('/etc/ghostfleet/disk.conf');
+      return ok();
+    }
     if (cmd === '/usr/bin/env' && args[2] === 'invite-admin') {
       calls[calls.length - 1].opts = { ...opts, envKeys: Object.keys(opts.env || {}) };
       return ok(W.inviteOut(args[3]));
@@ -302,8 +329,15 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
   sys.httpGet = async (url) => (url.includes(':8791/')
     ? (W.units['ghostfleet-relay']?.active && W.relayUp !== false ? { status: 404, body: '' } : { status: 0, error: 'ECONNREFUSED' })
     : W.teamUp ? { status: 200, body: '{"ok":true}' } : { status: 0, error: 'ECONNREFUSED' });
-  sys.httpsGet = async () => {
-    const pem = sys.readText('/etc/ghostfleet/tls/cert.pem');
+  // Caddy's answer is the one its file asks for: a page of the Team server, the relay's 404, or a
+  // redirect to the present name.
+  sys.httpsGet = async (host) => {
+    if (W.httpsSlow-- > 0) return { status: 0, error: 'connect ECONNREFUSED 127.0.0.1:443' };
+    const pem = sys.readText('/etc/ghostfleet/tls/cert.pem'), file = sys.readText('/etc/ghostfleet/Caddyfile') || '';
+    const site = file.split(/^(?=\S+ \{$)/m).find((x) => x.startsWith(`${host} {`));
+    if (!site) return { status: 0, error: 'no certificate for that name' };
+    if (/\trespond 404\n/.test(site)) return { status: 404, body: '' };
+    if (/\tredir /.test(site)) return { status: 302, body: '' };
     return { status: 200, body: '{"ok":true}', fingerprint256: pem ? new crypto.X509Certificate(pem).fingerprint256 : 'public' };
   };
   sys.sleep = async () => {};

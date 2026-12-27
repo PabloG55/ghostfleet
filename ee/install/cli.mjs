@@ -14,8 +14,8 @@ import { realSys } from './lib/sys.mjs';
 import { checkPrereqs, printPrereqs } from './lib/check.mjs';
 import { parseArgs, resolveAnswers, USAGE } from './lib/answers.mjs';
 import { packageFiles, releaseId } from './lib/release.mjs';
-import { P, MODES, TEAM_PORT, RELAY_PORT, RELAY_SERVICE, USERS, RELEASE_SCRIPTS } from './lib/layout.mjs';
-import { probe, plan, apply, verify, inviteAdmin, reinviteCommand, printPlan, stateJson, idsOf, UNINSTALL_GROUPS } from './lib/plan.mjs';
+import { P, MODES, TEAM_PORT, RELAY_PORT, RELAY_SERVICE, USERS, RELEASE_SCRIPTS, relayUrl } from './lib/layout.mjs';
+import { probe, plan, apply, verify, inviteAdmin, reinviteCommand, makeCodeCommand, printPlan, stateJson, idsOf, UNINSTALL_GROUPS } from './lib/plan.mjs';
 import { survey, planUninstall, leftovers } from './lib/uninstall.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -75,10 +75,12 @@ async function run(argv, io) {
     return /^y(es)?$/i.test(await ask('\nProceed? [y/N] '));
   };
 
-  if (args.cmd === 'uninstall') return uninstall({ sys, out, err, dryRun, confirm, keepData: !!args.flags['keep-data'] });
+  const pkgRoot = io.pkgRoot || path.resolve(here, '..', '..');
+  if (args.cmd === 'uninstall') return uninstall({ sys, out, err, dryRun, confirm, keepData: !!args.flags['keep-data'], pkgRoot });
 
   // ── install ──
-  const pre = checkPrereqs(sys, { platform, nodeVersion: io.nodeVersion });
+  const list = packageFiles(pkgRoot);
+  const pre = checkPrereqs(sys, { platform, nodeVersion: io.nodeVersion, sandbox: list.includes(RELEASE_SCRIPTS.gvisor) });
   if (pre.failures.length || pre.unsupported) { printPrereqs(err, pre); return 1; }
 
   let saved = null;
@@ -100,8 +102,6 @@ async function run(argv, io) {
     return 1;
   }
 
-  const pkgRoot = io.pkgRoot || path.resolve(here, '..', '..');
-  const list = packageFiles(pkgRoot);
   const release = { id: releaseId(pkgRoot, list), list };
   const ctx = { sys, out, docker: pre.docker, node: pre.node, pkgRoot, release, answers };
 
@@ -117,7 +117,9 @@ async function run(argv, io) {
   out(`  name:   https://${answers.domain}   (HTTPS: ${answers.https === 'public' ? 'public, Caddy gets the certificate' : 'private, your CA\'s certificate'})`);
   out(`  admin:  ${answers.admin}`);
   if (answers.trustedProxies) out(`  proxies in front, trusted for the sign-in limits: ${answers.trustedProxies.split(',').join(', ')}`);
-  if (answers.relay) out(`  relay:  https://${answers.domain}/relay   (phones reach their machines through it)`);
+  if (answers.relay) out(`  relay:  ${relayUrl(answers)}   (phones reach their machines through it)`);
+  if (answers.oldDomains.length) out(`  before: ${answers.oldDomains.map((d) => `https://${d}`).join(', ')}   (kept for the computers that joined there)`);
+  if (answers.hosted) out(`  for:    people who come in with a code you give${answers.maxPeople ? `, ${answers.maxPeople} at most` : ''}; they write to ${answers.contact.replace('mailto:', '')}`);
   out(`  from:   release ${release.id}`);
 
   if (!steps.length) {
@@ -169,12 +171,21 @@ async function run(argv, io) {
   if (answers.relay) {
     // --url, so relay-admin prints the join code as well as the invite (lib/relay/join-code.mjs):
     // the relay's URL is the one thing in the code it cannot know on its own.
-    out(`\nThe relay is at https://${answers.domain}/relay. A machine joins it with a one-use invite:`);
-    out(`    ${relayAdminCommand(`invite --label <name> --url https://${answers.domain}/relay`)}`);
+    out(`\nThe relay is at ${relayUrl(answers)}. A machine joins it with a one-use invite:`);
+    out(`    ${relayAdminCommand(`invite --label <name> --url ${relayUrl(answers)}`)}`);
     out('It prints a join code: on that machine, paste it in ghostfleet under Connect a phone, or run');
-    out(`fleet-serve relay join <join code>  (or: fleet-serve relay join https://${answers.domain}/relay <invite> --client <client origin>)`);
+    out(`fleet-serve relay join <join code>  (or: fleet-serve relay join ${relayUrl(answers)} <invite> --client <client origin>)`);
   }
-  out(`\nDone. Ghosts for a company is at https://${answers.domain}/`);
+  // A passkey belongs to the name it was made at, so nobody signs in at a new one with it.
+  if (saved?.invited && saved.domain !== answers.domain) {
+    out(`\nThe passkeys made at https://${saved.domain} do not open https://${answers.domain}. A new link for an admin:`);
+    out(`    ${reinviteCommand(answers.admin, { another: true })}`);
+  }
+  if (answers.hosted) {
+    out('\nPeople come in with a code. Make one in Administration, or here:');
+    out(`    ${makeCodeCommand('<a label for yourself>')}`);
+  }
+  out(`\nDone. ${answers.hosted ? 'It' : 'Ghosts for a company'} is at https://${answers.domain}/`);
   return 0;
 }
 
@@ -182,12 +193,12 @@ async function run(argv, io) {
 export const relayAdminCommand = (args) =>
   `sudo -u ${USERS.relay} env GFR_DATA=${P.relayData} node ${P.current}/${RELEASE_SCRIPTS.relayAdmin} ${args}`;
 
-async function uninstall({ sys, out, err, dryRun, confirm, keepData }) {
+async function uninstall({ sys, out, err, dryRun, confirm, keepData, pkgRoot }) {
   // Uninstall needs none of the install's prerequisites: it takes out what it finds.
   const dockerBin = sys.which('docker');
   const docker = dockerBin && sys.run(dockerBin, ['info', '--format', '{{.ID}}']).status === 0 ? dockerBin : null;
   if (dockerBin && !docker) err('Docker is installed but its daemon does not answer: containers, networks, volumes and images it made cannot be removed until it does.');
-  const ctx = { sys, out, docker };
+  const ctx = { sys, out, docker, pkgRoot };
   const sv = survey(ctx);
   const steps = planUninstall(ctx, sv, { keepData });
   if (!steps.length) { out('Nothing to remove: no company install of Ghosts is on this VM.'); return 0; }
@@ -202,7 +213,10 @@ async function uninstall({ sys, out, err, dryRun, confirm, keepData }) {
   steps.sort((a, b) => UNINSTALL_GROUPS.indexOf(a.group) - UNINSTALL_GROUPS.indexOf(b.group));
   for (const s of steps) {
     out(`  - ${s.text}`);
-    try { await s.run(); } catch (e) { failed.push(e.message); err(`    ✗ ${e.message}`); }
+    try { await s.run(); } catch (e) {
+      failed.push(e.message); err(`    ✗ ${e.message}`);
+      if (s.must) { err('\nStopped here: what is left needs this done first. Fix the cause and run the uninstall again.'); return 1; }
+    }
   }
 
   const { left, kept } = leftovers(survey(ctx), { keepData });

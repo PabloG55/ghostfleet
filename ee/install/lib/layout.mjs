@@ -26,6 +26,7 @@ export const GROUP = 'ghostfleet';
 export const P = {
   opt: '/opt/ghostfleet',
   releases: '/opt/ghostfleet/releases',
+  lib: '/usr/local/lib/ghostfleet',             // the sandbox's programs (host/gvisor.sh)
   current: '/opt/ghostfleet/current',
   etc: '/etc/ghostfleet',
   provJson: '/etc/ghostfleet/provisioner.json',
@@ -42,7 +43,15 @@ export const P = {
   teamData: '/var/lib/ghostfleet/team',
   relayData: '/var/lib/ghostfleet/relay',
   relayEnv: '/etc/ghostfleet/relay.env',
+  doorToken: '/etc/ghostfleet/relay-door.token',
+  doorRun: '/run/ghostfleet-relay-door',
+  doorTeam: '/run/ghostfleet-relay-door/team',
+  doorSocket: '/run/ghostfleet-relay-door/team/door.sock',
   caddyData: '/var/lib/ghostfleet/caddy',
+  diskConf: '/etc/ghostfleet/disk.conf',   // written by ee/ghosts-team/host/disk.sh
+  spaceResolv: '/etc/ghostfleet/space-resolv.conf',   // written by ee/ghosts-team/net/firewall.sh, or by you
+  journalConf: '/etc/systemd/journald.conf.d/ghostfleet.conf',
+  dockerWalls: '/etc/systemd/system/docker.service.d/ghostfleet-walls.conf',
   provState: '/var/lib/ghostfleet-prov',
   provRun: '/run/ghostfleet-prov',
   socket: '/run/ghostfleet-prov/provisioner.sock',
@@ -57,13 +66,20 @@ export const CADDY_CONTAINER = 'ghostfleet-caddy';
 export const WEB_BUILD_CONTAINER = 'ghostfleet-web-build';
 export const SPACE_REPO = 'ghostfleet-space';
 
-// Start order. Uninstall stops them in the reverse.
-export const SERVICES = ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', 'ghostfleet-caddy'];
 // The relay (install --relay) starts before Caddy, which routes to it. The uninstall and the
 // probe look for it whatever the answers say, so one installed by an earlier run is found.
 export const RELAY_SERVICE = 'ghostfleet-relay';
-export const ALL_SERVICES = ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', RELAY_SERVICE, 'ghostfleet-caddy'];
-export const servicesFor = ({ relay = false } = {}) => (relay ? ALL_SERVICES : SERVICES);
+// The relay's second door (ee/relay/door.mjs), by which the Team server puts a new person's space on
+// the relay. Only a server for people has one: in a company nobody signs up from the app.
+export const DOOR_SERVICE = 'ghostfleet-relay-door';
+// Start order. Uninstall stops them in the reverse.
+export const ALL_SERVICES = ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team', RELAY_SERVICE, DOOR_SERVICE, 'ghostfleet-caddy'];
+export const hasDoor = ({ relay = false, hosted = false } = {}) => relay && hosted;
+export const servicesFor = (a = {}) => ALL_SERVICES.filter((s) => (s === RELAY_SERVICE ? a.relay : s === DOOR_SERVICE ? hasDoor(a) : true));
+// The name the relay is reached by, and the ones it had: what a machine signs at sign-in is this
+// address, so an old one has to go on being the relay's for the machines that joined at it.
+export const relayHost = (a) => a.relayDomain || a.domain;
+export const relayUrl = (a) => `https://${relayHost(a)}/relay`;
 export const unitPath = (svc) => `${P.units}/${svc}.service`;
 
 // The PATH systemd gives a service. `/usr/bin/env node` in a unit finds node on THIS, not on
@@ -79,6 +95,11 @@ export const RELEASE_SCRIPTS = {
   adminCli: 'ee/team/server/admin-cli.mjs',
   relay: 'ee/relay/server.mjs',
   relayAdmin: 'ee/relay/admin.mjs',
+  relayDoor: 'ee/relay/door.mjs',
+  // The sandbox a space runs in, and the disk that gives each person a share: scripts of their own,
+  // each with `status` (0, or 3 and why).
+  gvisor: 'ee/ghosts-team/host/gvisor.sh',
+  disk: 'ee/ghosts-team/host/disk.sh',
 };
 
 // ── the files ─────────────────────────────────────────────────────────────────────────────
@@ -102,26 +123,33 @@ export const MODES = {
   relayData: { owner: USERS.relay, group: USERS.relay, mode: 0o700 },
   // Nothing in it is secret: the relay's URL, its port, and the proxies it may believe.
   relayEnv:  { owner: 'root', group: 'root', mode: 0o644 },
+  dropIn:    { owner: 'root', group: 'root', mode: 0o644 },
+  // The door reads it as the relay's user, the Team server through its group.
+  doorToken: { owner: USERS.relay, group: GROUP, mode: 0o440 },
   // Caddy is uid 0 on the host with every capability but NET_BIND_SERVICE dropped, so it can
   // write only what root owns: it has no DAC_OVERRIDE. See caddyVolumeArgs.
   caddyData: { owner: 'root', group: 'root', mode: 0o700 },
   unit:      { owner: 'root', group: 'root', mode: 0o644 },
 };
 
-export function provisionerJson({ image, docker }) {
+export function provisionerJson({ image, docker, spaceDisk = '' }) {
   return JSON.stringify({
     socket: P.socket,
     tokenFile: P.provToken,
     stateDir: P.provState,
     image,
     docker,
+    ...(spaceDisk ? { disk: spaceDisk } : {}),
   }, null, 2) + '\n';
 }
 
 // One KEY=value per line and nothing else: systemd's EnvironmentFile= and a shell's `.` read
 // it the same way, which is what lets the admin's re-invite line (printed at the end) source
-// it. Every value is a fixed path or the validated domain, so none needs quoting.
-export function teamEnv({ domain, trustedProxies = '' }) {
+// it. Every value is a fixed path, or an answer lib/answers.mjs held to a shape with nothing in it a
+// shell would act on, so none needs quoting.
+//   ON A SERVER FOR PEOPLE there is no company key that pays for everybody, so its file is not named.
+export function teamEnv(a) {
+  const { domain, trustedProxies = '', hosted = false } = a;
   return [
     'GFW_SPACES=1',
     `GFW_DATA=${P.teamData}`,
@@ -133,24 +161,49 @@ export function teamEnv({ domain, trustedProxies = '' }) {
     ...(trustedProxies ? [`GFW_TRUSTED_PROXIES=${trustedProxies}`] : []),
     `GFW_PROVISIONER_SOCKET=${P.socket}`,
     `GFW_PROVISIONER_TOKEN_FILE=${P.provToken}`,
-    `GFW_SECRET_KEY_FILE=${P.teamKey}`,
+    ...(hosted ? ['GFW_HOSTED=1'] : [`GFW_SECRET_KEY_FILE=${P.teamKey}`]),
     'GFW_RETENTION_DAYS=30',
+    ...(a.trial ? ['GFW_TRIAL=1'] : []),
+    ...(a.contact ? [`GFW_CONTACT=${a.contact}`] : []),
+    ...(a.privacyUrl ? [`GFW_PRIVACY_URL=${a.privacyUrl}`] : []),
+    ...(a.maxPeople ? [`GFW_MAX_PEOPLE=${a.maxPeople}`] : []),
+    ...(hasDoor(a) ? [`GFW_RELAY_SOCKET=${P.doorSocket}`, `GFW_RELAY_TOKEN_FILE=${P.doorToken}`] : []),
     `GHOSTFLEET_HOME=${ROOT}`,
   ].join('\n') + '\n';
 }
 
 // The relay's settings (ee/relay/server.mjs reads GFR_*). GFR_URL is what a machine signs at
 // sign-in, so it is the name people use, exactly as `fleet-serve relay join` is given it.
-export function relayEnv({ domain, trustedProxies = '' }) {
+//   ON A SERVER FOR PEOPLE every space is a machine of the relay's, and all of them come from this one
+// address. With the relay's own limit for an address, the seventeenth was refused.
+export function relayEnv(a) {
+  const { trustedProxies = '' } = a;
+  const limits = { addrSockets: Math.max(64, (a.maxPeople || 0) + 32), addrPerMin: 300 };
+  const old = (a.oldDomains || []).filter((d) => d !== relayHost(a)).map((d) => `https://${d}/relay`);
   return [
-    `GFR_URL=https://${domain}/relay`,
+    `GFR_URL=${relayUrl(a)}`,
+    ...(old.length ? [`GFR_OLD_URLS=${old.join(',')}`] : []),
     `GFR_DATA=${P.relayData}`,
     `GFR_PORT=${RELAY_PORT}`,
     'GFR_BIND=127.0.0.1',
     'GFR_TRUST_PROXY=1',
     ...(trustedProxies ? [`GFR_TRUSTED_PROXIES=${trustedProxies}`] : []),
+    ...(a.hosted ? [`GFR_LIMITS='${JSON.stringify(limits)}'`] : []),
   ].join('\n') + '\n';
 }
+
+// ON A SERVER FOR PEOPLE the system's own log ends after 30 days, as the other records of a person do:
+// Docker's lines and ours name a space by its number. Without an age it is cut by size alone, and holds
+// a space that was deleted for as long as there is room. journald throws away whole files, and only ones
+// it has closed, so a file is closed every day: with its own month for one, a line stayed up to two.
+export const journalConf = () => '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n';
+
+// ON A SERVER FOR PEOPLE Docker does not start without the walls. It starts by itself every space that was
+// running, so a firewall that failed at boot left them all up behind nothing, and the provisioner, which does
+// wait for it, was the only one that noticed. Its own start loads them, rather than `Requires=` on the unit: that
+// would start Docker again, and every space with it, each time the unit is restarted. Not on a company's
+// machine, where Docker may run other work.
+export const dockerWalls = () => `# Written by \`npx ghostfleet-cli install --hosted\`.\n[Service]\nExecStartPre=${ROOT}/${RELEASE_SCRIPTS.firewall} apply\n`;
 
 // The client's own X-Forwarded-For is replaced, not appended to: the Team server trusts the
 // header (GFW_TRUST_PROXY=1, from loopback only) for its sign-in limits, so whatever Caddy
@@ -166,7 +219,13 @@ export function relayEnv({ domain, trustedProxies = '' }) {
 // a Cookie or an Authorization header: its path is on the Team app's host, so a browser that
 // holds a Team session could send one along. Without --relay the file is byte for byte the one
 // above, so turning the relay off puts back exactly what was there.
-export function caddyfile({ domain, https, trustedProxies = '', relay = false }) {
+//   A NAME OF ITS OWN FOR THE RELAY (--relay-domain) is a second site, where nothing but the relay's
+// two paths answers, and --domain then has the pages alone. A name the VM had before (--old-domain)
+// keeps the relay's paths for the machines that joined there and sends everything else to --domain.
+//   ON A SERVER FOR PEOPLE Caddy's own log loses the request. There is no access log here, but an
+// upstream that does not answer (the Team server starting again) writes an error line with the
+// person's address, the whole address they asked for and every header, measured on this image.
+export function caddyfile({ domain, https, trustedProxies = '', relay = false, relayDomain = '', oldDomains = [], hosted = false }) {
   const tls = https === 'private' ? `\ttls ${P.cert} ${P.key}\n` : '';
   const ranges = trustedProxies ? trustedProxies.split(',') : [];
   const servers = ranges.length ? `\tservers {\n\t\ttrusted_proxies static ${ranges.join(' ')}\n\t}\n` : '';
@@ -175,19 +234,35 @@ export function caddyfile({ domain, https, trustedProxies = '', relay = false })
     return lines.length ? `${ind}reverse_proxy 127.0.0.1:${port} {\n${lines.map((l) => `${ind}\t${l}\n`).join('')}${ind}}\n`
       : `${ind}reverse_proxy 127.0.0.1:${port}\n`;
   };
-  const site = relay
-    ? `\thandle /relay/v1/* {\n${proxy(RELAY_PORT, '\t\t', ['header_up -Cookie', 'header_up -Authorization'])}\t}\n\thandle {\n${proxy(TEAM_PORT, '\t\t')}\t}\n`
-    : proxy(TEAM_PORT, '\t');
+  const toRelay = `\thandle /relay/v1/* {\n${proxy(RELAY_PORT, '\t\t', ['header_up -Cookie', 'header_up -Authorization'])}\t}\n`;
+  const relayHere = relay && (!relayDomain || oldDomains.includes(domain));
+  const site = relayHere ? `${toRelay}\thandle {\n${proxy(TEAM_PORT, '\t\t')}\t}\n` : proxy(TEAM_PORT, '\t');
+  const more = [];
+  if (relay && relayDomain) more.push(`${relayDomain} {\n${tls}${toRelay}\thandle {\n\t\trespond 404\n\t}\n}\n`);
+  for (const d of oldDomains.filter((d) => d !== domain && d !== relayDomain)) {
+    more.push(`${d} {\n${tls}${relay ? toRelay : ''}\thandle {\n\t\tredir https://${domain}{uri} 302\n\t}\n}\n`);
+  }
+  const quiet = hosted ? '\tlog {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\tfields {\n\t\t\t\trequest delete\n\t\t\t}\n\t\t}\n\t}\n' : '';
   return `# Written by \`npx ghostfleet-cli install\`; a re-run rewrites it.
 {
 \tadmin off
 \tpersist_config off
-${servers}}
+${quiet}${servers}}
 
 ${domain} {
 ${tls}${site}}
-`;
+${more.map((s) => `\n${s}`).join('')}`;
 }
+// The names a Caddyfile serves, from its text: whoever wrote it, by hand or not.
+export const hostsOf = (text) => [...String(text || '').matchAll(/^([^\s{}#(][^{}\n]*?)\s*\{\s*$/gm)].flatMap((m) => m[1].split(/[\s,]+/)).filter(Boolean);
+// The paths it treats apart, in any site: `handle /relay/v1/* {`, `respond /status 200`. A certificate is none.
+export const pathsOf = (text) => [...new Set([...String(text || '').matchAll(/^\s+(?!tls\s)[a-z_]+\s+(\/\S*)/gm)].map((m) => m[1]))];
+// The host whose site sends the relay's path on.
+export const relayHostIn = (text) => {
+  let host = null;
+  for (const l of String(text || '').split('\n')) { host = hostsOf(l)[0] || host; if (host && /^\s+[a-z_]+\s+\/relay\/v1\//.test(l)) return host; }
+  return null;
+};
 
 // ── the units ─────────────────────────────────────────────────────────────────────────────
 const HEAD = '# Written by `npx ghostfleet-cli install`; `npx ghostfleet-cli uninstall` removes it.\n';
@@ -217,21 +292,26 @@ const HARDEN = [
 
 const unit = (sections) => HEAD + sections.map(([name, lines]) => `[${name}]\n${lines.filter(Boolean).join('\n')}\n`).join('\n');
 
-export function units({ docker, https, relay = false }) {
+export function units({ docker, https, relay = false, hosted = false }) {
   const fw = `${ROOT}/${RELEASE_SCRIPTS.firewall}`;
   return {
     ...(relay ? { [RELAY_SERVICE]: relayUnit() } : {}),
+    ...(hasDoor({ relay, hosted }) ? { [DOOR_SERVICE]: doorUnit() } : {}),
     'ghostfleet-firewall': unit([
       ['Unit', [
         'Description=Ghosts for a company: the firewall table (inet ghostfleet_team)',
-        'After=docker.service',
-        'Before=ghostfleet-provisioner.service',
+        // Docker starts the spaces that were running by itself. A table loaded after it left them without
+        // walls at every boot, until it was there; it needs nothing of Docker's.
+        'Before=docker.service ghostfleet-provisioner.service',
+        // The machine's own rules, where it has any, begin by emptying all there are.
+        'After=nftables.service',
       ]],
       ['Service', [
         'Type=oneshot',
         'RemainAfterExit=yes',
+        // No ExecStop: a restart is one transaction over the table that is there. With one, each upgrade took
+        // the walls down first, with everybody's space running. The uninstall takes them away itself.
         `ExecStart=${fw} apply`,
-        `ExecStop=${fw} remove`,
         ...HARDEN,
         // nft talks netlink; nothing else. Root, but with one capability.
         'CapabilityBoundingSet=CAP_NET_ADMIN',
@@ -350,6 +430,43 @@ function relayUnit() {
       'IPAddressDeny=any',
       'IPAddressAllow=localhost',
       'RestrictAddressFamilies=AF_INET AF_INET6',
+    ]],
+    ['Install', ['WantedBy=multi-user.target']],
+  ]);
+}
+
+// The relay's door: the other way round from the relay. It listens on a unix socket and speaks no IP
+// at all, and it runs as the relay's user because what it writes is the relay's list. Its folder is
+// made for that user alone, so the group that may walk in, the Team server's, is set as root before it
+// starts ("+"): the door itself is in no group that could read what the rest of the install keeps.
+function doorUnit() {
+  return unit([
+    ['Unit', [
+      'Description=Ghosts: the relay\'s door for the Team server (a new person\'s space joins the relay)',
+      `After=${RELAY_SERVICE}.service`,
+    ]],
+    ['Service', [
+      'Type=simple',
+      `User=${USERS.relay}`,
+      `Group=${USERS.relay}`,
+      `EnvironmentFile=${P.relayEnv}`,
+      `Environment=GFR_DOOR_SOCKET=${P.doorSocket} GFR_DOOR_TOKEN_FILE=${P.doorToken}`,
+      `RuntimeDirectory=${P.doorRun.replace('/run/', '')}`,
+      'RuntimeDirectoryMode=0711',
+      // The Team server's group gets a folder inside it. The outer one is given back to this unit's own group
+      // at each command it starts, so a chgrp before the door was undone by the door, and the Team server shut out.
+      `ExecStartPre=+/usr/bin/install -d -o ${USERS.relay} -g ${GROUP} -m 0710 ${P.doorTeam}`,
+      `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.relayDoor}`,
+      'Restart=on-failure',
+      'RestartSec=2',
+      ...HARDEN,
+      `ReadWritePaths=${P.relayData}`,
+      'CapabilityBoundingSet=',
+      'AmbientCapabilities=',
+      'MemoryMax=128M',
+      'TasksMax=64',
+      'IPAddressDeny=any',
+      'RestrictAddressFamilies=AF_UNIX',
     ]],
     ['Install', ['WantedBy=multi-user.target']],
   ]);

@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# Runs INSIDE the rig that `ee/install/test/vm-rig.sh hosted` boots: a server for people, made by an
+# upgrade of a pilot. What an admin does with the released package, and then with this one:
+#   old      the release that is out, with its relay, and one computer joined to it at the only name. Then a
+#            site by hand in the Caddyfile, for a name of the relay's own
+#   upgrade  this package over it: names of its own for the pages and the relay. The computer goes on
+#            at the old name, and nothing a request carried is in Caddy's log
+#   code     a code on the console, by the very command the install printed (the last line is the code)
+#   in       after a person came in from outside (rig/walk.mjs): what was made for them
+#   set-X, boot-X   the machine starts again with somebody's space on it, watched from before Docker by
+#            rig/watch.mjs. `ours`: as installed. `broken`: the walls cannot be loaded. `before`: the units
+#            as they were, which is how we know that the watcher sees a space without walls when there is one
+#   app      a phone app's first call, as far as the relay's door, and its deletion
+#   left     after they deleted themselves: nothing of them on this machine
+#   docker   with two people's spaces up, Docker is started again by hand, under the same watcher
+#   back     the way back with somebody living there: this package gives up what the released one does not know,
+#            the released one goes over it, with the computer it had still in. What becomes of that person's file
+#            is looked at then, and once more after the new package came back; at the end the way back stays
+#   down     uninstall: the machine as it was
+# Each prints ok and FAIL lines, and ends 1 when any failed.
+set -uo pipefail
+PHASE="$1" OLD="$2" NEW="$3"
+RIG="$(cd "$(dirname "$0")" && pwd -P)"
+WAS=ghosts.acme.example APP=app.acme.example RELAY=relay.acme.example
+DB=/var/lib/ghostfleet/relay/relay.json
+FAILS=0
+export NODE_EXTRA_CA_CERTS=/root/ca/ca.pem
+want=(--domain "$APP" --https private --cert /root/ca/all.pem --key /root/ca/all.key --admin Ana --relay --relay-domain "$RELAY" --hosted --contact hello@acme.example --privacy-url https://acme.example/privacy/spaces --max-people 5 --trial)
+ok()    { printf '  ok    %s\n' "$1"; }
+bad()   { printf '  FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
+check() { local what="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
+is()    { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: $3, not $2"; fi; }
+get()   { curl -sS --cacert /root/ca/ca.pem -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+# In a UTF-8 locale: byte by byte, the box-drawing set takes every line that begins with a tick or a cross.
+quiet() { LC_ALL=C.UTF-8 grep -vE '^\s*(\.\.\.|Progress|Downloading|Packages:|\+{3,}|[│├└]|$)' "$1" | sed -E 's/#[0-9A-Za-z_-]{8,}/#<a secret>/' | tail -"${2:-40}" | sed 's/^/  | /'; }
+snap()  {
+  { for u in ghostfleet ghostfleet-prov ghostfleet-relay; do getent passwd "$u"; getent group "$u"; done; getent group docker
+    for p in /etc/ghostfleet /opt/ghostfleet /var/lib/ghostfleet /var/lib/ghostfleet-prov /run/ghostfleet-prov /run/ghostfleet-relay-door /usr/local/lib/ghostfleet /etc/docker; do [ -e "$p" ] && find "$p" -printf '%p %m %u:%g %s\n'; done
+    find /etc/systemd/system -name 'ghostfleet*' -printf '%p %m %s\n'
+    docker ps -a --format 'container {{.Names}}'; docker volume ls --format 'volume {{.Name}}'; docker network ls --format 'network {{.Name}}'; docker images --format 'image {{.Repository}}:{{.Tag}}'
+    docker info --format '{{range $n, $r := .Runtimes}}runtime {{$n}}{{"\n"}}{{end}}'
+    nft list tables | grep -vE '^table ip6? (filter|nat|raw|mangle|security)$'
+  } 2>/dev/null | sort
+}
+team()  { runuser -u ghostfleet -- sh -c 'set -a; . /etc/ghostfleet/team.env; exec node /opt/ghostfleet/current/ee/team/server/admin-cli.mjs "$@"' sh "$@"; }
+machines() { node -p 'Object.values(JSON.parse(require("fs").readFileSync(process.argv[1])).machines).map((m) => m.label).sort().join()' "$DB"; }
+# The numbers of those who are here now, to look for once they are gone.
+ids() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.map((u) => u.id).join("\n")' >> /root/ids.txt; }
+# A person who comes by the app, as far as a space of their own that runs: came <name> → their claim.
+came() {
+  local claim c n; claim="$(node -p 'require("crypto").randomBytes(32).toString("base64url")')"; c="$(team make-code "$1" | sed -n 2p)"; n="$(running)"
+  for _ in $(seq 30); do ask start "{\"v\":1,\"code\":\"$c\",\"name\":\"$1\",\"claim\":\"$claim\"}" >/dev/null; [ "$(running)" -gt "$n" ] && break; sleep 2; done
+  ids; echo "$claim"
+}
+ask() { curl -sS --cacert /root/ca/ca.pem -H 'X-GFW: 1' -d "$2" "https://$APP/api/app/$1"; }
+leave() { ask delete "{\"v\":1,\"claim\":\"$1\",\"confirm\":true}"; }
+running() { docker ps --format '{{.Names}}' 2>/dev/null | grep -c '^gfc-'; }
+see() { node -p 'const s = JSON.parse(require("fs").readFileSync("/root/watch.json")); s[process.argv[1]]' "$1"; }
+spaces() { docker ps -a --filter label=ghostfleet.team=1 --format '{{.Names}}' | grep -c '^gfc-'; }
+
+case "$PHASE" in
+old)
+  mkdir -p /root/ca && cd /root/ca || exit 99
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj '/CN=Acme rig CA' -keyout ca.key -out ca.pem 2>/dev/null
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$APP" -keyout all.key -out all.csr 2>/dev/null
+  printf 'subjectAltName=DNS:%s,DNS:%s,DNS:%s\n' "$WAS" "$APP" "$RELAY" > san.ext
+  openssl x509 -req -in all.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile san.ext -out all.pem 2>/dev/null
+  cd / || exit 99
+  echo "127.0.0.1 $WAS $APP $RELAY" >> /etc/hosts
+  snap > /root/before.txt
+  node "$OLD/bin/npx-install.mjs" install --domain "$WAS" --https private --cert /root/ca/all.pem --key /root/ca/all.key --admin Ana --relay --yes > /root/old.txt 2>&1; rc=$?
+  quiet /root/old.txt 14; is "the released package installs, with its relay" 0 "$rc"
+  is "its page answers" 200 "$(get "https://$WAS/api/health")"
+  code="$(runuser -u ghostfleet-relay -- node /opt/ghostfleet/current/ee/relay/admin.mjs --data /var/lib/ghostfleet/relay invite --label laptop --url "https://$WAS/relay" 2>&1 | grep -oE '[A-Za-z0-9_-]{60,}' | head -1)"
+  id="$(node "$RIG/machine.mjs" "$OLD" join "https://$WAS/relay" "$code")"
+  check "a computer joins it at the only name ($id)" test -s /root/machine.json
+  is "and signs in" "$id" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
+  # And the relay's own name as somebody tried it before the install could give it one: a site by hand,
+  # with a certificate of its own. The relay still goes by the first name.
+  cd /root/ca || exit 99
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$RELAY" -keyout relay.key -out relay.csr 2>/dev/null
+  printf 'subjectAltName=DNS:%s\n' "$RELAY" > relay.ext
+  openssl x509 -req -in relay.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile relay.ext -out relay.pem 2>/dev/null; cd / || exit 99
+  install -m 0644 /root/ca/relay.pem /etc/ghostfleet/tls/relay-cert.pem; install -m 0600 /root/ca/relay.key /etc/ghostfleet/tls/relay-key.pem
+  { printf "\n# The relay's own address. Nothing but the relay answers here.\n%s {\n\ttls /etc/ghostfleet/tls/relay-cert.pem /etc/ghostfleet/tls/relay-key.pem\n" "$RELAY"
+    printf '\thandle /relay/v1/* {\n\t\treverse_proxy 127.0.0.1:8791 {\n\t\t\theader_up -Cookie\n\t\t\theader_up -Authorization\n\t\t\theader_up X-Forwarded-For {remote_host}\n\t\t}\n\t}\n\thandle {\n\t\trespond 404\n\t}\n}\n'; } >> /etc/ghostfleet/Caddyfile
+  systemctl restart ghostfleet-caddy; for _ in $(seq 20); do [ "$(get "https://$RELAY/")" = 404 ] && break; sleep 1; done
+  is "a site by hand answers at the relay's own name, and nothing but the relay" 404 "$(get "https://$RELAY/")"
+  ;;
+upgrade)
+  id="$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')"
+  key="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
+  was="$(snap)"
+  # What a plain Ubuntu lacks for the sandbox, by the check's own words.
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/lacks.txt 2>&1
+  fix="$(grep -oE 'apt-get install -y [a-z0-9 ]+' /root/lacks.txt | head -1)"
+  is "what is missing is said, with the line that puts it there" "apt-get install -y bzip2" "$fix"
+  [ -z "$fix" ] || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive $fix; } >/dev/null 2>&1
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --yes > /root/no.txt 2>&1; rc=$?
+  check "without a word on the old name it is refused, since a computer signs that name" sh -c "[ $rc != 0 ] && grep -q 'old-domain $WAS' /root/no.txt"
+  a=(--domain "$APP" --https private --cert /root/ca/all.pem --key /root/ca/all.key --relay --old-domain "$WAS" --yes)
+  node "$NEW/bin/npx-install.mjs" install "${a[@]}" > /root/no2.txt 2>&1; rc=$?
+  check "nor with the site by hand left unsaid, which it would write away" sh -c "[ $rc != 0 ] && grep -q 'also serves $RELAY' /root/no2.txt"
+  # Not what the services that go on running write down meanwhile: the hourly look alone adds a line.
+  is "...and nothing was changed" "" "$(diff <(grep -v '^/var/lib/' <<< "$was") <(snap | grep -v '^/var/lib/'))"
+  # A container on a network of its own names only itself: the script has to stop and say so, and the
+  # admin writes the file. On the machine's own network there is an answer, and nothing to write.
+  if ! grep -E '^nameserver' /etc/resolv.conf | grep -qv ' 127\.'; then
+    check "no name server for the spaces: said, with the file to write" sh -c '! "$0" apply > /root/names.txt 2>&1 && grep -q "> /etc/ghostfleet/space-resolv.conf" /root/names.txt' "$NEW/ee/ghosts-team/net/firewall.sh"
+    echo 'nameserver 1.1.1.1' > /etc/ghostfleet/space-resolv.conf
+  fi
+  start=$(date +%s)
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/new.txt 2>&1; rc=$?
+  quiet /root/new.txt 70; is "this package installs over it ($(( $(date +%s) - start )) s)" 0 "$rc"
+  is "the page answers at its new name" 200 "$(get "https://$APP/api/health")"
+  curl -sS --cacert /root/ca/ca.pem "https://$APP/api/health" | sed 's/^/  | /'; echo
+
+  is "the computer is in the list with the key it had" "$key" "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
+  is "it signs in at the old name, as it did" "$id" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
+  is "and at the new one" "$id" "$(node "$RIG/machine.mjs" "$NEW" auth "https://$RELAY/relay")"
+
+  for p in / /api/health /join /relay /relay/ /index.html; do is "https://$RELAY$p is nothing" 404 "$(get "https://$RELAY$p")"; done
+  is "the old name sends a page on to the new one" "302 https://$APP/join?x=1" "$(curl -sS --cacert /root/ca/ca.pem -o /dev/null -w '%{http_code} %{redirect_url}' "https://$WAS/join?x=1")"
+  check "the pages' name has no relay" sh -c "! node $RIG/machine.mjs $NEW auth https://$APP/relay"
+
+  for s in relay relay-door team provisioner caddy firewall; do is "ghostfleet-$s" active/enabled "$(systemctl is-active "ghostfleet-$s")/$(systemctl is-enabled "ghostfleet-$s")"; done
+  systemd-analyze security ghostfleet-relay-door.service --no-pager 2>/dev/null | tail -1 | sed 's/^/  | /'
+  is "the door's folder lets in the Team server's group and nobody else" "ghostfleet-relay:ghostfleet 710" "$(stat -c '%U:%G %a' /run/ghostfleet-relay-door/team)"
+  check "...so the Team server can ask" runuser -u ghostfleet -- test -S /run/ghostfleet-relay-door/team/door.sock
+  check "...and another user cannot" sh -c '! runuser -u nobody -- test -S /run/ghostfleet-relay-door/team/door.sock'
+  is "a door asked without the token says no" 401 "$(runuser -u ghostfleet -- curl -sS -o /dev/null -w '%{http_code}' --unix-socket /run/ghostfleet-relay-door/team/door.sock -X POST -d '{}' http://door/v1/invite)"
+  is "the system's log forgets after 30 days" "MaxRetentionSec=30day MaxFileSec=1day active" "$(systemd-analyze cat-config systemd/journald.conf | grep -E '^Max(Retention|File)Sec' | xargs) $(systemctl is-active systemd-journald)"
+  check "the spaces' runtime is in Docker" sh -c 'docker info --format "{{json .Runtimes}}" | grep -q ghostfleet-space'
+
+  # A relay that is down is when Caddy writes a line for each request. None may say who asked, or what for.
+  systemctl stop ghostfleet-relay
+  is "with the relay down" 502 "$(get "https://$RELAY/relay/v1/client?m=CANARY-7Q")"
+  systemctl start ghostfleet-relay; sleep 1
+  journalctl -u ghostfleet-caddy --no-pager -o cat > /root/caddy.log 2>&1
+  check "Caddy wrote that it failed" grep -q '"status":502\|connection refused' /root/caddy.log
+  check "...and not what was asked for, nor by whom" sh -c '! grep -qE "CANARY-7Q|remote_ip|client_ip|User-Agent" /root/caddy.log'
+  check "...and the relay is back for the computer" node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay"
+
+  was="$(snap)"; node "$NEW/bin/npx-install.mjs" install > /root/again.txt 2>&1
+  check "again, with no flags: nothing to change" grep -q 'Nothing to change' /root/again.txt
+  grep -q 'Nothing to change' /root/again.txt || quiet /root/again.txt
+  is "...and nothing did" "$was" "$(snap)"
+  ;;
+code)
+  # The line as printed, but for sudo, which this machine has not.
+  line="$(grep -E '^ *sudo -u ghostfleet .*make-code' /root/new.txt | head -1 | sed -e 's/^ *sudo -u ghostfleet/runuser -u ghostfleet --/' -e 's/"<[^>]*>"/"Sam from the gym"/')"
+  [ -n "$line" ] || { echo "  FAIL  the install printed no make-code line"; exit 1; }
+  sh -c "$line" | sed -n 2p
+  exit 0 ;;
+in)
+  is "one account" 1 "$(node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.length')"
+  ids
+  is "one space" 1 "$(spaces)"
+  c="$(docker ps --format '{{.Names}}' | grep '^gfc-' | head -1)"
+  docker inspect "$c" --format '  | {{.Name}} runtime={{.HostConfig.Runtime}} readonly={{.HostConfig.ReadonlyRootfs}} memory={{.HostConfig.Memory}} network={{.HostConfig.NetworkMode}}'
+  is "it runs in the sandbox" ghostfleet-space "$(docker inspect "$c" --format '{{.HostConfig.Runtime}}')"
+  check "the code is in no file and no log" sh -c '! grep -rqF "$0" /var/lib/ghostfleet /var/lib/ghostfleet-prov /etc/ghostfleet && ! journalctl --no-pager | grep -qF "$0"' "$(cat /root/code.txt)"
+  ;;
+set-*)
+  F=/etc/systemd/system/ghostfleet-firewall.service
+  printf '[Unit]\nDefaultDependencies=no\nBefore=ghostfleet-firewall.service docker.service containerd.service\n[Service]\nExecStart=/usr/bin/node %s/watch.mjs /root/watch.json\n[Install]\nWantedBy=sysinit.target\n' "$RIG" > /etc/systemd/system/rig-watch.service
+  systemctl enable rig-watch.service >/dev/null 2>&1; rm -f /root/watch.json
+  is "a space is up before it" 1 "$(docker ps --format '{{.Names}}' | grep -c '^gfc-')"
+  case "$PHASE" in
+  set-broken) cp /etc/ghostfleet/space-resolv.conf /root/names.was; echo '# nobody' > /etc/ghostfleet/space-resolv.conf ;;
+  set-before) cp "$F" /root/unit.was; rm /etc/systemd/system/docker.service.d/ghostfleet-walls.conf
+    sed -i -e 's/^Before=docker.service /Before=/' -e 's/^After=nftables.service/After=docker.service/' -e 's/^ExecStart=\(.*\) apply$/&\nExecStop=\1 remove/' "$F" ;;
+  esac
+  sync ;;
+boot-*)
+  echo "127.0.0.1 $WAS $APP $RELAY" >> /etc/hosts   # Docker writes this file anew at every start of the rig
+  come() { for _ in $(seq 60); do [ "$(running)" = 1 ] && [ "$(get "https://$APP/api/health")" = 200 ] && return 0; sleep 1; done; return 1; }
+  told() { sleep 1; node -p 'const s = JSON.parse(require("fs").readFileSync("/root/watch.json")); [...s.changes, `${s.samples} looks, ${s.up} with a space up, ${s.bare} of them without walls; the longest pause ${s.slowest} ms`].map((l) => "  | " + l).join("\n")'; }
+  # At nobody's space the walls being up proves nothing, and a watcher that came late saw nothing.
+  watched() { is "it was watched from before the walls" "walls down, spaces 0" "$(see changes | grep -oE 'walls down, spaces 0' | head -1)"; }
+  case "$PHASE" in
+  boot-ours)
+    check "the machine starts, and the space with it, by itself" come
+    told; watched
+    check "the watcher saw the space up" [ "$(see up)" -gt 0 ]
+    is "at no moment without the walls" 0 "$(see bare)"
+    for _ in 1 2 3; do systemctl restart ghostfleet-firewall; done; sleep 1
+    is "...nor while they are loaded again, three times" 0 "$(see bare)" ;;
+  boot-broken)
+    for _ in $(seq 30); do systemctl is-failed -q docker && break; sleep 1; done
+    told; watched
+    is "walls that cannot be loaded: Docker does not start" failed "$(systemctl is-active docker)"
+    is "...so no space was up, at any moment" 0 "$(see up)"
+    check "...and its log says why" sh -c 'journalctl -u docker --no-pager > /root/docker.log; grep -q "names no IPv4 name server" /root/docker.log'
+    cp /root/names.was /etc/ghostfleet/space-resolv.conf
+    systemctl reset-failed; systemctl start ghostfleet-firewall docker ghostfleet-provisioner ghostfleet-team ghostfleet-caddy
+    check "put right and started, all of it is back" come
+    is "...behind its walls" 0 "$(see bare)" ;;
+  boot-before)
+    come; told
+    check "as it was before, the watcher sees a space without walls" [ "$(see bare)" -gt 0 ]
+    node "$NEW/bin/npx-install.mjs" install --yes > /root/put.txt 2>&1; rc=$?
+    is "an install puts the units back" 0 "$rc"; check "...as they were" cmp -s /root/unit.was /etc/systemd/system/ghostfleet-firewall.service
+    systemctl restart rig-watch; sleep 1; systemctl restart ghostfleet-firewall; sleep 1
+    is "...and from then on the walls stay up" "walls up, spaces 1" "$(see changes | grep -oE 'walls [a-z]+, spaces [0-9]+' | xargs -d '\n')"
+    systemctl disable --now rig-watch.service >/dev/null 2>&1; rm -f /etc/systemd/system/rig-watch.service; systemctl daemon-reload ;;
+  esac ;;
+docker)
+  systemctl restart rig-watch; sleep 1
+  claim="$(came Vera)"; is "two people's spaces are up" 2 "$(running)"
+  was="$(docker ps --format '{{.Names}}' | grep '^gfc-' | sort)"
+  systemctl restart docker
+  for _ in $(seq 60); do [ "$(running)" = 2 ] && [ "$(get "https://$APP/api/health")" = 200 ] && break; sleep 1; done
+  is "Docker started again by hand: both are back by themselves" "$was" "$(docker ps --format '{{.Names}}' | grep '^gfc-' | sort)"
+  sleep 1; echo "  | $(see samples) looks, $(see up) with a space up, $(see bare) of them without walls"
+  check "the watcher saw them go and come" sh -c '[ "$(grep -o "spaces 2" /root/watch.json | wc -l)" -ge 2 ] && grep -q "spaces 0" /root/watch.json'
+  is "...at no moment without the walls" 0 "$(see bare)"
+  is "the page and the provisioner are up" "200 active" "$(get "https://$APP/api/health") $(systemctl is-active ghostfleet-provisioner)"
+  leave "$claim" >/dev/null; sleep 1; is "the second one left again" 1 "$(running)"
+  ;;
+app)
+  claim="$(node -p 'require("crypto").randomBytes(32).toString("base64url")')"
+  c="$(team make-code 'Rosa' | sed -n 2p)"
+  for _ in $(seq 20); do r="$(ask start "{\"v\":1,\"code\":\"$c\",\"name\":\"Rosa\",\"claim\":\"$claim\"}")"; grep -qE '"label": *"space-p-' "$DB" && break; sleep 3; done
+  ids; was="$(spaces)"
+  echo "  | start: $r"
+  check "a phone's first call makes a space, and the relay an invite for it" grep -qE '"label": *"space-p-' "$DB"
+  check "the relay's log says the label and no code" sh -c 'grep -hE "space-p-" /var/lib/ghostfleet/relay/log/* | grep -q invite'
+  echo "  | delete: $(ask delete "{\"v\":1,\"claim\":\"$claim\",\"confirm\":true}")"
+  sleep 1; is "deleted, its space is gone" "$((was - 1))" "$(spaces)"
+  check "...and its invite at the relay" sh -c '! grep -qE "\"label\": *\"space-p-" "$0"' "$DB"
+  ;;
+left)
+  is "no container, volume or network of a person" "0 0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-') $(docker network ls --format '{{.Name}}' | grep -c '^gft-')"
+  is "no account, passkey or sign-in" "0 0 0" "$(cd /var/lib/ghostfleet/team/real && node -p 'const r=(f,d)=>{try{return JSON.parse(require("fs").readFileSync(f))}catch{return d}}; [r("users.json",{users:[]}).users.length, Object.keys(r("passkeys.json",{creds:{}}).creds).length, Object.keys(r("logins.json",{})).length].join(" ")')"
+  is "the relay has the computer and nothing of a space" laptop "$(machines)"
+  f="$(grep -rliE "Sam Rivera|Sam from the gym|Rosa|$(paste -sd'|' /root/ids.txt)" /var/lib/ghostfleet /etc/ghostfleet 2>/dev/null | grep -v '^/var/lib/ghostfleet/relay/log/')"
+  is "no file of the Team server or the relay still names them" "" "$f"
+  echo "  the provisioner's own record (30 days): $(grep -cf /root/ids.txt /var/lib/ghostfleet-prov/audit.jsonl 2>/dev/null) lines with their number; the relay's log (14 days): $(cat /var/lib/ghostfleet/relay/log/* | grep -cf /root/ids.txt)"
+  check "the computer is still in" node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay"
+  ;;
+back)
+  claim="$(came Luz)"; c="$(docker ps --format '{{.Names}}' | grep '^gfc-')"; vol="${c/#gfc-/gfv-}"
+  docker exec "$c" sh -c 'echo "of Luz" > "$HOME/kept.txt"'; is "somebody lives there, with a file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"')"
+  file() { cat "$(docker volume inspect "$vol" --format '{{.Mountpoint}}')/kept.txt" 2>&1; }
+  account() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.filter((u) => u.name === "Luz" && !u.disabled).length'; }
+  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1; rc=$?
+  is "back to a company's settings, at the only name" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/less.txt 20
+  is "nothing of ours in Docker's start or in the system's log" "" "$(ls /etc/systemd/system/docker.service.d /etc/systemd/journald.conf.d 2>/dev/null)"
+  node "$OLD/bin/npx-install.mjs" install --yes > /root/old2.txt 2>&1; rc=$?
+  is "the released package goes over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/old2.txt 20
+  is "its page answers" 200 "$(get "https://$WAS/api/health")"
+  is "the computer signs in, as it did" "$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
+  is "the person's file is still there, and their account" "of Luz 1" "$(file) $(account)"
+  echo "  | their space under the released package: $(docker ps -a --filter "name=^$c\$" --format '{{.Status}}'); at the pages' name for the app: $(ask state "{\"v\":1,\"claim\":\"$claim\"}" 2>&1 | head -c 200)"
+  systemctl restart ghostfleet-team ghostfleet-provisioner; sleep 3
+  is "...after its services start again too" "of Luz 1" "$(file) $(account)"
+  # And forward once more: what the person finds then.
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/fwd.txt 2>&1; rc=$?
+  is "this package goes over it once more" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/fwd.txt 20
+  for _ in $(seq 30); do st="$(ask state "{\"v\":1,\"claim\":\"$claim\"}")"; grep -qE '"state":"(ready|making|waking)"' <<< "$st" && break; sleep 2; done
+  echo "  | the app is told: $(sed -E 's/#[^"]*/#<a secret>/' <<< "$st" | head -c 200)"
+  check "the app still has its place" grep -qE '"state":"(ready|making|waking)"' <<< "$st"
+  is "...in the same space, with the file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"' 2>&1)"
+  leave "$claim" >/dev/null; sleep 1; is "and leaves with everything" "0 0" "$(spaces) $(docker volume ls -q | grep -c '^gfv-')"
+  sleep 11   # five starts of one service in ten seconds are all systemd gives, and three installs in a row have them
+  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less2.txt 2>&1 && node "$OLD/bin/npx-install.mjs" install --yes > /root/old3.txt 2>&1
+  is "back again, for the uninstall" "0 200" "$? $(get "https://$WAS/api/health")"
+  ;;
+down)
+  node "$NEW/bin/npx-install.mjs" uninstall --yes > /root/un.txt 2>&1; rc=$?
+  quiet /root/un.txt 12; is "uninstall" 0 "$rc"
+  check "it says nothing is left" grep -q '^  nothing\.' /root/un.txt
+  snap > /root/after.txt
+  check "the machine is as it was" cmp -s /root/before.txt /root/after.txt; diff /root/before.txt /root/after.txt | head -20 | sed 's/^/    /'
+  ;;
+*) echo "hosted.sh: no phase $PHASE"; exit 2 ;;
+esac
+[ "$FAILS" = 0 ] || { echo "  $FAILS failed in $PHASE"; exit 1; }

@@ -64,7 +64,7 @@ function usernsFix(sys) {
  * Every prerequisite, checked in one pass.
  * @returns {{failures: {what: string, fix: string[]}[], unsupported: string|null, docker: string|null, node: string|null}}
  */
-export function checkPrereqs(sys, { platform = process.platform, nodeVersion = process.versions.node } = {}) {
+export function checkPrereqs(sys, { platform = process.platform, nodeVersion = process.versions.node, sandbox = false } = {}) {
   const failures = [];
   let unsupported = null;
   const { distro } = osRelease(sys);
@@ -114,6 +114,10 @@ export function checkPrereqs(sys, { platform = process.platform, nodeVersion = p
   if (!sys.which('nft')) {
     failures.push({ what: 'nftables (`nft`) is not installed', fix: ['sudo apt-get install -y nftables'] });
   }
+
+  // The sandbox comes as one download that these two fetch and open (ee/ghosts-team/host/gvisor.sh).
+  const need = sandbox ? ['curl', 'bzip2'].filter((t) => !sys.which(t)) : [];
+  if (need.length) failures.push({ what: `${need.map((t) => `\`${t}\``).join(' and ')} ${need.length > 1 ? 'are' : 'is'} not installed`, fix: [`sudo apt-get install -y ${need.join(' ')}`] });
 
   // ── Node: the one running this, and the one the services will find ──
   const major = Number(String(nodeVersion).split('.')[0]);
