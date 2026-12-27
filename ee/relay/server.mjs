@@ -36,8 +36,9 @@ import * as S from './store.mjs';
 export const LIMITS = Object.freeze({
   streams: 8,                 // phone streams per machine, at once
   newPerMin: 30,              // new phone streams per machine, a minute
-  addrSockets: 16,            // sockets per client address, at once
-  addrPerMin: 60,             // new sockets per client address, a minute
+  addrSockets: 16,            // sockets per client address that have shown nothing yet, at once
+  addrPerMin: 60,             // ...and new ones of those, a minute
+  addrPhones: 64,             // phone sockets per client address, at once
   signIn: 10000,              // a link that has not signed in
   firstFrame: 10000,          // a phone socket with no first frame
   idle: 60000,                // a stream with no frame either way
@@ -89,7 +90,7 @@ export async function startRelay(opts = {}) {
   let usage = S.readUsage(dir), usageDirty = false;
   const live = new Map();               // machine id -> the link that carries its streams
   const all = new Set();                // every socket, for the 512 and for shutdown
-  const perAddr = new Map(), addrNew = new Map(), machineNew = new Map(), limitSaid = new Map();
+  const addrOpen = new Map(), addrPhones = new Map(), addrNew = new Map(), linkNew = new Map(), machineNew = new Map(), limitSaid = new Map();
   let stopping = false;
 
   const capsOf = (id) => ({ ...L, ...(db.machines[id]?.caps || {}) });
@@ -151,6 +152,33 @@ export async function startRelay(opts = {}) {
     log.write('stream', { machine: link.id, opened: new Date(st.opened).toISOString(), up: st.up, down: st.down, why });
   }
 
+  // ── a client address ────────────────────────────────────────────────────────────────────────
+  // WHAT AN ADDRESS IS HELD TO IS WHAT HAS SHOWN NOTHING YET. An address is not a person: one server
+  // can hold a space for each of many people, and a mobile operator puts many behind one. So a socket
+  // gives its place back once it has shown what a stranger cannot: a machine its link key, a phone the
+  // id of a machine that is connected. What holds it from there is the machine's own: the newest link
+  // wins, so one key is one socket, and its phones have their number and their minute (LIMITS).
+  //   Phones have a second number, of all of them at an address, since one id is enough to be let in.
+  const more = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+  const less = (map, key) => { const n = (map.get(key) || 1) - 1; if (n > 0) map.set(key, n); else map.delete(key); };
+  function placeAt(addr, kind, now) {
+    const recent = window60(addrNew, addr, now);
+    if ((addrOpen.get(addr) || 0) >= L.addrSockets || recent.length >= L.addrPerMin) return null;
+    if (kind === 'phone' && (addrPhones.get(addr) || 0) >= L.addrPhones) return null;
+    let open = false;
+    return {
+      take() { open = true; recent.push(now); more(addrOpen, addr); if (kind === 'phone') more(addrPhones, addr); },
+      // `minute`: its mark in the minute goes back too.
+      known(minute) {
+        if (!open) return;
+        open = false; less(addrOpen, addr);
+        const a = addrNew.get(addr) || [], i = minute ? a.indexOf(now) : -1;
+        if (i >= 0) a.splice(i, 1);
+      },
+      gone() { if (open) less(addrOpen, addr); open = false; if (kind === 'phone') less(addrPhones, addr); },
+    };
+  }
+
   // ── a machine's link ────────────────────────────────────────────────────────────────────────
   function dropLink(link, why) {
     if (link.down) return;
@@ -175,7 +203,7 @@ export async function startRelay(opts = {}) {
     ws.send(JSON.stringify({ t: 'refused', reason, ...(text ? { text } : {}) }));
     ws.close(4011, reason);
   }
-  function onMachine(ws, addr) {
+  function onMachine(ws, addr, place) {
     const challenge = crypto.randomBytes(32);
     const link = { ws, net: S.netOf(addr), id: null, control: false, state: 'signin', streams: new Map(), nextSid: 1, upAt: 0, lastIn: Date.now() };
     ws.send(JSON.stringify({ t: 'challenge', challenge: b64u(challenge) }));
@@ -201,6 +229,11 @@ export async function startRelay(opts = {}) {
           const old = live.get(id);
           if (old) dropLink(old, 'replaced');
           link.state = 'live'; link.upAt = Date.now(); link.challenge = challenge;
+          // Its minute goes back once a minute: that is a relay that started again and has everybody back
+          // at once. A machine that comes more often than that is counted, or one key could dial without end.
+          const ups = window60(linkNew, id, link.upAt);
+          place.known(!ups.length);
+          ups.push(link.upAt);
           live.set(id, link);
           log.write('link_up', { machine: id, label: rec.label || '', net: link.net });
           return;
@@ -268,7 +301,7 @@ export async function startRelay(opts = {}) {
   }
 
   // ── a phone's socket ────────────────────────────────────────────────────────────────────────
-  function onPhone(ws, addr) {
+  function onPhone(ws, place) {
     let st = null, link = null;
     const timer = setTimeout(() => { if (!st) ws.close(4000 + P.WHY.protocol, 'no first frame'); }, L.firstFrame);
     // `limit` says which one, because the phone's words differ (relay.md §11): a full machine is
@@ -292,6 +325,7 @@ export async function startRelay(opts = {}) {
         recent.push(now);
         st = { sid: link.nextSid++, ws, opened: now, last: now, up: 0, down: 0, pending: 0, ended: false };
         link.streams.set(st.sid, st);
+        place.known(true);                  // a machine takes `newPerMin` of them, from wherever they come
         ws.send(JSON.stringify({ t: 'ok' }));
         link.ws.send(P.frame(P.OPEN, st.sid));
         return;
@@ -324,22 +358,17 @@ export async function startRelay(opts = {}) {
     const addr = clientIp(req, { trust, proxies });
     const now = Date.now();
     if (all.size >= L.sockets) { limitHit('sockets', {}); return reject(sock, 503, 'Service Unavailable'); }
-    const recent = window60(addrNew, addr, now);
-    if ((perAddr.get(addr) || 0) >= L.addrSockets || recent.length >= L.addrPerMin) {
+    const place = placeAt(addr, kind, now);
+    if (!place) {
       limitHit('address', { net: S.netOf(addr) });
       return reject(sock, 429, 'Too Many Requests');
     }
     const ws = wsAccept(req, sock, head, { maxMessage: kind === 'machine' ? P.MAX_FRAME : P.MAX_NOISE });
     if (!ws) return;
-    recent.push(now);
-    perAddr.set(addr, (perAddr.get(addr) || 0) + 1);
+    place.take();
     all.add(ws);
-    ws.on('close', () => {
-      all.delete(ws);
-      const n = (perAddr.get(addr) || 1) - 1;
-      if (n > 0) perAddr.set(addr, n); else perAddr.delete(addr);
-    });
-    if (kind === 'machine') onMachine(ws, addr); else onPhone(ws, addr);
+    ws.on('close', () => { all.delete(ws); place.gone(); });
+    if (kind === 'machine') onMachine(ws, addr, place); else onPhone(ws, place);
   });
 
   // Idle streams, silent links, and the admin's writes.
@@ -350,7 +379,7 @@ export async function startRelay(opts = {}) {
       if (now - link.lastIn > L.linkSilence) { link.ws.terminate(); continue; }
       for (const st of [...link.streams.values()]) if (now - st.last > L.idle) endStream(link, st, 'idle');
     }
-    for (const m of [addrNew, machineNew]) for (const [k, a] of m) if (!a.length || now - a[a.length - 1] >= 60000) m.delete(k);
+    for (const m of [addrNew, linkNew, machineNew]) for (const [k, a] of m) if (!a.length || now - a[a.length - 1] >= 60000) m.delete(k);
   }, Math.max(20, Math.min(L.dbPoll, L.idle / 4)));
   tick.unref?.();
   const flusher = setInterval(flushUsage, L.usageFlush);

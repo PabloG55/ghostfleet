@@ -19,7 +19,8 @@ import { startRouter } from '../helpers/relay-router.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
 import { stopChild, stillRunning } from '../helpers/serve-up.mjs';
 import * as PEERS from '../../lib/peers.mjs';
-import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN } from '../../lib/relay/join-code.mjs';
+import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN, DEFAULT_RELAY } from '../../lib/relay/join-code.mjs';
+import { endpoint, normalizeRelayUrl } from '../../lib/relay/protocol.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SERVE = path.join(ROOT, 'bin/fleet-serve.mjs');
@@ -36,6 +37,14 @@ test('a join code carries the relay, the invite and the page, and reads back as 
   const wrapped = `  ${code.slice(0, 40)}\n${code.slice(40, 90)} \r\n${code.slice(90)}\n`;
   assert.deepEqual(parseJoinCode(wrapped), parseJoinCode(code));
   assert.equal(JSON.parse(Buffer.from(code, 'base64url').toString()).v, JOIN_V, 'the version is in it');
+});
+
+// The address is signed as it is written, so one that a join code hands on in another form is a machine the
+// relay does not know.
+test('the relay for whoever runs none is written the way a join code and a sign-in write it', () => {
+  assert.equal(normalizeRelayUrl(DEFAULT_RELAY), DEFAULT_RELAY);
+  assert.equal(parseJoinCode(joinCode({ url: DEFAULT_RELAY, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN })).url, DEFAULT_RELAY);
+  assert.equal(endpoint(DEFAULT_RELAY, 'machine'), 'wss://relay.ghostfleet.pablogarces.dev/relay/v1/machine');
 });
 
 test('a malformed or wrong-version join code is refused, and the reason says which', () => {

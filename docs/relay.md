@@ -19,8 +19,9 @@ the test each section has to pass.
 The examples use the demo fleet's machines, `laptop` and `vm` (`web/fixtures/paired.json`), and
 two placeholder hosts: `<pilot-host>`, where the relay runs, and `<client-host>`, which serves
 the phone's bootstrap (§7). The client host is `connect.ghostfleet.pablogarces.dev` (decision 1);
-the placeholder stays where the point holds for any host that serves the bootstrap. The pilot
-relay's host stays a placeholder everywhere, and examples that need one use `relay.example`.
+the placeholder stays where the point holds for any host that serves the bootstrap. The relay for
+whoever runs none of their own is `relay.ghostfleet.pablogarces.dev` (`lib/relay/join-code.mjs`). The
+pilot relay's host stays a placeholder everywhere, and examples that need one use `relay.example`.
 
 ## 1. Four things must hold, and the relay may control none of them
 
@@ -986,7 +987,8 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | links per machine | 1; the newest wins | §5.1 |
 | phone streams per machine, at once | 8 | one person's phones and tabs |
 | new phone streams per machine | 30 a minute | each one costs the machine a handshake |
-| sockets per client address | 16 at once, 60 new a minute | for a stranger who has an id |
+| sockets per client address that have shown nothing yet | 16 at once, 60 new a minute | for a stranger. A machine's counts until it has signed in, a phone's until its machine is found |
+| phone sockets per client address | 64 at once | for somebody with ids: one address fills an eighth of the relay with phones, and not more |
 | a link that has not signed in | closed at 10 s | |
 | a phone stream with no first frame | closed at 10 s | |
 | a stream with no frame either way | closed at 60 s | while the app is in front, its 15-second ping keeps a live one open; one in the background is closed by the machine first, at 45 s |
@@ -995,6 +997,15 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | bandwidth per machine | 4 MB/s averaged over 10 s, bursts up to 16 MB | a 6 MB photo crosses in about 2 s |
 | transfer per machine | 20 GB a month, then streams refused until the 1st | another product shares the host's bandwidth |
 | the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
+
+**An address is not a person.** One server can hold a space for each of many people, and a mobile operator
+puts many behind one address. So a machine that has signed in does not count against its address any more:
+the newest link wins, so one key is one socket. Its place in the minute goes back too, once a minute for
+each machine, so that a relay that starts again has all of them back at once. A join and a refused sign-in
+keep theirs. A phone gives both back when its machine is found, and the machine's own two limits hold it
+from there. What an address can hold at most is 16 sockets that have shown nothing, 64 phones and its
+signed-in machines. A stranger without a machine's id is held as before. Somebody who has ids can hold 80
+of the 512, and could hold 16 before.
 
 On the machine: more than 20 failed handshakes in a minute stops new streams for 60 seconds and
 writes one log line. Pairing attempts are not counted (§6.4). What a phone asks about and the machine

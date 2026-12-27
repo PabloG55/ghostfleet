@@ -679,6 +679,12 @@ Restart `fleet-serve` after the sync. A phone's page from before this keeps work
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no
 answer in time.
 
+**Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
+network address, computers and phones together. A server with a computer for each of seventeen people had the last
+one refused, and so could phones that share an address with others, as many do on mobile data. A computer that has
+signed in no longer counts, and phones have a number of their own: 64. Whoever has shown nothing is still held to
+16. It changes the relay only, so a relay you run yourself needs the update.
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.
