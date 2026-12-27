@@ -1412,8 +1412,10 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     const tE = Math.floor(Date.now() / 1000) - 900;
     fs.writeFileSync(path.join(PAGES, 'steady-heron.json'), JSON.stringify({ session: 'steady-heron', total: 4, stamp: 'ev', next_before: null, messages: [
       { role: 'user', ts: tE, text: `[ghostfleet:automation ${hb}] ${HEARTBEAT_PROMPT}` },
+      { role: 'assistant', ts: tE + 3, text: 'Nothing on the list yet; one more look.', progress: true },
       { role: 'assistant', ts: tE + 5, text: 'HEARTBEAT_OK' },
       { role: 'user', ts: tE + 60, text: `[ghostfleet:automation ${hb}] ${HEARTBEAT_PROMPT}` },
+      { role: 'assistant', ts: tE + 65, text: 'Opening the support inbox.', progress: true },
       { role: 'assistant', ts: tE + 70, text: 'The support inbox has a new message.' }] }));
     fs.writeFileSync(path.join(PAGES, 'amber-otter.json'), JSON.stringify({ session: 'amber-otter', total: 12, stamp: 'ev', next_before: null, messages: [
       { role: 'user', ts: made + 10, text: `[ghostfleet:automation ${rid}] Write this week's summary.` },
@@ -1452,8 +1454,8 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
     is('...the ghost\'s replies stay, and no wrapper, prompt, note or nudge is drawn',
        [['The summary is in your notes.', 'All set.', 'Two incidents today.', 'A summary.', 'Thanks.'], false], [amberEn.said, amberEn.leak]);
     const beatEn = await open('steady-heron', 1);
-    is('a check-in that found work is one line, and one that found nothing is not drawn, nor its HEARTBEAT_OK',
-       [['Check-in'], ['The support inbox has a new message.'], false], [beatEn.lines, beatEn.said, beatEn.leak]);
+    is('a check-in that found work is one line, and one that found nothing is not drawn, nor its HEARTBEAT_OK, nor what it said on the way',
+       [['Check-in'], ['Opening the support inbox.', 'The support inbox has a new message.'], false], [beatEn.lines, beatEn.said, beatEn.leak]);
     // ...and when its maker handed it access as it made it (lib/ghosts.mjs handOver), the set-up line
     // says what came with it, by the name the owner knows: the maker's skill's, or else the host.
     // Edit lists that allow under Always allowed, marked as its maker's, where it is taken back.

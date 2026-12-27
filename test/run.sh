@@ -40789,6 +40789,31 @@ else
   skip "an open chat converges" "node missing"
 fi
 
+# ── what is written to a session while it works stands in its chat, once and in its place ──
+# The other half of the reader's group ("what is said while a turn runs reaches the chat, in its place"): the page
+# draws a sent message itself until the reader has it, and three things there took it off the screen or moved it. It
+# was tied to the last row the page held when the server took it, which in a working session is a run of tool calls,
+# and a tools row never drew what was tied to it: the words were gone at the next thing the agent said. It was dropped
+# two minutes after the tap, in the middle of a step longer than that. And one from the session's queue was forgotten
+# while it was still there, so it was on screen twice, or gone for a read, as the queue let it go.
+#   Real reader, real client, a transcript written a line at a time. 13 of the 31 rows were red on the client before
+# this and 7 on the reader before it; the matching rows that were right already, on outbox.js with one rule taken out.
+group "phone client: a message sent mid-turn is in the chat once, from the tap to the answer"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  CMC="$(mktemp -d "$TEST_RUNS.$$.chatmid.XXXXXX")"
+  node "$ROOT/test/helpers/chat-midturn-check.mjs" > "$CMC/out" 2> "$CMC/err"
+  is "chat-midturn-check ran"           "0" "$?"
+  is "...without complaining"           ""  "$(head -2 "$CMC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"       "yes" "$([ "$(wc -l < "$CMC/out")" -ge "$(grep -q '^#SKIP' "$CMC/out" && echo 19 || echo 31)" ] && echo yes || echo "no: $(wc -l < "$CMC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
+    is "$name" "$want" "$got"
+  done < "$CMC/out"
+  rm -rf "${CMC:?}"
+else
+  skip "a message sent mid-turn is in the chat once" "node or jq missing"
+fi
+
 # ── a request reaches a session once, and the assistant leaves the page alone ────────────
 # Nine faults that were read in the code and then seen in the real client, against a server that
 # counts what ARRIVES: a place tapped twice sent its request twice; a request, a message and a

@@ -190,7 +190,7 @@ const WHY = /\n\nWhy: ([^\n]+)\s*$/;
 const accessName = (x) => x.label || (x.kind === 'http' ? x.host : x.kind === 'program' ? x.program : toolWords(x.tool).app);
 export function eventOf(m, next, { g, team }) {
   const text = String(m.text || '');
-  if (m.role === 'assistant') return isHeartbeatOk(text) ? null : undefined;
+  if (m.role === 'assistant') return isHeartbeatOk(text) || (m.progress && next?.role === 'assistant' && isHeartbeatOk(next.text)) ? null : undefined;
   if (m.role !== 'user') return undefined;
   if (text.startsWith(NOTE_MARK) || PLUGIN_PROMPT.test(text)) return null;
   const who = (peer) => {
