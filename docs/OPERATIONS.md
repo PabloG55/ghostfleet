@@ -463,6 +463,48 @@ the HTTP status per subscriber rather than a guess.
 and a name and never transcript text, but a project name is a client name and a lock screen
 is readable by whoever is holding the phone; anonymous reduces it to a count.
 
+### Pushing to a native app
+
+A native app gets its notifications from Apple, and this machine sends them there itself, with a
+key from your own Apple Developer account. How it decides and what it tells Apple are in
+[docs/mobile.md](mobile.md#to-a-native-app-through-apple).
+
+**1. Make the key.** On developer.apple.com, open Certificates, Identifiers & Profiles, then Keys,
+and press **+**. Name it, tick *Apple Push Notifications service (APNs)* and press *Configure*. Choose
+the environment **Production** and the type **Topic Specific**, and pick your app, here
+`com.example.app`. A key limited to one app and one environment is worth the least to anybody who
+gets hold of it. Confirm, and download the `.p8` file: Apple lets you do that once.
+
+**2. Put the file on the machine that sends**, where only you can read it:
+
+```bash
+mv ~/Downloads/AuthKey_ABC123DEFG.p8 ~/.config/ghostfleet/
+chmod 600 ~/.config/ghostfleet/AuthKey_ABC123DEFG.p8
+```
+
+**3. Say what it is.** The key id is on the key's page and in the file's name, the team id under
+Membership details:
+
+```bash
+fleet-serve push apns --key ~/.config/ghostfleet/AuthKey_ABC123DEFG.p8 \
+  --key-id ABC123DEFG --team-id DEF123GHIJ --bundle-id com.example.app
+```
+
+It answers `ready`, or what is missing and how to fix it. Nothing needs a restart. `serve.json` keeps
+the path of the file, never the key, and a file that others on the machine can read is refused.
+
+**4. Turn notifications on in the app**, then try it:
+
+```bash
+fleet-serve push --test               # one to every device, with what Apple answered
+fleet-serve push                      # ready or not, how many devices, Apple's last answer
+fleet-serve push apns --details on    # name the project and the session, which Apple can then read
+fleet-serve push apns off             # forget the settings; the key file stays where it is
+```
+
+For a build run from Xcode, make a second key for **Sandbox** and add `--env sandbox`. One server
+sends to one of the two at a time.
+
 ### Photos from the phone, and who deletes them
 
 The camera in the composer uploads the **original** bytes and this machine converts them —

@@ -1493,6 +1493,72 @@ Worth noting the addressing already lines up: since #35 every fleet session is n
 card can deep-link into the Claude app for the conversation surface without ghostfleet
 building a chat client.
 
+### To a native app, through Apple
+
+A phone can hold a native app as well as, or instead of, the installed web app. `fleet-serve`
+sends to it through Apple's push service (APNs) **directly**: HTTP/2 from `node:http2`, an ES256
+token signed with `node:crypto`, the owner's own key, and no server in between (`lib/apns.mjs`).
+How to set it up is in
+[Pushing to a native app](OPERATIONS.md#pushing-to-a-native-app).
+
+**Nothing about when or whether changes.** The app's device is one more record in the client's list
+of subscriptions, so everything above decides for it too: the desk, the hold, the burst window, the
+workers switch, permission dialogs, `fleet-serve revoke`. `lib/apns.mjs` only delivers.
+
+**What Apple can read.** A Web Push body is encrypted for the phone; an APNs alert is not. So an
+alert says what kind of thing happened and nothing about where: "A session needs you", never a
+project, a session or a question. `fleet-serve push apns --details on` gives it the words the web
+app shows, which name the project and the session. `push --detail anonymous` still wins over it. In
+either case the payload carries one random id for the tap. The words are English, as they are in the
+web app's worker.
+
+**One device with both kinds is told once, by the app**, when both subscribed from the same tailnet
+address: a tailnet gives each device its own, and that is the only evidence there is. The app's
+workers switch then counts for that phone. The browser is told instead when the app certainly was
+not: Apple refused, could not be reached, or is being left alone after an error. **It cannot be
+known in the other cases, and such a phone is told twice**: a subscription made over `localhost`, a
+proxy or the relay, and a browser that subscribed before this was recorded, until its notifications
+are turned off and on once. A passkey is not used as evidence, because it syncs to the owner's
+other devices, and leaving one of those out would be silence. Two devices behind one tailnet subnet
+router share an address and are taken for one.
+
+**What each answer from Apple does:**
+
+| Apple's answer | What happens |
+|---|---|
+| 200 | Sent. One line in the log, with the id Apple knows the push by |
+| 410, or 400 `BadDeviceToken` | That device is removed and nothing else |
+| 403 `ExpiredProviderToken` | A new token is made and the push tried once more, at most once in 20 minutes |
+| Any other 403, and other answers about the key | Said once in the log, and by `fleet-serve push` each time it is run. Tried again after 15 minutes, or at once when the settings or the key file change |
+| 429, 5xx | That device is left alone for a minute, doubling up to 15 |
+| No connection, or a request Apple says it did not take | Tried once more, with the same push id |
+| The request went out and nothing came back | It may have arrived, so it is **not** sent again, to the app or to the browser |
+
+All alerts share one collapse id, so a new one takes the place of the last. The token is
+reused for 45 minutes, on one connection, which is checked before use when it has been idle for a
+minute: a laptop sleeps.
+
+**What the app does.** Behind the same sign-in as every other route:
+
+- `POST /api/push/subscribe` with `{"kind": "apns", "token": "<device token in hex>"}`, at every
+  launch, and only while the person allows notifications. The bundle id and the environment are the
+  server's; one in the request is not read. `"workers": true` or `false` is the switch above, and
+  leaving it out keeps what the device had. The answer is 201 with `id` and `workers`, 400 for a
+  token that is not one, 409 when this server is not set up.
+- `POST /api/push/unsubscribe` with the same `kind` and `token` when the person turns
+  notifications off, in the app or in the phone's own settings. Apple answers 200 for an app whose
+  notifications are off, so nothing here can tell, and a browser on that phone would stay quiet.
+- `GET /api/push/key` has `apns.ready`, whether this server can send to an app, and `apns.devices`,
+  one `{id, workers}` for each. A device finds its own by `id`: the first 16 characters of the
+  base64url SHA-256 of `apns:` followed by its token in lower case.
+- A tapped alert carries `id` beside `aps`. `GET /api/push/open?id=<id>` answers `open`:
+  `session` (with `project` and `session`), `waiting`, `asks`, `jarvis`, or `home` for the app as it
+  was. Only the client it was sent to is answered, for seven days. A 404 opens the app as it was.
+
+The server's environment has to match the build's: one run from Xcode has a `sandbox` device token,
+one from TestFlight or the App Store a `production` one. A mismatch reads as `BadDeviceToken`, so the
+device is removed.
+
 ## 10. What this does not do
 
 - **No redesign of the grid.** The phone renders the existing cards, glyphs and status
