@@ -3,7 +3,8 @@
 # only the tools the channel allows, and a turn a connected app started runs only what the
 # app's scope names.
 #
-# TWO KINDS OF MARK, ONE HOOK. The second door is a connected app (docs/CONNECT.md): its turn
+# TWO KINDS OF MARK, ONE HOOK, and one question that is not about a turn at all (A SESSION THAT IS A
+# GHOST, below). The second door is a connected app (docs/CONNECT.md): its turn
 # is marked <fleet dir>/<sock>.<slot>.app, and lib/connect-guard.mjs decides its calls. It
 # lives here rather than in a hook of its own so that the question every tool call in every
 # session pays for is asked once, by one process, and so the wiring install.sh writes for
@@ -370,6 +371,28 @@ if [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -z "${TMUX:-}" ]; then
   esac
 fi
 [ -n "$SOCK" ] || exit 0
+
+# ── A SESSION THAT IS A GHOST ASKS BEFORE IT SPENDS (lib/ghost-pays.mjs) ────────────────────
+# Whatever permissions it has: a ghost always asks its owner before it pays, and a session the owner made
+# a ghost keeps its own permissions but for that. The ghosts' file says which it is, so it holds from the
+# next call after the owner makes it one, with no restart and nothing written in its project, and stops when they
+# turn it back. Every session pays one read of a small file, with no process, and none where there is no file;
+# only a call of that project's lead starts node.
+#   It ASKS (Claude Code's own dialog) and refuses nothing, so the answer is kept and printed at the end, on
+# exit 0 alone: a Telegram or an app turn that may not run this call is still refused, as if this were not here.
+# A lead's name that could not be read counts as the lead, and a check that could not run asks: neither
+# may be how a payment goes through unasked.
+_links="${CLAUDE_FLEET_GHOSTS_HOME:-$HOME/ghosts}/.ghostfleet-sessions.json"
+_ls=""; [ -f "$_links" ] && IFS= read -r -d '' _ls < "$_links" 2>/dev/null
+case "$_ls" in *"\"$SOCK\""*)
+  _lslot="$(slot)" || _lslot=master
+  if [ "${_lslot:-master}" = master ]; then
+    ASKS="$(printf '%s' "$input" | node --no-warnings "$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/../lib/ghost-pays.mjs" "$_links" "$SOCK" 2>/dev/null)" \
+      || ASKS='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"This session is a ghost, and whether this spends money could not be checked."}}'
+    [ -z "$ASKS" ] || trap '[ $? != 0 ] || printf "%s\n" "$ASKS"' EXIT
+  fi ;;
+esac
+
 # The free question first: a mark or an armed address anywhere on this socket.
 #
 # ONE PASS OVER THE DIRECTORY, IN THE C LOCALE. Each glob is a read of the whole fleet dir with

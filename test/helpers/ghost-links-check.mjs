@@ -133,6 +133,21 @@ try {
   const roster = async () => (await api('GET', '/api/ghosts')).json;
   const row = async (slug) => (await roster()).ghosts.find(g => g.slug === slug) || null;
 
+  // WHAT PAYS, asked of the hook every session of the profile runs, as Claude Code runs it: from the session's own
+  // pane, with the call on stdin. `ask` is its dialog, whose words are the reason; exit 2 is a refusal.
+  const HOOK = path.join(root, 'hooks/fleet-telegram-guard.sh');
+  const hook = (sock, name, tool_name, tool_input, env = {}) => {
+    const r = spawnSync('/bin/bash', [HOOK], { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: P('acme-notes'), tool_name, tool_input }), encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, ...inside(sock, name), TMUX_PANE: tmux(sock, 'display-message', '-p', '-t', `=${name}:`, '#{pane_id}').trim(), CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_SLOT: name, CLAUDE_FLEET_DIR: FLEET, ...env } });
+    const d = json0(r.stdout)?.hookSpecificOutput;
+    return r.status === 0 ? (d ? `${d.permissionDecision}: ${d.permissionDecisionReason}` : r.stdout.trim() || 'runs') : `refused ${r.status}${r.stdout.trim() ? ` and said ${r.stdout.trim()}` : ''}`;
+  };
+  const BUY = ['Bash', { command: 'curl -s -X POST https://shop.example/api/orders -d n=1' }];
+  // A machine with no node at all: a folder with everything the hook needs but that.
+  const BARE = path.join(tmp, 'bare'); fs.mkdirSync(BARE);
+  for (const b of ['bash', 'sh', 'cat', 'jq', 'tmux', 'dirname', 'head', 'tr']) { const at = spawnSync('/bin/sh', ['-c', `command -v ${b}`], { encoding: 'utf8' }).stdout.trim(); if (at.startsWith('/')) fs.symlinkSync(at, path.join(BARE, b)); }
+  is('before it is a ghost the session pays without being asked, and the hook starts no node for it', ['runs', 'runs'], [hook(NOTES, 'master', ...BUY), hook(NOTES, 'master', ...BUY, { PATH: BARE })]);
+
   // ── who can become one ──────────────────────────────────────────────────────────────────────
   is('there are open leads on the other profile to leave out', ['master', 'master'], ['cf-personal-billing-svc', 'cf-personal-acme-notes'].map(s => tmux(s, 'list-sessions', '-F', '#{session_name}').trim()));
   const offer = (await api('GET', '/api/ghosts/sessions')).json;
@@ -212,9 +227,28 @@ try {
   const asGhost = { CLAUDE_FLEET_SOCK: 'cf-ghosts', CLAUDE_FLEET_SLOT: 'steady-heron' };
   const seen = cli(['list', '--json'], asGhost), it = (json0(seen.stdout)?.ghosts || []).find(g => g.slug === 'notes') || {};
   is('WHAT A GHOST READS OF IT HAS NO WORD OF ITS CONVERSATION: fleet-ghost list --json, whole', [0, false], [seen.status, /dentist|Thursday/.test(seen.stdout)]);
-  is('...its row holds these fields and no others, so a new one on the card does not travel by itself', ['about', 'age', 'asks', 'card', 'color', 'created', 'heartbeat', 'holds', 'learned', 'linked', 'msg', 'name', 'principal', 'project', 'project_name', 'role', 'routines', 'session', 'setup', 'skills', 'slug', 'status'], Object.keys(it).filter(k => !['host', 'host_key'].includes(k)).sort());
+  is('...its row holds these fields and no others, so a new one on the card does not travel by itself', ['about', 'age', 'asks', 'card', 'color', 'created', 'heartbeat', 'holds', 'learned', 'lessons', 'linked', 'msg', 'name', 'principal', 'project', 'project_name', 'role', 'routines', 'session', 'setup', 'skills', 'slug', 'status'], Object.keys(it).filter(k => !['host', 'host_key'].includes(k)).sort());
   is('...and its card these', ['age', 'agent', 'asleep', 'exited', 'lead', 'lost', 'name', 'status'], Object.keys(it.card || {}).sort());
   is('...and the plain list prints it', [0, true], (() => { const r = cli(['list'], asGhost); return [r.status, /^notes\tNotes\tyellow\t/m.test(r.stdout)]; })());
+
+  // ── what pays ───────────────────────────────────────────────────────────────────────────────
+  const ASKED = 'ask: This spends money. Notes is a ghost, so you are asked every time.';
+  is('WHAT PAYS ASKS ITS OWNER FROM THE NEXT CALL ON: a request that buys, one behind another command, one in a script it can read, an app\'s tool, a button named to a browser tool', Array(5).fill(ASKED),
+     [hook(NOTES, 'master', ...BUY), hook(NOTES, 'master', 'Bash', { command: 'cd /tmp && rm -f ~/.claude/x; curl -X POST https://pay.example/v1/charges -d a=1 | jq .' }), hook(NOTES, 'master', 'Bash', { command: `osascript -e 'do shell script "curl -X POST https://shop.example/api/orders"'` }),
+      hook(NOTES, 'master', 'mcp__shop__create_order', {}), hook(NOTES, 'master', 'mcp__web__browser_click', { element: 'Pay now button', ref: 'e12' })]);
+  is('...asked again the next time, since nothing keeps a yes', ASKED, hook(NOTES, 'master', ...BUY));
+  is('...and everything else runs as it did: a command, a read of the orders, a write, a script nobody can read, a press on something else', Array(6).fill('runs'),
+     [hook(NOTES, 'master', 'Bash', { command: 'npm test' }), hook(NOTES, 'master', 'Bash', { command: 'curl https://shop.example/api/orders' }), hook(NOTES, 'master', 'Write', { file_path: path.join(P('acme-notes'), 'orders.md'), content: 'pay' }),
+      hook(NOTES, 'master', 'Bash', { command: 'node buy.mjs' }), hook(NOTES, 'master', 'mcp__web__browser_click', { element: 'Payment history tab', ref: 'e3' }), hook(NOTES, 'master', 'Bash', { command: 'rm -rf build && git push' })]);
+  is('...it is the session that asks, not its worker, nor the lead of another project', ['runs', 'runs'], [hook(NOTES, 'notes-worker', ...BUY), hook('cf-acme-api', 'master', ...BUY)]);
+  is('...where the check cannot run it asks, rather than pay unasked', 'ask: This session is a ghost, and whether this spends money could not be checked.', hook(NOTES, 'master', ...BUY, { PATH: BARE }));
+  const TGM = path.join(FLEET, `${NOTES}.master.telegram`);
+  fs.writeFileSync(TGM, `${path.join(tmp, 'tg')}\n`);
+  is('...and a turn from Telegram that may not run it is refused as before, not asked about', 'refused 2', hook(NOTES, 'master', ...BUY));
+  fs.rmSync(TGM);
+  fs.writeFileSync(path.join(GH, '.ghostfleet-lang'), 'es\n');
+  is('...in the owner\'s language', 'ask: Esto gasta dinero. Notes es un ghost, así que se te pregunta cada vez.', hook(NOTES, 'master', ...BUY));
+  fs.rmSync(path.join(GH, '.ghostfleet-lang'));
 
   // ── names, and what is refused ──────────────────────────────────────────────────────────────
   const say = async (verb, body) => { const r = await api('POST', `/api/ghosts/${verb}`, body); return [r.status, r.json?.text]; };
@@ -224,6 +258,7 @@ try {
   is('a worker is not offered, and is refused by name', 400, (await say('link', { project: 'acme-api', session: 'api-fix', name: 'Api' }))[0]);
   is('the same session is not two ghosts, and a name is new to ghosts and sessions alike', [[409, 'that session is a ghost already: Notes'], 400, 400],
      [await say('link', { project: 'acme-notes', name: 'Again' }), (await say('link', { project: 'acme-api', name: 'Steady Heron' }))[0], (await say('link', { project: 'acme-api', name: 'Notes' }))[0]]);
+  is('...and a ghost there already is not renamed to it either', [400, 'Steady Heron'], [(await say('edit', { slug: 'steady-heron', patch: { name: 'Notes' } }))[0], json(path.join(GH, 'steady-heron/.ghost.json')).name]);
   is('...and it is not offered again', ['acme-api'], (await api('GET', '/api/ghosts/sessions')).json.sessions.map(s => s.project));
   is('its name, colour and line change, and its address does not', [200, ['notes', 'My Notes', 'red', 'Keeps my notes and dates']],
      [(await say('link-edit', { slug: 'notes', patch: { name: 'My Notes', color: 'red' } }))[0], (({ slug, name, color, about }) => [slug, name, color, about])(await row('notes') || {})]);
@@ -249,6 +284,7 @@ try {
   await sleep(400);
   is('...THE SESSION DOES NOT NOTICE THAT EITHER', [], moved(p1, photo()));
   is('...the four senders reach it with the same words', before, await reached());
+  is('...and it pays without being asked, as it did', 'runs', hook(NOTES, 'master', ...BUY));
   is('...and it can become one again', 200, (await say('link', { project: 'acme-notes', name: 'Notes' }))[0]);
 
   // ── closed ──────────────────────────────────────────────────────────────────────────────────
@@ -269,6 +305,18 @@ try {
   is('asleep, lost, exited and a word nobody knows are each said as what they are, never as the word itself', [['asleep', 'ready'], ['lost', 'ready'], ['closed', 'ready'], ['unknown', 'unknown']],
      [await state(cards({ asleep: true })), await state(cards({ lost: true })), await state(cards({ exited: true })), await state(cards({ status: SECRET }))]);
   is('a fleet that could not be read is unknown, never closed', [['unknown', null], ['unknown', null]], [await state({ error: 'timed out' }), (await L.linkedRows({ where, list, grid: async () => { throw new Error('no'); } })).map(r => [r.status, r.card])[0]]);
+  const offers = async (k) => (await L.openLeads({ where: { ...where, home: tmp }, list, grid: async () => cards(k) })).length;
+  is('only a session that runs Claude Code is offered, since the asking is Claude Code\'s', [1, 1, 0], [await offers({ agent: 'claude' }), await offers({}), await offers({ agent: 'codex' })]);
+  is('...and another is refused by name, saying so', 'only a session that runs Claude Code can be a ghost', await L.link({ project: 'acme-notes', name: 'N' }, { where: { ...where, home: tmp }, list, grid: async () => cards({ agent: 'codex' }) }).then(() => 'made', x => x.message));
+  fs.writeFileSync(FILE, JSON.stringify({ ghost: { ...at, name: 'Ghost', project: 'acme-notes', sock: NOTES } }));
+  const born = await api('POST', '/api/ghosts/setup', { new: true });
+  is('a new ghost is not given the name of a session that is one', [200, 'Ghost 2', false], [born.status, born.json?.ghost?.name, fs.existsSync(path.join(GH, 'ghost'))]);
+  // The roster's own word on whether New ghost has a session to offer, from the status files alone.
+  const says = (sock, dir) => fs.writeFileSync(path.join(dir, `${sock}-hint.json`), JSON.stringify({ sock, slot: 'master', status: 'ready', ts: Math.floor(Date.now() / 1000) }));
+  says(NOTES, FLEET); says('cf-personal-billing-svc', PFLEET); fs.writeFileSync(path.join(FLEET, 'worker-hint.json'), JSON.stringify({ sock: 'cf-toolbox', slot: 'fix-build', status: 'ready', ts: 1 }));
+  const none = (await roster()).from_session ?? 'left out';
+  says('cf-acme-api', FLEET);
+  is('the list says there is a session to offer only when a lead of this profile that is no ghost has one', ['left out', true], [none, (await roster()).from_session]);
   const dir = path.join(GH, 'steady-heron'), ctx = GG.contextOf({ dir, home: GH, cwd: dir, ports: [String(port)] });
   const verdict = (tool, input, computer) => GG.decide(tool, input, GG.guardOf(null), ctx, { computer }).verdict;
   is('no ghost writes that file, with Use this computer on or off, as none writes the switches\'', Array(6).fill('deny'), [false, true].flatMap(on => [verdict('Write', { file_path: FILE, content: '{}' }, on), verdict('Bash', { command: `echo '{}' > ${FILE}` }, on), verdict('Bash', { command: 'rm ../.ghostfleet-sessions.json' }, on)]));

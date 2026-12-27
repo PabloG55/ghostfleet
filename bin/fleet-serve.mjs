@@ -6926,8 +6926,10 @@ function linkWhere() {
 const linkGrid = (t, opt) => gridJson(t, '', opt);
 async function withLinked(j) {
   try {
-    const rows = await links.linkedRows({ where: linkWhere(), list: shownToPhone(), grid: linkGrid, taken: j.ghosts.map(g => g.slug) });
-    return rows.length ? { ...j, ghosts: [...j.ghosts, ...rows] } : j;
+    const where = linkWhere(), list = shownToPhone();
+    const rows = await links.linkedRows({ where, list, grid: linkGrid, taken: j.ghosts.map(g => g.slug) });
+    // `from_session`: New ghost has a session to offer. Left out when it has none, as with the rows.
+    return { ...j, ...(rows.length ? { ghosts: [...j.ghosts, ...rows] } : {}), ...(links.mayOffer({ where, list, rows: scanFleet() }) ? { from_session: true } : {}) };
   } catch (e) { log(`ghosts: the sessions that are ghosts are left out of the list: ${e.message}`); return j; }
 }
 async function linkRoutes(p, req, body, c, ip, caller) {
