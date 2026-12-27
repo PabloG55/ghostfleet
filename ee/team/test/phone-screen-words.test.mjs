@@ -40,6 +40,9 @@ test('every added count string handles zero, one and two in both languages', con
     'phone.openStack': [['Open stack · 0', 'Open stack · 1', 'Open stack · 2'], ['Abrir grupo · 0', 'Abrir grupo · 1', 'Abrir grupo · 2']],
     'phone.stackCount': [['0 sessions · 0 selected', '1 session · 1 selected', '2 sessions · 2 selected'], ['0 sesiones · selección: 0', '1 sesión · selección: 1', '2 sesiones · selección: 2']],
     'phone.orgStopped': [['0 sessions are stopped', '1 session is stopped', '2 sessions are stopped'], ['0 sesiones están detenidas', '1 sesión está detenida', '2 sesiones están detenidas']],
+    'phone.run.left': [['0 not reviewed', '1 not reviewed', '2 not reviewed'], ['0 sin revisar', '1 sin revisar', '2 sin revisar']],
+    'phone.run.problem': [['0 problems', '1 problem', '2 problems'], ['0 problemas', '1 problema', '2 problemas']],
+    'phone.run.flagged': [['0 flagged', '1 flagged', '2 flagged'], ['0 con alerta', '1 con alerta', '2 con alerta']],
     'phone.auto.every.days': [['0 days', '1 day', '2 days'], ['0 días', '1 día', '2 días']],
     'phone.auto.err.maxSteps': [['0 steps at most', '1 step at most', '2 steps at most'], ['como mucho 0 pasos', 'como mucho 1 paso', 'como mucho 2 pasos']],
   };
@@ -80,8 +83,8 @@ test('a count beside a plural has its singular, or is never one', () => {
   // Shown from two up, or a fixed number, or one has a text of its own ('ghosts.every.hour', 'details.flagContainer').
   const NEVER_ONE = ['details.flagContainers', 'details.flagSimulators', 'ghosts.crashedN', 'ghosts.crashedSay', 'ghosts.every.days', 'ghosts.every.hours', 'ghosts.every.min',
     'project.reopenAllDone', 'project.reopenAllTitle', 'sess.maxFiles', 'state.d'];
-  // The word beside the number, or the one after it; 'min' is written the same for one, and 'más' and 'en' count nothing.
-  const plural = /\{(?:n|count)\} (?:(?!o |en )\p{L}+ )?(?!min\b|más|en )\p{L}+[sn](?!\p{L})/u;
+  // The word beside the number, or the one after it; 'min' is written the same for one, and 'más', 'en', 'sin' and 'con' count nothing.
+  const plural = /\{(?:n|count)\} (?:(?!o |en |sin |con )\p{L}+ )?(?!min\b|más|en |sin |con )\p{L}+[sn](?!\p{L})/u;
   const alone = Object.keys(es).filter(k => !k.endsWith('.one') && !((k + '.one') in es && (k + '.one') in en) && (plural.test(es[k]) || /\{(?:n|count)\} (?:\w+ )?\w+s\b/.test(en[k])));
   assert.deepEqual(alone.sort(), NEVER_ONE.sort());
 });
