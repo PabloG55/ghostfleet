@@ -184,6 +184,11 @@ if head -c 400 "$tr" 2>/dev/null | grep -q '"type":"session_meta"'; then
             text: ((.payload.content // [])
                    | if type == "string" then .
                      else (map(select(.type == "input_text" or .type == "output_text" or .type == "text") | .text) | join("\n")) end) }
+        # What fleet-send writes over a message that joins a running turn (its _lbl, and
+        # lib/know-recall.mjs JOIN_LABEL): the words under it are what was sent, and the
+        # chat knows its own message by them.
+        | if .role == "user" and (.text | type) == "string"
+          then .text |= sub("^\\s*(?<t>\\[telegram\\] )?\\[fleet\\] This message arrived while you were still working[^\n]*\n[ \t]*\n"; .t // "") else . end
         | select((.text | type) == "string" and (.text | test("[^[:space:]]")))
         | select((.role == "user" and (.text | test("^\\s*(<(environment_context|user_instructions|permissions instructions|turn_aborted|user_shell_command|collaboration_mode)[ >]|# AGENTS\\.md instructions)"))) | not)'
 else
@@ -206,13 +211,50 @@ else
   # the text: a pasted message that quotes one is still his. A fleet delivery (`origin.kind`
   # "plugin") is a real prompt — a lead's or the phone's — so it is kept. tool_result blocks
   # never get this far: a result is the pane's to show, and it is most of the file.
-  MSGS='select(.type=="assistant" or .type=="user")
+  #
+  # AND NOT EVERY MESSAGE OF THE OWNER'S IS A `type:"user"` LINE. One sent while a turn runs is
+  # read by that turn at its next step, and Claude files it as `type:"attachment"` with
+  # `attachment.type` "queued_command", the words in `prompt` (a string, or blocks) and who sent
+  # it in `origin.kind`. Read by line type alone, whatever he wrote to a WORKING session reached
+  # no phone and no browser, while his terminal showed it. So it is made a user line here, `mid`
+  # (it began no turn: the steps below), and goes through everything a user line does. Only what
+  # is somebody's words to this session: `human`, a delivery (`plugin`), and the older records
+  # that say no origin. `peer`, `task-notification` and any kind not known here is not his.
+  #
+  # AND NOT EVERYTHING THE AGENT SAYS IS A `text` BLOCK. What it says between two tool calls is
+  # a PROGRESS UPDATE, "written for the person who is watching the agent, and not reasoning"
+  # (platform.claude.com/docs/en/build-with-claude/thinking/progress-updates), and it comes as a
+  # `thinking` block. Private reasoning is a `thinking` block too, so the block's type says
+  # nothing, and neither does its having text: with display "summarized" both have text and
+  # "nothing tells them from reasoning". What does is the display the request asked for, which
+  # Claude Code writes on the record: with `thinkingDisplay` "updates", "every thinking block that
+  # has text is a progress update". That, exactly, and nothing else: a record with another value,
+  # or with none, shows no thinking at all. NEVER THE SIGNATURE, which names the kind today and is
+  # documented as opaque. Measured over 250 transcripts: 4246 blocks with text under "updates",
+  # every one an update, and 15878 of reasoning under it, every one empty.
+  #
+  # A LONG PASTE COMES BACK IN A WRAPPER, `<pasted_content id="…">`, and what the phone sends is a
+  # paste: past five lines or some seven hundred characters his own message was drawn between
+  # two tags he never wrote, and the chat could not know it for the one it had sent. The pair is
+  # taken off and its words kept; a tag that is only quoted has no partner and stays.
+  MSGS='select(.type=="assistant" or .type=="user"
+               or (.type=="attachment" and (.attachment | type)=="object" and .attachment.type=="queued_command"))
         | select((.isSidechain // false) | not)
         | select((.isMeta // false) | not)
+        | if .type != "attachment" then . else
+            select((.attachment.isMeta // false) | not)
+            | select((.attachment.commandMode // "prompt") == "prompt")
+            | select((.attachment.origin.kind // "human") | . == "human" or . == "plugin")
+            | .type = "user" | .mid = true | .message = { role: "user", content: .attachment.prompt } end
+        | (.thinkingDisplay == "updates") as $updates
         | ((.timestamp // "") | if . == "" then 0
              else (sub("\\.[0-9]+Z$";"Z") | fromdateiso8601? // 0) end) as $ts
+        | (.type == "assistant" and $updates and ((.message.content // []) | type) == "array"
+             and (.message.content | any(.type == "text") | not)) as $progress
         | ((.message.content // []) | if type == "string" then .
-             else (map(select(.type == "text") | .text) | join("\n")) end) as $text
+             else (map(if .type == "text" then .text
+                       elif $updates and .type == "thinking" and ((.thinking // "") | test("[^[:space:]]")) then .thinking
+                       else empty end) | join("\n")) end) as $text
         | ((.cwd // "") | tostring | sub("/+$"; "")) as $cwd
         | if (.isCompactSummary // false) then
             { ts: $ts, role: "compacted", text: "conversation compacted",
@@ -229,7 +271,10 @@ else
             # `end`: the reply that closed its turn (the model stopped on its own, not to call a
             # tool). Every record of one reply carries the stop_reason of that reply, so the text
             # record of the answer has it. Read below for the steps of the chat, and taken off there.
+            # `progress`: said on the way, not the answer. The chat draws it like anything the agent
+            # says; a ghost whose check-in found nothing has to tell the two apart.
             ({ ts: $ts, role: (.message.role // .type), text: $text }
+             + (if $progress then { progress: true } else {} end)
              + (if (.message.stop_reason // "") == "end_turn" or (.message.stop_reason // "") == "stop_sequence"
                 then { end: true } else {} end)),
             ((.message.content // []) | if type == "array" then .[] else empty end
@@ -243,26 +288,41 @@ else
              | { ts: $ts, role: "tool", text: (.name // "tool"), use: true,
                  detail: ((.input // {}) | (.description // .command // .file_path // .path // .pattern
                           // .url // .query // .skill // .prompt // .subject // "")
-                          | tostring | gsub("\\s+"; " ") | .[0:160]),
+                          # Cut first: 160 characters are kept, and a gsub over the whole of a call that
+                          # writes a file was most of what a read cost.
+                          | tostring | .[0:2000] | gsub("\\s+"; " ") | .[0:160]),
                  arg: ((.input // {}) | if type == "object" then
                          (.command // .file_path // .notebook_path // .path // .pattern // .url // .query
                           // .skill // .description // .prompt // .subject // ([.[] | strings] | first) // "")
                        else "" end
-                       | tostring | sub("^\\s+"; "") | split("\n") | (.[0] // "") | gsub("\\s+"; " ")
+                       | tostring | sub("^\\s+"; "") | split("\n") | (.[0] // "") | .[0:2000] | gsub("\\s+"; " ")
                        | if $cwd != "" and startswith($cwd + "/") then .[($cwd | length) + 1:] else . end
                        | if length > 80 then .[0:79] + "…" else . end) })
-          else { ts: $ts, role: (.message.role // .type), text: $text } end
+          else { ts: $ts, role: (.message.role // .type),
+                 text: (if ($text | type) == "string" and ($text | contains("<pasted_content")) then
+                          ($text | gsub("<pasted_content id=\"(?<i>[^\"]*)\">\n?(?<b>[\\s\\S]*?)\n?</pasted_content id=\"\\k<i>\">"; .b))
+                        else $text end) }
+               + (if .mid then { mid: true } else {} end) end
         | select(.role == "tool" or ((.text | type) == "string" and (.text | test("[^[:space:]]"))))
         | select((.role == "user" and (.text | test("^\\s*(<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook|system-reminder)>|Caveat: The messages below were generated|\\[Request interrupted by user)"))) | not)'
 fi
 
-# The WINDOW. 600 lines is what the default path has always read, and --json keeps a
-# bound of its own kind for the same reason: the largest transcript measured here is
-# 46 MB, and a phone asking for twenty messages must not make anybody read all of it.
-# `total` is the count INSIDE this window, and `window_truncated` says when the window
-# was the limit — a count presented as "the whole conversation" when it is not would be
-# the one thing a message list must not get wrong.
-TAIL_LINES=2000
+# The WINDOW, for --json: the end of the file and never all of it, because the largest transcript
+# measured here is 1.86 GB and a phone asking for twenty messages must not make anybody read it.
+# `total` is the count INSIDE this window, and `window_truncated` says when the window was the
+# limit — a count presented as "the whole conversation" when it is not would be the one thing a
+# message list must not get wrong.
+#   COUNTED IN WHAT MATTERS, in two ways, because most lines of a transcript say nothing to a
+# reader now: of the last 2000 lines of a busy one, 300 were the conversation, and the rest API
+# requests, routes, hook output and tool results. So those are taken out before jq parses them
+# (KEEP and RESULT: greps, wider than the filter above, which still decides), and the window
+# GROWS when a page comes to its start and the conversation does not: the reader scrolling up
+# used to be told that the conversation began there. The newest page is in the first size.
+#   KEEP is what a line must say to be one of ours, wherever in it; RESULT a turn whose content
+# OPENS with a tool result, in either order of its two keys. A line neither knows is kept.
+WINDOWS="3000 12000 48000"
+KEEP='"type" ?: ?"(assistant|user|queued_command|response_item)"'
+RESULT='"content" ?: ?\[ ?\{ ?("tool_use_id"|"type" ?: ?"tool_result")'
 if [ "$JSON" = 1 ]; then
   # ── THE STAMP: has anything this page is made of changed? ──────────────────
   # The phone's open chat asks for the same page every few seconds and nearly every answer
@@ -280,14 +340,25 @@ if [ "$JSON" = 1 ]; then
     jq -n --arg s "$SESSION" --arg stamp "$stamp" '{session:$s, unchanged:true, stamp:$stamp}'
     exit 0
   fi
-  lines="$(wc -l < "$tr" 2>/dev/null | tr -d ' ')"
-  trunc=false; [ "${lines:-0}" -gt "$TAIL_LINES" ] && trunc=true
   # role + timestamp per message, both halves of the conversation, tool results excluded:
   # a screen of tool_result blocks is not a conversation, and `content` is a plain string
   # on some user turns and an array on the rest.
-  tail -n "$TAIL_LINES" "$tr" \
+  #   Whether there is more than the window is asked of the START of the file, one line past the
+  # window and no further. It was `wc -l` over all of it: 1.1 s of a 1.3 s read, on 1.86 GB, for a
+  # yes or no. Beside the pipe rather than before it, so it costs no time of its own.
+  page() {
+    tail -n "$1" "$tr" | LC_ALL=C grep -avE "$RESULT" | LC_ALL=C grep -aE "$KEEP" \
     | jq -c "$MSGS" 2>/dev/null \
-    | jq -s --argjson limit "$LIMIT" --arg before "$BEFORE" --arg s "$SESSION" --argjson trunc "$trunc" --arg stamp "$stamp" '
+    | jq -s --argjson limit "$LIMIT" --arg before "$BEFORE" --arg s "$SESSION" --arg stamp "$stamp" \
+         --argjson window "$1" --slurpfile upto <(head -n "$(( $1 + 1 ))" "$tr" | wc -l) '
+        ($upto[0] > $window) as $trunc
+        # TIME NEVER GOES BACK DOWN THE PAGE. A message stands where the session READ it, as in the
+        # terminal and in the file, and its time is when it was SENT, so one sent while the agent
+        # was writing is older than the line above it (6 to 59 s in fourteen of fourteen, and
+        # some deliveries by a second). Everything that pages, or looks for a message, goes by time,
+        # so such a line takes the time of the one above it: the least that keeps both the order and
+        # the clock.
+        | reduce .[] as $m ({ t: 0, all: [] }; .t = ([.t, $m.ts] | max) | .t as $t | .all += [$m | .ts = $t]) | .all |
         # A TURN SAYS WHAT IT DID, STEP BY STEP: the chat draws "8 steps" on its answer and,
         # while it works, the step it is on (web/ui/steps.js words them). A STEP is one call
         # the agent made (`use`); a subagent is one call, and thinking is none. A TURN runs
@@ -309,7 +380,10 @@ if [ "$JSON" = 1 ]; then
           else . end
           | .steps = [] | .ans = null;
         (reduce .[] as $m ({ out: [], steps: [], ans: null, open: false };
-          if $m.role == "user" or ($m.role == "tool" and ($m.use | not)) then close(false) | .open = true | .out += [$m]
+          # One read BY the running turn began none: its steps go on being counted, and the answer
+          # that closes it has them all.
+          if $m.mid and .open then .out += [$m | del(.mid)]
+          elif $m.role == "user" or ($m.role == "tool" and ($m.use | not)) then close(false) | .open = true | .out += [$m | del(.mid)]
           elif $m.role == "tool" then .steps += [{ tool: $m.text, arg: ($m.arg // "") }] | .open = true | .out += [$m]
           elif $m.role == "assistant" then
             .ans = (.out | length) | .out += [$m | del(.end)]
@@ -329,13 +403,23 @@ if [ "$JSON" = 1 ]; then
         | map(if .role == "tools" then .text = ((.tools | length | tostring) + (if (.tools | length) == 1 then " tool call" else " tool calls" end)) else . end)
         | . as $all
         | ($all | length) as $total
-        | (if $before == "" then $total
-           else ([ $all | to_entries[] | select((.value.ts | tostring) == $before) | .key ] | first // $total)
-           end) as $end
-        | (if $end - $limit < 0 then 0 else $end - $limit end) as $start
+        # A PAGE IS CUT BETWEEN TWO SECONDS, never inside one. Its cursor is a time, and the page above
+        # ends at the first message of that time: a page that began at the second of two messages
+        # sharing one left the first in neither. So it takes its first second whole, which makes it
+        # a message or two longer. And a cursor older than the window finds nothing, rather than
+        # the newest page a second time.
+        | ($before | tonumber? // null) as $b
+        | (if $b == null then $total else ([ range($total) | select($all[.].ts >= $b) ] | first // $total) end) as $end
+        | ([$end - $limit, 0] | max | until(. == 0 or $all[. - 1].ts < $all[.].ts; . - 1)) as $start
         | { session: $s, total: $total, window_truncated: $trunc, stamp: $stamp, live: $live,
             messages: $all[$start:$end],
             next_before: (if $start > 0 then ($all[$start].ts | tostring) else null end) }'
+  }
+  for w in $WINDOWS; do
+    out="$(page "$w")"
+    case "$out" in *'"window_truncated": true'*'"next_before": null'*) ;; *) break ;; esac
+  done
+  printf '%s\n' "$out"
   exit 0
 fi
 

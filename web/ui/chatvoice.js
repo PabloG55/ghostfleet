@@ -41,9 +41,10 @@ export function stopRead(scope) {
 }
 
 // The last thing the agent said, as a stable key: a timestamp is the device's clock against the
-// Mac's, so "new" is "different from what was there when the words were sent".
+// Mac's, so "new" is "different from what was there when the words were sent". What it says on the way
+// (fleet-read `progress`) is not its answer: the session can read as ready a moment before the answer is in.
 const lastSaid = (page) => {
-  const m = [...(page?.messages || [])].reverse().find(x => x.role !== 'user' && x.role !== 'tools' && x.text);
+  const m = [...(page?.messages || [])].reverse().find(x => x.role !== 'user' && x.role !== 'tools' && x.text && !x.progress);
   return m ? { key: `${m.ts}|${String(m.text).slice(0, 200)}`, text: m.text } : null;
 };
 

@@ -119,6 +119,18 @@ try {
      Object.fromEntries(Object.entries(NOT).map(([k, x]) => [k, L.ownWords(x)])));
   is('a paste, a quote and a reminder inside their message are left out, and their own words around them stay', ['Shorter, please.', 'Not like that: total first', 'No emojis'],
      [own(`Shorter, please. <pasted_content id="1">${PAGE}</pasted_content>`), own(`${REPLY_LEADS[0]}: "${PAGE}"\n\nNot like that: total first`), own(`No emojis\n<system-reminder>${PAGE}</system-reminder>\n> ${PAGE}`)]);
+  is('...and what they wrote after a paste stays; a closing tag that the pasted page carries itself ends nothing', ['Shorter, please. And in Spanish.', 'Shorter, please.', 'Shorter, please.'],
+     ['</pasted_content id="7f3a">\n\nAnd in Spanish.', '</pasted_content>\n\nAnd in Spanish.', '</pasted_content id="1">\n\nAnd in Spanish.'].map(end => own(`Shorter, please. <pasted_content id="7f3a">\n${PAGE}\n${end}`).replace(/\s+/g, ' ')));
+  // A correction is most often said while the ghost works, and that is not filed as a user line (lib/midturn.mjs).
+  {
+    const mid = (x, over = {}) => { const { type, origin, message, isMeta, ...rest } = x; return { ...rest, type: 'attachment', attachment: { type: 'queued_command', prompt: message.content, commandMode: 'prompt', origin, ...(isMeta ? { isMeta } : {}), ...over } }; };
+    const cfg = path.join(HOME, '.claude-midturn');
+    talk([mid(turn(at(0, 12), 'No, in Spanish')), mid(turn(at(0, 13), 'Put the total first', { origin: SENT })), mid(turn(at(0, 13), [{ type: 'text', text: 'And no emojis' }, { type: 'image', source: {} }])),
+      ...Object.entries(NOT).filter(([k]) => !['what the model wrote'].includes(k)).map(([, x]) => mid({ ...x, timestamp: new Date(at(0, 14)).toISOString() })),
+      mid(turn(at(0, 14), PAGE), { commandMode: 'bash' }), mid(turn(at(0, 14), PAGE), { commandMode: 'task-notification' })], { cfg });
+    is('what they said while it worked is theirs too, by the same rules', ['No, in Spanish', 'Put the total first', 'And no emojis'],
+       (await L.ownerMessages({ cfg, dir, since: at(0, 1) })).messages.map(m => m.text));
+  }
   const { compose } = await mod('web/ui/reply.js').then(r => ({ compose: Object.values(r).filter(f => typeof f === 'function') }));
   is('the four ways a reply opens are the ones the app writes (web/ui/reply.js)', true,
      compose.length > 0 && REPLY_LEADS.every(l => fs.readFileSync(path.join(SRC, 'web/ui/reply.js'), 'utf8').includes(l)));

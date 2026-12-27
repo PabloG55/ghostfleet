@@ -404,7 +404,7 @@ function dropKeyboard(e) {
 // `onSteps(steps)` opens one answer's steps (StepsSheet), from the "N steps" link on it.
 // `onReply(message, k, who)` starts a reply to one message (SessionView's strip; reply.js): `k` is
 // its row, `who` the name it is drawn under.
-function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, onRetry, onView,
+function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, busy = false, onRetry, onView,
                speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null, openAt = null, onOpened = null }) {
   const author = useSlot('author');
   const reading = useReading();
@@ -438,7 +438,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   // message is in a ghost's chat: a string is one centred line in place of it (a routine that ran,
   // another ghost's request), null leaves it out (a note to the ghost, a check-in that found
   // nothing, and the HEARTBEAT_OK under it), and undefined draws it as it is. `next` is the message
-  // after it, tool rows aside, which is how a check-in knows it found nothing.
+  // after it, tool rows and what the agent says on the way aside (fleet-read `progress`), which is
+  // how a check-in, and what was said during it, know that it found nothing.
   const events = new Map();
   if (eventOf) {
     const all = keyed(msgs);
@@ -448,13 +449,13 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       if (m.role === 'tools') continue;
       const e = eventOf(m, next);
       if (e !== undefined) events.set(k, e);
-      next = m;
+      if (!m.progress) next = m;
     }
   }
   // Every message is matched against what the owner sent (the outbox, outbox.js); only the ones
   // drawn are `rows`.
   const all = keyed(msgs);
-  const { waiting, confirmed, alias } = reconcile(boxKey, all, queued);
+  const { waiting, confirmed, alias, over } = reconcile(boxKey, all, queued, busy);
   useLayoutEffect(() => { settle(boxKey, confirmed); });
   // Where the server's copy confirmed a message of ours, it keeps that message's key.
   const keyOf = (k) => alias.get(k) || k;
@@ -629,7 +630,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
       box.removeEventListener('touchcancel', end);
     };
   }, [!!onReply]);
-  const pend = hideMsg ? queued.filter(q => !hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })) : queued;
+  const queueKey = (q) => `q:${q.at}:${String(q.text || '').replace(/\s+/g, ' ').trim()}`;
+  const pend = queued.filter(q => !over.has(queueKey(q)) && !(hideMsg && hideMsg({ role: 'user', text: q.text, ts: Date.now() / 1000 })));
   // A card older than the first message drawn belongs on a page not loaded yet, until there is none.
   // The one the chat was opened at is drawn whatever page it is on: above the oldest message here is
   // where it was asked, and the pages between go in under it as they are read.
@@ -701,19 +703,10 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   const liveTurn = ship === 'on' || ship === 'wait';
   const live = liveLine(page.live, simple, waiting.some(it => !it.into));
   const line = simple && live.n && !live.label.endsWith('…') ? { ...live, label: `${live.label}…` } : live;
-  // ONE TYPED INTO A RUNNING TURN is read by the agent at its next step and may never come back as
-  // a message of the owner's. It stays after what the chat held when the server took it, so the
-  // answer that follows goes below it, as it would have for the server's own copy. Anchored to a
-  // row that is drawn: a ghost's tool rows are not.
-  const anchors = useRef(new Map());
-  const tail = rows.length ? keyOf(rows[rows.length - 1][0]) : '';
-  const after = new Map(), atEnd = [];
-  for (const it of waiting) {
-    if (it.into && !anchors.current.has(it.id)) anchors.current.set(it.id, tail);
-    const a = anchors.current.get(it.id);
-    if (a && a !== tail && rows.some(([k]) => keyOf(k) === a)) after.set(a, [...(after.get(a) || []), it]);
-    else atEnd.push(it);
-  }
+  // WHAT IS NOT IN THE TRANSCRIPT YET STANDS AT THE END (`waiting`, drawn last), one typed into a running turn
+  // too: the agent has not read it, so all it has said came before. It is written down where it was read, and there
+  // the server's copy takes over the bubble; what is said after goes under it. It used to be held after the row that
+  // was last when the server took it, which is an older one whenever the page is a read behind.
   const lastItem = items[items.length - 1];
   const last = !lastItem ? '' : lastItem.card ? `card:${lastItem.card.key}:${lastItem.card.rev || ''}` : lastItem.k;
   // The cards that take an answer here are told each time what is around them may have moved them
@@ -890,19 +883,17 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
             <div class="bubble">{m.role === 'user' ? ownWords(m.text, `plain${wasNote(keyOf(k)) ? ' note-words' : ''}`, onView, onReply ? quoteAt(posOf.get(k)) : null) : <Markdown text={m.text} />}</div>
           </div>
         );
-        const own = after.get(keyOf(k));
-        return own ? [row, ...own.map(it => mine(it, who, onRetry, onView, !simple, rx))] : [row];
+        return [row];
       }).flat(),
       ...pend.map((q, i) => {
-        const k = `q:${q.at}:${String(q.text || '').replace(/\s+/g, ' ').trim()}`;
         return (
-          <div key={alias.get(k) || `q${i}`} class="msg me pending">
+          <div key={alias.get(queueKey(q)) || `q${i}`} class="msg me pending">
             <div class="who">{t('sess.queuedMsg')}{simple ? null : <span class="read-btn hold" aria-hidden="true"><Icon name="play" /></span>}</div>
             <div class="bubble">{ownWords(q.text, 'plain', onView, rx ? rx.quote : null)}</div>
           </div>
         );
       }),
-      ...atEnd.map(it => mine(it, who, onRetry, onView, !simple, rx))]}
+      ...waiting.map(it => mine(it, who, onRetry, onView, !simple, rx))]}
       <Thinking ship={ship} line={line} onGone={() => setShip(v => v === 'leaving' ? 'off' : v)} />
     </div>
     </Around.Provider>
@@ -1735,7 +1726,7 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         // a skeleton and back would be the jump a person reading it sees.
         ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
-                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} onRetry={resend} onView={setViewing}
+                    onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} busy={['working', 'starting', 'need-you'].includes(st)} onRetry={resend} onView={setViewing}
                     speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} openAt={openAt} onOpened={onOpened} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 

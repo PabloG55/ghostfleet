@@ -50,6 +50,19 @@ could run a command nobody had read. A scheduled message now waits until you hav
 card goes on showing it, so you can still cancel it, and the same words scheduled five times go in once. A message
 sent to codex goes to its queue, and one to opencode, agy or cursor is refused with what they ask.
 
+**The chat shows what you write to a session while it works, and what it says on the way.** Neither reached the phone
+or the browser, though the terminal showed both. A message sent in the middle of a turn waits at the end of the chat
+until the session reads it, however long the step it is on, and then stands where it was read, as in the terminal: it
+no longer disappears, shows twice or changes places. The short notes Claude writes between two steps are in the chat
+too. Its private reasoning is not: only what is marked as written for you is shown. Your own long messages no longer
+come back between two `pasted_content` tags. Scrolling up a long conversation goes on past where it used to say the
+conversation began, and no longer leaves out one of two messages from the same second. And a chat over a very long
+conversation opens faster: a read of one of 1.8 GB took 1.4 seconds and takes 0.2.
+
+What you say to a session mid-turn now counts in three other places that read only what starts a turn. A ghost learns
+from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
+open item you answered that way. And a session that changes agent takes those messages over with it.
+
 **A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
 usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
 worked for a message scheduled from the grid, so the session got both.
