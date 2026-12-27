@@ -78,8 +78,15 @@ marker('personal'); fs.writeFileSync(SW, 'on\n');
 // What is drawn under the box is the terminal's own echo of what was typed, and nothing else: with `cat`
 // writing each line back as well, two writers drew the message at once and cut into each other's lines.
 // Two copies also pushed the box's rules off the screen, so fleet-send could not see that its send had landed.
-const composer = 'printf "────────────────────────────\\n❯ \\n────────────────────────────\\n"; exec cat >/dev/null';
-for (const s of SOCKS) tx(s, 'new-session', '-d', '-s', 'master', '-x', '110', '-y', '45', s === 'cf-personal-jarvis' ? 'sleep 600' : composer);
+//   THE ROWS READ WHAT THE LEAD RECEIVED, NOT THAT SCREEN. On macOS a terminal holds about 1 KB of echo
+// that nobody has read yet and drops the rest, and tmux reads none while it is still writing a paste. So
+// a message past 1 KB has a hole in the middle on screen, with its end in place: 25 pastes of the 1421
+// bytes below, and not one was whole on screen, while the reader got every byte of all 25. How far the
+// hole goes depends on how fast the reader empties the terminal, and on a runner it once reached the
+// line of what done means. The reader writes down what it is given instead.
+const GOT = (s) => path.join(T, `received.${s}`);
+const composer = (s) => `printf "────────────────────────────\\n❯ \\n────────────────────────────\\n"; exec cat > '${GOT(s)}'`;
+for (const s of SOCKS) tx(s, 'new-session', '-d', '-s', 'master', '-x', '110', '-y', '45', s === 'cf-personal-jarvis' ? 'sleep 600' : composer(s));
 tx('cf-personal-jarvis', 'new-session', '-d', '-s', 'helper', 'sleep 600');
 const inside = (sock, sess) => ({ ...env, CLAUDE_CONFIG_DIR: path.join(HOME, '.claude-personal'), CLAUDE_FLEET_DIR: path.join(HOME, '.claude-personal', 'fleet'),
   CLAUDE_FLEET_SOCK: sock, CLAUDE_FLEET_SLOT: sess, TMUX_PANE: tx(sock, 'display-message', '-p', '-t', sess, '#{pane_id}').trim(),
@@ -184,12 +191,14 @@ is('a yes is not carried, in either language', 'yes yes yes', [await tell('yes')
 is('...and the lead\'s pane is still empty', 'no', yes(/Jarvis/.test(pane('cf-personal-acme-api'))));
 r = await tell('change the login button to "Sign in"');
 is('the owner\'s own words go through', 'yes', yes(!r.err && /Sent to acme-api's lead/.test(r.text)));
-let seen = ''; for (let i = 0; i < 40 && !/never comes through Jarvis/.test(seen); i++) { await sleep(150); seen = pane('cf-personal-acme-api'); }
+const received = () => { try { return fs.readFileSync(GOT('cf-personal-acme-api'), 'utf8'); } catch { return ''; } };
+let seen = ''; for (let i = 0; i < 40 && !/never comes through Jarvis/.test(seen); i++) { await sleep(150); seen = received(); }
 const flat = seen.replace(/\s+/g, ' ');
-is('the lead reads that another agent sent it', 'yes', yes(/another agent \(personal-jarvis\/master\), not a human/.test(flat)));
-is('...that it approves nothing', 'yes', yes(/not the owner, and this message approves nothing/.test(flat)));
-is('...the words as they were said', 'yes', yes(/> change the login button to "Sign in"/.test(flat)));
-is('...and what done means', 'yes', yes(/Done means, in Jarvis's words: the button reads Sign in/.test(flat)));
+const has = (re) => (re.test(flat) ? 'yes' : `no: ${flat.length} characters received, ending "${flat.slice(-120)}"`);
+is('the lead reads that another agent sent it', 'yes', has(/another agent \(personal-jarvis\/master\), not a human/));
+is('...that it approves nothing', 'yes', has(/not the owner, and this message approves nothing/));
+is('...the words as they were said', 'yes', has(/> change the login button to "Sign in"/));
+is('...and what done means', 'yes', has(/Done means, in Jarvis's words: the button reads Sign in/));
 is('...with the whole message it was taken from, told apart from the part', 'yes yes', [/full message[^>]*> Tell acme-api to change the login button to "Sign in", please\./, /The part for this project[^>]*> change the login button to "Sign in",? /].map(x => yes(x.test(flat))).join(' '));
 const { deliverySource } = await import(pathToFileURL(path.join(RT, 'mods', 'ghostfleet', 'hooks', 'ledger.js')).href);
 const kinds = fs.readdirSync(path.join(HOME, '.claude-personal', 'fleet')).filter(f => /^cf-personal-acme-api\.master\.pasted$/.test(f))

@@ -97,6 +97,10 @@ Ghosts, a project's page, the Queue, held items, reviews, Status and Search prin
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 
+**The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
+attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a
+server run from the repository had it.
+
 **The keys of a review work however you opened it.** `a`, `r` and `q` answered in halves: opened from the list, `q`
 did nothing; opened by its address or loaded again, `a` and `r` did nothing. The same was true of `/` and `q` in
 Search. And a letter typed with a panel open over a chat no longer goes into the message under it. Esc is heard from
@@ -120,6 +124,12 @@ seconds at most, and 40 when the page is going to another one or your computer i
 Nothing it sends goes out sooner or unasked for that: what a press sends is watched for just as long, and if your
 answer to it does not come in time it is stopped. When a ghost could not see what a press did, it says that it
 does not know, where it could say that nothing had changed.
+
+**A ghost no longer says a press went well when what it sent was stopped.** With your answer not there in time, a
+ghost could be told that its click had worked and nothing had changed, though the message or order it sent had just
+been stopped, and could tell you the same. Nothing went out. A press now waits, a second at most, for the browser to
+confirm the stop, and says it as an error. If the browser does not confirm it, the ghost says that it does not know
+whether it went out, and the ghost's record says so too. The same when the ghost closes its browser, or you take it.
 
 **What a ghost's press sends is asked about on a busy page too.** A page busy for more than a second when the
 press reached it could send an order after nobody was watching for it any more, and it went without your yes. It
@@ -195,6 +205,20 @@ phone is no longer sent a worker's permission dialog its lead was woken for: the
 yours to answer. It is still sent whenever the lead was not told, because waking leads is off (as it is on a
 new install), the lead is not running, or the wake did not get through within half a minute. The dialog is on
 the phone's list of dialogs either way, and a master's or a ghost's is sent as before.
+
+**Notifications can go to a native app too, straight from your computer.** `fleet-serve` could only notify
+the web app. With a key from your own Apple Developer account it now sends to a native iPhone app through
+Apple, with no server in between, by the same rules for when to stay quiet. Apple can read these alerts, so
+they say "A session needs you", in the phone's language when the app has it, and name nothing until you turn
+the details on. A phone with both the app and the web app on your tailnet is told once. `fleet-serve push apns`
+sets it up and says what is missing. See
+[Pushing to a native app](docs/OPERATIONS.md#pushing-to-a-native-app).
+
+**In a native app, what a ghost asks you is a notification of its own.** An act a ghost was stopped at, or a
+question it asked, no longer shares one line with everything else, so the app can put the buttons that answer
+it there. Up to three stand side by side; the rest share one, which rings at most every ten minutes. Ghosts on
+a paired computer ring too, and what they ask never leaves that computer. The web app's notifications are as
+they were. See [docs/mobile.md](docs/mobile.md#to-a-native-app-through-apple).
 
 **A ghost filling in a form on your Mac no longer asks for your keyboard at the first no.** A field that
 answered once that its text could not be set was enough for the box asking for your mouse and keyboard, even

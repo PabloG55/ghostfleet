@@ -3879,14 +3879,14 @@ if ! command -v node >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
   skip "the shared MCP server across an install" "node or jq is not installed"
 else
   SU="$(cd "$(mktemp -d)" && pwd -P)"
-  UH="$SU/h"; US="$SU/stub"; UF="$SU/job"; UCFG="$UH/.claude-personal"; UNODE="$(command -v node)"
-  mkdir -p "$US" "$UF" "$UCFG" "$UH/.local/bin" "$UH/.claude/local" "$UH/tools/fnm/v22/bin" "$UH/fnm_multishells" "$SU/passing"
+  UH="$SU/h"; USTUB="$SU/stub"; UF="$SU/job"; UCFG="$UH/.claude-personal"; UNODE="$(command -v node)"
+  mkdir -p "$USTUB" "$UF" "$UCFG" "$UH/.local/bin" "$UH/.claude/local" "$UH/tools/fnm/v22/bin" "$UH/fnm_multishells" "$SU/passing"
   ln -s "$UH/tools/fnm/v22" "$UH/fnm_multishells/101_202"
   for c in tmux git jq fleet-list; do printf '#!/bin/sh\n' > "$UH/.local/bin/$c"; done
   printf '#!/bin/sh\n' > "$UH/.claude/local/claude"; printf '#!/bin/sh\n' > "$UH/tools/fnm/v22/bin/npx"
   ln -s "$UNODE" "$UH/.local/bin/node"
   chmod +x "$UH/.local/bin/"* "$UH/.claude/local/claude" "$UH/tools/fnm/v22/bin/npx"
-  cat > "$US/launchctl" <<'STUB'
+  cat > "$USTUB/launchctl" <<'STUB'
 #!/bin/sh
 # A job is $FK/loaded. $FK/linger = how many `print`s still find it after a bootout;
 # $FK/refuse = how many bootstraps are refused; $FK/never = loaded, but nothing ever listens.
@@ -3910,17 +3910,17 @@ case "$1" in
 esac
 exit 0
 STUB
-  cat > "$US/systemctl" <<'STUB'
+  cat > "$USTUB/systemctl" <<'STUB'
 #!/bin/sh
 echo "$2" >> "$FK/calls"
 case "$2" in enable|restart) [ -f "$FK/never" ] || : > "$FK/up" ;; esac
 exit 0
 STUB
-  chmod +x "$US/launchctl" "$US/systemctl"
+  chmod +x "$USTUB/launchctl" "$USTUB/systemctl"
   # What a session puts in front of its PATH, two sessions' worth.
   upath() { printf '%s:' "$UCFG/rm-guard/$1" "$UCFG/rm-guard/$1" "$UCFG/plugins/cache/acme/toolbox/$1/bin" "$UH/.codex/tmp/$1" \
               "$SU/passing/$1" "$UH/w/acme-web/node_modules/.bin" . "$UH/fnm_multishells/101_202/bin"
-            printf '%s' "$US:$UH/.local/bin:$UH/.claude/local:/usr/bin:/bin"; }
+            printf '%s' "$USTUB:$UH/.local/bin:$UH/.claude/local:/usr/bin:/bin"; }
   # $1 session, $2 launchd|systemd, then the verb.
   ux() { local s="$1" m="$2"; shift 2
          env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
@@ -3938,7 +3938,7 @@ STUB
   for _ in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$UPORT/health" && break; sleep 0.1; done
   # Asked for by name before anything runs: without the stub first, these rows would be
   # talking to the machine's own launchd.
-  is "the launchctl these rows run is the stub" "$US/launchctl" "$(PATH="$(upath aaa)"; command -v launchctl)"
+  is "the launchctl these rows run is the stub" "$USTUB/launchctl" "$(PATH="$(upath aaa)"; command -v launchctl)"
 
   ureset; out="$(ux aaa launchd wire --config "$UCFG")"
   UPL="$(find "$SU/agents" -name '*.plist' 2>/dev/null)"
@@ -3947,7 +3947,7 @@ STUB
   is "another session's install writes the same unit" "same" "$(cmp -s "$SU/first.plist" "$UPL" && echo same || echo changed)"
   is "...and restarts nothing"                        "" "$(ucalls '^(bootout|bootstrap|kickstart)$')"
   UP_="$(sed -n 's/.*<key>PATH<\/key><string>\(.*\)<\/string>.*/\1/p' "$UPL")"
-  is "...its PATH holds nothing of either session"    "0" "$(tr ':' '\n' <<< "$UP_" | grep -cE "rm-guard|plugins|\.codex|/passing/|node_modules|multishells|^\.$|^$US\$" || true)"
+  is "...its PATH holds nothing of either session"    "0" "$(tr ':' '\n' <<< "$UP_" | grep -cE "rm-guard|plugins|\.codex|/passing/|node_modules|multishells|^\.$|^$USTUB\$" || true)"
   for c in node tmux git jq claude fleet-list npx; do
     is "...and still finds $c"                        "yes" "$(env PATH="$UP_" /bin/sh -c "command -v $c" >/dev/null 2>&1 && echo yes || echo no)"
   done
@@ -3992,7 +3992,7 @@ STUB
   uinst() { env -u TMUX -u CLAUDE_FLEET_SOCK -u CLAUDE_FLEET_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_MCP_DIR \
               HOME="$SU/i" XDG_CONFIG_HOME="$SU/i/.config" CLAUDE_FLEET_HOME="$SU/i/rt" CLAUDE_FLEET_BIN="$SU/i/bin" CLAUDE_FLEET_MCP_NO_CLI=1 \
               FK="$UF" CLAUDE_FLEET_MCP_SERVICE=launchd GHOSTFLEET_LAUNCH_AGENTS="$SU/iagents" CLAUDE_FLEET_MCP_START_MS=1500 \
-              PATH="$US:$SU/i/bin:$PATH" "$SU/src/install.sh" 2>&1; }
+              PATH="$USTUB:$SU/i/bin:$PATH" "$SU/src/install.sh" 2>&1; }
   out="$(uinst)"; rc=$?
   is "a plain install names the server that did not come up" "1" "$(grep -c "^! the shared MCP server for 'work' did not come up.*fleet-mcp ensure --profile work\$" <<< "$out" || true)"
   is "...and goes on to the end"                      "0" "$rc"
@@ -14636,6 +14636,36 @@ is "...or one written into a generated env file" "1" "$(printf "    printf 'W=%%
 is "...but not a counter's own increment"        "0" "$(printf 'ok() { %s=$((%s+1)); }\n' PASS PASS | ctr_borrow)"
 is "...nor a name that only ends in one"         "0" "$(printf '  %s_%s=1\n' STUB FAIL | ctr_borrow)"
 is "...nor one in a comment"                     "0" "$(printf '# %s=1 was the bug\n' NA | ctr_borrow)"
+# A NAME EVERY GROUP READS IS THE SAME CASE, and its loss is as quiet. One group kept its stub
+# directory in the separator's name (US, set at the top, which some seventy groups split their
+# records with). Every group after it split on a path, found no field, and counted 0 rows: one was
+# red beside that neighbour and green alone, and which neighbours a group has is the shard plan's to
+# say. Four names, no more: the separator, the checkout, the fixtures and the run's own directory.
+# Each is set once at the top and read by dozens of groups, and no group has a reason to change one.
+#   The first assignment in the file is the definition. A later one may repeat it, hand the name on
+# as it is (ROOT="$ROOT" node ...), or open a subshell of its own; `, NAME=` is javascript.
+shared_set() { awk -v names='US ROOT FIX TEST_RUNS' '
+  BEGIN { n = split(names, N, " ") }
+  /^[ \t]*#/ { next }
+  { for (i = 1; i <= n; i++) {
+      k = N[i] "="; rest = $0; before = ""
+      while ((p = index(rest, k)) > 0) {
+        before = before substr(rest, 1, p - 1); rest = substr(rest, p + length(k)); was = before; before = before k
+        if (was !~ /(^|[ \t;&|({])$/) continue
+        if (!(i in def)) { def[i] = rest; sub(/[ \t]+#.*$/, "", def[i]); continue }
+        sub(/[ \t]+$/, "", was); if (was ~ /[(,]$/) continue
+        if (index(rest, "\"$" N[i] "\"") == 1) continue
+        if (index(rest, def[i]) == 1 && substr(rest, length(def[i]) + 1, 1) ~ /^[ \t;)]?$/) continue
+        print NR ": " N[i] } } }' "$@"; }
+is "no group gives US, ROOT, FIX or TEST_RUNS another value" "" "$(shared_set "$ROOT/test/run.sh")"
+# ...and it sees one: the line that did it, after a definition, then the shapes that are fine.
+SHD="$(printf "%s=\$'\\\\x1f'\n" US)"
+is "...and the sweep would see one"              "2: US" "$(printf '%s\n  UH="$SU/h"; %s="$SU/stub"; UF="$SU/job"\n' "$SHD" US | shared_set)"
+is "...or the checkout's, at the head of a line" "2: ROOT" "$(printf '%s="$(pwd)"\n%s="$T/copy"\n' ROOT ROOT | shared_set)"
+is "...but not the same value again"             "" "$(printf '%s\n  %s; CFN=0\n' "$SHD" "$SHD" | shared_set)"
+is "...nor the name handed on, a subshell's own, or javascript" "" \
+   "$(printf '%s="$(pwd)"\n' ROOT FIX | cat - <(printf 'x="$(%s="$ROOT" node a.mjs)"; %s="$ROOT" node b.mjs\n"$(%s="$W/half"; mg)"\nconst S=argv[2], %s=argv[3];\n' ROOT ROOT ROOT FIX) | shared_set)"
+unset SHD
 # ── what made the suite green on a developer's Mac stays made ────────────────
 # A MERGE UNDID IT AND NOTHING SAID SO. A branch resolved against an old base put back the
 # version of three files from before a fix landed: the process-table read lost its buffer,
@@ -31988,6 +32018,66 @@ else
   skip "push workers switch" "node missing"
 fi
 
+# ── A NATIVE APP'S NOTIFICATIONS, THROUGH APPLE: nothing here can reach Apple ──
+# The protocol (lib/apns.mjs) against a stand-in this machine runs, an HTTP/2 server with TLS that
+# verifies the token with the public key and answers what Apple answers: 200, 400, 403, 410, 429,
+# 5xx, a connection dropped before and after the request, a stream refused, silence. Then the rules
+# with no network: which address a send may use, what a key file may be, what is a device token, and
+# the words, held equal to web/src/sw.js by reading them out of it.
+# Watched red by breaking lib/apns.mjs a line at a time until every row had gone red: a token made for each push, a DER signature, a push that may have arrived
+# sent again, a new apns-id on the retry, every 400 taken for a dead device, a refusal said each time,
+# the group's mode bits let through, a test run given Apple's address.
+group "push to a native app: what is asked of Apple, and what each answer does"
+if command -v node >/dev/null 2>&1; then
+  PN="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/apns-check.mjs" > "$PN/out" 2> "$PN/err"
+  is "apns-check ran"                 "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 124 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PN/err") $(tail -3 "$PN/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PN/out"
+  rm -rf "${PN:?}"
+else
+  skip "push to a native app" "node missing"
+fi
+
+# The daemon's half and the terminal's: a real fleet-serve on a throwaway HOME, the settings typed at
+# its command, a device subscribed behind the sign-in, and a session that needs the owner. The last
+# rows read every address the daemon and the command connected to (test/helpers/net-record.cjs) and
+# every file they wrote. Watched red the same way: a request's own bundle id kept, details on by default,
+# a refused key logged each time Apple is asked again, anybody's id opening a session, a dead device taking the others with it, both kinds told
+# on one phone, the key copied into the config, a device token in the log, a connection elsewhere.
+group "push to a native app: a real fleet-serve subscribes a device, tells it once, and names nothing"
+if command -v node >/dev/null 2>&1; then
+  PL="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/apns-live-check.mjs" > "$PL/out" 2> "$PL/err"
+  is "apns-live-check ran"            "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PL/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PL/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PL/err") $(tail -3 "$PL/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PL/out"
+  rm -rf "${PL:?}"
+else
+  skip "push to a native app, live" "node missing"
+fi
+
+# A ghost's held act or question is an alert of its own there. Two real, paired daemons, ghosts on both,
+# the app subscribed on one. The rules are rows of apns-check.mjs; here is what crosses the pairing, what
+# a tap finds, the browser told as before, a restart, and an alert Apple did not take.
+group "push to a native app: a ghost's request is an alert of its own, from here and from a paired machine"
+if command -v node >/dev/null 2>&1; then
+  PG="$(cd "$(mktemp -d)" && pwd -P)"
+  node "$ROOT/test/helpers/ghost-alerts-live-check.mjs" > "$PG/out" 2> "$PG/err"
+  is "ghost-alerts-live-check ran"    "0" "$?"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PG/out")" -ge 35 ] && echo yes || echo "no: $(wc -l < "$PG/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PG/err") $(tail -3 "$PG/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$PG/out"
+  rm -rf "${PG:?}"
+else
+  skip "push to a native app, ghosts" "node missing"
+fi
+
 # ── SINCE YOU LEFT: one card per absence on each surface, and one push for the absence ──
 # THE RULES AS A TABLE (test/helpers/since-check.mjs): the return rule, the presence file once per
 # absence and per surface, the card's order, window and links, and the daemon's push decision —
@@ -48298,13 +48388,21 @@ fi
 # only in its main frame (1), whatever that is called (1). And a write that went with its page said to be stopped (1),
 # one the browser was not holding never (1), and nothing of a browser that went kept (1).
 #   They run side by side, on the real clock: about 45 s, for the one that has to cross the 40.
+#   AND THE BROWSER'S ANSWER TO A STOP TAKES ITS TIME. A press at its limit waited one tick for it, so with the answer
+# 2 ms late the ghost was told that all went well. The first row about it was red only beside other work: these hold
+# that answer back instead. 24 of the 195 rows are red on the engine before. Taken out alone:
+# the wait at the limit (13), a stop with no answer taken for a stop (10), the stop asked under the press's own limit
+# (8), an unsure one not an error (7), kept from the owner's record (8) or lost from it as the ghost is told (8) or
+# after the press (2), an unsure one of a press that failed (1), a stop listed twice (14), one of the page the press
+# went to left open (2) or given a second more (1), the browser gone before its stops are heard of (5), those still
+# asked about then (1) or put down as held (2), the record with no end to it (1). The record's own words are in ghost-browser-guard-check.mjs (1).
 group "Ghosts: a press waits for nothing that has gone, and takes no silence for a yes"
 if command -v node >/dev/null 2>&1; then
   GPC="$(mktemp -d "$TEST_RUNS.$$.gpc.XXXXXX")"
   node "$ROOT/test/helpers/ghost-press-check.mjs" "$GPC" > "$GPC/rows" 2> "$GPC/err"
   is "press helper exits cleanly" "0" "$?"
   is "press helper: no errors" "" "$(cat "$GPC/err")"
-  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 172 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
+  is "press helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GPC/rows")" -ge 192 ] && echo yes || echo "no: $(wc -l < "$GPC/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

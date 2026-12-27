@@ -69,6 +69,8 @@ import { statusReport, mergeStatus, digestSoon } from '../lib/status.mjs';
 import { openStored } from '../lib/open-there.mjs';
 import * as SYL from '../lib/since-you-left.mjs';
 import * as PA from '../lib/permission-asks.mjs';
+import * as AP from '../lib/apns.mjs';
+import * as GA from '../lib/ghost-alerts.mjs';
 import { createAutomations } from '../lib/automations.mjs';
 import * as ghosts from '../lib/ghosts.mjs';
 import * as GV from '../lib/ghost-view.mjs';
@@ -104,6 +106,9 @@ const CONFIG = process.env.GHOSTFLEET_SERVE_CONFIG || path.join(CFG_HOME, 'serve
 // another process, and a file both processes write is a file one of them clobbers.
 const SESSIONS = path.join(path.dirname(CONFIG), 'serve-sessions.json');
 const AUDIT = process.env.GHOSTFLEET_SERVE_AUDIT || path.join(CFG_HOME, 'serve-audit.jsonl');
+// A native app's pushes (lib/apns.mjs): what Apple last said, and where a tap on each alert lands.
+const APNS_STATE = path.join(path.dirname(CONFIG), 'serve-apns.json');
+const PUSH_OPENS = path.join(path.dirname(CONFIG), 'serve-push-open.json');
 // THE UPDATE BUTTON (updateRoutes): bin/fleet-update's record of the run, and its output.
 const UPDATE_REPORT = path.join(CFG_HOME, 'update-job');
 const UPDATE_LOG = path.join(CFG_HOME, 'update.log');
@@ -147,9 +152,10 @@ const PUSH_DEFAULTS = {
   lead_grace: 30,         // a worker's dialog waits this long for its lead's wake to land (workers off)
   scan: 3,                // seconds between fleet-dir scans; only runs when something is subscribed
   ttl: 900,               // how long the push service may hold it for a phone that is off
-  max_per_client: 4,      // one phone, one PWA install, some slack — not a growth surface
+  max_per_client: 4,      // one phone, one PWA install, some slack — not a growth surface; of each kind
   subject: '',            // VAPID `sub`: a mailto:/https: the push service can complain to
   vapid: null,
+  apns: null,             // a native app: { key, key_id, team_id, bundle_id, environment, details } (lib/apns.mjs)
 };
 
 const DEFAULTS = {
@@ -2038,6 +2044,126 @@ function pushPost(sub, body) {
   });
 }
 
+// ── A NATIVE APP'S DEVICE: ONE MORE KIND OF SUBSCRIPTION (lib/apns.mjs, docs/mobile.md §9) ────
+// Kept on the client beside the browsers' (cl.push), so `revoke` ends it the same way, as
+// { kind: 'apns', endpoint: 'apns:<device token>', at, workers? }. The endpoint is the name every
+// rule here already keys a device by (the window, the workers switch, a dead one dropped), and no
+// browser can send one: endpointProblem takes https only. What is NOT in the record is the bundle id
+// and the environment. Those are the owner's, from serve.json, whatever a request says.
+const isApns = (s) => s.kind === 'apns';
+const apnsEndpoint = (token) => `apns:${String(token).toLowerCase()}`;
+const apnsToken = (s) => s.endpoint.slice('apns:'.length);
+const apnsNow = (c = loadConfig()) => AP.apnsSetup(c.push.apns);
+const apns = AP.createApns({ state: APNS_STATE });
+// ONE DEVICE THAT HOLDS BOTH KINDS IS TOLD ONCE, by the app. What says it is one device is the
+// address it subscribed from, when that is a tailnet address: a tailnet gives each device its own,
+// and WireGuard is what proves a request came from it. Nothing else here can say so. Not the
+// client: one passkey syncs to a phone and a tablet, and leaving the tablet out would be silence.
+// So a subscription made over localhost, a proxy or the relay has no `from`, neither has one made
+// before this was recorded, and such a pair is told twice, which docs/mobile.md says.
+export const deviceAddress = (ip) => (classifyAddr(ip).kind === 'tailnet' ? String(ip) : '');
+//   Returns the subscriptions to decide about, the app standing for the device with its browser
+// subscriptions behind it as `also`: they are told only when the app certainly was not. While Apple is
+// being left alone (`resting`) the browser speaks for the device instead, by the same rules.
+export function oneDevice(subs, resting = () => false) {
+  const app = new Map();
+  for (const s of subs) if (isApns(s) && s.from && !resting(s)) app.set(s.from, s);
+  const web = (s) => !isApns(s) && !!s.from;
+  const spoken = new Set(subs.filter(web).map(s => s.from));
+  return subs.filter(s => !(web(s) && app.has(s.from)) && !(isApns(s) && s.from && spoken.has(s.from) && !app.has(s.from)))
+             .map(s => (app.get(s.from) === s ? { ...s, also: subs.filter(x => web(x) && x.from === s.from) } : s));
+}
+// The devices a push can reach now. One that needs Apple counts only while the setup is good: with it
+// broken, the browser on the same phone goes on as if the app were not there. Said once per problem.
+let apnsSaid = '';
+function reachable(subs) {
+  if (!subs.some(isApns)) return subs;
+  const setup = apnsNow();
+  if (!setup.ok && setup.problem !== apnsSaid) log(`push: a native app cannot be sent to — ${setup.problem}`);
+  apnsSaid = setup.problem;
+  return oneDevice(setup.ok ? subs : subs.filter(s => !isApns(s)), s => apns.resting(setup, apnsToken(s)) > 0);
+}
+// WHERE A TAP ON AN ALERT LANDS. Apple carries an id and nothing else: random, and good for one
+// question to this server, GET /api/push/open, asked by the client it was sent to. The place stays
+// here, 0600, for a week: an alert can sit on a lock screen that long, and a daemon that restarts
+// under it (every deploy does) must still know it. Failing to write it down costs the place, not the push.
+const OPENS_KEEP = 7 * 86400, OPENS_MAX = 300;
+const readOpens = () => { try { const j = JSON.parse(fs.readFileSync(PUSH_OPENS, 'utf8')); return Array.isArray(j) ? j.filter(x => x && typeof x.id === 'string') : []; } catch { return []; } };
+export function openTarget(events, open = '') {
+  if (open) return { open };
+  const at = new Map(events.map(e => [`${e.sock}/${e.session}`, e]));
+  const [e] = at.values();
+  return at.size === 1 && e.project && e.session ? { open: 'session', project: e.project, session: e.session } : { open: 'home' };
+}
+function writeOpens(change) {
+  const tmp = `${PUSH_OPENS}.${process.pid}.tmp`;
+  try {
+    const all = change(readOpens().filter(x => now() - x.at < OPENS_KEEP)).slice(-OPENS_MAX);
+    fs.writeFileSync(tmp, JSON.stringify(all) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, PUSH_OPENS);
+    return true;
+  } catch (e) { log('push: could not write down where an alert opens:', e.message); return false; }
+}
+function openId(client, target) {
+  const id = rand(16);
+  return writeOpens(all => [...all, { id, client, at: now(), ...target }]) ? id : '';
+}
+// One alert to one device through Apple. The words come from the same payload a browser is sent, and
+// carry its names only when `push.apns.details` is on AND `push.detail` is not anonymous.
+//   `alert` is what one of a ghost's requests has of its own: its id, which is its collapse id too, its
+// buttons, and whether it makes a sound.
+async function apnsPost(s, payload, events, { force = false, alert = {} } = {}) {
+  const c = loadConfig(), setup = apnsNow(c), token = apnsToken(s);
+  const wait = force ? 0 : apns.resting(setup, token);
+  if (!setup.ok || wait) return { outcome: 'no', status: 0, reason: '', wait, ...(setup.ok ? { resting: true } : { why: setup.problem }) };
+  const words = AP.alertFor(payload, setup.details && c.push.detail !== 'anonymous');
+  const r = await apns.send(setup, token, {
+    body: AP.apnsBody(words, alert.id || openId(s.client, openTarget(events, payload.open)), alert),
+    ttl: Number(c.push.ttl) || 900, ...(alert.id ? { collapse: alert.id } : {}) }, { force });
+  if (r.dead) dropSub(s.endpoint, `Apple: HTTP ${r.status} ${r.reason}`);
+  return r;
+}
+export const apnsSays = (r) => (r.status ? `HTTP ${r.status}${r.reason ? ` ${r.reason}` : ''}` : r.why || 'not asked');
+
+// ONE PUSH TO ONE DEVICE, whichever kind it is, and what became of it: 'sent', 'maybe' (it went out
+// and nothing came back, so it may have arrived) or 'no'.
+async function pushTo(s, payload, events, tail = '', alert = {}) {
+  if (isApns(s)) {
+    const r = await apnsPost(s, payload, events, { alert });
+    if (r.outcome === 'sent') log(`push: -> ${s.client} (native app) kind=${payload.kind} n=${payload.n}${tail} id=${r.id}`);
+    else if (r.outcome === 'maybe') log(`push: ${s.client} (native app): ${r.why}; it may have arrived, so it is not sent again. id=${r.id}`);
+    // THE KEY'S OWN FAULT IS SAID ONCE, not at every push it stops: `fleet-serve push` goes on saying it.
+    else if (r.refused) { if (r.say) log(`push: Apple refuses to send — ${apnsSays(r)}: ${r.refused}. Not said again; fleet-serve push shows it`); }
+    else if (!r.resting && !r.dead) log(`push: ${s.client} (native app) ${r.status ? 'refused with ' : 'unreachable: '}${apnsSays(r)}${r.wait ? `; Apple is left alone for ${r.wait}s` : ''}`);
+    // Left alone is this device's own window, the one deviceSends reads: what is urgent waits it out.
+    if (r.wait) pushLastSent.set(s.endpoint, now() + r.wait - (loadConfig().push.debounce ?? 30));
+    return r.outcome;
+  }
+  let st;
+  try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
+  catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); return 'no'; }
+  if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); return 'no'; }
+  if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); return 'no'; }
+  if (st >= 200 && st < 300) {
+    // The one trace that a push happened. Without it, "my phone did not buzz" has
+    // nothing on the Mac to check it against — and this repo's recurring failure is
+    // the silent path, not the loud one. It names the kind and the count, never the
+    // session: a log file is a surface too.
+    log(`push: -> ${s.client} kind=${payload.kind} n=${payload.n}${tail}`);
+    return 'sent';
+  }
+  log(`push: ${s.client} refused with HTTP ${st}`);
+  return 'no';
+}
+// ...and to the DEVICE: the browser on the same phone is asked only when the app certainly was not
+// told. Returns the endpoints that were, or may have been, so their windows start.
+async function tell(s, payload, events, tail) {
+  if (await pushTo(s, payload, events, tail) !== 'no') return [s.endpoint];
+  const told = [];
+  for (const w of s.also || []) if (await pushTo(w, payload, events, tail) !== 'no') told.push(w.endpoint);
+  return told;
+}
+
 // EVERY KEY IS WRITTEN HERE, LITERALLY. Nothing is spread in from an event, so a field
 // that appears in a status file — a note, a message, a transcript path — has no route
 // into this object even if someone adds one to the hook tomorrow. That is Pablo's stated
@@ -2202,15 +2328,7 @@ async function sincePush(subs, c) {
   SYL.markPushed(now());
   sinceLook = 0;
   const payload = { v: 1, kind: 'since', n: card.waits, at: now() };
-  for (const s of subs) {
-    let st;
-    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
-    catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
-    if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
-    if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
-    if (st >= 200 && st < 300) { log(`push: -> ${s.client} kind=since n=${card.waits} (away ${Math.round(idle / 60)}m)`); continue; }
-    log(`push: ${s.client} refused with HTTP ${st}`);
-  }
+  for (const s of subs) await tell(s, payload, [], ` (away ${Math.round(idle / 60)}m)`);
 }
 
 // Which transitions are worth a phone buzzing. Both are Pablo's own words: "has an
@@ -2312,8 +2430,9 @@ export const pushDeviceId = (endpoint) => crypto.createHash('sha256').update(Str
 // hold until one can: they wait a window out instead of being stragglers it drops. Only while some
 // device has workers off, which is who they are for: with the last one switched on nobody will ever
 // take them, and holding them again was a release and a log line on every scan.
-export function deviceSends(subs, events, { now: t, debounce, last, worker }) {
-  const lists = subs.map(s => ({ s, events: events.filter(e => (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
+//   `takes` leaves out what this kind of device hears of in another way (tellRequests).
+export function deviceSends(subs, events, { now: t, debounce, last, worker, takes = () => true }) {
+  const lists = subs.map(s => ({ s, events: events.filter(e => takes(s, e) && (workersOn(s) ? !e.untold : !isWorkerEvent(e, worker))) }))
                     .filter(x => x.events.length);
   const due = lists.filter(x => t - (last.get(x.s.endpoint) || 0) >= debounce);
   const late = subs.every(workersOn) ? [] : events.filter(e => e.untold && !due.some(x => x.events.includes(e)));
@@ -2721,6 +2840,7 @@ export function pushResolved(ev, status) {
   // A ghost's held call is answered in its chat, and only that answers it: the turn that made the
   // call ended on it, so its session reads idle from the moment it was held.
   if (ev.ghostHold) return !ghostHoldLive.has(ev.ghostHold);
+  if (ev.ask) return !requestOpen(ev.ask);
   // ...and a crashed ghost only by being started or removed: its session is gone either way.
   if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
   // ...and one asking for a sign-in by being signed in, started or removed.
@@ -2754,7 +2874,7 @@ export function pushResolved(ev, status) {
 export function holdStep(held, { events, here, now: t, hold, readAt, status, place = 'the Mac' }) {
   const log = [], keep = [];
   let expired = 0, seen = 0;
-  const key = (e) => e.secret ? `secret/${e.id}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
+  const key = (e) => e.secret ? `secret/${e.id}` : e.ask ? `ask/${GA.keyOf(e.ask)}` : e.ghostHold ? `ghost/${e.ghostHold}` : e.ghostCrash ? `ghost-crash/${e.ghostCrash}` : e.orgStopped ? `org/${e.orgStopped}` : e.disk ? `disk/${e.disk}` : `${e.sock}/${e.session}`;
   // An `untold` copy is for other devices than its original, so it does not stand in for it here.
   const line = (e) => (e.untold ? `untold/${key(e)}` : key(e));
   const newer = new Set(events.map(line));
@@ -2886,6 +3006,8 @@ async function loginPushEvents() {
   const stopped = orgStoppedKept(shownToPhone()), silent = new Set();
   const low = lowDisks(shownToPhone());
   for (const { peer, r } of fan || []) if (r.status === 200) { stopped.push(...peerStopped(r.json, peer)); low.push(...peerDisk(r.json, peer)); } else silent.add(peer.key);
+  // What the ghosts there wait on their owner for, by the same rule about a machine that did not answer.
+  peerRequests = { silent, rows: (fan || []).flatMap(({ peer, r }) => (r.status === 200 ? GA.cleanRows(r.json?.ghosts, peer.key) : [])), hosts: (fan || []).map(f => f.peer.key) };
   return [...diskEventsFrom(low, diskPushed(), silent, { hosts: 1 + peers().peers.length, keep: keepDiskPushed }),
           ...loginEventsFrom(items, loginSeen, ghostSaidSignin(), { signinPane: ghosts.SIGNIN_PANE, ghostProject: ghosts.projectName() }),
           ...orgEventsFrom(stopped, orgSeen, silent)];
@@ -2966,23 +3088,91 @@ export function loginEventsFrom(items, seen, saidByGhost = new Set(), { signinPa
   return events;
 }
 
+// ── WHAT A GHOST ASKS OF HIM, ON A NATIVE APP (lib/ghost-alerts.mjs) ───────────────────────────
+// Each request is an alert of its own there, with its own buttons, from the ghosts of this machine and of
+// the machines paired with it: the app holds one computer at a time, and the ghost may run on the other.
+// A browser is sent what it always was, a held act of a ghost here, among everything else in its burst.
+let peerRequests = { rows: [], silent: new Set(), hosts: [] };
+let askHeld = [], askLater = 0, requestLive = new Set(), requestSilent = new Set();
+const requestLook = GA.createLook();
+const requestOpen = (r) => requestLive.has(GA.keyOf(r)) || requestSilent.has(r.host || '');
+const requestRecords = (s) => { const to = pushDeviceId(s.endpoint); return readOpens().filter(x => x.request && x.to === to); };
+// "on", not the address's @: a payload has no name with one in it (NAME_OK), and would leave this out.
+const requestEvent = (r) => ({ kind: 'needs-you', ask: r, sock: r.sock || '', session: r.ghost, project: r.host ? `${ghosts.projectName()} on ${r.host}` : ghosts.projectName() });
+function requestsNow() {
+  const silent = new Set(peerRequests.silent), rows = [...peerRequests.rows];
+  try {
+    const t = ghosts.ghostsProject();
+    if (t) rows.unshift(...GA.cleanRows(ghosts.openRequests(), '').map(r => ({ ...r, sock: t.sock })));
+  } catch { silent.add(''); }
+  requestLive = new Set(rows.map(GA.keyOf)); requestSilent = silent;
+  return { rows, silent, hosts: ['', ...peerRequests.hosts] };
+}
+const requestPlan = (s, news) => GA.plan(news, requestRecords(s), { now: now(), open: requestOpen, readAt: lastRead.get(s.client) || 0 });
+const editRequests = (recs, change) => writeOpens(all => all.map(x => (recs.some(k => k.id === x.id) ? { ...x, ...change } : x)));
+// The desk holds these as it holds everything (holdStep, with a list of its own), and so does an app that
+// asked for something a moment ago. What they do not have is the burst's window: they neither wait for it
+// nor use it up.
+async function tellRequests(apps, every, news, { c, kb, detail }) {
+  const step = holdStep(askHeld, { events: news.map(requestEvent), here: kb.here, now: now(), hold: Number(c.push.at_mac_hold) || 600,
+                                   readAt: Math.max(0, ...apps.map(s => lastRead.get(s.client) || 0)), status: () => undefined, place: kb.place });
+  for (const l of step.log) log(l.replace('push: ', "push: ghosts' requests: ") + (/ (held|released) \d+ —/.test(l) ? kb.why : ''));
+  askHeld = step.held;
+  for (const s of apps) {
+    const quiet = now() - (lastRead.get(s.client) || 0) < (c.push.quiet_after_poll ?? 30);
+    const plan = requestPlan(s, quiet ? [] : step.send.map(e => e.ask));
+    // Not now, for what is still to be said either; looked at again in a minute, not at every scan of a
+    // day at the desk.
+    if (kb.here || quiet) { if (plan.any) askLater = now() + 60; continue; }
+    const record = (r, more) => ({ id: rand(16), client: s.client, to: pushDeviceId(s.endpoint), at: now(), open: r.what, ghost: r.ghost, request: r.request, ...(r.host ? { host: r.host } : {}), ...more });
+    const own = plan.solo.map(r => record(r)), joined = plan.join.map(r => record(r, { group: true }));
+    if (own.length + joined.length) writeOpens(all => [...all, ...own, ...joined]);
+    for (const rec of [...plan.again, ...own]) {
+      const ev = requestEvent({ ...rec, what: rec.open }), one = pushPayload([ev], detail);
+      const said = await pushTo(s, { ...one, kind: rec.open }, [ev], '', { id: rec.id, category: rec.open === 'hold' ? 'n1' : 'n2' });
+      if (said !== 'no') { if (rec.failed) editRequests([rec], { failed: false }); continue; }
+      // APPLE CERTAINLY DID NOT TAKE IT. The browser on that phone is told of a held act here, as it would
+      // be without the app; anything else is tried again while it waits.
+      let told = false;
+      if (rec.open === 'hold' && !rec.host && !rec.failed) for (const w of every.filter(x => !isApns(x) && x.from && x.from === s.from)) {
+        // Not behind the app in this scan: it speaks for the phone already, and has the event in its burst.
+        if (!(s.also || []).some(x => x.endpoint === w.endpoint)) told = true;
+        else if (await pushTo(w, one, [ev]) !== 'no') { told = true; pushLastSent.set(w.endpoint, now()); }
+      }
+      editRequests([rec], { failed: !told, tried: now() });
+    }
+    if (!plan.tell) continue;
+    const rows = [...plan.group.filter(k => k.id), ...joined];
+    const said = await pushTo(s, pushPayload(rows.map(k => requestEvent({ ...k, what: k.open })), detail), [], plan.sound ? '' : ' (no sound)', { sound: plan.sound });
+    if (plan.sound) editRequests(rows, said === 'no' ? { tried: now() } : { heard: now() });
+  }
+}
+
 async function pushTick() {
   let c;
   try { c = loadConfig(); } catch { return; }
-  const subs = allSubs();
+  const every = allSubs(), subs = reachable(every);
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; return; }
-  for (const ep of [...pushLastSent.keys()]) if (!subs.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; watchFired.length = 0; requestLook.clear(); askHeld = []; return; }
+  for (const ep of [...pushLastSent.keys()]) if (!every.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
   // reappearing file quiet. One rule is one thing to get right.
   const rows = scanFleet(), names = sockProjects();
   const socks = new Set([...names.keys(), ...rows.map(r => r.sock)]);
   const asks = secretMetadata({ client: { id: subs[0].client } }).then(r => r.pending, () => []);
+  // A held act goes to a browser in its burst; an app has it from tellRequests below.
+  const held = ghostHoldEvents(), holds = subs.some(s => !isApns(s)) ? held : [];
   const fresh = [...pushEvents(rows), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen), ...await loginPushEvents(), ...watchFired.splice(0),
-                 ...ghostHoldEvents(), ...ghostCrashEvents(), ...ghostSigninEvents()];
+                 ...holds, ...ghostCrashEvents(), ...ghostSigninEvents()];
+  // Every app, one that Apple is being left alone for too: what it could not be told of waits for it.
+  const apps = apnsNow(c).ok ? every.filter(isApns).map(s => subs.find(x => x.endpoint === s.endpoint) || s) : [];
+  const asked = apps.length ? requestsNow() : null;
+  if (!asked) { requestLook.clear(); askHeld = []; }
+  const news = asked ? requestLook.next(asked.rows, { now: now(), ...asked }) : [];
+  const askDue = !!asked && (news.length > 0 || askHeld.length > 0 || (now() >= askLater && apps.some(s => requestPlan(s, []).any)));
   // Which socket the ghosts live on, once per tick and only if a device is filtering at all.
   const filtering = subs.some(s => !workersOn(s));
   let ghostSock = '';
@@ -3003,7 +3193,7 @@ async function pushTick() {
   fresh.sort((a, b) => Number(!!b.login) - Number(!!a.login));
   // Beside the events, never instead of them: the absence's one push is its own decision.
   try { await sincePush(subs, c); } catch (e) { log('push: since failed:', e.message); }
-  if (!fresh.length && !pushHeld.length) return;
+  if (!fresh.length && !pushHeld.length && !askDue) return;
   // AT THE KEYBOARD: what would have been sent is held instead, and what was held goes when
   // he leaves (see holdStep). Read only when there is something to decide, and once per tick.
   // The keys keep their at_mac_ names: they are in owners' serve.json files, and on a host
@@ -3016,6 +3206,8 @@ async function pushTick() {
   for (const l of step.log) log(/^push: (held|released)/.test(l) ? l + kb.why : l);
   pushHeld = step.held;
   const events = step.send;
+  const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
+  if (askDue) await tellRequests(apps, every, news, { c, kb, detail });
   if (!events.length) return;
   // ONE NOTIFICATION PER BURST, leading edge — the same shape and the same default
   // window as the master nudge in hooks/fleet-event.sh, for the same reason: five
@@ -3029,7 +3221,8 @@ async function pushTick() {
   // sent nothing and has spent no window. The release and the secrets wait only when every
   // device with something to receive is inside its window; while another device can take them
   // now they go to that one, so a hold never ends up sent twice to the device that got it.
-  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker });
+  const plan = deviceSends(subs, events, { now: now(), debounce: c.push.debounce ?? 30, last: pushLastSent, worker,
+                                          takes: (s, e) => !isApns(s) || !(e.ghostHold || (asked && GA.endedOnRequest(e, asked.rows, now()))) });
   const late = plan.late.map(ev => ({ ev, at: now() }));
   if (plan.waiting) {
     if (step.released) pushHeld = step.kept;
@@ -3038,7 +3231,6 @@ async function pushTick() {
     return;
   }
   pushHeld.push(...late);
-  const detail = c.push.detail === 'anonymous' ? 'anonymous' : 'named';
   let sent = 0;
   for (const { s, events: mine } of plan.due) {
     // SUPPRESSION HAPPENS HERE, BEFORE SENDING, and it can happen nowhere else: iOS may
@@ -3046,24 +3238,13 @@ async function pushTick() {
     // "decide not to bother him" inside the worker costs the subscription. If he polled
     // a moment ago he is holding the phone with the app open, and the answer is already
     // on his screen.
-    const seen = lastRead.get(s.client) || 0;
+    const seen = Math.max(...[s, ...(s.also || [])].map(x => lastRead.get(x.client) || 0));
     if (now() - seen < (c.push.quiet_after_poll ?? 30)) continue;
     const payload = pushPayload(mine, detail);
-    let st;
-    try { st = await pushPost(s, encryptPush(s, Buffer.from(JSON.stringify(payload)))); }
-    catch (e) { log(`push: ${s.client} encrypt/post failed: ${e.message}`); continue; }
-    if (st && st.err) { log(`push: ${s.client} unreachable: ${st.err}`); continue; }
-    if (st === 404 || st === 410) { dropSub(s.endpoint, `HTTP ${st}`); continue; }
-    if (st >= 200 && st < 300) {
-      // The one trace that a push happened. Without it, "my phone did not buzz" has
-      // nothing on the Mac to check it against — and this repo's recurring failure is
-      // the silent path, not the loud one. It names the kind and the count, never the
-      // session: a log file is a surface too.
-      log(`push: -> ${s.client} kind=${payload.kind} n=${payload.n}`);
-      pushLastSent.set(s.endpoint, now());
-      sent++; continue;
-    }
-    log(`push: ${s.client} refused with HTTP ${st}`);
+    const told = await tell(s, payload, mine);
+    for (const ep of told) pushLastSent.set(ep, now());
+    // The browser spoke for the app: that is the device told, so the app's window starts too.
+    if (told.length) { pushLastSent.set(s.endpoint, Math.max(now(), pushLastSent.get(s.endpoint) || 0)); sent++; }
   }
   if (!sent) pushHeld.push(...events.filter(urgentEvent).map(ev => ({ ev, at: now() })));
 }
@@ -5881,7 +6062,12 @@ async function api(req, res, url, ip) {
     // card naming its profile (".claude") and its host says nothing a person can use, so the
     // Sign-ins card leaves both out (web/ui/sign-ins.jsx).
     const accounts = new Set(projects().map(t => t.cfg)).size, hosts = 1 + peers().peers.length;
-    return send(res, 200, { ok: true, items, accounts, hosts, disk: low,
+    // WHAT THE GHOSTS HERE WAIT ON HIM FOR, to a paired machine's push watch and to nobody else: an id, a
+    // name, which of two kinds, and when. A machine that keeps its ghosts from the other leaves the field
+    // out, and so does one with nothing open: the two must read the same.
+    let asked = [];
+    if (fresh) try { if (ghostsShared(req)) asked = ghosts.openRequests(); } catch {}
+    return send(res, 200, { ok: true, items, accounts, hosts, disk: low, ...(asked.length ? { ghosts: asked } : {}),
       stopped: req.client.pair ? stopped : stopped.filter(r => r.sessions.length).map(({ unread, ...r }) => r) });
   }
 
@@ -6013,21 +6199,38 @@ async function api(req, res, url, ip) {
   // subscribe receives fleet state, so subscribing is exactly as hard as reading it.
   if (p === '/api/push/key' && req.method === 'GET') {
     const v = ensureVapid();
-    const recs = (req.client.push || []).filter(x => x && x.endpoint), mine = recs.map(x => x.endpoint);
+    const all = (req.client.push || []).filter(x => x && x.endpoint), recs = all.filter(x => !isApns(x)), mine = recs.map(x => x.endpoint);
     // EACH DEVICE'S WORKERS SWITCH, keyed by pushDeviceId: a page knows its own endpoint and
     // hashes it the same way, so it finds its own row without the endpoint (half of the
     // credential) ever travelling in a URL, and a truncated endpoint is no key: every
     // subscription one push service hands out can share its first 48 characters.
     return send(res, 200, { ok: true, key: v.public, detail: c.push.detail === 'anonymous' ? 'anonymous' : 'named',
                             subscribed: mine.length, endpoints: mine.map(e => e.slice(0, 48) + (e.length > 48 ? '…' : '')),
-                            devices: recs.map(x => ({ id: pushDeviceId(x.endpoint), workers: workersOn(x) })) });
+                            devices: recs.map(x => ({ id: pushDeviceId(x.endpoint), workers: workersOn(x) })),
+                            // A native app's own half: whether this server can send to one, and its devices. The
+                            // three fields above stay about browsers, whose page reads `subscribed` as its own.
+                            apns: { ready: apnsNow(c).ok, devices: all.filter(isApns).map(x => ({ id: pushDeviceId(x.endpoint), workers: workersOn(x) })) } });
+  }
+  // WHERE THE ALERT THAT WAS TAPPED LANDS (openId above). Another client's id reads as no id at all.
+  if (p === '/api/push/open' && req.method === 'GET') {
+    const id = url.searchParams.get('id') || '';
+    const hit = readOpens().find(x => x.id === id && x.client === req.client.id && now() - x.at < OPENS_KEEP);
+    if (!hit) return send(res, 404, { ok: false, text: 'that alert is not known here any more — open the app where it was' });
+    // A ghost's request is answered whether or not it still waits: the app reads it and says which.
+    return send(res, 200, { ok: true, open: hit.open, ...(hit.open === 'session' ? { project: hit.project, session: hit.session } : {}),
+                            ...(hit.request ? { ghost: hit.ghost, id: hit.request, ...(hit.host ? { host: hit.host } : {}) } : {}) });
   }
 
   if (p === '/api/push/subscribe' && req.method === 'POST') {
-    const ep = String(body.endpoint || '');
-    const bad = endpointProblem(ep) || keysProblem(body.keys);
+    // A NATIVE APP sends { kind: 'apns', token } and nothing more. A bundle id or an environment in
+    // the request is not read: the record below is written field by field, and has no place for one.
+    const native = body.kind === 'apns';
+    const bad = native ? AP.tokenProblem(body.token) : endpointProblem(String(body.endpoint || '')) || keysProblem(body.keys);
     if (bad) return send(res, 400, { ok: false, text: bad });
+    const ep = native ? apnsEndpoint(body.token) : String(body.endpoint);
     const cc = loadConfig();
+    // Refused rather than kept for later: an app told "on" by a server that cannot send is silence.
+    if (native && !apnsNow(cc).ok) return send(res, 409, { ok: false, text: 'this server is not set up to send to a native app: run "fleet-serve push" on it to see what is missing' });
     const cl = cc.clients.find(x => x.id === req.client.id);
     if (!cl) return send(res, 401, { ok: false, text: 'that client is gone' });
     // THE WORKERS SWITCH (deviceSends) rides on this call. Sent as a boolean, it is the device's
@@ -6036,33 +6239,43 @@ async function api(req, res, url, ip) {
     // newest record this client holds, so an OS update that rotates a subscription does not
     // quietly turn the device's workers back off. Absent everywhere is off.
     if (body.workers !== undefined && typeof body.workers !== 'boolean') return send(res, 400, { ok: false, text: 'workers must be true or false' });
-    const had = (cl.push || []).find(x => x.endpoint === ep) || (cl.push || []).slice(-1)[0];
+    //   Among its own kind: a browser's answer is not the app's, nor the other way round.
+    const kin = (x) => isApns(x) === native;
+    const had = (cl.push || []).find(x => x.endpoint === ep) || (cl.push || []).filter(kin).slice(-1)[0];
     const workers = typeof body.workers === 'boolean' ? body.workers : !!(had && workersOn(had));
     const changed = !had || workersOn(had) !== workers;
+    // A device token names one app on one device, so it is one record wherever it was: an app that
+    // signed in again as another client would otherwise be told once for each.
+    if (native) for (const o of cc.clients) if (o !== cl && o.push) { o.push = o.push.filter(x => x.endpoint !== ep); if (!o.push.length) delete o.push; }
     cl.push = (cl.push || []).filter(x => x.endpoint !== ep);
-    cl.push.push({ endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth), at: now(), ...(workers ? { workers: true } : {}) });
+    const from = deviceAddress(ip);
+    cl.push.push({ ...(native ? { kind: 'apns', endpoint: ep } : { endpoint: ep, p256dh: String(body.keys.p256dh), auth: String(body.keys.auth) }), at: now(), ...(from ? { from } : {}), ...(workers ? { workers: true } : {}) });
     // Newest wins. A phone that reinstalls the PWA gets a new endpoint every time and the
     // old ones are already dead; keeping them would mean every tick posts into nothing.
-    if (cl.push.length > (cc.push.max_per_client || 4)) cl.push = cl.push.slice(-(cc.push.max_per_client || 4));
+    //   Of each kind: an app that is reinstalled must not push a browser out.
+    const old = cl.push.filter(kin).slice(0, -(cc.push.max_per_client || 4));
+    if (old.length) cl.push = cl.push.filter(x => !old.includes(x));
+    const held = cl.push.filter(kin).length;
     saveConfig(cc);
-    log(`push: ${req.client.id} subscribed (${cl.push.length} endpoint${cl.push.length === 1 ? '' : 's'}, workers ${workers ? 'on' : 'off'})`);
+    log(`push: ${req.client.id} subscribed (${held} ${native ? `native app${held === 1 ? '' : 's'}` : `endpoint${held === 1 ? '' : 's'}`}, workers ${workers ? 'on' : 'off'})`);
     // AUDITED, like a mutation, because that is what it is: after this call a device
     // receives fleet state without asking again. The log exists to answer "when did this
     // start", and a subscription taken out by a stolen token is exactly the question.
     // The HOST, not the endpoint — the full URL is the credential half of a subscription.
-    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: new URL(ep).host, result: 'ran', output: `${cl.push.length} endpoint(s), detail=${cc.push.detail}, workers=${workers ? 'on' : 'off'}${changed ? '' : ' (unchanged)'}` }); } catch {}
-    return send(res, 201, { ok: true, subscribed: cl.push.length, detail: cc.push.detail, id: pushDeviceId(ep), workers });
+    try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_subscribe', subject: native ? 'native app' : new URL(ep).host, result: 'ran', output: `${held} endpoint(s), detail=${cc.push.detail}, workers=${workers ? 'on' : 'off'}${changed ? '' : ' (unchanged)'}` }); } catch {}
+    return send(res, 201, { ok: true, subscribed: held, detail: cc.push.detail, id: pushDeviceId(ep), workers });
   }
 
   if (p === '/api/push/unsubscribe' && req.method === 'POST') {
-    const ep = String(body.endpoint || '');
-    if (!ep) return send(res, 400, { ok: false, text: 'endpoint is required' });
+    const native = body.kind === 'apns';
+    const ep = native ? apnsEndpoint(body.token || '') : String(body.endpoint || '');
+    if (native ? AP.tokenProblem(body.token) : !ep) return send(res, 400, { ok: false, text: native ? AP.tokenProblem(body.token) : 'endpoint is required' });
     const cc = loadConfig();
     const cl = cc.clients.find(x => x.id === req.client.id);
     const before = (cl && cl.push ? cl.push.length : 0);
     if (cl && cl.push) { cl.push = cl.push.filter(x => x.endpoint !== ep); if (!cl.push.length) delete cl.push; saveConfig(cc); }
     const removed = before - (cl && cl.push ? cl.push.length : 0);
-    if (removed) try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_unsubscribe', subject: (() => { try { return new URL(ep).host; } catch { return '?'; } })(), result: 'ran', output: `${removed} removed` }); } catch {}
+    if (removed) try { auditAppend({ ts: now(), client: req.client.id, ip, verb: 'push_unsubscribe', subject: native ? 'native app' : (() => { try { return new URL(ep).host; } catch { return '?'; } })(), result: 'ran', output: `${removed} removed` }); } catch {}
     return send(res, 200, { ok: true, removed });
   }
 
@@ -7518,6 +7731,7 @@ async function serve(argv) {
     const n = allSubs().length, pc = loadConfig().push;
     log(n ? `  push: ${n} subscription${n === 1 ? '' : 's'}, ${pc.detail} · scan ${pc.scan}s · one per ${pc.debounce}s · silent while polled within ${pc.quiet_after_poll}s · ${pc.at_mac_idle > 0 ? `held while at a keyboard (${process.platform === 'darwin' ? 'Mac input, unlocked, ' : ''}a fleet tmux keystroke${peers().peers.length ? ', or a paired host saying so' : ''} within ${pc.at_mac_idle}s) for up to ${pc.at_mac_hold}s` : 'at-the-keyboard hold off'}`
           : '  push: nothing subscribed — a home-screen PWA subscribes from its settings sheet (docs/mobile.md §9)');
+    if (pc.apns) { const a = apnsNow(); log(`  push: native app ${a.ok ? `${a.bundle_id}, ${a.environment}` : `NOT READY: ${a.problem}`}`); apnsSaid = a.problem; }
   }
   // SHUTTING DOWN IS THE SAME TRUNCATION BUG AS process.exit() AFTER A console.log, one
   // layer out: a socket write is asynchronous, so tearing the process down while a
@@ -8079,6 +8293,12 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
   fleet-serve push [--detail named|anonymous] [--test]
                                            who is subscribed, what a lock screen shows,
                                            and one real notification to prove it arrives
+  fleet-serve push apns --key FILE --key-id ID --team-id ID --bundle-id ID [--env production|sandbox]
+                                           send to a native app too, through Apple, with a key
+                                           from your own Apple account (docs/OPERATIONS.md)
+  fleet-serve push apns --details on|off   whether its alerts name projects and sessions. Apple
+                                           can read an alert, so this is off unless turned on
+  fleet-serve push apns off                stop sending to it, and forget these settings
   fleet-serve pair [--as LABEL]            open a one-time pairing with another machine (prints a code)
   fleet-serve pair <URL> <CODE> [--as LABEL] [--label LABEL] [--url THIS-URL]
                                            pair with the machine that printed the code: each
@@ -8103,6 +8323,21 @@ const USAGE = `fleet-serve — the fleet's HTTP endpoint, for the phone (docs/mo
 
 Bind refusal is not configurable: loopback and the tailnet only. See §1 and §5.
 Config: ${CONFIG}`;
+
+// What `fleet-serve push` says about a native app: set up or not, what is missing, how many devices,
+// and what Apple last answered. The key id is printed and the key never is.
+function apnsLines(c, a = apnsNow(c)) {
+  const n = allSubs().filter(isApns).length, devices = `${n} device${n === 1 ? '' : 's'}`;
+  if (!a.configured) return [`native app not set up, so only browsers are sent to${n ? ` (${devices} waiting)` : ''}. How: docs/OPERATIONS.md, "Pushing to a native app"`];
+  const out = [`native app ${a.ok ? `ready: ${a.bundle_id}, ${a.environment}, key ${a.key_id} from ${a.file}` : `NOT READY: ${a.problem}`} · ${devices}`];
+  out.push(`  text     ${a.details && c.push.detail !== 'anonymous' ? 'names the project and the session, which Apple can read'
+    : `names nothing, because Apple can read it${a.details ? ' (push detail is anonymous)' : ' (--details on names them)'}`}`);
+  const l = AP.lastAnswer(APNS_STATE);
+  out.push(`  Apple    ${!l ? 'has not been asked yet' : `last answer ${new Date(l.at * 1000).toLocaleString()}: ${apnsSays(l)}${l.outcome === 'sent' ? ', accepted' : l.outcome === 'maybe' ? ' (that push may have arrived)' : ''}`}`);
+  if (AP.isRefusal(l)) out.push(`           ${AP.refusalWords(l.reason)}`);
+  if (l?.reason === 'BadDeviceToken') out.push(`           that device's token is not one for ${a.environment}: a build run from Xcode gets a sandbox one, TestFlight and the App Store a production one`);
+  return out;
+}
 
 // A GHOST'S SESSION, as far as a command can tell (bin/fleet-secret.mjs ghostSession, the same
 // test): run from inside the ghosts home, or with the fleet slot of a ghost there. A ghost can
@@ -8283,6 +8518,27 @@ async function main() {
   // button that either buzzes or names the HTTP status is worth more than all of them.
   if (cmd === 'push') {
     const c = loadConfig();
+    // A NATIVE APP'S SETTINGS (lib/apns.mjs). The PATH of the key is kept and the key never is: it is
+    // read where it lies, each time, so taking the file away is enough to stop.
+    if (argv[1] === 'apns') {
+      const die = (m) => { console.error(`fleet-serve: ${m}`); process.exitCode = 2; };
+      if (argv[2] === 'off') { c.push.apns = null; saveConfig(c); console.log('fleet-serve: nothing is sent to a native app now. The key file is where you put it; its settings are forgotten here'); return; }
+      const NAMES = { '--key': 'key', '--key-id': 'key_id', '--team-id': 'team_id', '--bundle-id': 'bundle_id', '--env': 'environment', '--details': 'details' };
+      const next = { ...(c.push.apns || {}) };
+      for (let i = 2; i < argv.length; i += 2) {
+        const name = NAMES[argv[i]], v = argv[i + 1];
+        if (!name) return die(`push apns does not know '${argv[i]}' (it takes ${Object.keys(NAMES).join(', ')}, or off)`);
+        if (v === undefined || v.startsWith('--')) return die(`${argv[i]} needs a value`);
+        if (name === 'details' && v !== 'on' && v !== 'off') return die("--details takes 'on' (the alert names projects and sessions, and Apple can read them) or 'off'");
+        if (name === 'environment' && !Object.hasOwn(AP.HOSTS, v)) return die("--env takes 'production' (the App Store and TestFlight) or 'sandbox' (a build run from Xcode)");
+        next[name] = name === 'details' ? v === 'on' : name === 'key' ? path.resolve(v.replace(/^~(?=\/|$)/, HOME)) : v;
+      }
+      if (argv.length > 2) { c.push.apns = next; saveConfig(c); }
+      const a = apnsNow(c);
+      for (const l of apnsLines(c, a)) console.log(l);
+      if (!a.ok) process.exitCode = 1;
+      return;
+    }
     const want = flag('--detail');
     if (want !== null) {
       if (want !== 'named' && want !== 'anonymous') {
@@ -8310,13 +8566,20 @@ async function main() {
       console.log(`now        ${kb.why ? (kb.here ? `at ${kb.place}` : 'away') + kb.why : 'no reading — nothing would be held'}`);
     }
     console.log(`scan       every ${c.push.scan}s, over ${fleetDirs().length} fleet dir(s): ${fleetDirs().join(' ') || '(none — no projects registered)'}`);
-    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${new URL(x.endpoint).host} (workers ${workersOn(x) ? 'on' : 'off'})`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
+    console.log(`subscribed ${subs.length ? subs.map(x => `${x.client} ${isApns(x) ? 'native app' : new URL(x.endpoint).host} (workers ${workersOn(x) ? 'on' : 'off'})`).join(', ') : '(nobody — a home-screen PWA subscribes from its settings sheet)'}`);
+    for (const l of apnsLines(c)) console.log(l);
     if (!argv.includes('--test')) return;
     if (!subs.length) { console.error('fleet-serve: nothing to test — no subscriptions'); process.exitCode = 1; return; }
     // The same payload builder and the same encryption the watcher uses, so a test that
     // arrives proves the real path rather than a simpler one beside it.
     const payload = pushPayload([{ kind: 'answer', project: 'ghostfleet', session: 'push-test' }], c.push.detail);
+    // EVERY SUBSCRIPTION, so a phone with both kinds gets two here: the question is whether each path works.
     for (const sb of subs) {
+      if (isApns(sb)) {
+        const r = await apnsPost(sb, payload, [], { force: true });
+        console.log(`${sb.client}  native app: ${apnsSays(r)}${r.outcome === 'sent' ? ' — accepted; the phone should buzz' : r.outcome === 'maybe' ? ' — it may have arrived' : r.dead ? ' — that device is gone, dropped it' : r.refused ? ` — ${r.refused}` : ''}`);
+        continue;
+      }
       let st;
       try { st = await pushPost(sb, encryptPush(sb, Buffer.from(JSON.stringify(payload)))); }
       catch (e) { console.log(`${sb.client}  FAILED to encrypt/post: ${e.message}`); continue; }
@@ -8324,6 +8587,7 @@ async function main() {
       if (st === 404 || st === 410) { dropSub(sb.endpoint, `HTTP ${st}`); console.log(`${sb.client}  HTTP ${st} — endpoint is dead, dropped it`); continue; }
       console.log(`${sb.client}  HTTP ${st}${st >= 200 && st < 300 ? ' — accepted; the phone should buzz' : ''}`);
     }
+    apns.close();
     return;
   }
 

@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { createTerminalTabs } from '../server/terminal-tab.mjs';
 import { createTerminal } from '../server/terminal.mjs';
 import { connect } from './helpers/terminal-ws.mjs';
+import { ControlClient } from '../../../lib/web-term.mjs';
 
 const repo = new URL('../../../', import.meta.url).pathname;
 const command = (args, env = process.env) => cp.execFileSync('tmux', args, { encoding: 'utf8', env: { ...env, TMUX: '' } }).trim();
@@ -139,4 +140,54 @@ test('real WebSocket opens the shared project tab, round-trips shell output, res
   // fleet-tab supplies the actionable editor error without starting a fallback shell.
   env.CLAUDE_FLEET_EDITOR = 'scratch-editor-not-installed';
   await assert.rejects(tabs.openTerminal('acme-api', 'edit'), e => e.status === 502 && /no editor on this machine/.test(e.message));
+});
+
+test('a browser that closes while the attach is under way is told nothing more', async t => {
+  const root = fs.mkdtempSync('/tmp/gft-');
+  const tmuxDir = path.join(root, 'tmux'); fs.mkdirSync(tmuxDir, { mode: 0o700 });
+  const previous = process.env.TMUX_TMPDIR; process.env.TMUX_TMPDIR = tmuxDir;
+  const sock = 'scratch', session = '_term-acme-api';
+  command(['-L', sock, '-f', '/dev/null', 'new-session', '-d', '-s', session, 'exec sleep 60']);
+  // The attach is held open here and answers only after the browser has gone. As the real one
+  // does, it hands the repaint to onOutput before it returns.
+  let started, release, returned, reads = 0;
+  const under = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const answered = new Promise(resolve => { returned = resolve; });
+  t.mock.method(ControlClient.prototype, 'attach', async function () {
+    started(); await gate;
+    this.onOutput(Buffer.from('late repaint'));
+    setImmediate(returned);
+    return { get pane() { reads++; return '%0'; } };
+  });
+  const user = { id: 'member', role: 'member', projects: { 'acme-api': 'member' } };
+  const terminal = createTerminal({ audit: () => {},
+    fleet: { openTerminal: async () => ({ sock, session }), checkTerminal: async () => {} },
+    authenticate: () => ({ user, key: 'scratch' }), allowedHost: () => true });
+  const writes = [];
+  const server = http.createServer();
+  server.on('upgrade', (req, socket, head) => {
+    const write = socket.write.bind(socket);
+    socket.write = (...args) => { writes.push(args[0]); return write(...args); };
+    void terminal.upgrade(req, socket, head);
+  });
+  let peer;
+  t.after(async () => {
+    release(); terminal.close(); peer?.socket?.destroy();
+    await new Promise(resolve => server.close(resolve));
+    try { command(['-L', sock, 'kill-server']); } catch {}
+    if (previous === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { ticket } = await terminal.open(user, 'scratch', { project: 'acme-api', kind: 'term', cols: 83, rows: 27 });
+  peer = await connect({ port: server.address().port, cookie: 'gfw=scratch', ticket });
+  await under;
+  peer.close();
+  await peer.wait(({ messages }) => messages.some(m => m.close === 1000));
+  const sent = writes.length;
+  release();
+  await answered;
+  assert.equal(writes.length, sent, 'nothing is written to the closed socket, the repaint included');
+  assert.equal(reads, 0, 'no ready message is made for a browser that has gone');
 });

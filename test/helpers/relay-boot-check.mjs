@@ -978,6 +978,22 @@ try {
   const parts = [...acme.log().matchAll(/GET \/api\/ui-doc\/[0-9a-f]{64} -> (\d+)/g)].map((x) => x[1]);
   is('...fetched from the machine in parts the relay never holds a megabyte of, each a 206',
      `${Math.ceil(wantSize / PART)} x 206 (${wantSize} bytes)`, `${parts.length} x ${[...new Set(parts)].join(',')} (${wantSize} bytes)`);
+  // NOTHING IS ASKED OF THE SLOW FRAME UNTIL IT HAS ANSWERED THE PAGE. Writing and starting the client is
+  // one long task there, and until it ends no call to the frame is answered, however well it is doing.
+  // On a macOS runner, at an eighth of that runner's speed, it outlasted FRAME_MS twice: the run was red
+  // for a frame that did not answer in 30 s with every row green, its first screen among them. The
+  // longer the client, the sooner it comes. So the wait is for the frame's own word: its load is asked
+  // about over the port (the row on that is below), and the page, which is not slowed, sees the answer.
+  // From there on a frame that is silent for FRAME_MS is a red, as everywhere else.
+  const alive = () => b.evaluate(() => {
+    const ids = (dir) => window.__gf.port.filter((x) => x.startsWith(dir + ' ') && x.includes('"t":"alive"')).map((x) => JSON.parse(x.slice(dir.length + 1)).id);
+    const q = ids('down'), a = ids('up');
+    return { asked: q.length, answered: q.filter((i) => a.includes(i)).length };
+  });
+  const said = (x, x0 = { asked: 0, answered: 0 }) => `asked ${x.asked - x0.asked}, answered ${x.answered - x0.answered}`;
+  // A frame that was taken down meanwhile ends the wait too: the row below says it is gone.
+  await until(async () => (await alive()).answered > 0 || !(await page()).frame, 180000, 250, 'the slow frame to answer the page over its port');
+  if (!(await alive()).answered) await tell('the slow frame never answered the page over its port');
   // Its first screen, on a machine whose owner has not chosen yet, is the client's own chooser:
   // drawn from what it asked the machine through the port. Choosing is a change, carried the same way.
   const chooser = await until(() => frameTrue(() => document.querySelectorAll('.mode-opt').length === 2), 40000);
@@ -988,12 +1004,6 @@ try {
   // The frame's load after the handover is asked about over the port, by nonce, and the document
   // that was handed over answers (loader.js mount, frame.js): slow as it is, it is not taken for a
   // navigation. Each answer is counted against its own question.
-  const alive = () => b.evaluate(() => {
-    const ids = (dir) => window.__gf.port.filter((x) => x.startsWith(dir + ' ') && x.includes('"t":"alive"')).map((x) => JSON.parse(x.slice(dir.length + 1)).id);
-    const q = ids('down'), a = ids('up');
-    return { asked: q.length, answered: q.filter((i) => a.includes(i)).length };
-  });
-  const said = (x, x0 = { asked: 0, answered: 0 }) => `asked ${x.asked - x0.asked}, answered ${x.answered - x0.answered}`;
   await until(async () => said(await alive()) === 'asked 1, answered 1', 10000);
   is('...and its load was asked about once over the port, and the document answered', 'asked 1, answered 1', said(await alive()));
   if (frames.length) await frames[frames.length - 1].s.call('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {});
