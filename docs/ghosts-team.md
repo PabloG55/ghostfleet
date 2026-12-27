@@ -534,7 +534,7 @@ own. What it changes:
 - **Nothing shows one person to another.** Sharing a copy of a ghost is off, and so is a key of ours that
   would pay for everybody.
 - **The machine under it.** The relay takes every space from the one address they all have
-  (`GFR_LIMITS`). The system's log forgets after 30 days (`/etc/systemd/journald.conf.d/ghostfleet.conf`),
+  (`GFR_LIMITS`). The system's log forgets after 30 days, or at 200 MB (`/etc/systemd/journald.conf.d/ghostfleet.conf`),
   as the other records of a person do. And **Docker does not start without the firewall**: Docker starts
   by itself every space that was running, so it loads the walls before anything else
   (`docker.service.d/ghostfleet-walls.conf`), and when they cannot be loaded no space comes up. Loading

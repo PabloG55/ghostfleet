@@ -201,7 +201,8 @@ export function relayEnv(a) {
 // Docker's lines and ours name a space by its number. Without an age it is cut by size alone, and holds
 // a space that was deleted for as long as there is room. journald throws away whole files, and only ones
 // it has closed, so a file is closed every day: with its own month for one, a line stayed up to two.
-export const journalConf = () => '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n';
+// Whichever of age and size comes first: one that writes without end does not take the disk with it.
+export const journalConf = () => '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\nSystemMaxUse=200M\n';
 
 // ON A SERVER FOR PEOPLE Docker does not start without the walls. It starts by itself every space that was
 // running, so a firewall that failed at boot left them all up behind nothing, and the provisioner, which does

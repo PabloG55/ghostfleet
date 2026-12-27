@@ -186,6 +186,8 @@ upgrade)
   check "...and another user cannot" sh -c '! runuser -u nobody -- test -S /run/ghostfleet-relay-door/team/door.sock'
   is "a door asked without the token says no" 401 "$(runuser -u ghostfleet -- curl -sS -o /dev/null -w '%{http_code}' --unix-socket /run/ghostfleet-relay-door/team/door.sock -X POST -d '{}' http://door/v1/invite)"
   is "the system's log forgets after 30 days" "MaxRetentionSec=30day MaxFileSec=1day active" "$(systemd-analyze cat-config systemd/journald.conf | grep -E '^Max(Retention|File)Sec' | xargs) $(systemctl is-active systemd-journald)"
+  # By journald's own word at its start: the size is a setting for a log on disk, and says nothing to one in memory.
+  is "...and stays under 200 MB" "max 200.0M" "$(journalctl -u systemd-journald -o cat --no-pager | grep -oE 'max [0-9.]+[KMG]' | tail -1)"
   check "the spaces' runtime is in Docker" sh -c 'docker info --format "{{json .Runtimes}}" | grep -q ghostfleet-space'
 
   # A relay that is down is when Caddy writes a line for each request. None may say who asked, or what for.

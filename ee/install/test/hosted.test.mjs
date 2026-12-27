@@ -295,7 +295,7 @@ test('a server for people: the relay takes all its spaces from one address, and 
   };
   const vm = await on(t, 'one-address', HOSTED);
   assert.deepEqual(limits(vm), { addrSockets: 64, addrPerMin: 300 });
-  assert.equal(vm.sys.readText(f), '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\n');
+  assert.equal(vm.sys.readText(f), '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\nSystemMaxUse=200M\n');
   assert.ok(did(vm.first).includes('systemctl restart systemd-journald.service'));
   assert.equal((await install(vm, ['--max-people', '100', '--yes'])).code, 0);
   assert.equal(limits(vm).addrSockets, 132, 'one for each space, and some for the phones behind the same address');
