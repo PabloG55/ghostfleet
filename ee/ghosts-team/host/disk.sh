@@ -36,6 +36,8 @@ self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/disk.sh
 die() { echo "disk.sh: $*" >&2; exit 1; }
 [ "${1:-}" = status ] || [ "$(id -u)" = 0 ] || die "needs root"
 systemd() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
+# systemd refuses a fourth start of Docker within a minute, and an undo with a setup after it is that many.
+start() { systemctl reset-failed docker 2>/dev/null || :; systemctl start docker; }
 image="" at=""
 conf() { [ -r "$CONF" ] || return 1; image=$(sed -n 's/^image=//p' "$CONF"); at=$(sed -n 's/^at=//p' "$CONF"); [ -n "$image" ] && [ -n "$at" ]; }
 mounted() { awk -v m="$1" '$2 == m && $3 == "xfs" && $4 ~ /(^|,)(prjquota|pquota)(,|$)/ { f = 1 } END { exit !f }' /proc/mounts; }
@@ -100,7 +102,7 @@ WantedBy=multi-user.target
 UNIT
       mkdir -p "$UNITS/docker.service.d"
       printf '[Unit]\nRequires=ghostfleet-disk.service\nAfter=ghostfleet-disk.service\n' > "$UNITS/docker.service.d/ghostfleet-disk.conf"
-      systemctl daemon-reload; systemctl enable --now ghostfleet-disk.service >/dev/null 2>&1; systemctl start docker
+      systemctl daemon-reload; systemctl enable --now ghostfleet-disk.service >/dev/null 2>&1; start
     else echo "disk.sh: no systemd here: start Docker again yourself, and have \`$KEEP mount\` run before it every time"; fi
     echo "disk.sh: $size for the people's files, at $at. Until Docker takes a size on it (disk.sh status) no space should start"
     [ ! -d "$at.before" ] || echo "disk.sh: the volumes as they were are in $at.before; remove it when everything is seen to work"
@@ -134,7 +136,7 @@ UNIT
     for o in $(sized "$at.out"); do cp -p "$o" "$o.sized"; sed 's/"Size":[0-9]*/"Size":0/' "$o.sized" > "$o"; done
     umount "$at"; rmdir "$at"; mv "$at.out" "$at"
     rm -f "$UNITS/docker.service.d/ghostfleet-disk.conf" "$UNITS/ghostfleet-disk.service" "$CONF"
-    if systemd; then systemctl daemon-reload; systemctl start docker; fi
+    if systemd; then systemctl daemon-reload; start; fi
     echo "disk.sh: undone; the old disk is still in $image, remove it when everything is seen to work"
     echo "disk.sh: nobody's files have a limit now; take \"disk\" out of provisioner.json, or no new space can be made"
     rm -f "$KEEP"; rmdir "$(dirname "$KEEP")" 2>/dev/null || :
