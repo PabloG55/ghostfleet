@@ -13,10 +13,14 @@ fs.appendFileSync(path.join(dir, 'docker.log'), JSON.stringify(args) + '\n');
 let failOn = '';
 try { failOn = fs.readFileSync(path.join(dir, 'fail-on'), 'utf8').trim(); } catch {}
 if (failOn && args.join(' ').includes(failOn)) { process.stderr.write(`fake docker: told to fail on "${failOn}"\n`); process.exit(1); }
-// `unhealthy` is what `docker ps` finds; a kill with a `zombie` file there fails as Docker's does, and
+// `dead` names a container Docker answers nothing about, as one whose gVisor is dead: the call hangs.
+// `gone` names a container that is not there: a start of it fails in Docker's words.
+// `unhealthy` and `running` are what `docker ps` finds; a kill with a `zombie` file there fails as Docker's does, and
 // the container is still seen running that many times more.
 const file = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
-if (args[0] === 'ps') process.stdout.write(file('unhealthy'));
+if (args[0] !== 'ps' && file('dead') && args.includes(file('dead'))) await new Promise((r) => setTimeout(r, 60000));
+if (args[0] === 'start' && file('gone') && args.includes(file('gone'))) { process.stderr.write(`Error response from daemon: No such container: ${file('gone')}\n`); process.exit(1); }
+if (args[0] === 'ps') process.stdout.write(args.includes('health=unhealthy') ? file('unhealthy') : file('running'));
 else if (['kill', 'stop', 'rm'].includes(args[0]) && Number(file('zombie'))) { process.stderr.write('PID 1380 is zombie and can not be killed\n'); process.exit(1); }
 else if (args[2] === '{{.State.Running}}') { const n = Number(file('zombie')) || 0; if (n) fs.writeFileSync(path.join(dir, 'zombie'), String(n - 1)); process.stdout.write(`${n > 0}\n`); }
 else if (args[0] === 'inspect') process.stdout.write('true 172.30.0.2\n');

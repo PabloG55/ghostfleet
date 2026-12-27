@@ -115,7 +115,7 @@ test('gvisor.sh takes its runtime out of a Docker that leaves alone what the fil
     const remove = (was, known) => {
       const root = path.join(d, 'gvisor'); fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(f, was); fs.writeFileSync(has, JSON.stringify({ runc: {}, ...known }));
-      const r = spawnSync('sh', [path.join(ROOT, 'ee/ghosts-team/host/gvisor.sh'), 'remove'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: root } });
+      const r = spawnSync('sh', [path.join(ROOT, 'ee/ghosts-team/host/gvisor.sh'), 'remove'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: root, GHOSTFLEET_LIB: path.join(d, 'lib'), GHOSTFLEET_UNITS: path.join(d, 'units') } });
       return { status: r.status, file: fs.readFileSync(f, 'utf8'), has: Object.keys(JSON.parse(fs.readFileSync(has, 'utf8'))), left: fs.existsSync(root) };
     };
     const text = (c) => `${JSON.stringify(c, null, 2)}\n`, ours = { 'ghostfleet-space': { path: '/x' } }, before = { 'userns-remap': 'default' };
@@ -124,6 +124,42 @@ test('gvisor.sh takes its runtime out of a Docker that leaves alone what the fil
     assert.deepEqual(remove(text(before), ours), { status: 0, file: text(before), has: ['runc'], left: false }, 'a removal that gave up halfway is finished by the next');
     assert.deepEqual(remove(text(before), {}), { status: 0, file: text(before), has: ['runc'], left: false }, 'nothing to remove is no fault');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('root ends a space whose gVisor is dead, only one of ours that Docker cannot answer for, three times an hour', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gfe-')), bin = path.join(d, 'bin'), stuck = path.join(d, 'stuck'), log = path.join(d, 'end', 'log'), pids = [];
+  const cmd = (n, s) => fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${s}\n`, { mode: 0o755 }), alive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
+  // A space is a real process here, so that ending it is seen and not only said. `silent` are the ones Docker
+  // gives no answer about; every container of `all` carries our label; one without a process is not up.
+  const space = (name, { silent = true, proc = true } = {}) => {
+    const id = `id${name.replaceAll('-', '')}`, pid = Number(spawnSync('sh', ['-c', '/bin/sleep 120 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout); pids.push(pid);
+    fs.appendFileSync(path.join(d, 'all'), `${name} ${id}\n`); fs.writeFileSync(path.join(d, `up.${id}`), String(pid)); if (proc) fs.writeFileSync(path.join(d, `pid.${id}`), String(pid));
+    if (silent) fs.writeFileSync(path.join(d, `silent.${name}`), ''); return pid;
+  };
+  const run = (...args) => spawnSync('sh', [path.join(ROOT, 'ee/ghosts-team/host/gvisor.sh'), ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, GHOSTFLEET_STUCK: stuck, GHOSTFLEET_END_LOG: log } });
+  const lines = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => l.replace(/^\d+ /, '')) : []), ago = (min) => Math.floor(Date.now() / 1000) - min * 60;
+  try {
+    fs.mkdirSync(bin); cmd('id', 'echo 0'); cmd('timeout', 'shift; exec "$@"'); cmd('sleep', 'exit 0');
+    cmd('pgrep', `cat "${d}/pid.\${2##*\\*}" 2>/dev/null`);
+    cmd('docker', `case "$1" in inspect) [ ! -e "${d}/silent.$2" ] ;; ps) while read -r n i; do if [ "$2" = -a ] || kill -0 "$(cat "${d}/up.$i")" 2>/dev/null; then echo "$n $i"; fi; done < "${d}/all" ;; esac`);
+    const ann = space('gfc-ann'), bob = space('gfc-bob', { silent: false }), cy = space('gfc-cy'), dee = space('gfc-dee', { proc: false });
+    fs.mkdirSync(path.dirname(log)); fs.writeFileSync(log, [`${ago(60 * 24 * 31)} gfc-old ended`, ...[50, 30, 10].map((m) => `${ago(m)} gfc-cy ended`)].join('\n') + '\n');
+    fs.writeFileSync(stuck, 'gfc-ann\ngfc-bob\n../../etc/passwd\ngfc-stranger\ngfc-cy\ngfc-dee\n');
+    assert.equal(run('end-stuck').status, 0);
+    assert.deepEqual([ann, bob, cy, dee].map(alive), [false, true, true, true], 'only the dead one that has turns left is ended');
+    const first = ['gfc-cy ended', 'gfc-cy ended', 'gfc-cy ended', 'gfc-ann ended', '- refused', 'gfc-cy gave-up', 'gfc-dee failed'];
+    assert.deepEqual(lines(), first, 'what is old went, what is not ours is said once and not repeated word for word');
+    // A minute later: the provisioner has not seen it yet, and Docker finished a delete, so ann is not there at all.
+    fs.writeFileSync(path.join(d, 'all'), fs.readFileSync(path.join(d, 'all'), 'utf8').replace(/^gfc-ann .*\n/, '')); run('end-stuck');
+    assert.deepEqual(lines(), [...first, 'gfc-dee failed'], 'no second line for one that is gone, nor for what was refused or given up');
+    const real = path.join(d, 'elsewhere'); fs.writeFileSync(real, 'gfc-dee\n'); fs.rmSync(stuck); fs.symlinkSync(real, stuck); run('end-stuck');
+    assert.equal(lines().length, first.length + 1, 'a link is not followed');
+    // By hand: several names, with no look at the count, and none ended if one of them is no name.
+    assert.equal(run('end', 'gfc-cy', 'gfc-bob;reboot').status, 1); assert.deepEqual([cy, bob].map(alive), [true, true]);
+    assert.equal(run('end', 'gfc-cy', 'gfc-bob').status, 0); assert.deepEqual([cy, bob].map(alive), [false, false]);
+    assert.equal(run('end', 'gfc-cy').status, 1, 'one that is not up is said');
+    assert.deepEqual(lines().slice(-2), ['gfc-cy ended', 'gfc-bob ended']);
+  } finally { for (const p of pids) { try { process.kill(p, 'SIGKILL'); } catch {} } fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 test('a ghost in a space can keep a timer: automations are on in the home every person is given', () => {

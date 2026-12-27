@@ -54,7 +54,8 @@ cp $DJ /tmp/daemon.with; cp -a /usr/local/lib/ghostfleet/gvisor /tmp/gvisor.kept
 redrow "gvisor.sh remove takes the runtime out of Docker" gone "$(known)"
 cp /tmp/daemon.with $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 2; sh $SRC/host/gvisor.sh remove
 row "gvisor.sh remove takes the runtime out of Docker" gone "$(known)"
-row "and leaves Docker's file as it was" same "$(cmp -s /tmp/daemon.before $DJ && echo same || diff /tmp/daemon.before $DJ | tr '\n' ' ')"
+same='const r=(f)=>JSON.stringify(JSON.parse(require("fs").readFileSync(f)));console.log(r(process.argv[1])===r(process.argv[2])?"same":r(process.argv[2]))'
+row "and leaves in Docker's file what was there" same "$(node -e "$same" /tmp/daemon.before $DJ)"
 mkdir -p /usr/local/lib/ghostfleet; mv /tmp/gvisor.kept /usr/local/lib/ghostfleet/gvisor; sh $SRC/host/gvisor.sh install || exit 1
 
 echo "== the people's disk"
@@ -323,17 +324,55 @@ row "an archived space has no container" gone "$(docker inspect gfc-alice >/dev/
 row "an archived space keeps its volume" kept "$(docker volume inspect gfv-alice >/dev/null 2>&1 && echo kept || echo gone)"
 row "start brings it back" running "$(prov POST /v1/spaces/alice/start | jget state)"
 row "with its data" kept "$(docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2>&1)"
-# A space that hangs: every process of its sandbox stopped where it stands, which is what one looked like
-# from outside when it happened by itself. Docker calls it running all the while.
-A_ADDR=$(docker inspect gfc-alice --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'); gate() { curl -s -m 4 -o /dev/null -w '%{http_code}' "http://$1:8790/"; }
-for _ in $(seq 90); do [ "$(gate "$A_ADDR")" = 401 ] && [ "$(docker inspect gfc-alice --format '{{.State.Health.Status}}')" = healthy ] && break; sleep 1; done
-STARTED=$(docker inspect gfc-alice --format '{{.State.StartedAt}}'); BOB=$(docker inspect gfc-bob --format '{{.State.StartedAt}}'); t0=$(date +%s)
-CG=$(find /sys/fs/cgroup -type d -name "*$(docker inspect gfc-alice --format '{{.Id}}')*" | head -1); for p in $(cat "$CG/cgroup.procs"); do kill -STOP "$p"; done
-sleep 60; redrow "a hung space is started again" 401 "$(gate "$A_ADDR")"; row "and Docker alone calls it running" "running yes" "$(docker inspect gfc-alice --format '{{.State.Status}}') $(still)"
-for _ in $(seq 75); do [ "$(gate "$A_ADDR")" = 401 ] && break; sleep 5; done
-row "a hung space is started again ($(( $(date +%s) - t0 )) s)" "401 no" "$(gate "$A_ADDR") $(still)"
+echo "== a space that hangs"
+A_ADDR=""; addr() { timeout 5 docker inspect "gfc-$1" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null; }; gate() { curl -s -m 4 -o /dev/null -w '%{http_code}' "http://$1:8790/"; }
+cgroup() { find /sys/fs/cgroup -type d -name "*$(docker ps --no-trunc --filter "name=^/$1\$" --format '{{.ID}}')*" | head -1; }
+healthy() { A_ADDR=$(addr alice); for _ in $(seq 150); do [ "$(gate "$A_ADDR")" = 401 ] && [ "$(docker inspect gfc-alice --format '{{.State.Health.Status}}')" = healthy ] && return; sleep 1; done; bad "alice's space does not get healthy"; }
+back() { for _ in $(seq "$1"); do A_ADDR=$(addr alice); [ -n "$A_ADDR" ] && [ "$(gate "$A_ADDR")" = 401 ] && break; sleep 2; done; }
+marker() { timeout 20 docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2>&1; }; AUDIT=/var/lib/ghostfleet-prov/audit.jsonl; ENDS=/var/lib/ghostfleet-end/log
+revives() { grep '"verb":"revive","id":"alice"' $AUDIT | sed 's/.*"status":\([0-9]*\).*/\1/' | tr '\n' ' '; }; how() { grep '"verb":"revive","id":"alice","status":200' $AUDIT | tail -1 | sed 's/.*"how":"\([a-z]*\)".*/\1/'; }
+stuck() { prov GET /v1/spaces/alice | grep '"stuck":[0-9]' >/dev/null && echo yes || echo no; }
+rm -f $ENDS; sh $SRC/host/gvisor.sh install >/dev/null; KEEP=/usr/local/lib/ghostfleet/gvisor.sh
+# FIRST the plain kind: gVisor is well, and the program that answers for the space stands still.
+healthy; BOB=$(docker inspect gfc-bob --format '{{.State.StartedAt}}'); STARTED=$(docker inspect gfc-alice --format '{{.State.StartedAt}}'); t0=$(date +%s)
+docker exec -u "$A_UID" gfc-alice sh -c 'for p in $(ps ax -o pid,args | awk "/[g]ate\.mjs/ { print \$1 }"); do kill -STOP $p; done'
+sleep 60; redrow "a space whose program hangs is started again" 401 "$(gate "$A_ADDR")"; row "and Docker alone calls it running" "running yes" "$(docker inspect gfc-alice --format '{{.State.Status}}') $(still)"
+for _ in $(seq 120); do [ -n "$(revives)" ] && break; sleep 3; done; back 30
+row "a space whose program hangs is started again ($(( $(date +%s) - t0 )) s)" "401 no 200  watcher kept" "$(gate "$A_ADDR") $(still) $(revives) $(how) $(marker)"
+# THEN the kind only root can end: the programs under gVisor stand still, gVisor's own process lives, and its
+# kill never comes back. What that costs bob is asked five times a second, at his gate and at the provisioner.
+healthy; B_ADDR=$(addr bob); BOBLOG=$(mktemp)
+( while :; do echo "$(date +%s.%N) $(curl -s -m 20 -o /dev/null -w '%{http_code} %{time_total}' "http://$B_ADDR:8790/") $(curl -s -m 20 -o /dev/null -w '%{http_code} %{time_total}' --unix-socket $SOCK -H "Authorization: Bearer $(cat $TOKF)" http://p/v1/spaces/bob)"; sleep 0.2; done > "$BOBLOG" ) & ASKS=$!
+ms() { local s; s=$(date +%s%N); "$@" >/dev/null; echo $(( ($(date +%s%N) - s) / 1000000 )); }
+others() { prov POST /v1/spaces/cleo/create; prov POST /v1/spaces/cleo/stop; prov POST /v1/spaces/cleo/start; prov POST /v1/spaces/cleo/delete; }
+worst() { awk -v a="$1" -v b="$2" '$1 >= a && $1 <= b { n++; if ($3 > g) g = $3; if ($5 > p) p = $5; if ($2 != 401 || $4 != 200) bad++ } END { printf "%d %d %d %d\n", n, g * 1000, p * 1000, bad }' "$BOBLOG"; }
+c0=$(date +%s.%N); O0=$(ms others); sleep 40; t0=$(date +%s); c1=$(date +%s.%N)
+L=$(cat "$(cgroup gfc-alice)/cgroup.procs"); for p in $L; do grep -qx "$(awk '/^PPid/ { print $2 }' "/proc/$p/status")" <<< "$L" && kill -STOP "$p"; done
+for _ in $(seq 200); do pgrep -f '^/usr/bin/docker kill gfc-alice' >/dev/null && break; sleep 2; done; echo "      Docker's kill began after $(( $(date +%s) - t0 )) s"
+O1=$(ms others); row "the kill still hangs while the others are served" yes "$(pgrep -f '^/usr/bin/docker kill gfc-alice' >/dev/null && echo yes || echo no)"
+redrow "one Docker call about it answers" yes "$(timeout 5 docker inspect gfc-alice >/dev/null 2>&1 && echo yes || echo no)"
+for _ in $(seq 40); do [ "$(stuck)" = yes ] && break; sleep 2; done; row "the provisioner says it is dead ($(( $(date +%s) - t0 )) s), and leaves its name" "yes gfc-alice" "$(stuck) $(cat /var/lib/ghostfleet-prov/stuck)"
+row "the audit says who has to act" 1 "$(grep -c '"verb":"revive","id":"alice","status":500.*root has to end it' $AUDIT)"
+# There is no systemd here, so what ghostfleet-end.timer runs is run by hand. bob is on the list too, and is well.
+echo gfc-bob >> /var/lib/ghostfleet-prov/stuck; echo gfc-nobody >> /var/lib/ghostfleet-prov/stuck
+c2=$(date +%s.%N); sh $KEEP end-stuck; t1=$(date +%s); back 60
+row "root ends it, and it is started again ($(( $(date +%s) - t1 )) s after, $(( $(date +%s) - t0 )) s after it hung)" "401 root kept no" "$(gate "$A_ADDR") $(how) $(marker) $(stuck)"
+row "one line for it, one for a name that is no space, and none for bob, who is well" "gfc-alice ended,- refused" "$(cut -d' ' -f2- $ENDS | paste -sd,)"
+c3=$(date +%s.%N); kill $ASKS; W0=$(worst "$c0" "$c1"); W1=$(worst "$c1" "$c2"); W2=$(worst "$c2" "$c3")
+echo "      bob, before: $W0; while alice is dead: $W1; while root ends her and she starts: $W2 (asked, slowest gate ms, slowest status ms, wrong answers)"
+row "a dead space costs bob nothing" yes "$(echo "$W0 $W1 $W2" | awk '{ print ($1 > 50 && $5 > 500 && $9 > 5 && $8 + $12 == 0 && $6 <= 2 * $2 + 500 && $10 <= 2 * $2 + 500 && $7 <= 2 * $3 + 500 && $11 <= 2 * $3 + 500) ? "yes" : "no" }')"
+row "nor a new space, its stop, start and delete ($O0 ms before, $O1 ms while)" yes "$([ "$O1" -le $(( 2 * O0 + 1000 )) ] && echo yes || echo no)"
 row "bob's was let be" "$BOB" "$(docker inspect gfc-bob --format '{{.State.StartedAt}}')"
-row "it has its files, and the audit says so" "kept 1" "$(docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2>&1) $(grep -c '"verb":"revive","id":"alice","status":200' /var/lib/ghostfleet-prov/audit.jsonl)"
+# LAST gVisor itself stopped too, and a delete that is the first to find it. Docker finishes that delete the moment
+# root ends the space, and then there is no container to start: the space is made again, on the same files.
+healthy; for p in $(cat "$(cgroup gfc-alice)/cgroup.procs"); do kill -STOP "$p"; done; t0=$(date +%s); N=$(revives | wc -w)
+row "a delete that finds the space dead says so" 503 "$(curl -s -o /dev/null -w '%{http_code}' --max-time 150 --unix-socket $SOCK -X POST -H "Authorization: Bearer $(cat $TOKF)" http://p/v1/spaces/alice/delete)"
+echo "      after $(( $(date +%s) - t0 )) s"; row "and has deleted nothing" gfv-alice "$(docker volume inspect gfv-alice --format '{{.Name}}' 2>&1)"
+pkill -u ghostfleet-prov -f 'provisioner.mjs --config /etc/ghostfleet/provisioner.json'; sleep 1
+row "a provisioner that starts now serves the others at once" running "$(start_prov /etc/ghostfleet/provisioner.json /var/log/prov.log $SRC && prov GET /v1/spaces/bob | jget state)"
+sleep 130; row "and does not try the dead one again" "$N 0 yes" "$(revives | wc -w) $(pgrep -fc '^/usr/bin/docker (kill|start|inspect|stop|rm) .*gfc-alice') $(stuck)"
+sh $KEEP end-stuck; sleep 2; redrow "her container is still there to be started" gfc-alice "$(docker ps -a --filter 'name=^/gfc-alice$' --format '{{.Names}}' | grep . || echo none)"
+t0=$(date +%s); back 60; row "she has a space again, with her files ($(( $(date +%s) - t0 )) s)" "401 kept" "$(gate "$A_ADDR") $(marker)"
 row "delete" absent "$(prov POST /v1/spaces/alice/delete | jget state)"
 row "a deleted space has no volume" gone "$(docker volume inspect gfv-alice >/dev/null 2>&1 && echo kept || echo gone)"
 row "nor network" gone "$(docker network inspect gft-alice >/dev/null 2>&1 && echo present || echo gone)"

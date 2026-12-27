@@ -57,15 +57,15 @@ export GHOSTFLEET_BOX_NOTE="$SCRATCH/beside" GHOSTFLEET_LEAVE_DISK_GB=0 GHOSTFLE
 box() { "$ROOT/ee/ghosts-team/host/box.sh" "$@" 2>&1 || true; }
 want() { case "$2" in *"$3"*) echo "PASS  $1: $2" ;; *) echo "FAIL  $1: wanted '$3' in: $2"; rc=1 ;; esac; }
 box note "$RIG" >/dev/null
-skip=""; docker exec "$RIG" sh /src/ee/ghosts-team/host/disk.sh status >/dev/null 2>&1 || skip="NOT OK: the people's disk (disk.sh status) (spaces 1 up, 0 stopped)"
+skip=""; docker exec "$RIG" sh /src/ee/ghosts-team/host/disk.sh status >/dev/null 2>&1 || skip="NOT OK: Not in order: the disk of the people."
 want "all well" "$(box check "$RIG")" "${skip:-OK: spaces 1 up, 0 stopped}"
 docker restart -t 0 "$RIG-beside" >/dev/null
 want "what stands beside restarted" "$(box check "$RIG")" "$RIG-beside was: running"
 box note "$RIG" >/dev/null
 docker exec "$RIG" sh /src/ee/ghosts-team/net/firewall.sh remove >/dev/null
-want "a wall is down" "$(box check "$RIG")" "the firewall (firewall.sh status)"
+want "a wall is down" "$(box check "$RIG")" "Not in order: the firewall."
 docker exec "$RIG" sh /src/ee/ghosts-team/net/firewall.sh apply >/dev/null
 docker exec "$RIG" docker pause gfc-bob >/dev/null
-want "a space is stuck" "$(box check "$RIG")" "gfc-bob is paused"
+want "a space is stuck" "$(box check "$RIG")" "docker unpause gfc-bob"
 [ "$rc" = 0 ] && echo "THE RIG IS GREEN" || echo "THE RIG IS RED"
 exit "$rc"

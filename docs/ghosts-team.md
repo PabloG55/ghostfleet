@@ -268,10 +268,11 @@ wall 3 missing.
 
 | Script, as root | What it does | Way back |
 |---|---|---|
-| `host/gvisor.sh install` | downloads gVisor, pinned by checksum, and gives it to Docker as `ghostfleet-space`; reloads Docker, restarts nothing | `remove` |
+| `host/gvisor.sh install` | downloads gVisor, pinned by checksum, and gives it to Docker as `ghostfleet-space`; sets up `ghostfleet-end.timer`; reloads Docker, restarts nothing | `remove` |
+| `host/gvisor.sh end gfc-<id>...` | ends spaces whose gVisor is dead, which Docker cannot; `ghostfleet-end.timer` does it by itself | the provisioner starts them again |
 | `host/disk.sh setup 40G [--move]` | takes a file of that size at once, puts an XFS with quotas on it and mounts it where Docker keeps volumes, before Docker at every start. Every container must be stopped first | `undo`, with the files kept |
 | `host/box.sh args`, `profile` | in a box: the flags to start it with instead of `--privileged`, and its AppArmor profile | start it as before |
-| `host/box.sh note`, `check` | in a box, from outside: one line that says whether every space answers, every wall is there, and what stands beside is as it was | |
+| `host/box.sh note`, `check` | in a box, from outside: one line that says whether every space answers, every wall is there, and what stands beside is as it was. It can go to a phone as it is; the details are on stderr | |
 
 All of them have `status` or say what is missing in one sentence. Order on a new machine: Docker with
 userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner.
@@ -292,8 +293,24 @@ On disk: 15 MB when made, about 40 MB after a ghost and a few turns, and 64 MB h
 for everybody, is under 2 GB.
 
 **A space that hangs** is started again. Docker asks each gate from inside once a minute, and after three
-times without an answer the provisioner ends the space and starts it, three times an hour at most; each is
-a `revive` line in its audit. The person loses the turn that was running, as in a restart.
+times without an answer, about five minutes, the provisioner ends the space and starts it; each is a
+`revive` line in its audit. The person loses the turn that was running, as in a restart.
+  That is enough where a program in the space hangs. Where gVisor hangs, or only the programs under it, Docker
+cannot end the space: gVisor's own kill waits for ever, and every other question about that container hangs
+with it. The provisioner tries once, writes it down (`stuck` in the space's status, a `revive` line with
+status 500, and its name in the file `stuck` beside its state) and does nothing more to it, also after a
+start of its own; everybody else's space goes on as before. Root ends it: `ghostfleet-end.timer`, which
+`gvisor.sh install` sets up, looks at that file every minute, and the provisioner starts the space again
+within the next. A name counts only when it is a container of ours that Docker gives no answer about, and
+each end is a line in `/var/lib/ghostfleet-end/log`.
+  Both do it three times an hour for a space and no more. After that it stays down, `stuck`, until a person
+ends it with `host/gvisor.sh end gfc-<id>`. `box.sh check` names such a space and that command, and also
+calls a box wrong that brought its spaces back more than three times in a day.
+  While a space is `stuck`, start, stop, archive and delete of it answer 503, since none of them would be
+true: a delete that says 503 has removed nothing. Docker does finish a delete it was asked for once root has
+ended the space, but only the container goes; the provisioner makes it anew on the same files. And a machine
+that is only too busy makes Docker silent too, so after ten minutes, and every ten after that, the
+provisioner asks once whether the space answers again, and gives it back if it does.
 
 **What a sign-in brings.** Signed in with a subscription, Claude Code fetches by itself what the person's
 claude.ai account has: connectors (their mail, their calendar), skills and plugins, and it can publish pages

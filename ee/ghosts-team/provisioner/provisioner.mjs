@@ -53,7 +53,7 @@ export function loadToken(file) {
   return Buffer.from(t);
 }
 
-export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = 120000 } = {}) {
   const stateFile = path.join(cfg.stateDir, 'spaces.json');
   const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
@@ -65,6 +65,9 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
     const tmp = `${stateFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, stateFile);
+    // The names of the dead ones, for root's timer to read (host/gvisor.sh end-stuck).
+    const dead = Object.entries(state.spaces).filter(([, r]) => r.stuck).map(([id, r]) => `${S.names(id, r.uid).container}\n`).join('');
+    fs.writeFileSync(tmp, dead, { mode: 0o600 }); fs.renameSync(tmp, path.join(cfg.stateDir, 'stuck'));
   };
 
   const audit = (row) => fs.appendFileSync(auditFile, JSON.stringify({ ts: new Date(clock()).toISOString(), ...row }) + '\n', { mode: 0o600 });
@@ -85,34 +88,67 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
 
   // argv in, stdout out; never a shell. A runtime that fails says so in the error, which goes to
   // the audit line's `why` cut short, and never to the caller beyond "the runtime refused".
-  const docker = runtime || ((args) => new Promise((resolve, reject) => {
-    execFile(cfg.docker, args, { timeout: 120000, maxBuffer: 1 << 20, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }, (err, out, errOut) => {
+  //   A LIMIT ON EACH CALL. Of a space whose gVisor is dead Docker can answer nothing at all: a kill waits
+  // for gVisor for ever and holds that container's lock, and then even `docker inspect` of it hangs.
+  const docker = runtime || ((args, ms = 120000) => new Promise((resolve, reject) => {
+    execFile(cfg.docker, args, { timeout: Math.min(ms, most), killSignal: 'SIGKILL', maxBuffer: 1 << 20, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }, (err, out, errOut) => {
+      if (err?.killed) return reject(Object.assign(new Error(`docker ${args[0]} gave no answer`), { runtime: true, late: true }));
       if (err) return reject(Object.assign(new Error(String(errOut || err.message).trim().slice(0, 300)), { runtime: true }));
       resolve(String(out).trim());
     });
   }));
 
-  // One verb at a time: two creates for the same id racing each other must not both pass the
-  // "does it exist" check, and docker itself is not the place to find that out.
-  let chain = Promise.resolve();
-  const serial = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+  // One verb at a time FOR EACH SPACE: two creates for the same id racing each other must not both pass
+  // the "does it exist" check, and docker itself is not the place to find that out. Not one queue for all:
+  // with that, one dead space kept everybody's requests waiting behind its own (measured: no answer in
+  // 12 s for a healthy one). A uid is taken with nothing awaited in between, so no two creates share one.
+  const chains = new Map();
+  const serial = (id, fn) => {
+    const p = (chains.get(id) || Promise.resolve()).then(fn, fn), last = p.catch(() => {});
+    chains.set(id, last); void last.then(() => { if (chains.get(id) === last) chains.delete(id); });
+    return p;
+  };
 
   const record = (id) => (Object.hasOwn(state.spaces, id) ? state.spaces[id] : null);
   async function address(id, rec) {
+    if (rec.stuck) return null;
     try {
-      const [running, ip] = (await docker(S.containerAddress(id, rec.uid))).split(' ');
+      const [running, ip] = (await docker(S.containerAddress(id, rec.uid), 5000)).split(' ');
       return running === 'true' && /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? `${ip}:${S.GATE_PORT}` : null;
     } catch { return null; }
   }
 
   // Ends a container by `args` (stop, kill or rm). Docker can say that it could not, "is zombie and can
   // not be killed", of a hung space that is ending all the same: so what counts is whether it still runs.
-  // A person who is put out must not stay in because the first word was a no.
+  // A person who is put out must not stay in because the first word was a no. A Docker that then says
+  // nothing about it, twice, holds a space only root can end (docs/ghosts-team.md, "A space that hangs").
+  // That is written down (`stuck`, in the state, so the next start of this program knows it too), and from
+  // then on nothing is done to it until its container is gone: every call would only hang.
+  const deadWord = (id, rec) => `${S.names(id, rec.uid).container} cannot be ended by Docker: its sandbox is dead, and root has to end it (host/gvisor.sh end)`;
+  const asker = (id, rec) => {
+    let late = 0;
+    return async () => {
+      try { return (await docker(S.containerRunning(id, rec.uid), 5000)) === 'true'; }
+      catch (x) { if (!x.late) return false; if (++late < 2) return true; rec.stuck = clock(); save(); throw fail(503, deadWord(id, rec)); }
+    };
+  };
   async function end(id, rec, args) {
-    try { await docker(args); return; } catch (e) {
-      const runs = async () => { try { return (await docker(S.containerRunning(id, rec.uid))) === 'true'; } catch { return false; } };
+    if (rec.stuck) throw fail(503, deadWord(id, rec));
+    try { await docker(args, 30000); return; } catch (e) {
+      const runs = asker(id, rec);
       for (let i = 0; await runs(); i++) { if (i === 30) throw e; await sleep(1000); }
-      if (args[0] === 'rm') await docker(args);
+      if (args[0] === 'rm') await docker(args, 30000);
+    }
+  }
+  // Starts a container that is there, and makes it anew where it is not: a delete or an archive that found
+  // its space dead left Docker an `rm` nobody waits for, and Docker finishes it the moment root ends that
+  // space (seen on a real one). The person's volume and network are still there; only `start` finds nothing.
+  async function bring(id, rec) {
+    if (rec.stuck) throw fail(503, deadWord(id, rec));
+    try { await docker(S.containerStart(id, rec.uid), 60000); } catch (e) {
+      if (e.late) { const runs = asker(id, rec); if (await runs()) await runs(); }
+      if (!/no such container/i.test(e.message)) throw e;
+      await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits));
     }
   }
 
@@ -151,8 +187,9 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
     async start(id) {
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
+      if (rec.stuck) throw fail(503, deadWord(id, rec));
       if (rec.state === 'archived') await runContainer(id, rec);
-      else await docker(S.containerStart(id, rec.uid));
+      else await bring(id, rec);
       rec.state = 'running'; rec.archivedAt = null; save();
       return { status: 200, json: { id, state: 'running', address: await address(id, rec) } };
     },
@@ -177,7 +214,8 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
     async delete(id) {
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
-      try { await end(id, rec, S.containerRemove(id, rec.uid)); } catch {}
+      // A space that is still up is not deleted: its files would stay in use under a name nobody has.
+      try { await end(id, rec, S.containerRemove(id, rec.uid)); } catch (e) { if (!e.runtime) throw e; }
       try { await docker(S.networkRemove(id, rec.uid)); } catch {}
       await docker(S.volumeRemove(id, rec.uid));
       delete state.spaces[id]; save();
@@ -187,10 +225,10 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       const rec = record(id);
       if (!rec) throw fail(404, 'no such space');
       return { status: 200, json: { id, state: rec.state, uid: rec.uid, address: rec.state === 'running' ? await address(id, rec) : null,
-                                    gateToken: rec.token, archivedAt: rec.archivedAt } };
+                                    gateToken: rec.token, archivedAt: rec.archivedAt, ...(rec.stuck ? { stuck: rec.stuck } : {}) } };
     },
     async list() {
-      return { status: 200, json: { spaces: Object.entries(state.spaces).map(([id, r]) => ({ id, state: r.state, archivedAt: r.archivedAt })) } };
+      return { status: 200, json: { spaces: Object.entries(state.spaces).map(([id, r]) => ({ id, state: r.state, archivedAt: r.archivedAt, ...(r.stuck ? { stuck: r.stuck } : {}) })) } };
     },
   };
 
@@ -198,29 +236,54 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // gives up on such a one (end(), above). So: kill, wait until it is gone, start. Three times an hour and no more, since what
   // hangs again at once needs somebody to look. A start that failed is tried again at the next pulse: the
   // space is no longer running then, so Docker does not call it unhealthy either.
-  const revived = new Map(), due = new Set();
+  const revived = new Map(), due = new Set(), ended = new Set(), asked = new Map();
   let pulsing = false;
   async function pulse() {
     if (pulsing) return;
     pulsing = true;
     try {
-      let names; try { names = (await docker(S.unhealthy())).split('\n'); } catch { return; }
+      let names, up; try { names = (await docker(S.unhealthy(), 30000)).split('\n'); } catch { return; }
       for (const [id, rec] of Object.entries(state.spaces)) {
+        if (rec.stuck) {
+          // `docker ps` is the one question about it that is answered. Gone from there: root ended it.
+          try { up ??= (await docker(S.running(), 30000)).split('\n'); } catch { return; }
+          if (up.includes(S.names(id, rec.uid).container)) {
+            // Or it never was dead: on a machine that was only too busy Docker is silent too, and nobody may
+            // stay shut out for that. So one short question every ten minutes, in nobody's queue. Of a dead
+            // one it is not answered. A dead one can be called healthy (its check waits for the same lock),
+            // but one that is called unhealthy is not given back, whatever is answered.
+            if (names.includes(S.names(id, rec.uid).container) || clock() - (asked.get(id) ?? rec.stuck) < 600e3) continue;
+            asked.set(id, clock());
+            try { await docker(S.containerRunning(id, rec.uid), 5000); } catch { continue; }
+            delete rec.stuck; delete rec.gaveUp; asked.delete(id); save();
+            audit({ verb: 'revive', id, status: 200, ms: 0, how: 'alive', why: 'Docker answers for it again: it was not dead' });
+            continue;
+          }
+          delete rec.stuck; delete rec.gaveUp; asked.delete(id); save(); if (rec.state === 'running') { due.add(id); ended.add(id); }
+        }
         if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) continue;
         const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
-        if (was.length >= REVIVE_MAX) continue;
-        let why = '', did = false;
-        await serial(async () => {
+        // The start after root's end is not counted: root counts its own, and what it ended has to come back.
+        if (was.length >= REVIVE_MAX && !ended.has(id)) {
+          // Hung a fourth time: it stays down, and that is said as of a dead one, so that its owner does not
+          // read "starting" for ever. Root ends it by hand; the timer lets one be that Docker still answers for,
+          // and so writes no `gave-up` in its log. `gaveUp` is that word, for box.sh check.
+          if (!due.has(id) && rec.state === 'running') { rec.stuck = t0; rec.gaveUp = true; save(); audit({ verb: 'revive', id, status: 500, ms: 0, why: 'hung again after the last time this hour; root has to look' }); }
+          continue;
+        }
+        let why = '', did = false, how = 'watcher';
+        await serial(id, async () => {
           due.delete(id);
           // Stopped or deleted while this waited its turn: that is what somebody wanted.
           if (record(id) !== rec || rec.state !== 'running') return;
-          did = true; revived.set(id, [...was, t0]);
+          did = true; if (!ended.has(id)) revived.set(id, [...was, t0]);
           await end(id, rec, S.containerKill(id, rec.uid));
-          await docker(S.containerStart(id, rec.uid));
+          await bring(id, rec);
+          if (ended.delete(id)) how = 'root';
         }).catch((e) => { why = e.message; due.add(id); });
         if (!did) continue;
-        if (was.length + 1 === REVIVE_MAX) why += `${why ? '; ' : ''}the last time this hour`;
-        audit({ verb: 'revive', id, status: due.has(id) ? 500 : 200, ms: clock() - t0, ...(why ? { why: why.slice(0, 300) } : {}) });
+        if (how === 'watcher' && !ended.has(id) && was.length + 1 === REVIVE_MAX) why += `${why ? '; ' : ''}the last time this hour`;
+        audit({ verb: 'revive', id, status: due.has(id) ? 500 : 200, ms: clock() - t0, ...(due.has(id) ? {} : { how }), ...(why ? { why: why.slice(0, 300) } : {}) });
       }
     } finally { pulsing = false; }
   }
@@ -262,7 +325,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
         req.on('error', reject);
       });
       if (body !== '' && body !== '{}') throw fail(400, 'a body is not accepted: a request names an id and a verb, nothing else');
-      const r = await serial(() => verbs[verb](id));
+      const r = await serial(id, () => verbs[verb](id));
       return answer(r.status, r.json);
     } catch (e) {
       const status = e.status || 500;

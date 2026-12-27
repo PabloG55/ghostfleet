@@ -102,6 +102,16 @@ test('a second create for the same id is refused with 409, without touching dock
   assert.deepEqual(dockerLog(), []);
 });
 
+test('two creates for one id at the same moment make one space, and two for two ids take two uids', async () => {
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'race-')) }, { token: loadToken(cfg.tokenFile) });
+  const sock = path.join(dir, 'race.s'), srv = await listen({ ...cfg, socket: sock }, p), c = createClient({ socket: sock, tokenFile: cfg.tokenFile });
+  try {
+    clearDocker(); assert.deepEqual((await Promise.all([c.call('create', 'max'), c.call('create', 'max')])).map((r) => r.status).sort(), [201, 409]);
+    assert.equal(dockerLog().filter((a) => a[0] === 'run' && a.includes('--detach')).length, 1);
+    const two = await Promise.all([c.call('create', 'nia'), c.call('create', 'oto')]); assert.equal(new Set(two.map((r) => r.json.uid)).size, 2);
+  } finally { srv.close(); }
+});
+
 test('no token, a wrong token or a token of the wrong length is refused with 401', async () => {
   clearDocker();
   for (const token of [null, '', 'x', TOKEN.slice(0, -1) + '0', TOKEN + '0']) {
@@ -309,9 +319,15 @@ test('a space that hangs is started again: noticed by Docker, killed whatever Do
   clearDocker(); await p.pulse(); assert.deepEqual(ran(), ['kill gfc-gus', 'start gfc-gus']);
   assert.deepEqual(rows().filter((r) => r.id === 'gus').map((r) => r.status), [500, 200]);
   // It hangs again and again: three in an hour, then it is left for somebody to look at.
-  put('unhealthy', 'gfc-fay\n'); for (let i = 0; i < 5; i++) { now += 60e3; await p.pulse(); }
-  assert.equal(rows().filter((r) => r.id === 'fay').length, 3); assert.match(rows().filter((r) => r.id === 'fay').at(-1).why, /the last time this hour/);
-  now += 3600e3; await p.pulse(); assert.equal(rows().filter((r) => r.id === 'fay').length, 4);
+  t.after(() => fs.rmSync(path.join(dir, 'bin', 'running'), { force: true }));
+  put('running', 'gfc-fay\ngfc-gus\n'); put('unhealthy', 'gfc-fay\n'); for (let i = 0; i < 5; i++) { now += 60e3; await p.pulse(); }
+  const fay = () => rows().filter((r) => r.id === 'fay'), said = fay();
+  assert.deepEqual(said.map((r) => r.status), [200, 200, 200, 500]); assert.match(said[2].why, /the last time this hour/); assert.match(said[3].why, /root has to look/);
+  assert.ok(p.state().spaces.fay.stuck > 0, 'its owner is told, and does not wait for a start that nobody makes'); assert.equal(p.state().spaces.fay.gaveUp, true);
+  // Root ends it, still in that hour: it comes back at once, though its three were used.
+  put('running', 'gfc-gus\n'); put('unhealthy', ''); await p.pulse(); assert.deepEqual([fay().length, fay().at(-1).status, fay().at(-1).how, p.state().spaces.fay.stuck, p.state().spaces.fay.gaveUp], [5, 200, 'root', undefined, undefined]);
+  // And one that hangs yet again stays down until somebody ended it, after the hour too.
+  put('running', 'gfc-fay\ngfc-gus\n'); put('unhealthy', 'gfc-fay\n'); await p.pulse(); assert.equal(fay().length, 6); now += 3600e3; await p.pulse(); assert.equal(fay().length, 6);
 });
 
 test('a hung space can be stopped and deleted, though Docker says at first that it cannot be killed', async () => {
@@ -324,6 +340,67 @@ test('a hung space can be stopped and deleted, though Docker says at first that 
     fs.writeFileSync(f, '2'); clearDocker(); assert.equal((await p.verbs.delete('ida')).json.state, 'absent');
     assert.equal(dockerLog().filter((a) => a[0] === 'rm').length, 2, 'removed once it had ended');
   } finally { fs.rmSync(f, { force: true }); }
+});
+
+test('a space whose gVisor is dead blocks nobody else: every other request is answered while it is tried, and it is said', async (t) => {
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s);
+  t.after(() => { for (const f of ['unhealthy', 'dead', 'running']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'dead-')), sock = path.join(d, 's');
+  const p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
+  const srv = await listen({ ...cfg, socket: sock }, p), c = createClient({ socket: sock, tokenFile: cfg.tokenFile }); t.after(() => srv.close());
+  for (const id of ['jon', 'kim']) await c.call('create', id);
+  put('dead', 'gfc-jon'); put('unhealthy', 'gfc-jon\n');
+  let over = false; const pulse = p.pulse().then(() => { over = true; });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await c.call('status', 'kim')).json.address, '172.30.0.2:8790'); assert.equal((await c.call('create', 'lea')).status, 201);
+  assert.equal(over, false, 'both while the dead one was still being tried');
+  await pulse;
+  const rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive'), [row] = rows();
+  assert.equal(fs.readFileSync(path.join(d, 'stuck'), 'utf8'), 'gfc-jon\n', 'and its name is left for root');
+  assert.equal(row.status, 500); assert.match(row.why, /gfc-jon cannot be ended by Docker/);
+  assert.equal((await c.call('status', 'jon')).json.address, null, 'and of itself it says it has no address');
+  for (const verb of ['stop', 'archive', 'delete', 'start']) assert.equal((await c.call(verb, 'jon')).status, 503, `${verb}: nothing is called done that is not`);
+  assert.ok((await c.call('list')).json.spaces.find((s) => s.id === 'jon').stuck > 0, 'and the list says it, for whoever tells its owner');
+  // Not tried again, and not by the next start of the provisioner either.
+  put('running', 'gfc-jon\ngfc-kim\n');
+  const again = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
+  clearDocker(); await p.pulse(); await again.pulse();
+  assert.deepEqual(dockerLog().filter((a) => a[0] !== 'ps'), [], 'Docker is asked nothing more about it');
+  assert.equal((await again.verbs.status('jon')).json.stuck > 0, true);
+  // Root ended it: it is started, and it is a space like any other again.
+  put('running', 'gfc-kim\n'); fs.rmSync(path.join(dir, 'bin', 'dead')); put('unhealthy', ''); clearDocker(); await again.pulse();
+  assert.deepEqual(dockerLog().filter((a) => a[0] === 'start'), [['start', 'gfc-jon']]); assert.equal((await again.verbs.status('jon')).json.stuck, undefined);
+  assert.deepEqual([rows().at(-1).status, rows().at(-1).how, fs.readFileSync(path.join(d, 'stuck'), 'utf8')], [200, 'root', '']);
+});
+
+test('a delete or a start that finds its space dead says 503, and once root ended it the space comes back with its files', async (t) => {
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
+  t.after(() => { for (const f of ['dead', 'running', 'gone']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
+  for (const id of ['pia', 'raf']) await p.verbs.create(id);
+  for (const [id, verb] of [['pia', 'delete'], ['raf', 'start']]) {
+    put('dead', `gfc-${id}`); clearDocker();
+    await assert.rejects(p.verbs[verb](id), (e) => e.status === 503 && /root has to end it/.test(e.message), verb);
+    assert.deepEqual(ran(), [verb === 'delete' ? 'rm --force' : `start gfc-${id}`], 'its files and its network were not touched');
+    assert.ok(p.state().spaces[id].stuck > 0);
+  }
+  // Root ends pia's. Docker then finishes the rm nobody waited for, so there is nothing left to start.
+  fs.rmSync(path.join(dir, 'bin', 'dead')); put('running', 'gfc-raf\n'); put('gone', 'gfc-pia'); clearDocker(); await p.pulse();
+  assert.deepEqual(ran(), ['start gfc-pia', 'run --detach']); const run = dockerLog().find((a) => a[0] === 'run').join(' ');
+  assert.match(run, /gfv-pia/); assert.equal(p.state().spaces.pia.stuck, undefined);
+});
+
+test('a space that was called dead on a machine that was only busy is given back, and a dead one is not', async (t) => {
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s); let now = 1e12;
+  t.after(() => { for (const f of ['dead', 'running', 'unhealthy']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'busy-')), p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
+  await p.verbs.create('sol'); put('dead', 'gfc-sol'); put('running', 'gfc-sol\n'); await assert.rejects(p.verbs.stop('sol'));
+  const stuck = () => p.state().spaces.sol.stuck > 0, asks = async (min) => { now += min * 60e3; clearDocker(); await p.pulse(); return dockerLog().filter((a) => a[0] !== 'ps').length; };
+  assert.deepEqual([await asks(9), stuck()], [0, true], 'not before ten minutes');
+  assert.deepEqual([await asks(1), stuck()], [1, true], 'one question, not answered: it is dead');
+  assert.deepEqual([await asks(9), stuck()], [0, true], 'and no second one for ten minutes');
+  fs.rmSync(path.join(dir, 'bin', 'dead')); put('unhealthy', 'gfc-sol\n'); assert.deepEqual([await asks(9), stuck()], [0, true], 'nor while it is unhealthy');
+  put('unhealthy', ''); assert.deepEqual([await asks(1), stuck()], [1, false], 'answered, and well: it goes on as it was, and is not started again');
 });
 
 test('list carries no token', async () => {

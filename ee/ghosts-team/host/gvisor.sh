@@ -1,5 +1,5 @@
 #!/bin/sh
-# ee/ghosts-team/host/gvisor.sh install | status | remove
+# ee/ghosts-team/host/gvisor.sh install | status | remove | end <gfc-container>...
 # Under the ghostfleet Team License (ee/LICENSE).
 #
 # The sandbox every person's space runs in: gVisor, one pinned version, under a runtime name of our
@@ -14,6 +14,15 @@
 # So the queue holds a space well under the wall, and the wall is for a queue that is not there.
 #
 # Docker reads a new runtime on a reload, so nothing that runs is restarted. Run as root.
+#
+# A SPACE WHOSE gVisor HANGS cannot be ended by Docker: gVisor's own `runsc kill` waits for ever and holds the
+# container's lock (seen for eight minutes, with only the programs under gVisor stopped). Root ends the process
+# itself. `end` does it by hand; ghostfleet-end.timer does it every minute for the names the provisioner leaves
+# in its file `stuck`, three times an hour for each and no more: what hangs again at once needs a person.
+#   The provisioner is not root, so what it wrote is only a word: a name counts when it has our form, is a
+# container with our label, and Docker gives no answer about it, twice, now. A list can be old: a release from
+# before it leaves it as it was, and a space that is well must not be ended for that. The unit runs a copy of this file outside the releases, as the disk's does, and
+# what was done goes to a log of root's own, `<seconds> <container> ended|failed|gave-up|refused`.
 set -eu
 VERSION=20261226.0
 SHA_aarch64=e865fe30caf5ac5cf4d3a132c0202146f571e8f0419551053fc92ab18f40b8d57495de6098c013e1909c54939863ab8fe1a9b2b1f6ca456529f99dceb91781e8
@@ -24,9 +33,15 @@ ROOT=${GHOSTFLEET_GVISOR_DIR:-/usr/local/lib/ghostfleet/gvisor}
 DAEMON=${GHOSTFLEET_DOCKER_CONFIG:-/etc/docker/daemon.json}
 URL=${GHOSTFLEET_GVISOR_URL:-https://storage.googleapis.com/gvisor/releases/release}
 NODE=${NODE:-node}
+UNITS=${GHOSTFLEET_UNITS:-/etc/systemd/system}
+KEEP=${GHOSTFLEET_LIB:-/usr/local/lib/ghostfleet}/gvisor.sh
+STUCK=${GHOSTFLEET_STUCK:-/var/lib/ghostfleet-prov/stuck}
+LOG=${GHOSTFLEET_END_LOG:-/var/lib/ghostfleet-end/log}
+self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/gvisor.sh
 bin="$ROOT/$VERSION/runsc"
 
 die() { echo "gvisor.sh: $*" >&2; exit 1; }
+systemd() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
 # One key of daemon.json, set or taken out, and every other left as it is. Written beside it and
 # moved over, so Docker never reads half a file.
 #   TAKING OUT THE LAST ONE IS TWO STEPS. On a reload Docker leaves alone what the file does not name: with
@@ -54,6 +69,24 @@ reload() {
   die "Docker was told to read $DAEMON again and does not show the change; see: journalctl -u docker"
 }
 
+named() { case "$1" in *[!a-z0-9-]*) return 1 ;; gfc-?*) return 0 ;; *) return 1 ;; esac; }
+ours() { timeout 20 docker ps "$@" --no-trunc --filter label=ghostfleet.team=1 --format '{{.Names}} {{.ID}}'; }
+log() {
+  mkdir -p "$(dirname "$LOG")"; [ -f "$LOG" ] || : > "$LOG"
+  awk -v from=$((now - 2592000)) '$1 >= from' "$LOG" > "$LOG.tmp"; echo "$now $1 $2" >> "$LOG.tmp"; mv "$LOG.tmp" "$LOG"
+}
+# How often the last <seconds> saw <name> with one of <words>.
+seen() { [ -f "$LOG" ] || { echo 0; return; }; awk -v from=$((now - $1)) -v n="$2" -v w=" $3 " '$1 > from && $2 == n && index(w, " " $3 " ") { c++ } END { print c + 0 }' "$LOG"; }
+answers() { timeout 5 docker inspect "$1" >/dev/null 2>&1; }
+# Ends the sandbox of one container of ours that is up, and says whether it is gone.
+finish() {
+  id=$(ours | awk -v n="$1" '$1 == n { print $2 }'); [ -n "$id" ] || return 2
+  pids=$(pgrep -f "^runsc-sandbox .*$id") || pids=""
+  [ -z "$pids" ] || kill -9 $pids
+  i=0; while [ $i -lt 10 ]; do ours | grep "^$1 " >/dev/null || { log "$1" ended; return 0; }; sleep 1; i=$((i + 1)); done
+  log "$1" failed; return 1
+}
+
 case "${1:-}" in
   install)
     [ "$(id -u)" = 0 ] || die "install needs root"
@@ -72,11 +105,42 @@ case "${1:-}" in
     fi
     how=$(edit set "$NAME" "$bin" --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST")
     if [ "$how" = changed ] || ! known; then reload in; fi
+    [ "$self" = "$KEEP" ] || { mkdir -p "$(dirname "$KEEP")"; cp "$self" "$KEEP.tmp"; chown 0:0 "$KEEP.tmp"; chmod 0755 "$KEEP.tmp"; mv "$KEEP.tmp" "$KEEP"; }
+    if systemd; then
+      cat > "$UNITS/ghostfleet-end.service" <<UNIT
+[Unit]
+Description=ghostfleet: ends a space whose sandbox is dead
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=$KEEP end-stuck
+TimeoutStartSec=300
+StateDirectory=ghostfleet-end
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_KILL CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX
+UNIT
+      cat > "$UNITS/ghostfleet-end.timer" <<UNIT
+[Unit]
+Description=ghostfleet: looks every minute for a space whose sandbox is dead
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+AccuracySec=5
+[Install]
+WantedBy=timers.target
+UNIT
+      systemctl daemon-reload; systemctl enable --now ghostfleet-end.timer >/dev/null 2>&1 || die "could not start ghostfleet-end.timer"
+    else echo "gvisor.sh: no systemd here: run \`$KEEP end-stuck\` every minute yourself, or a space that hangs waits for a person"; fi
     echo "gvisor.sh: Docker has the runtime $NAME (gVisor $VERSION, $((RATE / 1000000)) MB/s out for each space)"
     ;;
   status)
     [ -x "$bin" ] || { echo "gvisor.sh: gVisor $VERSION is not installed, so no space can start" >&2; exit 3; }
     known || { echo "gvisor.sh: Docker does not know the runtime $NAME, so no space can start" >&2; exit 3; }
+    ! systemd || systemctl is-active --quiet ghostfleet-end.timer || { echo "gvisor.sh: ghostfleet-end.timer does not run, so a space that hangs waits for a person" >&2; exit 3; }
     echo "gvisor.sh: $NAME is gVisor $VERSION"
     ;;
   remove)
@@ -84,8 +148,39 @@ case "${1:-}" in
     k=""; ! known || k=known
     [ "$(edit drop "$NAME" "$k")$k" = same ] || reload out
     edit tidy "$NAME" >/dev/null
-    rm -rf "$ROOT"
+    if systemd; then
+      systemctl disable --now ghostfleet-end.timer >/dev/null 2>&1 || :
+      rm -f "$UNITS/ghostfleet-end.timer" "$UNITS/ghostfleet-end.service"; systemctl daemon-reload
+    fi
+    rm -rf "$ROOT"; rm -f "$KEEP"; rmdir "$(dirname "$KEEP")" 2>/dev/null || :
     echo "gvisor.sh: the runtime $NAME is gone; a space that runs keeps running and cannot start again"
     ;;
-  *) echo "usage: gvisor.sh install | status | remove" >&2; exit 2 ;;
+  end)
+    [ "$(id -u)" = 0 ] || die "end needs root"
+    shift; [ $# -gt 0 ] || die "end <gfc-container>..."
+    for n in "$@"; do named "$n" || die "not the name of a space: gfc-<id>"; done
+    now=$(date +%s); bad=0
+    for n in "$@"; do
+      r=0; finish "$n" || r=$?
+      case $r in 0) echo "gvisor.sh: ended the sandbox of $n; the provisioner starts it again within a minute" ;;
+        2) echo "gvisor.sh: no space of that name is up: $n" >&2; bad=1 ;; *) echo "gvisor.sh: $n is still up" >&2; bad=1 ;; esac
+    done
+    exit $bad ;;
+  end-stuck)
+    # What ghostfleet-end.timer runs. The file is the provisioner's: never through a link, and never more
+    # than a few names of it.
+    [ "$(id -u)" = 0 ] || die "end-stuck needs root"
+    [ -s "$STUCK" ] && [ -f "$STUCK" ] && [ ! -L "$STUCK" ] || exit 0
+    now=$(date +%s); all=$(ours -a) || die "Docker does not answer"
+    refuse() { [ "$(seen 3600 - refused)" != 0 ] || log - refused; }
+    head -c 4096 "$STUCK" | while IFS= read -r n; do
+      named "$n" || { refuse; continue; }
+      if ! echo "$all" | grep "^$n " >/dev/null; then
+        # Ended a moment ago, and Docker finished a delete that waited: the provisioner has yet to see it.
+        [ "$(seen 300 "$n" ended)" != 0 ] || refuse
+      elif answers "$n" || answers "$n"; then :
+      elif [ "$(seen 3600 "$n" 'ended failed')" -ge 3 ]; then [ "$(seen 3600 "$n" gave-up)" != 0 ] || log "$n" gave-up
+      else finish "$n" || :; fi
+    done ;;
+  *) echo "usage: gvisor.sh install | status | remove | end <gfc-container>..." >&2; exit 2 ;;
 esac
