@@ -174,9 +174,13 @@ fi
 # "No, exit". The detector names the arrows from the selection to the option this number is; they
 # go, the pane is read again, and Enter is pressed only if the "❯" is on that option, so a screen
 # that did not move is left unanswered rather than answered with something else.
-ARROW=""; ARROWS=0; TARGET=""; TLABEL=""
-if [ "$drc" = 0 ] && [ "${dialog%% *}" = menu-arrows ]; then
-  read -r _ ARROW ARROWS TARGET TLABEL <<< "$dialog"
+#   A permission dialog can be drawn that way too ("Enter plan mode?"), with the highlight on Yes: a "2" for
+# its No, and the Enter after it, said yes. What the detector printed for it is the dialog, so it is asked again.
+ARROW=""; ARROWS=0; TARGET=""; TLABEL=""; walk=""
+if [ "$drc" = 0 ]; then walk="$dialog"
+elif [ "${#KEYS[@]}" -eq 0 ]; then walk="$(tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$DETECT" --walk --text "$TEXT" 2>/dev/null)"; fi
+if [ "${walk%% *}" = menu-arrows ]; then
+  read -r _ ARROW ARROWS TARGET TLABEL <<< "$walk"
 fi
 what="${KEYS[*]:-$TEXT}"
 if [ "${#KEYS[@]}" -gt 0 ]; then again="$(printf ' --key %q' "${KEYS[@]}")"; else again=" $(printf '%q' "$TEXT")"; fi
