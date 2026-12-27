@@ -62,9 +62,13 @@ jobs:
     # plus ~90 s of setup. Runners are not that even (the four shards of one run, planned as
     # equals, have spread over 10 minutes), so 45 kept the margin over a slow 30-minute one.
     # The suite then grew past it again: ten staging runs put a green macOS shard at 31 to 43
-    # minutes, and run 51850647165 was cut at 45 with 4081 rows passed and none failed. 60 is
+    # minutes, and run 51850647165 was cut at 45 with 4081 rows passed and none failed. 60 was
     # half as long again as a usual 40.
-    timeout-minutes: 60
+    # And past that: run 52152886042 was cut at 60 with every row it ran passed, and its other
+    # three macOS shards took 43 to 58. A quarter of the groups had no measure at all. Measured
+    # again over three runs, a macOS shard is ~52 minutes with its setup, and 90 is half as
+    # long again as the slowest one seen.
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
