@@ -114,8 +114,9 @@ try {
   pane('cf-acme-api', 'api-5', DIALOG); pane('cf-acme-api', 'dlg-2', DIALOG); await Promise.all(['api-5', 'dlg-2'].map(n => drawn('cf-acme-api', n))); await later(21);
   const stands = await rang(1, 2500); await restart(A, () => rec(A, 'acme-api', 'dlg-2', 'need-you'));
   is('a permission dialog that came up meanwhile rings as one, and the one that stood there does not again', [['1 permission: api-5'], ['2 mixed: dlg-2 dlg-2']], [stands, await rang()]);
-  await restart(B, () => rec(B, 'toolbox', 'new-3', 'need-you'));
-  is('a session that began on the paired machine while that one was away', ['1 needs-you: new-3'], await rang(1, 1500, 16000));
+  //   This one runs on, and asks every three seconds: that the other gave no answer is all that makes it a gap.
+  await later(20); await restart(B, async () => { for (const n of ['new-3', 'w-1']) rec(B, 'toolbox', n, 'need-you'); await sleep(5000); });
+  is('a session that began on the paired machine while that one was away, and one there that was answered and waits for another thing', ['2 needs-you: new-3 w-1'], await rang(1, 1500, 16000));
 
   // ── what a ghost learned ──────────────────────────────────────────────────
   await restart(A, () => { learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); });
