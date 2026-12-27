@@ -310,7 +310,7 @@ is('the subscription is uploaded with the token', true, /pushSubscribe\(/.test(J
 // ...and a tapped notification lands where its content is, AFTER the unlock: the old screens'
 // names (#jarvis, #waiting) are mapped onto the pages that hold their content now.
 is('a notification opens the assistant or the queue', true,
-   /'#jarvis': '\/'/.test(SRC.phone) && /'#waiting': '\/queue'/.test(SRC.phone) && /open === 'waiting' \? '\/queue'/.test(SRC.phone));
+   /'#jarvis': '\/'/.test(SRC.phone) && /'#waiting': '\/queue'/.test(SRC.phone) && /=== 'waiting' \? '\/queue'/.test(SRC.phone) && /=== 'jarvis'[^;\n]*\? '\/' :/.test(SRC.phone));
 
 // THE WORDING IS THE PRODUCT, so it is RENDERED here rather than pattern-matched. sw.js cannot be
 // imported — its top-level `self.addEventListener` throws outside a worker — so the one pure
