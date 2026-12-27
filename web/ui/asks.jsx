@@ -44,8 +44,21 @@ const whoOf = (a) => `${a.project}/${a.session}`;
 const WAIT_MS = 15_000;
 let wantOpen = false;
 const OPEN_EVENT = 'fleet-asks-open';
-// True when a page that draws them is up and has opened them: there is nowhere to go for it then.
-export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} return !wantOpen; }
+// WHO DRAWS THEM IS NOT KNOWN YET while the app reads which of the two apps this is, and what projects there are.
+// A notification tapped in that moment was sent Home as if nobody did: the request opened, and the ghost's chat it was
+// tapped in was gone. It waits where it was tapped instead, and `home` is gone to only once it is known that nothing
+// there draws it. FleetApp says when (app.jsx).
+let unsure = false, waits = false;
+export function drawsAsks(known, home) {
+  unsure = !known;
+  if (!known || !waits) return;
+  waits = false;
+  if (wantOpen) home();
+}
+// The app is down (a lock, a sign-out): what was tapped is for the next one, which opens Home.
+export const noAsks = () => { unsure = waits = false; };
+// True when there is nowhere to go for it: a page that draws them is up and has opened them, or will be known in a moment.
+export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} waits = wantOpen && unsure; return !wantOpen || waits; }
 // How many sessions wait, those of the projects in `but` (a Set of names) aside.
 export const asksWaiting = (asks, but) => new Set(asks.filter(a => !but.has(a.project)).map(whoOf)).size;
 

@@ -56,6 +56,9 @@ try {
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `addEventListener('hashchange', (e) => { const ms = window.holdNews; if (!ms) return;
     window.holdNews = 0; e.stopImmediatePropagation(); setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), ms); });` });
   const letGo = async () => { const h = held; held = []; says = { ...says, 'ui-mode.json': null }; for (const requestId of h) await b.call('Fetch.continueRequest', { requestId }).catch(() => {}); };
+  // The one read that was held is answered, with what the server says now.
+  const answer = async (file, v) => { const h = held; held = []; says = { ...says, [file]: v };
+    for (const requestId of h) await b.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'application/json' }], body: Buffer.from(JSON.stringify(v)).toString('base64') }).catch(() => {}); };
   const ev = (fn, ...a) => b.evaluate(fn, ...a);
   const until = async (fn, ms = 8000, ...a) => { const end = Date.now() + ms; for (;;) { const v = await ev(fn, ...a).catch(() => null); if (v || Date.now() > end) return v; await sleep(60); } };
 
@@ -116,8 +119,19 @@ try {
     await none();
     is(`${at}...in the middle of a ghost's chat: over it, and closed, the chat is there`, [3, null, '#/ghosts/steady-heron'], [over?.requests, await dialog(), await here()]);
 
+    // Tapped while the app is still opening, with one of its reads unanswered: which app this is, or what projects there are.
+    const early = async (file, say) => { await open('#/ghosts/steady-heron', { [file]: 'held' }); await until(() => !!document.querySelector('.ghost-chat, .ghost-head'));
+      await until(() => !!document.querySelector('.app.ghosts-only')); const n = held.length;
+      await ev(() => { navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: 'asks' } })); return null; }); await sleep(400);
+      const before = [n > 0, await here(), await dialog()]; await answer(file, say);
+      return [...before, (await up())?.requests, await here()]; };
+    const stay = [true, '#/ghosts/steady-heron', null, 3, '#/ghosts/steady-heron'], whole = { ok: true, mode: 'ghostfleet', chosen: true };
+    is(`${at}...before the projects have been read: the chat stays, and the request opens over it when they are`, stay, await early('projects.json', withGhosts));
+    is(`${at}...and before the server has said which app it is`, stay, await early('ui-mode.json', { ...whole, mode: 'ghosts' }));
+    is(`${at}...which is the whole app after all: its Home, where the requests are`, [...stay.slice(0, 4), '#/'], await early('ui-mode.json', whole));
+
     // ── how many wait ──
-    await menu();
+    await open('#/ghosts/steady-heron'); await menu();
     await until((p) => !!document.querySelector(p ? '.side .to-fleet .badge' : '.ghost-roster .to-fleet .badge'), 5000, phone);
     is(`${at}the row to the projects says how many of their sessions wait, a ghost's own not among them, and its words are whole`, ['2', false], [await onRow(), await cut()]);
     await shot('row');

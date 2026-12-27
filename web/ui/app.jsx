@@ -29,7 +29,7 @@ import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
 import { EnrolNoticeHost } from './enrol-notice.jsx';
 import { ToFleet, Elsewhere, homeAsked, offersMode, useUiMode, resetUiMode } from './mode.jsx';
-import { Asks, asksWaiting } from './asks.jsx';
+import { Asks, asksWaiting, drawsAsks, noAsks } from './asks.jsx';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
 import { Queue } from './queue.jsx';
@@ -180,6 +180,11 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
   // And what of theirs reaches them in Ghosts: a request for their OK, how many wait, and an address
   // into the fleet. Not on a guess: it is Home's to show if the server says Ghostfleet.
   const told = way && !ui.guess;
+  // A request's notification tapped before this is known is kept until it is (asks.jsx drawsAsks). The dialog has taken
+  // it by now where it is drawn: what is below is up before this runs.
+  const known = ui.state === 'ready' && !ui.guess && (!only || !!projects);
+  useEffect(() => drawsAsks(known, () => go('/')), [known]);
+  useEffect(() => noAsks, []);
   const [asks, setAsks] = useState([]), ghostly = new Set((projects || []).filter(p => p.ghosts).map(p => p.name));
   const waits = told ? asksWaiting(asks, ghostly) : 0;
   // Once the projects are known: an address of a ghost's own session is its chat, and one that leads

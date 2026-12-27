@@ -10610,6 +10610,19 @@ if command -v node >/dev/null 2>&1; then
   # At 30 columns every one of cursor's options wraps, and the menu still ends at the ")" of
   # its decline hint — the same dialog, not a shorter one.
   is "cursor-permission: same fingerprint at 30 columns" "$(fpk cursor-permission.txt fingerprint)" "$(fpk cursor-permission-30col.txt fingerprint)"
+  # NOR IS THE TIME IT HAS LEFT. Claude counts down in a dialog it will not wait for ever on, and each second was another
+  # question: a Yes from the phone was refused every time, until Claude blocked the request itself.
+  for w in 80 44; do
+    f=claude-permission-countdown-${w}col.txt
+    cdn() { sed -E "$1" "$ROOT/test/fixtures/$f" | node "$PD" --fingerprint 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8"))?.fingerprint||"none")'; }
+    is "counting down, $w columns: the same prompt a second later, in its last seconds, and before it counts" "1 permission" \
+       "$(for e in '' 's/1:41/1:40/' 's/1:41/0:09/' '/automatically block/,/session$/d'; do cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ') $(fpk "$f" kind)"
+    is "...and another command, or another reason, is still another prompt" "3" \
+       "$(for e in '' 's/r1\.json/r2.json/' 's/dangerous removal/dangerous reset/'; do cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ')"
+  done
+  # Only Claude's whole sentence is left out: a command that says part of it is read to its last word.
+  is "...as is a command that says something like it" "2" "$(for e in 's/words":true/words": "will block this request in 1:41"/' 's/words":true/words": "will block this request in 1:40"/'; do
+     f=claude-permission-countdown-80col.txt; cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ')"
   # ...and different prompts are different.
   is "two permission dialogs differ"          "no" "$([ "$(fpk claude-permission-bash.txt fingerprint)" = "$(fpk claude-permission-dialog-sgr.txt fingerprint)" ] && echo yes || echo no)"
   is "trust and update prompts differ"        "no" "$([ "$(fpk codex-trust-folder.txt fingerprint)" = "$(fpk codex-update.txt fingerprint)" ] && echo yes || echo no)"
@@ -10659,6 +10672,12 @@ SH
   # --expect does not bypass the approval boundary: a matching fingerprint is not a yes
   ex_pane e5 claude-permission-bash.txt
   is "a matching fingerprint is still not a yes" "1" "$(exa --expect "$FP_DLG" e5 1 | grep -c 'rc=3' || true)"
+  # A dialog that has counted down since the phone drew it is the one it drew: its Yes goes in.
+  sed 's/1:41/1:32/' "$ROOT/test/fixtures/claude-permission-countdown-80col.txt" > "$EX/later.txt"
+  tmux -L cfansexp new-session -d -s e7 -x 80 -y 40 "$EX/replay.sh $EX/later.txt" 2>/dev/null
+  for _ in $(seq 1 60); do tmux -L cfansexp capture-pane -p -t e7 2>/dev/null | grep -c 'in 1:32' > "$EX/up"; [ "$(cat "$EX/up")" -ge 1 ] && break; sleep 0.1; done
+  is "a dialog nine seconds on takes the phone's Yes" "1" "$(exa --expect "$(fpf claude-permission-countdown-80col.txt)" --human-approved --no-enter e7 1 | grep -c 'rc=0' || true)"
+  is "...and it reaches it"                   "1" "$(ex_pane_has e7 'ANSWERED \[1\]')"
   # without --expect, the CLI answers as it always has
   ex_pane e6 codex-update.txt
   is "no --expect: the CLI is unchanged"      "1" "$(exa e6 2 | grep -c 'rc=0' || true)"
@@ -40964,13 +40983,16 @@ fi
 # one run of four by chance, and in every one with the news held back.
 # At a phone's width, a notification tapped with the menu open, which lies over every dialog: red before in Ghosts and in
 # the whole app.
+# And a notification tapped while the app is still opening, with the list of projects or the word on which app it is not in
+# yet: the page took "not known" for "none of this is yours" and left the ghost's chat for a Home with nothing on it. It
+# stays where it is until both are in. Found by a slow runner; here each read is held, so it is red in every run.
 group "Ghosts: a session's request, a link into a project and how many wait reach whoever has projects"
 if command -v node >/dev/null 2>&1; then
   FFG="$(mktemp -d "$TEST_RUNS.$$.fromghosts.XXXXXX")"
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 85 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 97 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"

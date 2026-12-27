@@ -18,6 +18,11 @@ showed on the first page. And an answer lost on the way no longer says it did no
 second tap that could answer the next question. The dialog of requests now closes with its last one, so a later
 request no longer opens it by itself.
 
+**A Yes to a request that counts down goes in.** Claude gives some requests two minutes and shows the time left. The
+time was read as part of the question, so each second it was another one, and a Yes from the phone was refused every
+time, until Claude blocked the request itself. And a notification tapped while the app is still opening shows its
+request over the page you were on; it could leave you on an empty first page.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
