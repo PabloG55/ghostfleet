@@ -35,12 +35,16 @@ const CARDS = {
     'echo start\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n│ Hook PreToolUse:Bash requires confirmation for this command:\n│ This is safe. [settings]\nrm -rf build', []] },
   tool: { prompt: read('permission-mcp-tool-120col'), want: () => [['shop — Place Order Tool: (MCP)'], 'item: "paper"\ncount: 2', ['About the shop — Place Order Tool:\nPlaces an order in the shop']] },
 };
-// Three questions of Claude's whose answers are only theirs: what each button says, and what stands under them.
+// Questions of Claude's whose answers are only theirs: what each button says, and what stands under them.
 const ANSWERS = {
   workflow: { prompt: read('permission-workflow-56col'), keys: ['agents', 'script', 'no'], under: ['agentsSaved', 'checkCmd'] },
   script: { prompt: read('permission-workflow-script-56col'), keys: ['agents', 'summary', 'no'], under: ['agentsSaved', 'checkCmd'] },
   plan: { prompt: read('permission-plan-exit-56col'), keys: ['yesAuto', 'yesAsk', 'planChange'], under: ['checkCmd'] },
   'plan-first': { prompt: read('permission-plan-enter-56col'), keys: ['planFirst', 'no'], under: ['checkCmd'] },
+  // One names the folder it is about, on a line of its own under what follows from it.
+  folder: { prompt: read('permission-edit-outside-56col'), keys: ['yes', ['yesEditsIn', '/private/tmp/gf-cap/outside'], 'no'], under: ['checkCmd'] },
+  pattern: { prompt: read('permission-bash-30col'), keys: ['yes', ['yesFor', 'npm publish *'], 'yesAuto', 'no'], under: ['checkCmd'] },
+  site: { prompt: read('permission-fetch-56col'), keys: ['yes', ['yesFor', 'shop.example'], 'no'], under: ['checkCmd'] },
 };
 const STUB = `(() => { const real = window.fetch;
   window.fetch = async function (input, init) { const r = await real.call(this, input, init), u = String(input && input.url || input), s = JSON.parse(sessionStorage.getItem('acc.stub') || '{}'); if (!r.ok) return r;
@@ -85,10 +89,13 @@ try {
         await shot(`${k}-${w}-${lang}`);
       }
       for (const [k, c] of Object.entries(ANSWERS)) {
-        if (w === 1280 && lang === 'es' && k !== 'plan') continue;
+        if (w === 1280 && lang === 'es' && !['plan', 'folder'].includes(k)) continue;
         await open(lang, { prompt: c.prompt }, CHAT);
         const got = await answers(); await sleep(300);
-        is(`${at}, ${k}: its answers say what follows from each`, c.keys.map(x => W[`sess.opt.${x}`]), got ?? 'no card');
+        is(`${at}, ${k}: its answers say what follows from each`, c.keys.map(x => (Array.isArray(x) ? `${W[`sess.opt.${x[0]}`]} ${x[1]}` : W[`sess.opt.${x}`])), got ?? 'no card');
+        const named = c.keys.filter(Array.isArray).map(x => x[1]);
+        if (named.length) is('...the folder, the site or the pattern apart, as code, on its own line and whole', [named, true], await b.evaluate(() => { const c = [...document.querySelectorAll('[role=dialog] .ask .opt code')];
+          return [c.map(e => e.textContent), c.every(e => e.getBoundingClientRect().top >= e.parentElement.querySelector('b').getBoundingClientRect().bottom - 1 && e.scrollWidth <= e.clientWidth + 1)]; }));
         is('...with what a yes leaves saved under them, where it does, and nothing out of the card', [c.under.map(x => W[`sess.${x}`]), true],
            got ? [await b.evaluate(() => [...document.querySelectorAll('[role=dialog] .ask p.muted.small')].map(p => p.textContent)), (await card()).fits] : 'no card');
         await shot(`${k}-${w}-${lang}`);

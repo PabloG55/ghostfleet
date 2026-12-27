@@ -102,7 +102,7 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           {/* Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js). */}
           {permissionOptions(prompt.options, t, prompt.tool).map(o => (
             <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${o.kind}`} onClick={() => onAnswer(String(o.n), false)}>
-              <span class="n">{o.n}</span><span><b>{o.text}</b></span>
+              <span class="n">{o.n}</span><span><b>{o.what ? o.said : o.text}</b>{o.what ? <>{' '}<code>{o.what}</code></> : null}</span>
             </button>
           ))}
         </div>

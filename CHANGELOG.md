@@ -87,6 +87,9 @@ language: "Run a command", "Change a file", "Use a connected app", where it was 
 a title ghostfleet does not know stays as Claude wrote it, and so does everything a command draws to look like one.
 The answers to Claude's plans and to its workflows of many agents are in your language too, and each says what follows
 from it. Yes to a workflow is saved by Claude, so that in auto mode it is not asked again: the card says that as well.
+A yes that is about one folder, one site or one kind of command names it, on a line of its own. "Don't ask again for
+this kind of action" did not say which kind, and another left out that it covers a folder outside the project too.
+And the yes that lets Claude change files unasked says that it lets it delete them as well.
 
 **Claude's question about auto mode says what you are agreeing to.** Its Yes reads "let Claude decide by itself in every
 new session from now on", and that it is written into your Claude settings. A ghost that waits at that question says so

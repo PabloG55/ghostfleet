@@ -31799,7 +31799,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 64)" "yes" "$([ "${pw_n:-0}" -ge 64 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 77)" "yes" "$([ "${pw_n:-0}" -ge 77 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -33112,7 +33112,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$ACC_D/err"; then
   skip "permission questions drawn" "no chrome to render it in"
 else
   is "ask card helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 105)" "yes" "$([ "$(grep -c "$US" "$ACC_D/rows")" -ge 105 ] && echo yes || echo "no: $(wc -l < "$ACC_D/rows") rows; $(head -c 300 "$ACC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 135)" "yes" "$([ "$(grep -c "$US" "$ACC_D/rows")" -ge 135 ] && echo yes || echo "no: $(wc -l < "$ACC_D/rows") rows; $(head -c 300 "$ACC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$ACC_D/rows"
