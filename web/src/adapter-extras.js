@@ -117,6 +117,7 @@ export const adapterExtras = {
   uiMode: api.getUiMode,
   setUiMode: api.setUiMode,
   ghosts: () => { tellLang(); return api.getGhosts(); },
+  ghostSessions: api.getGhostSessions,
   saveLang: (l) => tellLang(l),
   // Claude on this machine (web/ui/claude-signin.jsx): its finish is finishAccountLogin above, so
   // the sheet's code meets the same fresh passkey every account sign-in does.

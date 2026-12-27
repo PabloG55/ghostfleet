@@ -241,6 +241,10 @@ try {
      [hook(NOTES, 'master', 'Bash', { command: 'npm test' }), hook(NOTES, 'master', 'Bash', { command: 'curl https://shop.example/api/orders' }), hook(NOTES, 'master', 'Write', { file_path: path.join(P('acme-notes'), 'orders.md'), content: 'pay' }),
       hook(NOTES, 'master', 'Bash', { command: 'node buy.mjs' }), hook(NOTES, 'master', 'mcp__web__browser_click', { element: 'Payment history tab', ref: 'e3' }), hook(NOTES, 'master', 'Bash', { command: 'rm -rf build && git push' })]);
   is('...it is the session that asks, not its worker, nor the lead of another project', ['runs', 'runs'], [hook(NOTES, 'notes-worker', ...BUY), hook('cf-acme-api', 'master', ...BUY)]);
+  const one = read(FILE);
+  fs.writeFileSync(FILE, JSON.stringify({ ...JSON.parse(one), api: { name: 'Api', color: 'teal', about: '', project: 'acme-api', sock: 'cf-acme-api', session: 'master', at: 1 } }));
+  is('...and with two of them each is asked about by its own name', [ASKED, ASKED.replace('Notes', 'Api')], [hook(NOTES, 'master', ...BUY), hook('cf-acme-api', 'master', ...BUY)]);
+  fs.writeFileSync(FILE, one);
   is('...where the check cannot run it asks, rather than pay unasked', 'ask: This session is a ghost, and whether this spends money could not be checked.', hook(NOTES, 'master', ...BUY, { PATH: BARE }));
   const TGM = path.join(FLEET, `${NOTES}.master.telegram`);
   fs.writeFileSync(TGM, `${path.join(tmp, 'tg')}\n`);
@@ -259,6 +263,24 @@ try {
   is('the same session is not two ghosts, and a name is new to ghosts and sessions alike', [[409, 'that session is a ghost already: Notes'], 400, 400],
      [await say('link', { project: 'acme-notes', name: 'Again' }), (await say('link', { project: 'acme-api', name: 'Steady Heron' }))[0], (await say('link', { project: 'acme-api', name: 'Notes' }))[0]]);
   is('...and a ghost there already is not renamed to it either', [400, 'Steady Heron'], [(await say('edit', { slug: 'steady-heron', patch: { name: 'Notes' } }))[0], json(path.join(GH, 'steady-heron/.ghost.json')).name]);
+  // ── a paired machine ────────────────────────────────────────────────────────────────────────
+  // It shows this one's ghosts and may change none of them, and is told nothing of a session that is one. Asked as
+  // it asks, with the pairing's own signature, while the owner's list has both the session and the offer to make
+  // another. The address this server has for it answers nobody, so nothing is asked of it in turn.
+  const PEERS = path.join(tmp, 'serve-peers.json'), HINT = path.join(FLEET, 'hint.json'), peer = { id: 'pair-1', key: 'desk', label: 'desk', url: 'http://127.0.0.1:1', out: 'a-secret', in: 'a-secret' };
+  fs.writeFileSync(PEERS, JSON.stringify({ self: 'here', peers: [peer] }));
+  fs.writeFileSync(HINT, JSON.stringify({ sock: 'cf-acme-api', slot: 'master', status: 'ready', ts: Math.floor(Date.now() / 1000) }));
+  const { peerRequest } = await load('lib/peers.mjs');
+  const theirs = (method, pathq, body = null) => peerRequest({ ...peer, url: base }, { method, pathq, body, onBehalf: 'phone', headers: { 'content-type': 'application/json' } });
+  const ours = await roster(), far = await theirs('GET', '/api/ghosts');
+  is('A PAIRED MACHINE\'S LIST HAS THIS ONE\'S GHOSTS AND NO SESSION THAT IS ONE, nor that there is one to offer', [[['Steady Heron', 'Notes'], true], [200, ['Steady Heron'], 'left out', false]],
+     [[ours.ghosts.map(g => g.name), ours.from_session ?? 'left out'], [far.status, (far.json?.ghosts || []).map(g => g.name), far.json?.from_session ?? 'left out', /acme-notes|linked/.test(JSON.stringify(far.json))]]);
+  const file0 = read(FILE), answers = [await theirs('GET', '/api/ghosts/sessions')];
+  for (const [v, body] of [['link', { project: 'acme-api', name: 'Api' }], ['link-edit', { slug: 'notes', patch: { name: 'Mine' } }], ['unlink', { slug: 'notes' }]]) answers.push(await theirs('POST', `/api/ghosts/${v}`, body));
+  is('...and it is refused the list of sessions, making one a ghost, changing it and turning it back, with nothing changed and none of them named', [[403, 403, 403, 403], true, false],
+     [answers.map(r => r.status), read(FILE) === file0, /acme-|Notes/.test(JSON.stringify(answers.map(r => r.json)))]);
+  fs.rmSync(PEERS); fs.rmSync(HINT);
+
   is('...and it is not offered again', ['acme-api'], (await api('GET', '/api/ghosts/sessions')).json.sessions.map(s => s.project));
   is('its name, colour and line change, and its address does not', [200, ['notes', 'My Notes', 'red', 'Keeps my notes and dates']],
      [(await say('link-edit', { slug: 'notes', patch: { name: 'My Notes', color: 'red' } }))[0], (({ slug, name, color, about }) => [slug, name, color, about])(await row('notes') || {})]);
@@ -305,8 +327,12 @@ try {
   is('asleep, lost, exited and a word nobody knows are each said as what they are, never as the word itself', [['asleep', 'ready'], ['lost', 'ready'], ['closed', 'ready'], ['unknown', 'unknown']],
      [await state(cards({ asleep: true })), await state(cards({ lost: true })), await state(cards({ exited: true })), await state(cards({ status: SECRET }))]);
   is('a fleet that could not be read is unknown, never closed', [['unknown', null], ['unknown', null]], [await state({ error: 'timed out' }), (await L.linkedRows({ where, list, grid: async () => { throw new Error('no'); } })).map(r => [r.status, r.card])[0]]);
+  const rowsWith = async (k) => (await L.linkedRows({ where: { ...where, home: tmp }, list, grid: async () => cards(k) })).map(r => r.card?.agent);
   const offers = async (k) => (await L.openLeads({ where: { ...where, home: tmp }, list, grid: async () => cards(k) })).length;
   is('only a session that runs Claude Code is offered, since the asking is Claude Code\'s', [1, 1, 0], [await offers({ agent: 'claude' }), await offers({}), await offers({ agent: 'codex' })]);
+  fs.writeFileSync(path.join(tmp, '.ghostfleet-sessions.json'), JSON.stringify({ n: { ...at, name: 'N', project: 'acme-notes', sock: NOTES } }));
+  is('...and one switched to another agent since is still listed, saying which it runs', [['claude'], ['codex']], [await rowsWith({ agent: 'claude' }), await rowsWith({ agent: 'codex' })]);
+  fs.rmSync(path.join(tmp, '.ghostfleet-sessions.json'));
   is('...and another is refused by name, saying so', 'only a session that runs Claude Code can be a ghost', await L.link({ project: 'acme-notes', name: 'N' }, { where: { ...where, home: tmp }, list, grid: async () => cards({ agent: 'codex' }) }).then(() => 'made', x => x.message));
   fs.writeFileSync(FILE, JSON.stringify({ ghost: { ...at, name: 'Ghost', project: 'acme-notes', sock: NOTES } }));
   const born = await api('POST', '/api/ghosts/setup', { new: true });

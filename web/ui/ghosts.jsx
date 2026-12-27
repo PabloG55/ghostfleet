@@ -42,6 +42,7 @@ import { describeTrigger } from './automations-model.js';
 import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
+import { FromSession, LinkedSettings, LinkedAway, notAsked } from './ghost-links.jsx';
 import { WAITS, introducing, idOf, ghostWaits, waitRoute, awayHosts } from './ghost-waits.js';
 import { readdress } from './history.js';
 import { joinMeta } from './phone-screen.jsx';
@@ -57,13 +58,13 @@ const stateOf = (g) => (introducing(g) ? 'new' : g.status);
 // a change (`reloading`) is coming back too, by choice rather than after a crash.
 const KEPT = { restarting: { ship: 'starting', color: 'green' }, reloading: { ship: 'starting', color: 'green' }, memory: { ship: 'need-you', color: 'yellow' },
                crashed: { ship: 'interrupted', color: 'red' }, signin: { ship: 'need-you', color: 'yellow' } };
-const shipState = (status) => (status === 'stopped' || status === 'new' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
+const shipState = (status) => (status === 'stopped' || status === 'new' || status === 'closed' ? 'idle' : KEPT[status] ? KEPT[status].ship : status);
 // A ghost that needs the owner is waiting on an answer from them, nothing else: a question it asked
 // or a call it was stopped from making (lib/ghosts.mjs view), so it says so in those words.
 const statusWord = (status, g = null) => (status === 'new' ? t('ghosts.intro.status') : status === 'stopped' ? t('ghosts.stopped')
   : status === 'need-you' ? t('ghosts.waiting') : status === 'restarting' || status === 'reloading' ? t('ghosts.restarting')
   : status === 'memory' ? t('ghosts.waitMemory') : status === 'crashed' ? t('ghosts.crashedN', { n: g?.crashed?.n || 3 })
-  : status === 'signin' ? t('ghosts.needsSignin')
+  : status === 'signin' ? t('ghosts.needsSignin') : status === 'closed' ? t('ghosts.link.closed')
   : status === 'idle' ? t('ghosts.idle')
   : (STATUS[status] || STATUS.unknown).label);
 // A restart to load a change, as its chat line says it: coming, under way, done (GhostChat).
@@ -72,7 +73,7 @@ const RELOAD_LINES = ['ghosts.event.reloadSoon', 'ghosts.event.reloading', 'ghos
 // It says the same word as a ghost that finished its turn, and wears that one's colour, so the roster
 // never has "Ready" and "Idle" side by side; the hint under the word is what tells them apart.
 const statusHint = (status) => (status === 'idle' ? t('ghosts.idle.hint') : status === 'ready' ? STATUS.ready.hint : undefined);
-const statusColor = (status) => (status === 'idle' ? STATUS.ready.color : status === 'stopped' || status === 'new' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
+const statusColor = (status) => (status === 'idle' ? STATUS.ready.color : status === 'stopped' || status === 'new' || status === 'closed' ? 'grey' : KEPT[status] ? KEPT[status].color : (STATUS[status] || STATUS.unknown).color);
 
 // ── ROOM FOR ANOTHER GHOST (lib/ghost-capacity.mjs) ──────────────────────────────────────────
 // No count: memory decides. The roster's foot says what the ghosts use and what is left, in the
@@ -133,6 +134,12 @@ function MemorySheet({ m, n, onClose }) {
 const createProps = (m, openNew, openMem) => (m && m.full
   ? { onClick: openMem, 'aria-disabled': 'true', 'aria-haspopup': 'dialog', title: m.why === 'cap' ? t('ghosts.mem.capFull') : t('ghosts.mem.full') }
   : { onClick: openNew });
+// A SESSION THAT IS A GHOST (ghost-links.jsx) has a project and a session of its own, where a ghost's are the
+// ghosts' project and its slug; and its line, until it is given one, says whose session it is.
+const sessionOf = (g) => (g.linked ? g.session : g.slug);
+const aboutOf = (g) => g.about || (g.linked ? t('ghosts.link.of', { project: g.project_name }) : '');
+// This machine's own ghosts, which is what its memory line counts: a session was running before it was one.
+const countOf = (ghosts) => ghosts.filter(g => !g.host_key && !g.linked).length;
 const rank = (g) => (g?.setup ? SETUP_STEPS.indexOf(g.setup.step) : SETUP_STEPS.length);
 const route = (id) => `/ghosts/${encodeURIComponent(id)}`;
 
@@ -259,16 +266,16 @@ function DrawerList({ close, id }) {
   const { data, error, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const ghosts = data?.ghosts || [];
   const hosts = machines(data);
-  const mine = ghosts.filter(g => !g.host_key).length;
+  const mine = countOf(ghosts);
   // With a paired machine New ghost asks which (NewGhost), so it is shut only when no machine that
   // answers has room: this one being full is then a reason to pick the other, not a dead button.
-  const mem = newMemory(data, hosts);
+  const mem = data?.from_session ? null : newMemory(data, hosts);
   const [adding, setAdding] = useState(false);
   const [memOpen, setMemOpen] = useState(false);
   const gate = useGhostGate(fleet);
   const openNew = async () => {
-    // Which machine is asked on the page, where the picker opens over the roster.
-    if (hosts) { wanted.picker = true; close(); fleet.go('/ghosts'); dispatchEvent(new Event('gf-ghost-new')); return; }
+    // Which machine, or which session, is asked on the page, where the picker opens over the roster.
+    if (hosts || data?.from_session) { wanted.picker = true; close(); fleet.go('/ghosts'); dispatchEvent(new Event('gf-ghost-new')); return; }
     setAdding(true);
     try { const r = await fleet.ghostVerb('setup', { new: true }); close(); fleet.go(route(r.ghost.slug)); }
     catch (e) { said(e); }
@@ -329,10 +336,13 @@ function OfflineRow({ h, small = false }) {
 // still makes it here, unless its memory is full and another's is not; a machine that is not
 // answering, or has no room, is shown and cannot be picked, with the reason under its name. The ghost is made where it was picked and opens
 // there, introducing itself in its own chat as one made here does.
-function NewGhost({ hosts, onClose, onMade }) {
+//   AND WHEN A SESSION IS OPEN THAT CAN BE ONE (`onFrom`), with one machine or more: the same sheet has From a
+// session under it. That takes no memory, so a machine with no room (`full`) still opens this, and Make it
+// says why it cannot.
+function NewGhost({ hosts, full = null, onFull, onFrom, onClose, onMade }) {
   const fleet = useFleet();
   // The first machine with room, which is this one unless it is full.
-  const [pick, setPick] = useState(() => (hosts.find(h => roomOn(h) && !fullOn(h)) || hosts[0]).key);
+  const [pick, setPick] = useState(() => (hosts ? (hosts.find(h => roomOn(h) && !fullOn(h)) || hosts[0]).key : ''));
   const [busy, setBusy] = useState(false);
   const go = async (e) => {
     e.preventDefault();
@@ -344,7 +354,8 @@ function NewGhost({ hosts, onClose, onMade }) {
   return (
     <Modal sheet title={t('ghosts.new')} onClose={onClose}>
       <form class="modal-body ghost-new" onSubmit={go}>
-        <fieldset class="field">
+        {hosts ? null : <p>{t('ghosts.new.say')}</p>}
+        {hosts ? <fieldset class="field">
           <legend><span>{t('ghosts.host.where')}</span></legend>
           <div class="seg ghost-hosts" role="radiogroup" aria-label={t('ghosts.host.where')}>
             {hosts.map(h => {
@@ -357,10 +368,17 @@ function NewGhost({ hosts, onClose, onMade }) {
               );
             })}
           </div>
-        </fieldset>
+        </fieldset> : null}
+        {onFrom ? (
+          <div class="ghost-from">
+            <Btn icon="link" aria-haspopup="dialog" disabled={busy} onClick={onFrom}>{t('ghosts.link.from')}</Btn>
+            <span class="muted small">{t('ghosts.link.fromHint')}</span>
+          </div>
+        ) : null}
         <footer>
           <Btn onClick={onClose}>{t('common.cancel')}</Btn>
-          <Btn kind="primary" type="submit" disabled={busy} aria-busy={busy ? 'true' : undefined}>{busy ? t('common.wait') : t('ghosts.host.make')}</Btn>
+          {full ? <Btn kind="primary" {...createProps(full, null, onFull)}>{t('ghosts.host.make')}</Btn>
+            : <Btn kind="primary" type="submit" disabled={busy} aria-busy={busy ? 'true' : undefined}>{busy ? t('common.wait') : t('ghosts.host.make')}</Btn>}
         </footer>
       </form>
     </Modal>
@@ -516,8 +534,8 @@ export function Ghosts({ id, signin = null, openAt = null }) {
   const sel = ghosts.find(g => idOf(g) === id) || (wide && !away && !waits ? principal || ghosts[0] : null) || null;
   const [memOpen, setMemOpen] = useState(false);
   // This machine's ghosts: its memory line and its sheet count these, not the other machine's.
-  const mine = ghosts.filter(g => !g.host_key).length;
-  const mem = newMemory(data, hosts);
+  const mine = countOf(ghosts);
+  const mem = newMemory(data, hosts), fromSession = !!data?.from_session && !!fleet.ghostSessions;
   const done = (slug) => { setForm(null); reload(); if (slug) fleet.go(route(slug)); };
   // AN OFFER OPENS ITSELF: a teammate's copy is found where the ghosts are, by the page putting its
   // sheet up once per offer, never as a row that pushes the roster down. Closed with its ✕ it is
@@ -541,10 +559,10 @@ export function Ghosts({ id, signin = null, openAt = null }) {
   // Neither Accept nor Decline is taken from an offer that has just come up, or from one whose lock has just
   // given its place to Accept (ui.jsx useStill). Counted here, which stays from one offer to the next.
   const offerWait = useStill(offer ? `${offer.id}${gate.blocked ? ' locked' : ''}` : null);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState(false);        // New ghost's sheet; 'session' is From a session
   const made = (r) => { setPicking(false); reload(); fleet.go(route(idOf({ ...r.ghost, host_key: r.host_key || '' }))); };
   const openNew = async () => {
-    if (hosts) { setPicking(true); return; }
+    if (hosts || fromSession) { setPicking(true); return; }
     setAdding(true);
     try { made(await fleet.ghostVerb('setup', { new: true })); }
     catch (e) { said(e); reload(); }
@@ -593,7 +611,7 @@ export function Ghosts({ id, signin = null, openAt = null }) {
           <span class="ghost-row-top"><b class="ghost-name">{g.name}</b></span>
           <span class="ghost-row-meta"><span class={`ghost-st c-${statusColor(stateOf(g))}`} title={statusHint(stateOf(g))}>{statusWord(stateOf(g), g)}</span>{g.age != null ? <span class="muted">{ago(g.age)}</span> : null}</span>
           {/* What it is for, one line: a name says who, and this says why you would open it. */}
-          <span class="ghost-row-role muted">{g.about}</span>
+          <span class="ghost-row-role muted">{aboutOf(g)}</span>
         </span>
       </a>
     </li>
@@ -614,7 +632,7 @@ export function Ghosts({ id, signin = null, openAt = null }) {
               {only ? <SettingsGear /> : null}
               {gate.blocked
                 ? <Btn kind="is-blocked" icon="lock" aria-disabled="true" onClick={newBlocked}>{gate.label}</Btn>
-                : <Btn kind={sel ? '' : 'primary'} icon="plus" {...createProps(mem, openNew, () => setMemOpen(true))} disabled={!data || !!data.conflict || adding}
+                : <Btn kind={sel ? '' : 'primary'} icon="plus" {...createProps(fromSession ? null : mem, openNew, () => setMemOpen(true))} disabled={!data || !!data.conflict || adding}
                        aria-busy={adding ? 'true' : undefined}>{t('ghosts.new')}</Btn>}
             </span>
           </header>
@@ -644,18 +662,22 @@ export function Ghosts({ id, signin = null, openAt = null }) {
         <section class="ghost-pane">
           {waits ? <GhostWaits data={data} error={error} reload={reload} only={only} />
             : sel ? <GhostChat key={idOf(sel)} g={sel} openAt={openAt} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
-                            project={sel.host_key ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
+                            project={sel.host_key || sel.linked ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
             : away ? <GhostAway h={away} id={id} /> : null}
         </section>
       </div>
       {memOpen && data?.memory ? <MemorySheet m={data.memory} n={mine} onClose={() => setMemOpen(false)} /> : null}
       {offer ? <OfferSheet o={offer} wait={offerWait} onClose={() => setOffer(null)} onDone={answered} /> : null}
       {form && form.ghost.host_key ? <PeerSettings ghost={form.ghost} onClose={() => setForm(null)} />
+        : form && form.ghost.linked ? <LinkedSettings ghost={form.ghost} onClose={() => setForm(null)} onDone={() => done(null)}
+                                                      onGone={() => { done(null); fleet.go('/ghosts', { replace: true }); }} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
                          browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
-      {picking && hosts ? <NewGhost hosts={hosts} onClose={() => setPicking(false)} onMade={made} /> : null}
+      {picking === 'session' ? <FromSession team={ghosts.filter(g => !g.host_key)} onClose={() => setPicking(false)} onMade={(slug) => { setPicking(false); done(slug); }} />
+        : picking && (hosts || fromSession) ? <NewGhost hosts={hosts} full={mem?.full ? mem : null} onFull={() => { setPicking(false); setMemOpen(true); }}
+                                                        onFrom={fromSession ? () => setPicking('session') : null} onClose={() => setPicking(false)} onMade={made} /> : null}
     </div>
   );
 }
@@ -682,9 +704,10 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   // so the chat stays, on the card it had, for the seconds its session is replaced: not the
   // not-running box and then the chat again, which would be a page lost and found for nothing.
   const lastCard = useRef(null);
+  // So does a session whose fleet missed one read; one its owner closed has a card and no conversation to draw.
   if (g.card) lastCard.current = g.card;
-  else if (g.status !== 'reloading') lastCard.current = null;
-  const card = g.card || lastCard.current;
+  else if (g.status !== 'reloading' && !(g.linked && g.status === 'unknown')) lastCard.current = null;
+  const card = g.linked && g.status === 'closed' ? null : g.card || lastCard.current;
   const intro = introducing(g);
   const showIntro = !card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
   // Told what to help with, it is at work on it from the answer on (lib/ghosts.mjs setup sends it).
@@ -710,8 +733,8 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     if (tool === 'signin') { signIn(); return; }
     setBusy(true);
     try {
-      if (tool === 'stop') await fleet.ghostVerb('stop-turn', onHost(g, { slug: g.slug }));
-      else await fleet.act(tool, { project, session: g.slug });
+      if (tool === 'stop' && !g.linked) await fleet.ghostVerb('stop-turn', onHost(g, { slug: g.slug }));
+      else await fleet.act(tool === 'stop' ? 'fleet_interrupt' : tool, { project, session: sessionOf(g) });
       onChanged();
     }
     catch (e) { said(e); }
@@ -806,7 +829,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   const sdAt = sd ? sd.at.at(-1) || 0 : 0;
   const hideMsg = (m) => m.role === 'user' && (asks.some(x => x.answered && x.said && (m.ts || 0) >= x.at && String(m.text || '').trim() === x.said.trim())
     || (sd && (m.ts || 0) >= sdAt - 5 && (m.ts || 0) <= sdAt + 120 && String(m.text || '').trim() === sd.role.trim()));
-  const scope = `${project}/${g.slug}`;
+  const scope = `${project}/${sessionOf(g)}`;
   return (
     <div class="ghost-chat" data-drop-root style={{ '--hull': `var(--gf-${color})` }}>
       <header class="ghost-head">
@@ -819,13 +842,15 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
               time, so a ghost that asks about nothing never looks like one that asks. */}
           <h2><span class="ghost-name">{g.name}</span>
             {g.host_key ? <small class="muted ghost-on">{g.host}</small> : null}
+            {g.linked ? <small class="muted ghost-on">{t('ghosts.link.badge')}</small> : null}
+            {notAsked(g) ? <span class="ghost-computer-badge">{t('ghosts.link.notAskedShort')}</span> : null}
             {g.guard?.computer ? <span class="ghost-computer-badge">{t('ghosts.computer.on')}</span> : null}</h2>
           {/* Its state first, then what it is for: the session's own header row, which said the
               state alone (a ghost has no branch, PR or label), is not drawn here (ghosts.css). */}
           <p class="ghost-head-line"><span class={`ghost-st c-${statusColor(status)}`} title={statusHint(status)}>{statusWord(status, g)}</span>
             {control ? <button type="button" class="link-btn ghost-turn" disabled={busy} aria-busy={busy ? 'true' : undefined}
                                aria-haspopup={control[0] === 'signin' ? 'dialog' : undefined} onClick={() => turnAct(control[0])}>{control[1]}</button> : null}
-            <span class="ghost-role muted">{g.about}</span></p>
+            <span class="ghost-role muted">{g.about || (g.linked ? g.project_name : '')}</span></p>
         </div>
         {/* Nor how often it checks in or how many routines it has: a ghost sets its own, and says so
             in words when it matters. */}
@@ -834,13 +859,13 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
         {intro ? null : <Btn kind="ghost-edit" icon="gear" onClick={onEdit}><span class="ghost-edit-word">{t('ghosts.edit')}</span></Btn>}
       </header>
       {card ? (
-        <SessionView project={project} name={g.slug} speaker={g.name} simple card={card} embedded keepName onChanged={onChanged} onGone={onChanged}
+        <SessionView project={project} name={sessionOf(g)} speaker={g.name} simple card={card} embedded keepName onChanged={onChanged} onGone={onChanged}
                      prelude={g.setup ? <IntroLines g={g} scope={scope} /> : null} cards={cards} hideMsg={hideMsg}
                      eventOf={(m, next) => eventOf(m, next, { g, team })}
                      // Opened at an item of the list, once: its address then goes back to the ghost's
                      // own, so a reload or a step back to it finds the chat where it was left.
                      openAt={openAt} onOpened={() => readdress(route(idOf(g)))} />
-      ) : showIntro ? (
+      ) : g.linked ? <LinkedAway g={g} only={only} /> : showIntro ? (
         <GhostIntro g={g} scope={scope} busy={busy} tapped={tapped} onAnswer={answer} />
       ) : (
         // NOT RUNNING, and why: stopped; coming back on its own (lib/ghosts.mjs keep); waiting for

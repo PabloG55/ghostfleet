@@ -360,6 +360,13 @@ question it no longer needs, and one you answered in the chat instead of in its 
 asking the next. Each ghost restarts once, when idle, to learn this, and keeps its chat. See
 [A step that is the owner's](docs/ghosts.md#a-step-that-is-the-owners).
 
+**A session you already have open can be a ghost.** New ghost now has From a session: pick the project, give it a
+name and a color, and its own session is on the Ghosts screen with the conversation it already had. Nothing is copied,
+restarted or written in its project, and it stays the lead it was. One press in its Edit turns it back. It keeps
+the permissions it had, so Ask me first does not cover it, but a purchase or a payment that can be read asks you
+every time. Only sessions of the ghosts' own profile that run Claude Code are offered. Other ghosts cannot ask it
+anything yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
+
 **A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
 it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what
 you wrote to it and keeps a clear correction as one plain sentence. You get one short summary in its chat, with Keep

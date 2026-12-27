@@ -93,6 +93,41 @@ say in plain words when it will run. Its session runs without permission prompts
 fleet session, and the runtime's `fleet-ghost` is first on its `PATH`. To change one, the owner
 asks the ghost, or runs `fleet-ghost` below.
 
+## A session as a ghost
+
+A project's own session can be a ghost, so that what it knows does not have to be handed to another one.
+**New ghost** has **From a session** when one is open: pick it, give it a name and a color, and it is on the
+Ghosts screen. It is the same session and the same conversation, not a copy. It stays the lead of its project, on
+the grid and in the project list, and Telegram, other leads and its own workers reach it as before.
+
+- **Which ones are offered.** The lead of each project on the ghosts' own profile, while it is open and runs
+  Claude Code. A worker is not, and a session of another profile is never listed or named.
+- **Nothing is written in its project.** The link is one entry in `~/ghosts/.ghostfleet-sessions.json`, which no
+  ghost may change. The session is not restarted and not told.
+- **Going back.** Edit → **Turn back into a session** is one press. The entry goes and nothing else does.
+- **When it is not open.** It stays in the list as **Not open**, with the way to its project. There is no Start:
+  the session is its project's to open.
+- **What it is not.** It has no introduction, no heartbeat or routines of the Ghosts screen, no browser of its own
+  and no part in the memory count: it was running before.
+
+**Its permissions are the ones it had.** [Ask me first](#ask-me-first) does not cover it, and its Edit says so.
+There is one exception, which every ghost has: **what pays asks you, every time**. It asks with Claude Code's own
+dialog, Yes or No with no "always", in its chat and on the grid, and it waits for you. Telegram cannot answer it: if
+you wrote from there, you are told the session is waiting on you, and you answer in the app or at the computer. It starts
+with the next call after you make it a ghost and ends when you turn it back.
+
+- **What is read as paying:** a request that takes money (a POST to an address of orders, payments or checkout,
+  also behind another command or in a line of AppleScript), an app's tool that spends, and a browser tool told
+  in words to press a button that pays, such as "Pay now".
+- **What is not:** a press given by its place or its number on the page, and a payment inside a script. A
+  session that never asked about a script does not start asking about every one.
+- **Only Claude Code can ask it.** If you switch the session to another agent after making it a ghost, it is no
+  longer asked. Its chat then says **Pays without asking** beside its name, and so does its Edit.
+- **Its workers are not the ghost.** What it hands to one of them runs as that worker does.
+- **If agents may approve tool calls** is on for its project, another agent there can answer this question too.
+- **If you moved the ghosts** with `CLAUDE_FLEET_GHOSTS_HOME`, set it where your sessions start as well as for
+  `fleet-serve`. A session that does not have it looks in `~/ghosts` and does not know that it is one.
+
 ## What the owner sees
 
 Someone who has never opened a terminal should not have to read one. The ghost's chat
@@ -965,6 +1000,9 @@ session the host starts under its owner's Claude login, and no other role is tru
 
 This is the first slice. Still to come:
 
+- a ghost **asking a session that is a ghost** and getting only its answer, with your yes. Until then nothing
+  stops another ghost with Use this computer on from reading that session's files, as it could before;
+- a session that is a ghost **on a paired computer**: the other computer is told nothing of it yet;
 - a way to hand a ghost a key it did not ask for;
 - **connections** to mail, calendar and the like;
 - a **library of guides** a ghost can be handed;

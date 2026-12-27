@@ -1389,13 +1389,14 @@ export async function setUiMode(mode) {
 export async function getGhosts() {
   if ((await ready()).mode !== 'server') {
     const j = await fixture('ghosts.json');
-    return { ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) };
+    return links.roster({ ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) });
   }
   return get('/api/ghosts');
 }
 export async function ghostVerb(verb, body, assertion = null) {
   if (LOGIN_VERBS.has(verb) && (await ready()).mode !== 'server') return logins.verb(verb, body || {});
   if ((verb === 'lesson' || verb === 'learn') && (await ready()).mode !== 'server') return lessons.verb(verb, body || {});
+  if (/^(link|link-edit|unlink)$/.test(verb) && (await ready()).mode !== 'server') return links.verb(verb, body || {});
   return autoPost(`ghost_${verb.replace('-', '_')}`, `/api/ghosts/${verb}`, body, assertion);
 }
 // WHAT A GHOST LEARNED, AS A FIXTURE: Keep, Undo and the switch answer in the server's shape
@@ -1429,9 +1430,36 @@ const lessons = (() => {
 // its state and none of its words. Making one a ghost is the verb `link`, changing it `link-edit`, and
 // turning it back `unlink`, all by ghostVerb above; none starts or stops anything, so none takes a passkey.
 export async function getGhostSessions() {
-  if ((await ready()).mode !== 'server') return fixture('ghost-sessions.json');
+  if ((await ready()).mode !== 'server') return links.offer();
   return get('/api/ghosts/sessions');
 }
+// ...and as a fixture: the three verbs in the server's shape, kept in this page. `acme-api` is the one whose
+// conversation the demo has.
+const links = (() => {
+  const mine = new Map();
+  const open = async () => (await fixture('ghost-sessions.json')).sessions;
+  const free = async () => (await open()).filter(s => ![...mine.values()].some(g => g.project === s.project));
+  const roster = async (j) => ({ ...j, ghosts: [...j.ghosts, ...mine.values()], ...((await free()).length ? { from_session: true } : {}) });
+  const verb = async (v, body) => {
+    record(`ghost_${v.replace('-', '_')}`, body, 'ok (fixture — recorded, not executed)');
+    const no = (status, text) => Object.assign(new Error(text), { status });
+    if (v === 'link') {
+      const s = (await free()).find(x => x.project === body.project);
+      if (!s) throw no(404, 'there is no open session of that project to make a ghost of');
+      const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'session';
+      if (mine.has(slug) || (await fixture('ghosts.json')).ghosts.some(g => g.slug === slug)) throw no(400, `there is already a ghost named ${body.name}`);
+      mine.set(slug, { name: body.name, slug, color: body.color, about: '', created: Math.floor(Date.now() / 1000), linked: true, msg: '', role: '', principal: false, heartbeat: 0, setup: null,
+        routines: [], asks: [], holds: [], skills: [], learned: [], lessons: null, project: s.project, project_name: s.project_name, session: s.session, status: s.status, age: s.age,
+        card: { name: s.session, status: s.status, agent: 'claude', age: s.age, asleep: false, lost: false, exited: false, lead: true } });
+      return { ok: true, ghost: mine.get(slug) };
+    }
+    const g = mine.get(body.slug);
+    if (!g) throw no(404, 'there is no such ghost made from a session');
+    if (v === 'unlink') mine.delete(body.slug); else mine.set(body.slug, { ...g, ...body.patch });
+    return { ok: true, ghost: mine.get(body.slug) || g };
+  };
+  return { offer: async () => ({ ok: true, sessions: await free() }), roster, verb };
+})();
 // ── A GHOST'S BROWSER, ITS SIGN-INS AND THE DOORS FOR TEXTS, AS FIXTURES (docs/ghosts/browser.md §9)
 // The demo answers these verbs the way the server does, from fixtures/ghost-logins.json and a
 // state kept in this page, so every sheet of web/ui/ghost-logins.jsx can be opened and used

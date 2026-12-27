@@ -49407,6 +49407,12 @@ fi
 # card passed on, any profile offered, a marker left beside its fleet, a tmux option set on it, a file left in its
 # project by going back, its project found by name alone, closed ones left out, unread read as closed, the file
 # not protected from a ghost's writes, a broken file written over, and a ghost let make the link itself.
+#   What pays asks (lib/ghost-pays.mjs) through the hook as it ships, in the session's own pane. Watched red with its
+# worker asked too, with a check that cannot run saying nothing, with the question printed over a Telegram refusal,
+# with each reader taken out (a request or an app's tool, a button by name, a shell line in a script), with every
+# press asked, with the first link in the file taken for this session's, and in English whatever the app is in. And
+# with a new ghost let take its name, a paired machine given the owner's own list and routes, another agent offered or linked, and the offer hinted at for another
+# profile's lead or for a worker.
 #   Its sockets have a short folder of their own. Under the temp folder the other profile's server never
 # started (a Mac holds a socket path of 103 bytes), and "nothing of another profile is offered" passed with
 # nothing there to offer: the first row now asks that those sessions are up.
@@ -49416,8 +49422,8 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-links-check.mjs" > "$GLK/rows" 2> "$GLK/err"
   is "ghost-links helper exits cleanly" "0" "$?"
   is "...without complaining"           ""  "$(head -2 "$GLK/err" | tr '\n' ' ' | sed 's/ *$//')"
-  # 38 rows when it was written.
-  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 38 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
+  # 56 rows when it was written.
+  is "...and produces its rows" "yes" "$([ "$(grep -c "$US" "$GLK/rows")" -ge 56 ] && echo yes || echo "no: $(grep -c "$US" "$GLK/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -49426,6 +49432,27 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
 else
   skip "A session as a ghost" "node or tmux missing"
 fi
+
+# ── A session as a ghost, on the screen (web/ui/ghost-links.jsx) ──
+# test/helpers/ghost-links-screen.mjs: New ghost, From a session, its chat, its Edit and the way back, pressed in the
+# demo at 390 and 1280 in English and Spanish, and what it shows when that session is closed, lost, at work
+# or not read. Watched red, one fault at a time: the memory line counting it, a ghost's own Edit for it, Stop sent as a
+# ghost's, the not-running box with its Start, a missed read losing the chat, the chat of its slug, New ghost shut
+# with the memory full, its page left open once turned back, nothing said of its permissions, the footer against its
+# line, and the payment promise kept for another agent or the mark put on every session.
+group "Ghosts: a session made a ghost and turned back, as the screen draws it"
+GLW="$(mktemp -d "$TEST_RUNS.$$.glw.XXXXXX")"
+node "$ROOT/test/helpers/ghost-links-screen.mjs" "$ROOT/web" > "$GLW/rows" 2> "$GLW/err"; rc=$?
+if [ "$rc" != 0 ] && grep -q 'no chrome' "$GLW/err"; then
+  skip "a session as a ghost, drawn" "no chrome to render it in"
+else
+  is "ghost-links screen helper ran headlessly" "0" "$rc"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "$(grep -c "$US" "$GLW/rows")" -ge 57 ] && echo yes || echo "no: $(wc -l < "$GLW/rows") rows; $(head -c 300 "$GLW/err" | tr '\n' ' ')")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -z "$name" ] || is "$name" "$want" "$got"
+  done < "$GLW/rows"
+fi
+rm -rf "${GLW:?}"
 
 group "a file's mtime is one epoch, under a GNU-shaped stat too"
 # bin/ghostfleet and bin/fleet-adopt each had `stat -f %m F || stat -c %Y F`, which is right
