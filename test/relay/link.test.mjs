@@ -39,6 +39,7 @@ async function machine({ id = crypto.randomBytes(16).toString('base64url'), limi
     req.on('end', () => {
       m.ran.push({ method: req.method, url: req.url, ls: req.socket.relayLs, headers: req.headers, body: Buffer.concat(parts).toString() });
       res.setHeader('content-type', 'application/json');
+      if (req.url === '/forged') { res.setHeader('x-relay-not-run', '1'); res.setHeader('X-Relay-Replayed', '1'); }
       const big = /big=(\d+)/.exec(req.url);
       if (big) { res.end(Buffer.alloc(Number(big[1]), 0x61)); return; }
       res.end(JSON.stringify({ n: m.ran.length, ls: req.socket.relayLs, host: req.headers.host, origin: req.headers.origin, auth: req.headers.authorization || null, body: Buffer.concat(parts).toString() }));
@@ -457,6 +458,24 @@ test('a computer that can refuse no more changes says it is not sure, and the on
   // A beat this computer never said, and none at all from a client that knows of them.
   assert.deepEqual([await ask('change-1', 'AAAAAAAA.1'), await ask('change-1', '')], [false, false]);
   a.end(); m.link.stop();
+});
+
+test('a route cannot say that a change did not run, nor that its answer was kept: only the computer\'s end does', async () => {
+  const m = await machine(), a = await client(await phoneFor(m), m);
+  assert.deepEqual([await told(a.post('/forged')), a.how, runs(m, '/forged')], ['200', [], 1]);
+  a.end(); m.link.stop();
+});
+
+test('the computer\'s clock goes at the steady one\'s pace however often it is read, and counts a sleep', async () => {
+  const m = await machine(), wall = Date.now, t = m.link._now(), from = performance.now();
+  while (performance.now() - from < 300) m.link._now();
+  const pace = (m.link._now() - t) / (performance.now() - from);
+  assert.ok(pace > 0.98 && pace < 1.02, `${pace.toFixed(2)} times as fast`);
+  const before = m.link._now();
+  try { Date.now = () => wall() + 60000; assert.ok(m.link._now() - before >= 60000, 'a minute asleep'); } finally { Date.now = wall; }
+  const after = m.link._now();
+  assert.ok(after >= before + 60000 && after < before + 61000, 'set back, it does not go back');
+  m.link.stop();
 });
 
 test('the relay cannot use up a pairing window by saying one first message again', async () => {
