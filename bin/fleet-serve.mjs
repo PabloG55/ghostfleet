@@ -2897,6 +2897,8 @@ export function pushResolved(ev, status) {
   // Nor can a master's waiting item: the master is often working on other things while one
   // waits, so its status says nothing about whether the owner has seen the item.
   if (ev.kind === 'waiting') return false;
+  // Nor what a ghost learned: it is told in the morning, to a ghost that sleeps as to one that works.
+  if (ev.told) return false;
   if (status === undefined) return true;
   if (ev.undelivered) return status === 'working';
   return ev.kind === 'needs-you' || ev.untold ? status !== 'need-you' : status === 'working';
@@ -3212,9 +3214,9 @@ async function pushFacts(shown) {
   try {
     const dirs = fleetDirs(), note = (e) => { missed ||= e; }, rows = scanStatus(dirs, note), held = heldScan(shown, Date.now(), pairLedgerCache, note);
     if (!missed) blindSince = 0; else if (blind(missed)) return { push: null, unread: ['push', 'ghosts'] };
-    let ghostSock = ''; try { ghostSock = ghosts.ghostsProject()?.sock || ''; } catch {}
+    let ghostSock = '', told = []; try { ghostSock = ghosts.ghostsProject()?.sock || ''; if (ghostSock) told = ghosts.toldLately(PP.TOLD_S * 1000); } catch {}
     const asks = await pairAsks(shown, rows);
-    return { push: PP.outgoing({ now: now(), rows, shown, ghostSock, held, asks: (asks || []).map(a => ({ ...a, lead: PA.leadWake(dirs, a) })) }), unread: asks ? [] : ['asks'] };
+    return { push: PP.outgoing({ now: now(), rows, shown, ghostSock, held, told, asks: (asks || []).map(a => ({ ...a, lead: PA.leadWake(dirs, a) })) }), unread: asks ? [] : ['asks'] };
   } catch (e) { return { push: null, unread: blind(e) ? ['push', 'ghosts'] : [] }; }
 }
 // THE DIALOGS HAVE A TIME OF THEIR OWN. Each is a process that reads a pane, and the machine that asks waits
@@ -3300,9 +3302,9 @@ async function tellRequests(apps, every, news, { c, kb, detail }) {
 // Every list above that says what is not news any more, what the desk holds, and when each machine was last
 // read. Written at the end of a tick, so after its push was sent or held: a stop in between rings once more,
 // and never leaves him without.
-const looks = PS.createLooks();
+const looks = PS.createLooks(), toldSeen = new Map();
 const KEPT = {
-  maps: { looked: looks.at, sessions: pushState, paired: peerState, began: waitBegan, undelivered: undeliveredSizes, accounts: accountSizes },
+  maps: { looked: looks.at, sessions: pushState, paired: peerState, began: waitBegan, undelivered: undeliveredSizes, accounts: accountSizes, told: toldSeen },
   sets: { logins: loginSeen, secrets: secretSeen, orgs: orgSeen, holds: ghostHoldSeen, crashes: ghostCrashSeen, signins: ghostSigninSeen,
           requests: requestLook.seen, asked: requestLook.known, pairedHolds: peerHoldLook.seen, held: peerHoldLook.known },
   lists: { leads: waitingSeen, pairedLeads: peerWaiting },
@@ -3347,7 +3349,7 @@ async function pushTick() {
 async function lookAndTell(c, every, subs) {
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; pushLater = []; watchFired.length = 0; requestLook.clear(); askHeld = []; peerForget(); return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; pushLater = []; watchFired.length = 0; requestLook.clear(); askHeld = []; toldSeen.clear(); peerForget(); return; }
   for (const ep of [...pushLastSent.keys()]) if (!every.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -3395,7 +3397,7 @@ async function lookAndTell(c, every, subs) {
     if (filtering) fresh.push(...PA.untoldEvents(news, shown, askWait, { worker, wake: a => PA.leadWake(fleetDirs(), a), now: now(), grace: Number(c.push.lead_grace) || PA.LEAD_GRACE }));
     else askWait.clear();
   } catch (e) { log('push: asks failed:', e.message); }
-  fresh.push(...learnEvents());
+  fresh.push(...learnEvents(last, peerPush.said));
   const pending = await asks;
   fresh.unshift(...secretPushEvents(pending, unheard));
   // WHAT WAS FOUND AFTER A GAP goes out as one push, as all that one scan finds does. After a long one, only what
@@ -3564,21 +3566,17 @@ function armGhostKeeper() {
 // a ghost's answer is: the same push, by the same rules, and one line on Telegram where that is set up, which
 // says there is something to look at and never what. That line goes by the shared planner, as a session's own
 // fleet_telegram_send does: this file runs no command of its own for it, and no request can start it.
-//   RUNG ONCE, NEAR WHEN IT WAS TOLD, OR NOT AT ALL. Kept only while a device is subscribed, and for ten minutes:
-// one subscribed later, or one that could not be reached for days, does not ring for an old morning. The card is
-// in the chat all the same.
-const learnTold = [];
-const LEARN_RING = 600;
-export const learnEvents = () => learnTold.splice(0).filter(x => now() - x.at < LEARN_RING).map(({ at, ...ev }) => ev);
+//   RUNG ONCE, NEAR WHEN IT WAS TOLD, OR NOT AT ALL, for a ghost here and one of a paired machine by one rule
+// (PP.toldEvents). What was told here is read off the ghosts' own files, as it is for that machine (pushFacts): a
+// list in memory lost what was told in the last seconds before a stop.
+const toldHere = () => { try { const t = ghosts.ghostsProject(); return t ? ghosts.toldLately(PP.TOLD_S * 1000).map(x => ({ project: t.name, sock: t.sock, session: x.slug, id: PP.toldId(x) })) : []; } catch { return []; } };
+export const learnEvents = (last, said = []) => PP.toldEvents([{ key: '', told: toldHere() }, ...said], toldSeen, { now: now(), last });
 export function ghostLearnTick(opts = {}) {
   return ghosts.learnTick({
     serialize,
     audit: (row) => auditAppend({ ts: now(), client: 'learner', ip: 'local', verb: row.verb, project: ghosts.projectName(), subject: row.subject,
       by: 'ghostfleet', result: row.ok ? 'ran' : 'refused', output: String(row.output || '').slice(0, 500) }),
     told: (x) => {
-      let subscribed = false;
-      try { subscribed = allSubs().length > 0; } catch {}
-      if (subscribed) learnTold.push({ kind: 'answer', project: x.project, session: x.slug, sock: x.sock, at: now() });
       if (!fs.existsSync(path.join(voice.telegramDir(), 'config.json'))) return;
       callToolAsync('fleet_telegram_send', { text: x.line }, { timeout: 60000, status: true })
         .then(r => { if (r.code !== 0) log(`ghosts: the line on Telegram was not sent: ${r.isError ? 'refused' : `exit ${r.code}`}`); }, e => log('ghosts: the line on Telegram was not sent:', e.message));

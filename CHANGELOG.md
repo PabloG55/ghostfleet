@@ -413,8 +413,10 @@ yet. See [A session as a ghost](docs/ghosts.md#a-session-as-a-ghost).
 **A ghost learns from your corrections by itself.** You write "no, in Spanish, and shorter", and from the next day
 it answers so, in a new conversation too. Once a day, and only for a ghost you wrote to, a small Claude reads what
 you wrote to it and keeps a clear correction as one plain sentence. You get one short summary in its chat, with Keep
-and Undo on each, and a line on Telegram where you have it. It reads only your own words, never a page, a file or
-another agent's message, and it never learns a permission: what a ghost asks first is still only in its settings.
+and Undo on each, a notification, and a line on Telegram where you have it. The notification comes to a phone that
+is subscribed only on your other computer too, once both are updated. It reads only your own words, never a page, a
+file or another agent's message, and it never learns a permission: what a ghost asks first is still only in its
+settings.
 Edit → Routines has the list and a switch. It is on, and starts from what you write after this update. See
 [What it learns from your corrections](docs/ghosts.md#what-it-learns-from-your-corrections).
 

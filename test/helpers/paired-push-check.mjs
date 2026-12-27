@@ -28,6 +28,9 @@ is('a dialog goes as where, a digest and whether its lead knows', [['id', 'lead'
 is('nothing of a project that is not shown', false, /private|tax-run/.test(JSON.stringify(out)) || out.asks.length !== 1);
 is('...nor of what is asked', false, /pay it|why|rm x|Bash|s:1/.test(JSON.stringify(out)));
 is('a lead with nothing waiting is there, or its first item would be a first sight', [[]], PP.outgoing({ shown, held: { rows: [], socks: new Set(['cf-toolbox']) } })?.leads.map(l => l.items));
+const told = [{ slug: 'amber-otter', id: 'd1' }], G = { shown, ghostSock: 'cf-ghosts', told };
+is('a morning summary goes as which ghost and a digest, and only where the ghosts are shared', [[['id', 'project', 'slot', 'sock'], 'amber-otter', true], null, false],
+   [((r) => [Object.keys(r).sort(), r.slot, r.id !== 'd1' && /^[A-Za-z0-9_-]{16}$/.test(r.id)])(PP.outgoing(G).told[0]), PP.outgoing({ ...G, shown: shown.slice(0, 1) }), 'told' in out]);
 is('nothing to say is no list at all, and all private is the same', [null, null], [PP.outgoing({ shown }), PP.outgoing({ shown: [], rows: [row('cf-private', 'tax-run')] })]);
 is('the lists end somewhere', [PP.MOST.sessions, PP.MOST.leads, PP.MOST.items, PP.MOST.asks], ((o) => [o.sessions.length, o.leads.length, o.leads[0].items.length, o.asks.length])(PP.outgoing({
   shown: Array.from({ length: 900 }, (_, k) => ({ sock: `cf-${k}`, name: `p${k}` })), rows: Array.from({ length: 900 }, (_, k) => row(`cf-${k}`, 's')), held: { socks: new Set(Array.from({ length: 900 }, (_, k) => `cf-${k}`)), rows: Array.from({ length: 900 }, (_, k) => item('cf-0', `k${k}`)) },
@@ -42,6 +45,7 @@ const lead = (items) => ({ project: 'toolbox', sock: 'cf-toolbox', items });
 is('an item is its digest or nothing', [['k1'], 1], ((h) => [h.rows.map(r => r.key), h.socks.size])(one({ leads: [lead(['k1', 'a b', 5, null])] }).held));
 is('a lead without a list is no lead', 0, one({ leads: [{ ...lead(), items: 'k1' }, { ...lead(['k']), project: 7 }] }).held.socks.size);
 is('a dialog has a place and a digest, and a word about its lead that is known or none', [['d1', 'landed'], ['d2', '']], one({ asks: [{ ...S, id: 'd1', lead: 'landed' }, { ...S, id: 'd2', lead: 'maybe' }, { ...S, id: 'a b' }, { ...S, id: 'd3', slot: 4 }] }).asks.map(a => [a.prompt.fingerprint, a.lead]));
+is('a summary has a place and a digest or is dropped', [['amber-otter', 'd1', 'ghosts@vm']], one({ told: [{ project: 'ghosts', sock: 'cf-ghosts', slot: 'amber-otter', id: 'd1' }, { project: 'ghosts', sock: 'cf-ghosts', slot: 'amber-otter', id: 'a b' }, { sock: 'cf-ghosts', slot: 'x', id: 'd2' }, null] }).told.map(r => [r.session, r.id, r.addr]));
 is('a longer list than any machine sends is cut', [PP.MOST.sessions, PP.MOST.items, PP.MOST.asks], ((r) => [r.rows.length, r.held.rows.length, r.asks.length])(one({ sessions: Array(900).fill(S), leads: [lead(Array(900).fill('k'))], asks: Array(900).fill({ ...S, id: 'd' }) })));
 is('a machine of an older version says none of it, and that is no error', [0, 0, 0, 0], [undefined, null, 'x', {}].map(j => tried(() => { const r = one(j); return r.rows.length + r.asks.length + r.held.rows.length + r.held.socks.size; })));
 
@@ -71,6 +75,18 @@ is('of what a machine could not read, only a half that has a name counts', [['pu
   is('a lead\'s first list is no event, and a new item in it is', [[], ['waiting toolbox on vm toolbox@vm'], []], [at(['a']), at(['a', 'b']), at(['a', 'b'])]);
   is('...also the first it ever has, and one that came while the machine was away', [[], ['waiting toolbox on vm toolbox@vm']], [at(null, true), at(['a', 'b', 'c'])]); }
 is('a paired ghost is no worker, even when its machine is silent by then', [false, true], [{ ghost: true }, {}].map(m => FS.isWorkerEvent({ kind: 'answer', sock: 'vm/cf-ghosts', session: 'amber-otter', ...m }, () => true)));
+
+{ const seen = new Map(), row = (id) => ({ project: 'ghosts', sock: 'cf-ghosts', slot: 'amber-otter', id }), T = (ids, t, last = {}) => PP.toldEvents(ids ? [{ key: 'vm', told: one({ told: ids.map(row) }).told }] : [], seen, { now: t, last: () => last });
+  const ev = { kind: 'answer', host: 'vm', sock: 'vm/cf-ghosts', project: 'ghosts on vm', addr: 'ghosts@vm', session: 'amber-otter', ghost: true, told: true }, kept = () => JSON.stringify([...seen]);
+  is('what a ghost there learned rings once as its answer, and what was told before the first look does not', [[], [ev], []], [T(['d1'], 0, null), T(['d1', 'd2'], 3), T(['d1', 'd2'], 6)]);
+  is('...not again after an answer that lacks it, nor after none', [[], [], []], [T([], 9), T(null, 12), T(['d1', 'd2'], 18)]);
+  is('...and one told while the machine was away rings when it is back', [[], [ev]], [T(null, 21), T(['d2', 'd3'], 24)]);
+  const was = kept(); T(['d2', 'd3'], 27);
+  is('a look that finds nothing new changes nothing of what is kept', was, kept());
+  const both = new Map(), of = (...keys) => PP.toldEvents(keys.map(key => ({ key, told: [{ host: key, id: 'same' }] })), both, { now: 0, last: () => ({}) }).map(e => e.host);
+  is('one of this machine and one of another are two, whatever their digests', [[''], ['vm'], []], [of(''), of('', 'vm'), of('', 'vm')]);
+  is('one that is named for long, by a clock that was set back, is still the same', [[], []], [30, 33].map(t => T(['d3'], t + 3 * PP.TOLD_S)));
+  T([], 36 + 3 * PP.TOLD_S); is('what is off the list for long is not kept', 0, seen.size); }
 
 // ── who rings ───────────────────────────────────────────────────────────────
 is('two are one phone by the app\'s token, or by the address when one of them has no app', [true, false, true, false, false],

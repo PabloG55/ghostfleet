@@ -934,8 +934,10 @@ guard ever reads one: with "you may pay without asking" written into the file by
 for you.
 
 **You are told once a day, from 08:00**, and only when something changed: one card in its chat, in the language
-you write in, with **Keep** and **Undo** on each lesson, and the push a ghost's answer sends. Where Telegram is
-set up, one line there says there is something to look at, and not what.
+you write in, with **Keep** and **Undo** on each lesson, and the push a ghost's answer sends, also to a phone
+subscribed only on a paired computer the ghosts are shared with. It rings once, near the time it was told, also
+when `fleet-serve` was restarted just then ([docs/mobile.md](mobile.md#what-began-while-nobody-looked)). Where
+Telegram is set up, one line there says there is something to look at, and not what.
 
 **New for 7 days, and put away when it is not wanted.** A lesson is in use at once and marked new. If you say
 otherwise, it is put away at the next reading. One that nothing you asked for needed in 60 days is put away too,

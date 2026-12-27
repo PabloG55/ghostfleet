@@ -31,6 +31,9 @@ export const desk = (here) => put(DESK, JSON.stringify({ idle: here ? 1 : 600, l
 let skew = 0;
 export const now = () => Math.floor(Date.now() / 1000) + skew;
 export const later = async (s) => { skew += s; put(SKEW, String(skew)); await sleep(300); };
+// A summary told just now, as the learner leaves it in the ghost's own file (lib/ghost-learn.mjs `days`).
+let mornings = 0;
+export const learned = (h, slug, note) => put(path.join(h.gh, slug, '.claude', 'ghost-learned.json'), JSON.stringify({ v: 1, on: true, since: 1, ran: 1, days: [{ id: `d${++mornings}`, ran: 1, told: now() * 1000, log: [] }], log: [], note }));
 const SERVE = path.join(ROOT, 'bin', 'fleet-serve.mjs');
 export const kids = [];
 const port = async () => { const s = net.createServer(); await new Promise(r => s.listen(0, '127.0.0.1', r)); const p = s.address().port; await new Promise(r => s.close(r)); return p; };

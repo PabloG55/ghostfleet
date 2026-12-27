@@ -1623,6 +1623,8 @@ reader alone, `/api/logins` now also answers with:
   seconds ago that began;
 - `push.leads`: for each lead, one digest for each item that waits on the owner, and how long each has;
 - `push.asks`: for each permission dialog, where it is, a digest, and whether its lead was told;
+- `push.told`: for each ghost whose morning summary of what it learned was told in the last ten minutes, which
+  ghost and a digest. It rings once, as that ghost's answer;
 - `rings`: the devices that machine rings itself, below.
 
 A digest says "the same one as before" and nothing else. No text, command or tool name crosses. The machine
@@ -1650,7 +1652,7 @@ minute after, and then every five minutes.
 - **Read on its own machine only:** a ghost that crashed, a ghost that lost its sign-in, and a wake that
   never reached a lead. A phone that should ring for those is subscribed on that machine.
 - What comes in is checked field by field, and a row that is not exactly one is dropped. The lists end at
-  500 sessions, 100 leads with 100 items each, 100 dialogs and 40 devices.
+  500 sessions, 100 leads with 100 items each, 100 dialogs, 100 summaries and 40 devices.
 
 **A phone subscribed on both machines is told once**, by the machine it happened on. Each names in `rings`
 the devices it would really send to, and the other leaves those out for that machine's events. When in
@@ -1679,10 +1681,10 @@ and for none he was told about.
 
 **What it knew is kept in one file**, `serve-push-state.json` (0600, beside `serve.json`): the last status of
 each session, digests and ids of what already rang (a lead's items, permission dialogs, sign-ins, secrets, a
-ghost's requests), what the desk is holding, and when each machine was last read. Names, status words, ids and
-times: never a text, a question or a command, and a device by its digest. It is written when any of that changes,
-and once a minute, always after the push it is about was sent or held: a stop in between rings once more and
-never leaves him without. With no device subscribed there is no file.
+ghost's requests, what a ghost learned), what the desk is holding, and when each machine was last read. Names,
+status words, ids and times: never a text, a question or a command, and a device by its digest. It is written
+when any of that changes, and once a minute, always after the push it is about was sent or held: a stop in
+between rings once more and never leaves him without. With no device subscribed there is no file.
 
 | After a gap | |
 |---|---|
@@ -1690,7 +1692,7 @@ never leaves him without. With no device subscribed there is no file.
 | A session, or a lead's first item, that was not there | Rings when its record is not older than the last look |
 | A session that waited then too | Rings when its record is of a later wait |
 | Held at the desk before | Still held, and rings when he leaves if it still waits. The gap does not count in its ten minutes |
-| An answer, or an account that was switched | Rings after a short gap. After more than ten minutes only what still waits does |
+| An answer, what a ghost learned, or an account that was switched | Rings after a short gap. After more than ten minutes only what still waits does |
 
 - **All of it is one push**, "10 sessions need you", as whatever one look finds is.
 - **Nothing drops it.** A phone that polls is quiet about what happens in front of it, but nothing says that what

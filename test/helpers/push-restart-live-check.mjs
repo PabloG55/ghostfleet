@@ -26,7 +26,7 @@ if (!HALF) {
   process.stdout.write(done.map(d => d.out).join(''));
   process.exitCode = done.some(d => d.code !== 0) ? 1 : 0;
 } else {
-const { ROOT, T, apple, is, sleep, until, read, put, now, later, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
+const { ROOT, T, apple, is, sleep, until, read, put, now, later, learned, desk, host, client, pair, browser, setApple, finish } = await import('./paired-serves.mjs');
 
 const SECRET = 'pay the acme-web invoice', APP = 'a1'.repeat(32), DAY = 86400;
 const rec = (h, project, slot, status, more = {}) => put(path.join(h.fleet, `${project}-${slot}.json`), JSON.stringify({ session_id: `${project}-${slot}`, sock: `cf-${project}`, slot, cwd: '/x', status, ts: now(), ...more }));
@@ -117,12 +117,21 @@ try {
   await restart(B, () => rec(B, 'toolbox', 'new-3', 'need-you'));
   is('a session that began on the paired machine while that one was away', ['1 needs-you: new-3'], await rang(1, 1500, 16000));
 
+  // ── what a ghost learned ──────────────────────────────────────────────────
+  await restart(A, () => { learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); });
+  is('what a ghost here learned and what one there did, told while fleet-serve was away', ['2 answer: amber-otter swift-wren'], await rang());
+  await restart(A); const l1 = await none(); await restart(B);
+  is('...once, whichever of the two starts again', [[], []], [l1, await none(12000)]);
+  desk(true); await later(6); learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); const l2 = await none();
+  await restart(A); await sleep(2500); desk(false); await later(6);
+  is('...and what the desk held of it before a restart rings when he leaves', [[], ['2 answer: amber-otter swift-wren']], [l2, await rang()]);
+
   // ── a short gap and a long one ────────────────────────────────────────────
   await restart(A, () => { rec(A, 'acme-api', 'api-7', 'ready'); rec(B, 'toolbox', 'w-7', 'ready'); fs.appendFileSync(lost, 'x\n'); fs.appendFileSync(notice, `${JSON.stringify({ event: 'switched', profile: 'work', from: 'a', to: 'b' })}\n`); });
   is('two answers given during a short gap, a wake that never landed and an account that was switched ring', ['4 mixed: api-7 master w-7'], await rang());
   desk(true); await later(6); rec(A, 'acme-api', 'api-9', 'ready'); await sleep(2500);
-  await restart(A, async () => { rec(A, 'acme-api', 'api-8', 'ready'); rec(B, 'toolbox', 'w-8', 'ready'); for (let k = 0; k < 5; k++) { rec(A, 'acme-api', `night-${k}`, 'need-you'); rec(B, 'toolbox', `night-${k}`, 'need-you'); } await later(8 * 3600); desk(false); });
-  is('after a night away, ten sessions that wait since are one push, and no answer is in it, given then or held at the desk before', ['10'], (await rang()).map(s => s.split(' ')[0]));
+  await restart(A, async () => { rec(A, 'acme-api', 'api-8', 'ready'); rec(B, 'toolbox', 'w-8', 'ready'); for (let k = 0; k < 5; k++) { rec(A, 'acme-api', `night-${k}`, 'need-you'); rec(B, 'toolbox', `night-${k}`, 'need-you'); } await later(8 * 3600); learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); desk(false); });
+  is('after a night away, ten sessions that wait since are one push, and no answer is in it, given then or held at the desk before, nor what a ghost learned', ['10'], (await rang()).map(s => s.split(' ')[0]));
   is('...and that is all', [], await none());
   A.kid.kill('SIGSTOP'); rec(B, 'toolbox', 'dawn', 'need-you'); rec(B, 'toolbox', 'w-9', 'ready'); await later(3600); await sleep(1200); A.kid.kill('SIGCONT');
   is('a laptop that slept rings for the session that began on the other machine meanwhile, and for no answer', ['1 needs-you: dawn'], await rang(1, 3500));
