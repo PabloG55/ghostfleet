@@ -75,6 +75,10 @@ try {
   if (HALF === 'gaps') {
   // ── told once, whatever it is, and however often fleet-serve starts ───────
   for (const k of [1, 2]) rec(A, 'acme-api', `api-${k}`, 'need-you');
+  // Two more, whose mod says when the dialog came up. A minute later Claude's reminder writes the record again.
+  const up = now(), dialog = (h, project, slot, more = {}) => rec(h, project, slot, 'need-you', { source: 'mod', state: 'need-you', mod: { pid: process.pid, at: up * 1000, hb: (up + 30 * DAY) * 1000 }, ...more });
+  const remind = () => { dialog(A, 'acme-api', 'rem-1', { status: 'ready', ts: now() }); dialog(B, 'toolbox', 'rem-2', { status: 'ready', ts: now() }); };
+  dialog(A, 'acme-api', 'rem-1'); dialog(B, 'toolbox', 'rem-2');
   rec(B, 'toolbox', 'w-1', 'need-you'); await rang(1, 2500);
   signedOut('cf-acme-api', 'out-1'); signedOut('cf-toolbox', 'out-2'); secret(A, 'ACME_KEY'); secret(B, 'VM_KEY'); hold(A, 'swift-wren'); hold(B, 'amber-otter');
   A.ghost('calm-finch', (m) => { m.crashed = { at: now(), n: 3, tail: [] }; }); A.ghost('steady-heron', (m) => { m.signin = { at: now(), why: 'x' }; });
@@ -87,6 +91,7 @@ try {
   is('...nor when the paired machine was away', [], await none(12000));
   await later(50); rec(A, 'acme-api', 'api-2', 'need-you'); rec(B, 'toolbox', 'w-1', 'need-you'); await sleep(2500); await restart(A);
   is('...nor a session whose record was written again while it waited', [], await none());
+  await restart(A, () => { remind(); }); is("...nor for Claude's reminder a minute into the same dialog, here or on the paired machine", [], await none());
 
   // ── an install, with him at the desk ──────────────────────────────────────
   desk(true); await later(6);

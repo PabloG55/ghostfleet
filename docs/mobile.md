@@ -1693,6 +1693,9 @@ never leaves him without. With no device subscribed there is no file.
   because a machine that has just started is not on the network yet, it is tried every half minute for ten minutes.
 - **A paired machine says how many seconds ago**, not when, so the two clocks need not agree. One with an older
   version does not say it, and what is new there at first sight is a baseline.
+- **A reminder is no new wait.** A minute into a dialog Claude reminds, and that writes the session's record again.
+  The mod's own note in it says when the dialog came up, and that is the time that counts. A session without the
+  mod has only the time of its record.
 - **A session first seen with its turn over does not ring.** Claude's reminder that it is idle writes that record
   again, so its date does not say when it answered.
 - **A file that is torn, from another version or not readable** is said once in `serve.log`, and is a first look:

@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = path.resolve(process.argv[2] || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'));
 const is = (name, want, got) => console.log([name, JSON.stringify(want), JSON.stringify(got)].join('\x1f'));
 const lib = (n) => import(pathToFileURL(path.join(ROOT, n)).href);
-const PS = await lib('lib/push-state.mjs'), PP = await lib('lib/paired-push.mjs'), GA = await lib('lib/ghost-alerts.mjs'), FS = await lib('bin/fleet-serve.mjs');
+const PS = await lib('lib/push-state.mjs'), PP = await lib('lib/paired-push.mjs'), GA = await lib('lib/ghost-alerts.mjs'), { scanStatus } = await lib('lib/fleet-scan.mjs'), FS = await lib('bin/fleet-serve.mjs');
 const T0 = 1800000000, SECRET = 'pay the acme-web invoice';
 
 // ── did it begin to wait since the last look ────────────────────────────────
@@ -45,10 +45,17 @@ is('the machine an event is about, whatever kind it is', ['', 'vm', 'vm', '', 'v
   is('a session first seen already waiting rings by its date', [['needs-you a'], [], []], [fresh([row('a', 'need-you', T0)], live), fresh([row('b', 'need-you', T0 - 1)], live), fresh([row('c', 'need-you', T0)], null)]);
   is('one first seen with its turn over does not: that date can be a reminder\'s', [], fresh([row('d', 'ready', T0 + 5)], gap));
   is('one that waited before rings for a later wait after a gap, and as ever for none without one', [['needs-you e'], [], []], [fresh([row('e', 'need-you', T0 + 90)], gap, [row('e', 'need-you', T0)]), fresh([row('f', 'need-you', T0)], gap, [row('f', 'need-you', T0)]), fresh([row('g', 'need-you', T0 + 90)], live, [row('g', 'need-you', T0)])]);
+  is('...a reminder a minute into the same wait is none', [[], ['needs-you l']], [fresh([row('k', 'need-you', T0 + 62, { began: T0 })], gap, [row('k', 'need-you', T0)]), fresh([row('l', 'need-you', T0 + 99, { began: T0 + 90 })], gap, [row('l', 'need-you', T0 + 62, { began: T0 })])]);
   const state = new Map(), t = (r) => names(FS.pushEvents(r, { state, last: () => gap }));
   t([row('h', 'need-you', T0)]); t([row('h', 'need-you', T0 + 90)]);
   is('...the date of the last one counts, and not of the first', [], t([row('h', 'need-you', T0 + 95)]));
   is('a session of a paired machine goes by that machine\'s last look', ['needs-you i'], names(FS.pushEvents([row('i', 'need-you', T0, { host: 'vm' }), row('j', 'need-you', T0)], { state: new Map(), last: h => (h === 'vm' ? live : null) }))); }
+{ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ps-')), at = Date.now() - 62000, s = (ms) => Math.floor(ms / 1000);
+  const seen = (more, mod = {}) => { fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({ sock: 'cf-x', slot: 'a', status: 'ready', ts: s(at) + 62, source: 'mod', state: 'need-you', mod: { pid: process.pid, hb: Date.now(), at, ...mod }, ...more })); const [r] = scanStatus([dir]); return [r.status, r.ts - s(at), r.began === undefined ? null : r.began - s(at)]; };
+  is('the record says when the dialog came up, and a reminder does not change it', ['need-you', 62, 0], seen());
+  is('...said only of what waits, by a mod that is still there, and never later than the record', [['working', 62, null], ['ready', 62, null], ['need-you', 62, null], ['need-you', 62, null]],
+     [seen({ state: 'working' }), seen({}, { hb: at - 1e6 }), seen({}, { at: Date.now() + 1e6 }), seen({}, { at: undefined })]);
+  fs.rmSync(dir, { recursive: true }); }
 { const item = (sock, key, since) => ({ sock, key, state: 'question', since: since * 1000, project: 'x' }), run = (rows, seen, last) => FS.waitingEvents({ rows, socks: new Set(rows.map(r => r.sock)) }, seen, undefined, () => last).map(e => e.sock);
   is('a lead first seen with an item rings by the item\'s date', [['cf-a'], [], []], [run([item('cf-a', 'k', T0)], new Map(), live), run([item('cf-a', 'k', T0 - 1)], new Map(), live), run([item('cf-a', 'k', T0)], new Map(), null)]);
   is('...and a lead that was there by what is new, whatever its date', [['cf-a'], []], [run([item('cf-a', 'k', T0 - 9), item('cf-a', 'l', T0 - 9)], new Map([['cf-a', new Set(['k'])]]), gap), run([item('cf-a', 'k', T0 + 9)], new Map([['cf-a', new Set(['k'])]]), gap)]); }
@@ -66,6 +73,7 @@ is('the machine an event is about, whatever kind it is', ['', 'vm', 'vm', '', 'v
   const held = { rows: [{ sock: 'cf-x', key: 'k', state: 'question', since: (T0 - 70) * 1000 + 400 }], socks: new Set(['cf-x']) }, out = PP.outgoing({ rows, shown, held, now: T0 }), old = PP.outgoing({ rows, shown, held });
   is('how long something waits goes in seconds, for a session that needs him and for each item', [[40, undefined, 0], [69]], [out.sessions.map(s => s.ago), out.leads[0].ago]);
   const back = (j, t = T0 + 500) => { const r = PP.incoming(JSON.parse(JSON.stringify(j)), 'vm', t); return [r.rows.map(x => x.ts ?? null), r.held.rows.map(x => x.since ?? null)]; };
+  is('...from when it began, and not from the last reminder', 100, PP.outgoing({ rows: [{ ...rows[0], began: T0 - 100 }], shown, held, now: T0 }).sessions[0].ago);
   is('...and is a time by the clock of the one that asked', [[T0 + 460, null, T0 + 500], [(T0 + 431) * 1000]], back(out));
   is('a machine that does not say it, or says anything else, gives no date', [[null, null, null], [null]], back(old));
   is('...so nothing of it is news at first sight', [[null], [null], [null], [null]], ['4', -1, 1.5, null].map(ago => back({ sessions: [{ project: 'x', sock: 'cf-x', slot: 'a', status: 'need-you', ago }] })[0]));

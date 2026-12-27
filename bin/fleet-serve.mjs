@@ -2295,7 +2295,7 @@ function sockProjects() {
 function scanFleet() { return scanStatus(fleetDirs()); }
 
 const pushState = new Map();      // "<sock>/<slot>" -> the status we last saw
-const waitBegan = new Map();      // ...and, of one that needs him, the time of its record
+const waitBegan = new Map();      // ...and, of one that needs him, since when
 const lastRead = new Map();       // client id -> when it last polled anything
 const pushLastSent = new Map();   // endpoint -> when that device was last sent a push (deviceSends)
 // The POSTs that are the owner typing on the web surface (lib/since-you-left.mjs): everything
@@ -2385,10 +2385,10 @@ export function pushEvents(rows, { state = pushState, silent = new Set(), last =
   for (const r of rows) {
     const key = `${r.sock}/${r.slot}`;
     seen.add(key);
-    const needs = r.status === 'need-you', since = needs && PS.beganSince(r.ts, last(r.host || ''), waitBegan.get(key));
+    const needs = r.status === 'need-you', at = r.began || r.ts, since = needs && PS.beganSince(at, last(r.host || ''), waitBegan.get(key));
     const known = since || state.has(key);
     const prev = since ? 'working' : state.get(key);
-    if (needs && r.ts > 0) waitBegan.set(key, r.ts); else waitBegan.delete(key);
+    if (needs && at > 0) waitBegan.set(key, at); else waitBegan.delete(key);
     // A RESUME TURN IS NOT AN ANSWER UNLESS IT MADE ONE. Every park and resume ends in a
     // turn, and a worker with nothing to pick up says so and stops: that was a buzz per
     // resume. The hook files the turn's verdict in the record (hooks/fleet-event.sh,
