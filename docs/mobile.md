@@ -1003,6 +1003,13 @@ muted card. Before that, the compaction summary and every background-task notifi
 `role: "user"` and drew as the owner's own bubble. Results are still not in the payload: the
 pane is the place for output.
 
+*Later still:* a message sent while a turn runs and what the agent says between two calls are in
+the payload too; both are filed under other record types, and `bin/fleet-read` says which and how
+it tells a note from private reasoning. A note carries `progress: true`. A message stands where the
+turn READ it, and `ts` never goes back down the page, so one that was sent before the line above it
+carries that line's time. A page is never cut inside a second, so it can hold a message or two more
+than it was asked for, and a `before` older than anything readable answers an empty page.
+
 *Later still:* the chat says what the agent is doing while it works, and what it did after.
 A **step** is one `tool_use`; a **turn** runs from the prompt to the reply Claude ends it with
 (`stop_reason` `end_turn`), and a background task's notice starts a new one. `fleet-read`

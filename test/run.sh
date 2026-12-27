@@ -5749,6 +5749,118 @@ else
   skip "the phone's chat shows only what the owner wrote" "jq missing"
 fi
 
+group "what is said while a turn runs reaches the chat, in its place"
+# Reported from a phone: words written to a WORKING session never showed there, nor did part of
+# what it answered, while the terminal showed both. Neither is where fleet-read looked. A message
+# sent mid-turn is filed as an `attachment` ("queued_command"), not a `user` line; what the agent
+# says between two calls is a `thinking` block, and so is its private reasoning. What tells those
+# two apart is the display the request asked for, on the record as `thinkingDisplay`: with
+# "updates" a block that has text is an update, with "summarized" it can be either and is not
+# shown. So every row here has its other half: what must reach the chat, and what must not.
+#   The record stands where the turn READ it and its time is when it was SENT, so it can be older
+# than the line above it, and pages are cut by time: the rows walk every page and compare.
+# Watched red on the reader before this change (seven rows), and the rest, whose half is that
+# something does NOT show, on this reader with one rule taken out at a time.
+if command -v jq >/dev/null 2>&1; then
+  MT="$TMUX_TMPDIR/midturn"; mkdir -p "$MT/fleet" "$MT/bin"
+  MTT="$MT/t.jsonl"; : > "$MTT"
+  jq -n --arg t "$MTT" '{session_id:"mt-1", sock:"cf-scratch", slot:"toolbox", transcript:$t, ts:1}' > "$MT/fleet/mt-1.json"
+  mt() { printf '%s\n' "$1" >> "$MTT"; }
+  # $1 the second it is stamped with, $2 its record
+  mt_q() { mt '{"type":"attachment","isSidechain":false,"attachment":{"type":"queued_command","timestamp":"2026-10-01T10:00:'"$1"'.000Z",'"$2"'},"timestamp":"2026-10-01T10:00:'"$1"'.000Z"}'; }
+  mt_a() { mt '{"type":"assistant","message":{"role":"assistant","stop_reason":"'"${3:-tool_use}"'","content":['"$2"']},"timestamp":"2026-10-01T10:00:'"$1"'.000Z"'"${4:-}"'}'; }
+  mt_call() { mt_a "$1" '{"type":"tool_use","id":"'"$2"'","name":"Bash","input":{"command":"pnpm test --filter '"$2"'"}}'; mt '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"'"$2"'","content":"RESULT-DUMP"}]},"timestamp":"2026-10-01T10:00:'"$1"'.500Z"}'; }
+  mt_upd=',"thinkingDisplay":"updates"'
+  mtj() { env -u TMUX CLAUDE_FLEET_DIR="$MT/fleet" "$ROOT/bin/fleet-read" -s cf-scratch toolbox --json "$@" 2>/dev/null; }
+
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"run every suite"},"timestamp":"2026-10-01T10:00:00.000Z"}'
+  mt_a 01 '{"type":"thinking","thinking":"","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_a 02 '{"type":"thinking","thinking":"acme-api first, then the web half.","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_call 03 acme-api
+  mt_a 20 '{"type":"text","text":"acme-api is green."}'
+  mt_call 21 acme-web
+  # Sent at :12 and :12, read by the turn here: older than the two lines above.
+  mt_q 12 '"prompt":"how is it going?","commandMode":"prompt","humanTurn":true,"origin":{"kind":"human"}'
+  mt_q 12 '"prompt":[{"type":"text","text":"and this one? [Image 1: /up/a1.png]"},{"type":"image","source":{"type":"base64","data":"IMAGE-BYTES"}}],"commandMode":"prompt","origin":{"kind":"human"}'
+  mt_q 13 '"prompt":"Lead says: billing-svc too","commandMode":"prompt","origin":{"kind":"plugin","name":"ghostfleet"}'
+  mt_q 13 '"prompt":"one from before origins","commandMode":"prompt"'
+  # ...and what is filed the same way and is nobody writing to this chat.
+  mt_q 14 '"prompt":"<cross-session-message from=\"billing\">PEER-WORDS</cross-session-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}'
+  mt_q 14 '"prompt":"PEER-BARE","commandMode":"prompt","origin":{"kind":"peer"}'
+  mt_q 14 '"prompt":"<task-notification><summary>TASK-WORDS</summary></task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}'
+  mt_q 14 '"prompt":"SHELL-WORDS","commandMode":"bash","origin":{"kind":"human"}'
+  mt '{"type":"attachment","attachment":{"type":"hook_success","content":"HOOK-WORDS"},"timestamp":"2026-10-01T10:00:22.000Z"}'
+  # Thinking with text that is not known to be an update.
+  mt_a 23 '{"type":"thinking","thinking":"REASONING-SUMMARIZED","signature":"bmFycmF0aW9u"}' tool_use ',"thinkingDisplay":"summarized"'
+  mt_a 24 '{"type":"thinking","thinking":"REASONING-UNLABELLED","signature":"bmFycmF0aW9u"}'
+  mt_a 25 '{"type":"thinking","thinking":"Two of three are green; the web half is slow.","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_call 26 billing-svc
+  mt_a 30 '{"type":"text","text":"All three are green."}' end_turn
+  fr="$(mtj)"
+  mt_has() { grep -q "$1" <<< "$fr" && echo yes || echo no; }
+  is "a message sent mid-turn is the owner's, in the place it was read" \
+     "user:run every suite|assistant:acme-api first, then the web half.|tools:1 tool call|assistant:acme-api is green.|tools:1 tool call|user:how is it going?|user:and this one? [Image 1: /up/a1.png]|user:Lead says: billing-svc too|user:one from before origins|assistant:Two of three are green; the web half is slow.|tools:1 tool call|assistant:All three are green." \
+     "$(jq -r '[.messages[] | "\(.role):\(.text)"] | join("|")' <<< "$fr" 2>/dev/null)"
+  is "a picture beside its words is not sent as words"      "no"  "$(mt_has IMAGE-BYTES)"
+  is "another agent's message is not the owner's"           "no"  "$(mt_has 'PEER-')"
+  is "...nor a finished task, a shell line or a hook"       "no"  "$(mt_has 'TASK-WORDS\|SHELL-WORDS\|HOOK-WORDS\|RESULT-DUMP')"
+  is "thinking shown as a summary is never shown as said"   "no"  "$(mt_has REASONING-SUMMARIZED)"
+  is "...nor thinking that does not say what it is, whatever its signature reads" "no" "$(mt_has REASONING-UNLABELLED)"
+  is "an update is marked as one, and an answer is not"     "[true,null,true,null]" \
+     "$(jq -c '[.messages[] | select(.role=="assistant") | .progress]' <<< "$fr" 2>/dev/null)"
+  is "time never goes back down the page"                   "true" "$(jq '[.messages[].ts] | . == sort' <<< "$fr" 2>/dev/null)"
+  is "a message read by the running turn does not start a turn: the answer has all its steps" "3" \
+     "$(jq '.messages[-1].steps.n' <<< "$fr" 2>/dev/null)"
+  is "no message carries the mark it was sorted by"         "0" "$(jq '[.messages[] | select(has("mid"))] | length' <<< "$fr" 2>/dev/null)"
+
+  # EVERY PAGE, BACK TO THE START, IS THE CONVERSATION ONCE. Four of these share a second.
+  mt_walk() {                                                  # $1 = the page size; prints the texts, oldest first
+    local b="" p all='[]' i=0
+    while [ "$i" -lt 60 ]; do
+      i=$((i + 1)); p="$(mtj --limit "$1" ${b:+--before "$b"})"
+      all="$(jq -c --argjson a "$all" '[.messages[].text] + $a' <<< "$p")"
+      b="$(jq -r '.next_before // ""' <<< "$p")"; [ -n "$b" ] || break
+    done
+    printf '%s' "$all"
+  }
+  mt_whole="$(jq -c '[.messages[].text]' <<< "$fr" 2>/dev/null)"
+  for mt_n in 1 2 3 5; do
+    is "pages of $mt_n: nothing twice, nothing skipped, in order" "$mt_whole" "$(mt_walk "$mt_n")"
+  done
+  is "a page holds at least what was asked for"             "yes" "$([ "$(mtj --limit 5 | jq '.messages | length')" -ge 5 ] && echo yes || echo no)"
+  is "a cursor older than everything finds nothing, not the newest page again" "0 null" \
+     "$(mtj --before 5 | jq -r '"\(.messages | length) \(.next_before)"' 2>/dev/null)"
+
+  # WHAT THE PHONE SENDS IS A PASTE, and Claude wraps a long one.
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<pasted_content id=\"ab12\">\nfirst line\nsecond line\n</pasted_content id=\"ab12\">"},"timestamp":"2026-10-01T10:00:40.000Z"}'
+  mt_q 41 '"prompt":"<pasted_content id=\"cd34\">\na long\nmid-turn note\n</pasted_content id=\"cd34\">\n\nwhy did it print this?","commandMode":"prompt","origin":{"kind":"human"}'
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"what is <pasted_content id=\"x\"> for?"},"timestamp":"2026-10-01T10:00:42.000Z"}'
+  is "a wrapped paste is its words, and a tag only quoted stays" \
+     '["first line\nsecond line","a long\nmid-turn note\n\nwhy did it print this?","what is <pasted_content id=\"x\"> for?"]' \
+     "$(mtj | jq -c '[.messages[-3:][].text]' 2>/dev/null)"
+
+  # THE WINDOW IS COUNTED IN WHAT MATTERS. Thirty messages and then thousands of lines that say
+  # nothing: a window of so many LINES held none of them. And whether there is more is asked of the
+  # start of the file, never by reading all of it: a wc in front of the real one says how much
+  # it was given.
+  : > "$MTT"
+  for i in $(seq 10 39); do mt '{"type":"user","message":{"role":"user","content":"note '"$i"'"},"timestamp":"2026-10-01T11:00:'"$i"'.000Z"}'; done
+  is "a short conversation is all of it"                    "false 30" "$(mtj | jq -r '"\(.window_truncated) \(.total)"' 2>/dev/null)"
+  awk 'BEGIN { for (i = 0; i < 9000; i++) print "{\"type\":\"api-request-blob\",\"blob\":\"" i "\"}" }' >> "$MTT"
+  is "a page holds twenty, however many lines say nothing after them" "20 note 39" \
+     "$(mtj | jq -r '"\(.messages | length) \(.messages[-1].text)"' 2>/dev/null)"
+  is "...and the pages above reach the start"               "30" "$(mt_walk 20 | jq 'length' 2>/dev/null)"
+  for i in $(seq 40 59); do mt '{"type":"user","message":{"role":"user","content":"note '"$i"'"},"timestamp":"2026-10-01T11:00:'"$i"'.000Z"}'; done
+  is "the newest page of a long file says there is more"    "true 20" "$(mtj --limit 10 | jq -r '"\(.window_truncated) \(.total)"' 2>/dev/null)"
+  printf '#!/bin/sh\nn=$("%s" "$@")\nprintf "%%s\\n" "$n" >> "%s/counted"\nprintf "%%s\\n" "$n"\n' "$(command -v wc)" "$MT" > "$MT/bin/wc"; chmod +x "$MT/bin/wc"
+  env -u TMUX PATH="$MT/bin:$PATH" CLAUDE_FLEET_DIR="$MT/fleet" "$ROOT/bin/fleet-read" -s cf-scratch toolbox --json --limit 10 >/dev/null 2>&1
+  is "...without counting a long file's lines"              "yes" \
+     "$(sort -n "$MT/counted" 2>/dev/null | tail -1 | awk '{ print ($1 > 0 && $1 < 9000) ? "yes" : "no: " $1 }')"
+  rm -rf "${MT:?}"
+else
+  skip "what is said while a turn runs reaches the chat" "jq missing"
+fi
+
 group "fleet-read says what each turn did: its steps on its answer, and the step it is on now"
 # The chat says what an agent is doing while it works ("Running a command · step 3") and, after,
 # "8 steps" on the answer, from the transcript fleet-read already reads. A STEP is one tool_use; a
