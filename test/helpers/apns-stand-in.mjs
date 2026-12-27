@@ -55,7 +55,8 @@ export async function startApns({ dir }) {
       push.answered = typeof a === 'string' ? a : a.status;
       me.pushes.push(push);
       if (a === 'silent') return;
-      if (a === 'drop') return void stream.session.socket.destroy();
+      // Cut at the relay below: Node 20 throws when a session's own socket is asked to do anything.
+      if (a === 'drop') { const from = stream.session.socket.remotePort; for (const p of pairs) if (p.b.localPort === from) p.a.destroy(); return; }
       if (a === 'refuse') return void stream.close(http2.constants.NGHTTP2_REFUSED_STREAM);
       if (a === 'goaway') return void stream.session.goaway(0, stream.id - 2, Buffer.from('{"reason":"Shutdown"}'));
       stream.respond({ ':status': a.status, 'apns-id': h['apns-id'], ...(a.reason ? { 'content-type': 'application/json' } : {}) });

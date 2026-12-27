@@ -31988,7 +31988,7 @@ if command -v node >/dev/null 2>&1; then
   PN="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/apns-check.mjs" > "$PN/out" 2> "$PN/err"
   is "apns-check ran"                 "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(tail -3 "$PN/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PN/out")" -ge 84 ] && echo yes || echo "no: $(wc -l < "$PN/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PN/err") $(tail -3 "$PN/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PN/out"
@@ -32008,7 +32008,7 @@ if command -v node >/dev/null 2>&1; then
   PL="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/apns-live-check.mjs" > "$PL/out" 2> "$PL/err"
   is "apns-live-check ran"            "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PL/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PL/out") rows; $(tail -3 "$PL/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PL/out")" -ge 53 ] && echo yes || echo "no: $(wc -l < "$PL/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PL/err") $(tail -3 "$PL/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PL/out"
