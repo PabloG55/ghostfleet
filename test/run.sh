@@ -9691,6 +9691,11 @@ if command -v node >/dev/null 2>&1; then
   PD="$ROOT/lib/permission-dialog.mjs"
   pdv() { local f="$1"; shift; node "$PD" "$@" < "$ROOT/test/fixtures/$f" >/dev/null 2>&1; echo $?; }
   for f in claude-permission-dialog-sgr.txt claude-permission-bash.txt claude-permission-bash-56col.txt \
+           claude-permission-create-120col.txt claude-permission-create-56col.txt claude-permission-create-30col.txt \
+           claude-permission-bash-30col.txt claude-permission-fetch-30col.txt \
+           claude-permission-workflow-120col.txt claude-permission-workflow-56col.txt claude-permission-workflow-30col.txt \
+           claude-permission-plan-exit-120col.txt claude-permission-plan-exit-56col.txt claude-permission-plan-exit-30col.txt \
+           claude-permission-plan-enter-120col.txt claude-permission-plan-enter-56col.txt claude-permission-plan-enter-30col.txt \
            codex-approval.txt codex-approval-56col.txt opencode-permission.txt opencode-permission-56col.txt \
            agy-permission.txt agy-permission-56col.txt \
            cursor-permission.txt cursor-permission-30col.txt cursor-permission-56col.txt cursor-permission-touch.txt; do
@@ -9700,10 +9705,56 @@ if command -v node >/dev/null 2>&1; then
   done
   # The "No" option is a decline where there is one to type; opencode's menu has no numbers,
   # so a "3" there is just a keystroke and is not waved through.
-  for f in claude-permission-bash.txt claude-permission-dialog-sgr.txt codex-approval.txt codex-approval-56col.txt; do
+  for f in claude-permission-bash.txt claude-permission-dialog-sgr.txt codex-approval.txt codex-approval-56col.txt \
+           claude-permission-create-120col.txt claude-permission-create-56col.txt claude-permission-create-30col.txt \
+           claude-permission-workflow-120col.txt claude-permission-workflow-56col.txt claude-permission-workflow-30col.txt; do
     is "$f: the No option's number declines" "10" "$(pdv "$f" --text 3)"
   done
+  # CLAUDE'S THREE OTHER QUESTIONS, each captured from 2.1.354 at three widths. None says "Do you want to", so
+  # an agent's "1" started a workflow of many agents as if it answered a menu. What the owner is shown of each,
+  # and the same prompt at every width, so an answer given before a resize still fits.
+  is "a workflow, leaving plan mode, entering it: whole at 120, 56 and 30 columns" "as asked" "$(node --input-type=module -e "
+    import { promptSummary, askLine } from '$PD'; import fs from 'node:fs';
+    const want = { workflow: ['Run a dynamic workflow', 'Run a dynamic workflow?', ['1 Yes, run it', '2 View raw script', '3 No'], 'Review the change Phases: 1. Review'],
+      'plan-exit': ['Ready to code?', 'Would you like to proceed?', ['1 Yes, and use auto mode', '2 Yes, manually approve edits', '3 Tell Claude what to change'], 'Raise the limit 1. Change rates.js 2. Run the tests'],
+      'plan-enter': ['Enter plan mode', 'Enter plan mode?', ['1 Yes, and switch to plan mode (research and propose changes without making them) for this session', '2 No'], 'Claude explores the code and writes a plan.'] };
+    const off = [];
+    for (const [k, [tool, question, options, has]] of Object.entries(want)) { const fps = new Set();
+      for (const w of [120, 56, 30]) { const pane = fs.readFileSync('$ROOT/test/fixtures/claude-permission-' + k + '-' + w + 'col.txt', 'utf8'), p = promptSummary(pane) || {}; fps.add(p.fingerprint);
+        const got = JSON.stringify([p.kind, p.agent, p.tool, p.question, (p.options || []).map(o => o.n + ' ' + o.label)]);
+        if (got !== JSON.stringify(['permission', 'claude', tool, question, options]) || !p.command.includes(has) || /[╌▔]/.test(p.command)) off.push(k + '@' + w + ' ' + got);
+        if (!askLine(pane).ask.startsWith('permission · ' + tool)) off.push(k + '@' + w + ' ask ' + askLine(pane).ask); }
+      if (fps.size !== 1) off.push(k + ': ' + fps.size + ' fingerprints'); }
+    process.stdout.write(off.join(' | ') || 'as asked');" 2>&1)"
+  is "plan mode: 'No' is 2, and only leaving it has none to type" "10 11" "$(pdv claude-permission-plan-enter-120col.txt --text 2) $(pdv claude-permission-plan-exit-120col.txt --text 3)"
+  # The next question in words nobody has seen: what says it is a tool call is its footer.
+  PQ="$(mktemp)"; sed 's/Run a dynamic workflow?/Shall the agent go ahead with this?/' "$ROOT/test/fixtures/claude-permission-workflow-56col.txt" > "$PQ"
+  is "a tool call asked about in new words is one too" "11" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  for f in workflow plan-exit plan-enter; do
+    cat "$ROOT/test/fixtures/claude-permission-$f-56col.txt" "$ROOT/test/fixtures/claude-idle-narrow.txt" > "$PQ"
+    is "$f: above an input box it is quoted"  "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  done
+  rm -f "$PQ"
   is "opencode: a number is not a decline"   "11" "$(pdv opencode-permission.txt --text 3)"
+  # THE QUESTION WRAPS TOO. "Do you want to create notes.txt?" took two rows at 30 columns (the capture above) and
+  # a longer path does it at 56: read on one row, it was no permission dialog, so an agent's "1" went through and
+  # the owner's list of requests did not have it. Put into the 56-column capture here, wrapped at a word and cut
+  # in the middle of one, for paths of 8 to 200 characters. codex's question the same, in its own capture.
+  is "a question that wraps: read whole, at every width and for every length of path" "none missed" "$(node --input-type=module -e "
+    import { permissionDialog as D, approves } from '$PD'; import fs from 'node:fs';
+    const wrap = (t, w, hard) => { const out = []; let cur = ''; for (let x of t.split(' ')) { while (hard && x.length > w) { out.push(...(cur ? [cur] : [])); cur = ''; out.push(x.slice(0, w)); x = x.slice(w); }
+      if (cur && (cur + ' ' + x).length > w) { out.push(cur); cur = x; } else cur = cur ? cur + ' ' + x : x; } return [...out, cur].map(l => ' ' + l).join('\n'); };
+    const missed = [], tight = (x) => x.replace(/\\s/g, '');
+    for (const [f, was, ask] of [['claude-permission-create-56col.txt', ' Do you want to create notes.txt?', (p) => 'Do you want to create ' + p + '?'], ['codex-approval-56col.txt', '  Would you like to run the following command?', () => 'Would you like to run the following command?']]) {
+      const pane = fs.readFileSync('$ROOT/test/fixtures/' + f, 'utf8'); if (!pane.includes(was)) missed.push('no question in ' + f);
+      for (const n of [8, 24, 60, 200]) for (let w = 20; w <= 56; w++) for (const hard of [true, false]) {
+        const q = ask(('src/' + 'window-'.repeat(40)).slice(0, n - 3) + '.ts'), d = D(pane.replace(was, () => wrap(q, w, hard)));
+        if (!d || tight(d.question) !== tight(q) || !approves(d, { text: '1' })) missed.push(f.split('-')[0] + ' ' + n + '@' + w); } }
+    process.stdout.write(missed.slice(0, 5).join(', ') || 'none missed');" 2>&1)"
+  is "...it is a tool call in the owner's list of requests, whole" "permission · Do you want to create notes.txt? · 3" "$(node --input-type=module -e "
+    import { promptSummary } from '$PD'; import { askOf } from '$ROOT/lib/permission-asks.mjs'; import fs from 'node:fs';
+    const a = askOf(promptSummary(fs.readFileSync('$ROOT/test/fixtures/claude-permission-create-30col.txt', 'utf8')));
+    process.stdout.write(a ? a.kind + ' · ' + a.question + ' · ' + a.options.length : 'not one');" 2>&1)"
   # agy's "No" is option 4, and at 56 columns options 2 and 3 wrap to COLUMN 0 — the shape
   # that made a shared option walk stop at option 2 and lose the decline entirely.
   for f in agy-permission.txt agy-permission-56col.txt; do
@@ -9728,6 +9779,10 @@ if command -v node >/dev/null 2>&1; then
   # session's transcript and input box drawn after it, must read as no dialog.
   PQ="$(mktemp)"; cat "$ROOT/test/fixtures/claude-permission-bash.txt" "$ROOT/test/fixtures/claude-idle.txt" > "$PQ"
   is "a dialog above an input box is quoted"  "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  cat "$ROOT/test/fixtures/claude-permission-create-30col.txt" "$ROOT/test/fixtures/claude-idle-narrow.txt" > "$PQ"
+  is "...a wrapped one too"                   "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
+  printf ' Do you want to know what is left\n of it\n\n 1. Yes\n 2. No\n' > "$PQ"
+  is "...and words that are no question are none" "0" "$(node "$PD" --text 1 < "$PQ" >/dev/null 2>&1; echo $?)"
   rm -f "$PQ"
   # WHAT THE HUMAN IS SHOWN is the worker's own command, verbatim, per agent.
   pdt() { node "$PD" --text 1 < "$ROOT/test/fixtures/$1" 2>/dev/null; }
@@ -10280,6 +10335,16 @@ SH
   out="$(fa d1 3)"
   is "the No option is sent"                  "1" "$(grep -c 'declining the permission dialog' <<< "$out" || true)"
   is "...and reaches the pane"                "1" "$(sleep 0.3; fa_answered d1 3)"
+  # Its question on two rows: an agent's yes went through as the answer to a menu.
+  fa_pane d7 claude-permission-create-30col.txt
+  is "a question on two rows is refused the same way" "1" "$(fa d7 1 | grep -c 'rc=3' || true)"
+  is "...and NOTHING reached that pane"       "0" "$(sleep 0.3; fa_answered d7 1)"
+  is "...while a human's yes does"            "1" "$(fa --human-approved d7 1 >/dev/null; sleep 0.3; fa_answered d7 1)"
+  for f in workflow plan-exit plan-enter; do
+    fa_pane "q-$f" "claude-permission-$f-56col.txt"
+    is "claude's other questions, $f: refused"  "1" "$(fa "q-$f" 1 | grep -c 'rc=3' || true)"
+    is "...and NOTHING reached that pane"     "0" "$(sleep 0.3; tmux -L cfansdlg capture-pane -p -t "q-$f" | grep -c 'ANSWERED' || true)"
+  done
   fa_pane d2 codex-approval.txt
   out="$(fa d2 --key Escape)"
   is "Escape is sent as a decline"            "1" "$(grep -c "sent keys: Escape" <<< "$out" || true)"
@@ -10552,11 +10617,12 @@ if command -v node >/dev/null 2>&1; then
      "menu: Claude Code asks to run with permissions bypassed (No, exit · Yes, I accept)" \
      "$(node --input-type=module -e "import { askOf, promptOn } from '$PD'; import fs from 'node:fs';
         process.stdout.write(askOf(promptOn(fs.readFileSync(0, 'utf8'))));" < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" 2>/dev/null)"
-  # BOTH DIRECTIONS: every other capture of every agent, trust prompts included, is not the consent.
+  # BOTH DIRECTIONS: every other capture of every agent, trust prompts included, is not the consent. The one
+  # other screen with a name is Claude's question about its default mode, on its own three captures.
   is "no other capture is named the consent" "" "$(cd "$ROOT/test/fixtures" && node --input-type=module -e "
     import { promptSummary } from '$PD'; import fs from 'node:fs';
     process.stdout.write(fs.readdirSync('.').filter(f => /\.txt\$/.test(f) && !f.startsWith('claude-bypass-consent-'))
-      .filter(f => promptSummary(fs.readFileSync(f, 'utf8'))?.screen).join(' '));" 2>/dev/null)"
+      .filter(f => { const n = promptSummary(fs.readFileSync(f, 'utf8'))?.screen; return n && !(n === 'default-mode' && f.startsWith('claude-auto-default-')); }).join(' '));" 2>/dev/null)"
   # Its numbers are where an option stands, so "2" is one Down from the "❯" on "No, exit".
   is "2 on the consent is one Down"          "menu-arrows Down 1 2 Yes, I accept" "$(bc_cli claude-bypass-consent-56col.txt --text 2)"
   is "...and 1 is no arrow at all"           "menu-arrows Down 0 1 No, exit" "$(bc_cli claude-bypass-consent-200col.txt --text 1)"
@@ -10602,7 +10668,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
 import fs from 'node:fs';
 const [file, mode, log] = process.argv.slice(2);
 const lines = fs.readFileSync(file, 'utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split('\n');
-const at = lines.findIndex(l => /^\s*❯\s+\S/.test(l));
+const at = lines.findLastIndex(l => /^\s*❯\s+\S/.test(l));   // the last: the prompt a person typed is echoed with one too
 const rows = []; for (let i = at; i < lines.length && lines[i].trim(); i++) rows.push(i);
 const indent = lines[at].indexOf('❯'), labels = rows.map(i => lines[i].replace(/^\s*❯?\s*/, ''));
 let sel = 0;
@@ -10650,6 +10716,16 @@ JS
   is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
   is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
   is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
+  # A PERMISSION DIALOG CAN BE ONE OF THESE. "Enter plan mode?" has no numbers and its highlight is on Yes:
+  # a "2" for its No is a decline, so it goes in, and typed as a digit its Enter would have said yes.
+  mx_pane m6 claude-permission-plan-enter-120col.txt
+  mxa -- m6 2 >/dev/null
+  is "'No' to entering plan mode is No, not the highlight" "CHOSE [No]" "$(mx_chose m6)"
+  mx_pane m7 claude-permission-plan-enter-120col.txt
+  out="$(mxa -- m7 1)"
+  is "...an agent's yes to it is refused, and nothing is chosen" "1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(sleep 0.3; cat "$MX/m7.log")"
+  mxa --human-approved -- m7 1 >/dev/null
+  is "...and the owner's is chosen"          "CHOSE [Yes, and switch to plan mode (research and propose changes without making them) for this session]" "$(mx_chose m7)"
   tmux -L cfansm kill-server 2>/dev/null
   rm -rf "$MX"
 else
@@ -18542,6 +18618,9 @@ case "\${PWD##*/}" in
   w-upd)   frame '$FIX/codex-update-0166-56col.txt' ;;
   w-ok)    frame '$FIX/codex-idle-0160-56col.txt' ;;
   w-clear) frame '$FIX/codex-update-0166-56col.txt'; sleep 3; printf '\033[2J\033[H'; frame '$FIX/codex-idle-0160-56col.txt' ;;
+  c-mode)  frame '$FIX/claude-auto-default-56col.txt' ;;
+  c-clear) frame '$FIX/claude-auto-default-56col.txt'; sleep 3; printf '\033[2J\033[H'; frame '$FIX/pane-ready-bypass-56col.txt' ;;
+  c-ok)    frame '$FIX/pane-ready-bypass-56col.txt' ;;
 esac
 sleep 120
 STUB
@@ -18553,11 +18632,13 @@ STUB
   tmux -L cfcuw kill-server 2>/dev/null
   cuspawn() { ( cd "$CU/repo" && env -u TMUX -u CLAUDE_FLEET_SLOT HOME="$CU/home" CLAUDE_FLEET_SOCK=cfcuw CLAUDE_FLEET_DIR="$CU/fleet" \
                   CLAUDE_FLEET_SLOTS="$CU/slots" CLAUDE_FLEET_READY_POLLS=20 CLAUDE_FLEET_READY_EVERY=0.25 \
-                  PATH="$CU/stub:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" "$1" --new --agent codex --prompt "brief for $1" >/dev/null 2>&1 ); }
+                  PATH="$CU/stub:$ROOT/bin:$PATH" "$ROOT/bin/fleet-spawn" "$1" --new --agent "${2:-codex}" --prompt "brief for $1" >/dev/null 2>&1 ); }
   cuspawn w-upd; cuspawn w-ok; cuspawn w-clear
+  # claude's own menus draw the `❯` its ready marker is, so a start on one read as an input box.
+  cuspawn c-mode claude; cuspawn c-clear claude; cuspawn c-ok claude
   for _ in $(seq 1 120); do
-    [ "$(grep -c . <<< "$(grep -E 'w-upd	failed|w-clear	need-you' "$CU/fleet/cfcuw.inbox" 2>/dev/null)")" -ge 2 ] \
-      && grep -q 'w-clear' "$CU/sent" 2>/dev/null && break
+    [ "$(grep -c . <<< "$(grep -E '(w-upd|c-mode)	failed|(w|c)-clear	need-you' "$CU/fleet/cfcuw.inbox" 2>/dev/null)")" -ge 4 ] \
+      && grep -q 'w-clear' "$CU/sent" 2>/dev/null && grep -q 'c-clear' "$CU/sent" 2>/dev/null && break
     sleep 0.25
   done
   ib="$(cat "$CU/fleet/cfcuw.inbox" 2>/dev/null)"; sent="$(cat "$CU/sent" 2>/dev/null)"
@@ -18571,6 +18652,12 @@ STUB
   is "a prompt that clears: reported, then the brief goes" "1|1" \
      "$(printf '%s|%s' "$(grep -c '	w-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- w-clear brief for w-clear' <<< "$sent" || true)")"
   is "...and no failure for it"                       "0" "$(grep -c '	w-clear	failed' <<< "$ib" || true)"
+  is "a claude that starts on its question about the default mode: not typed into, the lead told, then why" "0|1|1" \
+     "$(printf '%s|%s|%s' "$(grep -c 'c-mode' <<< "$sent" || true)" "$(grep -cE '	c-mode	need-you	.* — menu: Make auto mode your default permission mode\?' <<< "$ib" || true)" "$(grep -c '	c-mode	failed	its initial prompt was not delivered — its pane is still on a prompt' <<< "$ib" || true)")"
+  is "...answered, its brief goes, once"              "1|1|0" \
+     "$(printf '%s|%s|%s' "$(grep -c '	c-clear	need-you	' <<< "$ib" || true)" "$(grep -c '^-s cfcuw -- c-clear brief for c-clear' <<< "$sent" || true)" "$(grep -c '	c-clear	failed' <<< "$ib" || true)")"
+  is "...and a claude that starts ready gets its brief with no row" "1|0" \
+     "$(printf '%s|%s' "$(grep -c '^-s cfcuw -- c-ok brief for c-ok' <<< "$sent" || true)" "$(grep -c 'c-ok' <<< "$ib" || true)")"
   tmux -L cfcuw kill-server 2>/dev/null; rm -rf "${CU:?}"
 else
   skip "a codex update prompt is skipped at launch and never answered by a spawn" "node, tmux or git missing"
@@ -31517,7 +31604,8 @@ rm -rf "${CSS_D:?}"
 # terminal reads. test/helpers/plain-words-check.mjs sweeps every string a first-run screen can reach
 # (read from the source, not from a list someone keeps) for the words the owner's audit says never
 # reach this person, in English and Spanish, with the pattern itself shown to catch the old words;
-# pins each recognised permission option to its plain sentence and an unknown one to its own label;
+# pins each recognised permission option to its plain sentence and an unknown one to its own label, and
+# no two answers of one question to the same words ("Yes, and switch to auto mode" was a second "Yes");
 # and the chooser's skip (only an arrived, empty list skips). plain-words-browser.mjs draws it: a new
 # install opens on Ghosts with no chooser and a fleet with projects is still asked, the permission
 # card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31530,7 +31618,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 23)" "yes" "$([ "${pw_n:-0}" -ge 23 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 37)" "yes" "$([ "${pw_n:-0}" -ge 37 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -31540,7 +31628,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$PW_D/berr"; then
 else
   is "plain-words-browser ran headlessly" "0" "$rc"
   pw_b="$(grep -c "$US" "$PW_D/brows" || true)"
-  is "...and produced its rows (exactly what it prints: 63)" "yes" "$([ "${pw_b:-0}" -ge 63 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 91)" "yes" "$([ "${pw_b:-0}" -ge 91 ] && echo yes || echo "no: ${pw_b:-0} rows; $(head -c 300 "$PW_D/berr" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$PW_D/brows"
@@ -32199,7 +32287,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   OD="$(cd "$(mktemp -d "$TEST_RUNS.$$.orgdlg.XXXXXX")" && pwd -P)"
   node "$ROOT/test/helpers/org-dialog-check.mjs" > "$OD/out" 2> "$OD/err"
   is "org-dialog-check ran"          "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 78 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$OD/out")" -ge 101 ] && echo yes || echo "no: $(wc -l < "$OD/out") rows: $(tail -c 400 "$OD/err")")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$OD/out"
@@ -32337,6 +32425,52 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   is "...which is not said of the idle one"       "0" "$(jq -r '.[] | select(.slot == "web-nav") | .why' <<< "$odh" | grep -c 'other-organization dialog' || true)"
   # Everything above has been asked of it, and it is still there with no key in it.
   is "after all of it: no key, still running"     "no key · running,no key · running" "$(od_keys api-fix),$(od_keys onboarding)"
+
+  # ── "MAKE AUTO MODE YOUR DEFAULT PERMISSION MODE?", which a session can start on ──
+  # Its highlight is on Yes, and an agent's "1" or --key Enter wrote a new default into the owner's own
+  # settings. A brief pasted there vanished, and the send exited 0. The stand-in does with each key what
+  # Claude Code 2.1.354 was measured doing (org-dialog-tui.mjs), over the capture at 56 columns.
+  odm=claude-auto-default-56col.txt; od_pane api-fix dialog "$odm" 56
+  odm_row() {                        # <what> <rc> <command...>
+    local what="$1" want="$2" out rc; shift 2
+    [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog "$odm" 56
+    out="$(od_run "$@")"; rc=$?
+    is "the default mode, $what: no key, and says whose it is" "no key · running $want yes" \
+       "$(od_keys api-fix) $rc $(grep -qF "written into the owner's own settings" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
+  }
+  odm_row "fleet-send"                  1 fleet-send -s cf-acme-api api-fix "run the suite"
+  odm_row "fleet-send --now"            1 fleet-send -s cf-acme-api --now api-fix "run the suite"
+  odm_row "fleet-send --nudge --anyway" 1 fleet-send -s cf-acme-api --nudge --anyway api-fix continue
+  odm_row "fleet-answer 1"              3 fleet-answer -s cf-acme-api api-fix 1
+  odm_row "fleet-answer 2"              3 fleet-answer -s cf-acme-api api-fix 2
+  odm_row "fleet-answer --key Enter"    3 fleet-answer -s cf-acme-api --key Enter api-fix
+  odm_row "fleet-answer --key Escape"   3 fleet-answer -s cf-acme-api --key Escape api-fix
+  odm_row "fleet-pause"                 1 fleet-pause -s cf-acme-api api-fix
+  odm_row "fleet-pause --interrupt"     1 fleet-pause -s cf-acme-api --interrupt api-fix
+  odm_row "fleet-model"                 1 fleet-model -s cf-acme-api api-fix sonnet
+  od_run fleet-schedule cf-acme-api api-fix 0 "run the suite" >/dev/null
+  is "the default mode, a scheduled prompt: no key, and the lead's inbox has it" "no key · running 1" \
+     "$(od_keys api-fix) $(grep -c $'\tapi-fix\tfailed\ta scheduled prompt not delivered.*written into the owner' "$ODF/cf-acme-api.inbox" 2>/dev/null || true)"
+  rm -f "$ODF/cf-acme-api.inbox"
+  is "...its status: list, grid, agent, would-queue" "need-you need-you false 0 need-you" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $(odj="$("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null)"; odc api-fix) $(od_run fleet-agent blocked api-fix -s cf-acme-api >/dev/null; printf %s "$?") $(od_run fleet-send -s cf-acme-api --would-queue api-fix)"
+  odi="$(od_run fleet-inbox -s cf-acme-api)"
+  is "...the inbox asks for the owner, apart from the stopped ones" "api-fix|0" \
+     "$(sed -n '/^ASKING THE OWNER (1)/,/^  Tell/p' <<< "$odi" | grep -E '^  [a-z-]+$' | tr -d ' ')|$(sed -n '/^STOPPED/,/^  Tell/p' <<< "$odi" | grep -c '^  api-fix$' || true)"
+  is "...and hibernate leaves it up, saying so"   "1" "$(od_run fleet-hibernate --idle-hours 0 --json | jq -r '.[] | select(.slot == "api-fix") | .why' | grep -c 'question about its default mode' || true)"
+  # It comes up before a session's first record is written, and the app's header is this status.
+  rm -f "$ODF/sid-api-fix.json"
+  is "...and with no record of it yet"             "need-you need-you" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null | jq -r '.cards[] | select(.name == "api-fix") | .status')"
+  # THE OWNER'S OWN TAP GOES IN, at the narrowest capture too, where the Yes takes two rows.
+  for w in 56 30; do
+    od_pane api-fix dialog "claude-auto-default-${w}col.txt" "$w"
+    odfp="$(tmux -L cf-acme-api capture-pane -p -t api-fix | node "$ROOT/lib/permission-dialog.mjs" --fingerprint | jq -r .fingerprint)"
+    od_run fleet-answer -s cf-acme-api --human-approved --expect "$odfp" api-fix 2 >/dev/null
+    is "the default mode, the owner's No at $w columns" "DOWN ENTER CHOSE No, keep manual mode · running" "$(od_keys api-fix)"
+  done
+  od_pane api-fix dialog "$odm" 56; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
+  is "...and the owner's Yes"                      "ENTER CHOSE Yes, set auto mode as my default permission mode · running" "$(od_keys api-fix)"
   tmux -L cf-acme-api kill-server 2>/dev/null
   rm -rf "${OD:?}"
 else

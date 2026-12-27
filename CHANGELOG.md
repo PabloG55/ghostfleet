@@ -31,10 +31,25 @@ no wait. The other sheets that open by themselves wait too: a new passkey, where
 the warning on every device; a session that needs a secret, where a tap anywhere beside the sheet told it no; and
 a ghost a teammate shares.
 
+**An agent could approve another session's request in a narrow window.** Only you may approve what another session
+wants to do. But in a window of about 30 columns a command, a file change or a web page to read was not recognised as
+a request, and a file with a long path was not in wider ones either: another agent's `1` said yes for you, and the
+question was missing from your list of requests. It is now read whole, however many lines it takes.
+
+**Three more of Claude's questions wait for you, and not for another agent.** "Run a dynamic workflow?", which can
+start many agents at once, was not recognised as a request, so another agent could say yes for you and the app did not
+show it. Entering plan mode was not either, and leaving it only in a wide window. All three are now in your list of
+requests, and only you can say yes.
+
 **A sheet that opens by itself is not closed before you read it.** Tapping while a new passkey's notice slid up
 closed it, and it stayed away until the app was opened again; the first offer to sign in to Claude went the same
 way and never came back. A tap beside either, on its cross or on Later now waits as an answer does. Esc still
 closes at once, and so does the first tap on a sheet you opened yourself.
+
+**A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
+them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
+session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does
+not know is shown as Claude wrote it, and two answers of one question never read the same.
 
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
@@ -53,6 +68,15 @@ and Esc closes the one on top and leaves the one under it for you to read.
 next card moved up into its place with its options live after 0.4 seconds. Now a card that comes up waits 0.7
 seconds and one that moved 1.5, dimmed while it does, and so do the options in the Explain sheet, again when the
 explanation arrives over them.
+
+**Nobody but you answers Claude's "Make auto mode your default permission mode?".** Claude Code can ask that when
+a session starts, if your own settings name another mode. Yes is already highlighted, and it changes your settings
+for every session from then on. A lead that sent `1` or Enter to that session said yes for you. And a session
+started with a task lost it there: the task was typed into the question, which ignores it, and it was reported as
+sent. Now no command types into it, an agent's answer is refused, and the session shows as needing you. You answer
+it in the session's chat in the app, or in its terminal. Its task waits three minutes for that, and if you have not
+answered by then it is not sent and the inbox says so. It is the same for the other questions a session can start
+on, such as whether you trust the folder.
 
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not

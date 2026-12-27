@@ -11,16 +11,21 @@
 //       quote    the same, under a conversation that quotes the whole dialog
 //       limit    a passed usage limit in the conversation, and the dialog under it
 //
+// WITH A CAPTURE OF THE QUESTION ABOUT THE DEFAULT MODE (claude-auto-default-*col.txt) it does what
+// Claude Code 2.1.354 was measured doing there: Enter takes the highlighted row, which starts on Yes; Escape
+// is the No; a paste, and the Enter after it, do nothing; any other key puts the question away unanswered.
+//
 // The log has one line per key: PASTE <text>, ENTER, ESC, UP, DOWN, KEY <c>; and what they came to:
 // QUIT when the session ended, CHOSE <row>, RAN <prompt>.
 import fs from 'node:fs';
 const [log, mode, fixture] = process.argv.slice(2);
 const note = (s) => fs.appendFileSync(log, `${s}\n`);
 const text = fs.readFileSync(fixture, 'utf8').replace(/\n+$/, '').split('\n');
-const ROW = /^\s*(?:❯\s+)?(?:Exit Claude Code$|Change login$|Copy to |Continue, and|Continue$|Go Back$)/;
+const ROW = /^\s*(?:❯\s+)?(?:Exit Claude Code$|Change login$|Copy to |Continue, and|Continue$|Go Back$|Yes, set auto mode as|No, keep manual mode$)/;
+const asks = text.some(l => /No, keep manual mode/.test(l));
 const width = process.stdout.columns || 80;
 const say = (lines) => process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n'));
-let up = mode === 'dialog' || mode === 'limit', typed = '';
+let up = mode === 'dialog' || mode === 'limit', typed = '', pasted = false;
 const rows = text.map((l, i) => (ROW.test(l) ? i : -1)).filter(i => i >= 0);
 let sel = rows.findIndex(i => /❯/.test(text[i]));
 const above = mode === 'quote' ? ['⏺ The capture says:', '', ...text.map(l => `  ${l}`.slice(0, width)), '', '✻ Sautéed for 12s', '']
@@ -40,17 +45,18 @@ draw();
 process.stdin.on('data', (b) => {
   for (const k of String(b).match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1b[[O][AB]|\x1b|[\s\S]/g) || []) {
     const paste = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(k);
-    if (paste) { note(`PASTE ${paste[1]}`); if (!up) typed += paste[1]; if (mode === 'paste') up = true; }
+    if (paste) { note(`PASTE ${paste[1]}`); pasted = up; if (!up) typed += paste[1]; if (mode === 'paste') up = true; }
     else if (k === '\r' || k === '\n') {
       note('ENTER');
       const row = text[rows[sel]].replace(/^[\s❯]+/, '');
-      if (up) { if (row === 'Exit Claude Code') quit(row); note(`CHOSE ${row}`); up = false; }
+      if (up && asks && pasted) pasted = false;
+      else if (up) { if (row === 'Exit Claude Code') quit(row); note(`CHOSE ${row}`); up = false; }
       else if (mode === 'enter') up = true;
       else if (typed) { note(`RAN ${typed}`); typed = ''; }
     } else if (/^\x1b[[O]A$/.test(k)) { note('UP'); sel = Math.max(0, sel - 1); }
     else if (/^\x1b[[O]B$/.test(k)) { note('DOWN'); sel = Math.min(rows.length - 1, sel + 1); }
-    else if (k === '\x1b') { note('ESC'); if (up) quit('esc'); typed = ''; }
-    else { note(`KEY ${k}`); if (!up) typed += k; if (mode === 'paste') up = true; }
+    else if (k === '\x1b') { note('ESC'); if (up && asks) { note('CHOSE No, by esc'); up = false; } else if (up) quit('esc'); typed = ''; }
+    else { if (up && asks) up = false; note(`KEY ${k}`); if (!up) typed += k; if (mode === 'paste') up = true; }
     draw();
   }
 });

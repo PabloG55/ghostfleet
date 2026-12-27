@@ -1370,8 +1370,11 @@ if [ -n "$PROMPT" ]; then
   # is waiting for a human. A prompt that stays three looks is a need-you row naming what it
   # asks, once. The brief is then sent if the prompt clears in time, and otherwise it is
   # not sent at all, and a failed row says why. Any agent, not only codex, because none of
-  # them may answer a menu by accident; one whose ready marker shows on its menus (claude's
-  # `❯`) is ready by then, and behaves as before.
+  # them may answer a menu by accident.
+  #   THE READY MARKER ALONE DOES NOT SAY READY. claude's is `❯`, and its menus draw one too: the
+  # first pane of a session that starts on "Make auto mode your default permission mode?" read as
+  # an input box, the brief was typed into a question that ignores it, and nobody was told. So the
+  # detector is asked first, on every pane, and the marker counts only where it finds no prompt.
   _rpolls="${CLAUDE_FLEET_READY_POLLS:-90}"; case "$_rpolls" in ''|*[!0-9]*) _rpolls=90 ;; esac
   _revery="${CLAUDE_FLEET_READY_EVERY:-2}";  case "$_revery" in ''|*[!0-9.]*) _revery=2 ;; esac
   nohup bash -c '
@@ -1385,7 +1388,6 @@ if [ -n "$PROMPT" ]; then
       seen=0; told=no
       for _ in $(seq 1 "$polls"); do
         pane="$(tmux -L "$sock" capture-pane -p -t "$name" 2>/dev/null)"
-        grep -qE "$re" <<< "$pane" && { ask=""; break; }
         if [ -f "$pd" ] && ask="$(node "$pd" --ask <<< "$pane" 2>/dev/null)" && [ -n "$ask" ]; then
           seen=$((seen + 1))
           if [ "$seen" -ge 3 ] && [ "$told" = no ]; then
@@ -1393,7 +1395,10 @@ if [ -n "$PROMPT" ]; then
                 "its initial prompt is waiting on: $ask — answer it in that pane"
             told=yes
           fi
-        else ask=""; seen=0; fi
+        else
+          ask=""; seen=0
+          grep -qE "$re" <<< "$pane" && break
+        fi
         sleep "$every"
       done
     else

@@ -1,0 +1,60 @@
+
+           Claude Code
+ ▐▛███▛█   v2.1.354
+▝▜██████▀  Haiku 5.5
+ ▝▝   ▝▝   API Usage Billing
+           /…/gf-cap/acme-api
+
+
+❯ please do it
+
+⏺ Fetch(https://shop.example/p
+       rices)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────
+ Fetch
+ Claude wants to fetch
+ content from shop.example
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ url:
+ https://shop.example/prices
+ prompt: List the prices
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to allow Claude
+ to fetch this content?
+ ❯ 1. Yes
+   2. Yes, and don't ask
+      again for shop.example
+   3. No, and tell Claude
+      what to do differently
+
+ enter to confirm · esc to
+ cancel
