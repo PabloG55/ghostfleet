@@ -14,6 +14,7 @@
 //   frame           below, foot, topEnd, listNote, banner, class: the frame's slots (shell.jsx)
 //   badges          { view: n } beside a nav link (automation notices, waiting sign-ins)
 //   canonical       rewrites an old link in place (useHashRoute)
+//   late            false: the app draws the card of a late first read itself (mode.jsx useModeLate)
 // Every view in VIEWS has its screen in SCREENS. There is no per-app copy and no placeholder,
 // so a page cannot be in one app and missing from the other.
 import { useState, useEffect } from 'preact/hooks';
@@ -28,7 +29,7 @@ import { Automations } from './automations.jsx';
 import { Ghosts, GhostsDrawer } from './ghosts.jsx';
 import { ClaudeSigninHost } from './claude-signin.jsx';
 import { EnrolNoticeHost } from './enrol-notice.jsx';
-import { ModeChooser, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
+import { ModeChooser, ModeLate, useUiMode, resetUiMode, chooseMode } from './mode.jsx';
 import { skipsChooser, awaitsProjects } from './mode-skip.js';
 import { Reviews, Review } from './reviews.jsx';
 import { StackPicker, StackView } from './stacks.jsx';
@@ -145,7 +146,7 @@ export const ghostsOnlyRoute = (route, keep = []) => (GHOSTS_ONLY.includes(route
 const kept = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v === '1'; } catch { return d; } };
 const keep = (k, on) => { try { localStorage.setItem(k, on ? '1' : '0'); } catch {} };
 
-export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical }) {
+export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, badges = {}, canonical, late = true }) {
   const fleet = useFleet();
   const asked = useHashRoute((h) => parseRoute(h, extra), canonical);
   const ui = useUiMode(fleet);
@@ -199,7 +200,9 @@ export function FleetApp({ name, sub, projects, hosts, me, extra, frame = {}, ba
     return fleet.offers ? fleet.offers(view) : true;
   };
   // Not read yet: the ground the gate stood on, for the moment it takes, rather than the whole
-  // fleet drawn and then taken away again from someone who chose Ghosts.
+  // fleet drawn and then taken away again from someone who chose Ghosts. Past a few seconds that is
+  // an empty page, and it says so.
+  if (ui.state !== 'ready' && ui.late) return late ? <ModeLate name={name} sub={sub} fleet={fleet} /> : null;
   if (ui.state !== 'ready') return <div class="auth" aria-busy="true" />;
   // SIGN IN TO CLAUDE (claude-signin.jsx) is a sheet over whichever of these is drawn: over the
   // first question a new install asks, as over every page after it.

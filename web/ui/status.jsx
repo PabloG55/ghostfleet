@@ -16,6 +16,7 @@ import { usePoll, sinceTs, ProjectName } from './ui.jsx';
 import { Led } from './fleet.jsx';
 import { AsOf } from './skeleton.jsx';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
+import { notRead } from './why.js';
 import { projectTo } from './keyboard.jsx';
 import { t, locale } from './i18n.js';
 import './status.css';
@@ -53,7 +54,7 @@ export function firstThing(r) {
 const Weeks = ({ p }) => {
   const max = Math.max(...p.weeks, 1), end = (i) => new Date((p.at - (p.weeks.length - 1 - i) * 604800) * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
   return <span class="mini" role="img" aria-label={t('state.weeksLabel', { list: p.weeks.map(num).join(', ') })}>
-    {p.weeks.map((v, i) => <span key={i} title={t('state.weekTip', { count: num(v), date: end(i) })}><i class={v ? '' : 'zero'} style={{ height: v ? `${Math.max(8, v / max * 100)}%` : '1px' }} /></span>)}
+    {p.weeks.map((v, i) => <span key={i} title={t('state.weekTip', { n: v, count: num(v), date: end(i) })}><i class={v ? '' : 'zero'} style={{ height: v ? `${Math.max(8, v / max * 100)}%` : '1px' }} /></span>)}
   </span>;
 };
 
@@ -181,7 +182,7 @@ export function Status({ tab, usage }) {
     const h = setTimeout(reload, READING_MS);
     return () => clearTimeout(h);
   }, [d, reading]);
-  return <PhoneScreen title={t('state.title')} error={error} loading={loading} skeleton="rows" class="st-page">
+  return <PhoneScreen title={t('state.title')} error={notRead('read.status', error)} retry={reload} loading={loading} skeleton="rows" class="st-page">
     <AsOf at={at} stale={stale} />
     {d ? <>
       <Strip d={d} usage={usage} />

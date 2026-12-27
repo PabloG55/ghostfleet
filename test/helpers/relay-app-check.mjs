@@ -27,7 +27,7 @@
 //   WATCHED RED, one at a time: the page's language left out of the frame's boot (loader.js), the
 // boot's language not read by the client (web/ui/lang.js), the machine's saved choice read after
 // the page's, the sheet's check of a pasted code before the passkey, and the relay's QR drawn with
-// the tailnet's typed code under it.
+// the tailnet's typed code under it, and one line above both QRs.
 import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import os from 'node:os';
@@ -253,6 +253,7 @@ const sheet = () => A.evaluate(() => {
   const q = (s) => d.querySelector(s);
   return {
     text: (d.textContent || '').replace(/\s+/g, ' ').trim(),
+    scan: q('.pair-body > p')?.textContent || '',
     qr: !!q('.pair-qr'), code: !!q('.pair-words:not(.pair-gone) .pair-code'),
     left: q('.pair-words:not(.pair-gone) .pair-left')?.textContent || '',
     over: (q('.pair-over')?.textContent || '').trim(),
@@ -394,6 +395,16 @@ try {
   is('...with nothing else raised over it', 0, t0?.others);
   await shot(A, 'app-01-tailnet-offer-en-390');
   await close();
+  // The camera opens the link in the browser, whose page spends the one use: a phone with the app
+  // scans it there, and is told so before it scans.
+  is('[en 390] the line above the tailnet\'s QR names the app first, then the camera', en['pair.scanApp'], t0?.scan);
+  for (const [lang, w] of [['es', 390], ['en', 1280], ['es', 1280]]) {
+    await app(lang, w);
+    await raise(lang);
+    is(`[${lang} ${w}] the line above the tailnet\'s QR names the app first, then the camera`, WORDS[lang]['pair.scanApp'], (await sheetWith((s) => s.qr))?.scan ?? await said());
+    await shot(A, `app-01-tailnet-offer-${lang}-${w}`);
+    await close();
+  }
 
   // ── no tailnet: the sheet says so, and the other way in is its button ──────────────────
   tailnet(false);
@@ -477,6 +488,7 @@ try {
   is('...with the invite the refused code carried: the relay never heard of that one', 'acme-api', q1 ? readJson(RJ)?.label : await said());
   is('...with five minutes on it, good once', true, /^[45]:\d\d left · works once$/.test(q1?.left || '') || q1?.left || '');
   is('...and no code to type under it: the relay\'s is in the QR alone', false, !!q1?.code);
+  is('...and the camera is what reads it: the app does not take the relay\'s link', en['pair.scan'], q1?.scan);
   is('...and no tailnet to offer beside it, since there is none', '[]', JSON.stringify(q1?.links));
   const link1 = await drawn();
   is('...which reads back as a pairing link to the page the join code named', true,

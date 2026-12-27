@@ -94,6 +94,12 @@ that look fails nothing is sent, and it says so. A request made, placed or ticke
 is no longer undone, and "clear" takes away only the answered ones you were looking at.
 And a project clicked at the moment the page beside the list was changing did nothing; the click counts now.
 
+**A send that never answers no longer holds up the ones after it.** On a line that died, a request typed to the
+assistant could wait for ever, and every request after it waited behind it until the page was reloaded; an answer in
+the Queue stayed off the list the same way. After three minutes it is now said that nobody knows whether it arrived.
+Nothing is sent again by itself: you give the request its place again, or answer the item again, and it is looked
+for there first.
+
 **The assistant leaves the page alone unless you just asked for something.** It opened any session of the last
 project that started to work, hours after your last request, in the middle of a sentence or from under a question
 that waited for you. It does so now only in the quarter of an hour after a request, and never then. On a phone, a
@@ -116,6 +122,10 @@ went to the end.
 as closed, in red, and as opened when it came back. Now nothing is said until it is known. The ghost ship stands at
 a project that is on the map, under its name: it used to stay over nothing once a project's last session closed.
 
+**A page that could not be read says why, in words.** Activity, the paired machines in Settings, Automations,
+Ghosts, a project's page, the Queue, held items, reviews, Status and Search printed what was thrown, such as
+"Failed to fetch". Each now says what it could not read and why, with a Try again button, and so do Stacks.
+
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 
@@ -131,6 +141,15 @@ was open in.
 
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
+
+**A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
+sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
+nothing at all, for as long as it took. After five seconds it now says that your computer isn't answering, with a Try
+again button, and opens by itself when the answer comes. You stay signed in meanwhile.
+
+**Connect a phone says to scan the QR in the app, if the phone has it.** It said to use the phone's camera, which
+opens the web page, and that page used the code: the app was left without one. The QR for use from anywhere still
+names the camera, since the app does not read that one yet.
 
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.

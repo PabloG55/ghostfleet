@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+// test/helpers/web-faults-check.mjs — a send nobody answers does not hold the rest, the Queue's windows have the head
+// every other window has, and a read that failed is said in words with a way to ask again. The real client in a real
+// browser against a server that counts.
+//
+//     node test/helpers/web-faults-check.mjs                     # one "name <US> want <US> got" row per check
+//     node test/helpers/web-faults-check.mjs --only send,heads   # some of: send, queue, heads, unread
+//     node test/helpers/web-faults-check.mjs --web <dir>         # another built client (how each row was seen red)
+//     node test/helpers/web-faults-check.mjs --shots <dir>       # pictures of what each row looked at
+//
+// A SEND'S ROWS READ WHAT ARRIVED, the server's own list, and what the page says about it. The client's three minutes
+// are cut to a few seconds by its own timer, and nothing else about it is changed.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { contentSecurityPolicy } from '../../lib/csp.mjs';
+import { launch, sleep } from '../../lib/browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const opt = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
+const WEB = path.resolve(opt('--web') || path.join(ROOT, 'web'));
+const ONLY = opt('--only').split(',').filter(Boolean);
+const SHOTS = opt('--shots');
+const US = '\x1f';
+const is = (name, want, got) => console.log(name + US + JSON.stringify(want) + US + JSON.stringify(got));
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const now = () => Math.floor(Date.now() / 1000);
+const plain = (s) => String(s || '').replace(/^\[(?:voice|typed)\][^\n]*\n\n/, '').replace(/\s+/g, ' ').trim();
+const LIMIT_MS = 2500;
+
+async function server() {
+  const card = (name) => ({ name, label: null, status: 'ready', folder: name, branch: 'main', agent: 'claude', pr: null, msg: '', age: 60, attached: false, sched: null, limit_at: null, lead: name === 'master', exited: false, parent: null, workers: null, sub_head: false });
+  const st = {
+    cards: { 'acme-api': [card('master'), card('api-fix')], 'acme-web': [card('master')] },
+    convo: {}, items: [], sent: [], ledger: [],
+    hang: () => '',          // (tool, nth) → 'before' or 'after' it takes effect, and no answer
+    stuck: () => false,      // (path, query) → a read that is never answered
+    fail: () => '',          // (path, query) → 'drop' (no answer at all) or a status
+    hits: [],                // every read, as path?query
+    held: [],                // sockets left open, ended with the server
+    tries: {},
+  };
+  const json = (res, code, j) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify(j)); };
+  const s = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x'), p = u.pathname, q = (k) => u.searchParams.get(k) || '';
+    if (!p.startsWith('/api/')) {
+      const f = path.join(WEB, p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+      if (!path.resolve(f).startsWith(WEB)) { res.writeHead(403); return res.end(); }
+      return fs.readFile(f, (err, buf) => {
+        if (err) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', connection: 'close', 'content-security-policy': contentSecurityPolicy() }); res.end(buf);
+      });
+    }
+    const project = q('project'), to = `${project}/${q('session')}`;
+    if (p === '/api/verb') {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      return req.on('end', () => {
+        const { tool, args: a } = JSON.parse(raw);
+        const nth = st.tries[tool] = (st.tries[tool] || 0) + 1, hung = st.hang(tool, nth);
+        if (hung) st.held.push(req.socket);
+        if (hung === 'before') return;
+        if (tool === 'fleet_send') { const at = `${a.project}/${a.session}`; st.sent.push({ to: at, prompt: a.prompt }); (st.convo[at] ||= []).push({ ts: now(), role: 'user', text: a.prompt }); }
+        else if (tool === 'fleet_ledger') st.ledger.push(a);
+        if (hung) return;
+        json(res, 200, { ok: true, text: 'ok' });
+      });
+    }
+    st.hits.push(p + u.search);
+    if (st.stuck(p, u.search)) { st.held.push(req.socket); return; }
+    const bad = st.fail(p, u.search);
+    if (bad === 'drop') return req.socket.destroy();
+    if (bad) return json(res, Number(bad), { ok: false, text: '' });
+    if (p === '/api/health') return json(res, 200, { ok: true, version: 'web-faults-check' });
+    if (p === '/api/projects') return json(res, 200, { ok: true, jarvis_enabled: false, hosts: [{ key: 'vm', label: 'vm', online: true }],
+      projects: Object.keys(st.cards).map(name => ({ name, profile: 'work', path: `/Users/you/gf-demo/${name}`, agent: null, model: null, sched: null, sessions: { need: 0, working: 0, parked: 0, total: st.cards[name].length }, session_list: st.cards[name].map(c => ({ name: c.name, status: c.status, ts: now() - 60, lead: c.lead })) })) });
+    if (p === '/api/grid') return json(res, 200, { ok: true, project, profile: 'work', counts: {}, cards: st.cards[project] || [], free_worktrees: [] });
+    if (p === '/api/settings') return json(res, 200, { global_nudge: false, sessions: {} });
+    if (p === '/api/ui-mode') return json(res, 200, { ok: true, mode: 'ghostfleet', ask: false });
+    if (p === '/api/waiting') return json(res, 200, { ok: true, items: st.items, away: [] });
+    if (p === '/api/voice') return json(res, 200, { ok: true, voice: { ready: false, why: null, fix: null }, speak: { ready: false, why: null, fix: null }, machine: 'laptop' });
+    if (p === '/api/pane') return json(res, 200, { ok: true, project, session: q('session'), scrollback: 0, at: now(), pane: '', prompt: null });
+    if (p === '/api/session') { const all = st.convo[to] || []; return json(res, 200, { ok: true, session: q('session'), total: all.length, messages: all.slice(), next_before: null, queue: [] }); }
+    if (p === '/api/audit') return json(res, 200, { ok: true, rows: [{ ts: now() - 60, client: 'this device', verb: 'fleet_send', project: 'acme-api', subject: 'api-fix', result: 'ran' }] });
+    if (p === '/api/automations') return json(res, 200, { ok: true, automations: [], notices: [] });
+    if (p === '/api/ghosts') return json(res, 200, { ok: true, project: 'ghosts', ghosts: [], conflict: 'no ghost here' });
+    if (p === '/api/status') return json(res, 200, { ok: true, at: now(), rows: [], machines: [], totals: {} });
+    if (p === '/api/shots') return json(res, 200, { ok: true, multi: false, groups: [], missing: [] });
+    if (p === '/api/shots/run') return json(res, 200, { ok: true, run: { kind: 'stills', branch: 'docs-pass', project: 'acme-api', steps: [], verdict: {} } });
+    return json(res, 404, { ok: false, text: 'not in the fake' });
+  });
+  await new Promise(r => s.listen(0, '127.0.0.1', r));
+  return { st, base: `http://127.0.0.1:${s.address().port}`, close: () => { try { for (const x of st.held) x.destroy(); s.closeAllConnections?.(); s.close(); } catch {} } };
+}
+
+const init = (keep) => `(() => {
+  try {
+    sessionStorage.setItem('gf.session:' + location.origin, JSON.stringify({ t: 'web-faults-token', exp: Date.now() / 1000 + 3600 }));
+    if (!localStorage.getItem('web-faults')) { localStorage.setItem('web-faults', '1');
+      for (const [k, v] of Object.entries(${JSON.stringify(keep)})) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }
+  } catch {}
+  const later = window.setTimeout;
+  window.setTimeout = (f, ms, ...a) => later(f, ms >= 170000 && ms <= 190000 ? ${LIMIT_MS} : ms, ...a);
+})();`;
+
+let browser = null;
+// One window and one server per scenario, one at a time.
+async function play(name, { size = [390, 844], lang = 'en', scheme = 'dark', keep = {}, at = '#/', setup = () => {} }, run) {
+  const d = await server();
+  setup(d.st);
+  let target = '';
+  try {
+    ({ targetId: target } = await browser.call('Target.createTarget', { url: 'about:blank', newWindow: true }));
+    const { sessionId } = await browser.call('Target.attachToTarget', { targetId: target, flatten: true });
+    const b = browser.session(sessionId);
+    for (const m of ['Page.enable', 'Runtime.enable']) await b.call(m);
+    await b.call('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[0] < 900 });
+    await b.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: init({ 'gfw.lang': lang, 'gfw.rail': '0', 'gfw.asOpen': '0', 'gfw.voiceOut': 'false', ...keep }) });
+    await b.call('Page.navigate', { url: `${d.base}/${at}` });
+    const wait = async (f, ms = 8000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) return null; await sleep(50); } };
+    const until = (fn, a, ms) => wait(() => b.evaluate(fn, a).catch(() => null), ms);
+    if (!await until(() => !!document.querySelector('.app .main'), null, 20000)) { is(`${name}: the app opened`, true, false); return; }
+    // A press where the thing is drawn, once it has stood still and takes a tap (ui.jsx useStill).
+    const tap = async (sel, text = '', ms = 8000) => {
+      let was = '';
+      const at = await wait(async () => {
+        const p = await b.evaluate(([s, w]) => { const n = [...document.querySelectorAll(s)].find(x => x.textContent.includes(w)); if (!n || n.getAttribute('aria-disabled') === 'true' || n.disabled) return null; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [sel, text]).catch(() => null);
+        const same = p && String(p) === was; was = String(p); return same && p;
+      }, ms);
+      if (!at) return false;
+      for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
+      return true;
+    };
+    const say = async (text) => {
+      if (!await until(() => { const n = document.querySelector('.console input'); n?.focus(); return !!n; })) return false;
+      await b.call('Input.insertText', { text });
+      await sleep(60);
+      return b.evaluate(() => { document.querySelector('.console form').requestSubmit(); return true; });
+    };
+    const text = (sel) => b.evaluate((s) => [...document.querySelectorAll(s)].map(n => n.innerText).join(' | ').replace(/\s+/g, ' ').trim(), sel);
+    const shot = async (file) => {
+      if (!SHOTS) return;
+      fs.mkdirSync(SHOTS, { recursive: true });
+      await sleep(250);
+      const r = await b.call('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(SHOTS, `${file}.png`), Buffer.from(r.data, 'base64'));
+    };
+    await run({ b, st: d.st, wait, until, tap, say, text, shot });
+  } catch (e) {
+    is(`${name}: ran`, 'yes', `no: ${String((e && e.stack) || e).split('\n').slice(0, 2).join(' ')}`);
+  } finally { if (target) await browser.call('Target.closeTarget', { targetId: target }).catch(() => {}); d.close(); }
+}
+
+// ── 1. a send, a read before it, that is never answered ───────────────────────
+const DESK = { size: [1280, 850], at: '#/p/acme-api', keep: { 'gfw.asOpen': '1', 'gfw.rail': '1' } };
+const PHONE = { size: [390, 844], at: '#/p/acme-api', keep: { 'gfw.asOpen': '1' } };
+const to = (st, words) => st.sent.filter(x => plain(x.prompt) === words).length;
+const FIRST = 'check the invoice export', SECOND = 'tidy the release notes';
+const rowOf = (o, words) => o.b.evaluate((w) => [...document.querySelectorAll('.rail .tk')].find(x => x.textContent.includes(w))?.innerText.replace(/\s+/g, ' ') || '', words);
+const placeOf = (o, words) => o.tap('.rail .tk:has(.tk-places) .pchip', 'acme-api');
+
+async function send() {
+  for (const where of ['after', 'before']) {
+    await play(`send ${where}`, { ...DESK, setup: (st) => { st.hang = (t, n) => (t === 'fleet_send' && n === 1 ? where : ''); } }, async (o) => {
+      await o.say(FIRST);
+      await o.wait(() => o.st.tries.fleet_send);
+      await o.say(SECOND);
+      await o.wait(() => to(o.st, SECOND), 12000);
+      is(`a send with no answer (${where} it arrived): the next request still goes, once`, 1, to(o.st, SECOND));
+      const said = await o.wait(async () => (await rowOf(o, FIRST)).includes('I do not know whether it reached acme-api') && rowOf(o, FIRST), 8000) || await rowOf(o, FIRST);
+      is('...and its row says that it is not known whether it arrived', true, /I do not know whether it reached acme-api/.test(said) || said);
+      await sleep(LIMIT_MS + 1500);
+      is('...nothing is sent again by itself', [where === 'after' ? 1 : 0, 1], [to(o.st, FIRST), to(o.st, SECOND)]);
+      await o.shot(`send-${where}-unknown`);
+      const taken = await placeOf(o, FIRST);
+      await o.wait(() => to(o.st, FIRST), 8000); await sleep(800);
+      is(`...its place tapped again: the words are in the session ${where === 'after' ? 'already and are not sent twice' : 'once'}`, [true, 1], [!!taken, to(o.st, FIRST)]);
+    });
+  }
+  await play('send calm', DESK, async (o) => {
+    await o.say(FIRST); await o.say(SECOND);
+    await o.wait(() => to(o.st, SECOND)); await sleep(LIMIT_MS + 1000);
+    const list = await o.text('.rail');
+    is('two requests that are answered go once each, and neither is called unknown', [1, 1, false], [to(o.st, FIRST), to(o.st, SECOND), /do not know/.test(list)]);
+  });
+  // The look before a second send is a read, and holds the row the same way.
+  await play('send look', { ...DESK, setup: (st) => { st.hang = (t, n) => (t === 'fleet_send' && n === 1 ? 'after' : ''); } }, async (o) => {
+    await o.say(FIRST);
+    await o.wait(async () => (await rowOf(o, FIRST)).includes('I do not know'), 8000);
+    o.st.stuck = (p) => p === '/api/session';
+    await placeOf(o, FIRST);
+    const said = await o.wait(async () => /was not sent again/.test(await rowOf(o, FIRST)), 10000);
+    is('a look for it that is never answered sends nothing, and the row says so', [true, 1], [!!said, to(o.st, FIRST)]);
+  });
+  // ...and so does the read that says where a request goes.
+  await play('send route', { ...DESK, at: '#/', setup: (st) => { st.cards = { 'acme-api': st.cards['acme-api'] }; } }, async (o) => {
+    await sleep(1000);
+    // Armed once the app is up, and only until the first request has asked.
+    const before = o.st.hits.length;
+    o.st.stuck = (p, s) => p === '/api/projects' && s === '?rollup=0';
+    await o.say(FIRST);
+    await o.wait(() => o.st.hits.slice(before).includes('/api/projects?rollup=0'));
+    o.st.stuck = () => false;
+    await o.say(SECOND);
+    await o.wait(() => to(o.st, SECOND), 12000);
+    is('a request whose place is never answered does not hold the next one', [0, 1], [to(o.st, FIRST), to(o.st, SECOND)]);
+    is('...and it is said that it could not be placed', true, /could not decide where “check the invoice export” goes/.test(await o.text('.as-feed')) || await o.text('.as-feed'));
+  });
+  await play('send phone', { ...PHONE, setup: (st) => { st.hang = (t, n) => (t === 'fleet_send' && n === 1 ? 'after' : ''); } }, async (o) => {
+    await o.say(FIRST); await o.wait(() => o.st.tries.fleet_send); await o.say(SECOND);
+    await o.wait(() => to(o.st, SECOND), 12000);
+    is('at a phone\'s width too: the next request goes, and the panel says the first is not known', [1, true], [to(o.st, SECOND), /I do not know whether it reached acme-api/.test(await o.text('.as-feed'))]);
+    await o.shot('send-phone-390');
+  });
+}
+
+// ── 2. the Queue's answer that is never answered ──────────────────────────────
+const item = () => ({ project: 'acme-api', session: 'master', key: 'k21', id: '21', source: 'question', state: 'question', n: 1, text: 'Turn off the old routes?', options: [{ key: 'a', text: 'turn them off' }, { key: 'b', text: 'wait a month' }], recommended: 'a', reason: '', since: now() - 600, at: now() - 600 });
+const OPT = '.foryou-choices button';
+async function queue() {
+  for (const where of ['after', 'before']) {
+    for (const size of [[390, 844], [1280, 850]]) {
+      await play(`queue ${where} ${size[0]}`, { size, at: '#/queue', setup: (st) => { st.items = [item()]; st.hang = (t, n) => (t === 'fleet_send' && n === 1 ? where : ''); } }, async (o) => {
+        const w = `${size[0]}, no answer (${where} it arrived)`;
+        await o.tap(OPT, 'turn them off');
+        await o.wait(() => o.st.tries.fleet_send);
+        const back = await o.until(() => !!document.querySelector('.foryou-card'), null, 9000);
+        is(`${w}: the item comes back to the Queue`, true, !!back);
+        is('...and it is said that the answer may not have arrived', true, /Could not confirm that your answer arrived: your computer isn't answering/.test(await o.text('.toasts')) || await o.text('.toasts'));
+        await sleep(LIMIT_MS + 800);
+        is('...nothing is sent again by itself, and nothing is marked', [where === 'after' ? 1 : 0, 0], [o.st.sent.length, o.st.ledger.length]);
+        if (where === 'after' && size[0] === 390) await o.shot('queue-unknown-390');
+        await o.tap(OPT, 'turn them off');
+        await o.wait(() => o.st.ledger.length); await sleep(800);
+        is('...given again: the session has it once, and the item is marked', [1, 1], [o.st.sent.length, o.st.ledger.length]);
+      });
+    }
+  }
+  await play('queue mark', { at: '#/queue', setup: (st) => { st.items = [item()]; st.hang = (t) => (t === 'fleet_ledger' ? 'before' : ''); } }, async (o) => {
+    await o.tap(OPT, 'turn them off');
+    await o.wait(() => o.st.sent.length);
+    const said = await o.until(() => /could not be marked|not marked|Sent, but/i.test(document.querySelector('.toasts')?.textContent || ''), null, 9000);
+    is('a mark that is never answered is said, and the answer went once', [true, 1], [!!said || await o.text('.toasts'), o.st.sent.length]);
+  });
+}
+
+// ── 3. the head of a window opened from the Queue ─────────────────────────────
+const head = (o) => o.until(() => { const h = document.querySelector('.modal > header'); if (!h) return null; const m = getComputedStyle(h.querySelector('h2')); return { h: Math.round(h.getBoundingClientRect().height), margin: `${m.marginTop} ${m.marginBottom}` }; });
+async function heads() {
+  for (const width of [390, 1280]) {
+    for (const [from, at] of [['the Queue', '#/queue'], ["a project's Queue tab", '#/p/acme-api/queue']]) {
+      for (const [win, label] of [['Reply', 'Reply'], ['Explain', 'Explain']]) {
+        await play(`heads ${win} ${width}`, { size: [width, 844], at, setup: (st) => { st.items = [{ ...item(), explain: { text: 'The old routes are the ones nothing calls.', at: Date.now() } }]; } }, async (o) => {
+          await o.tap('.foryou-actions button', label);
+          const got = await head(o);
+          // The same window where no page rule reaches it: the same node, moved out of the page.
+          const bare = await o.b.evaluate(() => { const s = document.querySelector('.scrim'); document.body.appendChild(s); return Math.round(s.querySelector('.modal > header').getBoundingClientRect().height); });
+          is(`${width}: the head of ${win} opened from ${from} is as high as with no page around it`, bare, got?.h);
+          is('...its title has no margin of the page\'s', '0px 0px', got?.margin);
+          await o.shot(`head-${win}-${from === 'the Queue' ? 'queue' : 'project'}-${width}`);
+        });
+      }
+    }
+  }
+}
+
+// ── 4. a read that failed ─────────────────────────────────────────────────────
+const RAW = /Failed to fetch|HTTP \d{3}|\/api\/|NetworkError|Load failed/;
+const PAGES = [
+  ['Activity', '#/activity', (p) => p === '/api/audit', 'Could not read the activity'],
+  ['paired machines', '#/settings', (p, s) => p === '/api/projects' && s === '?rollup=0', 'Could not read the paired machines'],
+  ['Automations', '#/automations', (p) => p === '/api/automations', 'Could not read your automations'],
+  ['Ghosts', '#/ghosts', (p) => p === '/api/ghosts', 'Could not read your ghosts'],
+  ['a project\'s page', '#/p/acme-api', (p) => p === '/api/grid', 'Could not read acme-api\'s fleet'],
+  ['the Queue', '#/queue', (p) => p === '/api/waiting', 'Could not read what waits on you'],
+  ['Held', '#/held', (p) => p === '/api/waiting', 'Could not read what waits on you'],
+  ['Reviews', '#/reviews', (p) => p === '/api/shots', 'Could not read the reviews'],
+  ['a review', '#/reviews/-/work/r1', (p) => p === '/api/shots/run', 'Could not read this review'],
+  ['Status', '#/status', (p) => p === '/api/status', 'Could not read the status of your projects'],
+  ['Search', '#/search?q=a', (p) => p === '/api/grid', 'fleet'],
+  ['Stacks', '#/stack-picker', (p) => p === '/api/grid', ['your sessions', 'fleet']],
+];
+// The errors that say something: a page can keep an empty one for later.
+const alerts = (o) => o.b.evaluate(() => [...document.querySelectorAll('.main .err')].map(n => n.innerText.trim()).filter(Boolean).join(' | '));
+// A PRESS THE BUTTON GOT. A panel above it can come in between the measuring of the button and the click (Settings
+// reads each of its panels by itself), and the click then lands where the button was: 33 px of another panel. Nothing
+// is read, and the row would say the button does nothing. Such a press is made again, as a person makes it.
+async function press(o) {
+  for (let i = 0; i < 4; i++) {
+    await o.b.evaluate(() => { window.__got = false; document.addEventListener('click', (e) => { window.__got = !!e.target.closest('.unread button'); }, { capture: true, once: true }); });
+    if (!await o.tap('.main .unread button', 'Try again', 1500)) return false;
+    if (await o.b.evaluate(() => window.__got)) return true;
+  }
+  return false;
+}
+async function unread() {
+  for (const [name, at, hit, what] of PAGES) {
+    for (const [how, why, size, scheme] of [['drop', 'your computer isn\'t answering', [390, 844], 'dark'], ['502', 'the computer answered with an error', [1280, 850], 'light']]) {
+      // The paired machines' read is the boot's probe too: it fails only once the app is up, and Settings opens then.
+      const late = name === 'paired machines', fail = (p, s) => (hit(p, s) ? how : '');
+      await play(`unread ${name} ${how}`, { size, scheme, at: late ? '#/' : at, setup: (st) => { if (!late) st.fail = fail; } }, async (o) => {
+        if (late) { await sleep(1000); o.st.fail = fail; await o.b.evaluate((h) => { location.hash = h; }, at); }
+        await o.wait(() => alerts(o), 9000);
+        const said = await alerts(o);
+        is(`${name}, ${how === 'drop' ? 'no answer' : 'an error answered'}: it says what could not be read and why`, true, ([what].flat().some(w => said.includes(w)) && said.includes(why)) || said);
+        is('...with no address, status or browser\'s words', false, RAW.test(said) ? said : false);
+        await o.shot(`unread-${name.replace(/[^a-z]+/gi, '-')}-${size[0]}-${scheme}`);
+        // The page asks again by itself too, seconds apart: the button's read is one that comes at once.
+        const before = o.st.hits.length;
+        const pressed = await press(o);
+        const reads = () => o.st.hits.slice(before).filter(h => { const [p, s = ''] = h.split('?'); return hit(p, s ? `?${s}` : ''); }).length;
+        const asked = pressed && await o.wait(reads, 900);
+        is('...and Try again asks for it again', true, !!asked || (pressed ? 'the button got the press, and nothing was read in 900 ms' : 'the button never got a press'));
+        o.st.fail = () => '';
+        const again = await press(o);
+        is('...and what it says goes once the read answers', true, !!again && !!(await o.until(() => !document.querySelector('.main .unread'), null, 3000)));
+      });
+    }
+  }
+  await play('unread es', { lang: 'es', at: '#/activity', setup: (st) => { st.fail = (p) => (p === '/api/audit' ? 'drop' : ''); } }, async (o) => {
+    await o.until(() => !!document.querySelector('.main .err'), null, 9000);
+    is('in Spanish too', 'No se pudo leer la actividad: tu computadora no responde Intentar de nuevo', await o.text('.main .unread'));
+    await o.shot('unread-es-390');
+  });
+}
+
+const RUN = { send, queue, heads, unread };
+try {
+  browser = await launch({ width: 390, height: 844, scale: 1, args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] });
+  for (const [k, f] of Object.entries(RUN)) if (!ONLY.length || ONLY.includes(k)) await f();
+  await browser.close();
+} catch (e) {
+  if (/no chrome/i.test(String(e && e.message))) { console.log('#SKIP' + US + 'the web client\'s three faults' + US + 'no chrome to look in'); process.exit(0); }
+  if (browser) await browser.close();
+  console.error(String((e && e.stack) || e)); process.exit(1);
+}
+process.exit(0);

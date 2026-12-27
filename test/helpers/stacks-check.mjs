@@ -102,7 +102,7 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
     }
     // What the client throws (web/api.js get): the browser's own words when nothing answers, the address when it does.
     // "No sessions to choose" counts: under a read that failed it is a second reason, and not a true one.
-    const told=()=>b.evaluate(()=>[...document.querySelectorAll('.fleet-extra > .err, .stack-list > .empty')].map(n=>n.textContent.trim()));
+    const told=()=>b.evaluate(()=>[...document.querySelectorAll('.fleet-extra > .err, .fleet-extra > .unread > .err, .stack-list > .empty')].map(n=>n.textContent.trim()));
     const GRID='/api/grid?project=acme-api → HTTP ';
     const FAILS=[
       ['nothing answers',{message:'Failed to fetch'},W=>W['phone.sessionsUnread'].replace('{why}',W['chat.offline'])],
@@ -119,12 +119,12 @@ export async function stackChecks(shots = '', web = new URL('../../web/', import
         f.screenProjects=async()=>window.badList?raise(window.badList):p();});
       for (const [what,e,want] of lang==='es'?FAILS.slice(0,3):FAILS) for (const screen of ['picker','stack']) {
         await away(); await sleep(150); await b.evaluate(x=>{window.bad=x;},e); await go(screen);
-        await until(()=>!!document.querySelector('.fleet-extra > .err'));
+        await until(()=>!!document.querySelector('.fleet-extra .err'));
         is(`${width} ${lang}, ${screen==='picker'?'choosing a stack':'a stack'} when ${what}: it says so in words, once`,[want(W)],await told());
         if (e.status===400||!e.status) await shot(`${width}-${lang}-${screen}-${e.status||'offline'}`);
       }
       await away(); await b.evaluate(()=>{window.bad=null;window.badList={message:'/api/projects → HTTP 500',status:500};}); await go('picker');
-      await until(()=>!!document.querySelector('.fleet-extra > .err'));
+      await until(()=>!!document.querySelector('.fleet-extra .err'));
       is(`${width} ${lang}, choosing a stack when the list of projects cannot be read: it says so in words`,[W['phone.sessionsUnread'].replace('{why}',W['phone.whyFailed'])],await told());
       await away(); await b.evaluate(()=>{window.badList=null;}); await go('picker');
       is(`${width} ${lang}, ...and when every read answers it says nothing`,[],await told());

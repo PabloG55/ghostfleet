@@ -27,6 +27,8 @@ import { useFleet } from './adapter.jsx';
 import { SessionView, Said } from './session.jsx';
 import { Ship } from './fleet.jsx';
 import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, useStill, toast, ago, STATUS } from './ui.jsx';
+import { notRead, whyRead } from './why.js';
+import { Unread } from './unread.jsx';
 import { MenuOpen, hostGroups } from './shell.jsx';
 import { sendsOnEnter } from './keys.js';
 import { Skeleton } from './skeleton.jsx';
@@ -254,7 +256,7 @@ export function GhostsDrawer({ open, close, id }) {
 function DrawerList({ close, id }) {
   const fleet = useFleet();
   // The Ghosts page's own read, kept under the same key, so the drawer opens on the list already shown.
-  const { data, error } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
+  const { data, error, reload } = usePoll(() => fleet.ghosts(), 4000, [], { key: 'ghosts' });
   const ghosts = data?.ghosts || [];
   const hosts = machines(data);
   const mine = ghosts.filter(g => !g.host_key).length;
@@ -283,7 +285,7 @@ function DrawerList({ close, id }) {
   return (
     <div class="side-list ghost-drawer">
       <WaitsLink data={data} on={id === WAITS} cls="nav" onGo={() => { close(); fleet.go(WAITS_AT); }} />
-      {error && !data ? <p class="err small">{error.message}</p> : !data ? <Skeleton shape="lines" n={3} /> : null}
+      {error && !data ? <Unread say={notRead('read.ghosts', error)} retry={reload} /> : !data ? <Skeleton shape="lines" n={3} /> : null}
       {hosts ? hostGroups(ghosts, hosts).map(({ h, items }) => (h.online === false || items.length ? (
         <Fragment key={`h:${h.key}`}>
           <p class={`side-host ghost-nav-host${h.online === false ? ' down' : ''}`}><span class="ellipsis">{h.label}</span>{h.online === false ? <small>{t('settings.hostOffline')}</small> : h.self ? <small>{t('settings.hostThis')}</small> : null}</p>
@@ -411,7 +413,7 @@ function WaitsLink({ data, on, onGo, cls = '' }) {
       <Icon name="hourglass" /><span class="grow ellipsis">{t('ghosts.waits.title')}</span>{n ? <span class="badge need">{n}</span> : null}</a>
   );
 }
-function GhostWaits({ data, error, only }) {
+function GhostWaits({ data, error, reload, only }) {
   const items = ghostWaits(data), away = awayHosts(data);
   return (
     <div class="ghost-waits">
@@ -420,7 +422,7 @@ function GhostWaits({ data, error, only }) {
         <div class="ghost-head-text"><h2><span class="ghost-name">{t('ghosts.waits.title')}</span></h2></div>
       </header>
       <div class="ghost-waits-list fleet-extra" data-keep-scroll="waits">
-        {error ? <p class="err" role="alert">{error.message}</p> : null}
+        <Unread say={notRead('read.ghosts', error)} retry={reload} />
         {!data && !error ? <Skeleton shape="cards" box="extra-grid" n={3} /> : null}
         <div class="extra-grid">{items.map(w => <GhostWaitCard key={w.key} w={w} />)}</div>
         {data && !items.length ? <p class="empty">{t(away.length ? 'phone.nothingWaitingHere' : 'ghosts.waits.none')}</p> : null}
@@ -571,11 +573,11 @@ export function Ghosts({ id, signin = null, openAt = null }) {
     setMaking({ busy: true, err: '' });
     fleet.ghostVerb('setup', {})
       .then((r) => { setMaking({ busy: false, err: '' }); reload(); fleet.go(route(r.ghost.slug), { replace: true }); },
-            (e) => { if (e?.shown) asked.current = false; setMaking({ busy: false, err: e?.shown ? '' : e.message || String(e) }); });
+            (e) => { if (e?.shown) asked.current = false; setMaking({ busy: false, err: e?.shown ? '' : e?.name === 'OfflineError' ? whyRead(e) : e.message || String(e) }); });
   }, [data, ghosts.length, gate.blocked, gate.held, waits]);
   const again = () => { asked.current = false; setMaking({ busy: false, err: '' }); reload(); };
 
-  const problem = error ? <p class="err" role="alert">{error.message}</p>
+  const problem = error ? <Unread say={notRead('read.ghosts', error)} retry={reload} />
     : data?.conflict ? <p class="err" role="alert">{data.conflict}</p>
     : making.err ? <p class="err" role="alert">{making.err} <button type="button" class="link-btn" onClick={again}>{t('phone.retry')}</button></p> : null;
   // While "Ghost" is being made there is nobody to list yet; a phone shows the chat's side
@@ -640,7 +642,7 @@ export function Ghosts({ id, signin = null, openAt = null }) {
           </button>
         </aside>
         <section class="ghost-pane">
-          {waits ? <GhostWaits data={data} error={error} only={only} />
+          {waits ? <GhostWaits data={data} error={error} reload={reload} only={only} />
             : sel ? <GhostChat key={idOf(sel)} g={sel} openAt={openAt} team={ghosts.filter(x => (x.host_key || '') === (sel.host_key || ''))}
                             project={sel.host_key ? sel.project : data.project} only={only} display={sel.host_key ? true : data?.browser_display !== false} onEdit={() => setForm({ ghost: sel })} onChanged={reload} />
             : away ? <GhostAway h={away} id={id} /> : null}

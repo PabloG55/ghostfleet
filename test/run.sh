@@ -10806,7 +10806,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 149)" "yes" "$([ "${bcc_n:-0}" -ge 149 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 149)" "yes" "$([ "${bcc_n:-0}" -ge 149 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
@@ -13754,7 +13754,7 @@ if grep -q '^#SKIP' "$FRC/out" 2>/dev/null; then
   skip "the recorded-run review page" "$(head -1 "$FRC/out" | cut -d "$US" -f3)"
 else
   is "flow-review-check produced its rows" "yes" \
-     "$([ "$(grep -c . "$FRC/out")" -ge 14 ] && echo yes || echo "no: $(grep -c . "$FRC/out") rows; $(head -c 300 "$FRC/err")")"
+     "$([ "$(grep -c . "$FRC/out")" -ge 14 ] && echo yes || echo "no: $(grep -c . "$FRC/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$FRC/err" || head -c 300 "$FRC/err")")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
@@ -32966,7 +32966,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$ADC_D/err"; then
 else
   is "asks dialog helper ran headlessly" "0" "$rc"
   adc_n="$(grep -c "$US" "$ADC_D/rows" || true)"
-  is "...and produced its rows (it prints 11)" "yes" "$([ "${adc_n:-0}" -ge 11 ] && echo yes || echo "no: ${adc_n:-0} rows; $(head -c 300 "$ADC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 11)" "yes" "$([ "${adc_n:-0}" -ge 11 ] && echo yes || echo "no: ${adc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$ADC_D/err" || head -c 300 "$ADC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$ADC_D/rows"
@@ -32992,7 +32992,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$AWC_D/err"; then
 else
   is "asks wait helper ran headlessly" "0" "$rc"
   awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
-  is "...and produced its rows (it prints 63)" "yes" "$([ "${awc_n:-0}" -ge 63 ] && echo yes || echo "no: ${awc_n:-0} rows; $(head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 63)" "yes" "$([ "${awc_n:-0}" -ge 63 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$AWC_D/rows"
@@ -33002,7 +33002,7 @@ else
   node "$ROOT/test/helpers/use-still-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
   is "use-still helper ran headlessly" "0" "$rc"
   awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
-  is "...and produced its rows (it prints 3)" "yes" "$([ "${awc_n:-0}" -ge 3 ] && echo yes || echo "no: ${awc_n:-0} rows; $(head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 3)" "yes" "$([ "${awc_n:-0}" -ge 3 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$AWC_D/rows"
@@ -33026,7 +33026,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$GWC_D/err"; then
 else
   is "ghost wait helper ran headlessly" "0" "$rc"
   gwc_n="$(grep -c "$US" "$GWC_D/rows" || true)"
-  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$GWC_D/err" || head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$GWC_D/rows"
@@ -33053,7 +33053,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$SWC_D/err"; then
 else
   is "sheets wait helper ran headlessly" "0" "$rc"
   swc_n="$(grep -c "$US" "$SWC_D/rows" || true)"
-  is "...and produced its rows (it prints 104)" "yes" "$([ "${swc_n:-0}" -ge 104 ] && echo yes || echo "no: ${swc_n:-0} rows; $(head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 104)" "yes" "$([ "${swc_n:-0}" -ge 104 ] && echo yes || echo "no: ${swc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SWC_D/err" || head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$SWC_D/rows"
@@ -33074,7 +33074,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
 else
   is "covered wait helper ran headlessly" "0" "$rc"
   cwc_n="$(grep -c "$US" "$CWC_D/rows" || true)"
-  is "...and produced its rows (it prints 133)" "yes" "$([ "${cwc_n:-0}" -ge 133 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 133)" "yes" "$([ "${cwc_n:-0}" -ge 133 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWC_D/err" || head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWC_D/rows"
@@ -33099,7 +33099,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
 else
   is "covered panels helper ran headlessly" "0" "$rc"
   cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
-  is "...and produced its rows (it prints 102)" "yes" "$([ "${cwp_n:-0}" -ge 102 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 102)" "yes" "$([ "${cwp_n:-0}" -ge 102 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWP_D/err" || head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWP_D/rows"
@@ -33119,7 +33119,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWH_D/err"; then
 else
   is "page helper ran headlessly" "0" "$rc"
   cwh_n="$(grep -c "$US" "$CWH_D/rows" || true)"
-  is "...and produced its rows (it prints 44)" "yes" "$([ "${cwh_n:-0}" -ge 44 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 44)" "yes" "$([ "${cwh_n:-0}" -ge 44 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWH_D/err" || head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWH_D/rows"
@@ -33143,7 +33143,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWS_D/err"; then
 else
   is "said helper ran headlessly" "0" "$rc"
   cws_n="$(grep -c "$US" "$CWS_D/rows" || true)"
-  is "...and produced its rows (it prints 45)" "yes" "$([ "${cws_n:-0}" -ge 45 ] && echo yes || echo "no: ${cws_n:-0} rows; $(head -c 300 "$CWS_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 45)" "yes" "$([ "${cws_n:-0}" -ge 45 ] && echo yes || echo "no: ${cws_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWS_D/err" || head -c 300 "$CWS_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWS_D/rows"
@@ -40504,6 +40504,58 @@ else
   skip "a request reaches a session once" "node missing"
 fi
 
+# A SEND NOBODY ANSWERS, AND A READ THAT FAILED (test/helpers/web-faults-check.mjs, its own server). A request typed to
+# the assistant that got no answer held every request after it, and a Queue answer kept its item off the list, both
+# until a reload; a dozen pages printed "Failed to fetch" or an address with its status. The three minutes are cut to
+# seconds by the page's own timer. The send and Queue rows were red on the client before, but for the calm ones, and
+# the unread rows too. The rows for the head of a window opened from the Queue were already green there: they go red
+# (64 px against 41) with the margin of `.modal header h2` taken out.
+group "phone client: a send with no answer holds nothing up, and a read that failed is said in words"
+if command -v node >/dev/null 2>&1; then
+  WFC="$(mktemp -d "$TEST_RUNS.$$.webfaults.XXXXXX")"
+  node "$ROOT/test/helpers/web-faults-check.mjs" > "$WFC/out" 2> "$WFC/err"
+  wfcrc=$?
+  if grep -q '^#SKIP' "$WFC/out" 2>/dev/null; then
+    skip "a send with no answer and a failed read" "no chrome to run the client in"
+  else
+    is "web-faults-check ran"           "0" "$wfcrc"
+    is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 140 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$WFC/out"
+  fi
+  rm -rf "${WFC:?}"
+else
+  skip "a send with no answer and a failed read" "node missing"
+fi
+
+# THE TWO READS THE APP CANNOT OPEN WITHOUT, LATE (test/helpers/mode-late-check.mjs, its own server): is the sign-in the
+# page holds still good, and which app does the person use. Neither has a time limit, so a computer that did not answer left
+# a grey line or an empty page, with no word, for as long as the request hung. The rows also hold what must not come of
+# saying so: no sentence on an ordinary start, never the fleet, however short, for somebody who chose Ghosts, and silence
+# never taken for "signed out" (the sign-in kept, no face asked for). Red on the client before: every row but the ordinary
+# starts, which are there for the other direction. A minute and a half, most of it the waits themselves.
+group "phone client: a computer that does not answer is said before the app opens, and only an answer opens it"
+if command -v node >/dev/null 2>&1; then
+  MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
+  node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
+  mlcrc=$?
+  if grep -q '^#SKIP' "$MLC/out" 2>/dev/null; then
+    skip "a first read that is late" "no chrome to run the client in"
+  else
+    is "mode-late-check ran"            "0" "$mlcrc"
+    is "...without complaining"         ""  "$(head -2 "$MLC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$MLC/out"
+  fi
+  rm -rf "${MLC:?}"
+else
+  skip "a first read that is late" "node missing"
+fi
+
 # ── what an agent is doing, step by step ─────────────────────────────────────────────────
 # "Lets add steps here to know that is doing smth": the chat said only that it was working, with
 # the ship. Now the ship's row says the step and its number while a turn runs, and each answer
@@ -40525,7 +40577,7 @@ if grep -q '^#SKIP' "$CST/rows" 2>/dev/null; then
   skip "chat steps drawn" "no chrome to render them in"     # the words' rows below still run
 else
   cs_n="$(grep -c "$US" "$CST/rows" || true)"
-  is "...and produced its rows (exactly what it prints: 148)" "yes" "$([ "${cs_n:-0}" -ge 148 ] && echo yes || echo "no: ${cs_n:-0} rows; $(head -c 300 "$CST/err" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 148)" "yes" "$([ "${cs_n:-0}" -ge 148 ] && echo yes || echo "no: ${cs_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CST/err" || head -c 300 "$CST/err" | tr '\n' ' ')")"
 fi
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || [ "$label" = '#SKIP' ] || is "$label" "$want" "$got"
@@ -40562,7 +40614,7 @@ if grep -q '^#SKIP' "$CRP/rows" 2>/dev/null; then
   skip "chat reply drawn" "no chrome to render it in"     # the format's rows below still run
 else
   cr_n="$(grep -c "$US" "$CRP/rows" || true)"
-  is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(head -c 300 "$CRP/err" | tr '\n' ' ')")"
+  is "...and produced its rows (exactly what it prints: 168)" "yes" "$([ "${cr_n:-0}" -ge 168 ] && echo yes || echo "no: ${cr_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CRP/err" || head -c 300 "$CRP/err" | tr '\n' ' ')")"
 fi
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || [ "$label" = '#SKIP' ] && continue

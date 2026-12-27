@@ -41,19 +41,22 @@ function lift(text, name) {
 test('a server that offers Ghosts only gets Ghosts: no chooser drawn, no question asked', async () => {
   const mode = src('web/ui/mode.jsx');
   const emitted = [];
-  const m = new Function('emit', `${lift(mode, 'MODES')}\n${lift(mode, 'offersMode')}\n${lift(mode, 'load')}\nreturn { offersMode, load };`)((v) => emitted.push(v));
+  // `later` is the sentence for a computer that does not answer (web/ui/late.jsx), which is not asked about here.
+  const m = new Function('subs', 'later', `let cur = { state: 'idle', mode: null }, whose = 0;\n${['emit', 'MODES', 'offersMode', 'ask', 'load'].map((n) => lift(mode, n)).join('\n')}\nreturn { offersMode, load };`)([(v) => emitted.push(v)], () => {});
+  // The read goes on after load() has returned, so what it came to is looked at once it has been answered.
+  const load = async (fleet) => { m.load(fleet); await new Promise((r) => setImmediate(r)); };
   let asked = 0;
   const full = { ghosts: async () => ({}), uiMode: async () => { asked++; return { mode: null, ask: true }; }, setUiMode: async () => {} };
 
   assert.equal(m.offersMode(full), true, 'a fleet with both apps offers the choice');
-  await m.load(full);
+  await load(full);
   assert.deepEqual(emitted.at(-1), { state: 'ready', mode: null }, 'and asks the server, whose answer is the chooser');
   assert.equal(asked, 1);
 
   asked = 0;
   const one = { ...full, fixedMode: 'ghosts' };
   assert.equal(m.offersMode(one), false, 'Settings draws no app switch');
-  await m.load(one);
+  await load(one);
   assert.deepEqual(emitted.at(-1), { state: 'ready', mode: 'ghosts' });
   assert.equal(asked, 0, 'the server is not asked which app');
 });

@@ -544,6 +544,30 @@ export function tailnetHits(text) {
   return out;
 }
 
+// ── mail addresses in the captures and the demo data ──────────────────────
+// A CAPTURE OF A REAL PANE CARRIES THE ACCOUNT IT RAN UNDER: Claude's status line can hold the
+// address somebody is signed in with. Three captures kept a real one for months, on a tree every
+// row here called clean, because an address is not a listed name.
+//   So this is the tailnet rule again: not "is it a known one" but "is it on a domain nobody can
+// be reached at". The reserved ones (RFC 2606) are, and GitHub's no-reply addresses, which are
+// public by design. A new capture takes alice@example.com, padded or cut to the width it had.
+//   `acme-api@laptop` has no dot after the @ and is a session on a machine, not a mailbox. An
+// address cut short by a narrow pane ("name@exam…") is judged by what is left of it. One that a
+// pane broke across two rows is not seen.
+const MAIL_OK = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|users\.noreply\.github\.com)$/i;
+const MAIL_WHOLE = ['example.com', 'example.org', 'example.net', 'users.noreply.github.com'];
+const MAIL = /[\p{L}\p{N}._%+*-]@((?:[\p{L}\p{N}-]+\.)+\p{L}[\p{L}\p{N}-]*(?!…)|[\p{L}\p{N}.-]*…)/gu;
+// Every address in `text` as [its domain, whether it may be there]. Never the part before the @,
+// so no caller has it to print.
+export function mailDomains(text) {
+  const s = String(text).replace(/%40|\\u0040/gi, '@');      // a url's spelling, and JSON's
+  if (!s.includes('@')) return [];
+  return [...s.matchAll(MAIL)].map(([, d]) => {
+    const cut = d.endsWith('…') && d.slice(0, -1).toLowerCase();
+    return [d, cut === false ? MAIL_OK.test(d) : cut !== '' && MAIL_WHOLE.some(w => w.startsWith(cut))];
+  });
+}
+
 // ── running as a script, or imported? ─────────────────────────────────────
 // EVERYTHING BELOW IS THE SUITE'S CHECK, and it has two side effects that make a plain
 // import unusable: it prints its rows to stdout, and section 3 ADDS a canary digest to
@@ -586,6 +610,9 @@ const skipped = [];
 // exactly as its contents are, and until now only the pre-push hook ever read one.
 const tailnet = [];
 const badPaths = [];
+// Mail addresses by "file:line", and how many each folder had to look at.
+const mail = [];
+const mailSeen = { 'test/fixtures/': 0, 'web/fixtures/': 0 };
 for (const rel of tracked) {
   if (EXEMPT.includes(rel)) continue;
   if (tailnetHits(rel).size || [...candidates(rel)].some(c => DENY.has(digest(c)))) badPaths.push(rel);
@@ -595,7 +622,13 @@ for (const rel of tracked) {
   if (buf.includes(0)) { skipped.push(rel); continue; }          // by CONTENT, not extension
   scanned++;
   const lines = buf.toString('utf8').split('\n');
+  const mailDir = Object.keys(mailSeen).find(d => rel.startsWith(d));
   for (let i = 0; i < lines.length; i++) {
+    if (mailDir) {
+      const m = mailDomains(lines[i]);
+      mailSeen[mailDir] += m.length;
+      if (m.some(([, ok]) => !ok)) mail.push(`${rel}:${i + 1}`);
+    }
     for (const c of candidates(lines[i])) {
       if (!seen.has(c)) seen.set(c, `${rel}:${i + 1}`);
     }
@@ -811,6 +844,8 @@ is('no real project name in the tree', '', hits.join(' '));
 // purpose — see the comment there — never by widening the pattern.
 is('no tailnet address or MagicDNS host outside the examples', '', tailnet.join(' '));
 is('...and none in a tracked file NAME, nor a withheld name', '', badPaths.join(' '));
+is('every mail address in test/fixtures and web/fixtures is on a reserved domain', '', mail.join(' '));
+is('...and both folders had addresses to look at', '', Object.keys(mailSeen).filter(d => !mailSeen[d]).join(' '));
 
 // ── 1b. the commits, not just the tree ───────────────────────────────────
 // A TREE CAN BE CLEAN WHILE ITS HISTORY IS NOT, and the history is what a clone publishes.
@@ -897,6 +932,28 @@ for (const ok of [...TAILNET_EXAMPLES, 'box.example.ts.net', ...TS_NET_EXAMPLES]
 for (const ok of ['100.63.255.255', '100.128.0.1', '10.100.64.1', 'version 1100.64.0.2',
                   'fd7a:115c:a1e0::/48', '*.ts.net', 'v100.64.0.1.2'])
   is(`...and "${ok}" is not a tailnet address`, 0, tailnetHits(ok).size);
+
+// THE MAIL RULE, BOTH WAYS. The planted domain ends in .invalid, which is reserved too and is not
+// on the list above, so it stands for a real one without being anybody's.
+const mailBad = (line) => mailDomains(line).some(([, ok]) => !ok);
+for (const [what, line] of [
+  ['in a status line', '  someone@acme.invalid | Example Account | acme-api | main'],
+  ['in colour', '\x1b[38;5;246msomeone@acme.invalid\x1b[39m'],
+  ['in a JSON string', '"account": "Some.One+x@ACME.Invalid"'],
+  ['beside a good one', 'alice@example.com, someone@acme.invalid'],
+  ['in a url', 'https://acme.example/login?hint=someone%40acme.invalid&x=1'],
+  ['with its @ escaped', '"someone\\u0040acme.invalid"'],
+  ['with its name masked', 's****@acme.invalid'],
+  ['cut short by a narrow pane', '  someone@acme.inv…'],
+  ['cut at the @', '  someone@…'],
+  ['on a domain that only starts like a good one', 'someone@example.com.invalid'],
+  ['on a domain that only ends like a good one', 'someone@acme-example.com'],
+]) is(`a mail address ${what} is caught`, true, mailBad(line));
+for (const ok of ['alice@example.com', 'a@mail.example.org', 'a@example.net', 'ops@acme.example', 'a@acme.test',
+                  '1+someone@users.noreply.github.com', '\\u001b[39malice@example.com\\u001b[0m', 'alice@exam…', 'Mail alice@example.com.'])
+  is(`...but ${JSON.stringify(ok)} passes`, 1, mailDomains(ok).filter(([, fine]) => fine).length);
+for (const no of ['acme-api@laptop', 'preact@10.29.8', '@filename', 'import x from "@acme/ui.kit"'])
+  is(`...and ${JSON.stringify(no)} is not a mail address`, 0, mailDomains(no).length);
 
 // THE ORDINARY WORDS THE LIST WAS BUILT AROUND. The machine sweep that fed the last batch
 // held these too — as folder and branch names — and they were left out as ordinary English
