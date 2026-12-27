@@ -1328,6 +1328,11 @@ async function runVerb({ tool, rawArgs, client, ip, session, assertion }) {
   // fleet-answer's sentence about arrows and Enter on the screen.
   if (tool === 'fleet_answer' && /is not selected on .*Enter was NOT pressed/.test(text))
     return { status: 409, json: { ok: false, unmoved: true, text: text.replace(/^fleet-answer: /gm, '') } };
+  // AN ANSWER THAT WENT IN AND MAY NOT HAVE BEEN TAKEN (its exit 6): the same question is still on the
+  // screen after it. Not a yes, or the asks card would take the question off its list, and not "did not
+  // reach Claude" either, which asks for a second tap: that one could answer the next question.
+  if (tool === 'fleet_answer' && /^fleet-answer: .* whether it was taken is not known\./m.test(text))
+    return { status: 409, json: { ok: false, unknown: true, text: text.replace(/^fleet-answer: /gm, '') } };
   // A SEND KILLED AT ITS TIME LIMIT may have typed the prompt before it died, so it is not a plain
   // "did not arrive": the app says it could not be confirmed, and leaves sending again to the person.
   const unconfirmed = undelivered && out.code === -1 && /timed out after/.test(out.text);

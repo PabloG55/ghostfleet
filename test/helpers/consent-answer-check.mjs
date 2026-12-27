@@ -15,7 +15,9 @@
 //     its own words), and nothing is chosen;
 //   - a start nobody answers gives up in the owner's language, saying the ghost is waiting for an
 //     answer in its chat, with no slug and no line of Claude's menu in it; the same for a ghost
-//     made by New, whose start is the same wait.
+//     made by New, whose start is the same wait;
+//   - a yes to one permission question goes to that one only, by the app's own call, when the next is there at
+//     once and each tmux call takes 0.2 s more; and one Claude shows no sign of taking comes back marked `unknown`.
 //
 // Everything is real but the session: fleet-serve, lib/ghosts.mjs, the MCP dispatch and
 // bin/fleet-answer are this checkout's. fleet-companion is a stand-in that opens a pane drawing a
@@ -45,6 +47,10 @@ const RT = path.join(tmp, 'rt'), HOME = path.join(tmp, 'home'), GH = path.join(t
 const CFG = path.join(HOME, '.config/ghostfleet');
 const MODE = path.join(tmp, 'mode'), KEYS = path.join(tmp, 'keys'), RAN = path.join(tmp, 'ran');
 const MEMDIR = path.join(tmp, 'memory');
+// The daemon's tmux waits this many seconds before each call, while the file says so.
+const SLOW = path.join(tmp, 'slow'), SHIM = path.join(tmp, 'shim');
+fs.mkdirSync(SHIM); fs.writeFileSync(SLOW, '');
+fs.writeFileSync(path.join(SHIM, 'tmux'), `#!/bin/sh\ns=$(cat '${SLOW}' 2>/dev/null); [ -z "$s" ] || sleep "$s"\nexec '${execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim()}' "$@"\n`, { mode: 0o755 });
 const env = { ...process.env, HOME, TMUX_TMPDIR: tmp, TMUX: '', CLAUDE_FLEET_AWAKE: 'off', SHELL: '/bin/sh', ENV: '',
   GHOSTFLEET_SERVE_CONFIG: path.join(tmp, 'serve.json'), GHOSTFLEET_SERVE_AUDIT: path.join(tmp, 'audit.jsonl') };
 for (const k of Object.keys(env)) if (k.startsWith('CLAUDE_FLEET_') && k !== 'CLAUDE_FLEET_AWAKE') delete env[k];
@@ -148,7 +154,7 @@ try {
   c.rate = { window: 60, read: 4000, write: 4000, auth: 4000, challenge: 4000 };
   fs.writeFileSync(env.GHOSTFLEET_SERVE_CONFIG, JSON.stringify(c));
   const log = fs.openSync(path.join(tmp, 'server.log'), 'w');
-  server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env, stdio: ['ignore', log, log] });
+  server = spawn(process.execPath, [path.join(RT, 'bin/fleet-serve.mjs')], { env: { ...env, PATH: `${SHIM}:${env.PATH}` }, stdio: ['ignore', log, log] });
   fs.closeSync(log);
   if (!await until(() => request(base, 'GET', '/healthz').then(r => r.status === 200, () => false), 15000)) throw new Error('scratch server never answered');
   const H = { host: `localhost:${port}`, origin };
@@ -200,6 +206,28 @@ try {
     is('an answer a stuck menu does not take comes back marked as not taken, and nothing is chosen',
        { status: 409, unmoved: true, chose: null }, { status: ans.status, unmoved: ans.json?.unmoved ?? null, chose: (read(KEYS).match(/CHOSE \[(.*)\]/) || [])[1] || null });
     await startP;
+  }
+
+  // ── a permission question, by the call the app makes for its Yes ─────────────────────────
+  // {text: "1", no_enter: false} and the question's print. The Enter behind that number said yes to the next
+  // question, which was not on the phone yet (lib/one-key.mjs). The daemon's tmux is the slow one here.
+  {
+    const ask = async (how, slow) => {
+      end(); fs.writeFileSync(KEYS, '');
+      execFileSync('tmux', ['-L', 'cf-ghosts', 'new-session', '-d', '-s', slug, '-x', '120', '-y', '40',
+        `'${process.execPath}' '${path.join(root, 'test/helpers/two-questions-tui.mjs')}' '${fixture('claude-permission-bash.txt')}' '${KEYS}' '${JSON.stringify(how)}'`], { env, stdio: 'ignore' });
+      const pane = await until(async () => { const r = await api('GET', `/api/pane?project=${project}&session=${slug}`);
+        return r.json?.prompt?.kind === 'permission' ? r.json : null; }, 8000);
+      fs.writeFileSync(SLOW, String(slow));
+      const ans = await api('POST', '/api/verb', { tool: 'fleet_answer', args: { project, session: slug, text: '1', no_enter: false, expect: pane?.prompt?.fingerprint || '' } });
+      fs.writeFileSync(SLOW, ''); await sleep(600);
+      const next = (await api('GET', `/api/pane?project=${project}&session=${slug}`)).json?.prompt?.command || '';
+      return { status: ans.status, unknown: ans.json?.unknown ?? null, answered: read(KEYS).split('\n').filter(l => /^\d+: /.test(l)).join(' + ') || 'nothing', waits: /other\.txt/.test(next) ? 'the next one' : next ? 'the same one' : 'none' };
+    };
+    is('the app\'s Yes answers the question it was given to, and the next one, there at once, is still waiting',
+       { status: 200, unknown: null, answered: '1: 1 by its number', waits: 'the next one' }, await ask({ then: ['notes.txt', 'other.txt'], grace: 150 }, 0.2));
+    is('a Yes with the same question still there after it comes back marked as not known, and nothing was chosen',
+       { status: 409, unknown: true, answered: 'nothing', waits: 'the same one' }, await ask({ deaf: ['1'] }, ''));
   }
 
   // ── a start nobody answers gives up in the owner's language ──────────────────────────────

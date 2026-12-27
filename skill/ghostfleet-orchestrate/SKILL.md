@@ -303,10 +303,12 @@ turn. It is not another agent's brief.
 **dialog**. When a worker is parked on a permission prompt, a "reached usage limit —
 retry?", or a trust prompt, use:
 
-- **`fleet-answer <session> "<keys>"`** — sends literal keystrokes (e.g. `"2"`),
-  Enter by default. `--no-enter` to skip Enter; `--key <Name>` (repeatable) for
-  special keys (Enter, Escape, Up, Down…). It prints the pane afterward so you see
-  the effect.
+- **`fleet-answer <session> "<keys>"`** — sends literal keystrokes (e.g. `"2"`), and
+  an Enter only where the prompt still wants one after them: most take the number by
+  itself, and an Enter behind it would answer the next one. Exit 6 says it cannot tell
+  whether the answer was taken: read the pane before you send anything else.
+  `--no-enter` to skip Enter; `--key <Name>` (repeatable) for special keys (Enter,
+  Escape, Up, Down…). It prints the pane afterward so you see the effect.
 - **A permission dialog is not yours to approve.** When the worker is asking to RUN
   something ("Do you want to proceed?", codex's "Would you like to run the following
   command?", opencode's "Permission required"), `fleet-answer` refuses any approving key

@@ -74,7 +74,7 @@ export function Asks() {
       setGone(g => new Set(g).add(k));
       toast(t('asks.sent', { session: a.session }), 'good');
     } catch (e) {
-      setSaid(s => ({ ...s, [whoOf(a)]: t(e && e.body && e.body.changed ? 'asks.changed' : 'sess.answerRefused') }));
+      setSaid(s => ({ ...s, [whoOf(a)]: t(e?.body?.changed ? 'asks.changed' : e?.body?.unknown ? 'sess.answerUnknown' : 'sess.answerRefused') }));
       setRefused(n => n + 1);
     } finally { setBusy(''); reload(); }
   };
