@@ -343,6 +343,36 @@ test('an answer and a message are counted as they come: past the most they may b
   a.says({ t: 'wsopen', id }); a.says({ t: 'wsmsg', id, bin: true, end: false }, part); for (let i = 0; i < 40; i++) a.says({ t: 'data', id }, part); assert.deepEqual(shut, [1009]); c.close();
 });
 
+test('what is put together at the same time has one limit between it, and is counted only as long as it is held', async () => {
+  const KB = 1024, part = new Uint8Array(32 * KB), a = fake(), room = { held: 0, most: 256 * KB }, c = carrier(a, { room }), got = [], tell = (id) => (res) => got.push([id, res?.status, res?.body.length]);
+  for (const id of ['1', '2', '3']) c.request({ id, method: 'GET', path: '/x' }, tell(id)); await settle(); const [one, two, three] = a.of('req').map((h) => h.id), more = (id, n, end = false) => { for (let i = 0; i < n; i++) a.says({ t: 'data', id, ...(end && i === n - 1 ? { end } : {}) }, part); };
+  more(one, 4); more(two, 4); assert.equal(room.held, 256 * KB); more(three, 1); assert.deepEqual(got.splice(0), [['3', 502, 0]], 'the one it is too much with is refused, and the others go on');
+  more(one, 0); a.says({ t: 'data', id: one, end: true }); assert.deepEqual(got.splice(0), [['1', 502, 128 * KB]]); assert.equal(room.held, 128 * KB, 'one that is whole is no longer counted');
+  c.abort('2'); assert.equal(room.held, 0, 'nor one that was let go of');
+  c.request({ id: '4', method: 'GET', path: '/x' }, tell('4')); await settle(); more(a.of('req').at(-1).id, 3); c.dropped(); const b = fake(); c.attach(b); await settle(); assert.equal(room.held, 0, 'nor what came over a line that ended');
+  c.open('s', '/ws', { open() {}, message() {}, close() {} }); await settle(); const id = b.of('ws')[0].id; b.says({ t: 'wsopen', id }); b.says({ t: 'wsmsg', id, bin: true, end: false }, part); b.says({ t: 'data', id }, part);
+  assert.equal(room.held, 64 * KB, 'a long message of a terminal is counted with them'); b.says({ t: 'data', id, end: true }, part); assert.equal(room.held, 0); b.says({ t: 'wsmsg', id, bin: true, end: false }, part); c.end('s'); assert.equal(room.held, 0); c.close(); assert.equal(room.held, 0);
+});
+
+test('a long message of a terminal whose beginning found no room is not shown without it: the terminal closes and says why', async () => {
+  const KB = 1024, part = new Uint8Array(32 * KB), a = fake(), room = { held: 0, most: 64 * KB }, c = carrier(a, { room }), heard = [];
+  c.request({ id: '1', method: 'GET', path: '/x' }, () => {}); c.open('s', '/ws', { open() {}, message: (_bin, b) => heard.push(b.length), close: (code, why) => heard.push([code, why]) }); await settle();
+  const one = a.of('req')[0].id, id = a.of('ws')[0].id; a.says({ t: 'wsopen', id }); a.says({ t: 'data', id: one }, part); a.says({ t: 'data', id: one }, part); assert.equal(room.held, 64 * KB, 'full');
+  // Room again a moment later: two of its three pieces were shown as the whole of it.
+  a.says({ t: 'wsmsg', id, bin: true, end: false }, part); c.abort('1'); a.says({ t: 'data', id }, part); a.says({ t: 'data', id, end: true }, part);
+  assert.deepEqual(heard, [[1009, 'that message is too big for this phone']]); await settle(); assert.equal(a.of('wsclose').length, 1, 'and the computer is told'); assert.equal(room.held, 0); c.close();
+});
+test('a change that left and that nobody waits for any more holds nothing, whatever still comes of its answer', async () => {
+  const KB = 1024, part = new Uint8Array(32 * KB), a = fake(), room = { held: 0, most: 256 * KB }, sheet = [], c = carrier(a, { room, checking: () => ({ done: (how) => sheet.push(how) }) }), got = [], more = (t, id, n) => { for (let i = 0; i < n; i++) t.says({ t: 'data', id }, part); };
+  c.request({ id: '1', method: 'POST', path: '/x' }, () => got.push('1')); await settle(); const one = a.of('req')[0].id; more(a, one, 8); assert.equal(room.held, 256 * KB);
+  c.abort('1'); assert.equal(room.held, 0, 'at once, not when its time is over'); more(a, one, 5); assert.equal(room.held, 0, 'nor is the rest of it counted'); more(a, one, 20);
+  c.request({ id: '2', method: 'GET', path: '/y' }, (res) => got.push([res.status, res.body.length])); await settle(); const two = a.of('req')[1].id; a.says({ t: 'res', id: two, status: 200, headers: {} }); more(a, two, 7); a.says({ t: 'data', id: two, end: true }, part); assert.deepEqual(got, [[200, 256 * KB]], 'and others have the whole of the room');
+  a.says({ t: 'data', id: one, end: true }, part); assert.equal(got.length, 1, 'nobody is told of it');
+  // The same for one that is being asked about after a cut, and what it asked is still answered.
+  c.request({ id: '3', method: 'POST', path: '/x' }, () => got.push('3')); await settle(); c.dropped(); const b = fake(); c.attach(b); await settle(); const id = b.of('recheck')[0].id; b.says({ t: 'rechecked', id, ran: true }); b.says({ t: 'res', id, status: 200, headers: {} }); more(b, id, 4); assert.equal(room.held, 128 * KB);
+  c.abort('3'); assert.equal(room.held, 0); more(b, id, 12); assert.equal(room.held, 0); assert.deepEqual(sheet, []); b.says({ t: 'data', id, end: true }, part); assert.deepEqual([sheet, got.length, room.held], [['ran_once'], 1, 0]); c.close();
+});
+
 test('a phone without a browser\'s crypto gives the bytes for an idem itself', async () => {
   const a = fake(), had = Object.getOwnPropertyDescriptor(globalThis, 'crypto'); let asked = 0;
   Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
