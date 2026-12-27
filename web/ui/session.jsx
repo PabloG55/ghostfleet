@@ -24,7 +24,7 @@ import { SwitchAgent } from './switch.jsx';
 import { markFor, numberOf, nextNumber, insertMark, removeMark, compose, shownText, refsIn, keepPreview, previewOf } from './marks.js';
 import { ImageViewer } from './viewer.jsx';
 import { reduced } from './motion.js';
-import { permissionOptions, permissionTitle } from './permission-labels.js';
+import { permissionNote, permissionOptions, permissionTitle } from './permission-labels.js';
 import { stepLabel, liveLine } from './steps.js';
 import { replyTo, withReply, parseReply, plainOf, quotes } from './reply.js';
 import { useChatDrop } from './filedrop.js';
@@ -100,13 +100,14 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
         <CallParts prompt={prompt} />
         <div class="ask-opts">
           {/* Claude's dialog speaks English; the buttons say what pressing them does (permission-labels.js). */}
-          {permissionOptions(prompt.options, t).map(o => (
+          {permissionOptions(prompt.options, t, prompt.tool).map(o => (
             <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt ${o.kind}`} onClick={() => onAnswer(String(o.n), false)}>
               <span class="n">{o.n}</span><span><b>{o.text}</b></span>
             </button>
           ))}
         </div>
         {saidLine}
+        {permissionNote(prompt, t) ? <p class="muted small">{permissionNote(prompt, t)}</p> : null}
         <p class="muted small">{t('sess.checkCmd')}</p>
       </div>
     );

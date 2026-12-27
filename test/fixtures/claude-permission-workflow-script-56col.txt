@@ -1,0 +1,60 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/gf-cap/acme-api
+
+
+❯ please do it
+
+⏺ Workflow(Review the change)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────
+ Run a dynamic workflow?
+
+  Review the change
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+    1 export const meta = { name: 'review',
+      description: 'Review the change', phases: [{
+      title: 'Review' }] }
+    2 phase('Review')
+    3 return await agent('Review the change')
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+  Dynamic workflows can use a lot of tokens quickly by
+  running many subagents in parallel — which counts
+  against your usage limit. Stop a running workflow at
+  any time with /workflows, or disable dynamic
+  workflows in /config.
+
+  ❯ 1. Yes, run it
+    2. View workflow summary
+    3. No
+
+  tab to amend · esc to cancel
+  ctrl+g to edit script in $EDITOR

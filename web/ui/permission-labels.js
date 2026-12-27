@@ -27,18 +27,32 @@ const KNOWN = [
   // The bare one, and the one that names the agent it would tell.
   [new RegExp(String.raw`^no(?:,? and tell \w+ what to do differently)?` + HINT, 'i'), 'sess.opt.no'],
 ];
-export function permissionOption(label) {
-  const l = String(label || '').trim();
-  const known = KNOWN.find(([re]) => re.test(l));
-  return { key: known ? known[1] : null, kind: /^yes\b/i.test(l) ? 'yes' : /^no\b/i.test(l) ? 'no' : '' };
+// AND THE ANSWERS OF ONE QUESTION ONLY, by its title and to the letter: "Yes, run it" puts agents to work under this
+// title and could be anything under another. Each says what was seen to follow when it was pressed in 2.1.354.
+const ASKED = {
+  'Run a dynamic workflow': {
+    'Yes, run it': 'sess.opt.agents',
+    // The same question again, with the script in place of its summary, and the other way round.
+    'View raw script': 'sess.opt.script', 'View workflow summary': 'sess.opt.summary',
+  },
+  'Enter plan mode': { 'Yes, and switch to plan mode (research and propose changes without making them) for this session': 'sess.opt.planFirst' },
+  'Ready to code?': {
+    'Yes, and use auto mode': 'sess.opt.yesAuto', 'Yes, manually approve edits': 'sess.opt.yesAsk',
+    'Tell Claude what to change': 'sess.opt.planChange',          // turns the plan down, so it wears the tint of a No
+  },
+};
+export function permissionOption(label, tool = '') {
+  const l = String(label || '').trim(), own = Object.hasOwn(ASKED, tool) && Object.hasOwn(ASKED[tool], l) ? ASKED[tool][l] : null;
+  const key = own || KNOWN.find(([re]) => re.test(l))?.[1] || null;
+  return { key, kind: /^yes\b/i.test(l) ? 'yes' : /^no\b/i.test(l) || key === 'sess.opt.planChange' ? 'no' : '' };
 }
 
-// The buttons of one question: [{n, text, kind}], `say` being the page's words (i18n t). NO TWO READ THE
+// The buttons of one question: [{n, text, kind}], `say` being the page's words (i18n t) and `tool` its title. NO TWO READ THE
 // SAME: options that would are each shown as Claude wrote them, since the difference between them is
 // the one thing a person choosing has to see, and it is what our words left out.
-export function permissionOptions(options, say) {
+export function permissionOptions(options, say, tool = '') {
   const all = (options || []).map(o => {
-    const { key, kind } = permissionOption(o.label), label = String(o.label || '');
+    const { key, kind } = permissionOption(o.label, tool), label = String(o.label || '');
     return { n: o.n, kind, label, text: key ? say(key) : label };
   });
   return all.map(({ label, ...o }) => ({ ...o, text: all.filter(x => x.text === o.text).length > 1 ? label : o.text }));
@@ -65,4 +79,11 @@ export function permissionTitle(prompt, say) {
   if (tool === 'Tool use' && /^Web Search\("/.test(command)) return say('sess.title.search');
   const key = Object.hasOwn(TITLES, tool) ? TITLES[tool] : tool ? null : 'tool';
   return key ? say(`sess.title.${key}`) : tool;
+}
+
+// ── WHAT A YES LEAVES BEHIND, under the answers ──────────────────────────────────────────────
+// The Yes to a workflow is written into the person's settings (skipWorkflowUsageWarning), also from a session that asks
+// about everything. From then on one in auto mode does not put this question to them: its own check decides.
+export function permissionNote(prompt, say) {
+  return prompt?.tool === 'Run a dynamic workflow' ? say('sess.agentsSaved') : '';
 }

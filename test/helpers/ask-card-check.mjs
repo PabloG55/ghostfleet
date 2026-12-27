@@ -35,6 +35,13 @@ const CARDS = {
     'echo start\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n│ Hook PreToolUse:Bash requires confirmation for this command:\n│ This is safe. [settings]\nrm -rf build', []] },
   tool: { prompt: read('permission-mcp-tool-120col'), want: () => [['shop — Place Order Tool: (MCP)'], 'item: "paper"\ncount: 2', ['About the shop — Place Order Tool:\nPlaces an order in the shop']] },
 };
+// Three questions of Claude's whose answers are only theirs: what each button says, and what stands under them.
+const ANSWERS = {
+  workflow: { prompt: read('permission-workflow-56col'), keys: ['agents', 'script', 'no'], under: ['agentsSaved', 'checkCmd'] },
+  script: { prompt: read('permission-workflow-script-56col'), keys: ['agents', 'summary', 'no'], under: ['agentsSaved', 'checkCmd'] },
+  plan: { prompt: read('permission-plan-exit-56col'), keys: ['yesAuto', 'yesAsk', 'planChange'], under: ['checkCmd'] },
+  'plan-first': { prompt: read('permission-plan-enter-56col'), keys: ['planFirst', 'no'], under: ['checkCmd'] },
+};
 const STUB = `(() => { const real = window.fetch;
   window.fetch = async function (input, init) { const r = await real.call(this, input, init), u = String(input && input.url || input), s = JSON.parse(sessionStorage.getItem('acc.stub') || '{}'); if (!r.ok) return r;
     const as = async (fn) => { const j = await r.clone().json(); fn(j); return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); };
@@ -75,6 +82,15 @@ try {
         is('...under a title that says what will happen', W[`sess.title.${k === 'tool' ? 'app' : 'command'}`], got?.head ?? 'no card');
         is(`...inside the card, over the answers${k === 'false-frame' ? '' : ', with none of the hook\'s own frame'}`, [true, true, false],
            got ? [got.fits, got.over, k !== 'false-frame' && /Hook PreToolUse|\[settings\]|settings\.json/.test(got.whole)] : 'no card');
+        await shot(`${k}-${w}-${lang}`);
+      }
+      for (const [k, c] of Object.entries(ANSWERS)) {
+        if (w === 1280 && lang === 'es' && k !== 'plan') continue;
+        await open(lang, { prompt: c.prompt }, CHAT);
+        const got = await answers(); await sleep(300);
+        is(`${at}, ${k}: its answers say what follows from each`, c.keys.map(x => W[`sess.opt.${x}`]), got ?? 'no card');
+        is('...with what a yes leaves saved under them, where it does, and nothing out of the card', [c.under.map(x => W[`sess.${x}`]), true],
+           got ? [await b.evaluate(() => [...document.querySelectorAll('[role=dialog] .ask p.muted.small')].map(p => p.textContent)), (await card()).fits] : 'no card');
         await shot(`${k}-${w}-${lang}`);
       }
       // The start question, in the page's words.

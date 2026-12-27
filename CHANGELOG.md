@@ -85,6 +85,8 @@ command". Now the box is what would run. Why you are asked stands above it: "Thi
 you are asked every time.", or a rule in your own Claude settings, quoted. And the title says what will happen, in your
 language: "Run a command", "Change a file", "Use a connected app", where it was "Bash command" or "Tool use". A line or
 a title ghostfleet does not know stays as Claude wrote it, and so does everything a command draws to look like one.
+The answers to Claude's plans and to its workflows of many agents are in your language too, and each says what follows
+from it. Yes to a workflow is saved by Claude, so that in auto mode it is not asked again: the card says that as well.
 
 **Claude's question about auto mode says what you are agreeing to.** Its Yes reads "let Claude decide by itself in every
 new session from now on", and that it is written into your Claude settings. A ghost that waits at that question says so
