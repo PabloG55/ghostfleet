@@ -316,8 +316,8 @@ for (const lang of ['en', 'es']) row(`${lang}: hosted: the page that deletes an 
 // ── a space whose sandbox is dead ────────────────────────────────────────────────────────────
 // The real server and the real spaces.mjs over a pretended provisioner, because the demo has no such space.
 const DEAD = {
-  en: { title: 'Your ghosts are stopped', say: 'We have to mend it', goes: 'it goes on when they are back', not: 'Your account was not deleted', later: 'nothing can be deleted', pill: 'Down' },
-  es: { title: 'Tus ghosts están detenidos', say: 'Tenemos que arreglarla nosotros', goes: 'sigue sola cuando vuelvan', not: 'Tu cuenta no se eliminó', later: 'no se puede eliminar nada', pill: 'Caído' },
+  en: { title: 'Your ghosts are stopped', say: 'We have been told of it', goes: 'it goes on when they are back', not: 'Your account was not deleted', later: 'nothing can be deleted', pill: 'Down' },
+  es: { title: 'Tus ghosts están detenidos', say: 'Ya nos llegó el aviso', goes: 'sigue sola cuando vuelvan', not: 'Tu cuenta no se eliminó', later: 'no se puede eliminar nada', pill: 'Caído' },
 };
 for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on the server is said to be, with the page open, and the page goes on when it is back`, async (t) => {
   const { ghosts } = JSON.parse(fs.readFileSync(new URL('../../../web/fixtures/ghosts.json', import.meta.url), 'utf8'));

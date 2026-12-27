@@ -417,9 +417,11 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
 
   **A space whose sandbox is dead** (`stuck`, the provisioner's word) runs as far as Docker knows, nothing in
   it answers, and only root can end it. Every verb for it is a 503. So it is never said to start: the
-  person's page says that their ghosts are stopped and that it has to be mended on the server, and goes on
-  by itself when the space is back. In the app it is `failed` with `stuck: true`. Administration says **Down** and
-  shows the line that ends it. Nobody is told of it unasked: an admin sees it there and nowhere else.
+  person's page says that their ghosts are stopped by a failure on the server, and goes on by itself when
+  the space is back. In the app it is `failed` with `stuck: true`. Administration says **Down** and
+  shows the line that ends it. The Team server tells nobody unasked. **On a server
+  for people the page says that you have been told, so see to it that you are:** run `host/box.sh check`
+  every few minutes from outside the box, and have it write to you when it ends with anything but 0.
 
   The relay takes the container from the **signed-in person**, never from the request: there is
   no parameter that names whose space. A deactivated person has no login, so no relay.
