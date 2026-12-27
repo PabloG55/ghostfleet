@@ -29,13 +29,17 @@ bin="$ROOT/$VERSION/runsc"
 die() { echo "gvisor.sh: $*" >&2; exit 1; }
 # One key of daemon.json, set or taken out, and every other left as it is. Written beside it and
 # moved over, so Docker never reads half a file.
+#   TAKING OUT THE LAST ONE IS TWO STEPS. On a reload Docker leaves alone what the file does not name: with
+# "runtimes" gone from it, ours stayed, and `remove` gave up with the sandbox still there. So `drop` leaves
+# an empty list, Docker reads that, and `tidy` takes the empty list away.
 edit() {
   "$NODE" -e '
     const fs = require("fs"), [f, how, name, path, ...args] = process.argv.slice(1);
     let c = {}; try { c = JSON.parse(fs.readFileSync(f, "utf8")); } catch (e) { if (e.code !== "ENOENT") { console.error(`gvisor.sh: ${f} is not JSON; nothing was changed`); process.exit(1); } }
     const was = JSON.stringify(c), r = { ...(c.runtimes || {}) };
     if (how === "set") r[name] = { path, runtimeArgs: args }; else delete r[name];
-    if (Object.keys(r).length) c.runtimes = r; else delete c.runtimes;
+    if (how === "tidy" && !Object.keys(r).length) delete c.runtimes;
+    else if (how === "set" || c.runtimes || path === "known") c.runtimes = r;
     if (JSON.stringify(c) === was) { console.log("same"); process.exit(0); }
     fs.mkdirSync(require("path").dirname(f), { recursive: true });
     fs.writeFileSync(`${f}.tmp`, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o644 }); fs.renameSync(`${f}.tmp`, f);
@@ -77,7 +81,9 @@ case "${1:-}" in
     ;;
   remove)
     [ "$(id -u)" = 0 ] || die "remove needs root"
-    [ "$(edit drop "$NAME")" = same ] || reload out
+    k=""; ! known || k=known
+    [ "$(edit drop "$NAME" "$k")$k" = same ] || reload out
+    edit tidy "$NAME" >/dev/null
     rm -rf "$ROOT"
     echo "gvisor.sh: the runtime $NAME is gone; a space that runs keeps running and cannot start again"
     ;;

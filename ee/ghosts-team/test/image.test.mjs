@@ -104,6 +104,28 @@ test('saved logins and switching accounts stay off in a space whatever the switc
   assert.match(DOCKERFILE, /> \/etc\/ghostfleet-space /, 'the image carries the mark lib/space.mjs reads');
 });
 
+test('gvisor.sh takes its runtime out of a Docker that leaves alone what the file does not name, and the file is what it was', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gfg-')), f = path.join(d, 'daemon.json'), bin = path.join(d, 'bin'), has = path.join(d, 'has');
+  try {
+    fs.mkdirSync(bin);
+    const cmd = (n, s) => fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${s}\n`, { mode: 0o755 });
+    cmd('id', 'echo 0'); cmd('docker', `cat '${has}'`);
+    // As measured on Docker 29: a reload takes the list the file names, and without one keeps what it has.
+    cmd('systemctl', `[ "$1" = reload ] || exit 0; '${process.execPath}' -e 'const fs=require("fs"),c=JSON.parse(fs.readFileSync(process.argv[1]));if(c.runtimes)fs.writeFileSync(process.argv[2],JSON.stringify({runc:{},...c.runtimes}))' '${f}' '${has}'`);
+    const remove = (was, known) => {
+      const root = path.join(d, 'gvisor'); fs.mkdirSync(root, { recursive: true });
+      fs.writeFileSync(f, was); fs.writeFileSync(has, JSON.stringify({ runc: {}, ...known }));
+      const r = spawnSync('sh', [path.join(ROOT, 'ee/ghosts-team/host/gvisor.sh'), 'remove'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: root } });
+      return { status: r.status, file: fs.readFileSync(f, 'utf8'), has: Object.keys(JSON.parse(fs.readFileSync(has, 'utf8'))), left: fs.existsSync(root) };
+    };
+    const text = (c) => `${JSON.stringify(c, null, 2)}\n`, ours = { 'ghostfleet-space': { path: '/x' } }, before = { 'userns-remap': 'default' };
+    assert.deepEqual(remove(text({ ...before, runtimes: ours }), ours), { status: 0, file: text(before), has: ['runc'], left: false }, 'ours the only one');
+    assert.deepEqual(remove(text({ ...before, runtimes: { kata: {}, ...ours } }), { kata: {}, ...ours }), { status: 0, file: text({ ...before, runtimes: { kata: {} } }), has: ['runc', 'kata'], left: false }, "somebody else's stays");
+    assert.deepEqual(remove(text(before), ours), { status: 0, file: text(before), has: ['runc'], left: false }, 'a removal that gave up halfway is finished by the next');
+    assert.deepEqual(remove(text(before), {}), { status: 0, file: text(before), has: ['runc'], left: false }, 'nothing to remove is no fault');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('a ghost in a space can keep a timer: automations are on in the home every person is given', () => {
   const docker = fs.readFileSync(path.join(ROOT, 'ee/ghosts-team/space/Dockerfile'), 'utf8');
   const on = docker.indexOf('fleet-experimental enable automations'), kept = docker.indexOf('mv /home/ghost /opt/ghostfleet-home');

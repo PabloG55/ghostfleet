@@ -45,8 +45,17 @@ id teamsrv >/dev/null 2>&1 || useradd -r -G ghostfleet -M -s /bin/sh teamsrv
 echo "== the sandbox"
 ID=$(docker image inspect --format '{{.Id}}' $TAG)
 row "with no sandbox installed, no space starts" yes "$(docker run --rm --runtime ghostfleet-space "$ID" true 2>&1 | grep -c 'unknown or invalid runtime name' | sed 's/^1$/yes/')"
+DJ=/etc/docker/daemon.json; cp $DJ /tmp/daemon.before
 sh $SRC/host/gvisor.sh install || exit 1
 row "and with it, one does" gvisor "$(docker run --rm --runtime ghostfleet-space --network none --entrypoint sh "$ID" -c 'uname -r | grep -o gvisor')"
+# Taken out again, on a real Docker, which keeps a runtime the file has only stopped naming.
+known() { docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space | sed 's/^0$/gone/; s/^1$/there/'; }
+cp $DJ /tmp/daemon.with; cp -a /usr/local/lib/ghostfleet/gvisor /tmp/gvisor.kept; cp /tmp/daemon.before $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
+redrow "gvisor.sh remove takes the runtime out of Docker" gone "$(known)"
+cp /tmp/daemon.with $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 2; sh $SRC/host/gvisor.sh remove
+row "gvisor.sh remove takes the runtime out of Docker" gone "$(known)"
+row "and leaves Docker's file as it was" same "$(cmp -s /tmp/daemon.before $DJ && echo same || diff /tmp/daemon.before $DJ | tr '\n' ' ')"
+mkdir -p /usr/local/lib/ghostfleet; mv /tmp/gvisor.kept /usr/local/lib/ghostfleet/gvisor; sh $SRC/host/gvisor.sh install || exit 1
 
 echo "== the people's disk"
 DISK=null
