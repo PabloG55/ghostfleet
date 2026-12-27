@@ -152,6 +152,10 @@ the engine holds every page to one rule, `refusalOf(url, ports, part)` in `lib/g
   - **A write that waits longer than the watch.** A press is watched for 10 s from when the page took it
     (§3, a write that comes late). One sent after that is not asked about, and neither is one from a page
     whose server took more than those 10 s to answer.
+    The 10 s run to when the tool hears of the write, not to when the page sent it. So on a machine or a
+    browser that stalls, one sent just inside them and heard of after them is not asked about either
+    (measured on a stand-in for the browser: sent at 9.5 s and heard of 1 s later, it went; 0.3 s later, it
+    was asked about).
   - **A write that looks like the page's own.** During the watch, what the page was sending before the press
     is let through, told by its method, site and path, and by the operation its body names (§3). So a late
     write is not asked about when it goes to an address the page had used by itself and names nothing new:
