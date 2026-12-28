@@ -68,7 +68,7 @@ import {
 import { PEEK_WINDOW } from './peek-window.js'
 import {
   spoolOf, entryId, waiting, staleReceipts, replyOf, replyMarker, armedMarker, isTurnOf,
-  commandOf, failureOf, headOf, hostRefusal, sayings, sayOf, tellings, tellOf,
+  commandOf, failureOf, headOf, hostRefusal, sentOf, sayings, sayOf, tellings, tellOf,
 } from './handoff.js'
 
 // ── the record ──────────────────────────────────────────────────────────────
@@ -504,7 +504,7 @@ const OWN_COMMANDS = ['fleet', 'inbox', 'ledger']
 const DELIVERY_SENT = /** @type {const} */ ({ plugin: 'ghostfleet', key: 'deliverySent' })
 
 let turnRunning = false
-let pending = null                         // { id, text, command, reply, at, resumed? }: claimed, not started
+let pending = null                         // { id, text, command, reply, at, sentAt, resumed? }: claimed, not started; sentAt 0 when not said
 let claiming = false
 let poll = null
 let spool = ''
@@ -651,7 +651,7 @@ async function deliverTick($) {
     // `kind: "readonly"` / `"changes"`: a lead's brief the sender said asks for no change, or
     // for one (fleet-send --read-only / --changes): it is a brief all the same, and the mark
     // only decides whether its answer needs proof (ledger.js readOnlyBrief).
-    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain', ...readOnlyMark(entry.kind) }
+    pending = { id, text: entry.text, command: cmd, reply: replyOf(entry), at: nowMs, sentAt: sentOf(entry, nowMs), nudge: entry.kind === 'nudge', owner: entry.kind === 'owner', explain: entry.kind === 'explain', ...readOnlyMark(entry.kind) }
     // The ledger's item for it is made HERE: a plugin's own submit passes every prompt.submit
     // hook but its own, so LEDGER's never sees it.
     await ledgerDelivery($, pending)
@@ -685,7 +685,7 @@ async function deliverTick($) {
     // Written down before it is made (`.sent`, above). A rename that fails means the sender
     // took the claim back (fleet-send does that to a wake it gave up on) and delivers it
     // itself; one whose answer was lost to the bound is asked of the file.
-    await soon($, $.state.set(DELIVERY_SENT, { id, ledgered: pending.ledgered || [], made: pending.ledgerMade || [] }), null)
+    await soon($, $.state.set(DELIVERY_SENT, { id, ledgered: pending.ledgered || [], made: pending.ledgerMade || [], viewNote: pending.viewNote || '' }), null)
     const marked = await runBounded($, ['mv', `${spool}/${id}.taken`, `${spool}/${id}.sent`])
     if (marked?.exitCode !== 0 && (await bounded($, $.fs.exists(`${spool}/${id}.sent`), IO_MS, false)) !== true) {
       await lost(); pending = null
@@ -751,7 +751,11 @@ async function deliveryTurnStart($, e) {
       // Recorded at its prompt.submit when that hook saw it (so its note could name it);
       // stamped with its turn here. A nudge is never an item.
       if (p.ledgered) await stampItems($, p.ledgered, e.turnId)
-      if (p.ledgered && p.ledgered.length) { noteDue = e.turnId; viewNoteDue = p.viewNote || '' }
+      if (p.ledgered && p.ledgered.length) {
+        noteDue = e.turnId; viewNoteDue = p.viewNote || ''
+        // Its words were noted by the process that claimed it, and a reload took them with it.
+        if (p.resumed) deliveredWords(p, e.turnId)
+      }
       else if (!p.nudge && !p.explain) await ledgerFleetItem($, p, e.turnId)
     })(), IO_MS * 4, null)
   } else if (p) await expirePending($)
@@ -799,9 +803,9 @@ async function resumeSent($, dir, ids) {
     const entry = await readRecord($, `${dir}/${id}.sent`)
     const text = entry && typeof entry.text === 'string' ? entry.text : ''
     const p = {
-      id, text, command: commandOf(text), reply: replyOf(entry), at: nowMs, resumed: true,
+      id, text, command: commandOf(text), reply: replyOf(entry), at: nowMs, sentAt: sentOf(entry, nowMs), resumed: true,
       nudge: entry?.kind === 'nudge', owner: entry?.kind === 'owner', explain: entry?.kind === 'explain', ...readOnlyMark(entry?.kind),
-      ...(kept && kept.id === id ? { ledgered: kept.ledgered, ledgerMade: kept.made } : {}),
+      ...(kept && kept.id === id ? { ledgered: kept.ledgered, ledgerMade: kept.made, viewNote: kept.viewNote || '' } : {}),
     }
     if (i === all.length - 1) { pending = p; continue }
     pending = { ...p, at: -Infinity }
@@ -1880,14 +1884,14 @@ async function ledgerPromptSubmit($, e, next, sentAt) {
   const made = []
   let window = 0
   // The list /ledger printed, when it is what a number typed now is read by.
-  const view = source === 'user' ? await ledgerView($) : null
+  const view = source === 'user' ? await ledgerView($, via ? via.sentAt : 0) : null
   // An "ok" typed over a running turn is about the work it is looking at, not the question before it.
   const yes = e.turnId && ackOnly(requestText(e.text)) ? '' : yesOf()
   let seen = null
   let cur = source ? await changeLedger($, l => {
     window = Number(l.window) || 0
     // The person's answer by number settles the question of that number (ledger.js FOR YOU).
-    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view, yes }) : null
+    const answered = source === 'user' ? settlePerson(l, e.text, { at, sentAt: via ? via.sentAt : 0, choiceTurn: askTurnOf(l), view, yes }) : null
     const base = answered ? answered.ledger : l
     seen = answered && answered.note ? answered : null
     // An answer to that list is one message about other turns' questions: one item, saying what it
@@ -1910,7 +1914,7 @@ async function ledgerPromptSubmit($, e, next, sentAt) {
   const raise = cur ? raiseTargets(cur, at).map(i => i.id) : []
   // Answered by the list's numbers already: its judge is not asked what else a "2 b" answers. And a
   // brief a sender pasted is noted as a turn's start, with no words of the person's.
-  const noted = source ? notePerson(e.text, { at: sentAt, said: source === 'user' && !seen, over: e.turnId || '' }) : null
+  const noted = source ? notePerson(e.text, { at: (via && via.sentAt) || sentAt, said: source === 'user' && !seen, over: e.turnId || '' }) : null
   const r = await next(notes.length ? { ...e, context: [...(e.context || []), ...notes] } : e)
   // The promises that note raised (ledger.js PROMISE_CAP), marked once it is on its way and not
   // before: one marked in a prompt that never entered would close without the agent having read it.
@@ -1966,7 +1970,7 @@ function notePerson(text, { at, said = true, over = '' }) {
   const t = String(text || '').trim()
   if (!t) return null
   const last = blocks => [...(blocks || [])].reverse().find(b => String(b || '').trim()) || ''
-  const noted = { text: t, at, said: said ? t : '', before: last(over ? stepTexts.get(over) : []) || last((answers[answers.length - 1] || {}).blocks) }
+  const noted = { text: t, at, said: said ? t : '', before: last(over ? stepTexts.get(over) : []) || last((answers.filter(a => a.at <= at).pop() || {}).blocks) }
   personTexts = [...(over ? personTexts : personTexts.filter(m => m.text !== t)), noted].slice(-PERSON_KEPT)
   return noted
 }
@@ -2035,7 +2039,8 @@ function askTurnOf(l) {
 const yesOf = () => (askTurn === null ? 'one' : askedSince ? '' : 'all')
 
 // THE SENDER'S MARK ON A PASTE (bin/fleet-send _paste_marker, bin/fleet-schedule): lines of
-// `<epoch ms>\t<kind>\t<reply>\t<length>` in <sock>.<slot>.pasted under this fleet dir. The
+// `<epoch ms>\t<kind>\t<reply>\t<length>\t<sent ms>` in <sock>.<slot>.pasted under this fleet dir, the
+// last field only from fleet-send (a prompt its queue held was sent long before it is pasted). The
 // oldest line under PASTE_MS old whose length is this submit's, near enough, is the account of
 // it, and is used up; older lines are dropped. Null when no line fits: typed by the person.
 const PASTE_MS = 60_000
@@ -2051,14 +2056,14 @@ async function pastedBy($, text, nowMs) {
   if (typeof body !== 'string') return null
   const len = String(text || '').length
   const lines = body.split('\n').filter(Boolean).map(l => l.split('\t'))
-    .map(([at, kind = '', reply = '0', size = '']) => ({ at: Number(at) || 0, kind, reply: reply === '1', size: Number(size) }))
+    .map(([at, kind = '', reply = '0', size = '', sent = '']) => ({ at: Number(at) || 0, kind, reply: reply === '1', size: Number(size), sentAt: sentOf({ sentAt: sent }, nowMs) }))
     .filter(m => nowMs - m.at <= PASTE_MS && m.at <= nowMs + 5_000)
   const k = lines.findIndex(m => !Number.isFinite(m.size) || !m.size || Math.abs(m.size - len) <= Math.max(16, m.size * 0.15))
   const hit = k >= 0 ? lines[k] : null
-  const rest = lines.filter((_, j) => j !== k).map(m => [m.at, m.kind, m.reply ? 1 : 0, Number.isFinite(m.size) ? m.size : ''].join('\t'))
+  const rest = lines.filter((_, j) => j !== k).map(m => [m.at, m.kind, m.reply ? 1 : 0, Number.isFinite(m.size) ? m.size : '', ...(m.sentAt ? [m.sentAt] : [])].join('\t'))
   if (rest.length) await writeSpool($, dir, `${rec.sock}.${rec.slot}.pasted`, `${rest.join('\n')}\n`)
   else await runBounded($, ['rm', '-f', file])
-  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply, ...readOnlyMark(hit.kind) } : null
+  return hit ? { kind: ['nudge', 'owner', 'explain'].includes(hit.kind) ? hit.kind : '', reply: hit.reply, sentAt: hit.sentAt, ...readOnlyMark(hit.kind) } : null
 }
 // The sender's word on whether a brief asks for a change, as a delivery carries it: `readonly`
 // and `changes` are kinds on the wire (the handoff entry, the queue record, the paste mark) and a
@@ -2102,6 +2107,10 @@ async function ledgerTurnStart($, e) {
 // person's, split into asks like a typed message; a nudge is nothing (ledger.js
 // deliverySource). Its turn.start stamps the items with the turn and arms the note
 // (ledgerNoteOnTool).
+//   WHAT IT CAN ANSWER IS MEASURED BY WHEN IT WAS SENT (p.sentAt), and not by this claim. Sent from the
+// phone while a turn runs, to go after it, it is claimed once that turn is over; a question the turn
+// ended on is older than the claim and was not there to be answered. The claim's time only when the
+// entry has none. Its items keep the claim's: that is when they came to this conversation.
 const deliveryKind = p => (p.nudge ? 'nudge' : isAppTurn(p.text) ? 'app' : p.owner ? 'owner' : p.explain ? 'explain' : '')
 async function ledgerDelivery($, p) {
   const cfg = await ledgerConfigOf($)
@@ -2112,15 +2121,15 @@ async function ledgerDelivery($, p) {
   const source = deliverySource(deliveryKind(p), p.text)
   // The owner's words from their phone read the same screen: the list /ledger printed answers to
   // its numbers there too. The note on which is which waits for a tool result, as all of it does.
-  const view = source === 'user' ? await ledgerView($) : null
+  const view = source === 'user' ? await ledgerView($, p.sentAt) : null
   if (source) await changeLedger($, l => {
-    const answered = source === 'user' ? settlePerson(l, p.text, { at, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
+    const answered = source === 'user' ? settlePerson(l, p.text, { at, sentAt: p.sentAt, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
     const base = answered ? answered.ledger : l
     p.viewNote = (answered && answered.note) || ''
     if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: answered.ids.length > 0, about: answered.about, readOnly: p.readOnly }, ids, made) || base
     return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
-  if (source === 'user') notePerson(p.text, { at, said: !p.viewNote })
+  if (source === 'user') notePerson(p.text, { at: p.sentAt || at, said: !p.viewNote })
   // `ledgered` is every item it names (its turn stamps them); `ledgerMade` only the ones it
   // created. A delivery that never lands undoes those alone: a brief sent twice folds into the
   // first copy (ledger.js repeatOf), and undoing the second send must not delete the first.
@@ -2152,13 +2161,19 @@ async function ledgerNoteOnTool($, done) {
   return notes.length ? { ...done, context: [...(done.context || []), ...notes] } : done
 }
 
+// The person's words in a delivery another process claimed, compared by the turn they started.
+function deliveredWords(p, turnId) {
+  if (deliverySource(deliveryKind(p), p.text) !== 'user') return
+  personStarted(turnId, [{ text: p.text, said: p.viewNote ? '' : p.text, at: p.sentAt || p.at, before: '' }])
+}
+
 // Recorded at the turn it started, for a prompt DELIVERY claimed before this process did.
 async function ledgerFleetItem($, p, turnId) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
   const source = deliverySource(deliveryKind(p), p.text)
   if (!source) return
-  if (source === 'user') personStarted(turnId, [{ text: p.text, said: p.text, at: p.at, before: '' }])
+  deliveredWords(p, turnId)
   const at = await $.clock.now()
   await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet', readOnly: p.readOnly }))
 }
@@ -2306,7 +2321,7 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   const mine = answers.findIndex(a => a.turnId === e.turnId)
   const prior = mine > 0 ? answers[mine - 1] : null
   const spoke = (personSaid.get(e.turnId) || []).filter(m => m.said)
-    .map(m => ({ said: m.said, at: m.at, before: m.before || (prior ? prior.blocks[prior.blocks.length - 1] || '' : '') }))
+    .map(m => ({ said: m.said, at: m.at, before: m.before || (prior && prior.at <= m.at ? prior.blocks[prior.blocks.length - 1] || '' : '') }))
   const person = spoke.length ? personView(cur, { messages: spoke, projects: await projectNames($), nowMs }) : null
   // One that holds back no line (ledger.js captureForYou `added`) is paired only if a call is made anyway.
   if (!open.length && !back.length && (closedOwn || !promises) && !(relist && relist.items.length) && !asksPerson && !person) return  // nothing to judge: no call
@@ -2430,10 +2445,12 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
 }
 
 // ── what /ledger last printed ──
-async function ledgerView($) {
+// `sentAt`: when the words to be read by it were sent, for a message that waited in the fleet's queue:
+// a list printed since is not the one its numbers are from.
+async function ledgerView($, sentAt = 0) {
   const got = await soon($, $.state.get(LEDGER_VIEW), null)
   const v = got && got.value
-  return v && v.sid === await $.session.id() ? v : null
+  return v && v.sid === await $.session.id() && !(sentAt && v.at >= sentAt) ? v : null
 }
 // A turn ended. The list goes on answering commands by its numbers until another is printed;
 // what it answers in the chat narrows, and never widens back (ledger.js answerFromView).
@@ -2468,7 +2485,7 @@ async function onLedgerCommand($, e) {
     const l = await readLedger($, file)
     if (!l) return { text: 'ledger: the file could not be read just now' }
     const seen = personLedger(l, nowMs, { all: verb === 'all', width: paneCols ? Math.max(24, Math.min(VIEW_WIDTH, paneCols - 6)) : VIEW_WIDTH })
-    await soon($, $.state.set(LEDGER_VIEW, { sid: await $.session.id(), ids: seen.ids, yours: seen.yours, chat: 'front' }), null)
+    await soon($, $.state.set(LEDGER_VIEW, { sid: await $.session.id(), ids: seen.ids, yours: seen.yours, chat: 'front', at: nowMs }), null)
     return { text: seen.text }
   }
   if (verb === 'history') {

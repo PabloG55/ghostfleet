@@ -2500,7 +2500,9 @@ function optionPicked(q, said) {
 // that is not known: the turn's only question. '', when something else has been asked of them since: a
 // yes is as likely to that, and the judge reads it beside what was said. An "ok" is a yes to one
 // question, and to several it is as often an acknowledgement (ackOnly), so it answers none.
-export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
+//   `sentAt`: when the words were sent, for a message that waited in the fleet's queue. The turn it
+// waited behind may have asked since, and its "2" is no answer to that turn's second question.
+export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all', sentAt = 0 }) {
   const reply = replyOf(text)
   if (reply) {
     const q = standsFor(ledger, reply.id)
@@ -2510,7 +2512,7 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
     return { ledger: wakeAwaiting({ ...ledger, items: ledger.items.map(i => (i === q ? answered(i, a, at) : i)) }, [q.id], reply.said, at), ids: [q.id] }
   }
   if (!choiceTurn) return null
-  const asked = ledger.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId === choiceTurn)
+  const asked = ledger.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId === choiceTurn && !(sentAt && sinceOf(i) >= sentAt))
   if (!asked.length) return null
   const whole = requestText(text), said = plain(whole)      // what is recorded, and what is read
   if (!said || whole.length > ANSWER_MAX) return null
@@ -2791,7 +2793,7 @@ export function answerFromView(ledger, text, { at, view }) {
 // The person's message against what is in front of them: the item it quotes (replyOf), the list
 // /ledger printed, then the last turn's own questions, by number only when no list stands before
 // them. { ledger, ids, note?, about? } or null, as settleQuestions answers.
-export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }) {
+export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all', sentAt = 0 }) {
   if (view && view.chat && view.yours && !replyOf(text)) {
     const seen = answerFromView(ledger, text, { at, view })
     if (seen) return seen
@@ -2799,7 +2801,7 @@ export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }
     // the list is what is in front of them now, and it holds more than that turn's questions
     if (view.chat === 'front' && yes === 'all') yes = 'one'
   }
-  return settleQuestions(ledger, text, { at, choiceTurn, yes })
+  return settleQuestions(ledger, text, { at, choiceTurn, yes, sentAt })
 }
 
 // ── ANSWERED IN THE PERSON'S OWN WORDS (judgePrompt's person section) ─────────────
@@ -2810,7 +2812,8 @@ export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }
 // bare acknowledgement, or nothing open.
 //   BEFORE IS MEASURED BY THE MESSAGE'S OWN TIME, and not by its turn's start. A card asked in a turn
 // is answered by a message typed later in that turn; what the turn asked after the message, or asked
-// again, the agent itself still treats as open, so the message cannot be what answered it.
+// again, the agent itself still treats as open, so the message cannot be what answered it. For one that
+// waited in the fleet's queue that is when it was sent, and not when the mod was handed it.
 //   EVERY OPEN QUESTION CAN BE REACHED, IN AT MOST PERSON_BATCHES CALLS. Only the newest ten were
 // shown, so with 85 open an answer to an older one could close nothing. Up to JUDGE_BATCH open, all
 // are shown in the turn's first call, as they were: no call more. Past that they are put in order by

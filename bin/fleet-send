@@ -229,6 +229,16 @@ MSG="$(printf '%s.' "$MSG" | LC_ALL=C tr -d '\000-\010\013-\037\177')"; MSG="${M
 # over a dead one's lock can tell a delivery that is still running from one that died.
 [ "$MODE" = queued ] && [ -n "${CLAUDE_FLEET_QUEUE_JOURNAL:-}" ] \
   && printf 'child %s\n' $$ >> "$CLAUDE_FLEET_QUEUE_JOURNAL" 2>/dev/null
+# WHEN THESE WORDS WERE SENT, in epoch seconds: now, or for the drain's delivery the time the queue
+# has on their record (--dequeue passes it). A prompt can wait there for a whole turn, and that turn
+# can end on a question; the mod's ledger must not take words sent before a question for its answer,
+# so the time goes on with them, by the handoff and by the paste alike (_paste_marker). Taken here,
+# before any wait of this script's own, and kept to the second, which can only be too early.
+ASKED_AT="$(date +%s)"
+if [ "$MODE" = queued ]; then
+  case "${CLAUDE_FLEET_QUEUE_SENT:-}" in ''|0*|*[!0-9]*) ;; *) ASKED_AT="$CLAUDE_FLEET_QUEUE_SENT" ;; esac
+fi
+unset CLAUDE_FLEET_QUEUE_SENT      # this delivery's, not for anything it starts
 [ -n "$SESSION" ] || [ "$MODE" = stranded ] || { echo "fleet-send: usage: fleet-send [-s socket] [--after-turn | --now] [--reply-to me|<session>|<socket>/<session>] [--anyway] [--message | --dispatch] [--why \"<reason>\"] <session> <prompt>
   (to a working session the prompt goes into the running turn, labelled as queued work;
    --after-turn holds it until that turn ends; --now interrupts with no label;
@@ -734,7 +744,7 @@ if [ "$ASLEEP" = 1 ]; then
       # Kept as it would have been delivered: whoever re-queues it is not who sent it.
       case "$MODE" in send|now) _label_for_ghost ;; esac
       _kept="$(date +%s)-$$-$RANDOM.unwoken"
-      printf '%s\x1f\x1f\x1f\x1f%s\x1f%s\n' "$(date +%s)" "$(_b64 "$MSG")" "$WIRE_KIND" > "$QUEUE.$_kept" 2>/dev/null || _kept=""
+      printf '%s\x1f\x1f\x1f\x1f%s\x1f%s\n' "$ASKED_AT" "$(_b64 "$MSG")" "$WIRE_KIND" > "$QUEUE.$_kept" 2>/dev/null || _kept=""
     fi
     if [ -n "$_kept" ]; then
       echo "fleet-send: not delivered — '$SESSION' is asleep and did not wake: ${_why:-no reason given}. Nothing was typed; the prompt is kept as $_kept (fleet-send -s $SOCK --requeue $SESSION $_kept)" >&2
@@ -1230,7 +1240,7 @@ if [ "$MODE" = dequeue ]; then
   # between this paste and the spinner, and fold the next prompt into this one. The head
   # stays in the queue meanwhile; the journal says it is out for delivery.
   printf '%s\n' "$_line" > "$QJ"
-  CLAUDE_FLEET_QUEUE_JOURNAL="$QJ" "$SELF" "${_args[@]}" -- "$SESSION" "$_body"
+  CLAUDE_FLEET_QUEUE_JOURNAL="$QJ" CLAUDE_FLEET_QUEUE_SENT="$_q_at" "$SELF" "${_args[@]}" -- "$SESSION" "$_body"
   _rc=$?
   case "$_rc" in
     0) _qdrop_head ;;
@@ -1314,7 +1324,7 @@ _enqueue() {
   if grep -qxF -- "$_rec" <<< "$(cut -d$'\x1f' -f2- "$QUEUE" 2>/dev/null)"; then
     echo "fleet-send: → $SESSION (already queued; not added twice)"; exit 0
   fi
-  printf '%s\x1f%s\n' "$(date +%s)" "$_rec" >> "$QUEUE"
+  printf '%s\x1f%s\n' "$ASKED_AT" "$_rec" >> "$QUEUE"
   _n="$(wc -l < "$QUEUE" | tr -d ' ')"
 }
 # ── A BRIEF AND ITS WHY ────────────────────────────────────────────────────────────
@@ -1799,16 +1809,17 @@ _jarvis_delivered() { jarvis_mark "$SOCK" "$SESSION" "$MSG"; }
 # target's prompt box and is submitted as if typed: the mod's ledger read it as the PERSON's
 # words, so a lead's brief that fell back to the paste became an owner's ask, listed under
 # WAITING ON THE OWNER with the questions its answer put to that lead. The mod is told by a
-# line written here, just before the paste: `<epoch ms>\t<kind>\t<reply>\t<length>` in
-# <sock>.<session>.pasted (kind as on the handoff: '' for a brief, nudge, owner, explain;
-# reply 1 when the answer goes back to an asker). Its prompt.submit takes the oldest line under
+# line written here, just before the paste: `<epoch ms>\t<kind>\t<reply>\t<length>\t<sent ms>`
+# in <sock>.<session>.pasted (kind as on the handoff: '' for a brief, nudge, owner, explain;
+# reply 1 when the answer goes back to an asker; sent, when the words were sent, which for a
+# drained prompt is long before the paste: ASKED_AT). Its prompt.submit takes the oldest line under
 # a minute old whose length is the submit's, near enough, as the account of that submit
 # (register.js pastedBy). By time and size, not by the words: the mod cannot hash to compare,
 # and a paste whose Enter was swallowed must not claim the next thing the person types. A
 # paste the mod never sees (no mod, or none loaded) leaves a line that ages out unread.
 _paste_marker() {
   local _pm="$FLEET_DIR/$SOCK.$SESSION.pasted"
-  printf '%s\t%s\t%s\t%s\n' "$(($(date +%s) * 1000))" "$WIRE_KIND" "$([ -n "${RSESS:-}" ] && echo 1 || echo 0)" "${#MSG}" >> "$_pm" 2>/dev/null || true
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(($(date +%s) * 1000))" "$WIRE_KIND" "$([ -n "${RSESS:-}" ] && echo 1 || echo 0)" "${#MSG}" "${ASKED_AT}000" >> "$_pm" 2>/dev/null || true
 }
 # WHOSE WORDS THESE ARE, for the recall a lead's prompt starts (lib/know-recall.mjs whoSent). A
 # lead is searched the fleet's memory for each message from the OWNER, and nothing on the
@@ -1921,7 +1932,7 @@ if [ "$USE_MOD" = 1 ]; then
   _hid="${MOD_NOW:-$(date +%s)000}-$$"
   _rargs=(); [ -n "$RSESS" ] && _rargs=("$RSOCK" "$RSESS" "$rdir")
   _from_mark; _sent_mark_mod
-  if printf '%s' "$MSG" | CLAUDE_FLEET_HANDOFF_KIND="$WIRE_KIND" node "$MOD_TARGET" --handoff "$_spool" "$_hid" ${_rargs[@]+"${_rargs[@]}"}; then
+  if printf '%s' "$MSG" | CLAUDE_FLEET_HANDOFF_KIND="$WIRE_KIND" CLAUDE_FLEET_HANDOFF_SENT="${ASKED_AT}000" node "$MOD_TARGET" --handoff "$_spool" "$_hid" ${_rargs[@]+"${_rargs[@]}"}; then
     _claimed=no
     _w="${CLAUDE_FLEET_MOD_CLAIM:-3}"; case "$_w" in ''|*[!0-9]*) _w=3 ;; esac
     for _ in $(seq 1 $(( _w * 10 ))); do

@@ -3586,6 +3586,97 @@ test("the owner's words from their phone answer an old question as typed ones do
   expect(asksOf(w).filter((i: any) => i.state !== 'open').map((i: any) => i.id)).toEqual(['1'])
 })
 
+// SENT WHILE A TURN RAN AND CLAIMED AFTER IT. From the phone, to go after the turn: fleet-send's queue
+// keeps when it was sent, the entry carries it (`sentAt`), and the mod claims it once the turn is over.
+// By the claim's time, a question the turn ended on was there to be answered, and a judge that pairs
+// the two closed it. The order is the one this mod makes itself (DELIVERY): t1's turn.complete, the
+// claim on the next poll, then the turn.start that carries the words.
+const CACHE_Q = 'Should the toolbox cache use sqlite or postgres?'
+const hand = (w: World, text: string, more: object) => w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text, kind: 'owner', ...more }))
+const byText = (w: World) => Object.fromEntries(asksOf(w).map((i: any) => [i.text, i.state]))
+// One turn that ends by asking, with the clock's time while it ran.
+const askingTurn = async ($: any, clock: any, answer: string) => {
+  await began($, clock, 'tidy the readme', 't1')
+  await clock.advance(1000)
+  const during = await $.clock.now()
+  await clock.advance(1000)
+  await ended($, clock, 't1', answer)
+  return during
+}
+
+test("the owner's message sent while a turn ran and claimed after it closes what was open when it was sent, and not what the turn asked as it ended", async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000)])
+  await start($)
+  const sentAt = 1_002_000
+  await began($, clock, 'tidy the readme', 't1')
+  await clock.advance(2000)
+  await ended($, clock, 't1', `Tidied.\n\n1. ${CACHE_Q}\n2. Should I tidy the docs too?`)
+  w.judged = []
+  w.judge = claims('use postgres')
+  hand(w, 'use postgres', { sentAt })
+  await clock.advance(1000)
+  await $.turn.start({ text: 'use postgres', turnId: 't2' })
+  await clock.advance(1000)
+  await ended($, clock, 't2', 'Switched it.')
+  expect(byText(w)).toEqual({ [STORE_Q]: 'done', [CACHE_Q]: 'open', 'Should I tidy the docs too?': 'open' })
+  expect(personPart(w.judged.join('\n'))).not.toContain('toolbox cache')
+  // nor is what the turn said as it ended shown as what the owner was answering
+  expect(personPart(w.judged.join('\n'))).not.toContain('Tidied.')
+  // the same words sent once it was asked do close it
+  hand(w, 'use postgres', { sentAt: 1_000_000_000 })
+  await clock.advance(1000)
+  await $.turn.start({ text: 'use postgres', turnId: 't3' })
+  await clock.advance(1000)
+  await ended($, clock, 't3', 'That one too.')
+  expect(byText(w)[CACHE_Q]).toBe('done')
+})
+
+test('...and so when the process that claimed it is gone: with its items on record, and with none', async ($, on) => {
+  const { clock, w } = midWorld(on)
+  const between = [ask('1', STORE_Q, 100_000), ask('2', CACHE_Q, 900_000)]
+  const reset = () => { w.files.set(LEDGER, JSON.stringify({ v: 1, seq: 2, forYouV: 99, items: between })); w.judge = claims('use postgres') }
+  // submitted by the process before, which left nothing but its .sent
+  reset()
+  w.files.set(`${SPOOL}/1000-1.sent`, JSON.stringify({ id: '1000-1', text: 'use postgres', kind: 'owner', sentAt: 500_000 }))
+  await start($)
+  await $.turn.start({ text: 'use postgres', turnId: 't1' })
+  await clock.advance(1000)
+  await ended($, clock, 't1', 'Switched it.')
+  expect(byText(w)).toEqual({ [STORE_Q]: 'done', [CACHE_Q]: 'open' })
+  // claimed here, its items made, and reloaded before its turn began
+  reset()
+  hand(w, 'use postgres', { sentAt: 500_000 })
+  await clock.advance(1000)
+  await start($)
+  await $.turn.start({ text: 'use postgres', turnId: 't2' })
+  await clock.advance(1000)
+  await ended($, clock, 't2', 'Switched it.')
+  expect(byText(w)).toEqual({ [STORE_Q]: 'done', [CACHE_Q]: 'open' })
+})
+
+test('a number or a yes that waited is no answer to a question asked after it was sent, handed over or pasted; sent after it, it is', async ($, on) => {
+  const { clock, w } = midWorld(on)
+  await start($)
+  const during = await askingTurn($, clock, `Tidied.\n\n1. ${CACHE_Q}\n2. Should I tidy the docs too?`)
+  let n = 1
+  for (const text of ['2 yes', 'yes']) {
+    hand(w, text, { sentAt: during })
+    await clock.advance(1000)
+    expect([text, byText(w)['Should I tidy the docs too?']]).toEqual([text, 'open'])
+    await $.turn.start({ text, turnId: `t${++n}` })
+    await ended($, clock, `t${n}`, 'Noted.')
+  }
+  // drained into the box instead: fleet-send's mark has the time after the length
+  const pasted = async (text: string, at: number) => {
+    w.files.set(`${DIR}/cf-acme-api.w1.pasted`, `${await $.clock.now()}\towner\t0\t${text.length}\t${at}\n`)
+    await type($, text)
+  }
+  await pasted('2 yes', during)
+  expect(byText(w)['Should I tidy the docs too?']).toBe('open')
+  await pasted('2 yes', await $.clock.now())
+  expect(byText(w)['Should I tidy the docs too?']).toBe('done')
+})
+
 // THE OLDEST OF MANY, AND WHAT IT COSTS (ledger.js personView). Only the newest ten were shown.
 function many(n: number) { return Array.from({ length: n }, (_, k) => ask(String(k + 2), `Should acme-web page ${k + 100} keep its sidebar?`, 10_000 + k * 1000)) }
 test('with 30 open an answer to the oldest closes that one and no other, whether its words name it or not; the calls stay within the most', async ($, on) => {

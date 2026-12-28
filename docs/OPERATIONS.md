@@ -2173,7 +2173,9 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
 - **What the person answered in their own words.** The same calls show the judge the person's
   messages the turn read, and what was open for them when each was sent: the message that
   started the turn, and every one typed while it ran that it took in. One that waited is read by
-  the turn it starts, once. With ten questions open or fewer this adds no call. Past ten, the
+  the turn it starts, once. One sent through `fleet-send` that waited in its queue counts from
+  when it was sent (the queue record's time, carried as the handoff entry's `sentAt` and as the
+  last field of the paste mark), so it never answers what the turn it waited behind asked. With ten questions open or fewer this adds no call. Past ten, the
   ones that share a word, a number or an option with a message go first, ten a call and three
   calls at most, on the calls the turn makes anyway; with more than 30 open, those with the
   least in common with it are left out, the oldest first, and stay open. A question closes
@@ -2301,7 +2303,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   because what it lacks is the person's answer, not the agent's work. **An answer in their own
   words closes what it answers**: on a
   turn the person's own message started, the same judge call is also shown that session's
-  for-you items asked before the message (newest first, ten at most) and says which ones the
+  for-you items asked before the message and says which ones the
   message answers, decides or reports done ("use postgres", "ya está"). Each closes as answered,
   with their words, through the record the phone's answer writes, so a request held on it is
   handed back; only when the words the judge quotes are in the message, and never on a bare

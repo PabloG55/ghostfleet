@@ -8254,8 +8254,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 271 ] && ok "mod: ...and all 271 tests ran" \
-      || bad "mod: ...and all 271 tests ran" ">= 271 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 274 ] && ok "mod: ...and all 274 tests ran" \
+      || bad "mod: ...and all 274 tests ran" ">= 274 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -18335,10 +18335,10 @@ SHIM
   qkfresh; : > "$QK/got"; rm -f "$QKQ"
   sleep 120 & qkm=$!
   mkdir -p "$QKF/qk-1.handoff"; printf '%s\n' "$qkm" > "$QKF/qk-1.handoff/.ready"
-  qkkind() {   # the kind of the next handoff the drain writes, or "none"
+  qkkind() {   # the kind (or the field $1) of the next handoff the drain writes, or "none"
     local k=none
     for _ in $(seq 1 50); do
-      for f in "$QKF/qk-1.handoff/"*.json; do [ -s "$f" ] && { k="$(jq -r '.kind // "-"' "$f" 2>/dev/null)"; break 2; }; done
+      for f in "$QKF/qk-1.handoff/"*.json; do [ -s "$f" ] && { k="$(jq -r "${1:-.kind} // \"-\"" "$f" 2>/dev/null)"; break 2; }; done
       sleep 0.1
     done
     printf '%s' "$k"
@@ -18359,6 +18359,20 @@ SHIM
   "${QKENV[@]}" CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --dequeue tgt >/dev/null 2>&1 & qkp=$!
   qkk="$(qkkind)"; wait "$qkp"
   is "...while a plain queued prompt is handed over unmarked" "-" "$qkk"
+  # WHEN IT WAS SENT GOES WITH IT, and not when it was drained: the mod's ledger holds an answer to
+  # what was asked before that (register.js ledgerDelivery). A record of an hour ago, so the two times
+  # cannot be one; handed over first, then, unclaimed, pasted with the same time on its mark.
+  qkat=$(( $(date +%s) - 3600 )); rm -f "$QKF/cfqk.tgt.pasted"
+  qkrec "use postgres for the toolbox" "$qkat" | sed $'s/$/\x1fowner/' > "$QKQ"
+  "${QKENV[@]}" CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --dequeue tgt >/dev/null 2>&1 & qkp=$!
+  qkk="$(qkkind .sentAt)"; wait "$qkp"
+  is "the drain hands over the time a prompt was sent, not the drain's" "${qkat}000" "$qkk"
+  is "...and so does the mark of the paste it falls back to" "owner ${qkat}000" "$(tail -1 "$QKF/cfqk.tgt.pasted" 2>/dev/null | awk -F'\t' '{ print $2, $5 }')"
+  # Sent with no queue: now, whatever a caller's environment says of a queue.
+  qkat="$(date +%s)"
+  "${QKENV[@]}" CLAUDE_FLEET_QUEUE_SENT=5 CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --owner tgt "and sqlite for scratch" >/dev/null 2>&1 & qkp=$!
+  qkk="$(qkkind .sentAt)"; wait "$qkp"
+  is "...and a send that waited in no queue has its own" "yes" "$(case "$qkk" in *[!0-9]*|'') echo "no ($qkk)" ;; *) [ "$qkk" -ge "${qkat}000" ] && echo yes || echo "no ($qkk)" ;; esac)"
   # Stranded mid-delivery and re-queued by the owner: still the owner's when it goes out again.
   printf '%s\x1f\x1f\x1f\x1f%s\x1fowner\n' "$(date +%s)" "$(printf '%s' 'the owner asks for the toolbox notes' | base64 | tr -d '\n')" \
     > "$QKF/cfqk.tgt.queue.$(date +%s)-1-1.indoubt"
