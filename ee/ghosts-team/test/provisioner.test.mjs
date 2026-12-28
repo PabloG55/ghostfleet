@@ -330,6 +330,16 @@ test('a space that hangs is started again: noticed by Docker, killed whatever Do
   put('running', 'gfc-fay\ngfc-gus\n'); put('unhealthy', 'gfc-fay\n'); await p.pulse(); assert.equal(fay().length, 6); now += 3600e3; await p.pulse(); assert.equal(fay().length, 6);
 });
 
+test('a space that was paused is let be, though Docker calls it unhealthy until its next check', async (t) => {
+  const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x);
+  t.after(() => { for (const f of ['unhealthy', 'streak']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'paused-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
+  await p.verbs.create('ned'); put('unhealthy', 'gfc-ned\n');
+  const did = async (streak) => { put('streak', streak); clearDocker(); await p.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)); };
+  assert.deepEqual(await did('0'), [], 'no check of it failed');
+  assert.deepEqual(await did('3'), ['kill', 'start'], 'three did');
+});
+
 test('a hung space can be stopped and deleted, though Docker says at first that it cannot be killed', async () => {
   const f = path.join(dir, 'bin', 'zombie'), w = [];
   const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'hung-')) }, { token: loadToken(cfg.tokenFile), sleep: async (ms) => { w.push(ms); } });
@@ -350,8 +360,9 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   const srv = await listen({ ...cfg, socket: sock }, p), c = createClient({ socket: sock, tokenFile: cfg.tokenFile }); t.after(() => srv.close());
   for (const id of ['jon', 'kim']) await c.call('create', id);
   put('dead', 'gfc-jon'); put('unhealthy', 'gfc-jon\n');
-  let over = false; const pulse = p.pulse().then(() => { over = true; });
-  await new Promise((r) => setTimeout(r, 300));
+  clearDocker(); let over = false; const pulse = p.pulse().then(() => { over = true; });
+  // Asked once the kill hangs, which is what waits in a queue. The question before it waits in none.
+  for (let i = 0; i < 300 && !dockerLog().some((a) => a[0] === 'kill'); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal((await c.call('status', 'kim')).json.address, '172.30.0.2:8790'); assert.equal((await c.call('create', 'lea')).status, 201);
   assert.equal(over, false, 'both while the dead one was still being tried');
   await pulse;

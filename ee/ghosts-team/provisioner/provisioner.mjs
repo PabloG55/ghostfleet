@@ -264,6 +264,9 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
           delete rec.stuck; delete rec.gaveUp; asked.delete(id); save(); if (rec.state === 'running') { due.add(id); ended.add(id); }
         }
         if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) continue;
+        // Docker says `unhealthy` also of one that is paused, and after that until its next check (seen: a minute),
+        // with no check that failed. That one is let be. Of a dead one this is not answered, and it goes on.
+        if (!due.has(id)) { try { if ((await docker(S.containerStreak(id, rec.uid), 5000)).trim() === '0') continue; } catch {} }
         const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
         // The start after root's end is not counted: root counts its own, and what it ended has to come back.
         if (was.length >= REVIVE_MAX && !ended.has(id)) {

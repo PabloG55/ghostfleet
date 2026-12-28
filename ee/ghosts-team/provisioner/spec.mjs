@@ -184,6 +184,8 @@ export const containerStop = (id, uid) => ['stop', '--time', '10', names(id, uid
 export const containerKill = (id, uid) => ['kill', names(id, uid).container];
 export const containerRunning = (id, uid) => ['inspect', '--format', '{{.State.Running}}', names(id, uid).container];
 export const unhealthy = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--filter', 'health=unhealthy', '--format', '{{.Names}}'];
+// How many checks in a row it failed.
+export const containerStreak = (id, uid) => ['inspect', '--format', '{{.State.Health.FailingStreak}}', names(id, uid).container];
 export const running = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--format', '{{.Names}}'];
 export const containerRemove = (id, uid) => ['rm', '--force', names(id, uid).container];
 export const networkRemove = (id, uid) => ['network', 'rm', names(id, uid).network];

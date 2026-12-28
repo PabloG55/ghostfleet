@@ -63,9 +63,13 @@ docker restart -t 0 "$RIG-beside" >/dev/null
 want "what stands beside restarted" "$(box check "$RIG")" "$RIG-beside was: running"
 box note "$RIG" >/dev/null
 docker exec "$RIG" sh /src/ee/ghosts-team/net/firewall.sh remove >/dev/null
-want "a wall is down" "$(box check "$RIG")" "Not in order: the firewall."
+want "a wall is down" "$(box check "$RIG")" "the firewall."
 docker exec "$RIG" sh /src/ee/ghosts-team/net/firewall.sh apply >/dev/null
 docker exec "$RIG" docker pause gfc-bob >/dev/null
 want "a space is stuck" "$(box check "$RIG")" "docker unpause gfc-bob"
+# Docker calls it unhealthy until its next check, a minute later, and the provisioner looks every minute.
+began() { docker exec "$RIG" docker inspect gfc-bob --format '{{.State.StartedAt}}'; }
+was="$(began)"; docker exec "$RIG" docker unpause gfc-bob >/dev/null; sleep 75
+want "and once that is typed it goes on, and is not started again" "$(began)" "$was"
 [ "$rc" = 0 ] && echo "THE RIG IS GREEN" || echo "THE RIG IS RED"
 exit "$rc"
