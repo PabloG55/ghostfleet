@@ -424,6 +424,14 @@ row "a provisioner that starts now serves the others at once" running "$(start_p
 sleep 130; row "and does not try the dead one again" "$N 0 yes" "$(revives | wc -w) $(pgrep -fc '^/usr/bin/docker (kill|start|inspect|stop|rm) .*gfc-alice') $(stuck)"
 sh $KEEP end-stuck; sleep 2; redrow "her container is still there to be started" gfc-alice "$(docker ps -a --filter 'name=^/gfc-alice$' --format '{{.Names}}' | grep . || echo none)"
 t0=$(date +%s); back 60; row "she has a space again, with her files ($(( $(date +%s) - t0 )) s)" "401 kept" "$(gate "$A_ADDR") $(marker)"
+# AND HER PERSON PRESSES "RESTART MY SPACE" in the first seconds (ee/team/server/restart.mjs), long before the watcher is
+# sure. That is a stop, which finds her dead, and nothing more from them: the rest has to come by itself.
+healthy; for p in $(cat "$(cgroup gfc-alice)/cgroup.procs"); do kill -STOP "$p"; done; t0=$(date +%s); N=$(revives | wc -w)
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 150 --unix-socket $SOCK -X POST -H "Authorization: Bearer $(cat $TOKF)" http://p/v1/spaces/alice/stop)
+row "a restart that is asked for while the space is dead has it written down for root ($(( $(date +%s) - t0 )) s)" "503 yes gfc-alice" "$code $(stuck) $(cat /var/lib/ghostfleet-prov/stuck)"
+sleep 65; redrow "without root's step it comes back" "401 $((N + 1))" "$(gate "$A_ADDR") $(revives | wc -w)"
+sh $KEEP end-stuck; t1=$(date +%s); back 60
+row "after root's step it comes back with nobody asking again, and with her files ($(( $(date +%s) - t1 )) s after it)" "401 $((N + 1)) root kept no" "$(gate "$A_ADDR") $(revives | wc -w) $(how) $(marker) $(stuck)"
 row "delete" absent "$(prov POST /v1/spaces/alice/delete | jget state)"
 row "a deleted space has no volume" gone "$(docker volume inspect gfv-alice >/dev/null 2>&1 && echo kept || echo gone)"
 row "nor network" gone "$(docker network inspect gft-alice >/dev/null 2>&1 && echo present || echo gone)"

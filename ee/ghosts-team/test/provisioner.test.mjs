@@ -487,6 +487,35 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   assert.deepEqual([rows().at(-1).status, rows().at(-1).how, fs.readFileSync(path.join(d, 'stuck'), 'utf8')], [200, 'root', '']);
 });
 
+// Once root has ended it `docker ps` can leave a space out while Docker still holds its lock, and then the kill or the start
+// hangs all the same and it is written down as dead once more. Not seen on a real one; reasoned. So Docker is a stand-in here
+// with a clock of its own, on which no minute is waited. What is asked is that this costs seconds and never one of the
+// three times an hour, after which a space stays down.
+test('a space that root ended is back within seconds of Docker letting go of it, however long that takes', async () => {
+  for (const [held, first] of [[0, 30], [45, 1], [45, 30], [90, 45], [300, 15]]) {
+    let now = 1e12, dead = false, root = Infinity, free = Infinity, started = 0, again = 0, hung = false;
+    const d = fs.mkdtempSync(path.join(dir, 'lock-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, knock: async () => null, token: loadToken(cfg.tokenFile), clock: () => now, sleep: async (ms) => { now += ms; },
+      runtime: async (args, ms = 120000) => {
+        if (args[0] === 'ps') return args.includes('health=unhealthy') ? (hung ? 'gfc-ada running' : '') : now >= root ? '' : 'gfc-ada\n';
+        if (dead && args.includes('gfc-ada') && now < free) {
+          if (free - now > ms) { now += ms; throw Object.assign(new Error(`docker ${args[0]} gave no answer`), { runtime: true, late: true }); }
+          now = free;
+        }
+        if (args[0] === 'kill' && !hung) throw Object.assign(new Error('is not running'), { runtime: true });
+        if (args[0] === 'start') started ||= now;
+        return args[2] === '{{.State.Running}}' ? String(started > 0) : '';
+      } });
+    await p.verbs.create('ada'); dead = true; await assert.rejects(p.verbs.stop('ada'), (e) => e.status === 503);
+    root = now; free = now + held * 1e3;
+    for (let tick = root + first * 1e3; !started && now < root + 1800e3;) { now = tick; await p.pulse(); if (p.state().spaces.ada.stuck) again++; while (tick <= now) tick += 60e3; }
+    const late = (started - Math.max(free, root + first * 1e3)) / 1e3, row = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive').at(-1);
+    assert.ok(started && late <= 20, `held for ${held} s, first looked at after ${first}: ${started ? `started ${late} s late` : 'never started'}`);
+    assert.equal(again > 0, held - first > 40, 'and it was written down again exactly where Docker was silent for longer than it is asked');
+    assert.deepEqual([row().status, row().how, p.state().spaces.ada.stuck, p.state().spaces.ada.gaveUp, fs.readFileSync(path.join(d, 'stuck'), 'utf8')], [200, 'root', undefined, undefined, '']);
+    hung = true; started = 0; await p.pulse(); assert.deepEqual([row().status, row().how], [200, 'watcher'], 'and one that hangs after that, in the same hour, still has its three times');
+  }
+});
+
 test('a delete or a start that finds its space dead says 503, and once root ended it the space comes back with its files', async (t) => {
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), { asked, most } = onlyHeld(400), ran = () => asked.map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
   t.after(() => { for (const f of ['dead', 'running', 'gone', 'there', 'fail-on', 'slow']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
