@@ -813,6 +813,7 @@ The rows, and where each runs:
 | a server for people: the released package with a computer on its relay, this one over it at new names, a code from the console, a person in from outside in a phone-sized browser as far as Connect Claude, the same code refused to a second one, their account deleted, nothing of them left | `ee/install/test/vm-rig.sh hosted`; on a machine that had nothing before, `vm-rig.sh hosted clean` |
 | no space is up without the walls, at a boot, at a boot where they cannot be loaded, while they are loaded again, and with two people's spaces when Docker is started again by hand; and the watcher sees one with the units as they were | the same, watched from before Docker (`rig/watch.mjs`) |
 | back to the released package with somebody living there, and forward again: their account, their space and the file in it | the same, or only this with `vm-rig.sh hosted back` |
+| "Restart my space" of a sandbox that is really dead, by the phone of its person: started again long before the ten minutes are over, their file in it | `vm-rig.sh hosted hung` |
 | a code: wrong, used up, ended, turned off, the last place, the limits | the suite; its screens in a browser in both languages, `ee/team/test/code-door.test.mjs` |
 
 The rig rows need Docker and a container that may mount, which CI's runners are not set up for; they

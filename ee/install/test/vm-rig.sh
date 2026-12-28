@@ -17,6 +17,7 @@
 #   ee/install/test/vm-rig.sh hosted clean       the same person in and out, on a machine that had nothing before
 #   ee/install/test/vm-rig.sh hosted back        only the upgrade and the way back, with somebody living there
 #   ee/install/test/vm-rig.sh hosted last        the same by the last way there is: taken away, and put back from a copy
+#   ee/install/test/vm-rig.sh hosted hung        a space that dies, and its person's phone asks for it to be started again
 #   ee/install/test/vm-rig.sh hosted own         the upgrade of a relay that was given its own name by hand, its computer there
 # Everything it makes carries one label and goes when it ends, by that label; the Ubuntu base
 # image goes too unless it was here before.
@@ -174,6 +175,7 @@ if [ "$MODE" = hosted ]; then
   [ "$rc" = 0 ] || docker exec "$NAME" curl -sSfk --resolve app.acme.example:443:127.0.0.1 -o /dev/null https://app.acme.example/api/health || exit 1
   if [ "$WALK" = back ]; then inside back; inside down; finish; fi
   if [ "$WALK" = last ]; then inside last; inside down; finish; fi
+  if [ "$WALK" = hung ]; then inside hung; inside down; finish; fi
   CODE="$(docker exec "$NAME" bash /root/rig/hosted.sh code "$OLDDIR" "$PKGDIR")" || { echo "$CODE"; exit 1; }
   docker exec -i "$NAME" sh -c 'cat > /root/code.txt' <<< "$CODE"
   if [ "$WALK" = clean ]; then walk in "$CODE"; inside in; walk out; inside left; inside down; finish; fi

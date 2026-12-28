@@ -141,6 +141,10 @@ timer() {
   grep -q ghostfleet-end.timer "$NEW/ee/ghosts-team/host/gvisor.sh" 2>/dev/null || return 0
   is "what ends a dead space runs every minute" "active success" "$(systemctl is-active ghostfleet-end.timer) $(systemctl show -p Result --value ghostfleet-end.service)"
 }
+# How long a space may be silent before it is ended, as the provisioner that runs says it. A test rig may have it
+# shorter, by a word in the unit that no install writes: with it on a real machine, spaces that are busy would be ended.
+patience() { echo "$(journalctl -u ghostfleet-provisioner -o cat --no-pager | grep -o 'ended after .*' | tail -1) $(systemctl show ghostfleet-provisioner -p Environment | grep -c GHOSTFLEET_RIG)"; }
+TEN="ended after 600 s without an answer, 60 s for each 0"
 see() { node -p 'const s = JSON.parse(require("fs").readFileSync("/root/watch.json")); s[process.argv[1]]' "$1"; }
 spaces() { docker ps -a --filter label=ghostfleet.team=1 --format '{{.Names}}' | grep -c '^gfc-'; }
 
@@ -268,6 +272,7 @@ in)
   c="$(docker ps --format '{{.Names}}' | grep '^gfc-' | head -1)"
   docker inspect "$c" --format '  | {{.Name}} runtime={{.HostConfig.Runtime}} readonly={{.HostConfig.ReadonlyRootfs}} memory={{.HostConfig.Memory}} network={{.HostConfig.NetworkMode}}'
   is "it runs in the sandbox" ghostfleet-space "$(docker inspect "$c" --format '{{.HostConfig.Runtime}}')"
+  is "it may be silent for ten minutes, and nothing here says that this is a test rig" "$TEN" "$(patience)"
   # The provisioner's own lines, held by this kernel and not only written down: beside each address, the same
   # try from outside the unit, so that a closed one is known to be closed by it.
   walls=(); while read -r l; do walls+=(-p "$l"); done < <(grep -E '^(IPAddress|RestrictAddressFamilies)' /etc/systemd/system/ghostfleet-provisioner.service)
@@ -399,6 +404,45 @@ last)
   sleep 11
   forward
   is "...in the sandbox again" 1 "$(docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space)"
+  ;;
+hung)
+  # "Restart my space", by the phone of its person, of a sandbox that is really dead. The ten minutes of an install
+  # stay, so what ends it sooner is the asking. First the other direction of that row: a rig's own times show in it.
+  J=/etc/ghostfleet/provisioner.json D=/etc/systemd/system/ghostfleet-provisioner.service.d; cp -a "$J" /root/prov.was; mkdir "$D"
+  printf '[Service]\nEnvironment=GHOSTFLEET_RIG=1\n' > "$D/rig.conf"
+  node -e 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f)), quietSeconds: 60, askSeconds: 10 }))' "$J"
+  systemctl daemon-reload; systemctl restart ghostfleet-provisioner; sleep 3
+  is "a rig's times are seen where they are" "ended after 60 s without an answer, 10 s for each; THIS IS A TEST RIG 1" "$(patience)"
+  rm -r "$D"; cp -a /root/prov.was "$J"; systemctl daemon-reload; systemctl restart ghostfleet-provisioner; sleep 3
+  is "...and ten minutes again without them" "$TEN" "$(patience)"
+
+  lives Luz
+  me="{\"v\":1,\"claim\":\"$claim\""; told() { ask "$1" "$me${2:-}}" | sed -E 's/#[^"]*/#<a secret>/'; }
+  # Asked of a dead one, Docker may say nothing for as long as it is dead.
+  seen() { timeout 10 docker inspect -f "$1" "$c" 2>/dev/null; }
+  well() { [ "$(seen '{{.State.Health.Status}}')" = healthy ]; }
+  for _ in $(seq 90); do well && break; sleep 2; done; check "it is well" well
+  began="$(seen '{{.State.StartedAt}}')"; gate="$(seen '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
+  g="$(find /sys/fs/cgroup -type d -name "*$(seen '{{.Id}}')*" | head -1)"
+  n=0; for p in $(cat "$g/cgroup.procs"); do kill -STOP "$p" && n=$((n + 1)); done; t0=$(date +%s)
+  check "its sandbox is stopped, all $n programs of it" test "$n" -ge 1
+  is "...and its gate says nothing" 000 "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$gate:8790/api/health")"
+  check "without a yes nothing is restarted" grep -q '"why":"confirm"' <<< "$(told restart)"
+  s="$(told restart ',"confirm":true')"; check "its person asks for it: it is being restarted" grep -q '"restarting":true' <<< "$s"; echo "  | after $(( $(date +%s) - t0 )) s: $s"
+  check "...and not a second time" grep -q '"why":"limited"' <<< "$(told restart ',"confirm":true')"
+  again() { local at; at="$(seen '{{.State.StartedAt}}')"; [ -n "$at" ] && [ "$at" != "$began" ] && well; }
+  : > /root/says.txt; for _ in $(seq 100); do
+    s="$(told state | grep -oE '"(state|restarting|stuck)":[^,}]*' | paste -sd' ')"
+    [ "$s" = "$(tail -1 /root/says.txt | cut -d' ' -f3-)" ] || echo "$(( $(date +%s) - t0 )) s $s" >> /root/says.txt
+    again && ! grep -q restarting <<< "$s" && break; sleep 3
+  done; t1=$(( $(date +%s) - t0 )); sed 's/^/  | /' /root/says.txt
+  check "it was started again and is well, $t1 s after it died" again
+  check "...long before the ten minutes are over" test "$t1" -lt 420
+  is "the phone was told that it is being restarted, and never that it failed" "yes 0" "$(head -1 /root/says.txt | grep -q '"restarting":true' && echo yes || echo no) $(grep -c failed /root/says.txt)"
+  is "their file is there" "of Luz" "$(file)"
+  is "one line in the record says that they asked" 1 "$(grep -c '"space_restart"' /var/lib/ghostfleet/team/real/activity.jsonl)"
+  tail -2 /var/lib/ghostfleet-end/log 2>/dev/null | sed 's/^/  | root: /'
+  leave "$claim" > /dev/null; for _ in $(seq 20); do [ "$(spaces)" = 0 ] && break; sleep 2; done; is "they leave, and nothing is left" 0 "$(spaces)"
   ;;
 own)
   E=/etc/ghostfleet/relay.env
