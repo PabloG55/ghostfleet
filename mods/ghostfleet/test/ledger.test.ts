@@ -3540,6 +3540,25 @@ test('an answer about another pull request, project, environment or date closes 
   expect(states(w)).toBe('1:done 2:done 3:done 4:done')
 })
 
+test('another project of the fleet is known by its name in the projects file, one word too; a no that puts another day in its place closes', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', KEEP_Q, 100_000), ask('2', 'Should the release go out on Friday?', 200_000)])
+  w.files.set('/home/u/.config/ghostfleet', '')
+  w.files.set('/home/u/.config/ghostfleet/projects', '# name\tpath\ntoolbox\t~/toolbox\n')
+  w.files.set('/home/u/.config/ghostfleet/projects.personal', 'scratch\t~/scratch\tpersonal\n')
+  await start($)
+  w.judge = reads([[/node 18/, 'yes, scratch should keep node 18'], [/on Friday/, 'no, move it to Monday']])
+  await began($, clock, 'tidy the readme', 't1')
+  await typedIn($, clock, 'yes, scratch should keep node 18', 't1')
+  await typedIn($, clock, 'no, move it to Monday', 't1')
+  await ended($, clock, 't1')
+  expect(states(w)).toBe('1:open 2:done')
+  w.judge = reads([[/node 18/, 'yes, toolbox should keep node 18']])
+  await began($, clock, 'tidy page 2', 't2')
+  await typedIn($, clock, 'yes, toolbox should keep node 18', 't2')
+  await ended($, clock, 't2')
+  expect(states(w)).toBe('1:done 2:done')
+})
+
 test("the person's own words inside a lead's brief's turn are compared; the brief's are not", async ($, on) => {
   const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000), ask('2', KEEP_Q, 200_000)])
   await start($)

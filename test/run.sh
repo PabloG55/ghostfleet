@@ -8254,8 +8254,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 270 ] && ok "mod: ...and all 270 tests ran" \
-      || bad "mod: ...and all 270 tests ran" ">= 270 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 271 ] && ok "mod: ...and all 271 tests ran" \
+      || bad "mod: ...and all 271 tests ran" ">= 271 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -24100,9 +24100,10 @@ const two = L.personView(lots(3), { said: 'use postgres', startedAt: now, messag
 out.push('two ' + (two.messages || []).map(m => m.ids.join('+')).join(' ') + ' ' + st(L.applyVerdict(lots(3), { items: [], promises: [], answered: ['1', '2'].map(id => ({ id, words: 'use postgres', option: '' })) }, { nowMs: now, turnId: 't9', promises: 'show', person: two }), ['1', '2', '3']))
 
 // (8) about another one than the question names: refused, and which of the four it was. Both ways
+const FLEET = ['toolbox', 'scratch', 'acme-web']      // as its projects file names them; acme-api and billing-svc are in none
 const about = (text, said, words = said, extra = {}) => {
-  const l = { ...L.emptyLedger(), items: [{ id: '1', text, at: now - h, turnId: 'o', state: 'open', source: 'question', via: 'judge', ...extra }, { id: '2', text: 'fix the billing-svc export', at: now - h, state: 'done', source: 'user' }] }
-  const r = L.settleByPerson(l, [{ id: '1', words }], { nowMs: now, said, shown: ['1'] })
+  const l = { ...L.emptyLedger(), items: [{ id: '1', text, at: now - h, turnId: 'o', state: 'open', source: 'question', via: 'judge', ...extra }, { id: '2', text: 'fix the billing-svc export, it is read-write', at: now - h, state: 'done', source: 'user' }] }
+  const r = L.settleByPerson(l, [{ id: '1', words }], { nowMs: now, said, shown: ['1'], projects: FLEET })
   return r.ids.length ? 'closed' : r.refused[0].why.replace('its words are about another ', '')
 }
 const wrong = (name, rows) => out.push(`${name} ` + (rows.filter(([want, ...a]) => about(...a) !== want).map(([want, ...a]) => `${JSON.stringify(a)}: ${about(...a)}, not ${want}`).join(' ; ') || 'none'))
@@ -24112,6 +24113,27 @@ wrong('another', [
   ['environment', 'Deploy the feed to staging?', 'yes, deploy it to production'], ['environment', '¿Despliego el feed en staging?', 'sí, en producción'],
   ['date', 'Can I publish the report of 14 May?', 'yes, publish the 15 May one'], ['date', 'Should the call be on Friday?', 'the Monday call is confirmed'], ['date', '¿Publico el informe del 14 de mayo?', 'sí, publica el del 15 de mayo'],
   ['date', 'Can I publish the report of 3 September?', 'yes, publish the March 3 one'],
+  // a no that speaks of the other alone, and a yes whose act is done to the other
+  ['pull request', 'Should I merge #171?', "no, don't merge #172"], ['pull request', 'Should I merge #171?', 'yes, #172 needs it'], ['date', 'Should the release go out on Friday?', 'not on Monday'], ['environment', 'Deploy the feed to staging?', 'go ahead and deploy it to production'],
+  // projects with one-word names, on either side
+  ['project', 'Should toolbox keep node 18?', 'yes, scratch should keep node 18'], ['project', 'Should acme-web keep the v1 export?', 'toolbox should keep the v1 export'],
+  ['project', 'Should scratch keep the v1 export?', 'yes, acme-web should keep it'],
+  // a month without a day
+  ['date', 'Can I publish the May report?', 'yes, publish the June report'], ['date', 'Can I publish the June report?', 'yes, publish the may report'],
+  ['date', 'Can I publish the report of 14 May?', 'yes, publish the June one'], ['date', '¿Publico el informe de mayo?', 'sí, publica el de junio'],
+  ['date', 'Can I publish the March report?', 'yes, May is the one to publish'],
+])
+// A guard that only asks whether another one is named refuses most of these.
+wrong('still', [
+  ['closed', 'Should the release go out on Friday?', 'no, move it to Monday'], ['closed', 'Should the release go out on Friday?', 'push it to Monday'], ['closed', 'Can I publish the report of 14 May?', 'yes, publish it on Monday'],
+  ['closed', 'Should I merge #171?', 'yes, merge it and then rebase #172'], ['closed', 'Should I merge #171?', 'no, merge #172 first'],
+  ['closed', 'Should I deploy the feed to staging?', 'no, deploy it to production'], ['closed', 'Should I deploy the feed to staging?', 'yes, and production after that'],
+  ['closed', 'Should I deploy the feed to staging?', 'No. Deploy it to production', 'Deploy it to production'],
+  ['closed', 'Should I merge #171?', 'yes, once #172 is in'], ['closed', 'Should I merge #171?', 'yes, #172 can wait'], ['closed', 'Should I merge #171?', 'not until #172 is merged'],
+  ['closed', 'Can I publish the May report?', 'yes, publish the report in June'], ['closed', '¿Publico el informe del 14 de mayo?', 'sí, publícalo el lunes'],
+  ['closed', 'Should toolbox keep node 18?', 'no, move it to scratch'], ['closed', 'Should toolbox keep node 18?', 'yes, toolbox and scratch should both keep it'],
+  ['closed', 'Should I use a read-only token?', 'yes, read-write is too much'], ['closed', 'Should toolbox use a read-only token?', 'yes, read-write is too much'],
+  ['closed', 'Can I publish the May report?', 'yes, publish the 14 May one'], ['closed', 'Can I publish the June report?', 'yes, it may be late already'], ['closed', 'Can I publish the June report?', 'yes, march on'],
 ])
 wrong('own', [
   ['closed', 'Should I merge #171?', 'yes, merge #171 and then #172'], ['closed', 'Should I merge #171?', 'yes, merge it. #172 can wait', 'yes, merge it'],
@@ -24167,6 +24189,7 @@ NODE
   is "two messages in one turn: a quote from the first closes what was asked before it, and never what was asked after" "1 3+2+1 1:done,2:open,3:open" "$(pwv two)"
   is "words about another pull request, project, environment or date than the question names close nothing" "none" "$(pwv another)"
   is "...while its own, one put in its place, and a name that is no project's still do" "none" "$(pwv own)"
+  is "...and so does a no with another in its place, a yes to the question's own that names a second one, and a compound word" "none" "$(pwv still)"
 else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
 fi

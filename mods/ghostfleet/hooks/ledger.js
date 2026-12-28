@@ -1258,7 +1258,7 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, pr
   // cannot close what was asked after it.
   const answers = (person && verdict.answered) || []
   const messages = !answers.length ? [] : person.messages || [{ said: person.said, ids: person.items.map(i => i.id) }]
-  const base = [...messages].reverse().reduce((l, m) => settleByPerson(l, answers, { nowMs, said: m.said, shown: m.ids }).ledger, ledger)
+  const base = [...messages].reverse().reduce((l, m) => settleByPerson(l, answers, { nowMs, said: m.said, shown: m.ids, projects: person.projects }).ledger, ledger)
   let next = {
     ...base,
     items: base.items.map(i => {
@@ -2833,8 +2833,9 @@ const sinceOf = i => Math.max(Number(i.askedAgain) || 0, Number(i.at) || 0)
 // its words, quoted exactly, closed an item that waited on the person.
 const pasteOnly = text => text.startsWith('[pasted] ')
 // `messages`: [{ said, before, at }], `at` when the person sent it. A caller with one message may
-// give it as `said` and `before`, with its turn's start and id in place of its time.
-export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, messages = null, nowMs }) {
+// give it as `said` and `before`, with its turn's start and id in place of its time. `projects`: the
+// fleet's own names, for telling an answer about another one (aboutAnother).
+export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, messages = null, projects = [], nowMs }) {
   const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 401)} […] ${t.slice(-400)}` : t)
   const tail = t => (t.length > BEFORE_CHARS ? `…${t.slice(-(BEFORE_CHARS - 1))}` : t)
   const msgs = (messages || [{ said, before, at: startedAt, turnId }])
@@ -2853,7 +2854,7 @@ export function personView(ledger, { said, before = '', turnId = '', startedAt =
   }
   const items = found.map(i => ({ id: i.id, text: i.text, ...(i.via ? { via: i.via } : {}), ...(i.options ? { options: i.options } : {}) }))
   const seen = msgs.map(m => ({ said: m.said, before: m.before, ids: found.filter(i => can(m, i)).map(i => i.id) })).filter(m => m.ids.length)
-  return { said: seen.map(m => m.said).join('\n'), before: seen[0].before, items, messages: seen }
+  return { said: seen.map(m => m.said).join('\n'), before: seen[0].before, items, messages: seen, projects }
 }
 // The view, one call's worth at a time.
 export function personBatches(view) {
@@ -2887,41 +2888,117 @@ function nearest(found, msgs, can) {
 // IS THE ANSWER ABOUT ANOTHER ONE? "yes, merge #172" is no answer to "Should I merge #171?", and a judge
 // can pair the two on every other word. So where the sentence the quote is from names a pull request,
 // a project, an environment or a date, and the question names one of that kind and none of these, the
-// question stays open, said which. A name counts as a project only when it is the question's own with
-// another end (acme-web, acme-api) or another item here has it: "use better-sqlite3" names none. Not
-// when the question asks for that very thing ("which day"), nor when they put one in the other's place
-// ("production instead", or "Monday" and nothing else).
+// question stays open, said which. Not when the question asks for that very thing ("which day"), and not
+// when the words answer it all the same (stillAnswers): most answers that name a second one do.
+//   PROJECTS are the fleet's own (`projects`, from its projects files: register.js projectNames), one-word
+// names too. A repo that is in no such file counts by its shape alone, a name with a repo's ending
+// (acme-web, billing-svc), and then only beside one with the same first word, or one another item here
+// has. "read-only" and "better-sqlite3" have a hyphen as well, and name no project.
+//   A MONTH counts without a day ("the June report"). "may" and "march" are words of their own, so they
+// count only after a word that a month follows, or with a capital inside a sentence.
 const WEEKDAYS = ['monday lunes', 'tuesday martes', 'wednesday miercoles', 'thursday jueves', 'friday viernes', 'saturday sabado', 'sunday domingo'].map(d => d.split(' '))
-const MONTHS = ['jan ene', 'feb', 'mar', 'apr abr', 'may', 'jun', 'jul', 'aug ago', 'sep', 'oct', 'nov', 'dec dic'].map(m => m.split(' '))
-const MONTH_NAME = '(jan|ene|feb|mar|apr|abr|may|jun|jul|aug|ago|sep|oct|nov|dec|dic)(?:uary|ero|ruary|rero|ch|zo|il|o|e|io|y|ust|osto|t|tember|tiembre|iembre|ober|ubre|ember)?'
-const DAY_MONTH = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+|de\s+)?${MONTH_NAME}\b|\b${MONTH_NAME}\s+(\d{1,2})(?:st|nd|rd|th)?\b`, 'g')
+const MONTHS = ['jan january ene enero', 'feb february febrero', 'mar march marzo', 'apr april abr abril', 'may mayo', 'jun june junio', 'jul july julio',
+  'aug august ago agosto', 'sep sept september septiembre', 'oct october octubre', 'nov november noviembre', 'dec december dic diciembre'].map(m => m.split(' '))
+const NO_MONTH_ALONE = new Set(['may', 'march', 'mar', 'ago'])
+const names = groups => groups.flat().sort((a, b) => b.length - a.length).join('|')
+const DAY_MONTH = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+|de\s+)?(${names(MONTHS)})\b|\b(${names(MONTHS)})\s+(\d{1,2})(?:st|nd|rd|th)?\b`, 'g')
+const MONTH_ALONE = new RegExp(String.raw`\b(?:${names(MONTHS.map(ns => ns.filter(n => !NO_MONTH_ALONE.has(n))))})\b`, 'g')
+const MONTH_OR_WORD = /\b(?:in|of|the|for|since|until|last|early|late|mid|en|de)\s+(may|march)\b/g
+const MONTH_CAPITAL = /[a-z0-9,]\s+(May|March|Mar)\b(?!\s+(?:I|we|you|he|she|it|they|be)\b)/g
+const WEEKDAY = new RegExp(String.raw`\b(?:${names(WEEKDAYS)})\b`, 'g')
+const bare = t => oneLine(t).normalize('NFD').replace(/[̀-ͯ]/g, '')
+// Each finder: [{ v, at, end }], what is named and where, in `t` as `bare` gives it.
 function datesOf(t) {
-  const w = fold(t)
-  const out = WEEKDAYS.flatMap((names, k) => (names.some(n => new RegExp(String.raw`\b${n}\b`).test(w)) ? [`w${k}`] : []))
+  const w = t.toLowerCase(), out = []
   const month = name => MONTHS.findIndex(ns => ns.includes(name)) + 1
-  for (const m of w.matchAll(DAY_MONTH)) out.push(`${month(m[2] || m[3])}-${Number(m[1] || m[4])}`)
-  for (const m of w.matchAll(/\b\d{4}-(\d{2})-(\d{2})\b/g)) out.push(`${Number(m[1])}-${Number(m[2])}`)
+  const add = (m, v, len = m[0].length, at = m.index) => { if (!out.some(d => at < d.end && at + len > d.at)) out.push({ v, at, end: at + len }) }
+  const word = m => add(m, { month: month(m[1].toLowerCase()) }, m[1].length, m.index + m[0].length - m[1].length)
+  for (const m of w.matchAll(/\b\d{4}-(\d{2})-(\d{2})\b/g)) add(m, { month: Number(m[1]), day: Number(m[2]) })
+  for (const m of w.matchAll(DAY_MONTH)) add(m, { month: month(m[2] || m[3]), day: Number(m[1] || m[4]) })
+  for (const m of w.matchAll(WEEKDAY)) add(m, { weekday: WEEKDAYS.findIndex(ns => ns.includes(m[0])) + 1 })
+  for (const m of w.matchAll(MONTH_ALONE)) add(m, { month: month(m[0]) })
+  for (const m of w.matchAll(MONTH_OR_WORD)) word(m)
+  for (const m of t.matchAll(MONTH_CAPITAL)) word(m)
   return out
 }
-const prsOf = t => [...new Set([...numbersOf(t), ...[...fold(t).matchAll(/\b(?:pr|pull request)\s*#?(\d+)\b/g)].map(m => `#${m[1]}`)])]
-const envsOf = t => askTokens(t).filter(w => RIVALS[0].has(w)).map(w => (w.startsWith('prod') ? 'production' : w))
-const namesOf = t => [...anchorsOf(t)].filter(w => /^[a-z][a-z0-9]*[-_/]/.test(w))
+// "May" and "14 May" can be one date; "May" and "June", or a weekday and a day of a month, are told apart.
+const sameDate = (a, b) => (a.weekday || b.weekday ? a.weekday === b.weekday : a.month === b.month && (!a.day || !b.day || a.day === b.day))
+const found = (t, re, v) => [...t.toLowerCase().matchAll(re)].map(m => ({ v: v(m), at: m.index, end: m.index + m[0].length }))
+const prsOf = t => found(t, /#(\d+)\b|\b(?:pr|pull request)\s*#?(\d+)\b/g, m => m[1] || m[2])
+const envsOf = t => found(t, /[a-z0-9]+(?:[.\-/]+[a-z0-9]+)*/g, m => m[0]).filter(e => RIVALS[0].has(e.v)).map(e => ({ ...e, v: e.v.startsWith('prod') ? 'production' : e.v }))
+const REPO_NAME = /(?<![\w./-])(?!(?:web|api|app|rest|server|client)-)[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*[-_](?:web|api|svc|service|app|server|client|ui|db|infra|core|lib|sdk|cli|worker|backend|frontend|mobile|ios|android|site)(?![\w-])/g
+function projectsOf(t, known) {
+  const out = known.flatMap(name => {
+    const n = bare(name).toLowerCase(), one = /^[a-z0-9]+$/.test(n)      // "docs/web" is a path, and no project "web"
+    return found(t, new RegExp(String.raw`(?<![\w.${one ? '/' : ''}-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\w-]|\.\w${one ? '|/' : ''})`, 'g'), () => n)
+  })
+  return [...out, ...found(t, REPO_NAME, m => m[0]).filter(r => !out.some(k => r.at < k.end && r.end > k.at)).map(r => ({ ...r, shape: true }))]
+}
+// THE WORDS NAME ANOTHER ONE AND ARE THE ANSWER ALL THE SAME. `at`: where they first name it. When
+//   a no comes first and what follows is itself no refusal: "no, merge #172 first" puts another in its
+//     place, where "no, don't merge #172" speaks of #172 alone
+//   the yes is over before the other is named: "yes, and production after that", "yes, once #172 is in"
+//   the question's own subject is answered before it: "merge it and then rebase #172". Not where the
+//     other belongs to the same act ("deploy it to production"), save a day, which is when to do it
+//   the other comes as a second one: "yes, #172 can wait"
+//   the question's date is the thing's ("the report of 14 May") and theirs the day to do it on
+// Anything else is about the other one, and the question stays open: the safe side.
+const NO_FIRST = /^(?:(?:no|nope|nah|neither|ninguno|ninguna|not (?:yet|now|until|before)|todavia no|aun no|wait|hold (?:on|off)|espera|don'?t(?=\s*[,;.]))(?![\w'])[\s,;:.]*)+/
+const NEGATED = /\b(?:not|never|don'?t|doesn'?t|shouldn'?t|can'?t|won'?t|cannot|no|nunca)\b/
+const THEN = String.raw`(?:and|then|after|before|once|when|while|until|but(?!\s+(?:only|for|in|on|to)\b)|y|luego|despues|antes|cuando|hasta|pero(?!\s+(?:solo|en|para)\b))`
+const YES_OVER = new RegExp(String.raw`^${THEN}\b`)
+const JUST_BEFORE = /\b(?:after|before|once|when|until|despues de|antes de|cuando|hasta)\s+(?:the\s+|el\s+|la\s+|pr\s+)?$/
+const SECOND = /^\s*(?:(?:can|could|should|will|must|puede)\s+(?:wait|esperar|come (?:later|after|next))|later|next|too|also|as well|after(?:wards| that)|despues|luego|tambien)\b/
+const ON_DAY = /\b(?:on|by|in|to|till|next|al|this|until|before|after|el|este|proximo|en|hasta)\s+$/
+const THE_ONE = /\bones?\s+(?:on|by|in|from)\s+$/
+const DO_IT = /\b([a-z]+)\s+(?:it|them)\b(?!['’]|\s+(?:is|was|has|can|should|will|would|looks|seems)\b)/g
+const HAZLO = /\b(haz|publica|despliega|mergea|sube|manda|envia|deja|usa|pon|borra|quita|mueve|cambia|guarda|corre|cierra|lanza|saca|pasa)(?:lo|la|los|las)\b/g
+const ANY_DO = new Set('do ship move push hold leave make take send release start run go'.split(' '))
+function stillAnswers(q, said, at, kind, asked) {
+  const t = said.toLowerCase(), head = t.slice(0, at)
+  const no = NO_FIRST.exec(t)
+  if (no && no[0].length <= at) {
+    const from = Math.max(no[0].length, head.search(/[,;:][^,;:]*$/) + 1)      // the clause that names it
+    return !NEGATED.test(t.slice(from).split(/[,;:]/)[0])
+  }
+  let rest = t, last = ''
+  for (let m; (m = YES_WORD.exec(rest)); rest = rest.slice(m[0].length).replace(/^[\s,;:.]*(?:please\b|por favor\b)?[\s,;:.]*/, '')) last = m[0].trim()
+  const yes = rest.length < t.length && t.length - rest.length <= at
+  // "go ahead and deploy": the and goes on with the act
+  if (yes && YES_OVER.test(rest) && !(/^(?:go ahead|adelante|do)$/.test(last) && /^(?:and|y)\b/.test(rest))) return true
+  if (yes && (JUST_BEFORE.test(head) || SECOND.test(t.slice(at).replace(/^(?:pr |pull request )?#?[\w-]+/, '')))) return true
+  const onDay = kind === 'date' && ON_DAY.test(head) && !THE_ONE.test(head)
+  const verbs = askWords(q.text)
+  for (const m of [...head.matchAll(DO_IT), ...head.matchAll(HAZLO)]) {
+    if (m[0].includes(' ') && !ANY_DO.has(m[1]) && !verbs.has([...askWords(m[1])][0])) continue
+    const between = head.slice(m.index + m[0].length)
+    if (new RegExp(String.raw`(?:^|[\s,;.])${THEN}\b`).test(between) || (kind === 'date' ? onDay || !between.trim() : /[,;]/.test(between))) return true
+  }
+  return onDay && asked.every(d => !ON_DAY.test(d.head))
+}
 const IN_PLACE = /\b(?:instead|rather|en vez|en lugar|mejor)\b/
-const ASKS_THAT = /\b(?:where|when|(?:which|what) (?:pr|pull request|project|repo\w*|service|app|env\w*|branch|day|date|week)|donde|cuando|(?:que|cual) (?:pr|proyecto|repo\w*|servicio|rama|entorno|dia|fecha|semana))\b/
-function aboutAnother(q, quote, msg, items) {
-  const asked = [q.text, ...(q.options || []).map(o => o.text)].join(' ; ')
+const ASKS_THAT = /\b(?:where|when|(?:which|what) (?:pr|pull request|project|repo\w*|service|app|env\w*|branch|day|date|week|month)|donde|cuando|(?:que|cual) (?:pr|proyecto|repo\w*|servicio|rama|entorno|dia|fecha|semana|mes))\b/
+function aboutAnother(q, quote, msg, items, known = []) {
   if (asksFor(q.text) === 'which' && ASKS_THAT.test(fold(q.text))) return ''
-  const own = sentencesOf(msg).filter(s => ` ${foldWords(s)} `.includes(` ${foldWords(quote)} `))
-  const said = own.length ? own.join(' ; ') : quote
-  if (IN_PLACE.test(fold(said))) return ''
-  const other = (a, b) => a.length > 0 && b.length > 0 && !b.some(x => a.includes(x))
-  if (other(prsOf(asked), prsOf(said))) return 'pull request'
-  const mine = namesOf(asked), kin = w => mine.some(x => x.split(/[-_/]/)[0] === w.split(/[-_/]/)[0])
-  const theirs = namesOf(said)
-  if (!theirs.some(w => mine.includes(w)) && mine.length && theirs.some(w => kin(w) || items.some(i => i.id !== q.id && anchorsOf(i.text).has(w)))) return 'project'
-  if (!YES_WORD.test(said) && [...askWords(said)].every(w => saidWith(w) || WHEN.has(w) || RIVALS[0].has(w))) return ''
-  if (other(envsOf(asked), envsOf(said))) return 'environment'
-  return other(datesOf(asked), datesOf(said)) ? 'date' : ''
+  const asked = bare([q.text, ...(q.options || []).map(o => o.text)].join(' ; '))
+  // The sentence of the quote, with the "No." that opened it when that stands alone.
+  const all = sentencesOf(msg)
+  const own = all.flatMap((s, k) => (` ${foldWords(s)} `.includes(` ${foldWords(quote)} `) ? [k && NOT.test(all[k - 1]) ? `${all[k - 1]} ${s}` : s] : []))
+  const said = bare(own.length ? own.join(' ; ') : quote)
+  if (IN_PLACE.test(said.toLowerCase())) return ''
+  // "production", "Monday", and nothing else: put in the other's place
+  const alone = !YES_WORD.test(said) && !NEGATED.test(said.toLowerCase()) && [...askWords(said)].every(w => saidWith(w) || WHEN.has(w) || RIVALS[0].has(w))
+  const other = (kind, a, b, same = (x, y) => x === y) => {
+    if (!a.length || !b.length || b.some(x => a.some(y => same(x.v, y.v)))) return false
+    return !stillAnswers(q, said, Math.min(...b.map(x => x.at)), kind, a.map(x => ({ head: asked.toLowerCase().slice(0, x.at) })))
+  }
+  if (other('pull request', prsOf(asked), prsOf(said))) return 'pull request'
+  const mine = projectsOf(asked, known), first = v => v.split(/[-_]/)[0]
+  const here = r => !r.shape || mine.some(m => m.v === r.v || first(m.v) === first(r.v)) || items.some(i => i.id !== q.id && projectsOf(bare(i.text), []).some(x => x.v === r.v))
+  if (other('project', mine, projectsOf(said, known).filter(here))) return 'project'
+  if (alone) return ''
+  if (other('environment', envsOf(asked), envsOf(said))) return 'environment'
+  return other('date', datesOf(asked), datesOf(said), sameDate) ? 'date' : ''
 }
 // Which options of a card the words NAME: by key ("b", "la 2", "option b", "(b)"), by the
 // option's own words, or by a word only that option has ("postgres" of sqlite/postgres). The
@@ -2964,7 +3041,7 @@ function optionsNamed(q, words) {
 // and the message is more than an acknowledgement. Closed as answerItem closes one, the person's
 // words as the answer, `via` saying where they were read; then a request that waited on it is
 // the session's move again (wakeAwaiting).
-export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = 'chat', saidAt = 0 }) {
+export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = 'chat', saidAt = 0, projects = [] }) {
   const msg = requestText(said)
   const out = { ledger, ids: [], refused: [] }
   if (!picks || !picks.length) return out
@@ -2985,7 +3062,7 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
     const line = listed.length > 1 && listed.find(r => ` ${foldWords(r.own)} `.includes(` ${q} `))
     if (line && ownWork(it, line.own)) { out.refused.push({ id, why: 'its line is a request of its own' }); continue }
     // The sweep prints what a judge proposes for the person to read, and never closes on it.
-    const another = via === 'chat' ? aboutAnother(it, quote, msg, next.items) : ''
+    const another = via === 'chat' ? aboutAnother(it, quote, msg, next.items, projects) : ''
     if (another) { out.refused.push({ id, why: `its words are about another ${another}` }); continue }
     const words = quote
     const named = optionsNamed(it, words)

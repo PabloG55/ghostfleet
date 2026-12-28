@@ -12,6 +12,7 @@ never held against them, and neither were the first of several you sent in a row
 ten closed nothing either. Now each message counts once, for the questions that were there when you sent it, and with
 many open the ones your words are nearest to are looked at first. Nothing closes without your words: not for its age,
 not on an "ok" sent while Claude works, and not when you wrote about another pull request, project, environment or date.
+"No, move it to Monday" and "yes, merge it and then rebase #172" are answers, and close theirs.
 What is on your list already stays until you answer it.
 
 **A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
