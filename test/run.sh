@@ -21132,10 +21132,17 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   tmux -L cfgkin kill-server 2>/dev/null; tmux -L cfgkout kill-server 2>/dev/null
   tmux -L cfgkin new-session -d -s master -c "$GK/main" 'sleep 90' 2>/dev/null
   tmux -L cfgkin new-session -d -s api-2  -c "$GK/api-2" 'sleep 90' 2>/dev/null
-  gkey() {                      # $1 = key -> the choice the grid printed
-    rm -f "$GK/choice"; tmux -L cfgkout kill-server 2>/dev/null
+  # A SCREEN OF ITS OWN FOR EACH KEY, once the one before it is gone (tmux_gone says why): the row with
+  # no editor leaves its grid up, and ^X after it was "the grid drew nothing in 8s" in 2 of 5 runs on tmux
+  # 3.4, where the new session had never started. One that does not start says that, in tmux's own words.
+  gscreen() {                   # -> nothing, or why there is no screen to press a key in
+    rm -f "$GK/choice"; tmux_gone cfgkout || { printf 'the screen before it did not go in 10s\n'; return; }
     tmux -L cfgkout new-session -d -x 200 -y 50 \
-      "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2>/dev/null
+      "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2> "$GK/why" \
+      || printf 'no screen for the grid: %s\n' "$(head -1 "$GK/why")"
+  }
+  gkey() {                      # $1 = key -> the choice the grid printed
+    local no; no="$(gscreen)"; [ -z "$no" ] || { printf '%s\n' "$no"; return; }
     # DRAWN, not slept at: a key sent before the grid is up goes to the SHELL, and the
     # next one lands on a screen nobody expected. `api-2` is a row only the real grid
     # draws, so this cannot be satisfied by an empty pane or a dead server.
@@ -21165,14 +21172,13 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   is "^N asks to attach an editor"  "attach|_edit-api-2" "$(CLAUDE_FLEET_EDITOR="$GK/ed" gkey C-n)"
   # WITHOUT ONE THE KEY SAYS WHY. fleet-tab puts its reason on a tmux status line, and this screen has
   # none: ^N did nothing at all, on a machine whose first-run hint is long gone.
-  tmux -L cfgkin kill-session -t '=_edit-api-2' 2>/dev/null; tmux -L cfgkout kill-server 2>/dev/null; rm -f "$GK/choice"
-  CLAUDE_FLEET_EDITOR=noed tmux -L cfgkout new-session -d -x 200 -y 50 \
-    "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2>/dev/null
+  tmux -L cfgkin kill-session -t '=_edit-api-2' 2>/dev/null
+  noscreen="$(CLAUDE_FLEET_EDITOR=noed gscreen)"
   wait_for 8 "the grid to draw its rows" 'pane_has cfgkout "api-2"' || true
   tmux -L cfgkout send-keys C-n 2>/dev/null
   wait_for 8 "the reason" 'pane_has cfgkout "noed"' || true
   is "...and with no editor it stays, and names what is missing and the way out" "1:0" \
-     "$(grep -c "no 'noed' for ^N — re-run the installer, or set CLAUDE_FLEET_EDITOR" <<< "$(tmux -u -L cfgkout capture-pane -p 2>/dev/null)" || true):$(wc -c < "$GK/choice" | tr -d ' ')"
+     "${noscreen:+$noscreen; }$(grep -c "no 'noed' for ^N — re-run the installer, or set CLAUDE_FLEET_EDITOR" <<< "$(tmux -u -L cfgkout capture-pane -p 2>/dev/null)" || true):$(wc -c < "$GK/choice" | tr -d ' ')"
   is "^X is the stack"              "stack" "$(gkey C-x)"
   is "...and plain t still is too"  "stack" "$(gkey t)"
   tmux -L cfgkout kill-server 2>/dev/null; tmux -L cfgkin kill-server 2>/dev/null; rm -rf "$GK"
