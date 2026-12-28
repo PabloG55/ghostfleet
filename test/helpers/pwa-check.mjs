@@ -392,7 +392,7 @@ is('...nor while Face ID is up', true, /if \(pk\.pending\(\)\) \{ setTimeout\(sw
 // Asked the moment the page starts, and the passkey only after an answer that is not the session's.
 is('...and the reloaded page takes its session back before it asks for a passkey', true,
    /pk\.arm\(\);\s*askIn\(true\);/.test(SRC.phone)
-   && /askIn = \(again\) => api\.ready\(\)\.then\(\(\) => api\.localTrusted\(\) \? 'ok' : pk\.resume\(\)\)\.then\(\(r\) => \{(?:(?!tryAuto)[\s\S]){0,300}if \(r === 'ok'\) \{[^\n]*landed\(\); return; \}\s*setAsking\(false\);\s*if \(r !== 'offline'\) tryAuto\(\);/.test(SRC.phone));
+   && /askIn = \(again\) => api\.found\(\)\.then\(\(\) => api\.localTrusted\(\) \? 'ok' : pk\.resume\(\)\)\.then\(\(r\) => \{(?:(?!tryAuto)[\s\S]){0,300}if \(r === 'ok'\) \{[^\n]*landed\(\); return; \}\s*setAsking\(false\); redraw\(\);\s*if \(r !== 'offline'\) tryAuto\(\);/.test(SRC.phone));
 
 // ── 3. the fixtures are §4, exactly ───────────────────────────────────────
 const NINE = ['need-you', 'working', 'ready', 'parked', 'idle', 'starting', 'unknown', 'limit', 'interrupted'];
