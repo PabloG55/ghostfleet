@@ -482,6 +482,17 @@ async function frameEval(fn, ...args) {
   return r.result?.value;
 }
 
+// WHAT THE FRAME IS MADE TO SAY HAS TO HAVE BEEN SAID. A row that locks and then asks what the lock did
+// read the same whether the lock had done nothing or had never been sent: the frame had stood still for
+// 35 s, the answer to this call was thrown away, and the row said that the machine had opened with no
+// Face ID. So a message that did not leave the frame is named by the next row that is red.
+async function frameSays(msg) {
+  const at = callers();
+  const r = await frameEval((m) => { window.gfBridge.post(m); return true; }, msg);
+  if (r !== true) waited.push(`the frame never said '${msg.t}' at line ${at.join(' from ')}: ${r?.none || JSON.stringify(r)}`);
+  return r === true;
+}
+
 // Typing and keys, as the person's own: a tap where the element is on the screen (which is what
 // moves the browser's focus into the frame; a script's focus() inside it does not), then CDP's
 // input, which the browser hands to whatever has focus.
@@ -1342,7 +1353,7 @@ try {
      `${r1.said}${r1.said === 'past the passkey' ? '' : ` (${r1.text})`}, then ${r2.said}`);
 
   // ── the frame locks; the page unlocks it ──────────────────────────────────────────────
-  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'l1' }); return true; });
+  await frameSays({ t: 'lock', id: 'l1' });
   const locked = await until(() => frameTrue(() => [...document.querySelectorAll('button')].some((x) => /^(Unlock with|Desbloquear con) /.test(x.textContent.trim()))), 15000);
   is('a session the machine no longer holds: the client shows its own lock, in the frame', true, !!locked || await frameText());
   // The card names the machine this frame belongs to, not the address the machine is served at
@@ -1444,7 +1455,7 @@ try {
   // The other direction, from the same page: a sign-in the machine no longer holds answers a read
   // with a 401, and that locks here as it does everywhere, tunnel or not.
   const dead0 = { faces: await faces(), locks: (await upSince(0)).filter((x) => x === 'lock').length };
-  await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lS' }); return true; });
+  await frameSays({ t: 'lock', id: 'lS' });
   const lockedS = await until(lockUp, 25000, 50, 'the lock, over Settings');
   const locksS = (await upSince(0)).filter((x) => x === 'lock').length - dead0.locks - 1;   // less the one posted above
   is('a sign-in the machine no longer holds still locks the app from Settings, by the app\'s own doing', 'the lock card, locked by the app 1, Face ID 0',
@@ -1738,7 +1749,9 @@ try {
     await go(`${SITE}/`);
     await until(async () => (await page()).machines.length === 3);
     await openRow(acme.id);
-    await until(fleetIn, 20000);
+    // Longer than a frame was measured to stand still (FRAME_MS): what comes after this is about a page
+    // that is open, and says something else about one that is not yet.
+    await until(fleetIn, 90000, 100, 'the machine, signed in to');
     await openChat();
   };
   const awayPastEnd = async () => {
@@ -1835,7 +1848,7 @@ try {
     await waitingFrame();
     await b.evaluate((k) => { window.__gf[k] = 1; }, set);
     const up = tap.count(tap.last(), 'up'), dn = tap.count(tap.last(), 'down');
-    await frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockL' }); return true; });
+    await frameSays({ t: 'lock', id: 'lockL' });
     await until(() => tap.count(tap.last(), 'up') > up && tap.count(tap.last(), 'down') > dn, 10000, 20, 'the machine to lock');
     await b.evaluate(() => window.__gf.letGo());
   };
@@ -1980,7 +1993,7 @@ try {
     lift3 = holdBack();
     cutConn(tap.last());
     await until(() => tap.conns.length > n0 && tap.count(tap.last(), 'up') > 0, 10000, 20, 'the page to connect again');
-    await frameEval((m) => { window.gfBridge.post(m); return true; }, msg);
+    await frameSays(msg);
     await until(async () => (await upMsgs(k)) > 0, 10000, 20, 'the page to be told');
     lift3();
   };
@@ -2000,7 +2013,7 @@ try {
   // the sheet that says so is up. `lock` is when the frame locks: before that, while it is down, or never.
   const lostForGood = async (lock) => {
     await signedIn(TTL);
-    const doLock = () => frameEval(() => { window.gfBridge.post({ t: 'lock', id: 'lockE' }); return true; });
+    const doLock = () => frameSays({ t: 'lock', id: 'lockE' });
     if (lock === 'before') {
       const dn = tap.count(tap.last(), 'down');
       await doLock();
@@ -2039,6 +2052,34 @@ try {
   is('...locked before it was lost: Face ID is asked for, and nothing of the machine is shown before it', 'relay_down; Face ID asked for over its card, nothing of the machine on screen; then in, Face ID given 1', await tryAgain(true));
   await lostForGood('down');
   is('...locked while it was down, which the machine never hears: the same', 'relay_down; Face ID asked for over its card, nothing of the machine on screen; then in, Face ID given 1', await tryAgain());
+  await signedIn(TTL);
+
+  // A LOCK THE PAGE HAS NOT HEARD YET when it takes the frame down. The page is kept busy, the lock waits
+  // behind that, and the frame goes in the same task: as when the last try to connect again fails just
+  // after a lock. What was on its way used to go with the port, and the phone kept the sign-in.
+  //   A slow machine may hear the lock before the page is busy, or be busy for too short: then once more, longer.
+  if (!frames.length) skip('a lock on its way as the frame is taken down', 'the frame runs in the page\'s own process here, and is as busy as the page');
+  else {
+    let said = false, heard = 1;
+    for (const ms of [2000, 6000, 20000]) {
+      const leaving = b.evaluate((l, busy) => {
+        const end = performance.now() + busy;
+        while (performance.now() < end);
+        [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === l)?.click();
+        return window.__gf.port.filter((x) => x.includes('"id":"lockF"')).length;
+      }, L('‹ Computers'), ms);
+      await sleep(300);
+      said = await frameSays({ t: 'lock', id: 'lockF' });
+      heard = await leaving;
+      if (said && !heard) break;
+      await signedIn(TTL);
+      await b.evaluate(() => { window.__gf.port.length = 0; });
+    }
+    const keeps = async () => (await idb()).machines.find((x) => x.id === acme.id)?.token;
+    await until(async () => (await keeps()) === false, 5000, 50, 'the sign-in to go');
+    is('a lock the page has not heard when it takes the frame down: the sign-in goes all the same', 'said, not heard before, no sign-in kept',
+       `${said ? 'said' : 'not said'}, ${heard ? 'heard' : 'not heard'} before, ${await keeps() ? 'a sign-in kept' : 'no sign-in kept'}`);
+  }
   await signedIn(TTL);
 
   // Left for the list while its page waits: the wait goes with it.
