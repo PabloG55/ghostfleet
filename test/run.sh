@@ -11230,6 +11230,10 @@ JS
   let_by=""; over=""; mk_n=0
   for k in BTab btab S-BTab M-BTab C-x c-x C-X ^X ^x C-S-x S-C-x M-C-x 0x18 Tab C-i Enter Escape Up Down Space BSpace x X M-x 1 y 0x78 C-c C-o C-r C-z F1 BackTab C-Tab; do
     tmux -L cf-modekey send-keys -t w1 "$k"; b="$(mk_got)"; want=sent
+    # NOTHING CAME: is the key slow, or has this tmux no bytes for it (3.3a's C-Tab)? A q sent after it
+    # arrives after it. The q alone means the key is nothing at all, and so neither of the two; no q
+    # means nobody is reading, which stays "no bytes" and a red row.
+    if [ -z "$b" ]; then tmux -L cf-modekey send-keys -t w1 q; b="$(mk_got)"; [ "$b" = 71 ] && b=none || b="${b%71}"; fi
     case "$b" in "") want="no bytes" ;; *18*|*1b5b5a*) want=refused ;; esac
     said="$(mk_is --key "$k")"; mk_n=$((mk_n+1))
     case "$want:$said" in
