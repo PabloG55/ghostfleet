@@ -478,6 +478,9 @@ textarea { resize: vertical; }
 .ask-about { color: var(--dim); }
 .ask-extra { color: var(--dim); font-size: 13px; white-space: pre-wrap; }
 .ask-q { margin: 0; color: var(--white); }
+/* Claude's own warning, as Claude wrote it, under the app's words about it. */
+.ask-says { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--dim); }
+.ask-says blockquote { margin: 0; padding: .7em .9em; border-radius: var(--r); background: var(--gf-abyss); color: var(--fg); display: flex; flex-direction: column; gap: .6em; }
 .ask-offers { margin: 0; padding-left: 1.3em; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { display: flex; align-items: center; gap: .6em; text-align: left; cursor: pointer; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: .55em .9em; max-width: 100%; }
@@ -492,6 +495,8 @@ textarea { resize: vertical; }
 .opt:is(:disabled, [aria-disabled=true]) { opacity: .5; }
 .modal .ask-opts { display: grid; grid-template-columns: minmax(0, 1fr); }
 .modal .ask-opts > .opt { width: 100%; }
+/* A yes and a no of one weight, both in reach at once: one under the other, the second was off a small phone's screen. */
+.modal .ask-opts.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* WHY AN ANSWER DID NOT GO IN, in the card under the answers (session.jsx PromptCard `said`). Two
  * lines are kept for it, empty or not: a line that appeared there would push the answers up under
  * the finger about to press one again. */

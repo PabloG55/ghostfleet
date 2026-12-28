@@ -296,6 +296,12 @@ export default {
   'sess.asks': 'Claude asks you',
   'sess.bypass.ghost': '{name} will work without Claude asking you before each step. What it stops and asks you about is decided by its own Ask me first rules.',
   'sess.bypass.agent': 'Claude will work here without asking you before each step: it runs programs and changes files on its own.',
+  // In a person's space on a Team server: each says what the guard does for a new ghost, and no more.
+  'sess.bypass.space': '{name} will work in this space without Claude asking you before each step.',
+  'sess.bypass.space.alone': 'Nobody else uses this space. All it holds is what you put in it and what your ghosts make.',
+  'sess.bypass.space.asks': '{name} still stops and asks you before it pays, writes to other people or opens a new site. You can change that in Ask me first.',
+  'sess.bypass.says': 'What Claude says about it:',
+  'sess.bypass.later': 'If you say No, {name} does not start. You can start it later, here, with Start.',
   'sess.bypass.more': 'Read more about this',
   'sess.bypass.no': 'No, exit',
   'sess.bypass.yes': 'Yes, I accept',

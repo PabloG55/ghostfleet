@@ -155,6 +155,8 @@ or another agent answered "No, exit" for you, and after that No the ghost was ca
 waiting for you, you are told once, and it waits as long as you take: when you accept, it starts on what you asked.
 Until then it says that it starts once you have answered, and not that it is on it. After "No, exit" it is stopped,
 and says how to start it; started again, the question opens by itself again. Only you can answer that question.
+Claude's own warning is there to read, whole, under what the app says about it: the card had only a link. On a Team
+server the card also says what is around the ghost in your space, and what it still stops at to ask you.
 
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not

@@ -46,7 +46,7 @@ function answerLabel(prompt, label) {
   return key ? t(key) : label;
 }
 // What a menu asks: Claude's own two screens in the app's words, every other one in Claude's.
-const questionOf = (prompt, ghost) => (prompt.screen === 'bypass' ? (ghost ? t('sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent'))
+const questionOf = (prompt, ghost) => (prompt.screen === 'bypass' ? (ghost ? t(prompt.space ? 'sess.bypass.space' : 'sess.bypass.ghost', { name: ghost }) : t('sess.bypass.agent'))
   : prompt.screen === 'default-mode' ? t('sess.mode.ask') : prompt.question);
 // WHAT A TOOL CALL IS, APART FROM WHAT IS SAID ABOUT IT (lib/permission-dialog.mjs `parts`). The box used to
 // hold all of it in one run of small type: the command, Claude's own description, its tip about auto mode and
@@ -137,10 +137,19 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           this menu's question is the docs link under Claude's warning (lib/permission-dialog.mjs
           knownScreen), so the box said only "https://code.claude.com/docs/en/security" over "No,
           exit" and "Yes, I accept". What it means is said here instead, and the link is offered as
-          a link. Nothing is chosen for the person: the choice stays theirs. */}
+          a link. Nothing is chosen for the person: the choice stays theirs.
+            Claude's own warning stands under it, whole and as Claude wrote it (`says`): the person is asked to
+          take a responsibility, and words of ours are no place to do that from. In a person's space on a Team
+          server (`space`) a ghost's card also says what is around it there and what it stops at. Each of those
+          is what the guard does for a new ghost (lib/ghost-guard.mjs decide; bypass-card-check.mjs asks it), and
+          that it asks before it signs in is not among them: a site's sign-in is asked about once. */}
       {prompt.screen === 'bypass' ? <>
         <p class="ask-q">{questionOf(prompt, ghost)}</p>
-        <p class="muted small"><a href={BYPASS_DOCS} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('sess.bypass.more')}</a></p>
+        {prompt.space && ghost ? <><p>{t('sess.bypass.space.alone')}</p><p>{t('sess.bypass.space.asks', { name: ghost })}</p></> : null}
+        <div class="ask-says">
+          {prompt.says?.length ? <><p>{t('sess.bypass.says')}</p><blockquote lang="en">{prompt.says.map((p, i) => <p key={i}>{p}</p>)}</blockquote></> : null}
+          <p><a href={BYPASS_DOCS} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('sess.bypass.more')}</a></p>
+        </div>
       </> : <p class="ask-q">{questionOf(prompt, ghost)}</p>}
       {prompt.typing ? (
         <form class="row" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onAnswer(typed.trim(), false); }}>
@@ -148,10 +157,11 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           <SendBtn disabled={busy || !typed.trim()} aria-disabled={notReady} />
         </form>
       ) : (
-        <div class="ask-opts">
+        <div class={`ask-opts${prompt.screen === 'bypass' ? ' two' : ''}`}>
           {(prompt.options || []).map(o => (
             <button key={o.n} disabled={busy} aria-disabled={notReady} class={`opt${o.chosen ? ' chosen' : ''}`} onClick={() => onAnswer(String(o.n), true)}>
-              <span class="n">{o.n}</span><span><b>{answerLabel(prompt, o.label)}</b>{o.description ? <small>{o.description}</small> : null}</span>
+              <span class="n">{o.n}</span><span><b>{answerLabel(prompt, o.label)}</b>{o.description ? <small>{o.description}</small> : null}
+                {prompt.screen === 'bypass' && answerLabel(prompt, o.label) !== o.label ? <small lang="en">{o.label}</small> : null}</span>
             </button>
           ))}
         </div>
@@ -160,6 +170,8 @@ export function PromptCard({ prompt, onAnswer, busy, waiting = false, typed, set
           Its Yes is written into the person's settings, for every session they start from then on, and Claude's
           own label says neither. */}
       {prompt.screen === 'default-mode' ? <p class="muted small">{t('sess.mode.what')}</p> : null}
+      {/* What a No does, before it is pressed: it ends nothing for good. */}
+      {prompt.screen === 'bypass' && ghost ? <p class="muted small">{t('sess.bypass.later', { name: ghost })}</p> : null}
       {saidLine}
     </div>
   );
