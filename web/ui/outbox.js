@@ -87,6 +87,7 @@ export const discard = (key, id) => put(key, outbox(key).filter(i => i.id !== id
 // took it for this one.
 export function retry(key, id, page, run) {
   const first = outbox(key).find(i => i.id === id);
+  waited.delete(id);
   patch(key, id, { state: 'sending', at: Date.now(), ...(first?.seen ? {} : seenOf(page)) });
   return deliver(key, id, run);
 }
@@ -106,41 +107,67 @@ function deliver(key, id, run) {
   return done;
 }
 
-// A message the server took but never echoed back as the owner's (typed into a running turn, the
-// agent may fold it in) stops being drawn once the transcript has had two minutes to show it.
+// WHEN TO STOP DRAWING ONE THE SERVER TOOK AND THE TRANSCRIPT NEVER SHOWS: two minutes after it could last have
+// been waiting to be read. A session at work reads it at its next step, and one step can be ten minutes of a test
+// suite, so the time does not run while the session works (`busy`): counted from the send alone, it took the message
+// off the chat while the agent had still not seen it. A command (/compact) is never written down as said, so for one
+// the time runs from the send.
 export const ECHO_MS = 120000;
+// One that has left the session's queue was typed into it, and is written down at once. Not two minutes: it may have
+// been taken out of the queue from another place, and then nothing will come.
+export const LEFT_MS = 10000;
+const overs = new Map();              // key -> the queue's entries whose message the transcript has already
+const waited = new Map();             // item id -> { busy, queued }: when the session was last seen at work, and the message in its queue
 
 // WHICH OF THESE THE SERVER HAS NOW. Pure, and asked during the draw: the server's copy and the
 // waiting bubble are never both on screen, and never neither. A row that confirms a message takes
 // that message's key (`alias`), so the same element stays and nothing is redrawn under the reader.
-//   `rows` is [[rowKey, message]]; `queued` the page's queue. Returns what is still waiting.
-export function reconcile(key, rows, queued) {
-  const items = outbox(key);
+//   `rows` is [[rowKey, message]]; `queued` the page's queue; `busy` whether the session is at work, left out by a
+// caller that cannot say. Returns what is still waiting, and as `over` the queue's entries not to draw.
+//   ONE IN THE QUEUE IS STILL OURS. The queue drops it only once the session is seen to have it, so for a moment it is
+// in both places, and then the transcript can be a read behind: forgotten here as soon as it was queued, it was on
+// screen twice, or gone and back.
+export function reconcile(key, rows, queued, busy) {
+  const items = outbox(key), now = Date.now();
   const alias = aliases.get(key) || new Map();
   aliases.set(key, alias);
   // A queue entry that has left the queue takes its alias with it: a later message of the same
   // words in the same place is a new one.
   const inQueue = new Set(queued.map(x => `q:${x.at}:${norm(x.text)}`));
   for (const k of alias.keys()) if (k.startsWith('q:') && !inQueue.has(k)) alias.delete(k);
+  // Remembered until the queue lets it go: the message itself is forgotten as soon as its copy is drawn.
+  const over = new Set([...(overs.get(key) || [])].filter(k => inQueue.has(k)));
+  overs.set(key, over);
   const waiting = [], confirmed = [];
-  const taken = new Set(alias.keys());
-  const had = new Set(alias.values());
+  const taken = new Set([...alias.keys(), ...over]);
+  const had = new Map([...alias].map(([k, id]) => [id, k]));
   for (const it of items) {
-    if (had.has(it.id)) { confirmed.push(it.id); continue; }    // matched, not yet forgotten
+    const at = had.get(it.id), inQ = at?.startsWith('q:') ? at : null;
+    if (at && !inQ) { confirmed.push(it.id); continue; }         // matched, not yet forgotten
     const want = norm(it.message);
     if (!want) { waiting.push(it); continue; }                   // a note not heard yet
     const row = rows.find(([k, m]) => m.role === 'user' && !taken.has(k) && (Number(m.ts) || 0) >= it.since
       && norm(m.text) === want && !it.seen.includes(`${m.ts}:${want}`));
-    const q = row ? null : queued.map((x) => [`q:${x.at}:${norm(x.text)}`, x])
-      .find(([k, x]) => !taken.has(k) && norm(x.text) === want && !it.seenQ.includes(`${x.at}:${want}`));
-    const hit = row ? row[0] : q ? q[0] : null;
-    if (hit) { taken.add(hit); alias.set(hit, it.id); confirmed.push(it.id); }
-    else if (it.state === 'sent' && Date.now() - it.at > ECHO_MS) confirmed.push(it.id);
-    else waiting.push(it);
+    if (row) {
+      taken.add(row[0]); alias.set(row[0], it.id); confirmed.push(it.id);
+      if (inQ) { alias.delete(inQ); over.add(inQ); }
+      continue;
+    }
+    const q = inQ || queued.map((x) => [`q:${x.at}:${norm(x.text)}`, x])
+      .find(([k, x]) => !taken.has(k) && norm(x.text) === want && !it.seenQ.includes(`${x.at}:${want}`))?.[0];
+    const w = waited.get(it.id) || {};
+    if (q) { taken.add(q); alias.set(q, it.id); waited.set(it.id, { ...w, queued: now }); continue; }
+    if (busy && !/^[/!]/.test(want)) { w.busy = now; waited.set(it.id, w); }
+    const until = w.queued ? w.queued + LEFT_MS : Math.max(it.at, w.busy || 0) + ECHO_MS;
+    // The queue had it, so it was sent, whatever became of the answer that would have said so.
+    if (!w.queued && it.state !== 'sent') waiting.push(it);
+    else if (now > until) confirmed.push(it.id);
+    else waiting.push(w.queued ? { ...it, state: 'sent' } : it);
   }
-  return { waiting, confirmed, alias };
+  return { waiting, confirmed, alias, over };
 }
 // ...and forgotten once drawn (from an effect: a draw never changes the list it draws from).
 export function settle(key, ids) {
+  for (const id of ids) waited.delete(id);
   if (ids.length) put(key, outbox(key).filter(i => !ids.includes(i.id)));
 }

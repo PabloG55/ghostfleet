@@ -6,6 +6,7 @@ import { useKeys } from './keyboard.jsx';
 import { usePoll, Btn, ago, onTop, toast } from './ui.jsx';
 import { t } from './i18n.js';
 import { notRead } from './why.js';
+import { runWords } from './review-words.js';
 import { PhoneScreen, joinMeta } from './phone-screen.jsx';
 const NOTE_MAX = 2000;                    // what the server keeps of one (lib/shots.mjs CAP): the field stops there too
 // WHAT DIFFERS BETWEEN WHAT WAS SENT AND WHAT THAT COMPUTER HAS. "Saved" was said of any answer at all, and a computer
@@ -32,8 +33,8 @@ export function Reviews() {
   return <PhoneScreen title={t('phone.reviews')} error={notRead('read.reviews', error)} retry={reload} loading={loading}>
     {data === null && !loading && !error ? <p class="empty">{t('phone.reviewsOff')}</p> : null}
     <div class="extra-grid">{(data?.groups || []).map(g => <section key={g.key}>
-      <button class={`card extra-card s-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`} onClick={() => open(g, g.latest)}><span class={`pill c-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`}>{g.latest.state?.label}</span><h3>{g.branch || t('phone.noBranch')}</h3><p>{joinMeta(g.project, g.host, data.multi ? g.profile : '')}</p><p class="muted">{joinMeta(t(g.latest.kind === 'recorded' ? 'phone.video' : 'phone.stills'), g.latest.steps == null ? null : t('phone.steps', { n: g.latest.steps }), commitOf(g.latest), g.latest.at ? ago((Date.now() - Date.parse(g.latest.at)) / 1000) : null)}</p></button>
-      {g.earlier?.length ? <><Btn kind="ghost sm" aria-expanded={expanded.includes(g.key)} onClick={() => setExpanded(xs => xs.includes(g.key) ? xs.filter(x => x !== g.key) : [...xs, g.key])}>{t('phone.earlier', { n: g.earlier.length })}</Btn>{expanded.includes(g.key) ? g.earlier.map(r => <Btn key={r.id} kind="ghost" onClick={() => open(g, r)}>{joinMeta(r.state?.label, commitOf(r), r.id)}</Btn>) : null}</> : null}
+      <button class={`card extra-card s-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`} onClick={() => open(g, g.latest)}><span class={`pill c-${g.latest.state?.cls === 'ok' ? 'green' : g.latest.state?.cls === 'bad' ? 'red' : 'yellow'}`}>{runWords(g.latest.state?.label)}</span><h3>{g.branch || t('phone.noBranch')}</h3><p>{joinMeta(g.project, g.host, data.multi ? g.profile : '')}</p><p class="muted">{joinMeta(t(g.latest.kind === 'recorded' ? 'phone.video' : 'phone.stills'), g.latest.steps == null ? null : t('phone.steps', { n: g.latest.steps }), commitOf(g.latest), g.latest.at ? ago((Date.now() - Date.parse(g.latest.at)) / 1000) : null)}</p></button>
+      {g.earlier?.length ? <><Btn kind="ghost sm" aria-expanded={expanded.includes(g.key)} onClick={() => setExpanded(xs => xs.includes(g.key) ? xs.filter(x => x !== g.key) : [...xs, g.key])}>{t('phone.earlier', { n: g.earlier.length })}</Btn>{expanded.includes(g.key) ? g.earlier.map(r => <Btn key={r.id} kind="ghost" onClick={() => open(g, r)}>{joinMeta(runWords(r.state?.label), commitOf(r), r.id)}</Btn>) : null}</> : null}
     </section>)}</div>
     {data && !data.groups?.length ? <p class="empty">{t('phone.noReviews')}</p> : null}
     {(data?.missing || []).map(m => <p class="muted" key={m.host_key}>{t('phone.hostMissing', { host: m.host })}</p>)}

@@ -62,7 +62,7 @@ try {
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => String(url).includes('/fixtures/connect-apps.json')
-      ? real(url, opts).then(r => r.json()).then(j => new Response(JSON.stringify({ ...j, clients: j.clients.map(c => ({ ...c, setup: ${JSON.stringify(SETUP)} })) }), { status: 200 }))
+      ? real(url, opts).then(r => r.json()).then(j => new Response(JSON.stringify({ ...j, clients: j.clients.map(c => ({ ...c, setup: localStorage.getItem('row.setup') || ${JSON.stringify(SETUP)} })) }), { status: 200 }))
       : real(url, opts);
     window.__heldLinks = 0;
     document.addEventListener('click', (e) => {
@@ -357,6 +357,15 @@ try {
   is('a second tap starts the wait again: nothing at the first tap\'s end', null, during);
   await until(() => !!document.querySelector('[role=dialog]'), 3000);
   is('...one sheet at the second\'s', 1, (await dialog())?.count);
+
+  // An address no computer would have taken is not made a button, whoever names it. The app is listed all the same.
+  const offered = () => b.evaluate(() => [document.querySelectorAll('.connect-app-row').length > 0, [...document.querySelectorAll('.connect-clients a')].map(a => a.getAttribute('href'))]);
+  for (const bad of ['javascript:window.__ran=1', 'JavaScript:window.__ran=1', 'data:text/html,x', 'http://toolbox.example.com/setup', 'https://toolbox.example.com@elsewhere.example/']) {
+    await settings(PHONE, { 'row.setup': bad });
+    is(`a setup address that is ${bad.slice(0, 40)} has no button`, [true, []], await offered());
+  }
+  await settings(PHONE, { 'row.setup': 'https://toolbox.example.com/setup?x=1' });
+  is('...and a web page that is one has it', [true, ['https://toolbox.example.com/setup?x=1']], await offered());
 
   // Spanish.
   await settings(PHONE, { ...PAIRED, 'gfw.lang': 'es' });

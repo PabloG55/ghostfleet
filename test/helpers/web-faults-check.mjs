@@ -307,9 +307,11 @@ async function unread() {
       const late = name === 'paired machines', fail = (p, s) => (hit(p, s) ? how : '');
       await play(`unread ${name} ${how}`, { size, scheme, at: late ? '#/' : at, setup: (st) => { if (!late) st.fail = fail; } }, async (o) => {
         if (late) { await sleep(1000); o.st.fail = fail; await o.b.evaluate((h) => { location.hash = h; }, at); }
-        await o.wait(() => alerts(o), 9000);
+        // Its own line, not the first one there: Settings has other reads, and on a slow runner one of theirs came first.
+        const own = (s) => [what].flat().some(w => s.includes(w));
+        await o.wait(async () => own(await alerts(o)), 9000);
         const said = await alerts(o);
-        is(`${name}, ${how === 'drop' ? 'no answer' : 'an error answered'}: it says what could not be read and why`, true, ([what].flat().some(w => said.includes(w)) && said.includes(why)) || said);
+        is(`${name}, ${how === 'drop' ? 'no answer' : 'an error answered'}: it says what could not be read and why`, true, (own(said) && said.includes(why)) || said);
         is('...with no address, status or browser\'s words', false, RAW.test(said) ? said : false);
         await o.shot(`unread-${name.replace(/[^a-z]+/gi, '-')}-${size[0]}-${scheme}`);
         // The page asks again by itself too, seconds apart: the button's read is one that comes at once.
@@ -473,8 +475,12 @@ async function settings() {
     if (size[0] >= 900) await room(size, 6, { secrets: 1500, connect: 1500, push: 200, hosts: 200 }, 'settings index', async (o) => {
       await sleep(400);
       await o.tap('.settings-index button', 'About');
-      await sleep(2200);
-      is('the index, pressed for a panel not yet drawn, lands on it when it is', true, await o.b.evaluate(() => { const p = [...document.querySelectorAll('.settings-body > section')].at(-1), r = p.getBoundingClientRect(); return getComputedStyle(p).visibility === 'visible' && r.top >= 0 && r.top < innerHeight; }));
+      // Waited for, and then still there: the reads and the smooth scroll take as long as the runner does,
+      // and a fixed 2.2 s was once not enough. A page that lands and is pushed away again is red here too.
+      const landed = () => o.b.evaluate(() => { const p = [...document.querySelectorAll('.settings-body > section')].at(-1), r = p.getBoundingClientRect(); return getComputedStyle(p).visibility === 'visible' && r.top >= 0 && r.top < innerHeight; });
+      await o.wait(landed, 9000);
+      await sleep(700);
+      is('the index, pressed for a panel not yet drawn, lands on it when it is', true, await landed());
     });
   }
 }

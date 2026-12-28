@@ -217,7 +217,7 @@ async function look(w, h) {
       const promise = () => { let keep; return [new Promise(ok => { keep = ok; }), keep]; };
 
       await open(lang, [], [1000]);
-      await now('ghosts', 8000);
+      await now('ghosts', 20000);   // what was drawn is asked, not how soon: a busy runner had drawn nothing at all after 8 s
       is(`${at}answered after 1 s: the app, and no sentence before it`, ['empty', 'ghosts'], await drew(['empty', 'ghosts']));
 
       // Good after 8 s, and the app's own first read as slow behind it.

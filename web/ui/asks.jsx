@@ -26,7 +26,7 @@
 // close it, and the focus goes back to the line. It opens by itself when the app was opened FOR it
 // (the permission push: web/src/phone.jsx calls openAsks), the one time it is certainly what the
 // owner came for.
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { useFleet } from './adapter.jsx';
 import { usePoll, toast, Modal, useStill } from './ui.jsx';
 import { PromptCard } from './session.jsx';
@@ -44,8 +44,21 @@ const whoOf = (a) => `${a.project}/${a.session}`;
 const WAIT_MS = 15_000;
 let wantOpen = false;
 const OPEN_EVENT = 'fleet-asks-open';
-// True when a page that draws them is up and has opened them: there is nowhere to go for it then.
-export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} return !wantOpen; }
+// WHO DRAWS THEM IS NOT KNOWN YET while the app reads which of the two apps this is, and what projects there are.
+// A notification tapped in that moment was sent Home as if nobody did: the request opened, and the ghost's chat it was
+// tapped in was gone. It waits where it was tapped instead, and `home` is gone to only once it is known that nothing
+// there draws it. FleetApp says when (app.jsx).
+let unsure = false, waits = false;
+export function drawsAsks(known, home) {
+  unsure = !known;
+  if (!known || !waits) return;
+  waits = false;
+  if (wantOpen) home();
+}
+// The app is down (a lock, a sign-out): what was tapped is for the next one, which opens Home.
+export const noAsks = () => { unsure = waits = false; };
+// True when there is nowhere to go for it: a page that draws them is up and has opened them, or will be known in a moment.
+export function openAsks() { wantOpen = true; try { dispatchEvent(new Event(OPEN_EVENT)); } catch {} waits = wantOpen && unsure; return !wantOpen || waits; }
 // How many sessions wait, those of the projects in `but` (a Set of names) aside.
 export const asksWaiting = (asks, but) => new Set(asks.filter(a => !but.has(a.project)).map(whoOf)).size;
 
@@ -65,7 +78,9 @@ export function Asks({ line: withLine = true, onList = null }) {
   const line = useRef(null);
   const asks = waiting((has && Array.isArray(data) ? data : []).filter(a => a && a.prompt), gone, Date.now());
   const wait = useStill(open && asks.length ? `${refused} ${asks.map(keyOf).join(' ')}` : null);
-  useEffect(() => {
+  // It listens from the moment it is on the page (a layout effect). An ordinary effect runs after the browser has painted,
+  // and a notification tapped between the two was heard by nobody: sent Home, which these are not drawn on, and lost there.
+  useLayoutEffect(() => {
     // ...and reads at once, rather than at the card's next tick.
     const f = () => { wantOpen = false; setOpen(true); reload(); };
     addEventListener(OPEN_EVENT, f);

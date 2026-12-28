@@ -223,7 +223,9 @@ export async function phoneFit({ b, is, shots = '' }) {
       await open(hash);
       await until(() => !!document.querySelector('.composer textarea')?.placeholder);
       const g = await boxAt();
-      const on = await ink('.composer textarea', g.first + 2, g.first + g.lh - 2);
+      // Drawn is what is asked, not how soon: the hint is on the element before the page has painted it.
+      let on = 0;
+      for (let i = 0; i < 30 && on <= 0; i++) { if (i) await sleep(100); on = await ink('.composer textarea', g.first + 2, g.first + g.lh - 2); }
       const below = await ink('.composer textarea', g.first + g.lh + 1, g.h - 2);
       is(`${w} ${name}: the box's hint is drawn on one line`, '1 line',
          g.typed ? 'the box is not empty' : on <= 0 ? `no hint drawn ("${g.hint}")` : below ? `${below} px of it below the first line ("${g.hint}")` : '1 line');

@@ -135,7 +135,8 @@
   font: 600 12.5px/1.2 var(--mono); color: var(--white);
   background: color-mix(in srgb, var(--gf-abyss) 86%, transparent);
   border: 1px solid color-mix(in srgb, var(--c) 38%, var(--line)); border-radius: var(--r);
-  transform: translate(-50%, calc(-100% - 7px)) scale(var(--k)); transform-origin: 50% calc(100% + 7px); }
+  transform: translate(-50%, calc(-100% - 7px)) scale(var(--k)); transform-origin: 50% calc(100% + 7px);
+  transition: opacity .2s; }
 /* the mast, and a thumb's worth of target round the flag */
 .sea-flag::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 7px; background: color-mix(in srgb, var(--c) 45%, var(--line)); }
 .sea-flag::before { content: ''; position: absolute; inset: -9px -6px; }
@@ -165,11 +166,13 @@
    wide as the cell at this zoom at most (--nw, the fleet's, at the camera's scale) and drawn only
    from NAME_S up (data-names), the scale the cell's height was measured at. A name the cell cannot
    hold ends in an ellipsis; the boat a pointer or the focus is on says its whole name, over its
-   neighbours, at any zoom. */
+   neighbours, at any zoom. They come and go with a fade, as the flags above do: a small zoom put every
+   name on the sea in one frame, and it read as more sessions appearing. */
 .sea-world .fboat-name { position: absolute; left: 50%; top: calc(100% - 3px); max-width: calc(var(--nw, 58px) * var(--s)); overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font: 500 11px/1.3 var(--mono); color: color-mix(in srgb, var(--fg) 88%, transparent);
   text-shadow: 0 1px 0 var(--gf-abyss), 0 0 3px var(--gf-abyss);
-  transform: translateX(-50%) scale(var(--k)); transform-origin: 50% 0; opacity: 0; pointer-events: none; }
+  transform: translateX(-50%) scale(var(--k)); transform-origin: 50% 0; opacity: 0; pointer-events: none;
+  transition: opacity .2s; }
 .sea-world .fboat.big .fboat-name { max-width: calc(120px * var(--s)); }
 .sea-map.near[data-names] .sea-world .fboat-name { opacity: 1; }
 .sea-map.near .sea-world .fboat:is(:hover, :focus-visible) { z-index: 2; }

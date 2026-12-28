@@ -119,6 +119,30 @@ const burst = await Promise.all(Array.from({ length: 6 }, () => get()));
 is('six reads at once all get the page', 6, burst.filter(r => r.status === 200 && (r.text || '').includes('and one more after it')).length);
 is('...from ONE run of fleet-read', 1, spawns() - s0);
 
+// ── WHAT IS SAID WHILE A TURN RUNS, THROUGH THE DAEMON ───────────────────────
+// A message sent into a running turn is filed as an attachment, and what the agent says between two
+// calls as thinking marked for the person watching. Neither reached an open chat, which then showed
+// a working session as one that had heard nothing and said nothing.
+{
+  let n = 0;
+  const at = () => new Date(Date.parse('2026-10-02T00:01:00Z') + 1000 * n++).toISOString();
+  const put = (...recs) => fs.appendFileSync(transcript, recs.map(r => JSON.stringify({ ...r, timestamp: at() }) + '\n').join(''));
+  const user = (text) => ({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: text } });
+  const mid = (prompt, kind = 'human', more = {}) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind }, ...more } });
+  const says = (text) => ({ type: 'assistant', thinkingDisplay: 'updates', message: { id: `m${n}`, role: 'assistant', content: [{ type: 'thinking', thinking: text, signature: 's' }] } });
+  const call = (id) => [{ type: 'assistant', message: { id: `m${n}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'make' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }];
+  const said = async () => ((await get()).json?.messages || []).filter(m => m.role !== 'tools').map(m => `${m.role === 'user' ? '> ' : m.progress ? '~ ' : ''}${m.text}`);
+  put(user('wire the store'), says('Reading the store first.'), ...call('c1'), mid('postgres, not sqlite'));
+  const open = await said();
+  is('a message sent mid-turn is in the page while the turn still runs, after what was said before it',
+    ['> wire the store', '~ Reading the store first.', '> postgres, not sqlite'], open.slice(-3));
+  put(says('Postgres then.'), ...call('c2'), mid('and tag it'), mid('from another agent', 'peer', { isMeta: true }), ...call('c3'),
+    { type: 'assistant', message: { id: 'mz', role: 'assistant', content: [{ type: 'text', text: 'Wired and tagged.' }] } });
+  is('...and with its answers, each in its place, once, and nobody else\'s words among them',
+    ['> wire the store', '~ Reading the store first.', '> postgres, not sqlite', '~ Postgres then.', '> and tag it', 'Wired and tagged.'], (await said()).slice(-6));
+}
+
 // ── ONE GRID PER FLEET, HOWEVER MANY ASK ─────────────────────────────────────
 // The grid here is a stand-in that writes a line each time it is run and takes 300 ms to answer,
 // so "at once" really overlaps. Two devices on the same screen are two reads of the same fleet;

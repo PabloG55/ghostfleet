@@ -556,9 +556,10 @@ const RUN = {
       await openRail(o);
       await give(o, 'check the invoice', 'acme-api');
       await o.wait(() => o.st.sent.length); await sleep(1100);
+      o.st.convo['acme-api/master'].push({ ts: now(), role: 'assistant', text: 'opening the export', progress: true });
       o.d.say('acme-api/master', 'assistant', 'the export is right');
       await o.wait(async () => (await o.one('check the invoice export'))?.replies.length, 13000);
-      is('one sent once, calmly, gets its own answer', [['the export is right'], []], [((await o.one('check the invoice export'))?.replies || []).map(r => r.text), ((await o.one('the first one'))?.replies || []).map(r => r.text)]);
+      is('one sent once, calmly, gets its own answer, and not what was said on the way to it', [['the export is right'], []], [((await o.one('check the invoice export'))?.replies || []).map(r => r.text), ((await o.one('the first one'))?.replies || []).map(r => r.text)]);
     });
   },
 
@@ -713,6 +714,16 @@ const RUN = {
         const took = (Date.now() - t0) / 1000;
         is('...a pause between two words does not end the turn, and a longer one sends it, once', [0, ['(spoken) check the tests']], [early, o.st.sent.map(x => x.prompt)]);
         is(`...after ${pause === 'manual' ? 'the long pause, 4.5 s' : 'the short one, 2.5 s'}`, true, pause === 'manual' ? (took > 4 && took < 7) || took : (took > 2 && took < 4.4) || took);
+        if (pause === 'manual') return;
+        // The session reads as ready with only a note of it on the page: the answer is a read behind.
+        const waits = () => o.until(() => /waiting/i.test(document.querySelector('.speak-state [role=status]')?.textContent || ''), null, 4000);
+        const w0 = !!(await waits());
+        o.st.convo['acme-api/docs-pass'].push({ ts: now() + 1, role: 'assistant', text: 'opening the tests', progress: true });
+        await o.until(() => document.querySelector('.chat')?.textContent.includes('opening the tests')); await sleep(1200);
+        const w1 = !!(await waits());
+        o.d.say('acme-api/docs-pass', 'assistant', 'the tests are right', now() + 2);
+        const read = !!(await o.until(() => !/waiting/i.test(document.querySelector('.speak-state [role=status]')?.textContent || ''), null, 8000));
+        is('...and what is said on the way is not read aloud as the answer: it waits, and reads the answer', [true, true, true], [w0, w1, read]);
       });
     }
     // The assistant has the button, and waits for it.

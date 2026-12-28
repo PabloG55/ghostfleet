@@ -137,7 +137,8 @@ export function createTasks(fleet, tr) {
         if (!list.length) return false;
         let changed = false;
         for (const m of messages) {
-          if (m.role !== 'assistant' || !m.text) continue;
+          // What is said on the way (fleet-read `progress`) is not an answer: each one would be read aloud.
+          if (m.role !== 'assistant' || !m.text || m.progress) continue;
           const t = [...list].sort((a, b) => a.from - b.from).filter(x => x.from <= m.ts).pop();
           if (!t || t.replies.some(r => r.ts >= m.ts)) continue;
           t.replies = [...t.replies, { ts: m.ts, text: String(m.text).slice(0, 4000) }].slice(-REPLIES);

@@ -1,0 +1,20 @@
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/ghosts
+
+
+❯ /login
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Login
+
+  Browser didn't open? Use the URL below to sign in (c to copy)
+
+https://claude.ai/oauth/authorize?aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+  Paste code here if prompted
+  >
+  ✘ That doesn't look like the full code.
+    Copy all of it, including the # in the middle.
+
+  esc to cancel

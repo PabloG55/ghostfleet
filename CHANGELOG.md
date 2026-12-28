@@ -18,6 +18,11 @@ showed on the first page. And an answer lost on the way no longer says it did no
 second tap that could answer the next question. The dialog of requests now closes with its last one, so a later
 request no longer opens it by itself.
 
+**A Yes to a request that counts down goes in.** Claude gives some requests two minutes and shows the time left. The
+time was read as part of the question, so each second it was another one, and a Yes from the phone was refused every
+time, until Claude blocked the request itself. And a notification tapped while the app is still opening shows its
+request over the page you were on; it could leave you on an empty first page.
+
 **A session that was open when you shut the computer down can be reopened.** Shutting down ends a session
 properly, which removes its status record, and `fleet-restart --reopen` then refused it: "the conversation's
 checkout () is gone", with the checkout right there. It now reads what the session left as it ended, and comes
@@ -49,6 +54,19 @@ session was asking for something at that moment, the Enter said yes to it: a `co
 could run a command nobody had read. A scheduled message now waits until you have answered, on every agent. Its
 card goes on showing it, so you can still cancel it, and the same words scheduled five times go in once. A message
 sent to codex goes to its queue, and one to opencode, agy or cursor is refused with what they ask.
+
+**The chat shows what you write to a session while it works, and what it says on the way.** Neither reached the phone
+or the browser, though the terminal showed both. A message sent in the middle of a turn waits at the end of the chat
+until the session reads it, however long the step it is on, and then stands where it was read, as in the terminal: it
+no longer disappears, shows twice or changes places. The short notes Claude writes between two steps are in the chat
+too. Its private reasoning is not: only what is marked as written for you is shown. Your own long messages no longer
+come back between two `pasted_content` tags. Scrolling up a long conversation goes on past where it used to say the
+conversation began, and no longer leaves out one of two messages from the same second. And a chat over a very long
+conversation opens faster: a read of one of 1.8 GB took 1.4 seconds and takes 0.2.
+
+What you say to a session mid-turn now counts in three other places that read only what starts a turn. A ghost learns
+from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
+open item you answered that way. And a session that changes agent takes those messages over with it.
 
 **A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
 usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
@@ -157,6 +175,10 @@ the review still counts as not reviewed until you mark it. `fleet-shots --check`
 reviewed", so whoever waits for the review reads it. And when the other computer is not updated yet and drops the
 note, the page says it was not kept, and why, where it said "Saved".
 
+**The list of reviews says where each one stands in your language.** "approved", "2 unreviewed" and "1 flagged" were
+the computer's own labels, in English on a Spanish phone too. They read "aprobado", "2 sin revisar" and "1 con
+alerta" there now, also for a review on a connected computer that is not updated yet.
+
 **A file that did not reach the computer is not lost without a word.** A message whose attached file had failed to
 upload came back after a reload with no note about it, and Send sent the words "[Image 1]". It is told now, like any
 file a reload loses. And a file you attach again stays where you put it when you leave the chat and come back; it
@@ -191,6 +213,11 @@ was open in.
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
 
+**A sign-in code Claude does not accept is said at once, and Try again works.** Connect Claude answered "code
+sent" to any code, so after a wrong or expired one you waited half a minute, and Try again then waited three
+quarters more and failed: Claude was on a screen that asks for Enter, which nobody knew. Now it says within
+about a second that the code didn't work, and Try again brings a new page to sign in on.
+
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
 nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't
@@ -211,6 +238,11 @@ names the camera, since the app does not read that one yet.
 
 **The colour you pick for a new ghost stays lit.** In its introduction the one you chose was dimmed as much as the
 ones you did not, so the row no longer said which it was.
+
+**A ghost that wants to send an email says "Send an email with Gmail".** The box read the app's own name for it aloud,
+"Use Gmail: send email", which in Spanish was half in English, and a mail command came as "Run mail". Now both say it
+as you would, on the web, in a notification and to the ghost. What only reads, lists or drafts mail does not say that it
+sends, and what it cannot tell keeps the words it had. What is asked about, and what your answer allows, is the same.
 
 **A ghost's press on a page that never stops loading no longer hangs.** On a page whose ads come and go all the
 time, one click could take up to 49 seconds on a slow computer, and nothing said why. A press now takes 18
@@ -661,6 +693,12 @@ Restart `fleet-serve` after the sync. A phone's page from before this keeps work
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no
 answer in time.
 
+**Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
+network address, computers and phones together. A server with a computer for each of seventeen people had the last
+one refused, and so could phones that share an address with others, as many do on mobile data. A computer that has
+signed in no longer counts, and phones have a number of their own: 64. Whoever has shown nothing is still held to
+16. It changes the relay only, so a relay you run yourself needs the update.
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.
@@ -687,6 +725,10 @@ terminal shows the ship exactly as before.
 turn marked the session `idle` until the turn ended, so `fleet-list` showed a working session as
 idle. A compaction now leaves the status as it found it. A running session picks this up at its
 next hook event, once the runtime is synced.
+
+**"Connect <app>" opens only an address your computer would have taken itself.** A computer refuses a script, a
+file or plain http when it writes an app's address down, but an address that came from a paired computer was made
+a button as it was. Now it is asked again before it is drawn, and one that is refused gets no button.
 
 **A connected app's sign-in switch reaches the paired machine.** An app connected to a session on
 the other machine had no sign-in switch in Settings; it could only be turned on at that machine.
@@ -715,6 +757,9 @@ the wordmark's place in the top bar. The lock screen shows the server's address 
 
 **Search on the sign-in picker.** When a connected app asks which session it may talk to, there
 is now a field above the list that filters by session or project name, project leads included.
+
+**On the sea, names come and go with a fade.** A small zoom put every session's name on the water in one frame,
+and it read as more sessions appearing.
 
 **The phone's first page is a sea.** Every project is a fleet on a night sea, its lead the big
 boat and each session a boat in the colour of what it is doing. A fleet that needs you glows,

@@ -451,8 +451,10 @@ const lead = (over = {}) => fs.writeFileSync(`${B.cards}.lead`, JSON.stringify([
 
   // A machine from before this asks as it always did, and would give it the ghosts' address.
   const slugs = (j) => (j?.ghosts || []).map(g => g.slug);
-  is('a machine that does not say it knows them is not given it, so it opens no chat that is not its own', [['amber-otter', 'quiet-tern'], true],
-     [slugs((await signed('GET', '/api/ghosts')).json).slice(0, 2), !slugs((await signed('GET', '/api/ghosts')).json).includes('notes')]);
+  // Seen once without quiet-tern, and nothing said whether the list or the folder had lost it: a miss says both.
+  const asked = slugs((await signed('GET', '/api/ghosts')).json), both2 = ['amber-otter', 'quiet-tern'].every(s => asked.includes(s));
+  is('a machine that does not say it knows them is not given it, so it opens no chat that is not its own', ['both ghosts', true],
+     [both2 ? 'both ghosts' : `listed ${asked.join(' ')}; in the folder ${fs.readdirSync(B.gh).join(' ')}; quiet-tern's file ${read(path.join(B.gh, 'quiet-tern', '.ghost.json')).length} bytes`, !asked.includes('notes')]);
 
   const hide = path.join(B.fleet, 'cf-toolbox.pair');
   fs.writeFileSync(hide, 'hide\n');

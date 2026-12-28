@@ -1,0 +1,27 @@
+⏺ Bash(cat > check.mjs <<'EOF'…)
+  ⎿  Waiting…
+
+────────────────────────────────────────────
+ Bash command
+ Run the check on the new branch
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > "$S/check.mjs" <<'EOF'
+ │ for (const r of rows)
+ │  console.log(r.name, r.ok);
+ │ EOF
+ │ node "$S/check.mjs" '{"words":true}'
+ │  "$S/data/r1.json"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Claude Code can't be sure it read this
+ │ command the way the shell will, so it
+ │ can't rule out a dangerous removal. Read
+ │ the command, and don't go ahead if you
+ │ can't tell what it does.
+ ⚠ Claude Code will automatically block
+ this request in 1:41, to avoid holding up
+ an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ tab to amend · ctrl+x r to report unwanted
+ prompt · esc to cancel

@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { request, Authenticator } from './serve-client.mjs';
+import { uriProblem } from '../../lib/connect-uri.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.env.GHOSTFLEET_CONNECT_TEST_ROOT || path.join(HERE, '../..'));
@@ -142,6 +143,21 @@ try {
     await start(h);
     const phone = await phoneOn(h);
     const k = pkce();
+
+    // ── one rule for an app's address, for who writes it down and for who opens it (lib/connect-uri.mjs) ──
+    // React Native's URL is not Node's: it leaves the scheme as it was written, and takes anything for a URL. Its answers
+    // to these were read off it. "JavaScript:" was none of the refused ones there.
+    const NODE = globalThis.URL, LIKE = class { constructor(u) { const m = /^([a-z][a-z0-9+.-]*:)?(?:\/\/)?/i.exec(u); let x = null; try { x = new NODE(u); } catch {}
+      Object.assign(this, { protocol: m[1] || '', hash: /#(.*)/.exec(u)?.[1] ? '#x' : '', username: x?.username || '', password: x?.password || '', hostname: x?.hostname || '' }); } };
+    const FINE = ['https://toolbox.example.com/setup?x=1', 'toolbox://connect/setup', 'com.example.toolbox:/setup', 'http://localhost:8080/setup', 'http://127.0.0.1/setup'];
+    const NEVER = ['javascript:alert(1)', 'JavaScript:alert(1)', 'DATA:text/html,x', 'File:///etc/hosts', 'blob:https://toolbox.example.com/1', 'about:blank', 'vbscript:x', 'http://toolbox.example.com/', 'HTTP://toolbox.example.com/',
+      'http://localhost.example.com/', 'http://localhost@toolbox.example.com/', 'https://toolbox.example.com/#x', 'https://me:pw@toolbox.example.com/', ' https://toolbox.example.com/', 'https://toolbox.example.com/a b', '/setup', 'toolbox.example.com', ''];
+    for (const [who, U] of [['the computer and the web client', NODE], ['a phone', LIKE]]) {
+      globalThis.URL = U; let taken, refused; try { taken = FINE.filter(u => uriProblem(u, 'setup')); refused = [...NEVER, undefined, null].filter(u => !uriProblem(u, 'setup')); } finally { globalThis.URL = NODE; }
+      is(`an app's address: ${who} takes these and refuses those`, [[], []], [taken, refused]);
+    }
+    let said = { status: 0, out: '' }; try { cli('fleet-connect', ['client', 'add', 'billing', '--name', 'Billing', '--redirect', REDIRECT, '--setup', 'JavaScript:alert(1)'], h.env); } catch (e) { said = { status: e.status, out: `${e.stdout}${e.stderr}` }; }
+    is('...and the command that writes one down says why not', [true, true], [said.status !== 0, /setup may not use javascript:/.test(said.out)]);
 
     // ── an app nobody registered, or a redirect nobody registered, is never sent anywhere ──
     const page = await request(h.base, 'GET', '/connect' + query(k));

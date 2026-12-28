@@ -2387,6 +2387,20 @@ if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "...and says it was interrupted"                    "interrupt" "$(jq -r 'select(.n==18) | .kind' <<< "$HCI")"
   is "...the ledger's gate, the plugin's own user message, is not read as the owner's" "present 0" \
      "$(hin 'The ghostfleet plugin sent a message:\\n\[ghostfleet ledger\]' "$HCF") $(hcnt 'ghostfleet ledger' "$HCI")"
+  # A message sent while a turn ran is a request like the others, where the turn read it. What another agent
+  # or a finished task put there is not.
+  hmid() { printf '{"type":"attachment","timestamp":"2026-10-01T10:00:0%s.000Z","attachment":{"type":"queued_command","prompt":%s,%s}}\n' "$1" "$2" "$3"; }
+  { printf '{"type":"user","timestamp":"2026-10-01T10:00:01.000Z","message":{"role":"user","content":"wire the acme-api store"}}\n'
+    printf '{"type":"assistant","timestamp":"2026-10-01T10:00:02.000Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"On it."}]}}\n'
+    hmid 3 '"postgres, not sqlite"' '"commandMode":"prompt","origin":{"kind":"human"}'
+    hmid 3 '[{"type":"text","text":"and see this"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBOR"}}]' '"commandMode":"prompt","origin":{"kind":"human"}'
+    hmid 4 '"PEER-WORDS"' '"commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}'
+    hmid 4 '"<task-notification>TASK-WORDS</task-notification>"' '"commandMode":"task-notification","origin":{"kind":"task-notification"}'
+    printf '{"type":"assistant","timestamp":"2026-10-01T10:00:05.000Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Postgres it is."}]}}\n'
+  } > "$HL/mid.jsonl"
+  is "a message sent mid-turn goes over as a request, in its place, and nobody else's words with it" \
+     "request:wire the acme-api store|reply:On it.|request:postgres, not sqlite|request:and see this [attachment not copied: image (image/png)]|reply:Postgres it is." \
+     "$(hread claude "$HL/mid.jsonl" | jq -r '"\(.kind):\(.text | gsub("\n"; " "))"' | paste -sd'|' -)"
   # The codex capture is the far side of a real switch: the Claude thread above arrived as 20
   # injected items, codex's first turn was refused for a usage limit, and its second ran
   # commands. 0.170 ends a refused turn in task_complete.error, not in an error event.
@@ -5747,6 +5761,118 @@ if command -v jq >/dev/null 2>&1; then
   rm -rf "${MR:?}"
 else
   skip "the phone's chat shows only what the owner wrote" "jq missing"
+fi
+
+group "what is said while a turn runs reaches the chat, in its place"
+# Reported from a phone: words written to a WORKING session never showed there, nor did part of
+# what it answered, while the terminal showed both. Neither is where fleet-read looked. A message
+# sent mid-turn is filed as an `attachment` ("queued_command"), not a `user` line; what the agent
+# says between two calls is a `thinking` block, and so is its private reasoning. What tells those
+# two apart is the display the request asked for, on the record as `thinkingDisplay`: with
+# "updates" a block that has text is an update, with "summarized" it can be either and is not
+# shown. So every row here has its other half: what must reach the chat, and what must not.
+#   The record stands where the turn READ it and its time is when it was SENT, so it can be older
+# than the line above it, and pages are cut by time: the rows walk every page and compare.
+# Watched red on the reader before this change (seven rows), and the rest, whose half is that
+# something does NOT show, on this reader with one rule taken out at a time.
+if command -v jq >/dev/null 2>&1; then
+  MT="$TMUX_TMPDIR/midturn"; mkdir -p "$MT/fleet" "$MT/bin"
+  MTT="$MT/t.jsonl"; : > "$MTT"
+  jq -n --arg t "$MTT" '{session_id:"mt-1", sock:"cf-scratch", slot:"toolbox", transcript:$t, ts:1}' > "$MT/fleet/mt-1.json"
+  mt() { printf '%s\n' "$1" >> "$MTT"; }
+  # $1 the second it is stamped with, $2 its record
+  mt_q() { mt '{"type":"attachment","isSidechain":false,"attachment":{"type":"queued_command","timestamp":"2026-10-01T10:00:'"$1"'.000Z",'"$2"'},"timestamp":"2026-10-01T10:00:'"$1"'.000Z"}'; }
+  mt_a() { mt '{"type":"assistant","message":{"role":"assistant","stop_reason":"'"${3:-tool_use}"'","content":['"$2"']},"timestamp":"2026-10-01T10:00:'"$1"'.000Z"'"${4:-}"'}'; }
+  mt_call() { mt_a "$1" '{"type":"tool_use","id":"'"$2"'","name":"Bash","input":{"command":"pnpm test --filter '"$2"'"}}'; mt '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"'"$2"'","content":"RESULT-DUMP"}]},"timestamp":"2026-10-01T10:00:'"$1"'.500Z"}'; }
+  mt_upd=',"thinkingDisplay":"updates"'
+  mtj() { env -u TMUX CLAUDE_FLEET_DIR="$MT/fleet" "$ROOT/bin/fleet-read" -s cf-scratch toolbox --json "$@" 2>/dev/null; }
+
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"run every suite"},"timestamp":"2026-10-01T10:00:00.000Z"}'
+  mt_a 01 '{"type":"thinking","thinking":"","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_a 02 '{"type":"thinking","thinking":"acme-api first, then the web half.","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_call 03 acme-api
+  mt_a 20 '{"type":"text","text":"acme-api is green."}'
+  mt_call 21 acme-web
+  # Sent at :12 and :12, read by the turn here: older than the two lines above.
+  mt_q 12 '"prompt":"how is it going?","commandMode":"prompt","humanTurn":true,"origin":{"kind":"human"}'
+  mt_q 12 '"prompt":[{"type":"text","text":"and this one? [Image 1: /up/a1.png]"},{"type":"image","source":{"type":"base64","data":"IMAGE-BYTES"}}],"commandMode":"prompt","origin":{"kind":"human"}'
+  mt_q 13 '"prompt":"Lead says: billing-svc too","commandMode":"prompt","origin":{"kind":"plugin","name":"ghostfleet"}'
+  mt_q 13 '"prompt":"one from before origins","commandMode":"prompt"'
+  # ...and what is filed the same way and is nobody writing to this chat.
+  mt_q 14 '"prompt":"<cross-session-message from=\"billing\">PEER-WORDS</cross-session-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"}'
+  mt_q 14 '"prompt":"PEER-BARE","commandMode":"prompt","origin":{"kind":"peer"}'
+  mt_q 14 '"prompt":"<task-notification><summary>TASK-WORDS</summary></task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}'
+  mt_q 14 '"prompt":"SHELL-WORDS","commandMode":"bash","origin":{"kind":"human"}'
+  mt '{"type":"attachment","attachment":{"type":"hook_success","content":"HOOK-WORDS"},"timestamp":"2026-10-01T10:00:22.000Z"}'
+  # Thinking with text that is not known to be an update.
+  mt_a 23 '{"type":"thinking","thinking":"REASONING-SUMMARIZED","signature":"bmFycmF0aW9u"}' tool_use ',"thinkingDisplay":"summarized"'
+  mt_a 24 '{"type":"thinking","thinking":"REASONING-UNLABELLED","signature":"bmFycmF0aW9u"}'
+  mt_a 25 '{"type":"thinking","thinking":"Two of three are green; the web half is slow.","signature":"c2ln"}' tool_use "$mt_upd"
+  mt_call 26 billing-svc
+  mt_a 30 '{"type":"text","text":"All three are green."}' end_turn
+  fr="$(mtj)"
+  mt_has() { grep -q "$1" <<< "$fr" && echo yes || echo no; }
+  is "a message sent mid-turn is the owner's, in the place it was read" \
+     "user:run every suite|assistant:acme-api first, then the web half.|tools:1 tool call|assistant:acme-api is green.|tools:1 tool call|user:how is it going?|user:and this one? [Image 1: /up/a1.png]|user:Lead says: billing-svc too|user:one from before origins|assistant:Two of three are green; the web half is slow.|tools:1 tool call|assistant:All three are green." \
+     "$(jq -r '[.messages[] | "\(.role):\(.text)"] | join("|")' <<< "$fr" 2>/dev/null)"
+  is "a picture beside its words is not sent as words"      "no"  "$(mt_has IMAGE-BYTES)"
+  is "another agent's message is not the owner's"           "no"  "$(mt_has 'PEER-')"
+  is "...nor a finished task, a shell line or a hook"       "no"  "$(mt_has 'TASK-WORDS\|SHELL-WORDS\|HOOK-WORDS\|RESULT-DUMP')"
+  is "thinking shown as a summary is never shown as said"   "no"  "$(mt_has REASONING-SUMMARIZED)"
+  is "...nor thinking that does not say what it is, whatever its signature reads" "no" "$(mt_has REASONING-UNLABELLED)"
+  is "an update is marked as one, and an answer is not"     "[true,null,true,null]" \
+     "$(jq -c '[.messages[] | select(.role=="assistant") | .progress]' <<< "$fr" 2>/dev/null)"
+  is "time never goes back down the page"                   "true" "$(jq '[.messages[].ts] | . == sort' <<< "$fr" 2>/dev/null)"
+  is "a message read by the running turn does not start a turn: the answer has all its steps" "3" \
+     "$(jq '.messages[-1].steps.n' <<< "$fr" 2>/dev/null)"
+  is "no message carries the mark it was sorted by"         "0" "$(jq '[.messages[] | select(has("mid"))] | length' <<< "$fr" 2>/dev/null)"
+
+  # EVERY PAGE, BACK TO THE START, IS THE CONVERSATION ONCE. Four of these share a second.
+  mt_walk() {                                                  # $1 = the page size; prints the texts, oldest first
+    local b="" p all='[]' i=0
+    while [ "$i" -lt 60 ]; do
+      i=$((i + 1)); p="$(mtj --limit "$1" ${b:+--before "$b"})"
+      all="$(jq -c --argjson a "$all" '[.messages[].text] + $a' <<< "$p")"
+      b="$(jq -r '.next_before // ""' <<< "$p")"; [ -n "$b" ] || break
+    done
+    printf '%s' "$all"
+  }
+  mt_whole="$(jq -c '[.messages[].text]' <<< "$fr" 2>/dev/null)"
+  for mt_n in 1 2 3 5; do
+    is "pages of $mt_n: nothing twice, nothing skipped, in order" "$mt_whole" "$(mt_walk "$mt_n")"
+  done
+  is "a page holds at least what was asked for"             "yes" "$([ "$(mtj --limit 5 | jq '.messages | length')" -ge 5 ] && echo yes || echo no)"
+  is "a cursor older than everything finds nothing, not the newest page again" "0 null" \
+     "$(mtj --before 5 | jq -r '"\(.messages | length) \(.next_before)"' 2>/dev/null)"
+
+  # WHAT THE PHONE SENDS IS A PASTE, and Claude wraps a long one.
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<pasted_content id=\"ab12\">\nfirst line\nsecond line\n</pasted_content id=\"ab12\">"},"timestamp":"2026-10-01T10:00:40.000Z"}'
+  mt_q 41 '"prompt":"<pasted_content id=\"cd34\">\na long\nmid-turn note\n</pasted_content id=\"cd34\">\n\nwhy did it print this?","commandMode":"prompt","origin":{"kind":"human"}'
+  mt '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"what is <pasted_content id=\"x\"> for?"},"timestamp":"2026-10-01T10:00:42.000Z"}'
+  is "a wrapped paste is its words, and a tag only quoted stays" \
+     '["first line\nsecond line","a long\nmid-turn note\n\nwhy did it print this?","what is <pasted_content id=\"x\"> for?"]' \
+     "$(mtj | jq -c '[.messages[-3:][].text]' 2>/dev/null)"
+
+  # THE WINDOW IS COUNTED IN WHAT MATTERS. Thirty messages and then thousands of lines that say
+  # nothing: a window of so many LINES held none of them. And whether there is more is asked of the
+  # start of the file, never by reading all of it: a wc in front of the real one says how much
+  # it was given.
+  : > "$MTT"
+  for i in $(seq 10 39); do mt '{"type":"user","message":{"role":"user","content":"note '"$i"'"},"timestamp":"2026-10-01T11:00:'"$i"'.000Z"}'; done
+  is "a short conversation is all of it"                    "false 30" "$(mtj | jq -r '"\(.window_truncated) \(.total)"' 2>/dev/null)"
+  awk 'BEGIN { for (i = 0; i < 9000; i++) print "{\"type\":\"api-request-blob\",\"blob\":\"" i "\"}" }' >> "$MTT"
+  is "a page holds twenty, however many lines say nothing after them" "20 note 39" \
+     "$(mtj | jq -r '"\(.messages | length) \(.messages[-1].text)"' 2>/dev/null)"
+  is "...and the pages above reach the start"               "30" "$(mt_walk 20 | jq 'length' 2>/dev/null)"
+  for i in $(seq 40 59); do mt '{"type":"user","message":{"role":"user","content":"note '"$i"'"},"timestamp":"2026-10-01T11:00:'"$i"'.000Z"}'; done
+  is "the newest page of a long file says there is more"    "true 20" "$(mtj --limit 10 | jq -r '"\(.window_truncated) \(.total)"' 2>/dev/null)"
+  printf '#!/bin/sh\nn=$("%s" "$@")\nprintf "%%s\\n" "$n" >> "%s/counted"\nprintf "%%s\\n" "$n"\n' "$(command -v wc)" "$MT" > "$MT/bin/wc"; chmod +x "$MT/bin/wc"
+  env -u TMUX PATH="$MT/bin:$PATH" CLAUDE_FLEET_DIR="$MT/fleet" "$ROOT/bin/fleet-read" -s cf-scratch toolbox --json --limit 10 >/dev/null 2>&1
+  is "...without counting a long file's lines"              "yes" \
+     "$(sort -n "$MT/counted" 2>/dev/null | tail -1 | awk '{ print ($1 > 0 && $1 < 9000) ? "yes" : "no: " $1 }')"
+  rm -rf "${MT:?}"
+else
+  skip "what is said while a turn runs reaches the chat" "jq missing"
 fi
 
 group "fleet-read says what each turn did: its steps on its answer, and the step it is on now"
@@ -10484,6 +10610,19 @@ if command -v node >/dev/null 2>&1; then
   # At 30 columns every one of cursor's options wraps, and the menu still ends at the ")" of
   # its decline hint — the same dialog, not a shorter one.
   is "cursor-permission: same fingerprint at 30 columns" "$(fpk cursor-permission.txt fingerprint)" "$(fpk cursor-permission-30col.txt fingerprint)"
+  # NOR IS THE TIME IT HAS LEFT. Claude counts down in a dialog it will not wait for ever on, and each second was another
+  # question: a Yes from the phone was refused every time, until Claude blocked the request itself.
+  for w in 80 44; do
+    f=claude-permission-countdown-${w}col.txt
+    cdn() { sed -E "$1" "$ROOT/test/fixtures/$f" | node "$PD" --fingerprint 2>/dev/null | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8"))?.fingerprint||"none")'; }
+    is "counting down, $w columns: the same prompt a second later, in its last seconds, and before it counts" "1 permission" \
+       "$(for e in '' 's/1:41/1:40/' 's/1:41/0:09/' '/automatically block/,/session$/d'; do cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ') $(fpk "$f" kind)"
+    is "...and another command, or another reason, is still another prompt" "3" \
+       "$(for e in '' 's/r1\.json/r2.json/' 's/dangerous removal/dangerous reset/'; do cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ')"
+  done
+  # Only Claude's whole sentence is left out: a command that says part of it is read to its last word.
+  is "...as is a command that says something like it" "2" "$(for e in 's/words":true/words": "will block this request in 1:41"/' 's/words":true/words": "will block this request in 1:40"/'; do
+     f=claude-permission-countdown-80col.txt; cdn "$e"; echo; done | sort -u | wc -l | tr -d ' ')"
   # ...and different prompts are different.
   is "two permission dialogs differ"          "no" "$([ "$(fpk claude-permission-bash.txt fingerprint)" = "$(fpk claude-permission-dialog-sgr.txt fingerprint)" ] && echo yes || echo no)"
   is "trust and update prompts differ"        "no" "$([ "$(fpk codex-trust-folder.txt fingerprint)" = "$(fpk codex-update.txt fingerprint)" ] && echo yes || echo no)"
@@ -10533,6 +10672,12 @@ SH
   # --expect does not bypass the approval boundary: a matching fingerprint is not a yes
   ex_pane e5 claude-permission-bash.txt
   is "a matching fingerprint is still not a yes" "1" "$(exa --expect "$FP_DLG" e5 1 | grep -c 'rc=3' || true)"
+  # A dialog that has counted down since the phone drew it is the one it drew: its Yes goes in.
+  sed 's/1:41/1:32/' "$ROOT/test/fixtures/claude-permission-countdown-80col.txt" > "$EX/later.txt"
+  tmux -L cfansexp new-session -d -s e7 -x 80 -y 40 "$EX/replay.sh $EX/later.txt" 2>/dev/null
+  for _ in $(seq 1 60); do tmux -L cfansexp capture-pane -p -t e7 2>/dev/null | grep -c 'in 1:32' > "$EX/up"; [ "$(cat "$EX/up")" -ge 1 ] && break; sleep 0.1; done
+  is "a dialog nine seconds on takes the phone's Yes" "1" "$(exa --expect "$(fpf claude-permission-countdown-80col.txt)" --human-approved --no-enter e7 1 | grep -c 'rc=0' || true)"
+  is "...and it reaches it"                   "1" "$(ex_pane_has e7 'ANSWERED \[1\]')"
   # without --expect, the CLI answers as it always has
   ex_pane e6 codex-update.txt
   is "no --expect: the CLI is unchanged"      "1" "$(exa e6 2 | grep -c 'rc=0' || true)"
@@ -24044,6 +24189,8 @@ const at = h => new Date(T + h * H).toISOString()
 const user = (h, content, origin, extra = {}) => ({ type: 'user', timestamp: at(h), ...(origin ? { origin } : {}), message: { role: 'user', content }, ...extra })
 const said = (h, text) => ({ type: 'assistant', timestamp: at(h), message: { role: 'assistant', content: [{ type: 'text', text }] } })
 const human = { kind: 'human' }, relay = { kind: 'plugin', name: 'ghostfleet', asUser: true }
+// One sent while a turn ran, as Claude Code files it (lib/midturn.mjs).
+const mid = (h, prompt, origin, more = {}) => ({ type: 'attachment', timestamp: at(h), attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin, timestamp: at(h), ...more } })
 const tx = [
   said(0, ASKED),
   user(1, 'use postgres for the webhook log, it is already backed up', human),
@@ -24054,7 +24201,9 @@ const tx = [
   user(2.5, 'From the owner, relayed by the toolbox master: keep the webhook log for 30 days', relay),
   user(2.6, '[fleet] billing-svc finished: keep the webhook log for 30 days is wired', human),
   user(3, '[telegram] ya está, rotated the staging key', relay),
-  user(3.5, 'also tag the acme-api release', human),
+  mid(3.4, 'keep the webhook log for 30 days', { kind: 'peer' }, { isMeta: true }),
+  mid(3.4, 'keep the webhook log for 30 days', human, { commandMode: 'bash' }),
+  mid(3.5, 'also tag the acme-api release', human),
 ]
 const lines = tx.map(e => JSON.stringify(e)).join('\n') + '\n'
 for (const id of ['sw-1', 'sw-2']) fs.writeFileSync(`${dir}/conf/projects/-work-acme-api/${id}.jsonl`, lines)
@@ -24080,7 +24229,7 @@ NODE
   is "a dry run changes nothing in the ledger and keeps its plan beside it" "same plan" "$swsame $swplan"
   # what the judge is shown: the person's typed words and their phone's, never a relay of them,
   # a worker's report, a tool's output, the harness's own, or a brief the ledger recorded as one
-  is "the judge is shown the person's typed and phone messages, the phone's mark taken off" \
+  is "the judge is shown the person's typed and phone messages, the phone's mark taken off, and what they said mid-turn" \
      "yyy" "$(for s in 'use postgres for the webhook log, it is already backed up' 'ya está, rotated the staging key' 'also tag the acme-api release'; do grep -qxF -- "$s" <<< "$swp" && printf y || printf n; done)"
   is "...and never a relay, a [fleet] report, a tool result, a meta entry, or a delivery the ledger recorded as the lead's" \
      "0" "$(grep -cE '^keep the webhook log for 30 days$|the lead says|relayed by|\[fleet\]|\[telegram\]' <<< "$swp" || true)"
@@ -29214,7 +29363,9 @@ if command -v caffeinate >/dev/null 2>&1 || command -v systemd-inhibit >/dev/nul
   i=0; while [ "$i" -lt 40 ] && ! grep -q 'awake:' "$SV/log.awakeoff" 2>/dev/null; do i=$((i+1)); sleep 0.2; done
   is "CLAUDE_FLEET_AWAKE=off holds none" "0" \
      "$( (pgrep -f "caffeinate .*-w $bpid" >/dev/null 2>&1 || pgrep -f "systemd-inhibit .*awake-$bpid " >/dev/null 2>&1) && echo 1 || echo 0)"
-  kill $bpid 2>/dev/null
+  # Not a bare kill: the next group starts its daemon on this very port, at once, and one that was not yet
+  # gone left it with EADDRINUSE and a red about web/ (seen once on a CI runner).
+  serve_stop
 else
   skip "fleet-serve inhibitor" "no caffeinate or systemd-inhibit on this platform"
 fi
@@ -31796,6 +31947,7 @@ rm -rf "${CSS_D:?}"
 # says of each title of Claude's what will happen, and names any capture whose title it does not know;
 # says what follows from the answers that are one question's own, under that question only, and names those still in
 # Claude's words;
+# says where a review stands in both languages, for every label the computer can give, and shows no other as its own;
 # and which app opens with nobody asked (the default, a choice, and a read that says nothing).
 # plain-words-browser.mjs draws it: a new install opens on Ghosts, and so does the demo, whose fleet has
 # projects and so has the way to them at the foot of the menu; the permission card has no key hint and a tap is taken, Connect a phone's missing reason is a sentence with the
@@ -31808,7 +31960,7 @@ is "plain-words-check ran" "0" "$rc"
 # A count and, when short, the helper's own words: "no" says nothing about a missing chrome, a path
 # or a crash, and this row once failed on a threshold nobody had counted (23 rows, wanted 25).
 pw_n="$(grep -c "$US" "$PW_D/rows" || true)"
-is "...and produced its rows (exactly what it prints: 79)" "yes" "$([ "${pw_n:-0}" -ge 79 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
+is "...and produced its rows (exactly what it prints: 83)" "yes" "$([ "${pw_n:-0}" -ge 83 ] && echo yes || echo "no: ${pw_n:-0} rows; $(head -c 300 "$PW_D/err" | tr '\n' ' ')")"
 while IFS=$'\x1f' read -r label want got; do
   [ -z "$label" ] || is "$label" "$want" "$got"
 done < "$PW_D/rows"
@@ -32653,7 +32805,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   : > "$OD/log/web-nav"
   "${OD_ENV[@]}" FLEET_MOD_RELOAD_WAIT=2 HOME="$OD/home" "$ROOT/bin/fleet-mod" reload --only cf-acme-api --apply > "$OD/rl" 2>&1
   is "the auto-reload leaves it alone"            "no key · running" "$(od_keys api-fix)"
-  is "...and still types into the idle one"       "RAN /reload-plugins" "$(grep '^RAN' "$OD/log/web-nav" || grep web-nav "$OD/rl" || cat "$OD/rl")"
+  is "...and still types into the idle one"       "RAN /reload-plugins" "$(grep '^RAN' "$OD/log/web-nav" || { grep web-nav "$OD/rl" || cat "$OD/rl"; echo "its screen now:"; tmux -L cf-acme-api capture-pane -p -t web-nav 2>&1 | grep . | tail -12; })"
 
   # WHAT EACH SCREEN CALLS IT. web-nav is idle and rate-limit quotes the dialog: both stay ready.
   # onboarding is on the second screen.
@@ -40677,6 +40829,31 @@ else
   skip "an open chat converges" "node missing"
 fi
 
+# ── what is written to a session while it works stands in its chat, once and in its place ──
+# The other half of the reader's group ("what is said while a turn runs reaches the chat, in its place"): the page
+# draws a sent message itself until the reader has it, and three things there took it off the screen or moved it. It
+# was tied to the last row the page held when the server took it, which in a working session is a run of tool calls,
+# and a tools row never drew what was tied to it: the words were gone at the next thing the agent said. It was dropped
+# two minutes after the tap, in the middle of a step longer than that. And one from the session's queue was forgotten
+# while it was still there, so it was on screen twice, or gone for a read, as the queue let it go.
+#   Real reader, real client, a transcript written a line at a time. 13 of the 31 rows were red on the client before
+# this and 7 on the reader before it; the matching rows that were right already, on outbox.js with one rule taken out.
+group "phone client: a message sent mid-turn is in the chat once, from the tap to the answer"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  CMC="$(mktemp -d "$TEST_RUNS.$$.chatmid.XXXXXX")"
+  node "$ROOT/test/helpers/chat-midturn-check.mjs" > "$CMC/out" 2> "$CMC/err"
+  is "chat-midturn-check ran"           "0" "$?"
+  is "...without complaining"           ""  "$(head -2 "$CMC/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its checks"       "yes" "$([ "$(wc -l < "$CMC/out")" -ge "$(grep -q '^#SKIP' "$CMC/out" && echo 19 || echo 31)" ] && echo yes || echo "no: $(wc -l < "$CMC/out") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
+    is "$name" "$want" "$got"
+  done < "$CMC/out"
+  rm -rf "${CMC:?}"
+else
+  skip "a message sent mid-turn is in the chat once" "node or jq missing"
+fi
+
 # ── a request reaches a session once, and the assistant leaves the page alone ────────────
 # Nine faults that were read in the code and then seen in the real client, against a server that
 # counts what ARRIVES: a place tapped twice sent its request twice; a request, a message and a
@@ -40808,13 +40985,19 @@ fi
 # one run of four by chance, and in every one with the news held back.
 # At a phone's width, a notification tapped with the menu open, which lies over every dialog: red before in Ghosts and in
 # the whole app.
+# And a notification tapped while the app is still opening, with the list of projects or the word on which app it is not in
+# yet: the page took "not known" for "none of this is yours" and left the ghost's chat for a Home with nothing on it. It
+# stays where it is until both are in. Found by a slow runner; here each read is held, so it is red in every run.
+# And one tapped between the change that puts the dialog on the page and the paint after it, where the dialog did not
+# listen yet: the chat was left for the list of ghosts, and nothing opened. Red three times on a runner under another
+# row's name; here the tap comes from inside that change, so it is red in every run on a client that listens late.
 group "Ghosts: a session's request, a link into a project and how many wait reach whoever has projects"
 if command -v node >/dev/null 2>&1; then
   FFG="$(mktemp -d "$TEST_RUNS.$$.fromghosts.XXXXXX")"
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 85 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 102 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"
@@ -43061,15 +43244,19 @@ else
   # Enter on the asleep card must produce the choice its consumer acts on. This is the
   # half that lives in the grid; the wake itself is bin/ghostfleet's and is driven below.
   # THE DIGIT. `2` is the jump key printed on the card itself.
-  tmux -L cfasleep send-keys -t _grid '2' 2>/dev/null; sleep 2
-  is "the digit on an asleep card emits its attach"  "yes" \
-     "$(grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null && echo yes || echo no)"
+  # WAITED FOR, AND SAID WHOLE. Two seconds were red once on a runner where the answer takes a tenth of one, and "no"
+  # said neither whether the grid was still up nor what it had chosen instead.
+  chose() { local n=0
+    until [ -s "$AS/choice" ] || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n+1)); done
+    if grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null; then echo yes
+    else echo "no: chose '$(tr '\037' '|' < "$AS/choice" 2>/dev/null)', on screen $(tmux -L cfasleep capture-pane -p -t _grid 2>/dev/null | grep -v '^ *$' | tail -2 | tr -s ' \n' ' ')"; fi; }
+  tmux -L cfasleep send-keys -t _grid '2' 2>/dev/null
+  is "the digit on an asleep card emits its attach"  "yes" "$(chose)"
   # ...AND ENTER, which is the key the report was about. Right moves onto the card first.
   drew2="$(ascr)"
   tmux -L cfasleep send-keys -t _grid Right 2>/dev/null; sleep 1
-  tmux -L cfasleep send-keys -t _grid Enter 2>/dev/null; sleep 2
-  is "Enter on an asleep card emits its attach"      "yes" \
-     "$(grep -q "attach.*api-fix" "$AS/choice" 2>/dev/null && echo yes || echo no)"
+  tmux -L cfasleep send-keys -t _grid Enter 2>/dev/null
+  is "Enter on an asleep card emits its attach"      "yes" "$(chose)"
   is "...and the card it drew was still the asleep one" "yes" \
      "$(grep -q '☾ asleep' <<<"$drew2" && echo yes || echo no)"
   tmux -L cfasleep kill-server 2>/dev/null
@@ -49402,6 +49589,30 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GGC"
 else
   skip "Ghosts: case, links, the store's key and a debugging port" "node missing"
+fi
+
+# ── Ghosts: an email is asked for as one ──
+# test/helpers/ghost-mail-words-check.mjs: what the guard makes of a mail command and of an app's tool, and the
+# sentence that comes of it in lib/ghosts-model.mjs and, lifted, in web/ui/ghosts.jsx, in both languages. Both ways:
+# what sends an email says so; what reads, lists, drafts, cancels, does more than send, or sends something else does
+# not. And what the guard decides is the same with the mark as without it: the verdict, the reasons, what an Always
+# keeps and covers, and that the box holds no address and no subject. Watched red, one break at a time: any word taken
+# after `send` (1), or before it (1), no word of mail asked for (1), every mail command said to send (4), none (4), an
+# address enough whatever stands beside it (1), the mark lost on the way to the box (4), a loop split in two (1) or
+# said by its first turn (1), the page's old words (2), no Spanish (1), and a mail that sends held for more (4).
+group "Ghosts: a call that sends an email is asked for in those words, one that only reads or drafts is not, and the guard decides as before"
+if command -v node >/dev/null 2>&1; then
+  GMW="$(mktemp -d "$TEST_RUNS.$$.gmw.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-mail-words-check.mjs" > "$GMW/rows" 2> "$GMW/err"
+  is "mail words helper exits cleanly" "0" "$?"
+  is "mail words helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GMW/rows")" -ge 12 ] && echo yes || echo "no: $(wc -l < "$GMW/rows") rows, $(tail -3 "$GMW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GMW/rows"
+  rm -rf "$GMW"
+else
+  skip "Ghosts: an email is asked for as one" "node missing"
 fi
 
 # ── Ghosts: the leak test ──
