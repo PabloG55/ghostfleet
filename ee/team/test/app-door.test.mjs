@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { createAppDoor } from '../server/app-door.mjs';
-import { spacesServer, filesUnder } from './helpers/spaces-rig.mjs';
+import { spacesServer, atEnd, filesUnder } from './helpers/spaces-rig.mjs';
 import { createDoor, listen } from '../../relay/door.mjs';
 import * as RS from '../../relay/store.mjs';
 import { parseJoinCode } from '../../../lib/relay/join-code.mjs';
@@ -28,7 +28,8 @@ async function rig(t, { env = {}, root = null, door = true } = {}) {
   const openDoor = async () => { srv = createDoor({ data: relay, url: RELAY, client: 'https://connect.acme.example', token: TOKEN }); await listen(srv, sock); };
   const shutDoor = () => new Promise((r) => { if (!srv) return r(); srv.close(r); srv.closeAllConnections(); srv = null; });
   if (door) await openDoor();
-  if (!root) t.after(async () => { await shutDoor(); fs.rmSync(base, { recursive: true, force: true }); }); else t.after(shutDoor);
+  if (!root) atEnd(t, () => fs.rmSync(base, { recursive: true, force: true }));
+  atEnd(t, shutDoor);
   const s = await spacesServer(t, { root: base, env: { GFW_RELAY_SOCKET: sock, GFW_RELAY_TOKEN_FILE: tok, TEST_RELAY_FILE: file, ...env } });
   const gate = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const write = (g) => { fs.writeFileSync(`${file}.t`, JSON.stringify(g)); fs.renameSync(`${file}.t`, file); };
@@ -467,6 +468,13 @@ test('a link that was to be opened again when the server stopped is opened when 
   r.child.kill('SIGTERM'); await new Promise((x) => r.child.once('exit', x));
   const again = await rig(t, { root: r.base });
   await again.until('the link to be open', () => !held(again));
+});
+test('what a row leaves is taken away backwards, and one step that fails keeps no other from running', async () => {
+  const hooks = [], did = [], t = { after: (f) => hooks.push(f) };
+  atEnd(t, () => did.push('folder')); atEnd(t, () => { did.push('server'); throw new Error('no'); }); atEnd(t, () => did.push('door'));
+  assert.equal(hooks.length, 1);
+  await assert.rejects(hooks[0](), /^Error: no$/);
+  assert.deepEqual(did, ['door', 'server', 'folder']);
 });
 test('a new phone with a code from Settings: what the old one let in goes with it, but for the browser that asked', async (t) => {
   const r = await rig(t), a = claimOf(), b = claimOf();

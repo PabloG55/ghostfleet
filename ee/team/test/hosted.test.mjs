@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spacesServer, seated, filesUnder } from './helpers/spaces-rig.mjs';
+import { spacesServer, atEnd, seated, filesUnder } from './helpers/spaces-rig.mjs';
 import { authenticator } from './helpers/webauthn-soft.mjs';
 import en from '../shared/i18n/en.js';
 import es from '../shared/i18n/es.js';
@@ -202,7 +202,7 @@ test('the only admin cannot delete themselves, and a space that will not go keep
 
 for (const on of [true, false]) test(`what people did is kept ${on ? '30 days on a hosted server' : 'on a company\'s'}`, async (t) => {
   const base = fs.mkdtempSync('/tmp/gfw-act-'), dir = path.join(base, 'data', 'real'), now = Math.floor(Date.now() / 1000);
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  atEnd(t, () => fs.rmSync(base, { recursive: true, force: true }));
   fs.mkdirSync(dir, { recursive: true });
   const inv = (id, days) => ({ id, hash: 'h', name: id, role: 'member', by: 'console', created: 0, expires: now - days * DAY / 1000, used: null, revoked: false });
   fs.writeFileSync(path.join(dir, 'invites.json'), JSON.stringify({ invites: [inv('old', 31), inv('new', 29)] }));

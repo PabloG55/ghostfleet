@@ -16,6 +16,23 @@ const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 
 // `preload: false` runs the REAL spaces.mjs, which then talks to whatever provisioner socket `env`
 // names (GFW_PROVISIONER_SOCKET, GFW_PROVISIONER_TOKEN_FILE): the relay's own end-to-end rows.
+// What a row leaves is taken away backwards: what was opened last goes first, and one step that fails does
+// not keep the others from running. node runs `t.after` in the order it was written, and stops at the first
+// that throws. A folder was removed while a server that came later still wrote into it, so that server's
+// door stayed open, and a file with one red row in it never ended.
+const ends = new WeakMap();
+export function atEnd(t, step) {
+  if (!ends.has(t)) {
+    const steps = []; ends.set(t, steps);
+    t.after(async () => {
+      let bad = null;
+      while (steps.length) { try { await steps.pop()(); } catch (e) { bad ||= e; } }
+      if (bad) throw bad;
+    });
+  }
+  ends.get(t).push(step);
+}
+
 export async function spacesServer(t, { origin = 'https://ghosts.acme.example', env = {}, root: given = null, preload = true } = {}) {
   const root = given || fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-spaces-'));
   const data = path.join(root, 'data'), home = path.join(root, 'home');
@@ -30,7 +47,7 @@ export async function spacesServer(t, { origin = 'https://ghosts.acme.example', 
   const child = spawn(process.execPath, ['--import', here('./port-preload.mjs'), ...(preload ? ['--import', here('./spaces-preload.mjs')] : []), here('../../server/index.mjs'), '--port', '0'],
     { env: baseEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });
-  t.after(async () => {
+  atEnd(t, async () => {
     if (child.exitCode === null && child.signalCode === null) { const ended = once(child, 'exit'); child.kill('SIGTERM'); await ended; }
     if (!given) fs.rmSync(root, { recursive: true, force: true });
   });
