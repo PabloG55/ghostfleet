@@ -79,19 +79,31 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
         if (p === '/gate/login/status') return { status: 200, json: await l.status() };
       }
       if (p.startsWith('/gate/relay') && process.env.TEST_RELAY_FILE) {
-        const file = process.env.TEST_RELAY_FILE, now = sec();
-        const db = JSON.parse(fs.readFileSync(file, 'utf8')), r = db[id] || (db[id] = { joined: false, machine: null, up: false, phones: [], links: [] });
-        // Whole or not at all: the rows read it while this server writes it.
-        const done = (status, json) => { fs.writeFileSync(`${file}.s`, JSON.stringify(db)); fs.renameSync(`${file}.s`, file); return { status, json }; };
-        if (r.silent) return { status: 502, json: null };
-        if (p === '/gate/relay') return done(200, { joined: r.joined, machine: r.machine, up: r.up, phones: r.phones });
+        const file = process.env.TEST_RELAY_FILE, read = () => fs.readFileSync(file, 'utf8');
+        const blank = () => ({ joined: false, machine: null, up: false, phones: [], links: [] }), r = JSON.parse(read())[id] || blank();
+        const say = (status, json) => ({ status, json });
+        // Only a change is written, onto what the file says at that moment, and whole or not at all: the rows read it and
+        // change it from a process of their own. When every answer wrote back what it had read, a plain question lost
+        // a row's change made in between: a space that was let go stayed stuck for good, in 1 of 42 runs.
+        const change = (fn) => {
+          for (;;) {
+            const was = read(), db = JSON.parse(was), got = fn(db[id] ||= blank());
+            fs.writeFileSync(`${file}.s`, JSON.stringify(db));
+            if (read() === was) { fs.renameSync(`${file}.s`, file); return got; }
+          }
+        };
+        if (r.silent) return say(502, null);
+        if (p === '/gate/relay') return say(200, { joined: r.joined, machine: r.machine, up: r.up, phones: r.phones });
         if (p === '/gate/relay/join') {
-          if (r.refuse) return done(r.refuse, { ok: false, why: 'relay' });
-          return done(200, Object.assign(r, { joined: true, machine: `m-${id}`.padEnd(22, '0'), up: !r.slow, joinedWith: body.code }) && { joined: true, machine: r.machine });
+          if (r.refuse) return say(r.refuse, { ok: false, why: 'relay' });
+          return say(200, change((x) => { Object.assign(x, { joined: true, machine: `m-${id}`.padEnd(22, '0'), up: !x.slow, joinedWith: body.code }); return { joined: true, machine: x.machine }; }));
         }
-        if (!r.joined) return done(409, { ok: false, why: 'not-joined' });
-        if (p === '/gate/relay/pair') { const link = `https://connect.acme.example/#${id}-${r.links.length + 1}`; r.links.push({ link, name: body.name }); return done(200, { link, expires_at: now + 300 }); }
-        if (p === '/gate/relay/revoke') { if (r.stuck) return done(500, { ok: false }); r.phones = r.phones.filter((x) => x.id !== body.id); (r.out ||= []).push(body.id); return done(200, { ok: true }); }
+        if (!r.joined) return say(409, { ok: false, why: 'not-joined' });
+        if (p === '/gate/relay/pair') return say(200, change((x) => { const link = `https://connect.acme.example/#${id}-${x.links.length + 1}`; x.links.push({ link, name: body.name }); return { link, expires_at: sec() + 300 }; }));
+        if (p === '/gate/relay/revoke') {
+          if (r.stuck) return say(500, { ok: false });
+          return say(200, change((x) => { x.phones = x.phones.filter((y) => y.id !== body.id); (x.out ||= []).push(body.id); return { ok: true }; }));
+        }
       }
       return { status: 404, json: { ok: false } };
     },
