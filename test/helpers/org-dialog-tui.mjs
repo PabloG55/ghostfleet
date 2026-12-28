@@ -14,6 +14,8 @@
 // WITH A CAPTURE OF THE QUESTION ABOUT THE DEFAULT MODE (claude-auto-default-*col.txt) it does what
 // Claude Code 2.1.354 was measured doing there: Enter takes the highlighted row, which starts on Yes; Escape
 // is the No; a paste, and the Enter after it, do nothing; any other key puts the question away unanswered.
+// WITH ONE OF ITS CONSENT TO RUN WITHOUT ASKING FIRST (claude-bypass-consent-*.txt) a paste does nothing and
+// the Enter after it does: it takes the highlighted "No, exit", which ends the session, as Escape does.
 //
 // The log has one line per key: PASTE <text>, ENTER, ESC, UP, DOWN, KEY <c>; and what they came to:
 // QUIT when the session ended, CHOSE <row>, RAN <prompt>.
@@ -21,7 +23,7 @@ import fs from 'node:fs';
 const [log, mode, fixture] = process.argv.slice(2);
 const note = (s) => fs.appendFileSync(log, `${s}\n`);
 const text = fs.readFileSync(fixture, 'utf8').replace(/\n+$/, '').split('\n');
-const ROW = /^\s*(?:❯\s+)?(?:Exit Claude Code$|Change login$|Copy to |Continue, and|Continue$|Go Back$|Yes, set auto mode as|No, keep manual mode$)/;
+const ROW = /^\s*(?:❯\s+)?(?:Exit Claude Code$|Change login$|Copy to |Continue, and|Continue$|Go Back$|Yes, set auto mode as|No, keep manual mode$|No, exit$|Yes, I accept$)/;
 const asks = text.some(l => /No, keep manual mode/.test(l));
 const width = process.stdout.columns || 80;
 const say = (lines) => process.stdout.write('\x1b[2J\x1b[H' + lines.join('\r\n'));
@@ -50,7 +52,7 @@ process.stdin.on('data', (b) => {
       note('ENTER');
       const row = text[rows[sel]].replace(/^[\s❯]+/, '');
       if (up && asks && pasted) pasted = false;
-      else if (up) { if (row === 'Exit Claude Code') quit(row); note(`CHOSE ${row}`); up = false; }
+      else if (up) { if (row === 'Exit Claude Code' || row === 'No, exit') quit(row); note(`CHOSE ${row}`); up = false; }
       else if (mode === 'enter') up = true;
       else if (typed) { note(`RAN ${typed}`); typed = ''; }
     } else if (/^\x1b[[O]A$/.test(k)) { note('UP'); sel = Math.max(0, sel - 1); }

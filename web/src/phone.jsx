@@ -140,9 +140,13 @@ function Root() {
     lc.drop();
     unbind();
     setLocked(true);
+    // Pointed at another server (adapter.js choose): its answer is waited for as a launch waits for its own.
+    if (!api.known() && !wait.open) { wait.open = wait.moved = true; redraw(); askIn(false); }
   };
   const fleet = useMemo(() => phoneAdapter({ lock, go, place: () => null }), [ver]);
   const [late, setLate] = useState(false);
+  const [, bump] = useState(0);
+  const redraw = () => bump((n) => n + 1);
   const modeLate = useModeLate();
 
   // §5: a passkey whenever there is no live session. The token dies after 15 minutes without a
@@ -151,6 +155,7 @@ function Root() {
     let hidByCeremony = false;
     const vis = () => {
       if (document.hidden) { hidByCeremony = pk.busy(); return; }   // the Face ID sheet hides the page too
+      api.askNow();                          // what was out when the phone went to sleep may never be answered
       if (!hidByCeremony) pk.arm();
       hidByCeremony = false;
       if (!api.haveAccess()) { if (!locked) lock(); else if (!asking) tryAuto(); }
@@ -171,37 +176,49 @@ function Root() {
     if (!api.localTrusted()) pk.prepareFresh().catch(() => {});
   };
   const tryAuto = () => {
-    if (document.hidden) return;
+    if (document.hidden || !api.known()) return;       // its one attempt is kept for when there is a server to sign in to
     pk.autoUnlock().then((r) => { if (r === 'ok') landed(); }).catch(() => {});
   };
   // A reload of this same page process can still have its session (the app took a new client):
   // that goes back to where it was. A cold launch has none and gets one automatic attempt.
-  //   NO ANSWER IS NOT "SIGNED OUT". That question has no time limit, and a slow computer left a grey line for as long
-  // as it hung. Past a few seconds the page says the computer isn't answering (ui/late.jsx), and that is all that changes:
-  // the sign-in is kept as it is, no face is asked for, and the answer still counts by what it says whenever it comes,
-  // the first one of however many tries. One that ends with no answer once that is said is asked again by itself.
-  const wait = useRef({ open: true, late: false }).current;
-  const askIn = (again) => api.ready().then(() => api.localTrusted() ? 'ok' : pk.resume()).then((r) => {
+  //   NO ANSWER IS NOT "SIGNED OUT", and no answer to the question before it, is there a fleet here at all (api.js found),
+  // is not "no". Neither has a time limit, and a slow computer left a grey line for as long as it hung, or was taken for
+  // a page of demo data. Past a few seconds the page says the computer isn't answering (ui/late.jsx), and that is all
+  // that changes: the sign-in is kept as it is, no face is asked for, and the answer still counts by what it says whenever
+  // it comes, the first one of however many tries. One that ends with no answer is asked again by itself.
+  const wait = useRef({ open: true, late: false, moved: false }).current;
+  const askIn = (again) => api.found().then(() => api.localTrusted() ? 'ok' : pk.resume()).then((r) => {
     if (!wait.open) return;
     if (r === 'offline' && wait.late) { if (again) later(() => askIn(true)); return; }
     wait.open = false;
-    if (r === 'ok') { if (wait.late) modeLateAlready(); linkPlace = true; landed(); return; }
-    setAsking(false);
+    if (r === 'ok') { if (wait.late) modeLateAlready(); if (!wait.moved) linkPlace = true; landed(); return; }
+    setAsking(false); redraw();
     if (r !== 'offline') tryAuto();
-  }).catch(() => { if (wait.open) { wait.open = false; setAsking(false); } });
+  }).catch(() => { if (wait.open) { wait.open = false; setAsking(false); redraw(); } });
   useEffect(() => {
     pk.arm();
     askIn(true);
-    if (asking) later(() => { if (wait.open) { wait.late = true; setLate(true); } });
+    const back = () => { api.askNow(); };
+    addEventListener('online', back);
+    return () => removeEventListener('online', back);
   }, []);
+  const waiting = locked && (asking || !api.known());
+  useEffect(() => {
+    if (!waiting) return;
+    wait.late = false;
+    const id = later(() => { wait.late = true; setLate(true); });
+    return () => { clearTimeout(id); setLate(false); };
+  }, [waiting]);
 
   // The card is one element through both waits, this one and the app's own first read (ui/mode.jsx): drawn anew it would
-  // put its ship back, drop the focus on Try again and be read out twice.
+  // put its ship back, drop the focus on Try again and be read out twice. Whoever holds no sign-in has the lock's card up,
+  // which says it too: where the app is talking to, and the way to another computer, are on that one.
   const card = locked ? asking && late : modeLate;
+  const askAgain = () => (!locked ? askModeAgain(fleet) : api.known() ? askIn(false) : api.askNow());
   return <>
-    {card ? <LateGate name="ghostfleet" sub={t('lock.tagline')} ask={() => locked ? askIn(false) : askModeAgain(fleet)} /> : null}
+    {card ? <LateGate name="ghostfleet" sub={t('lock.tagline')} ask={askAgain} /> : null}
     {!locked ? <FleetProvider adapter={fleet}><Phone key={ver} /></FleetProvider>
-      : !asking ? <><Lock onIn={landed} connection={fleet.settings.connection} /><Toasts /></>
+      : !asking ? <><Lock onIn={landed} connection={fleet.settings.connection} late={late} ask={askAgain} /><Toasts /></>
       : card ? null : <div class="auth" aria-busy="true"><SkelLine /></div>}
   </>;
 }

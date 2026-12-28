@@ -26,7 +26,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useContext } from 'preact
 import { useFleet } from './adapter.jsx';
 import { SessionView, Said } from './session.jsx';
 import { Ship } from './fleet.jsx';
-import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, useStill, toast, ago, STATUS } from './ui.jsx';
+import { Btn, Modal, Confirm, SendBtn, Markdown, usePoll, useStill, forgetRequest, toast, ago, STATUS } from './ui.jsx';
 import { notRead, whyRead } from './why.js';
 import { Unread } from './unread.jsx';
 import { MenuOpen, hostGroups } from './shell.jsx';
@@ -43,7 +43,7 @@ import { claudeSignin } from './claude-signin.jsx';
 import { useBrowserSetting, useBrowserView, withSites, smsReturn, takeHeld } from './ghost-logins.jsx';
 import { usePasskeySetup } from './passkey-setup.jsx';
 import { FromSession, LinkedSettings, LinkedAway, notAsked } from './ghost-links.jsx';
-import { WAITS, introducing, idOf, ghostWaits, waitRoute, awayHosts } from './ghost-waits.js';
+import { WAITS, introducing, introEnd, idOf, ghostWaits, waitRoute, awayHosts } from './ghost-waits.js';
 import { readdress } from './history.js';
 import { joinMeta } from './phone-screen.jsx';
 import './ghosts.css';
@@ -397,7 +397,7 @@ const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.q
 function waitWords({ kind, g, ask, hold, step }) {
   if (kind === 'ask') return ask.q;
   if (kind === 'intro') return t(step === 'name' ? 'ghosts.intro.hi' : `ghosts.intro.${step}`, { name: g.setup.from });
-  if (kind === 'signin') return t('ghosts.signinSay', { name: g.name });
+  if (kind === 'signin') return g.signin?.ran ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name });
   if (kind === 'sms') return t('ghosts.waits.smsSay', { name: g.name });
   const acts = hold.acts || [], login = acts.find(a => typeof a.login === 'string');
   const words = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : acts.map(a => actWords(a, g.name)).filter(Boolean).join(' · ');
@@ -716,9 +716,17 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   const showIntro = !card && (intro || g.status === 'starting' || g.status === 'working' || (g.setup && waking && Date.now() - waking < 60000));
   // Told what to help with, it is at work on it from the answer on (lib/ghosts.mjs setup sends it).
   const status = showIntro && !intro ? (g.setup?.role ? 'working' : 'starting') : stateOf(g);
+  // It has ended, so what Claude asks when it is started again is asked anew, though it reads the same.
+  const ended = g.status === 'stopped' || g.status === 'crashed';
+  useEffect(() => { if (ended) forgetRequest(`session:${project}/${sessionOf(g)}`); }, [ended, project, g.slug]);
+  // WHAT CLAUDE ASKED INSTEAD OF STARTING is on this page by itself, and so is the owner's No to it. A notice about
+  // it would lie over the two answers for as long as it is read, so it is for whoever has left the page since.
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const shows = (r) => here.current && ['asking', 'no'].includes(r.ghost?.opening?.state);
   const start = async () => {
     setBusy(true);
-    try { const r = await fleet.ghostVerb('start', onHost(g, { slug: g.slug })); toast(r.text || t('ghosts.started', { name: g.name }), 'good'); onChanged(); }
+    try { const r = await fleet.ghostVerb('start', onHost(g, { slug: g.slug })); if (!shows(r)) toast(r.text || t('ghosts.started', { name: g.name }), r.ghost?.opening ? '' : 'good'); onChanged(); }
     catch (e) { said(e); onChanged(); }
     finally { setBusy(false); }
   };
@@ -731,7 +739,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
   // machine, which is the Claude that sheet signs in. Once it is signed in the ghost starts again by
   // itself (lib/ghosts.mjs keep), so there is no Start to press after it.
   const signinHere = status === 'signin' && !g.host_key && !!fleet.openClaudeSignin;
-  const signIn = () => claudeSignin.open({ name: g.name });
+  const ranOut = !!g.signin?.ran, signIn = () => claudeSignin.open({ name: g.name, ran: ranOut });
   const turnAct = async (tool) => {
     if (busy) return;
     if (tool === 'signin') { signIn(); return; }
@@ -745,7 +753,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     finally { setBusy(false); }
   };
   const control = !card ? null
-    : signinHere ? ['signin', t('claudeSignin.btn')]
+    : signinHere ? ['signin', t(ranOut ? 'claudeSignin.renew' : 'claudeSignin.btn')]
     // Not for a session on another machine: a project's session is not stopped across, and this is one.
     : status === 'working' ? (g.linked && g.host_key ? null : ['stop', t('sess.stopTurn')])
     : status === 'lost' ? ['fleet_reopen', t('sess.reopen')] : null;
@@ -758,14 +766,14 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
     const last = ans.step === 'role';
     if (last) {
       const role = ans.skip ? '' : String(ans.role || '').trim();
-      setAhead({ ...g, role, setup: { ...g.setup, step: 'done', role, at: [...g.setup.at, Math.floor(Date.now() / 1000)] } });
+      setAhead({ ...g, role, setup: { ...g.setup, step: 'done', role, begins: true, at: [...g.setup.at, Math.floor(Date.now() / 1000)] } });
       setWaking(Date.now());
     }
     try {
       const r = await fleet.ghostVerb('setup', onHost(g, { slug: g.slug, answer: ans }));
       setAhead(r.ghost);
       if (r.started) setWaking(Date.now());
-      else if (r.started === false) { setWaking(0); toast(r.text, 'bad'); }
+      else if (r.started === false) { setWaking(0); if (!shows(r)) toast(r.text, r.ghost?.opening ? '' : 'bad'); }   // Claude asks its owner something first: no failure
       onChanged();
       return true;
     } catch (e) {
@@ -889,7 +897,7 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
             : status === 'reloading' ? <p>{t('ghosts.reloadingSay', { name: g.name })}</p>
             : status === 'signin' ? (
               <>
-                <p>{t('ghosts.signinSay', { name: g.name })}</p>
+                <p>{ranOut ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name })}</p>
                 <p class="muted small">{signinHere ? t('claudeSignin.hint') : t('ghosts.signinHint')}</p>
               </>
             )
@@ -898,9 +906,15 @@ function GhostChat({ g: polled, team = [], project, only = false, display = true
                 <p>{t('ghosts.memorySay', { name: g.name })}</p>
                 {g.waitingFor ? <p class="muted small">{locale() === 'es' ? g.waitingFor.es : g.waitingFor.en}</p> : null}
               </>
-            ) : <p>{t('ghosts.notRunning', { name: g.name })}</p>}
+            ) : (
+              <>
+                <p>{t('ghosts.notRunning', { name: g.name })}</p>
+                {/* Its owner's own answer to what Claude asks before it starts (lib/ghosts.mjs CLAUDE'S OWN QUESTION). */}
+                {g.opening?.state === 'no' && status === 'stopped' ? <p class="muted small">{t('ghosts.saidNo')}</p> : null}
+              </>
+            )}
           {/* Its one button stays where Start is: Sign in to Claude while that is what it waits for. */}
-          {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t('claudeSignin.btn')}</Btn>
+          {signinHere ? <Btn kind="primary" icon="key" onClick={signIn} aria-haspopup="dialog">{t(ranOut ? 'claudeSignin.renew' : 'claudeSignin.btn')}</Btn>
             : <Btn kind="primary" icon="play" onClick={start} disabled={busy || KEPT[status]?.ship === 'starting'} aria-busy={busy || KEPT[status]?.ship === 'starting' ? 'true' : undefined}>
               {KEPT[status]?.ship === 'starting' ? t('ghosts.restartingBtn') : busy ? t('ghosts.starting') : t('ghosts.start')}</Btn>}
         </div>
@@ -978,8 +992,8 @@ function IntroLines({ g, scope, live = false, busy = false, tapped = null, onAns
       : <AnswerBox q={t('ghosts.intro.role')} ph={t('ghosts.ask.ph')} max={LIMITS.role} live={live} busy={busy}
                    onSend={(role) => onAnswer({ step: 'role', role })} out={t('ghosts.intro.skip')} onOut={() => onAnswer({ step: 'role', skip: true })} />));
   }
-  // What it was asked to help with is also its first message, so it is already at work on it.
-  if (step > 2) rows.push(said(3, named, t(s.role ? 'ghosts.intro.doneTask' : 'ghosts.intro.done')));
+  // What it was asked to help with is also its first message, so it is at work on it from then on.
+  if (step > 2) rows.push(said(3, named, t(introEnd(g))));
   return <>{rows}</>;
 }
 

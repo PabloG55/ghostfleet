@@ -148,6 +148,14 @@ it in the session's chat in the app, or in its terminal. Its task waits three mi
 answered by then it is not sent and the inbox says so. It is the same for the other questions a session can start
 on, such as whether you trust the folder.
 
+**A new ghost that waits for your yes to Claude says that it waits.** Where Claude never worked without asking before
+each step, it asks you for that first, and a new ghost stands on the question. The list said "Ready", nobody told you,
+and if you took more than half a minute the ghost started without what you had asked of it. A message from a schedule
+or another agent answered "No, exit" for you, and after that No the ghost was called crashed. Now it says that it is
+waiting for you, you are told once, and it waits as long as you take: when you accept, it starts on what you asked.
+Until then it says that it starts once you have answered, and not that it is on it. After "No, exit" it is stopped,
+and says how to start it; started again, the question opens by itself again. Only you can answer that question.
+
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not
 sent although the session had it, and trying again sent it a second time. Now it is looked for there first: found,
@@ -217,6 +225,23 @@ before the sheet opened, so an app closed in that moment never offered it again.
 sent" to any code, so after a wrong or expired one you waited half a minute, and Try again then waited three
 quarters more and failed: Claude was on a screen that asks for Enter, which nobody knew. Now it says within
 about a second that the code didn't work, and Try again brings a new page to sign in on.
+
+**When your sign-in to Claude runs out, the app says so, and Sign in again is one tap.** Claude goes on saying it is
+signed in until something uses a sign-in that ran out, and a ghost then answered your message with a line about
+`/login` and nothing else: no notification, no card, and the app called Claude connected. Now the ghost says that your
+sign-in ran out, you are told once, and Sign in again opens the same three steps, with your passkey. The sign-in you
+had is left alone until the new one is accepted, so stopping halfway or a wrong code changes nothing. Afterwards the
+ghosts that were waiting start again by themselves on the same conversation. The message that got no answer is not
+sent twice for you: send it once more. Sign in again is also there when Claude is signed in, for another account.
+
+**A computer that is slow to answer is no longer taken for a page of demo data.** The first thing the app asks is
+whether there is a Ghostfleet behind its page, and it gave up on that after four seconds, or as soon as the connection
+failed. A computer that was waking up, or a phone with no network for a moment, then showed the demo's door, to
+somebody who was signed in too, and nothing asked again. Now only an answer decides. After a few seconds the app says
+that the computer isn't answering, with Try again, and goes on by itself when it does: your sign-in is kept, and no
+face is asked for meanwhile. On the computer itself, a slow start no longer ends in a request for a passkey, and
+neither does pointing the app at another address in Settings. The page a connected app signs in on waits the same way.
+The demo on a plain file server opens at once, as before.
 
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or

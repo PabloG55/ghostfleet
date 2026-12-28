@@ -423,13 +423,17 @@ export function phoneAdapter({ lock, go, place }) {
           { value: 'fixtures', label: t('phone.conn.fixtures') },
           { value: 'server', label: t('phone.conn.server') },
         ],
-        // Pointing the app somewhere else is a new session: the lock comes down, as a cold open's would.
+        // Pointing the app somewhere else is a new session: the lock comes down, as a cold open's would. It comes down
+        // first: what the new place answers, whenever that is, is then taken as a cold open takes it (phone.jsx), and the
+        // computer this page is on needs no passkey for having been slow. The session of the place it leaves ends here.
         choose: async (v, url) => {
+          if (v === 'server' && !/^https?:\/\//.test(String(url || ''))) return;
+          api.clearToken();
           if (v === 'auto') api.useAutoDetect();
           else if (v === 'fixtures') api.useFixtures();
-          else { if (!/^https?:\/\//.test(String(url || ''))) return; api.setBaseUrl(url); }
-          await api.reprobe();
+          else api.setBaseUrl(url);
           lock();
+          await api.ready().catch(() => {});       // for the line that says where it is talking to; the lock says the rest
         },
       },
       about: () => t('phone.about', { shell: push.shellVersion() || '?', mode: api.modeLabel() }),

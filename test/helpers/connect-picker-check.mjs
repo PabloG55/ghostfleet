@@ -32,7 +32,7 @@ const SESSIONS = [
   s('billing-svc', 'invoices', 'asleep', false, '#af87d7'),
   s('scratch', 'playground', 'idle', false, '#87d787'),
 ];
-let asked = [], grants = 0, slowAll = 0;
+let asked = [], grants = 0, slowAll = 0, slowHealth = 0;
 // The consent passkey: what the picker adds (`passkey`, `enrol`), what each Allow carried, and how
 // many Allows to refuse with the server's 428 first (a passkey set up after the picker was drawn).
 let pickExtra = {}, carried = [], refuse428 = 0, credId = '';
@@ -40,7 +40,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (j) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
-  if (u.pathname === '/api/health') return json({ ok: true, local_trust: true });
+  if (u.pathname === '/api/health') { if (slowHealth) await sleep(slowHealth); return json({ ok: true, local_trust: true }); }
   if (u.pathname === '/api/connect/check') return json({ ok: true, client: { id: 'toolbox', name: 'Toolbox' }, cancel: 'toolbox://connect/done?error=access_denied' });
   if (u.pathname === '/api/auth/challenge')
     return json({ challenge: crypto.randomBytes(32).toString('base64url'), rp_id: 'localhost', ttl: 120, user: { id: 'desk', name: 'desk' },
@@ -287,6 +287,24 @@ try {
      [0, W.en['connect.page.passkeyAsk'], W.en['connect.page.passkeyAgain'], true], [grants, late?.said ?? null, late?.err ?? null, late?.allow ?? null]);
   await tapAllow();
   is('...and the next tap carries the passkey', [[null, { id: credId, purpose: 'connect-app', signed: true }], 1], [carried, grants]);
+
+  // THE SERVER'S FIRST ANSWER, LATE. After four seconds this page said it answers only from the server that served it, to
+  // somebody whose computer was slow to wake, and stood there. Now it says that, and goes on when the answer comes.
+  slowHealth = 8000;
+  for (const [w, h, lang, words] of [[390, 844, 'es', W.es], [1280, 800, 'en', W.en]]) {
+    await b.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: w < 600 });
+    await b.evaluate((l) => localStorage.setItem('gfw.lang', l), lang);
+    await b.call('Page.navigate', { url: `${base}/connect.html?client_id=toolbox&slow=${w}` });
+    let said = null;
+    for (let i = 0; i < 150 && !said; i++) { said = await b.evaluate(() => (document.querySelector('.auth-card [role=alert]') ? [...document.querySelectorAll('.auth-card [role=alert], .auth-card .btn')].map(x => x.textContent) : null)).catch(() => null); if (!said) await sleep(50); }
+    is(`a slow computer: the page says it isn't answering, with Try again (${w} ${lang})`, [words['phone.offlineNever'], words['phone.retry']], said);
+    is(`...inside its card (${w})`, true, await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.auth-card [role=alert], .auth-card .btn')].every(x => x.getBoundingClientRect().right <= document.querySelector('.auth-card').getBoundingClientRect().right)));
+    await shot(`slow-${w}-${lang}`);
+    let rows = 0;
+    for (let i = 0; i < 150 && !rows; i++) { rows = await b.evaluate(() => document.querySelectorAll('.connect-row').length).catch(() => 0); if (!rows) await sleep(50); }
+    is(`...and goes on by itself when it answers (${w})`, true, rows > 0);
+  }
+  slowHealth = 0;
 
   is('no page error', [], errors);
 } catch (e) {

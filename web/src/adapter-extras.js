@@ -124,7 +124,7 @@ export const adapterExtras = {
   // Claude on this machine (web/ui/claude-signin.jsx): its finish is finishAccountLogin above, so
   // the sheet's code meets the same fresh passkey every account sign-in does.
   claudeAccount: api.getClaudeAccount,
-  openClaudeSignin: api.openClaudeSignin,
+  openClaudeSignin: async ({ again = false, ...o } = {}) => api.openClaudeSignin(again ? { ...o, again, assertion: await assertion('signin ghost') } : o),
   // The Mac's setup sheet re-reads this machine's screen while the owner is in System Settings.
   ghostScreenHere: api.getGhostScreenHere,
   async ghostVerb(verb, body) {

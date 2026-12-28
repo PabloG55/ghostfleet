@@ -240,7 +240,7 @@ try {
     end(); fs.writeFileSync(KEYS, '');
     fs.writeFileSync(MODE, `${fixture(cap332)} 3`);
     const r = await api('POST', '/api/ghosts/start', { slug });
-    is(`a start left on the consent gives up in the owner's language (${l}), saying what it waits for`, { status: 409, text: want }, { status: r.status, text: r.json?.text || r.text });
+    is(`a start left on the consent gives up in the owner's language (${l}), saying what it waits for, and not as a failure`, { status: 200, text: want }, { status: r.status, text: r.json?.text || r.text });
     is(`...with none of fleet-companion's words, the slug, or Claude's menu line in it (${l})`, false,
        /fleet-companion|showed no prompt|enter to confirm|esc to cancel/i.test(r.json?.text || '') || (r.json?.text || '').includes(slug));
     is(`...and the pane is left on the consent, where it can still be answered (${l})`, 'bypass',
@@ -250,7 +250,7 @@ try {
     await lang(l);
     end(); fs.writeFileSync(MODE, `${fixture('claude-auto-default-56col.txt')} 3`);
     const r = await api('POST', '/api/ghosts/start', { slug });
-    is(`a start left on the question about the permission mode says that one, and is not called slow (${l})`, { status: 409, text: MODE_WAITING[l]('Held Wren') }, { status: r.status, text: r.json?.text || r.text });
+    is(`a start left on the question about the permission mode says that one, and is not called slow (${l})`, { status: 200, text: MODE_WAITING[l]('Held Wren') }, { status: r.status, text: r.json?.text || r.text });
   }
   const audit = read(env.GHOSTFLEET_SERVE_AUDIT).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
     .filter(x => x && x.verb === 'ghost_start' && x.result !== 'ran').pop();

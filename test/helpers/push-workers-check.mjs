@@ -55,6 +55,7 @@ const ev = {
   ghostHold: { kind: 'needs-you', ghostHold: 'h1', project: 'ghosts', session: 'scratch', sock: GHOSTS },
   ghostCrash: { kind: 'needs-you', ghostCrash: 'scratch@1', project: 'ghosts', session: 'scratch', sock: GHOSTS },
   ghostSignin: { kind: 'needs-you', ghostSignin: 'scratch@2', project: 'ghosts', session: 'scratch', sock: GHOSTS },
+  ghostOpening: { kind: 'needs-you', ghostOpening: 'scratch@3', project: 'ghosts', session: 'scratch', sock: GHOSTS },
   secret: { kind: 'needs-you', secret: true, sock: '', session: '', id: '/s1' },
   login: { kind: 'needs-you', login: true, server: 'billing-svc', project: 'acme-api', session: 'api-2', sock: 'cf-acme-api' },
   account: { kind: 'account', project: '', session: '', account: { event: 'switched' } },
@@ -66,7 +67,7 @@ const tag = (list) => list.map(e => Object.keys(ev).find(k => ev[k] === e)).join
 for (const k of ['workerAnswer', 'workerNeed', 'subWorkerNeed', 'undeliveredWorker', 'subLeadAnswer', 'subLeadNeed', 'undeliveredSubLead'])
   is(`${k} is about a worker`, true, isWorkerEvent(ev[k], worker));
 for (const k of ['masterAnswer', 'masterNeed', 'undeliveredMaster', 'ghostAnswer', 'ghostNeed',
-                 'ghostHold', 'ghostCrash', 'ghostSignin', 'secret', 'login', 'account', 'waiting'])
+                 'ghostHold', 'ghostCrash', 'ghostSignin', 'ghostOpening', 'secret', 'login', 'account', 'waiting'])
   is(`${k} is not about a worker`, false, isWorkerEvent(ev[k], worker));
 is('a session another one reports to is a worker all the same', [true, true], [worker('cf-acme-api', 'api-lead'), worker('cf-toolbox', 'api-2')]);
 is('the master is not one, on any socket', [false, false], [worker('cf-acme-api', 'master'), worker('cf-scratch', 'master')]);
@@ -79,7 +80,7 @@ const one = (sub, events = all) => {
   const p = deviceSends([sub], events, { now: 1000, debounce: 30, last: new Map(), worker });
   return p.due.length ? tag(p.due[0].events) : '(nothing)';
 };
-const kept = 'masterAnswer masterNeed undeliveredMaster ghostAnswer ghostNeed ghostHold ghostCrash ghostSignin secret login account waiting';
+const kept = 'masterAnswer masterNeed undeliveredMaster ghostAnswer ghostNeed ghostHold ghostCrash ghostSignin ghostOpening secret login account waiting';
 is('OFF: a worker\'s answer and need-you send nothing', '(nothing)', one({ endpoint: 'e1', workers: false }, [ev.workerAnswer, ev.workerNeed, ev.subWorkerNeed, ev.undeliveredWorker]));
 is('OFF: a sub-lead\'s answer, need-you and undelivered wake send nothing', '(nothing)', one({ endpoint: 'e1', workers: false }, [ev.subLeadAnswer, ev.subLeadNeed, ev.undeliveredSubLead]));
 is('OFF: a master, a ghost, a secret, a login, an account and a waiting item still arrive', kept, one({ endpoint: 'e1', workers: false }));

@@ -121,6 +121,27 @@ row('many panes at once: the names of those on it, and only those', 'api-fix doc
   spawnSync(process.execPath, [path.join(root, 'lib/org-dialog.mjs'), '--each', '@@m@@'], { encoding: 'utf8',
     input: `@@m@@api-fix\n${wide}\n@@m@@web-nav\n⏺ It says:\n\n${quoted}\n\n${BOX()}\n@@m@@docs-pass\n${narrow}\n@@m@@master\n${BOX()}\n` }).stdout.trim().split('\n').join(' '));
 
+// ── CLAUDE'S CONSENT TO RUN WITHOUT ASKING FIRST (onConsentAsk), the third the same file reads ──
+// test/fixtures/claude-bypass-consent-*.txt: captured from Claude Code 2.1.332 to 2.1.352, 56 to 200 columns.
+{
+  const all = fs.readdirSync(FX).filter(f => f.endsWith('.txt')), mine = all.filter(f => f.startsWith('claude-bypass-consent-'));
+  const asks = (p) => (O.onConsentAsk(p) ? 'asks' : 'not');
+  row('the consent: read off every capture of it', `${mine.length} of ${mine.length}`, `${mine.filter(f => O.onConsentAsk(fx(f))).length} of ${Math.max(mine.length, 10)}`);
+  row('...and off no other capture', 'none', all.filter(f => !mine.includes(f) && O.onConsentAsk(fx(f))).join(',') || 'none');
+  row('...as the one word for it, and the default mode as the other', 'consent mode null', [fx(mine[0]), fx('claude-auto-default-56col.txt'), BOX()].map(x => String(O.opensOnAsk(x))).join(' '));
+  const C = fx('claude-bypass-consent-80col-2.1.352.txt').trimEnd(), missed = [];
+  for (const hard of [false, true]) for (let w = 20; w <= 200; w++) if (!O.onConsentAsk(wrap(C, w, hard).replace(/^─+(?:\n─+)*$/m, '─'.repeat(w)))) missed.push(`${hard ? 'cut' : 'word'}@${w}`);
+  row('...re-wrapped at every width from 20 to 200', 'none missed', missed.slice(0, 6).join(' ') || 'none missed');
+  const under = C.split('\n').filter(l => l.trim()).slice(-3), told = under.map(l => `  ${l}`).join('\n');
+  row('...with the warning scrolled off a short pane, and on either answer', 'asks asks', [under.join('\n'), under.join('\n').replace('❯ No', '  No').replace('  Yes', '❯ Yes')].map(asks).join(' '));
+  row('an idle pane whose conversation quotes it, or whose box holds it as a draft', 'not not not',
+    [`⏺ It says:\n\n${told}\n\n✻ Sautéed for 12s\n\n${BOX()}`, `⏺ It says:\n\n${told}\n\n❯ \n  ⏵⏵ bypass permissions on`, `⏺ Ready.\n\n${BOX(under.join('\n  '))}`].map(asks).join(' '));
+  row('...and a numbered question of an agent\'s own with those answers', 'not', asks(`${RULE}\n Go on?\n\n❯ 1. No, exit\n  2. Yes, I accept\n\nEnter to select · Esc to cancel`));
+  row('the shell half says which it is, and that one\'s sentence', `consent|${O.CONSENT_ASK_WHY}`, sh('org_dialog_in "$(cat)" && printf "%s|%s" "$ORG_DIALOG_KIND" "$ORG_DIALOG_WHY"', C, { LC_ALL: 'C' }).stdout.trim());
+  row('many panes at once: each name says which of the three', 'api-fix (consent) web-nav (mode) docs-pass', spawnSync(process.execPath, [path.join(root, 'lib/org-dialog.mjs'), '--each', '@@m@@'], { encoding: 'utf8',
+    input: `@@m@@api-fix\n${C}\n@@m@@web-nav\n${fx('claude-auto-default-56col.txt')}\n@@m@@docs-pass\n${narrow}\n@@m@@master\n${BOX()}\n` }).stdout.trim().replace(/\t(\w+)/g, ' ($1)').split('\n').join(' '));
+}
+
 // ── CLAUDE'S QUESTION ABOUT ITS DEFAULT MODE (onModeAsk), read by the same file for the same senders ──
 // test/fixtures/claude-auto-default-{120,56,30}col.txt: captured from Claude Code 2.1.354 at its start, at
 // those three widths, in a home of its own with `permissions.defaultMode` set to something but auto.

@@ -33,10 +33,10 @@ import { keyReader } from '../lib/keys.mjs';
 import { budgetFile, budgetIgnored } from '../lib/projects.mjs';
 import { matchIndices, stepMatch, matchSpan } from '../lib/grid-search.mjs';
 import { readLimit, limitFields, noteLimit, clearLimitNote } from '../lib/pane-limit.mjs';
-import { accountLoginReason } from '../lib/account-login-shape.mjs';
+import { accountLoginReason, RAN_OUT, signinRanOut } from '../lib/account-login-shape.mjs';
 import { accountPane, accountPanePrivate } from '../lib/account-logins.mjs';
 import { capturePanes } from '../lib/pane-capture.mjs';
-import { onOrgDialog, onModeAsk } from '../lib/org-dialog.mjs';
+import { onOrgDialog, opensOnAsk } from '../lib/org-dialog.mjs';
 import { occupants } from '../lib/occupants.mjs';
 import { rulesCount } from '../lib/roles.mjs';
 import { schedFile, schedPending, readSched as readSchedFile } from '../lib/sched-marker.mjs';
@@ -1289,7 +1289,7 @@ function gatherRows({ lead = false, sub = '' } = {}) {
       // comes back, where "interrupted" only says it stopped.
       else if (!ms && paneInterrupted(SOCK, s.name)) status = 'interrupted';
     }
-    let loginReason = null, orgStopped = false, modeAsk = false;
+    let loginReason = null, orgStopped = false, opens = null;
     // STOPPED ON THE OTHER-ORGANIZATION DIALOG (lib/org-dialog.mjs) is waiting on the owner, whatever
     // else the pane or the record says: it has no spinner, so it read as `ready`, and a limit line
     // still in view above it would have made it `limit`, which waits for a clock instead. Off the
@@ -1299,12 +1299,13 @@ function gatherRows({ lead = false, sub = '' } = {}) {
     if (!gone && agent === 'claude' && (!busy || (ms && nowS - tmt > 60))) {
       let pane = '';
       try { pane = paneText(SOCK, s.name, true); } catch {}
-      if (!busy) loginReason = accountLoginReason(pane);
+      if (!busy) loginReason = accountLoginReason(pane) || (signinRanOut(pane) ? RAN_OUT : null);
       orgStopped = onOrgDialog(pane);
-      // Claude's question about its default mode, at a session's start, waits on the owner the same way.
-      modeAsk = !orgStopped && onModeAsk(pane);
-      if (loginReason || orgStopped || modeAsk) status = 'need-you';
-      if (orgStopped || modeAsk) limitAt = null;
+      // Claude's questions at a session's start, about its default mode and its consent to run without
+      // asking first, wait on the owner the same way: a new ghost stood on the consent and read as ready.
+      opens = orgStopped ? null : opensOnAsk(pane);
+      if (loginReason || orgStopped || opens) status = 'need-you';
+      if (orgStopped || opens) limitAt = null;
     }
     // A lost card's age is how long ago it DIED, the question its line answers. That is the
     // last time anything saw it alive (lib/fleet-scan.mjs: the governor's stamp, else its
@@ -1319,10 +1320,10 @@ function gatherRows({ lead = false, sub = '' } = {}) {
     // still claude?" is the question the card is asked meanwhile. One field, so the phone's
     // --json gets it from the same producer.
     const switchingTo = pendingSwitch(s.name);
-    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason, orgStopped,
+    return { name: s.name, cwd: s.cwd || '', folder, branch, status, age, loginReason, orgStopped, opens,
              // A rotation (bin/fleet-rotate) is the same wish file with `rotate` in it: the same agent
              // on a fresh conversation, which "switching to rotate" would only misname.
-             msg: orgStopped ? 'another organization: open it and choose (Enter or Esc can quit it)' : modeAsk ? 'Claude asks whether auto mode becomes your default: open it and answer' : switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
+             msg: orgStopped ? 'another organization: open it and choose (Enter or Esc can quit it)' : opens === 'mode' ? 'Claude asks whether auto mode becomes your default: open it and answer' : opens ? 'Claude asks for your consent to run without asking first: open it and answer' : switchingTo === 'rotate' ? 'rotating to a fresh conversation…' : switchingTo ? `switching to ${switchingTo}…` : lastAssistant(transcript), switchingTo,
              // Where `status` came from: `mod` when the session's own plugin wrote it,
              // `pane` when it was read off the screen. --json only; the card looks the same.
              statusFrom: ms ? 'mod' : 'pane',
@@ -3759,6 +3760,7 @@ if (JSON_OUT) {
       // land here, and the card draws as it did before this field existed.
       pr:       c.pr || null,
       msg:      c.msg,
+      opens:    c.opens || null,  // Claude's own question before it starts: 'consent' or 'mode' (lib/org-dialog.mjs)
       age:      c.age,            // seconds since the last transcript write (a lost card: since it died); null = unknown
       // ── THE TWO STATES THAT ARE NOT STATUSES, AND WERE NOT ON THE WIRE ──────
       // `exited` and `asleep` ride beside the status because the nine statuses describe

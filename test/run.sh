@@ -10771,7 +10771,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   mw_n=0
   while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
     < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
-  is "the check gave every row"               "54" "$mw_n"
+  is "the check gave every row"               "57" "$mw_n"
 else
   skip "a message waits for an answer" "tmux or node missing"
 fi
@@ -10877,31 +10877,34 @@ JS
                grep -m1 '^CHOSE' "$MX/$1.log" 2>/dev/null; }
   mxa() { TMUX= "$ROOT/bin/fleet-answer" -s cfansm "$@" 2>&1; echo "rc=$?"; }
   FP_BC="$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-80col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')"
-  # The app's own call: the option's number, no Enter, and the prompt's fingerprint.
+  # The app's own call for its owner: the option's number, no Enter, the prompt's fingerprint, and that a
+  # person said it. This consent is the owner's, so without that flag nothing is chosen (m3).
   mx_pane m1 claude-bypass-consent-80col.txt
-  out="$(mxa --no-enter --expect "$FP_BC" -- m1 2)"
+  out="$(mxa --human-approved --no-enter --expect "$FP_BC" -- m1 2)"
   is "the app's 'Yes, I accept' is chosen"   "CHOSE [Yes, I accept]" "$(mx_chose m1)"
   is "...by one Down, and no digit typed"    "DOWN" "$(grep -v '^CHOSE' "$MX/m1.log" | tr '\n' ' ' | sed 's/ $//')"
   is "...saying why"                         "1" "$(grep -c 'this menu takes no digits' <<< "$out" || true)"
   mx_pane m2 claude-bypass-consent-56col.txt
-  mxa --no-enter --expect "$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')" -- m2 1 >/dev/null
+  mxa --human-approved --no-enter --expect "$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')" -- m2 1 >/dev/null
   is "'No, exit' is chosen with no arrow"    "CHOSE [No, exit]" "$(mx_chose m2)"
-  # An agent's call, with Enter: "2" + Enter used to choose the highlighted "No, exit".
+  # An agent's call, with Enter: "2" + Enter used to choose the highlighted "No, exit". Now it is refused.
   mx_pane m3 claude-bypass-consent-120col.txt
-  mxa -- m3 2 >/dev/null
-  is "an agent's 2 is 'Yes, I accept', not the highlight" "CHOSE [Yes, I accept]" "$(mx_chose m3)"
+  out="$(mxa -- m3 2)"
+  is "an agent's 2 is refused, and nothing is pressed" "1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(sleep 0.3; cat "$MX/m3.log")"
+  mxa --human-approved -- m3 2 >/dev/null
+  is "...and the owner's is 'Yes, I accept', not the highlight" "CHOSE [Yes, I accept]" "$(mx_chose m3)"
   mx_pane m4 claude-trust.txt
   mxa -- m4 2 >/dev/null
   is "the trust prompt's 2 trusts the folder" "CHOSE [Yes, I trust this folder]" "$(mx_chose m4)"
   # THE OTHER DIRECTION: arrows that do not move the "❯" get no Enter, so nothing is chosen.
   mx_pane m5 claude-bypass-consent-80col.txt stuck
-  out="$(mxa --no-enter --expect "$FP_BC" -- m5 2)"
+  out="$(mxa --human-approved --no-enter --expect "$FP_BC" -- m5 2)"
   is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
   is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
   is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
   # Nor one onto another menu that looks the same: its answers and its "❯" are as wanted, its question is not.
   mx_pane m8 claude-bypass-consent-80col.txt other
-  out="$(mxa --no-enter -- m8 2)"
+  out="$(mxa --human-approved --no-enter -- m8 2)"
   is "another menu came up under the arrows: refused, with nothing chosen" "1 ANOTHER" "$(grep -c '^rc=5$' <<< "$out" || true) $(sleep 0.5; tr '\n' ' ' < "$MX/m8.log" | sed 's/ $//')"
   # A PERMISSION DIALOG CAN BE ONE OF THESE. "Enter plan mode?" has no numbers and its highlight is on Yes:
   # a "2" for its No is a decline, so it goes in, and typed as a digit its Enter would have said yes.
@@ -10970,7 +10973,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 149)" "yes" "$([ "${bcc_n:-0}" -ge 149 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 243)" "yes" "$([ "${bcc_n:-0}" -ge 243 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
@@ -25848,7 +25851,7 @@ if command -v tmux >/dev/null 2>&1; then
   # names, so a rename is a broken client, not a refactor.
   is "top-level keys"    "project profile sub counts cards free_worktrees" "$(J 'Object.keys(o).join(" ")')"
   is "counts keys"       "need_you working ready parked limit interrupted" "$(J 'Object.keys(o.counts).join(" ")')"
-  is "card keys"         "name label status status_from team_status folder branch agent switching pr msg age exited asleep lost queued attached sched limit_at lead parent workers sub_head" \
+  is "card keys"         "name label status status_from team_status folder branch agent switching pr msg opens age exited asleep lost queued attached sched limit_at lead parent workers sub_head" \
                          "$(J 'Object.keys(o.cards[0]).join(" ")')"
   is "project is the fleet's project" "demoproj" "$(J 'o.project')"
   is "profile is the profile"         "work"     "$(J 'o.profile')"
@@ -31922,6 +31925,9 @@ rm -rf "${ACL:?}"
 # `claude` is signed in is told its ghosts need a sign-in of their own; and a sign-in finished in
 # the browser Claude opens by itself, with no code pasted, is seen and said as done. Watched red on
 # staging's client (16: one old line for every reason, no own-sign-in line, done never seen).
+# A SIGN-IN THAT RAN OUT is one Claude still calls signed in, so nothing here may be read from that: the ghost and
+# its sheet say that it ran out, Sign in again is asked for in so many words and with a passkey, and it is done when
+# the sign-in itself says so. Watched red on a client that judged it by "signed in" and on one with no such button.
 #   Offered only once, it was closed unread by a finger already tapping where Later or its cross comes, or
 # beside it: those six rows were red on the client whose closing did not wait.
 group "Claude sign-in sheet: first open once, a ghost's sign-in, the code kept out of the page"
@@ -31931,7 +31937,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CSS_D/err"; then
   skip "Claude sign-in sheet" "no chrome to render it in"
 else
   is "sign-in sheet helper ran headlessly" "0" "$rc"
-  is "...and produced its rows (it prints 75)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 75 ] && echo yes || echo no)"
+  is "...and produced its rows (it prints 119)" "yes" "$([ "$(grep -c "$US" "$CSS_D/rows")" -ge 119 ] && echo yes || echo no)"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CSS_D/rows"
@@ -32876,6 +32882,35 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
   done
   od_pane api-fix dialog "$odm" 56; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
   is "...and the owner's Yes"                      "ENTER CHOSE Yes, set auto mode as my default permission mode · running" "$(od_keys api-fix)"
+
+  # ── CLAUDE'S CONSENT TO RUN WITHOUT ASKING FIRST, which a new ghost stands on ──
+  # Its highlight is on "No, exit": the Enter after a pasted message closed the session its owner was still
+  # reading about, and the send said it went. The same senders, each held to the same two things.
+  odc_cap=claude-bypass-consent-80col-2.1.352.txt; od_pane api-fix dialog "$odc_cap" 80
+  odc_row() {                        # <what> <rc> <command...>
+    local what="$1" want="$2" out rc; shift 2
+    [ ! -s "$OD/log/api-fix" ] || od_pane api-fix dialog "$odc_cap" 80
+    out="$(od_run "$@")"; rc=$?
+    is "the consent, $what: no key, and says whose it is" "no key · running $want yes" \
+       "$(od_keys api-fix) $rc $(grep -qF "consent to run without asking first" <<< "$out" && echo yes || echo "no: $(head -c 200 <<< "$out")")"
+  }
+  odc_row "fleet-send"                  1 fleet-send -s cf-acme-api api-fix "run the suite"
+  odc_row "fleet-send --now"            1 fleet-send -s cf-acme-api --now api-fix "run the suite"
+  odc_row "fleet-send --nudge --anyway" 1 fleet-send -s cf-acme-api --nudge --anyway api-fix continue
+  odc_row "fleet-answer 2"              3 fleet-answer -s cf-acme-api api-fix 2
+  odc_row "fleet-answer --key Enter"    3 fleet-answer -s cf-acme-api --key Enter api-fix
+  odc_row "fleet-pause --interrupt"     1 fleet-pause -s cf-acme-api --interrupt api-fix
+  odc_row "fleet-model"                 1 fleet-model -s cf-acme-api api-fix sonnet
+  is "...its status: list, grid and agent all say that it waits" "need-you need-you 0" \
+     "$(od_is api-fix "$(od_run fleet-list -s cf-acme-api)") $("${OD_ENV[@]}" node "$ROOT/bin/fleet-grid.mjs" cf-acme-api --json 2>/dev/null | jq -r '.cards[] | select(.name == "api-fix") | .status') $(od_run fleet-agent blocked api-fix -s cf-acme-api >/dev/null; printf '%s' "$?")"
+  is "...the inbox asks for the owner by it"      "api-fix" \
+     "$(od_run fleet-inbox -s cf-acme-api | sed -n '/^ASKING THE OWNER (1).*consent/,/^  Tell/p' | grep -E '^  [a-z-]+$' | tr -d ' ')"
+  jq -n --argjson ts "$odts" '{session_id:"sid-api-fix",sock:"cf-acme-api",slot:"api-fix",status:"ready",ts:$ts}' > "$ODF/sid-api-fix.json"
+  is "...and hibernate leaves it up, saying so"   "on Claude Code's consent to run without asking first — it needs the owner" "$(od_run fleet-hibernate --idle-hours 0 --json | jq -r '.[] | select(.slot == "api-fix") | .why')"
+  od_pane api-fix dialog "$odc_cap" 80; od_run fleet-answer -s cf-acme-api --human-approved api-fix 2 >/dev/null
+  is "...its owner's own Yes goes in"             "DOWN ENTER CHOSE Yes, I accept · running" "$(od_keys api-fix)"
+  od_pane api-fix dialog "$odc_cap" 80; od_run fleet-answer -s cf-acme-api --human-approved api-fix 1 >/dev/null
+  is "...and their own No"                        "ENTER QUIT No, exit" "$(od_keys api-fix | sed 's/ · .*//')"
   tmux -L cf-acme-api kill-server 2>/dev/null
   rm -rf "${OD:?}"
 else
@@ -40928,10 +40963,11 @@ fi
 # still there for whoever turns out to use the whole app. Red on the client before: every row but the ordinary starts and
 # the server that is older than the choice. Watched red too with the address rewritten and the first ghost made on a guess
 # (4), and with a 404 taken for silence (2). A minute and a half, most of it the waits themselves.
+#   The read before both, is there a fleet behind this page at all, has a group of its own below.
 group "phone client: a computer that does not answer: the sign-in says so and waits, the app opens as it was last"
 if command -v node >/dev/null 2>&1; then
   MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
-  node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
+  node "$ROOT/test/helpers/mode-late-check.mjs" --only mode,signin > "$MLC/out" 2> "$MLC/err"
   mlcrc=$?
   if grep -q '^#SKIP' "$MLC/out" 2>/dev/null; then
     skip "a first read that is late" "no chrome to run the client in"
@@ -40946,6 +40982,35 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${MLC:?}"
 else
   skip "a first read that is late" "node missing"
+fi
+
+# THE READ BEFORE THOSE TWO, LATE (the same helper, --only health): is there a fleet behind this page at all. It was given
+# up after 4 s, or when the connection ended, and that was read as "no": demo data, and the demo's door for somebody who
+# was signed in, with nothing asking again. It is also why the held sign-in's first row above came back empty twice, on a
+# runner that took longer than that. Late, never, cut off, a proxy's 502, and offline with the app installed (its worker is
+# on for that one): signed in, signed out and on the computer itself. Then the answers that do say no, which open the demo
+# at once. Red on the client before: 42 of 53; the rest are those answers, that a session ends when the app is pointed
+# elsewhere, and what the run says of itself. Watched red too, one rule at a time: a 404 or a page taken for silence, an
+# ask never renewed or not asked anew on waking, the sensor's one attempt spent while nothing is known, and the lock's
+# buttons shown on the computer itself. Two minutes, most of it the waits themselves.
+group "phone client: a slow first answer is not a page of demo data"
+if command -v node >/dev/null 2>&1; then
+  FAL="$(mktemp -d "$TEST_RUNS.$$.firstlate.XXXXXX")"
+  node "$ROOT/test/helpers/mode-late-check.mjs" --only health > "$FAL/out" 2> "$FAL/err"
+  falrc=$?
+  if grep -q '^#SKIP' "$FAL/out" 2>/dev/null; then
+    skip "a first answer that is late" "no chrome to run the client in"
+  else
+    is "mode-late-check ran, for the first answer" "0" "$falrc"
+    is "...without complaining"         ""  "$(head -2 "$FAL/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$FAL/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$FAL/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$FAL/out"
+  fi
+  rm -rf "${FAL:?}"
+else
+  skip "a first answer that is late" "node missing"
 fi
 
 # WHAT SOMEBODY WHO HAS CHOSEN NOTHING OPENS ON (test/helpers/default-view-check.mjs: a real fleet-serve, a throwaway
@@ -49692,6 +49757,10 @@ fi
 # screen no sign-in answers is ended, and the refusal says what it showed; a plain `claude` is asked
 # with no config dir, never let update itself. Watched red on staging's runtime (7, and then the
 # helper stops at the plain `claude` row, which staging has no function for).
+# A sign-in that ran out, and one made again over it: a ghost that says so in its last answer is written down once and
+# its owner told once; a sign-in asked for again needs the word and the passkey, is made while Claude reads signed in
+# before, during and after, and ends by its own pane's words alone. Left halfway or refused it stops no ghost and is no
+# new sign-in; taken, the ghosts it ran out on start again once, and the old line on their screens starts nothing.
 group "Ghosts: one that dies comes back, and one the owner stopped does not"
 if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   GKP="$(mktemp -d "$TEST_RUNS.$$.gkp.XXXXXX")"

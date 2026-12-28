@@ -2430,7 +2430,7 @@ export function pushEvents(rows, { state = pushState, silent = new Set(), last =
 // `worker(sock, slot)` is the one question asked of the fleet, so the rule above is testable as a
 // table with no fleet dir behind it.
 export function isWorkerEvent(ev, worker) {
-  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin || ev.ghost) return false;
+  if (ev.secret || ev.login || ev.ghostHold || ev.ghostCrash || ev.ghostSignin || ev.ghostOpening || ev.ghost) return false;
   // A WORKER'S PERMISSION DIALOG IS ITS LEAD'S FIRST, AND IS NEVER LOST. No lead may approve one
   // (bin/fleet-answer refuses an agent's key), so the owner has to hear of it from somebody: from the
   // lead when its wake for that dialog landed, and otherwise from here, as the `untold` copy
@@ -2882,6 +2882,8 @@ export function pushResolved(ev, status) {
   if (ev.ghostCrash) return !ghostCrashLive.has(ev.ghostCrash);
   // ...and one asking for a sign-in by being signed in, started or removed.
   if (ev.ghostSignin) return !ghostSigninLive.has(ev.ghostSignin);
+  // ...and one that waits on Claude's own question by that question being answered, whichever way.
+  if (ev.ghostOpening) return !ghostOpeningLive.has(ev.ghostOpening);
   if (ev.secret) {
     const expires = secretLive.get(ev.id);
     return !expires || expires <= Date.now();
@@ -3040,8 +3042,36 @@ export function ghostSigninEvents(rows = ghostSigninRows()) {
     return [{ kind: 'needs-you', ghostSignin: r.id, sock: r.sock, project: r.project, session: r.session }];
   });
 }
+// A GHOST CLAUDE ASKS SOMETHING OF ITS OWN BEFORE IT STARTS (lib/ghosts.mjs opening): no hook of ours has
+// run in that session yet, so nothing else says that it waits. The same shape once more: said once per wait,
+// open until it is answered, which the keeper sees.
+const ghostOpeningSeen = new Set();
+const ghostOpeningLive = new Set();
+export function ghostOpeningEvents(rows) {
+  if (!rows) {
+    rows = [];
+    try {
+      const t = ghosts.ghostsProject();
+      if (t) for (const a of ghosts.list()) if (a.opening?.state === 'asking') rows.push({ id: `${a.slug}@${a.opening.at}`, sock: t.sock, project: t.name, session: a.slug });
+    } catch {}
+  }
+  ghostOpeningLive.clear();
+  for (const r of rows) ghostOpeningLive.add(r.id);
+  for (const id of ghostOpeningSeen) if (!ghostOpeningLive.has(id)) ghostOpeningSeen.delete(id);
+  return rows.flatMap((r) => {
+    if (ghostOpeningSeen.has(r.id)) return [];
+    ghostOpeningSeen.add(r.id);
+    return [{ kind: 'needs-you', ghostOpening: r.id, sock: r.sock, project: r.project, session: r.session }];
+  });
+}
 // The account rows a ghost's own need-you already covers, as loginPushEvents keys them.
-export const ghostSaidSignin = (rows = ghostSigninRows()) => new Set(rows.map(r => `${r.sock}/account:${r.session}`));
+// One whose sign-in ran out is the keeper's to write down within a tick, and is said then: not here first,
+// which would ring twice for one thing.
+export const ghostSaidSignin = (rows = ghostSigninRows()) => {
+  const said = new Set(rows.map(r => `${r.sock}/account:${r.session}`));
+  if (ghosts.keeping() && ghosts.seenRanOut().length) { try { const t = ghosts.ghostsProject(); if (t) for (const s of ghosts.seenRanOut()) said.add(`${t.sock}/account:${s}`); } catch {} }
+  return said;
+};
 const loginSeen = new Set();
 async function loginPushEvents() {
   const { items, stopped } = await loginsNow(shownToPhone(), { fresh: true });
@@ -3305,7 +3335,7 @@ async function tellRequests(apps, every, news, { c, kb, detail }) {
 const looks = PS.createLooks(), toldSeen = new Map();
 const KEPT = {
   maps: { looked: looks.at, sessions: pushState, paired: peerState, began: waitBegan, undelivered: undeliveredSizes, accounts: accountSizes, told: toldSeen },
-  sets: { logins: loginSeen, secrets: secretSeen, orgs: orgSeen, holds: ghostHoldSeen, crashes: ghostCrashSeen, signins: ghostSigninSeen,
+  sets: { logins: loginSeen, secrets: secretSeen, orgs: orgSeen, holds: ghostHoldSeen, crashes: ghostCrashSeen, signins: ghostSigninSeen, openings: ghostOpeningSeen,
           requests: requestLook.seen, asked: requestLook.known, pairedHolds: peerHoldLook.seen, held: peerHoldLook.known },
   lists: { leads: waitingSeen, pairedLeads: peerWaiting },
   asks: (h) => { if (!h) return { seen: askSeen, wait: askWait }; if (!peerAsks.has(h)) peerAsks.set(h, { seen: new Map(), wait: new Map() }); return peerAsks.get(h); },
@@ -3349,7 +3379,7 @@ async function pushTick() {
 async function lookAndTell(c, every, subs) {
   // Nothing subscribed: do no work at all, and forget the baseline so the first
   // subscription starts from what is on disk instead of replaying the day.
-  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; pushLater = []; watchFired.length = 0; requestLook.clear(); askHeld = []; toldSeen.clear(); peerForget(); return; }
+  if (!subs.length) { pushState.clear(); undeliveredSizes.clear(); accountSizes.clear(); waitingSeen.clear(); secretSeen.clear(); ghostHoldSeen.clear(); ghostCrashSeen.clear(); ghostSigninSeen.clear(); ghostOpeningSeen.clear(); orgSeen.clear(); askSeen.clear(); askSeen.primed = false; askWait.clear(); pushLastSent.clear(); pushHeld = []; pushLater = []; watchFired.length = 0; requestLook.clear(); askHeld = []; toldSeen.clear(); peerForget(); return; }
   for (const ep of [...pushLastSent.keys()]) if (!every.some(s => s.endpoint === ep)) pushLastSent.delete(ep);
   // No separate seeding pass: pushEvents() treats every key's first sight as a baseline,
   // so the first scan after a subscription is silent by the same rule that keeps a
@@ -3364,7 +3394,7 @@ async function lookAndTell(c, every, subs) {
   const held = ghostHoldEvents(), holds = subs.some(s => !isApns(s)) ? held : [];
   let fresh = [...pushEvents(rows, { last }), ...undeliveredEvents(fleetDirs(), socks, undeliveredSizes, names),
                  ...accountEvents(fleetDirs(), accountSizes), ...waitingEvents(heldScan(shownToPhone()), waitingSeen, undefined, last), ...await loginPushEvents(), ...watchFired.splice(0),
-                 ...holds, ...ghostCrashEvents(), ...ghostSigninEvents()];
+                 ...holds, ...ghostCrashEvents(), ...ghostSigninEvents(), ...ghostOpeningEvents()];
   for (const p of peerPush.said) if (!peerPush.unread.has(p.key)) look(p.key, peerPush.asked);
   for (const h of peerPush.unread) looks.silent(h);
   looks.only(new Set([...peerPush.unread, ...peerPush.said.map(p => p.key)]));
@@ -4130,6 +4160,9 @@ async function callPeer(peer, opts, { fan = false } = {}) {
 const signins = createLook();
 async function loginsNow(shown, how) {
   const { needs, stopped } = await signins.ask(shown, how);
+  // A ghost whose sign-in ran out is up and says so only in its last answer: the keeper is told to look.
+  const gt = needs.some(n => n.ran) ? (() => { try { return ghosts.ghostsProject(); } catch { return null; } })() : null;
+  if (gt && ghosts.keeping()) for (const n of needs) if (n.ran && n.sock === gt.sock) ghosts.sawRanOut(n.session);
   return { items: loginList(shown, Date.now(), needs), stopped };
 }
 // A paired machine's rows, its projects by their address here. Each field is copied by name: what

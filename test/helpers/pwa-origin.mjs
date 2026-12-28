@@ -129,7 +129,10 @@ const V = [
    { status: 200, contentType: 'application/json', body: null }],
   ['an array is not an envelope', 'fixtures',
    { status: 200, contentType: 'application/json', body: [] }],
-  ['nothing answered at all', 'fixtures', { status: 0, contentType: '', body: null }],
+  ['nothing answered at all says nothing', 'unknown', { status: 0, contentType: '', body: null }],
+  ['a proxy\'s 502 is the computer behind it not answering', 'unknown',
+   { status: 502, contentType: 'text/html', body: null }],
+  ['...and so is a 503 with no body at all', 'unknown', { status: 503, contentType: '', body: null }],
 ];
 for (const [name, want, r] of V) is(name, want, api.probeVerdict(r));
 
@@ -192,10 +195,46 @@ if (LIVE) {
   is('an SPA fallback (200 text/html): fixtures', 'fixtures', r.mode);
   is('...named as having no fleet behind it', true, /no fleet is behind it/.test(r.detail));
 }
+// NO ANSWER IS NOT "NO FLEET HERE": a computer that was slow, or away for a moment, was taken for a page of demo data.
 {
   const r = await decide(DEAD);
-  is('nothing listening: fixtures', 'fixtures', r.mode);
-  is('...and it says nothing answered', true, /nothing answered/.test(r.detail));
+  is('nothing listening: not known yet, and never fixtures', 'probing', r.mode);
+  is('...so there is nothing to bypass', false, pk.bypassAllowed());
+  is('...and it is not known', false, api.known());
+  const why = await api.ready().then((x) => x.mode, (e) => (e instanceof api.OfflineError ? 'offline' : String(e)));
+  is('...a read made meanwhile is one that was not answered, not one that hangs', 'offline', why);
+}
+{
+  // The first ask is cut off, the second breaks off inside its body, the third is answered: found() is all three.
+  let n = 0;
+  const shaky = await listen((req, res) => {
+    n++;
+    if (n === 1) return void req.socket.destroy();
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': 60 });
+    if (n === 2) { res.write('{"ok":tr'); return void setTimeout(() => req.socket.destroy(), 30); }
+    res.end('{"ok":true,"version":"0.0.0","local_trust":true}'.padEnd(60));
+  });
+  const first = await decide(shaky.base);
+  const r = await api.found();
+  is('a connection that ends, then an answer that breaks off, then one: a server', ['probing', 'server', 3], [first.mode, r.mode, n]);
+  is('...and whether this is the computer itself is what that one said', true, api.localTrusted());
+  shaky.server.close();
+}
+{
+  // Somebody chose the origin: that it is the server is known at once, whether this is the computer itself is not.
+  let up = false;
+  const slow = await listen((req, res) => { if (!up) return void req.socket.destroy(); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true,"local_trust":true}'); });
+  const r = await decide(plain.base, () => api.setBaseUrl(slow.base));
+  is('a chosen origin that does not answer: the server, and not known whether it trusts this page', ['server', false, false], [r.mode, api.known(), api.localTrusted()]);
+  up = true;
+  await api.found();
+  is('...until it says so, however late', [true, true], [api.known(), api.localTrusted()]);
+  up = false;
+  await decide(plain.base, () => api.setBaseUrl(slow.base));
+  const waiting = api.found();
+  api.useAutoDetect();
+  is('...and whoever waits for one is answered by the server chosen after it', 'fixtures', (await waiting).mode);
+  slow.server.close();
 }
 {
   const before = fetches;

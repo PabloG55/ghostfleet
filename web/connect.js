@@ -67,7 +67,13 @@ function fail(message) {
 
 async function start() {
   card(h('p', { class: 'muted' }, t('connect.page.checking')));
+  // It has no time limit, and a silence is not an answer (api.js found): past a few seconds the page says that the
+  // computer isn't answering, and goes on by itself when it does.
+  const slow = setTimeout(() => card(h('p', { class: 'err', role: 'alert' }, t('phone.offlineNever')),
+    h('div', { class: 'connect-actions' }, btn(t('phone.retry'), '', () => { api.askNow(); }))), 5000);
   await api.pinToPage();
+  clearTimeout(slow);
+  card(h('p', { class: 'muted' }, t('connect.page.checking')));
   if (api.mode() !== 'server') return fail(t('connect.page.noServer'));
   try { const c = await api.connectCheck(search); st.client = c.client; st.cancel = c.cancel; }
   catch (e) { return fail(String(e.message || e)); }

@@ -260,6 +260,10 @@
   .ghosts .ghost-head > .back-link > .back-place,
   .ghosts .ghost-head .ghost-edit-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ghosts .ghost-head .ghost-role { display: none; }
+  /* The state is what the person needs, so it is read whole: a link that does not fit beside it goes under it. */
+  .ghosts .ghost-head-text { padding: 5px 0; }
+  .ghosts .ghost-head-line { flex-wrap: wrap; gap: 0 6px; }
+  .ghosts .ghost-head-line .ghost-turn { margin: 0 -2px; }
   .ghosts .ghost-head h2 .ghost-name { font-size: 15px; }
   .ghosts .ghost-head .btn.ghost-edit { flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-color: transparent; background: none; }
   /* GHOSTS-ONLY HAS NO BAR ABOVE THE PAGE: a bar saying the app's name over a row saying the ghost's

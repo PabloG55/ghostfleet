@@ -14,6 +14,14 @@
 
 // A ghost still being introduced has no session yet: it is asking its first questions.
 export const introducing = (g) => !!g.setup && g.setup.step !== 'done';
+// The line its introduction ends on. It says that it is on what it was asked only once it has been told that:
+// `begins` is there until then (lib/ghosts.mjs setupOf), while its session starts, and for as long as Claude waits
+// for its owner's answer or for a sign-in.
+export const introEnd = (g) => {
+  if (g.setup.begins && g.opening?.state === 'asking') return 'ghosts.intro.afterAnswer';
+  if (g.setup.begins && g.signin) return 'ghosts.intro.afterSignin';
+  return !g.setup.role ? 'ghosts.intro.done' : g.setup.begins ? 'ghosts.intro.got' : 'ghosts.intro.doneTask';
+};
 // Its address: the bare slug here, `<slug>@<key>` on a paired machine (ghosts.jsx, fleet-serve GHOSTS).
 export const idOf = (g) => (g && g.host_key ? `${g.slug}@${g.host_key}` : g ? g.slug : '');
 // The list's own address under #/ghosts. A slug starts with a letter (lib/ghosts-model.mjs SLUG_OK),

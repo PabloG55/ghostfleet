@@ -11,6 +11,7 @@
 // KEEPER_CHECK_SOURCE=<dir> copies the runtime from there instead of this checkout, which is how
 // a deliberately broken copy is watched turning these rows red.
 import './isolated.mjs';
+import { introEnd } from '../../web/ui/ghost-waits.js';
 import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -60,6 +61,11 @@ const screen = (name, fixture) => {
 const SIGNIN = screen('signin-screen.txt', 'claude-account-login-80col.txt');
 const FIRSTRUN = screen('firstrun-screen.txt', 'claude-first-run-theme-80col.txt');
 const LOGGEDOUT = screen('loggedout-screen.txt', 'claude-logged-out-start-80col.txt');
+//   A SIGN-IN THAT RUNS OUT WHILE IT IS UP (`ranout`): at its prompt until modes/<slug>.out appears, then the last
+// answer 2.1.354 gives (claude-login-expired-*), and reopened, the same conversation drawn again by a Claude that
+// is signed in by then (claude-login-renewed-reopened-*).
+const RANOUT = screen('ranout-screen.txt', 'claude-login-expired-80col.txt');
+const REOPENED = screen('reopened-screen.txt', 'claude-login-renewed-reopened-80col.txt');
 fs.mkdirSync(MODES, { recursive: true });
 fs.writeFileSync(path.join(RT, 'bin/claude-here'), `#!/bin/sh
 printf '%s %s\\n' "$(basename "$PWD")" "\${CLAUDE_FLEET_FRESH:-resume}" >> '${STARTS}'
@@ -69,8 +75,18 @@ me="$(basename "$PWD")"
 mode="$(cat '${MODES}/'"$me" 2>/dev/null)"
 case "$mode" in
   chat) exec bash '${CHAT}' ;;
-  cold*|spin) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
+  cold*|spin|again*) exec '${process.execPath}' '${fileURLToPath(new URL('./claude-cold-stub.mjs', import.meta.url))}' '${TYPED}' $mode ;;
   gone) exit 3 ;;
+  consent|automode)
+    '${process.execPath}' '${fileURLToPath(new URL('./claude-consent-stub.mjs', import.meta.url))}' "$([ "$mode" = consent ] && echo '${path.join(root, 'test/fixtures/claude-bypass-consent-80col-2.1.352.txt')}' || echo '${path.join(root, 'test/fixtures/claude-auto-default-56col.txt')}')"
+    [ $? = 42 ] || exit 1
+    [ ! -e '${MODES}/'"$me".slow ] || sleep 4
+    printf chat > '${MODES}/'"$me"; exec bash '${CHAT}' ;;
+  ranout)
+    [ -n "\${CLAUDE_FLEET_FRESH:-}" ] || { cat '${REOPENED}'; exec sleep 300; }
+    printf '%s\\n' " Welcome" "" "${rule}" "❯ " "${rule}"
+    while [ ! -f '${MODES}/'"$me.out" ]; do sleep 0.2; done
+    printf '\\033[2J\\033[H'; cat '${RANOUT}'; exec sleep 300 ;;
   signin|signin-exit|firstrun|loggedout)
     case "$mode" in firstrun) cat '${FIRSTRUN}' ;; loggedout) cat '${LOGGEDOUT}' ;; *) cat '${SIGNIN}' ;; esac
     [ "$mode" = signin-exit ] && { sleep 2; exit 1; }
@@ -465,6 +481,123 @@ try {
   is('a ghost found running signed out, started some other way, is read once and written down', [{ slug: 'ash-wren', signin: 'Claude account sign-in' }], await keep3(5));
   is('...and not read as one more time after that', [], await keep3(5));
 
+  // ── CLAUDE'S OWN QUESTION BEFORE IT STARTS: its owner's, however long they take ──
+  // A new ghost on a computer where Claude never ran without asking first stood on Claude's consent. The list
+  // said "Ready"; its start gave up after half a minute and what it was told to help with was gone; a message
+  // sent to it was the Enter on "No, exit"; and after that No the keeper put the question back three times and
+  // called it crashed. The stand-in takes keys as Claude was measured to (claude-consent-stub.mjs), and the
+  // keys here are fleet-send's and fleet-answer's own.
+  {
+    const cmd = (bin, ...a) => { const r = spawnSync(path.join(RT, 'bin', bin), ['-s', SOCK, ...a], { encoding: 'utf8', timeout: 60000,
+      env: { ...process.env, CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
+    const grid = async () => ({ json: JSON.parse(execFileSync(process.execPath, [path.join(RT, 'bin/fleet-grid.mjs'), SOCK, '--json'], { encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } })) });
+    const seen = async (slug) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: { grid } })).json.ghosts.find(g => g.slug === slug);
+    const of = (slug, did) => did.filter(d => d.slug === slug);
+    const said = (words) => { try { return fs.readFileSync(GOT, 'utf8').split('\n').filter(l => l.split('\x1f')[2] === words).length; } catch { return 0; } };
+    const ring = (slug) => [...S.ghostOpeningEvents(), ...S.ghostOpeningEvents()].filter(e => e.session === slug);
+    const on = (slug) => G.opensOn(t, slug)?.asks ?? null;
+    const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { if (await fn()) return true; await sleep(100); } return false; };
+    const told = [];
+    const introduce = async (name, role, how = 'consent', ok = true) => {
+      const post = (body) => G.route({ method: 'POST', p: '/api/ghosts/setup', body, deps: { assertion: () => ({ ok: true }), send: async (tt, slug) => { told.push(slug); return { ok }; } } });
+      const slug = (await post({ new: true })).json?.ghost?.slug;
+      mode(slug, how);
+      await post({ slug, answer: { step: 'name', name } }); await post({ slug, answer: { step: 'color', color: 'teal' } });
+      return { slug, last: () => post({ slug, answer: { step: 'role', role } }) };
+    };
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+    const crane = await introduce('Tide Crane', 'Keeps the tide table'), c = crane.slug;
+    const last = await crane.last();
+    is('a new ghost that stands on Claude\'s consent: made, waiting for its owner, and what it was told is held',
+       [200, false, 'asking', 'consent', true, true, []],
+       [last.status, last.json?.started, last.json?.ghost?.opening?.state, meta(c)?.opening?.why, meta(c)?.opening?.role, meta(c)?.run?.want, told]);
+    is('...its row says that it waits, by the grid\'s own read of its screen', ['need-you', 'need-you'], [(await seen(c))?.status, (await seen(c))?.card?.status]);
+    is('...and its introduction does not say that it is on it', 'ghosts.intro.afterAnswer', introEnd(await seen(c)));
+    const rang = ring(c);
+    is('...and its owner is told once, as of any ghost that waits', [1, 'needs-you', false], [rang.length, rang[0]?.kind, S.pushResolved(rang[0], 'idle')]);
+    const n0 = startsOf(c).length;
+    is('five minutes on it still waits: not started again, no strike, not rung again', [[], 'consent', 0, 0, 0],
+       [of(c, [...await keep3(30), ...await keep3(270)]), on(c), startsOf(c).length - n0, (meta(c)?.restarts || []).length, ring(c).length]);
+    const heartbeat = cmd('fleet-send', c, 'Look at the plants');
+    is('a message sent to it meanwhile is refused, and answers nothing for its owner', [true, true, 'consent', true],
+       [heartbeat.code !== 0, /consent to run without asking first/.test(heartbeat.text), on(c), !fs.existsSync(path.join(FLEET, `${SOCK}.${c}.exited`))]);
+    is('...nor does another agent\'s answer, a Yes or a No', [3, 3, 'consent'], [cmd('fleet-answer', c, '2').code, cmd('fleet-answer', c, '1').code, on(c)]);
+    fs.writeFileSync(path.join(MODES, `${c}.slow`), '');
+    is('its owner\'s Yes goes in', 0, cmd('fleet-answer', '--human-approved', c, '2').code);
+    await until(() => on(c) === null);
+    is('...nothing is said to it while its Claude has no prompt yet, and what it was told is still held', [false, [], 'asking', true], [G.opensOn(t, c)?.ready, of(c, await keep3(5)), meta(c)?.opening?.state, meta(c)?.opening?.role]);
+    fs.rmSync(path.join(MODES, `${c}.slow`), { force: true });
+    await until(() => G.opensOn(t, c)?.ready);
+    is('...and it starts, and is told what it was made to help with', [[{ slug: c, opened: true, role: true }], null, true],
+       [of(c, await keep3(5)), meta(c)?.opening ?? null, await until(() => said('Keeps the tide table'))]);
+    is('...once, and its owner is no longer told that it waits', [[], 1, 0, true, false],
+       [of(c, await keep3(5)), said('Keeps the tide table'), ring(c).length, S.pushResolved(rang[0], 'idle'), (await seen(c))?.status === 'need-you']);
+
+    is('...and only now does its introduction say that it is on it', [null, 'ghosts.intro.doneTask'], [meta(c)?.setup?.begins ?? null, introEnd(await seen(c))]);
+    // One that nothing asks: told at once, and says so. One whose words did not arrive does not.
+    for (const [name, ok] of [['Reed Wren', true], ['Moss Wren', false]]) {
+      const w = await introduce(name, 'Winds the clock', 'chat', ok); await w.last();
+      is(`a new ghost that is asked nothing, whose first message ${ok ? 'went' : 'did not go'}, says ${ok ? 'that it is on it' : 'only that it heard'}`, ok ? 'ghosts.intro.doneTask' : 'ghosts.intro.got', introEnd(await seen(w.slug)));
+      spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', `=${w.slug}`], { timeout: 10000 }); fs.rmSync(path.join(GH, w.slug), { recursive: true, force: true }); mode(w.slug, null);
+    }
+
+    // "NO, EXIT" is their own stop.
+    const plover = await introduce('Salt Plover', 'Counts the buoys'), p = plover.slug;
+    await plover.last(); ring(p);
+    is('its owner\'s No goes in too', 0, cmd('fleet-answer', '--human-approved', p, '1').code);
+    await until(() => fs.existsSync(path.join(FLEET, `${SOCK}.${p}.exited`)));
+    is('...and at once its row says stopped: not ready, not restarting', 'stopped', (await seen(p))?.status);
+    const n1 = startsOf(p).length;
+    is('...the keeper leaves it stopped: no question put back, no restart, no crash', [[{ slug: p, declined: true }], false, 0, null, 0, false],
+       [of(p, [...await keep3(5), ...await keep3(10), ...await keep3(60), ...await keep3(200), ...await keep3(700)]), sessions().includes(p), startsOf(p).length - n1,
+        meta(p)?.crashed ?? null, (meta(p)?.restarts || []).length, meta(p)?.run?.want]);
+    is('...its row says stopped, and nobody is told that it waits', ['stopped', null, 0], [(await seen(p))?.status, (await seen(p))?.card ?? null, ring(p).length]);
+    const again = await G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: p }, deps });
+    is('started again by its owner it asks them again, which is said as a wait and not as a failure', [200, 'asking', true, 1, true],
+       [again.status, again.json?.ghost?.opening?.state, meta(p)?.opening?.role, ring(p).length, /waiting for your answer/.test(again.json?.text || '')]);
+
+    // THE MACHINE RESTARTS while it waits: asked again, under the same wait.
+    const since = meta(p)?.opening?.at; await sleep(1100);
+    await goneBy(p);
+    await keep3(1); const back = of(p, await keep3(6));
+    is('gone with its machine while it waits, it is put back on the question: the same wait, no strike, not rung again', [[{ slug: p, opening: 'consent' }], since, 0, 0, 'consent'],
+       [back, meta(p)?.opening?.at, (meta(p)?.restarts || []).length, ring(p).length, on(p)]);
+    cmd('fleet-answer', '--human-approved', p, '2'); await until(() => G.opensOn(t, p)?.ready); await keep3(5);
+    is('...and answered at last, it is told what it was made for', true, await until(() => said('Counts the buoys')));
+
+    // A NO WHILE ITS START STILL WAITS, which comes back then and not when its time is up.
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '25';
+    const teal = await introduce('Kelp Teal', 'Sorts the charts'), k = teal.slug, t0 = Date.now();
+    const going = teal.last(); await until(() => on(k));
+    const early = await seen(k); is('while its start still waits, nothing is written down yet and its row says it already', [null, 'need-you', 'asking', 'ghosts.intro.afterAnswer'], [meta(k)?.opening ?? null, early?.status, early?.opening?.state, introEnd(early)]);
+    cmd('fleet-answer', '--human-approved', k, '1');
+    const shut = await going;
+    is('a No while the start still waits ends that wait, and says who stopped it', [true, false, 'no', true, true],
+       [Date.now() - t0 < 15000, shut.json?.started, shut.json?.ghost?.opening?.state, meta(k)?.opening?.role, /is stopped: you answered "No, exit"/.test(shut.json?.text || '')]);
+    is('...and it stays stopped', [0, null, 'stopped', false], [of(k, [...await keep3(5), ...await keep3(40), ...await keep3(200)]).filter(d => !d.declined).length, meta(k)?.crashed ?? null, (await seen(k))?.status, sessions().includes(k)]);
+    // The same to a start of the owner's, and to one of the keeper's: held by agent-here this time, or gone.
+    const own = G.route({ method: 'POST', p: '/api/ghosts/start', body: { slug: k }, deps }); await until(() => on(k)); await sleep(1500); cmd('fleet-answer', '--human-approved', k, '1');
+    is('a No to the owner\'s own Start is no failure either', [200, 'no', true], await own.then(r => [r.status, r.json?.ghost?.opening?.state, /is stopped: you answered/.test(r.json?.text || '')]));
+    await keep3(5);
+    fs.writeFileSync(path.join(GH, k, '.ghost.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(GH, k, '.ghost.json'), 'utf8')), run: { want: true, at: 1, by: 'seen' }, opening: null }));
+    fs.rmSync(path.join(FLEET, `${SOCK}.${k}.stopped`), { force: true });
+    await keep3(5); const its = keep3(6), before = audit.length; await until(() => on(k)); await sleep(1500); cmd('fleet-answer', '--human-approved', k, '1');
+    is('...nor to one the keeper made: no strike, not made again, and written down once', [[{ slug: k, declined: true }], 0, false, 1],
+       [of(k, [...await its, ...await keep3(60), ...await keep3(200)]), (meta(k)?.restarts || []).length, sessions().includes(k), audit.slice(before).filter(r => r.subject === k && /ended it: stopped/.test(r.output || '')).length]);
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
+
+    // CLAUDE'S OTHER QUESTION, and a ghost found on one that nothing of ours started.
+    const rail = await introduce('Fern Rail', 'Files the receipts', 'automode'), f = rail.slug;
+    await rail.last();
+    is('the question about its default mode is waited for the same way', ['mode', 'asking', true, 'need-you', 1], [meta(f)?.opening?.why, meta(f)?.opening?.state, meta(f)?.opening?.role, (await seen(f))?.status, ring(f).length]);
+    const fm2 = JSON.parse(fs.readFileSync(path.join(GH, f, '.ghost.json'), 'utf8')); delete fm2.opening; fm2.run = { want: false, at: 1, by: 'stop' };
+    fs.writeFileSync(path.join(GH, f, '.ghost.json'), JSON.stringify(fm2)); fs.rmSync(path.join(FLEET, `${SOCK}.${f}.stopped`), { force: true });
+    is('a ghost found standing on one, started some other way, is written down as waiting', [[{ slug: f, opening: 'mode' }], 'asking'], [of(f, await keep3(5)), meta(f)?.opening?.state]);
+    for (const s of [c, p, f]) spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', `=${s}`], { timeout: 10000 });
+    for (const s of [c, p, k, f]) { fs.rmSync(path.join(GH, s), { recursive: true, force: true }); mode(s, null); }
+  }
+
   // ── SIGNED IN FROM THE SHEET: every ghost waiting on it starts again by itself ──
   // The sign-in is done in a pane of its own (lib/ghosts.mjs SIGNIN_PANE), never a ghost's, so no
   // ghost's pane changes when it lands: what changes is Claude's own answer about its account. A
@@ -620,6 +753,90 @@ try {
   fs.rmSync(mark, { force: true });
   is('...and goes once nobody is, with nothing more started', [[], false], [await keepIn(5), sessions().includes(G.SIGNIN_PANE)]);
   is('...nor anything after that', [], await keepIn(600));
+
+  // ── SIGNED IN AGAIN, over a sign-in that Claude still counts as one ──
+  // Claude's own answer is "signed in" from here to the end, before, during and after: it says nothing about any of it.
+  {
+    const RAN = 'Claude account sign-in ran out', yes = { assertion: (want) => ({ ok: true, purpose: want }), serialize: (fn) => fn(), audit: (r) => audit.push(r) };
+    const post = (body, d = yes) => G.route({ method: 'POST', p: '/api/ghosts/signin', body, deps: { account: async () => ({ signedIn: true }), ...d } });
+    const seen = (signedIn = true) => G.route({ method: 'GET', p: '/api/ghosts/claude', deps: { account: async () => ({ signedIn }) } }).then(r => r.json);
+    const roster = async (cards) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: { grid: async () => ({ json: { cards } }) } })).json.ghosts;
+    const typeIn = (s) => { tmux('send-keys', '-t', `=${G.SIGNIN_PANE}:`, '-l', s); tmux('send-keys', '-t', `=${G.SIGNIN_PANE}:`, 'Enter'); };
+    const paneSays = async (re) => { for (let i = 0; i < 60; i++) { if (re.test(tmux('capture-pane', '-p', '-J', '-t', `=${G.SIGNIN_PANE}:`).stdout || '')) return true; await sleep(100); } return false; };
+    const mine = () => sessions().filter(s => s !== G.SIGNIN_PANE && !s.startsWith('_')), pids = () => Object.fromEntries(mine().map(s => [s, panePid(s)]));
+    mode('fern-tern', 'ranout');
+    const fern = await G.create({ name: 'Fern Tern', color: 'teal', role: 'Sorts the post' });
+    is('a ghost is up and signed in, and nothing says otherwise', [true, null, false], [fern.started, meta('fern-tern')?.signin ?? null, 'ranOut' in await seen()]);
+    fs.rmSync(TYPED, { force: true }); signinMode('again 1');
+    const none = Object.keys((await seen())).includes('renewed');
+    is('asked without the word, the answer is what it was: signed in, with nothing opened or typed', [200, true, false, []],
+       [...await post({}).then(r => [r.status, r.json.signedIn]), sessions().includes(G.SIGNIN_PANE), typed()]);
+    is('asked with it and no passkey, it is refused for one, and nothing is opened', [428, 'passkey', false],
+       [...await post({ again: true }, { ...yes, assertion: () => null }).then(r => [r.status, r.json.needs]), sessions().includes(G.SIGNIN_PANE)]);
+    is('...and a ghost cannot ask for it at all', 403, (await post({ again: true }, { ...yes, caller: 'fern-tern' })).status);
+    is('...the passkey is asked for by its own purpose', ['signin ghost'], await (async () => { const w = []; await post({ again: true }, { ...yes, assertion: (x) => { w.push(x); return null; } }); return w; })());
+    const before = pids();
+    // Beside an ordinary one that is still asking Claude: that one's answer, that it is signed in, is no answer to this.
+    const slowly = { ...yes, account: async () => { await sleep(400); return { signedIn: true }; } };
+    const [plain, opened] = await Promise.all([post({}, slowly), sleep(100).then(() => post({ again: true }))]);
+    is('an ordinary one asked for beside it has its own answer', true, plain.json.signedIn);
+    is('with both, the sign-in is made over the one that is there: /login at its prompt, and Claude\'s page',
+       [200, false, 0, true, ['enter "/login" on idle', 'enter "" on chooser']],
+       [opened.status, opened.json.signedIn, opened.json.renewed, /^https:\/\/claude\.ai\/oauth\/authorize\?/.test(opened.json.url || ''), typed()]);
+    // The ghost finds out meanwhile. Nobody read its pane yet; the roster's own reading of it says so to the keeper.
+    fs.writeFileSync(path.join(MODES, 'fern-tern.out'), '');
+    for (let i = 0; i < 50 && G.signinOnPane(t, 'fern-tern') !== RAN; i++) await sleep(100);
+    is('while it is open the keeper leaves its pane and every ghost alone, though Claude says signed in', [[], [], true, before],
+       [await keepIn(5), await keepIn(600), sessions().includes(G.SIGNIN_PANE), pids()]);
+    const card = [{ name: 'fern-tern', status: 'need-you', age: 3, login_reason: RAN }];
+    const row = (await roster(card)).find(g => g.slug === 'fern-tern');
+    is('a ghost whose sign-in ran out needs a sign-in, and its row says that it ran out', ['signin', true, RAN], [row?.status, row?.signin?.ran, row?.signin?.why]);
+    is('...and nothing says connected over it, whatever Claude says of itself', [true, true, ['fern-tern']], await seen().then(v => [v.signedIn, v.ranOut, v.waiting.map(w => w.slug)]));
+    // Its owner is told once: the pushes' own reading of every pane finds the same line, and leaves this one to the keeper.
+    is('...before the keeper has it, the account\'s own need-you for it is left out, and that of a session that is no ghost is not', [true, false, 0],
+       [S.ghostSaidSignin().has(`${SOCK}/account:fern-tern`), (G.sawRanOut('docs'), S.ghostSaidSignin().has(`${SOCK}/account:docs`)), needYous('fern-tern')]);
+    is('...the keeper writes it down once, and stops nobody', [[{ slug: 'fern-tern', signin: RAN }], [], before], [await keepIn(5), await keepIn(5), pids()]);
+    is('...and then its owner is told, once', [1, 0, true], [needYous('fern-tern'), needYous('fern-tern'), S.ghostSaidSignin().has(`${SOCK}/account:fern-tern`)]);
+    is('...since when is what the row said', [row?.signin?.at, true], [meta('fern-tern')?.signin?.at, (await roster(card)).find(g => g.slug === 'fern-tern')?.signin?.ran]);
+    typeIn('bad#code');
+    is('a code Claude refuses ends nothing: no new sign-in is said, its pane stays, and no ghost is stopped', [true, none, true, true, before],
+       [await paneSays(/OAuth error/), 'renewed' in await seen(), (await seen()).ranOut, sessions().includes(G.SIGNIN_PANE), await keepIn(5).then(pids)]);
+    const back = await post({ again: true });
+    is('...asked again, the same pane goes on to a new link', [200, true, true], [back.status, !!back.json.url, sessions().includes(G.SIGNIN_PANE)]);
+    fs.writeFileSync(mark, '');
+    typeIn('good#code');
+    is('a code it takes is read once nobody is typing in its pane', [true, none], [await paneSays(/Login successful/), 'renewed' in await seen()]);
+    fs.rmSync(mark, { force: true });
+    const said = await seen();
+    is('...and then the sheet hears it from the sign-in itself, and its pane goes', [true, false, false], [said.renewed > 0, sessions().includes(G.SIGNIN_PANE), !!said.ranOut]);
+    is('...the ghost it ran out on starts again by itself, on its own conversation, and the rest are left alone',
+       [[{ slug: 'fern-tern', signedIn: true, started: true }], ['resume'], null, Object.entries(before).filter(([s]) => s !== 'fern-tern')],
+       [await keepIn(5), startsOf('fern-tern').slice(1), meta('fern-tern')?.signin ?? null, Object.entries(pids()).filter(([s]) => s !== 'fern-tern')]);
+    // The old line is in its conversation for good, so it is on its screen again.
+    is('...once: its screen still shows the old line, and that is read as what was said, not as asking', [true, null, [], [], 1],
+       [/Login expired/.test(tmux('capture-pane', '-p', '-J', '-t', '=fern-tern:').stdout || ''), G.signinOnPane(t, 'fern-tern'), await keepIn(5), await keepIn(600), startsOf('fern-tern').length - 1]);
+    // LEFT HALFWAY, and closed: as if it had not been.
+    const then = pids(), mark0 = (await seen()).renewed;
+    await post({ again: true }); endSignin();
+    is('one left halfway stops no ghost and says nothing new', [[], [], then, mark0, false], [await keepIn(5), await keepIn(600), pids(), (await seen()).renewed, 'ranOut' in await seen()]);
+    // SIGNED IN THE ORDINARY WAY, which is the usual one: the turn that finds out empties what Claude stored, and it
+    // says signed out from then on. The ghost nobody had read is started again all the same, once Claude says signed in.
+    fs.rmSync(path.join(MODES, 'fern-tern.out'), { force: true });
+    mode('wren-vale', 'ranout');
+    await G.create({ name: 'Wren Vale', color: 'teal', role: 'Keeps the diary' });
+    fs.writeFileSync(path.join(MODES, 'wren-vale.out'), '');
+    for (let i = 0; i < 50 && G.signinOnPane(t, 'wren-vale') !== RAN; i++) await sleep(100);
+    fs.writeFileSync(ACCOUNT, '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}\n');
+    spawnSync('tmux', ['-u', '-L', SOCK, 'new-session', '-d', '-s', G.SIGNIN_PANE, 'sleep', '300'], { timeout: 10000 });
+    await settle();
+    const w0 = pids();
+    is('signed out, it waits', [[], w0], [await keepIn(5), pids()]);
+    fs.writeFileSync(ACCOUNT, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}\n');
+    await settle();
+    is('...and signed in, by whatever way, it starts again on its own conversation, though nobody had read its pane',
+       [[{ slug: 'wren-vale', signedIn: true, started: true }], ['resume'], false], [await keepIn(5), startsOf('wren-vale').slice(1), sessions().includes(G.SIGNIN_PANE)]);
+    signinMode(null);
+  }
   fs.rmSync(ACCOUNT, { force: true });
   process.env.CLAUDE_FLEET_START_TIMEOUT = '20';
 

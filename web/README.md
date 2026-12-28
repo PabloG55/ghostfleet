@@ -37,8 +37,8 @@ replaced had gone stale without anyone noticing. Re-take them when a screen chan
 
 ### Re-taking them
 
-The client picks fixtures whenever `/api/health` does not answer as a fleet (`api.js`), so
-a plain static server is a complete, deterministic app with no enrolment and no real fleet
+The client picks fixtures when `/api/health` is answered by something that is not a fleet
+(`api.js`), and a plain static server's 404 is, so one is a complete, deterministic app with no enrolment and no real fleet
 data in the frame:
 
 ```bash
@@ -113,7 +113,24 @@ client `GET`s `/api/health` on its own `location.origin`:
 | the origin answers | the client runs on |
 |---|---|
 | a JSON envelope — **including a 401** | that origin, over the tailnet |
-| a 404, an HTML page, or nothing at all | the bundled `fixtures/` |
+| a 404, an HTML page, or some other service's JSON | the bundled `fixtures/` |
+| nothing at all, or a proxy's 502 | nothing yet: it goes on asking |
+
+**No answer is not "no fleet here".** The probe used to give up after four seconds and land in
+fixtures, so a computer slow to wake showed the demo's door, to somebody signed in as well, and
+nothing asked again. Now it has no time limit. After four seconds a second ask goes out beside
+the first, renewed every fifteen; one that ends with no answer is asked again after 1, 2, 4 and
+then every 5 seconds; and Try again, a page looked at again and a network that is back ask at
+once. Meanwhile `mode()` is `'probing'` (or the origin somebody chose), `known()` is false, and:
+
+- the door (`src/phone.jsx`) waits on `found()`, which settles whenever that is known. After five
+  seconds it says the computer isn't answering. No passkey is asked for and no sign-in dropped.
+- every read and write waits on `ready()`, which gives up after five seconds, or when an ask ends
+  with no answer, with the `OfflineError` each screen already shows as a read that failed.
+- the notifications' switch says it is still finding the server, and offers nothing.
+- a server chosen in Settings, or on the lock, brings the lock down first and is waited for there.
+  A chosen origin is the server from the start; whether this page is on that computer itself
+  (`local_trust`) is what is not known until it answers.
 
 A **401 is the proof**, and a stronger one than a 200: it says the endpoint exists *and*
 that the passkey is being enforced there (§5). Requiring a successful authenticated call

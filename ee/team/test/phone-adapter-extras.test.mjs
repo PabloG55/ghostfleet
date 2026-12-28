@@ -4,6 +4,11 @@ const storage = () => { const values=new Map();return {getItem:k=>values.get(k) 
 globalThis.localStorage=storage();globalThis.sessionStorage=storage();
 const api=await import('../../../web/api.js');
 const {adapterExtras:a}=await import('../../../web/src/adapter-extras.js');
+// A server somebody chose, that has answered: until it has, api.js goes on asking it.
+const atServer=async t=>{
+ const said=t.mock.method(globalThis,'fetch',async()=>({status:200,headers:new Headers({'content-type':'application/json'}),json:async()=>({ok:true})}));
+ api.setBaseUrl('http://127.0.0.1:1');await api.reprobe();said.mock.restore();api.setToken('fixture-token',Date.now()/1000+600);
+};
 test('phone sign-ins use the dedicated unrecorded path, retaining paired project addresses only on the request',async t=>{
  api.useFixtures();
  const requests=[], logs=[], secret='synthetic-private-code';
@@ -20,7 +25,7 @@ test('phone sign-ins use the dedicated unrecorded path, retaining paired project
  assert.ok(!JSON.stringify([localStorage.dump(),sessionStorage.dump(),logs,api.auditLog()]).includes(secret));
 });
 test('phone automation adapter translates event placeholders and limits the palette to fleet-serve vocabulary',async t=>{
- api.setBaseUrl('http://127.0.0.1:1');await api.reprobe();api.setToken('fixture-token',Date.now()/1000+600);
+ await atServer(t);
  const calls=[];
  const automation={id:'daily',name:'Daily check',trigger:{type:'event',event:'finished',project:'acme-web',session:'master'},steps:[{action:'send',project:'{project}',session:'{session}',prompt:'Check {date} at {time}'}]};
  t.mock.method(globalThis,'fetch',async(url,opts={})=>{calls.push({url,body:opts.body ? JSON.parse(opts.body) : null});return {status:200,headers:new Headers(),ok:true,json:async()=>opts.method==='POST' ? {ok:true,automation:JSON.parse(opts.body).automation} : {ok:true,automations:[automation],fleet:[]}};});
@@ -33,7 +38,7 @@ test('phone automation adapter translates event placeholders and limits the pale
  assert.equal(calls.length,before,'spawn never saves without the passkey ceremony');
 });
 test('phone review reads and writes keep the paired host and ticketed media URLs',async t=>{
- api.setBaseUrl('http://127.0.0.1:1');await api.reprobe();api.setToken('fixture-token',Date.now()/1000+600);
+ await atServer(t);
  const calls=[];
  t.mock.method(globalThis,'fetch',async(url,opts={})=>{calls.push({url,body:opts.body ? JSON.parse(opts.body) : null});return {status:200,headers:new Headers(),ok:true,json:async()=>opts.method==='POST' ? {ok:true} : {ok:true,run:{video:'recording.mp4',steps:[{file:'page.png'}]},media:{ticket:'fixture-ticket'}}};});
  const j=await a.review('work','run','scratch');assert.match(calls[0].url,/host=scratch/);assert.match(j.run.videoSrc,/host=scratch/);assert.match(j.run.steps[0].src,/k=fixture-ticket/);
