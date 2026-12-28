@@ -1441,7 +1441,9 @@ export async function setUiMode(mode) {
 export async function getGhosts() {
   if ((await ready()).mode !== 'server') {
     const j = await fixture('ghosts.json');
-    return links.roster({ ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) });
+    // The one that stands on Claude's question has waited as long as its row says, on whatever day this is read.
+    const asked = (g) => (g.opening ? { ...g, opening: { ...g.opening, at: Math.floor(Date.now() / 1000) - (g.age || 0) } } : g);
+    return links.roster({ ...j, ghosts: (j.ghosts || []).map(asked).map(logins.roster).map(lessons.roster) });
   }
   return get('/api/ghosts');
 }

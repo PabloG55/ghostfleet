@@ -401,7 +401,7 @@ function NewGhost({ hosts, full = null, onFull, onFrom, onClose, onMade }) {
 // needs an answer; it cannot say how many, or for what, and a ghost stopped with a question open
 // says "Stopped".
 const WAITS_AT = `/ghosts/${WAITS}`;
-const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.question', hold: 'ghosts.waits.hold', signin: 'ghosts.needsSignin', sms: 'ghosts.waits.sms' };
+const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.question', hold: 'ghosts.waits.hold', opening: 'phone.queueState.question', signin: 'ghosts.needsSignin', sms: 'ghosts.waits.sms' };
 // In the words its chat has for it, and never more than the chat shows: a held call is what it would
 // do as the guard read it (actWords), never its command line, and a text is that one is awaited.
 function waitWords({ kind, g, ask, hold, step }) {
@@ -409,6 +409,7 @@ function waitWords({ kind, g, ask, hold, step }) {
   if (kind === 'intro') return t(step === 'name' ? 'ghosts.intro.hi' : `ghosts.intro.${step}`, { name: g.setup.from });
   if (kind === 'signin') return g.signin?.ran ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name });
   if (kind === 'sms') return t('ghosts.waits.smsSay', { name: g.name });
+  if (kind === 'opening') return t('ghosts.waits.openingSay', { name: g.name });
   const acts = hold.acts || [], login = acts.find(a => typeof a.login === 'string');
   const words = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : acts.map(a => actWords(a, g.name)).filter(Boolean).join(' · ');
   return withSites(words, acts.flatMap(sitesOf));

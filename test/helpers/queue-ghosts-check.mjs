@@ -21,6 +21,8 @@
 //   - a held call shows what it would do and never its command line;
 //   - twelve requests of one ghost, unanswered: all twelve in the Queue, in the list and in its chat, each
 //     still asking, and the box to write to it open under them;
+//   - Claude's own question before a new ghost starts is an item until it is answered, with a Yes or a No: in the
+//     list, on the way in and under the Queue's Ghosts, and a tap opens the question;
 //   - with nothing waiting it says so, and with a machine that did not answer it names the machine
 //     and does not say that nothing is waiting there;
 //   - a server without /api/ghosts still has the whole Queue, with no Ghosts chip;
@@ -41,7 +43,7 @@
 //     of both, even while the read after the answer is still on its way; the address, a reload and back
 //     treat it as the other tabs; and its four tabs fit a 360 px phone, a late count moving none of them.
 // RED ON, each on a copy of the tree with that one thing broken and its client built from it:
-//   ghost-waits.js: an answered item kept; an item dropped at a day old; the order reversed; the
+//   ghost-waits.js: Claude's own question left out (18), or kept after a No (1); an answered item kept; an item dropped at a day old; the order reversed; the
 //     introduction's, the text's, or the status-only sign-in's item gone; one still "introducing"
 //     once introduced; memory read as a wait; the id without its machine; the page named as a ghost
 //     could be; no machine ever silent; only a ghost's first four requests taken (8 of the twelve's).
@@ -98,6 +100,9 @@ const done = (code) => { process.stdout.write(rows.join('\n') + (rows.length ? '
   is('waits · ...and not one allowed or refused', [], of(g('a', { holds: [{ id: '1', at: old, state: 'allowed' }, { id: '2', at: old, state: 'no' }] })));
   is('waits · the question its introduction is on', ['a/intro intro'], of(g('a', { setup: { step: 'color', at: [old, old] } })));
   is('waits · ...and none once it is introduced', [], of(g('a', { setup: { step: 'done', at: [old] } })));
+  is('waits · Claude\'s own question before it starts', ['a/opening opening'], of(g('a', { status: 'need-you', opening: { at: old, why: 'consent', state: 'asking' } })));
+  is('waits · ...with no session up too, as after a restart of the machine', ['a/opening opening'], of(g('a', { status: 'stopped', card: null, opening: { at: old, why: 'consent', state: 'asking' } })));
+  is('waits · ...and not one answered, with a Yes or with a No', [], of(g('a', { opening: { at: old, why: 'consent', state: 'up' } }), g('b', { status: 'stopped', opening: { at: old, why: 'consent', state: 'no' } })));
   is('waits · a sign-in it needs, by its own record or by its status alone', ['a/signin signin', 'b/signin signin'],
      of(g('a', { signin: { at: old } }), g('b', { status: 'signin' })));
   is('waits · a text it is waiting for', ['a/sms sms'], of(g('a', { sms: { at: old } })));
@@ -192,18 +197,20 @@ const PAGE = `
     // Held until the check lets go, not for a time: a page still unlocking used a timed one up.
     if ((q.get('hold') || window.__hold) && !window.__go && ['waiting', 'ghosts', 'logins'].some(f => u.includes('/fixtures/' + f + '.json')))
       return new Promise(r => { const n = setInterval(() => { if (window.__go) { clearInterval(n); r(); } }, 30); }).then(() => window.fetch(url, opts));
-    if (u.includes('/fixtures/pane-ghosts-amber-otter.json')) return Promise.resolve(new Response('', { status: 404 }));
+    if (u.includes('/fixtures/pane-ghosts-amber-otter.json') && q.get('waits') !== 'opening') return Promise.resolve(new Response('', { status: 404 }));
     if (u.includes('/fixtures/ghosts.json')) {
       if (q.get('ghosts') === 'broken') return Promise.resolve(new Response('', { status: 500 }));
       if (q.get('ghosts') === 'none') return Promise.reject(Object.assign(new Error('not found'), { status: 404 }));
       return real(url, opts).then(r => r.json()).then(j => {
         const by = (s) => j.ghosts.find(g => g.slug === s), at = 1787354500;
+        // The demo's own ghost stands on Claude's question. Every list here but one is without it.
+        if (q.get('waits') !== 'opening') delete by('amber-otter').opening;
         // A request every two minutes, none answered, and one in the middle that was.
         if (q.get('waits') === '12') {
           by('steady-heron').holds = ${JSON.stringify(TWELVE)}.map((a, i) => ({ id: 'w' + (i + 1), at: at + i * 120, tool: 'Bash', state: null, line: 'x', input: 'x', acts: [a] }));
           by('steady-heron').holds.splice(5, 0, { id: 'done', at: at + 610, tool: 'Bash', state: 'once', answeredAt: at + 640, line: 'x', input: 'x', acts: [${JSON.stringify(TWELVE)}[0]] });
           j.ghosts = j.ghosts.filter(g => g.slug === 'steady-heron' || !(g.asks || []).length);
-        } else if (q.get('waits') !== '0') {
+        } else if (!['0', 'opening'].includes(q.get('waits'))) {
           by('steady-heron').asks = [{ id: 'q1', at, q: ${JSON.stringify(SAY.ask)}, choices: ['Yes, 40', 'No'] },
             { id: 'q0', at: at - 10, q: 'Answered already', answered: { kind: 'text', text: 'Yes' } },
             { id: 'q2', at: at + 5000, q: ${JSON.stringify(SAY.later)} }];
@@ -458,6 +465,25 @@ async function look(at, size, srv, rows) {
       is(`${at} · ...and the address is the ghost's own again`, '#/ghosts/steady-heron', await ev(() => location.hash));
       await ev(() => { history.back(); return null; });
       is(`${at} · back is the list`, true, await until(() => ev(() => location.hash === '#/ghosts/_waiting' && document.querySelectorAll('.ghost-waits .ghost-wait').length === 6)));
+    });
+    // CLAUDE'S OWN QUESTION BEFORE A NEW GHOST STARTS: put away unanswered, this list is where it is looked for.
+    await step(`${at} · Claude's own question`, async () => {
+      for (const [lang, W] of [['en', { title: 'Waiting on you', kind: 'Question for you', say: 'Claude asks you something before Amber Otter starts.', since: '9 min ago', no: 'No, exit' }],
+        ['es', { title: 'Pendientes', kind: 'Pregunta para ti', say: 'Claude te pregunta algo antes de que Amber Otter empiece.', since: 'hace 9 min', no: 'No, salir' }]]) {
+        const n = `${at} · ${lang} · Claude's own question`;
+        await open(size, `lang=${lang}&waits=opening&items=none`, '#/ghosts');
+        is(`${n} is counted on the way in`, `${W.title}1`, await until(() => ev(() => { const l = document.querySelector('.ghost-roster .ghost-waits-link'); return l?.querySelector('.badge') ? l.textContent.trim() : ''; })));
+        await press('.ghost-roster .ghost-waits-link');
+        const card = () => ev(() => [...document.querySelectorAll('.ghost-wait')].map(c => [c.dataset.wait, c.querySelector('.pill')?.textContent, c.querySelector('h3')?.textContent, c.querySelector('.ghost-wait-say')?.textContent, c.querySelector('p.muted')?.textContent]));
+        await until(async () => (await card()).length);
+        is(`${n} is on the list, in the page's words`, [['amber-otter/opening', W.kind, 'Amber Otter', W.say, W.since]], await card());
+        await shot(`${at}-pendientes-opening-${lang}`);
+        await press('.ghost-waits .ghost-wait', '');
+        is(`${n}: a tap opens that ghost with the question itself`, `#/ghosts/amber-otter ${W.no}`, await until(() => ev(() => { const o = document.querySelector('[role=dialog] .ask .opt b'); return o ? `${location.hash} ${o.textContent}` : ''; })));
+        await open(size, `lang=${lang}&waits=opening&items=none`, '#/queue');
+        const q = await settled(1);
+        is(`${n} is in the Queue under Ghosts, and counted once`, ['Ghosts 1', ['amber-otter/opening']], [q.chips.at(-1), q.waits]);
+      }
     });
   await step(`${at} · a project's own Queue tab`, async () => {
     // What the bar and the list say. `tabs` as they read, `n` the count alone.

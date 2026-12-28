@@ -157,7 +157,9 @@ Until then it says that it starts once you have answered, and not that it is on 
 and says how to start it; started again, the question opens by itself again. Only you can answer that question.
 Claude's own warning is there to read, whole, under what the app says about it: the card had only a link. That a Yes
 makes you answer for what the ghost does is said in your language, and not only in Claude's English. On a Team
-server the card also says what is around the ghost in your space, and what it still stops at to ask you.
+server the card also says what is around the ghost in your space, and what it still stops at to ask you. A ghost
+that waits for this answer is in **Waiting on you** and in the Queue, and counted there: closed unanswered, the
+question was only in that ghost's own chat.
 
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not

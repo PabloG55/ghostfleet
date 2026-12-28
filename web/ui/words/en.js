@@ -1634,6 +1634,7 @@ export default {
   "ghosts.waits.none": "Nothing is waiting on you. When a ghost needs an answer, it shows up here.",
   "ghosts.waits.hold": "Asks your permission",
   "ghosts.waits.sms": "Waiting for a code",
+  "ghosts.waits.openingSay": "Claude asks you something before {name} starts.",
   "ghosts.waits.smsSay": "{name} is waiting for the code that arrives on your phone by text.",
   "ghosts.tab.guard": "Ask me first",
   "ghosts.guard.lead": "{name} stops and asks you in its chat before it does any of these.",

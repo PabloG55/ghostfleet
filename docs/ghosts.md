@@ -1053,7 +1053,8 @@ a message would be the "No, exit". The card says in your language what is asked 
 ghost does, with Claude's own warning whole under it, a Yes and a No of the same size, and how to start the ghost
 later. In a person's space on a Team server
 it also says that nobody else uses the space, and that a new ghost still stops before it pays, writes to other
-people or opens a new site (Ask me first).
+people or opens a new site (Ask me first). Put away unanswered, the question is in **Waiting on you** and in the
+Queue until you answer it.
 
 **A sign-in to Claude that runs out** shows in one place: the ghost's answer to the next message, "Login
 expired · Please run /login". Claude calls itself signed in until then. The ghost is marked as needing a
