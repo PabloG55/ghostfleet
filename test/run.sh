@@ -281,7 +281,7 @@ group() { fresh_starts; GROUP="$1"; case "$GROUP" in *"$FILTER"*) printf '\n%s%s
 # failing, and that is a red row wherever it happens, including at sites nobody has
 # thought about yet. The list is phrases rather than exact strings because most of these
 # read "git or tmux missing" and the useful half is the last word.
-SKIP_ENV='missing|not available|not installed|no chrome|no claude|no node_modules|no vite.config|no jq|web/ not present|logind refuses|cannot commit|no caffeinate|read a 000 dir|neither pnpm nor npm'
+SKIP_ENV='missing|not available|not installed|no ffmpeg|no chrome|no claude|no node_modules|no vite.config|no jq|web/ not present|logind refuses|cannot commit|no caffeinate|read a 000 dir|neither pnpm nor npm'
 skip()  { case "$GROUP" in *"$FILTER"*) ;; *) return 0 ;; esac
           if grep -qE "$SKIP_ENV" <<< "$2"; then
             SKIP=$((SKIP+1)); printf '  %s○%s %s %s(%s)%s\n' "$Y" "$N" "$1" "$D" "$2" "$N"
@@ -1043,6 +1043,7 @@ group "a skip may only blame the environment"
 for r in "tmux not available" "git or tmux missing" "node missing" "jq is not installed" \
          "no chrome to measure in" "no claude binary to drive" "no vite.config.mjs" \
          "no node_modules — run: npm install" "web/ not present" \
+         "no ffmpeg or afconvert, or no ffprobe or afinfo" \
          "logind refuses to inhibit on this box — no login session"; do
   is "the machine: $r" "yes" "$(grep -qE "$SKIP_ENV" <<< "$r" && echo yes || echo no)"
 done
