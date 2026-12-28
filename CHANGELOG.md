@@ -220,8 +220,9 @@ the shared address nobody can send mail, scan or flood, and one person's upload 
 rest. Each person has a share of the disk: when it is nearly full the app says so, new ghosts, check-ins and
 routines wait, and your messages still go through, so you can ask a ghost to delete something. A program that eats
 all the memory is ended by itself and your ghosts go on; if it was a page, the ghost knows why it closed. A space
-that hangs is started again within minutes, and holds up nobody else's. On the server: `host/gvisor.sh install`,
-then `host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
+that hangs is started again by itself, about a quarter of an hour after it began, and holds up nobody else's. On the
+server: `host/gvisor.sh install`, then `host/disk.sh setup 40G`, before the next upgrade of the provisioner
+(docs/ghosts-team.md).
 
 **A person whose space does not answer can restart it.** The server ends a space that hangs by itself, but it takes its
 time, because one that is only busy is silent too. Until now somebody who opened the page meanwhile read "Setting up your
