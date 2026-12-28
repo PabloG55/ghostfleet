@@ -70,11 +70,11 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, SESSION_GONE } from '../../lib/browser.mjs';
 import { wsAccept, wsConnect } from '../../lib/relay/ws.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { uiDoc } from '../../lib/relay/ui-doc.mjs';
-import { PART } from '../../web/relay/src/loader.js';
+import { PART, LIMITS } from '../../web/relay/src/loader.js';
 import { TABLES } from '../../web/relay/src/words.js';
 // The client's own words, so a label this check presses is read from the table the client draws it
 // from, and the suite ties this group to the file (test/helpers/affected.mjs follows the import).
@@ -110,11 +110,18 @@ const is = (name, want, got) => {
 };
 const skip = (what, why) => { rows.push('#SKIP' + US + what + US + why); };
 const cleanups = [];
-const done = async (code = 0) => {
+let ending = null;
+const done = (code = 0) => (ending ||= (async () => {
   for (const f of cleanups.reverse()) { try { await f(); } catch {} }
   console.log(rows.join('\n'));
   process.exit(code);
-};
+})());
+// A RUN ENDS BY ITSELF. Every wait here has an end, and there are some three hundred of them: on a computer that
+// stood still they added up to more than twenty minutes with nothing said, since the rows are printed at the end.
+// A run takes three to five minutes, on one and a half processors beside another check too.
+const RUN_MAX = 15 * 60000;
+let lastWait = 'before its first wait';
+setTimeout(() => { is('the run reached its end', 'yes', `still going after ${RUN_MAX / 60000} minutes, ${lastWait}`); done(1); }, RUN_MAX).unref();
 process.on('uncaughtException', (e) => { console.error(String(e && e.stack || e)); done(1); });
 process.on('unhandledRejection', (e) => { console.error(String(e && e.stack || e)); done(1); });
 // A kill is an end like any other: the servers it started go with it.
@@ -128,6 +135,7 @@ const callers = () => (new Error().stack || '').split('\n').filter((l) => l.incl
 // `what` names the wait for a red row (is, above); without it the condition's own source does.
 const until = async (cond, ms = 15000, step = 100, what = '') => {
   const at = callers();
+  lastWait = `in the wait at line ${at.join(' from ')}`;
   const t0 = Date.now();
   let v = await cond();
   while (!v && Date.now() - t0 < ms) { await sleep(step); v = await cond(); }
@@ -377,7 +385,7 @@ is('the older machine is this fleet-serve less its ui-doc route (one match)', 1,
 let b;
 try {
   // cspRow off: the frame's refused fetch below is deliberate, and this check asserts its own row
-  // (that refusal, and no other).
+  // (that refusal, and no other). callMs: over FRAME_MS, so a frame that is silent is this check's to say.
   //   THE 2x IS THE SCREEN'S, NOT THE EMULATION'S (scale 0 is "no override" to the emulation). The
   // frame runs in a process of its own, and an emulated scale reaches such a frame differently in
   // each Chrome. 158 left it out: the frame drew at 1x inside a 2x page. 159 carries it in and
@@ -387,7 +395,7 @@ try {
   // runner image). A screen's own scale is shared by a page and its frames alike: with the switch,
   // 158.0.8127.107 and 159.0.8154.59 and .108 all lay the frame out 390x801 at 2x. The row after the
   // frame's first screen asks exactly that.
-  b = await launch({ width: 390, height: 844, scale: 0, mobile: true, cspRow: false, args: ['--force-device-scale-factor=2', '--host-resolver-rules=MAP localhost 127.0.0.1', ...(ES ? ['--lang=es-MX'] : [])] });
+  b = await launch({ width: 390, height: 844, scale: 0, mobile: true, cspRow: false, callMs: 150000, args: ['--force-device-scale-factor=2', '--host-resolver-rules=MAP localhost 127.0.0.1', ...(ES ? ['--lang=es-MX'] : [])] });
 } catch (e) {
   if (/no chrome/i.test(String(e && e.message))) { skip('the bootstrap in a browser', 'no chrome'); await done(0); }
   throw e;
@@ -438,15 +446,21 @@ await b.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart:
 // evaluate that was waiting on a frame when the frame's iframe was removed: measured, a sandboxed
 // frame busy for 4 s and removed 800 ms into a call left that call unanswered until the deadline.
 // On the macOS leg that was the page taking its frame down mid-call, and the run ended at lib/
-// browser.mjs's 60 s with 39 rows and nothing said. A frame that went is an answer; one still
-// there and silent is a red, and it says what the page, the frame and the port were doing.
-const FRAME_MS = 30000;
+// browser.mjs's 60 s with 39 rows and nothing said. A frame that went is an answer, and it is often given
+// first as an error of the call: lib/browser.mjs's own, for a session that has gone, or Chrome's two, for a document
+// that has. Let through, one of those ended a run after 159 rows.
+//   ONE STILL THERE AND SILENT ENDS THE RUN, with a red row that says so. It used to be told and asked again,
+// at 30 s a call, and nearly every row after asks the frame. FRAME_MS is over what a frame was measured to take:
+// a computer out of memory stood still for 28 to 58 s, the whole of Chrome with it, and went on by itself.
+const FRAME_MS = +process.env.RELAY_BOOT_FRAME_MS || 120000;
+const WENT = [SESSION_GONE, 'Execution context was destroyed', 'Inspected target navigated or closed'];
 async function frameCall(call, gone) {
   let t;
-  const r = await Promise.race([call, gone.then(() => ({ gone: true })),
+  const r = await Promise.race([call.catch((e) => { if (WENT.some((x) => String(e?.message).includes(x))) return { gone: true }; throw e; }),
+    gone.then(() => ({ gone: true })),
     new Promise((res) => { t = setTimeout(() => res({ silent: true }), FRAME_MS); })]).finally(() => clearTimeout(t));
   if (r.gone) return { none: 'the frame went away while it was asked' };
-  if (r.silent) { await tell(`the frame did not answer a call in ${FRAME_MS / 1000} s`); return { none: `the frame did not answer in ${FRAME_MS / 1000} s` }; }
+  if (r.silent) throw new Error(`the frame did not answer a call in ${FRAME_MS / 1000} s, ${lastWait}`);
   return r;
 }
 async function frameEval(fn, ...args) {
@@ -586,13 +600,18 @@ async function as({ standalone }) {
     // How long the page waits for each thing it asks of a connection (tunnel.mjs openTunnel, 12 s):
     // giveUp() ends the waits there are now, as if that long had passed.
     const st = window.setTimeout, ct = window.clearTimeout;
+    // The same for how long a frame may owe its first word (loader.js LIMITS.late) and an answer to its load
+    // (LIMITS.alive): tooLate() and navigated().
+    const kept = { 12000: G.waits, ${LIMITS.late}: G.lates = new Map(), ${LIMITS.alive}: G.loads = new Map() };
     window.setTimeout = (f, ms, ...a) => {
-      if (ms !== 12000) return st(f, ms, ...a);
-      const go = () => { ct(id); G.waits.delete(id); f(...a); }, id = st(go, ms);
-      G.waits.set(id, go); return id;
+      const w = kept[ms];
+      if (!w) return st(f, ms, ...a);
+      const go = () => { ct(id); w.delete(id); f(...a); }, id = st(go, ms);
+      w.set(id, go); return id;
     };
-    window.clearTimeout = (id) => { G.waits.delete(id); return ct(id); };
-    G.giveUp = () => { for (const go of [...G.waits.values()]) go(); };
+    window.clearTimeout = (id) => { for (const w of Object.values(kept)) w.delete(id); return ct(id); };
+    const end = (w) => { const all = [...w.values()]; for (const go of all) go(); return all.length; };
+    G.giveUp = () => end(G.waits); G.tooLate = () => end(G.lates); G.navigated = () => end(G.loads);
     // What waits for the page to be in front again (app.js front), counted the same way.
     G.vis = new Set();
     const al = document.addEventListener.bind(document), rl = document.removeEventListener.bind(document);
@@ -612,14 +631,22 @@ async function as({ standalone }) {
         return om.set.call(this, typeof f === 'function' ? function (e) {
           G.port.push('up ' + asText(e.data));
           if (G.held && e.data?.t === 'req') { G.held.push(() => f.call(this, e)); return; }
+          // heldAlive: the same for its answer to a load it was asked about.
+          if (G.heldAlive && e.data?.t === 'alive') { G.heldAlive.push(() => f.call(this, e)); return; }
           return f.call(this, e); } : f); } });
     G.letGo = () => { const q = G.held || []; G.held = null; for (const go of q) go(); };
+    G.answer = () => { const q = G.heldAlive || []; G.heldAlive = null; for (const go of q) go(); };
+    // heldDoc: while it is an array, the document handed to the frame waits in it, as it does on a phone that
+    // stands still: the page has done its part, and the frame has said nothing (handOver sends it on).
+    G.handOver = () => { const q = G.heldDoc || []; G.heldDoc = null; for (const go of q) go(); };
     // ...and the one message that goes to the frame's window instead: the document and its boot.
     // The document is the client's own bytes, so it is recorded by its length.
     const cw = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
     Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { configurable: true, get() {
       const w = cw.get.call(this);
-      return w && { postMessage(m, o, t) { G.port.push('down ' + asText(m && typeof m.doc === 'string' ? { ...m, doc: '[' + m.doc.length + ' chars]' } : m)); return w.postMessage(m, o, t); } };
+      return w && { postMessage(m, o, t) { G.port.push('down ' + asText(m && typeof m.doc === 'string' ? { ...m, doc: '[' + m.doc.length + ' chars]' } : m));
+        if (G.heldDoc) { G.heldDoc.push(() => w.postMessage(m, o, t)); return; }
+        return w.postMessage(m, o, t); } };
     } });
     // Every sheet the page raises, in order, with its words: a sheet replaced quickly is still seen.
     new MutationObserver(() => {
@@ -1005,7 +1032,7 @@ try {
   // for a frame that did not answer in 30 s with every row green, its first screen among them. The
   // longer the client, the sooner it comes. So the wait is for the frame's own word: its load is asked
   // about over the port (the row on that is below), and the page, which is not slowed, sees the answer.
-  // From there on a frame that is silent for FRAME_MS is a red, as everywhere else.
+  // From there on a frame that is silent for FRAME_MS ends the run, as everywhere else.
   const alive = () => b.evaluate(() => {
     const ids = (dir) => window.__gf.port.filter((x) => x.startsWith(dir + ' ') && x.includes('"t":"alive"')).map((x) => JSON.parse(x.slice(dir.length + 1)).id);
     const q = ids('down'), a = ids('up');
@@ -1038,6 +1065,8 @@ try {
   const board = await until(() => frameTrue((p) => !document.querySelector('.app.ghosts-only') && document.body.innerText.includes(p), FLEET.project), 20000);
   is('...and the fleet: the machine\'s project, on the client\'s own screen', true, !!board || await frameText());
   await shot('08a-fleet');
+  // RELAY_BOOT_SILENT=1: a frame that never answers, for the row that asks how such a run ends (test/run.sh).
+  if (process.env.RELAY_BOOT_SILENT) await frameEval(() => new Promise(() => {}));
   is('...in the phone client\'s faces, carried in the document', 'loaded loaded loaded',
      await frameEval(() => {
        const faces = ['Inter Variable', 'JetBrains Mono Variable', 'Silkscreen'];   // a face loads on first use: ask for each
@@ -1206,7 +1235,7 @@ try {
   // Chrome runs the sandboxed frame in a process of its own, which is what lets the page go on
   // reading the tunnel, and this check go on asking the page, while the frame's thread is held.
   // The loop is a task of the frame's own, not an evaluate left open: a CDP call is given up after
-  // 60 s (lib/browser.mjs), and the hold read as over while the frame was still spinning. It runs
+  // a while (callMs, at launch), and the hold read as over while the frame was still spinning. It runs
   // past HOLD_MAX so that it is still running when it is released, either way: Runtime.terminateExecution
   // with nothing running would end the frame's NEXT script instead. It says it has begun with an
   // ack for a stream that does not exist, which the page drops.
@@ -1849,6 +1878,53 @@ try {
   const inB = await until(fleetIn, 15000, 100, 'the fleet, after the tap');
   is('...and a tap on it asks for Face ID and opens the machine', 'in, a read answers 200, Face ID given 1, asked for by itself 1, by a tap 1', `${inB ? 'in' : 'not in'}, ${await opening('after-tap')}`);
 
+  // A frame taken away while it is asked something is an answer (frameCall), whoever says so first.
+  const unanswered = frameEval(() => new Promise(() => {}));
+  await backToList();
+  is('a frame that goes away while this check asks it something is an answer, and the run goes on', 'the frame went away while it was asked', (await unanswered).none);
+
+  // ── a page that is late says so ──────────────────────────────────────────────────────────
+  // The document is handed over and the frame says nothing: a phone that stands still. There was only an empty
+  // screen then, with no words, and nothing that would ever have ended it.
+  const lateSays = () => b.evaluate(() => { const x = document.querySelector('.relay-late'); return x ? x.textContent : 'no such line'; });
+  const LATE = (ES ? TABLES.es : TABLES.en).W.late('acme-api');
+  const lateFrame = async () => {
+    await signedIn(TTL);
+    await backToList();
+    await b.evaluate(() => { window.__gf.heldDoc = []; });
+    await openRow(acme.id);
+    await until(() => b.evaluate(() => window.__gf.heldDoc?.length > 0), 20000, 20, 'the page to hand its document over');
+  };
+  await lateFrame();
+  const early = await lateSays();
+  await b.evaluate(() => window.__gf.tooLate());
+  is('a frame that says nothing: the page says that it takes longer than usual, once that is so, and takes nothing down',
+     `, then ${LATE}, frame, nothing raised`, `${early}, then ${await lateSays()}, ${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}`);
+  await shot('09f-late');
+  // Where a finger lands on the words is the frame under them.
+  is('...over the frame and in the way of nothing', 'the frame', await b.evaluate(() => {
+    const r = document.querySelector('.relay-body').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return e?.className === 'relay-frame' ? 'the frame' : e?.className || 'nothing'; }));
+  await b.evaluate(() => window.__gf.handOver());
+  const lateIn = await until(fleetIn, 20000, 50, 'the fleet, from a frame that was late');
+  is('...the words go when it speaks, and it opens', 'in, ""', `${lateIn ? 'in' : 'not in'}, ${JSON.stringify(await lateSays())}`);
+  // Its load is asked about, and the answer is as late: longer than the ten seconds that once took it down.
+  await backToList();
+  await b.evaluate(() => { window.__gf.heldAlive = []; });
+  await openRow(acme.id);
+  await until(() => b.evaluate(() => window.__gf.heldAlive?.length > 0), 20000, 20, 'the answer to the frame\'s load');
+  await sleep(11000);
+  await b.evaluate(() => window.__gf.tooLate());
+  const slowLoad = `${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}, ${await lateSays()}`;
+  await b.evaluate(() => window.__gf.answer());
+  is('a load answered after 11 s is no navigation: the frame stays, the page says that it is late, and then shows it', `frame, nothing raised, ${LATE}; then visible, ""`,
+     `${slowLoad}; then ${await b.evaluate(() => { const f = document.querySelector('iframe.relay-frame'); return f ? f.style.visibility || 'visible' : 'no frame'; })}, ${JSON.stringify(await lateSays())}`);
+  // Left while it is late: the way back works, and the words do not come after it.
+  await lateFrame();
+  await click(L('‹ Computers'));
+  await until(async () => (await page()).machines.length === 3, 5000, 50, 'the list, from a machine that is late');
+  is('...and left while it is late: the list, nothing raised, and no clock left', '3 machines, nothing raised, 0 clocks', `${(await page()).machines.length} machines, ${await raised()}, ${await b.evaluate(() => window.__gf.tooLate())} clocks`);
+
   // Back before the sign-in runs out: nothing to see, and nothing lost.
   await signedIn(TTL);
   const ASK4 = 'count the acme-api routes once', DRAFT = 'and while you are there';
@@ -2072,6 +2148,7 @@ try {
   await until(async () => (await alive()).asked > nav0.asked, 10000);
   const hid = await b.evaluate(() => { const f = document.querySelector('iframe.relay-frame'); return f ? `${f.style.visibility || 'visible'}${f.inert ? ', inert' : ''}` : 'no frame'; });
   await shot('11b-navigating');
+  await b.evaluate(() => window.__gf.navigated());               // its minute, over
   const pv = await until(async () => { const x = await page(); return x.fail ? x : null; }, 20000);
   is('a frame that navigates itself is taken down', 'closed, its page navigated, no frame',
      pv ? `${pv.fail}, ${/its page navigated/.test(pv.sheet) ? 'its page navigated' : pv.sheet}, ${pv.frame ? 'frame still up' : 'no frame'}` : 'no sheet');

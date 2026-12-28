@@ -21,6 +21,17 @@
 // the one read that sees it. The pane itself ends with the sign-in, and its tmux server with it:
 // signed in, refused, timed out, closed, or left waiting for a code for codeWaitMs.
 //
+// WHETHER THE CODE WORKED is said by the sign-in itself, when it ends: 0 signed in, anything else not.
+// It is NOT `claude auth status`: that says whether somebody is signed in, and an older sign-in still on
+// disk is somebody. Asked that way, a wrong code read as "connected" within two seconds, and a right one
+// was cut off, since the pane was ended while Claude was still exchanging it. Nor is it whether the
+// credentials file changed: a ghost at work renews its token in the same file.
+// Measured on 2.1.354: a refused code ends it with 1 in half a second, signed in before or not. An
+// accepted one ends it with 0 right after the new sign-in is on disk, 6 s later when each of Anthropic's
+// answers takes 3 (a stand-in for them; no account was used).
+// A failure is therefore said for failedMs, also while an older sign-in still works, and with
+// `signedIn: true` when one does; after that, status() says again what is on disk.
+//
 // MEASURED on Claude Code 2.1.336 (`claude auth login --claudeai`, 120 columns):
 //   Opening browser to sign in…
 //   If the browser didn't open, visit:
@@ -58,7 +69,7 @@ export function signInAddress(pane) {
 }
 
 export function createLogin({ home, env = process.env, tmux = 'tmux', claude = 'claude', socket = 'ghost-login',
-  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, codeWaitMs = 15 * 60000, clearAfterMs = 1000 } = {}) {
+  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, codeWaitMs = 15 * 60000, clearAfterMs = 1000, failedMs = 2 * 60000, kill = (pid, sig) => process.kill(pid, sig) } = {}) {
   const runEnv = { ...env, HOME: home };
   const cfgDir = runEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const accountFile = runEnv.CLAUDE_CONFIG_DIR ? path.join(cfgDir, '.claude.json') : path.join(home, '.claude.json');
@@ -79,8 +90,9 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
   let abandon = null;        // ends a sign-in nobody ever brings a code to
 
   const view = () => ({ state: st.state, ...(st.state === 'waiting-code' && st.url ? { url: st.url } : {}),
-    ...(st.state === 'connected' && st.account ? { account: st.account } : {}), ...(st.error ? { error: st.error } : {}) });
-  const fail = async (error) => { st = { state: 'failed', error }; urlState = null; await tm('kill-server'); };
+    ...(st.state === 'connected' && st.account ? { account: st.account } : {}), ...(st.error ? { error: st.error } : {}),
+    ...(st.state === 'failed' && st.signedIn ? { signedIn: true } : {}) });
+  const fail = async (error) => { st = { state: 'failed', error, until: Date.now() + failedMs }; urlState = null; await tm('kill-server'); };
 
   function account() {
     try {
@@ -93,14 +105,32 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
     try { const j = JSON.parse(r.out); return j && j.loggedIn === true ? { account: (typeof j.email === 'string' && EMAIL_RE.test(j.email) ? j.email : null) || account() } : null; }
     catch { return null; }
   }
-  const alive = async () => (await tm('has-session', '-t', `=${SESSION}`)).ok;
+  // How the program in the pane ended: null while it runs, its exit status, or -1 when there is none to
+  // read (a signal, or no pane at all). The pane stays after its program for this (remain-on-exit), and
+  // tmux can say "dead" a moment before it has the status, so that alone is looked at again.
+  //   On a busy machine tmux can miss that its program ended: that stays a zombie under it, and the status
+  // stays away for good (15 s and more; 6 of 36 sign-ins at once on tmux 3.4). The signal it missed, sent
+  // once more, makes it look, and the next answer has the status. It goes to the server that answered,
+  // which is this sign-in's own (-L): nobody else's tmux is on it.
+  async function ended() {
+    for (let i = 0; i < 10; i++) {
+      const r = await tm('display-message', '-p', '-t', target, '#{pane_dead} #{pid} #{pane_dead_status}');
+      if (!r.ok) return -1;
+      const [dead, pid, status] = r.out.trim().split(' ');
+      if (dead !== '1') return null;
+      if (/^\d+$/.test(status || '')) return Number(status);
+      if (i >= 2 && /^\d+$/.test(pid || '') && Number(pid) > 1) { try { kill(Number(pid), 'SIGCHLD'); } catch {} }
+      await sleep(100);
+    }
+    return -1;
+  }
 
   async function watchStart(my) {
     const until = Date.now() + startTimeoutMs;
     while (my === gen && st.state === 'starting') {
       const cap = await tm('capture-pane', '-p', '-J', '-t', target);
       if (my !== gen) return;
-      if (!cap.ok) return fail('Claude stopped before it showed a sign-in address');
+      if (!cap.ok || await ended() !== null) { if (my === gen) await fail('Claude stopped before it showed a sign-in address'); return; }
       if (PROMPT_RE.test(cap.out)) {
         const a = signInAddress(cap.out);
         if (!a) return fail('unexpected: Claude did not offer an Anthropic sign-in address');
@@ -122,17 +152,15 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
   async function watchCheck(my) {
     const until = Date.now() + checkTimeoutMs;
     while (my === gen && st.state === 'checking') {
-      const ok = await loggedIn();
+      const end = await ended();
+      const ok = end === 0 ? await loggedIn() : null;
       if (my !== gen) return;
       if (ok) { st = { state: 'connected', account: ok.account }; await tm('kill-server'); return; }
-      if (!(await alive())) {
-        const again = await loggedIn();
-        if (my !== gen) return;
-        if (again) { st = { state: 'connected', account: again.account }; return; }
-        return fail('Claude did not accept that code. Start again and paste the newest one.');
-      }
+      // Only a status of Claude's own says that it refused the code. With none, the code may have been right.
+      if (end > 0) return fail('Claude did not accept that code. Start again and paste the newest one.');
+      if (end !== null) return fail('Claude did not finish signing in. Start again.');
       if (Date.now() > until) return fail('Claude did not finish signing in. Start again.');
-      await sleep(Math.max(pollMs, 500));
+      await sleep(pollMs);
     }
   }
 
@@ -144,7 +172,7 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
       clearTimeout(abandon);
       await tm('kill-server');
       st = { state: 'starting' };
-      const r = await tm('new-session', '-d', '-s', SESSION, '-x', '250', '-y', '50', '--', claude, 'auth', 'login', '--claudeai');
+      const r = await tm('new-session', '-d', '-s', SESSION, '-x', '250', '-y', '50', '--', claude, 'auth', 'login', '--claudeai', ';', 'set-option', '-w', '-t', target, 'remain-on-exit', 'on');
       // close() while tmux was still starting ran its kill-server before there was a server.
       if (my !== gen) { if (gen === closedGen) await tm('kill-server'); return view(); }
       if (!r.ok) { await fail('could not start Claude in this space'); return view(); }
@@ -175,7 +203,11 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
     },
     async status() {
       if (st.state === 'idle' || st.state === 'failed' || st.state === 'connected') {
-        const ok = await loggedIn();
+        const was = st, ok = await loggedIn();
+        // A start() while Claude was being asked: the answer is about before it.
+        if (st !== was) return view();
+        if (st.state === 'failed') st.signedIn = !!ok;
+        if (ok && st.state === 'failed' && Date.now() < st.until) return view();
         if (ok) st = { state: 'connected', account: ok.account };
         else if (st.state === 'connected') st = { state: 'idle' };
       }

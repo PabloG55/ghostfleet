@@ -13,15 +13,19 @@
 // the MCP server install.sh registered, a theme the person picked since. This sets
 // hasCompletedOnboarding to true, and a theme only where there is none. A file that does not parse
 // as an object is left exactly as it is: writing over it would lose a login to fix a flag. The new
+// The folder Claude Code's own sign-in screen opens in (screen.mjs) is marked trusted: it is an empty one
+// of ours, and the question about it stood before the menu with "No, exit" chosen. The new
 // file is written beside the old one and renamed over it, at 0600, so nothing reads half a file.
 import { isMain } from '../../../lib/is-main.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const THEME = 'dark';
+// Beside the config's own folder: ~/.cache/ghostfleet-signin.
+export const signinFolder = (home) => path.join(home, '.cache', 'ghostfleet-signin');
 
 // { changed, why? }. Never throws for a file it cannot use; says why instead.
-export function completeFirstRun(file) {
+export function completeFirstRun(file, folder = signinFolder(path.dirname(path.dirname(file)))) {
   let j = {};
   try {
     const raw = fs.readFileSync(file, 'utf8');
@@ -30,8 +34,10 @@ export function completeFirstRun(file) {
     if (e.code !== 'ENOENT') return { changed: false, why: e instanceof SyntaxError ? 'not JSON; left as it is' : e.code || 'unreadable' };
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return { changed: false, why: 'not a JSON object; left as it is' };
-  if (j.hasCompletedOnboarding === true && typeof j.theme === 'string' && j.theme) return { changed: false };
-  const next = { ...j, hasCompletedOnboarding: true, ...(typeof j.theme === 'string' && j.theme ? {} : { theme: THEME }) };
+  const all = j.projects && typeof j.projects === 'object' && !Array.isArray(j.projects) ? j.projects : {};
+  if (j.hasCompletedOnboarding === true && typeof j.theme === 'string' && j.theme && all[folder]?.hasTrustDialogAccepted === true) return { changed: false };
+  const next = { ...j, hasCompletedOnboarding: true, ...(typeof j.theme === 'string' && j.theme ? {} : { theme: THEME }),
+    projects: { ...all, [folder]: { ...all[folder], hasTrustDialogAccepted: true } } };
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });

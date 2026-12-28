@@ -1,0 +1,29 @@
+# ee/ghosts-team/net/ghostfleet-box.nft: for an install that is itself a container beside other
+# work ("a box"). Under the ghostfleet Team License (ee/LICENSE). firewall.sh loads it there and
+# nowhere else.
+#
+# The cloud's metadata address answers whoever can reach it on the machine, and it can hand out the
+# machine's own identity. Nothing in the box needs it, so nothing in the box may ask: not a space
+# (the other table says that too), not an image being built, not the Team server or the proxy. Port
+# 53 stays open, because on some clouds the same address is the only resolver.
+#   Not on a VM that is wholly the company's: there the cloud's own agent runs on the host and asks
+# that address for a living.
+
+table inet ghostfleet_box
+delete table inet ghostfleet_box
+
+table inet ghostfleet_box {
+	chain leaving {
+		ip daddr 169.254.0.0/16 meta l4proto != { tcp, udp } counter drop
+		ip daddr 169.254.0.0/16 th dport != 53 counter drop
+		ip6 daddr fd00:ec2::254 counter drop
+	}
+	chain output {
+		type filter hook output priority -10; policy accept;
+		oifname != "lo" jump leaving
+	}
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		jump leaving
+	}
+}

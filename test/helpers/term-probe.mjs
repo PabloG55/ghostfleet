@@ -194,6 +194,35 @@ await until(() => drop.msgs.some(m => m.t === 'ready'));
 drop.sock.destroy();
 is('term: a dropped socket also takes its control client with it', 0, await until(() => clients() === 0 && 0, 4000) ?? clients());
 
+// ── 6b. WHAT ONE LINE CAN MAKE THE SERVER HOLD ───────────────────────────────────
+// A message is counted in pieces too, one answer waits for somebody who reads none, and keys wait at the browser until
+// tmux takes them. A frame in one buffer, so that sending is not what takes the time.
+const frame = (op, data, fin = true) => { const p = Buffer.from(data), n = p.length;
+  const h = Buffer.from(n < 126 ? [(fin ? 0x80 : 0) | op, 0x80 | n, 0, 0, 0, 0] : [(fin ? 0x80 : 0) | op, 0x80 | 126, n >> 8, n & 255, 0, 0, 0, 0]);
+  return Buffer.concat([h, p]); };
+const fresh = async () => { const w = await wsOpen(tk(await open(null))); await until(() => w.msgs.some(m => m.t === 'ready')); return w; };
+const parts = await fresh();
+parts.sock.write(Buffer.concat([frame(1, '{"t":', false), ...Array(1022).fill(frame(0, '', false)), frame(0, '"resize","cols":77,"rows":19}')]));
+is('term: a message in 1024 pieces is read', '77x19', await until(() => size() === '77x19' && size()) || size());
+parts.sock.write(Buffer.concat([frame(1, '', false), ...Array(1024).fill(frame(0, '', false))]));
+await until(() => parts.closed, 4000);
+is('...and one more ends it', 1008, parts.closeCode);
+const mute = await fresh(); mute.sock.removeAllListeners('data'); mute.sock.on('data', () => {});   // counted, not read
+mute.sock.pause();
+const asked = 320000, was = mute.sock.bytesRead, ping = Buffer.alloc(125);
+await new Promise(r => mute.sock.write(Buffer.concat(Array.from({ length: asked }, () => frame(9, ping))), r));
+mute.sock.resume(); await sleep(1500);
+is('term: of 320000 answers that nobody read, most were never kept', true, mute.sock.bytesRead > was && mute.sock.bytesRead - was < asked * 127 / 2);
+mute.sock.destroy();
+const fast = await fresh();
+fast.type('stty raw -echo; exec cat > /dev/null\r'); await sleep(500);
+for (let i = 0; i < 500; i++) fast.sock.write(frame(2, Buffer.alloc(60000, 97)));                                   // 30 MB
+await sleep(2000);
+is('term: keys faster than tmux takes them wait at the browser', true, fast.sock.writableLength > 10e6);
+fast.sock.destroy();
+tmux('kill-session', '-t', `=${TAB}`);
+await until(() => clients() === 0, 6000);
+
 // ── 7. THE TICKET BELONGS TO THE EXACT CHAT SESSION ───────────────────────────
 const r6 = await open(null);
 await a.api(BASE, 'POST', '/api/auth/end', {});

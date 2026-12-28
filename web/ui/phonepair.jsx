@@ -15,6 +15,10 @@
 // to this computer, which is the case for most computers outside a developer's. Which of those it
 // is on is read when the section is drawn (part.relay.state), so the tap that raises the sheet
 // already knows which code to ask for, and a passkey sheet that code needs is still the tap's own.
+//
+// AND A COMPUTER THAT JOINS OUR RELAY BY ITSELF (`self`, lib/relay/join-code.mjs RELAY_BY_ITSELF): the tap that
+// shows the QR joins it, nothing is pasted, and the sheet says whose server that is and what it sees. The
+// tailnet's way is a link under it where that works, and what leads when the server has no room.
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Btn, Modal } from './ui.jsx';
 import { Icon } from './icon.jsx';
@@ -43,12 +47,15 @@ const unconfirmed = (e) => !!e && (e.name === 'NotAllowedError' || e.name === 'N
 // for. With none the box waits for a tap of its own, because the passkey's sheet needs one: that is
 // the state a device with a passkey lands in just after joining, when no tap is left to spend.
 // `swap` is the other way in ({ label, go }), drawn under the code, or null when there is none.
-function Code({ way, part, first, ready, swap, onClose }) {
+// `itself`: the relay is ours, and joined by itself; `code` is then the way to a code somebody was given.
+function Code({ way, part, first, ready, swap, itself, code, onClose }) {
   const relay = way === 'relay';
-  const open = relay ? part.relay.open : part.open;
+  const open = relay ? () => part.relay.open(itself) : part.open;
   const status = relay ? part.relay.status : part.status;
   const [got, setGot] = useState(null);          // the server's answer, with `until` in this clock
   const [err, setErr] = useState('');
+  const [full, setFull] = useState(false);       // our server has no room for one more computer
+  const [sees, setSees] = useState(false);       // what our server sees, in a sheet of its own
   // A passkey is set up here and this browser holds none (fleet-serve windowGate `enrolled`): the
   // code cannot come from here, and the sheet says where it can, with the terminal's command.
   const [enrolled, setEnrolled] = useState(null);
@@ -65,7 +72,7 @@ function Code({ way, part, first, ready, swap, onClose }) {
     busy.current = true;
     // Asked before anything is drawn, so a passkey sheet is raised by the tap itself.
     const answer = asked || open();
-    setIdle(false); setErr(''); setEnrolled(null); setGot(null); setEnded(''); setPending(false);
+    setIdle(false); setErr(''); setFull(false); setEnrolled(null); setGot(null); setEnded(''); setPending(false);
     try {
       const r = await answer;
       if (relay && !r.qr) throw new Error(t('pair.noQr'));
@@ -73,6 +80,8 @@ function Code({ way, part, first, ready, swap, onClose }) {
       setGot({ ...r, until: Date.now() + (r.left || 0) * 1000 });
     } catch (e) {
       if (e && e.why === 'enrolled') setEnrolled({ cmd: e.cmd || '' });
+      else if (itself && e && e.why === 'no_room') setFull(true);
+      else if (itself && e && ITSELF_WHY[e.why]) setErr(t(ITSELF_WHY[e.why]));
       else setErr(unconfirmed(e) || (e && e.why === 'purpose') ? t('pair.unconfirmed') : String((e && e.message) || e));
     }
     busy.current = false;
@@ -98,6 +107,8 @@ function Code({ way, part, first, ready, swap, onClose }) {
   }, [live, got]);
   useEffect(() => { if (live && left === 0 && !pending) setEnded('expired'); }, [live, left, pending]);
   const showing = live && !pending;
+  // Under our own QR the tailnet is offered where it works, and always once ours gave no code.
+  const other = swap && (!swap.spare || err) ? swap : null;
 
   // A passkey is set up and this browser holds none (fleet-serve windowGate): the sentence says
   // where it is done instead, and the terminal's command is behind a button, as a missing reason's
@@ -113,6 +124,14 @@ function Code({ way, part, first, ready, swap, onClose }) {
         <pre class="pair-cmd"><code>{enrolled.cmd}</code></pre>
       </div>
     </Modal> : null}
+  </>;
+  // Our server is full: there is nothing to scan here today, so the other ways are what the sheet has.
+  if (full) return <>
+    <p class="pair-missing" role="status">{t('pair.itself.full')}</p>
+    <div class="row wrap">
+      {swap ? <Btn kind="primary" onClick={swap.go}>{swap.label}</Btn> : null}
+      <Btn kind="ghost" onClick={code}>{t('pair.itself.code')}</Btn>
+    </div>
   </>;
   if (got?.missing) return <>
     <p class="pair-missing" role="status">{t(`pair.missing.${got.missing}`)}</p>
@@ -135,7 +154,7 @@ function Code({ way, part, first, ready, swap, onClose }) {
     {/* The app has to scan it itself: the camera opens the link in the browser, whose page spends the
         one use on a passkey of its own, and the app is left with none. The app does not read the
         relay's link, so there the camera is still the way. */}
-    <p class="muted">{t(relay ? 'pair.scan' : 'pair.scanApp')}</p>
+    <p class="muted">{t(!relay ? 'pair.scanApp' : itself ? 'pair.itself.scan' : 'pair.scan')}</p>
     <div class="pair-box" aria-busy={!got && !err && !idle}>
       {live && pending ? <div class="pair-over" role="status"><p>{t('pair.pending')}</p></div>
         : live ? <Qr rows={got.qr} label={t('pair.qr')} />
@@ -163,9 +182,16 @@ function Code({ way, part, first, ready, swap, onClose }) {
       <p class="muted small pair-left">{t('pair.left', { time: mmss(left) })}</p>
       {relay ? null : <p class="muted small pair-url">{t('pair.type', { url: live ? got.url : '' })}</p>}
     </div>
-    {swap ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
+    {itself && relay ? <p class="muted small pair-ours">{t('pair.itself.how')} <button type="button" class="link-btn" onClick={() => setSees(true)}>{t('pair.itself.sees')}</button></p> : null}
+    {other ? <button type="button" class="link-btn" onClick={other.go}>{other.label}</button> : null}
+    {sees ? <Modal title={t('pair.itself.sees')} onClose={() => setSees(false)} sheet>
+      <div class="modal-body"><p class="pair-fix">{t('pair.itself.seesText')}</p></div>
+    </Modal> : null}
   </>;
 }
+
+// Why our own relay gave no code (bin/fleet-serve.mjs relayJoinItself), in words.
+const ITSELF_WHY = { offline: 'pair.join.err.offline', busy: 'pair.join.err.busy', refused: 'pair.itself.refused' };
 
 // A join code is base64url JSON with a version (lib/relay/join-code.mjs). It is read here only so a
 // half-copied paste is caught before the passkey is asked for, which would otherwise spend a face or
@@ -242,25 +268,26 @@ function Sheet({ part, rs, onState, start, first, onClose }) {
   // Joining was refused `enrolled`: the tailnet's code takes the same passkey, so it is not offered
   // under that refusal either (Code's enrolled state says why).
   const [stuck, setStuck] = useState(false);
+  const itself = !!rs && !!rs.self;
   const go = (to, ready = '') => {
     // Asked inside the tap that chose the way, for the passkey sheet's sake. Just after a join no
     // tap is left, so a device with a passkey is offered one (Code's idle box) instead.
-    const f = to === 'tailnet' ? part.open() : to === 'relay' && !(ready && part.passkey) ? part.relay.open() : null;
+    const f = to === 'tailnet' ? part.open() : to === 'relay' && !(ready && part.passkey) ? part.relay.open(itself) : null;
     if (f) f.catch(() => {});
     setWay((w) => ({ to, first: f, n: w.n + 1, ready }));
   };
   const other = !rs ? null
-    : way.to === 'relay' ? (rs.tailnet ? 'tailnet' : null)
-    : way.to === 'tailnet' ? (rs.joined ? 'relay' : 'join')
+    : way.to === 'relay' ? (rs.tailnet || itself ? 'tailnet' : null)
+    : way.to === 'tailnet' ? (rs.joined || itself ? 'relay' : 'join')
     : 'tailnet';
-  const swap = other ? { label: t(other === 'tailnet' ? 'pair.viaTailnet' : 'pair.anywhere'), go: () => go(other) } : null;
+  const swap = other ? { label: t(other === 'tailnet' ? 'pair.viaTailnet' : 'pair.anywhere'), go: () => go(other), spare: itself && !rs.tailnet && other === 'tailnet' } : null;
   return (
     <Modal title={t('pair.title')} onClose={onClose} sheet>
       <div class="modal-body pair-body">
         {way.to === 'join' ? <>
-          <Join part={part} onEnrolled={setStuck} onJoined={() => { onState({ ...rs, joined: true }); go('relay', t('pair.joined')); }} />
+          <Join part={part} onEnrolled={setStuck} onJoined={() => { onState({ ...rs, joined: true, self: false }); go('relay', t('pair.joined')); }} />
           {swap && !stuck ? <button type="button" class="link-btn" onClick={swap.go}>{swap.label}</button> : null}
-        </> : <Code key={way.n} way={way.to} part={part} first={way.first} ready={way.ready} swap={swap} onClose={onClose} />}
+        </> : <Code key={way.n} way={way.to} part={part} first={way.first} ready={way.ready} swap={swap} itself={itself} code={() => go('join')} onClose={onClose} />}
       </div>
     </Modal>
   );
@@ -274,8 +301,8 @@ export function PhonePair({ part }) {
   const read = (first) => { if (!part.relay) setRs(false); else part.relay.state().then(setRs, () => { if (first) setRs(false); }); };
   useEffect(() => { part.prepare().catch(() => {}); read(true); }, []);
   const raise = () => {
-    const start = rs && rs.joined ? 'relay' : 'tailnet';
-    const first = start === 'relay' ? part.relay.open() : part.open();
+    const start = rs && (rs.joined || rs.self) ? 'relay' : 'tailnet';
+    const first = start === 'relay' ? part.relay.open(!!rs.self) : part.open();
     first.catch(() => {});
     setOpen({ start, first });
   };

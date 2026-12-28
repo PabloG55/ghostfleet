@@ -409,10 +409,10 @@ if [ "$JSON" = 1 ]; then
         # a message or two longer. And a cursor older than the window finds nothing, rather than
         # the newest page a second time.
         | ($before | tonumber? // null) as $b
-        | (if $b == null then $total else ([ range($total) | select($all[.].ts >= $b) ] | first // $total) end) as $end
-        | ([$end - $limit, 0] | max | until(. == 0 or $all[. - 1].ts < $all[.].ts; . - 1)) as $start
+        | (if $b == null then $total else ([ range($total) | select($all[.].ts >= $b) ] | first // $total) end) as $stop
+        | ([$stop - $limit, 0] | max | until(. == 0 or $all[. - 1].ts < $all[.].ts; . - 1)) as $start
         | { session: $s, total: $total, window_truncated: $trunc, stamp: $stamp, live: $live,
-            messages: $all[$start:$end],
+            messages: $all[$start:$stop],
             next_before: (if $start > 0 then ($all[$start].ts | tostring) else null end) }'
   }
   for w in $WINDOWS; do

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api } from './api.js';
-import { Btn } from '../../../../web/ui/ui.jsx';
+import { Btn, Modal } from '../../../../web/ui/ui.jsx';
 import { Gate, LangToggle } from '../../../../web/ui/gate.jsx';
 import { PASSWORD_MIN } from '../../shared/password.js';
 import { t, lang, locale } from './i18n.js';
@@ -8,11 +8,12 @@ import { canPasskey, createPasskey, getPasskey, passkeyWords } from './passkey.j
 
 // Set when the person flips the language here, so signing in makes that choice their account's.
 let picked = false;
+export const keepLang = () => { if (picked) api.setLang(lang()).catch(() => {}); };
 
 // The shared card (web/ui/gate.jsx, the phone's lock is the same one), with the team's name. In
 // spaces mode the app behind it is Ghosts and nothing else, so the card is called what the app
 // calls itself once inside.
-function Shell({ mode, spaces, children }) {
+export function Shell({ mode, spaces, children }) {
   return (
     <Gate name={spaces ? 'Ghosts' : 'ghostfleet team'} sub={spaces ? t('ghosts.tagline') : t('auth.tagline')} top={<LangToggle onPick={() => { picked = true; }} />}>
       {mode === 'demo' ? <p class="demo-note">{t('auth.demoNote')}</p> : null}
@@ -106,7 +107,8 @@ export function SpacesSetup({ mode, onRetry }) {
 }
 
 // A discoverable passkey: no name is typed, the device offers the accounts it holds for this site.
-export function SpacesSignIn({ mode, onDone }) {
+// Beside it, the way in for who has none yet: a code (code.jsx).
+export function SpacesSignIn({ mode, onDone, onCode }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const can = canPasskey();
@@ -115,7 +117,7 @@ export function SpacesSignIn({ mode, onDone }) {
     try {
       const { options } = await api.passkeyOptions();
       const r = await api.passkeySignIn(await getPasskey(options));
-      if (picked) api.setLang(lang()).catch(() => {});
+      keepLang();
       onDone(r.user);
     } catch (e) { setErr(passkeyWords(e, t)); } finally { setBusy(false); }
   };
@@ -126,6 +128,7 @@ export function SpacesSignIn({ mode, onDone }) {
       {err ? <p class="err" role="alert">{err}</p> : null}
       {can ? <Btn kind="primary" onClick={go} disabled={busy}>{busy ? t('spaces.signin.busy') : t('spaces.signin.btn')}</Btn>
            : <p class="err">{t('spaces.passkey.none')}</p>}
+      <Btn onClick={onCode}>{t('code.door')}</Btn>
       <p class="muted small">{t('spaces.signin.new')}</p>
     </Shell>
   );
@@ -173,7 +176,7 @@ export function Join({ mode, onDone }) {
     try {
       const { options } = await api.joinOptions(token, name.trim());
       const r = await api.joinFinish(token, name.trim(), await createPasskey(options));
-      if (picked) api.setLang(lang()).catch(() => {});
+      keepLang();
       leaveJoin();
       onDone(r.user);
     } catch (x) { setErr(passkeyWords(x, t)); } finally { setBusy(false); }
@@ -202,49 +205,89 @@ export function Join({ mode, onDone }) {
   );
 }
 
+// It asks once, because what is running is cut. The server answers within seconds, and the page behind goes on.
+function RestartSheet({ onDone, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const go = async () => {
+    setErr(''); setBusy(true);
+    try { onDone(await api.restartSpace()); }
+    // An answer that was lost on the way: the page behind asks how it stands, so nothing is claimed here.
+    catch (e) { setErr(e.status ? e.message : t('spaces.restart.err')); setBusy(false); }
+  };
+  return (
+    <Modal sheet title={t('spaces.restart.sure')} onClose={busy ? () => {} : onClose}>
+      <div class="modal-body stack">
+        <p>{t('spaces.restart.cut')}</p>
+        {err ? <p class="err" role="alert">{err}</p> : null}
+      </div>
+      <footer class="confirm-foot">
+        <Btn onClick={onClose} disabled={busy}>{t('common.cancel')}</Btn>
+        <Btn kind="primary" onClick={go} disabled={busy}>{busy ? t('spaces.restart.asking') : t('spaces.restart.btn')}</Btn>
+      </footer>
+    </Modal>
+  );
+}
+
 // Signed in, and the person's space is not answering yet: a first start (a minute or so), or a
 // space stopped since. The relay's /api/space/state says when it answers; /api/me/space is what
 // starts it (the Team server's own retry, at most every 30 seconds), asked while it is not running.
 // A server whose relay is not in front of it yet answers /api/space/state 404: then the account's
 // own view stands in, active meaning up.
+//   A space that hangs says nothing, and cannot draw anything either. So this page has the way out of it:
+// "Restart my space". Whether one is `quiet` (asked in vain for a while, and not just started) and whether it
+// is being restarted the server knows, so a page that is opened again says the same.
 export function SettingUp({ mode, admin, onReady, onAdmin, onLogout }) {
-  const [state, setState] = useState(null);
+  const [s, setS] = useState(null);
   const [slow, setSlow] = useState(false);
+  const [sure, setSure] = useState(false);
   const nudged = useRef(0);
   useEffect(() => {
     let on = true, timer = 0;
     const started = Date.now();
     const tick = async () => {
       if (!on) return;
-      let ready = false, st = null;
+      let r = null;
       try {
-        const r = await api.spaceState();
-        ready = r.ready === true; st = r.state;
-        if (!ready && st !== 'running' && Date.now() - nudged.current > 5000) { nudged.current = Date.now(); await api.mySpace().catch(() => {}); }
+        r = await api.spaceState();
+        if (!r.ready && r.state !== 'running' && r.state !== 'stuck' && Date.now() - nudged.current > 5000) { nudged.current = Date.now(); await api.mySpace().catch(() => {}); }
       } catch (e) {
-        if (e.status !== 404) st = null;
-        else { const m = await api.mySpace().catch(() => null); ready = m?.state === 'active'; st = m?.state === 'stopped' ? 'stopped' : 'absent'; }
+        if (e.status === 404) { const m = await api.mySpace().catch(() => null); r = { ready: m?.state === 'active', state: ['stopped', 'stuck'].includes(m?.state) ? m.state : 'absent' }; }
       }
       if (!on) return;
-      if (ready) { onReady(); return; }
-      setState(st);
+      if (r?.ready) { onReady(); return; }
+      if (r) setS(r);   // one that could not be asked says nothing new
       if (Date.now() - started > 90000) setSlow(true);
       timer = setTimeout(tick, 1000);
     };
     tick();
     return () => { on = false; clearTimeout(timer); };
   }, []);
-  const again = state === 'stopped' || state === 'archived';
+  const state = s?.state, stuck = state === 'stuck', r = s?.restart;
+  // Being restarted | down for good, and it has been said | does not answer, and here is what to do | coming up.
+  const view = r?.going ? (r.late && stuck ? 'down' : 'again') : stuck || s?.quiet ? 'quiet' : 'up';
+  const up = state === 'stopped' || state === 'archived' ? 'spaces.up.starting' : state === 'running' && s.fresh === false ? 'spaces.up.opening' : 'spaces.up.title';
+  const title = { down: 'spaces.stuck.title', again: 'spaces.restart.busy', quiet: 'spaces.quiet.title', up }[view];
   return (
-    <Shell mode={mode} spaces>
-      <h1 aria-live="polite">{again ? t('spaces.up.starting') : t('spaces.up.title')}</h1>
-      <div class="space-up" role="progressbar" aria-busy="true" aria-label={t('spaces.up.title')}><i /></div>
-      <p class="muted">{slow ? t('spaces.up.slow') : t('spaces.up.how')}</p>
+    <Shell mode={mode} spaces><div class="code-card">
+      <h1 aria-live="polite">{t(title)}</h1>
+      {/* A bar only while something is under way that a bar could be of. */}
+      {view === 'up' || view === 'again' ? <div class="space-up" role="progressbar" aria-busy="true" aria-label={t(title)}><i /></div> : null}
+      {view === 'quiet' ? <>
+        <p>{t('spaces.quiet.say')}</p>
+        {r?.failed ? <p class="err" role="alert">{t('spaces.restart.err')}</p> : null}
+        <Btn kind="primary" onClick={() => setSure(true)} disabled={!!r}>{t('spaces.restart.btn')}</Btn>
+        {r && !r.failed ? <p class="muted small">{t('spaces.restart.wait', { n: Math.ceil(r.wait / 60) })}</p> : null}
+      </> : null}
+      {view === 'down' ? <><p>{t('spaces.stuck.say')}</p><p class="muted">{t('spaces.stuck.wait')}</p></> : null}
+      {view === 'again' ? <p class="muted">{t(r.late ? 'spaces.up.slow' : 'spaces.restart.how')}</p> : null}
+      {view === 'up' ? <p class="muted">{t(slow ? 'spaces.up.slow' : up === 'spaces.up.opening' ? 'spaces.up.goes' : 'spaces.up.how')}</p> : null}
       <div class="row wrap">
         {admin ? <button type="button" class="link-btn" onClick={onAdmin}>{t('spaces.up.admin')}</button> : null}
         <span class="grow" />
         <button type="button" class="link-btn" onClick={onLogout}>{t('nav.logout')}</button>
       </div>
-    </Shell>
+      {sure && view === 'quiet' ? <RestartSheet onClose={() => setSure(false)} onDone={(x) => { setS((was) => ({ ...was, restart: x.restart })); setSure(false); }} /> : null}
+    </div></Shell>
   );
 }

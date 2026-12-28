@@ -406,7 +406,11 @@ async function enter(m, tun, exp = null) {
     h('button', { type: 'button', class: 'btn ghost sm relay-back', onclick: () => home() }, `‹ ${W.back}`),
     h('b', { class: 'relay-bar-name' }, m.name),
     h('span', { class: 'relay-bar-end' }));
-  const body = h('div', { class: 'relay-body' });
+  // AN EMPTY SCREEN SAYS WHY. Until the client says its first word there is nothing under the bar. On a phone that
+  // is out of memory that took up to a minute with nothing said, so the page says it, over the frame, for as long as it lasts
+  // (loader.js mount). It takes nothing down: every one measured went on by itself, and ‹ Computers is there for the rest.
+  const late = h('p', { class: 'muted relay-late', role: 'status' });
+  const body = h('div', { class: 'relay-body' }, late);
   show(h('div', { class: 'relay-shell', 'data-machine': m.id }, bar, body));
   document.body.dataset.machine = m.id;
   const c = current = { tun, m };
@@ -417,7 +421,7 @@ async function enter(m, tun, exp = null) {
     log(`${m.name}: document ${doc.hash.slice(0, 12)} (${doc.cached ? 'kept' : 'fetched'})`);
     const settings = await store.getSettings(m.id).catch(() => ({}));
     if (current !== c || c.later) return;
-    c.frame = mount(body, { text: doc.text, m, tun, log, ui: bridgeUi(c),
+    c.frame = mount(body, { text: doc.text, m, tun, log, ui: bridgeUi(c), onLate: (is) => { late.textContent = is ? W.late(m.name) : ''; },
       boot: { unlocked: true, exp: Number(exp) || Number(m.token_exp) || 0, settings },
       onGone: (why) => { leaveMachine(); fail('closed', m, { info: { reason: `its page ${why}` }, onClose: () => home() }); } });
   } catch (e) {

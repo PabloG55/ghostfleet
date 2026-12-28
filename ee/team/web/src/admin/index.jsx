@@ -30,7 +30,8 @@ export const SPACES_SECTIONS = Object.values(worded({
 
 export function Admin({ ctx, section }) {
   if (ctx.me.role !== 'admin') return <div class="page narrow"><h1>{t('admin.noPage')}</h1></div>;
-  const list = ctx.spaces ? SPACES_SECTIONS : SECTIONS;
+  // A hosted server has no key that pays for everybody, so no page for it (server/people.mjs).
+  const list = !ctx.spaces ? SECTIONS : ctx.hosted ? SPACES_SECTIONS.filter(s => s.id !== 'ai') : SPACES_SECTIONS;
   const cur = list.find(s => s.id === section) || list[0];
   return (
     <div class="page admin">

@@ -28,6 +28,10 @@
 // boot's language not read by the client (web/ui/lang.js), the machine's saved choice read after
 // the page's, the sheet's check of a pasted code before the passkey, and the relay's QR drawn with
 // the tailnet's typed code under it, and one line above both QRs.
+//
+// A COMPUTER THAT JOINS BY ITSELF comes first (`relay_self` in this machine's serve.json, the switch of
+// lib/relay/join-code.mjs), and leaves the relay again: everything after it is the sheet with the switch off,
+// on the same computer, and those rows are the ones that were here before there was a switch.
 import './no-real-claude.mjs';   // by hand, the machine's claude is off PATH as under the suite
 import fs from 'node:fs';
 import os from 'node:os';
@@ -39,7 +43,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { rmDir } from './reap.mjs';
 import { launch, sleep } from '../../lib/browser.mjs';
-import { joinCode, parseJoinCode } from '../../lib/relay/join-code.mjs';
+import { joinCode, parseJoinCode, RELAY_BY_ITSELF } from '../../lib/relay/join-code.mjs';
 import { TABLES } from '../../web/relay/src/words.js';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -231,7 +235,7 @@ try {
 cleanups.push(() => A.close());
 const app = async (lang, w) => {
   await A.call('Emulation.setDeviceMetricsOverride', w === 390 ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: false }
-    : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    : { width: w, height: w === 834 ? 1112 : 800, deviceScaleFactor: 1, mobile: false });
   await A.call('Page.navigate', { url: 'about:blank' });
   await A.call('Page.navigate', { url: `${LORIGIN}/` });
   await until(() => A.evaluate(() => document.readyState === 'complete'), 10000);
@@ -256,6 +260,9 @@ const sheet = () => A.evaluate(() => {
     scan: q('.pair-body > p')?.textContent || '',
     qr: !!q('.pair-qr'), code: !!q('.pair-words:not(.pair-gone) .pair-code'),
     left: q('.pair-words:not(.pair-gone) .pair-left')?.textContent || '',
+    ours: q('.pair-ours')?.textContent || '', fix: q('.pair-fix')?.textContent || '',
+    boxed: q('.pair-over .btn')?.textContent.trim() || '',
+    also: [...d.querySelectorAll('.pair-body .row .btn.ghost')].map((x) => x.textContent.trim()).join(', '),
     over: (q('.pair-over')?.textContent || '').trim(),
     links: [...d.querySelectorAll('.link-btn')].map((x) => x.textContent.trim()),
     lead: q('.pair-body .row .btn.primary')?.textContent.trim() || '',
@@ -386,6 +393,97 @@ async function phone(browserLang, pageLang) {
 }
 
 try {
+  // ── the switch on: the tap joins our relay by itself, and its QR is what the sheet opens on ──
+  const set = (more) => fs.writeFileSync(CONF, JSON.stringify({ ...readJson(CONF), ...more }, null, 2));
+  const signup = (...a) => admin(['--data', RELAY_DATA, 'signup', ...a], { env: {}, out: () => {} });
+  const ways = [['en', 390], ['es', 390], ['en', 834], ['es', 834], ['en', 1280], ['es', 1280]];
+  const enrolled = () => Object.entries(readJson(path.join(RELAY_DATA, 'relay.json'))?.machines || {});
+  set({ relay_self: RELAY_URL });
+  await sleep(300);
+  await app('en', 390);
+  is('BY ITSELF: a computer that has only drawn the section is on no relay: the tap joins, and nothing before it', 'false 0 0',
+     `${fs.existsSync(RJ)} ${enrolled().length} ${audit('relay_join').length}`);
+  // The relay has its door shut, as every relay has until relay-admin opens it.
+  for (const tail of [true, false]) {
+    tailnet(tail);
+    for (const [lang, w] of tail ? ways : [['en', 390]]) {
+      const W = WORDS[lang], at = `${lang} ${w}${tail ? '' : ', no tailnet'}`;
+      await app(lang, w); await raise(lang);
+      const f = await sheetWith((s) => s.missing === W['pair.itself.full'], 15000);
+      is(`[${at}] no room: the sheet says so, Tailscale is what leads, a code somebody has can be given, and nothing is there to scan`,
+         `${W['pair.viaTailnet']} | ${W['pair.itself.code']} | no line about scanning | on no relay`,
+         f ? `${f.lead} | ${f.also} | ${f.text.includes(W['pair.itself.scan']) ? f.text : 'no line about scanning'} | ${fs.existsSync(RJ) ? 'joined' : 'on no relay'}` : await said());
+      await shot(A, `self-01-full-${lang}-${w}${tail ? '' : '-no-tailnet'}`);
+      if (w === 390 && lang === 'en') {
+        await tap(W['pair.itself.code']);
+        is(`[${at}] ...the code's field`, W['pair.join.label'], (await sheetWith((s) => s.field, 5000))?.label ?? await said());
+        await close(); await app(lang, w); await raise(lang); await sheetWith((s) => s.missing === W['pair.itself.full']);
+        await tap(W['pair.viaTailnet']);
+        const t = await sheetWith((s) => (tail ? s.qr : s.missing === W['pair.missing.name']), 8000);
+        is(`[${at}] ...and the tailnet's own sheet, with the way back`, W['pair.anywhere'], t ? (tail ? t.links.join() : t.lead) : await said());
+      }
+      await close();
+    }
+  }
+  tailnet(true);
+  // A relay that is not there, and then the door open.
+  set({ relay_self: `http://127.0.0.1:${await freePort()}/relay` });
+  await sleep(300);
+  await app('en', 390); await raise('en');
+  const none = await sheetWith((s) => s.over.includes(en['pair.join.err.offline']), 15000);
+  is('BY ITSELF: a relay that does not answer says to check the internet and try again, with the tailnet under it',
+     `${en['pair.retry']} | ${en['pair.viaTailnet']}`, none ? `${none.boxed} | ${none.links.join(' | ').replace(`${en['pair.itself.sees']} | `, '')}` : await said());
+  await shot(A, 'self-02-offline-en-390');
+  await close();
+  set({ relay_self: RELAY_URL });
+  signup('open');
+  await sleep(300);
+  let own1 = null;
+  for (const [lang, w] of ways) {
+    const W = WORDS[lang], at = `${lang} ${w}`;
+    await app(lang, w); await raise(lang);
+    const q = await sheetWith((s) => s.qr, 20000);
+    is(`[${at}] by itself: one tap, and the sheet has the relay's QR, whose server it is, and Tailscale as a link under it`,
+       [W['pair.itself.scan'], `${W['pair.itself.how']} ${W['pair.itself.sees']}`, `${W['pair.itself.sees']}, ${W['pair.viaTailnet']}`, 'no typed code'].join(' | '),
+       q ? [q.scan, q.ours, q.links.join(', '), q.code ? 'a typed code' : 'no typed code'].join(' | ') : await said());
+    await shot(A, `self-03-qr-${lang}-${w}`);
+    own1 ||= readJson(RJ)?.machine;
+    await tap(W['pair.itself.sees']);
+    const s = await sheetWith((x) => x.fix, 5000);
+    is(`[${at}] ...and what that server sees, in a sheet of its own`, W['pair.itself.seesText'], s?.fix ?? await said());
+    await shot(A, `self-04-sees-${lang}-${w}`);
+    await app(lang, w);
+  }
+  is('BY ITSELF: six taps are one join, under an id of its own key', `1 ${own1} true`, `${enrolled().length} ${enrolled()[0]?.[0]} ${readJson(RJ)?.self}`);
+  is('...audited as this computer\'s own, on local trust', 'ran local', audit('relay_join').map((r) => `${r.result} ${r.confirmed}`).pop());
+  await raise('es');
+  const q0 = await sheetWith((s) => s.qr, 20000), link0 = q0 && await drawn();
+  await until(() => readJson(path.join(M, 'relay', 'status.json'))?.state === 'up', 20000, 200);
+  const p0 = await phone('en-US', 'en-US'), named0 = new URLSearchParams((link0 || '#').split('#')[1]).get('n');
+  // The name it goes by is in the QR and nowhere else, so the phone's page is asked for that one.
+  const in0 = await (async () => {
+    await p0.b.call('Page.navigate', { url: link0 || 'about:blank' });
+    return until(async () => {
+      const p = await p0.page(), b = p.buttons.find((x) => x === p0.W.makePasskey(named0));
+      if (b) await p0.b.evaluate((l) => [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === l)?.click(), b);
+      return p.machines.length ? p : p.fail ? p : null;
+    }, 25000, 200);
+  })();
+  is('...a phone pairs from that QR', JSON.stringify([named0]), JSON.stringify(in0?.machines || in0));
+  is('...the relay wrote that a phone uses it, so its place is kept', true, !!(await until(() => enrolled()[0]?.[1].phone, 5000)));
+  const kept = fs.readdirSync(RELAY_DATA, { recursive: true }).map((f) => path.join(RELAY_DATA, f)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'utf8')).join('');
+  is('...and the computer\'s name is in none of the relay\'s files', 'a name, not there', `${named0 ? 'a name' : 'no name'}, ${kept.includes(named0) ? 'there' : 'not there'}`);
+  await close();
+  const bye = await cli('relay', 'leave');
+  is('...and it can leave: on no relay, and the relay holds nothing of it', '0 false 0', `${bye.code} ${fs.existsSync(RJ)} ${enrolled().length}`);
+  signup('close');
+  // From here on the switch is off: by leaving it as it ships, or said, once it ships on.
+  { const { relay_self: _, ...rest } = readJson(CONF); fs.writeFileSync(CONF, JSON.stringify(RELAY_BY_ITSELF ? { ...rest, relay_self: false } : rest, null, 2)); }
+  await until(() => readJson(path.join(M, 'relay', 'status.json'))?.state !== 'up', 5000);
+  await app('en', 390);
+  is('THE SWITCH OFF: what the sheet reads says nothing of joining by itself', '["joined","name","ok","tailnet","used","window"]',
+     await A.evaluate(async () => { const api = await import('/api.js'); return JSON.stringify(Object.keys(await api.relayPairState()).sort()); }));
+
   // ── not on a relay, with a tailnet: the tailnet's QR as before, the other way under it ──
   await app('en', 390);
   await raise('en');

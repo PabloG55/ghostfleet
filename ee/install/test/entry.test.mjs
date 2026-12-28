@@ -22,6 +22,10 @@ function layout({ withInstaller }) {
     // cli.mjs asks lib/is-main.mjs whether it is the script being run; the package always ships lib/.
     fs.mkdirSync(path.join(dir, 'lib'));
     fs.copyFileSync(path.join(repo, 'lib', 'is-main.mjs'), path.join(dir, 'lib', 'is-main.mjs'));
+    // And it asks the provisioner's own list which networks a space may have; that is in the package too.
+    const spec = path.join('ee', 'ghosts-team', 'provisioner', 'spec.mjs');
+    fs.mkdirSync(path.join(dir, path.dirname(spec)), { recursive: true });
+    fs.copyFileSync(path.join(repo, spec), path.join(dir, spec));
   }
   return dir;
 }

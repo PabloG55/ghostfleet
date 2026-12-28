@@ -34,8 +34,12 @@ echo "write_home $(try_write /home/ghost/probe)"
 echo "docker_sock $( [ -e /var/run/docker.sock ] || [ -e /run/docker.sock ] && echo present || echo absent)"
 echo "prov_socket $( [ -e /run/ghostfleet-prov ] && echo present || echo absent)"
 echo "volume_mounts $(grep -c ' /home/ghost ' /proc/self/mountinfo)"
-echo "pids_max $(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo unknown)"
-echo "mem_max $(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo unknown)"
+# What the space's own kernel says it has: in gVisor the machine's cgroup files are not there to read.
+echo "nproc $(awk '/^Max processes/ {print $3}' /proc/self/limits)"
+echo "mem_kb $(awk '/^MemTotal/ {print $2}' /proc/meminfo)"
+echo "kernel $(uname -r | grep -o gvisor || echo the-machine)"
+echo "write_resolv $( (echo x >> /etc/resolv.conf) 2>/dev/null && echo yes || echo no)"
+echo "resolv $(grep -cv '^#\|^nameserver [0-9.]*$\|^options ' /etc/resolv.conf)"
 # The other space's secret, anywhere this space can read.
 if grep -rqs "SENTINEL-OTHER-SPACE" /home /tmp /run /mnt /media /srv /var /opt 2>/dev/null; then echo "other_secret found"; else echo "other_secret absent"; fi
 echo "net_other_gate $(tcp "$OTHER" 8790)"

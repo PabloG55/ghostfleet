@@ -68,10 +68,13 @@ export function claudeLogin(api, emit, { every = 1000, checkEvery = 1500 } = {})
   };
 }
 
+// When a sign-in on this page last ended well (ClaudeAccount below). Noted as the answer comes in, and not in an effect:
+// those run after the page is drawn, and a sheet that was closed by then never ran it.
+let signedAt = 0;
 function useClaudeLogin(onConnected) {
   const flow = useRef(null);
   const [v, setV] = useState(null);
-  if (!flow.current) flow.current = claudeLogin(api, setV);
+  if (!flow.current) flow.current = claudeLogin(api, (now) => { if (now.state === 'connected') signedAt = Date.now(); setV(now); });
   useEffect(() => { flow.current.start(); return () => flow.current.stop(); }, []);
   const view = v || flow.current.get();
   useEffect(() => {
@@ -176,15 +179,33 @@ export function ConnectClaude({ onClose, onConnected }) {
 
 // The Settings panel: whether the person's space has a Claude account, and the way to connect one.
 // With the company's API key in use there is nothing to connect, and it says so instead.
+//   A SIGN-IN THAT RAN OUT is signed in for Claude until somebody uses it, and after that it is as if
+// there had never been one. The ghost whose turn ended on it knows (`signin.ran`), so its word goes first.
+//   After a new sign-in that word is an old one, for as long as it takes to start each of those ghosts again: one
+// every few seconds. Somebody who has just signed in here must not read that it ran out, and do it once more. So for
+// CATCH_UP this page believes itself, and while the two say different things it asks again.
+const isIn = (s) => s?.state === 'connected' || s?.signedIn === true;
+const CATCH_UP = 2 * 60e3, ASK_AGAIN = 4000;
 export function ClaudeAccount() {
   const [ai, setAi] = useState(null);
   const [st, setSt] = useState(null);
   const [open, setOpen] = useState(false);
+  useEffect(() => { api.mySpace().then(r => setAi(r.ai || 'own')).catch(() => setAi('own')); }, []);
+  // Not under the sheet: what it is told is newer than an answer that was asked for before it opened.
   useEffect(() => {
-    api.mySpace().then(r => setAi(r.ai || 'own')).catch(() => setAi('own'));
-    api.claudeStatus().then(setSt).catch(() => setSt({ state: 'idle' }));
-  }, []);
-  const on = st?.state === 'connected';
+    if (open) return;
+    let timer = 0, live = true;
+    const read = async () => {
+      const [s, g] = await Promise.all([api.claudeStatus().catch(() => ({ state: 'idle' })), api.ghosts().catch(() => null)]);
+      if (!live) return;
+      const ran = !!g?.ghosts?.some((x) => x.signin?.ran === true), signed = isIn(s);
+      setSt({ ...s, ranOut: ran && !(signed && Date.now() - signedAt < CATCH_UP) });
+      if (ran && signed) timer = setTimeout(read, ASK_AGAIN);
+    };
+    read();
+    return () => { live = false; clearTimeout(timer); };
+  }, [open]);
+  const on = isIn(st) && !st.ranOut;
   return (
     <section class="panel">
       <h2>{t('spaces.claude.title')}</h2>
@@ -194,8 +215,9 @@ export function ClaudeAccount() {
           <div class="row wrap">
             <span class="grow">{on
               ? <><span class="pill sm c-green">{t('spaces.claude.on')}</span> {st.account ? <span class="muted">{t('spaces.claude.as', { account: st.account })}</span> : null}</>
+              : st.ranOut ? <><span class="pill sm c-yellow">{t('spaces.claude.ran')}</span> <span class="muted">{t('spaces.claude.ranSay')}</span></>
               : <span class="muted">{t('spaces.claude.off')}</span>}</span>
-            <Btn kind={on ? '' : 'primary'} onClick={() => setOpen(true)}>{on ? t('spaces.claude.again') : t('spaces.claude.connect')}</Btn>
+            <Btn kind={on ? '' : 'primary'} onClick={() => setOpen(true)}>{t(on ? 'spaces.claude.again' : st.ranOut ? 'spaces.claude.ranBtn' : 'spaces.claude.connect')}</Btn>
           </div>
         )}
       {open ? <ConnectClaude onClose={() => setOpen(false)} onConnected={(account) => setSt({ state: 'connected', account })} /> : null}

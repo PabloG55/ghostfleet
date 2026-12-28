@@ -47,6 +47,8 @@ const NOT_AN_AGENT = {
   'bin/fleet-stack': [/\battach\b/, 'a view onto panes that already exist'],
   'lib/agent-switch.sh': [/"sleep 600"/, 'holds the server up while the switch swaps the agent'],
   'ee/ghosts-team/space/login.mjs': [/'auth',\s*'login'/, '`claude auth login`, a sign-in and not a conversation'],
+  // This one is the whole program, on its sign-in menu, so it passes only with the variable.
+  'ee/ghosts-team/space/screen.mjs': [/'MIMALLOC_PURGE_DELAY=0'[^]*'\/login'/, 'the sign-in menu, with the variable of its own'],
 };
 
 function statement(lines, i) {

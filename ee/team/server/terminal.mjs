@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { can } from './access.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../../../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient, newest, typeInto } from '../../../lib/web-term.mjs';
 
 const fail = (status, text) => Object.assign(new Error(text), { status });
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -89,6 +89,7 @@ export function createTerminal({ fleet, demo = false, authenticate, allowedHost,
       }
     };
     const ctl = o => write(OP.text, JSON.stringify(o));
+    const pong = newest(sock, data => write(OP.pong, data)), echo = newest(sock, data => write(OP.binary, data));
     const row = (verb, reason) => audit({ user: t.user, verb, project: t.project, kind: t.kind,
       subject: t.session, duration: Math.max(0, clock() - born) / 1000, ...(reason ? { reason } : {}), result: 'ran' });
     const b = { end(code, why, reason = 'connection') {
@@ -125,11 +126,11 @@ export function createTerminal({ fleet, demo = false, authenticate, allowedHost,
         if (closed) return;
         if (m.error) return b.end(m.code, m.error, 'protocol');
         if (m.op === OP.close) return b.end(1000, 'Closed by the browser.', 'browser');
-        if (m.op === OP.ping) { write(OP.pong, m.data); continue; }
+        if (m.op === OP.ping) { pong(m.data); continue; }
         if (m.op === OP.pong) { lastPong = performance.now(); continue; }
         if (m.op === OP.binary) {
           if (m.data.length) lastIO = clock();
-          if (ready) { if (demo) write(OP.binary, m.data); else cc.send(m.data); }
+          if (ready) { if (demo) echo(m.data); else typeInto(cc, sock, m.data); }
           continue;
         }
         let o;

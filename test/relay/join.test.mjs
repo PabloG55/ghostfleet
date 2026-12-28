@@ -19,7 +19,7 @@ import { startRouter } from '../helpers/relay-router.mjs';
 import { Authenticator, request } from '../helpers/serve-client.mjs';
 import { stopChild, stillRunning } from '../helpers/serve-up.mjs';
 import * as PEERS from '../../lib/peers.mjs';
-import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN, DEFAULT_RELAY } from '../../lib/relay/join-code.mjs';
+import { joinCode, parseJoinCode, JOIN_V, DEFAULT_CLIENT_ORIGIN, DEFAULT_RELAY, RELAY_BY_ITSELF, ownRelay } from '../../lib/relay/join-code.mjs';
 import { endpoint, normalizeRelayUrl } from '../../lib/relay/protocol.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,6 +45,24 @@ test('the relay for whoever runs none is written the way a join code and a sign-
   assert.equal(normalizeRelayUrl(DEFAULT_RELAY), DEFAULT_RELAY);
   assert.equal(parseJoinCode(joinCode({ url: DEFAULT_RELAY, invite: INVITE, client: DEFAULT_CLIENT_ORIGIN })).url, DEFAULT_RELAY);
   assert.equal(endpoint(DEFAULT_RELAY, 'machine'), 'wss://relay.ghostfleet.pablogarces.dev/relay/v1/machine');
+});
+
+// Off until a phone's app reads that QR (join-code.mjs). Turning it on is that one line and this one, on purpose:
+// every test that starts a computer would then ask the real relay for a place, so they need `relay_self: false` first.
+test('no computer joins a relay by itself yet, and one installation can say otherwise for itself', () => {
+  assert.equal(RELAY_BY_ITSELF, false);
+  assert.equal(ownRelay({}), null); assert.equal(ownRelay(undefined), null);
+  assert.equal(ownRelay({ relay_self: true }), DEFAULT_RELAY);
+  assert.equal(ownRelay({ relay_self: false }), null);
+  assert.equal(ownRelay({ relay_self: 'https://relay.example/relay/' }), 'https://relay.example/relay');
+  for (const bad of ['relay.example', 'ftp://relay.example', '', 1, {}]) assert.equal(ownRelay({ relay_self: bad }), null, `${JSON.stringify(bad)} is no relay, and never ours instead`);
+});
+
+test('a person\'s space never joins by itself, whatever its settings say', () => {
+  for (const v of [true, 'https://relay.example/relay']) {
+    assert.ok(ownRelay({ relay_self: v }, { space: () => false }));
+    assert.equal(ownRelay({ relay_self: v }, { space: () => true }), null);
+  }
 });
 
 test('a malformed or wrong-version join code is refused, and the reason says which', () => {

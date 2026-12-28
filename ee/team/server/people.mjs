@@ -2,8 +2,11 @@
 // §4 to §6). Each person has a container of their own (`spaces`, the provisioner's client), and
 // this file is how a person gets one, signs in to it, and leaves:
 //
-//   invite      an admin makes a link; only the sha256 of its token is kept; 7 days, once
-//   sign up     the link's one screen: a name and a passkey; then the account and its space
+//   invite      an admin makes a link; only the sha256 of its token is kept; 7 days, once. Not on a
+//               hosted server, where only the console's (invite-admin) lets anybody in
+//   code        an admin makes a code for whoever it is given to: N people, until a date (codes.mjs)
+//   from the app  the same code, a name, and the space pairs with the phone (app-door.mjs)
+//   sign up     a name and a passkey, by either; then the account and its space
 //   sign in     a passkey and nothing else; there are no passwords in spaces mode
 //   deactivate  disabled, logins dropped, passkeys refused, the space stopped, then archived
 //   reactivate  within the retention window: the space starts again from its kept volume
@@ -28,9 +31,13 @@ import crypto from 'node:crypto';
 import { createPasskeys } from './passkey.mjs';
 import { slug, hashPw, selfUser, COLORS } from './users.mjs';
 import { isAdmin, GLOBAL_ROLES } from './access.mjs';
-import { t } from '../shared/i18n/index.js';
+import { createCodes, createCode, turnOff, dropOld, codeLink, PEOPLE_MAX, DAYS_MAX } from './codes.mjs';
+import { createAppDoor } from './app-door.mjs';
+import { createRestart } from './restart.mjs';
+import { t, locale } from '../shared/i18n/index.js';
 
 export const INVITE_TTL = 7 * 86400;
+export const ACTIVITY_DAYS = 30;               // how long a hosted server keeps who did what
 export const DAY = 86400;
 // The provisioner's id rule (docs/ghosts-team.md §1): 1 to 32 characters, lowercase letters,
 // digits and inner hyphens. A user id IS the space id, so an account is never made with one
@@ -49,7 +56,10 @@ export function secondsOf(v) {
 
 // A user id from a name: the slug, cut to the provisioner's 32, and made unique with -2, -3…
 // cut again so the suffix fits. `taken` is every id in use (accounts and spaces alike).
-export function spaceId(name, taken) {
+// `hosted`: a random one, with nothing of the person in it. An id is written into names that outlive a
+// request (a container, a log of the machine), and there it would be somebody's name.
+export function spaceId(name, taken, hosted = false) {
+  if (hosted) for (;;) { const id = `p-${crypto.randomBytes(6).toString('hex')}`; if (!taken.has(id)) return id; }
   const trim = (s, n) => s.slice(0, n).replace(/-+$/, '');
   let base = trim(slug(name), 32);
   if (!base || !/^[a-z0-9]/.test(base)) base = 'person';
@@ -121,17 +131,20 @@ function loginView(json, code) {
   if (typeof j.url === 'string' && /^https:\/\//.test(j.url)) out.url = j.url.slice(0, 2048);
   if (typeof j.account === 'string') out.account = j.account.slice(0, 200);
   if (typeof j.error === 'string') out.error = j.error.slice(0, 300);
+  if (j.signedIn === true) out.signedIn = true;   // the sign-in from before still works
   // Belt and braces: login.mjs never repeats the code, and if anything ever did, it stops here.
   if (code) for (const k of Object.keys(out)) if (typeof out[k] === 'string' && out[k].includes(code)) out[k] = k === 'state' ? 'failed' : '';
   return out;
 }
 
-export function createPeople({ dir, store, spaces, clock = () => Date.now(), audit, license, origin, retentionDays = 30,
+export function createPeople({ dir, store, spaces, clock = () => Date.now(), audit, license, origin, retentionDays = 30, maxPeople = 0, privacy = null, relay = null,
+  hosted = false, contact = null, trial = false, activity = null,
   mintLogin, dropLogins, cookie, idle = 12 * 3600, whoIs, body, send, httpErr, companyKey = null, readJson, writeJson,
-  mode = 'real', asUser = () => {}, gateTimeoutMs = 4000, delay = (ms) => new Promise(r => setTimeout(r, ms)) }) {
+  mode = 'real', asUser = () => {}, gateTimeoutMs = 4000, lateMs = 60000, delay = (ms) => new Promise(r => setTimeout(r, ms)) }) {
   const now = () => toSec(clock());
   const keys = createPasskeys({ origin, clock: now });
-  const WINDOW = Math.max(1, Number(retentionDays) || 30) * DAY;
+  // People on a hosted server are told thirty days (its privacy page), so there no setting makes it fewer.
+  const WINDOW = Math.max(hosted ? 30 : 1, Number(retentionDays) || 30) * DAY;
   const err = (status, key, vars) => httpErr(status, t(key, vars));
   const audited = (row) => { try { audit(row); } catch {} };
 
@@ -140,7 +153,9 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) return { why: 'people.join.bad' };
     const h = sha256(token);
     const i = invites().find(x => x.hash.length === h.length && crypto.timingSafeEqual(Buffer.from(x.hash), Buffer.from(h)));
-    if (!i || i.revoked) return { why: 'people.join.bad' };
+    // On a hosted server people come in with a code, and the console alone makes an admin: a link that
+    // was made in Administration while this was a company's server is not one any more.
+    if (!i || i.revoked || (hosted && i.by !== 'console')) return { why: 'people.join.bad' };
     if (i.used) return { why: 'people.join.used' };
     if (i.expires <= now()) return { why: 'people.join.expired' };
     return { i };
@@ -153,6 +168,41 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     return u;
   };
 
+  // ── room: how many people this server is for ──────────────────────────────────────────────
+  // Two things can say no, and a person at the door is told the same of both: GFW_MAX_PEOPLE,
+  // which is what the machine can carry (0: nobody set it), and the license's seats. Counted as
+  // seats are, accounts that are not deactivated. An admin is told which of the two it is.
+  const CAP = Number.isInteger(maxPeople) && maxPeople > 0 ? maxPeople : 0;
+  const inUse = () => store.list.filter(u => !u.disabled).length;
+  const isFull = () => CAP > 0 && inUse() >= CAP;
+  function assertRoom(key = 'people.err.full') {
+    license.assertCanAdd();
+    if (isFull()) throw err(409, key, { n: CAP });
+  }
+  function roomView() {
+    const g = license.gate(), seats = Number.isFinite(g.seats) ? g.seats - g.counted : null;
+    const left = [CAP ? CAP - inUse() : null, seats].filter(n => n !== null);
+    return { max: CAP || null, used: inUse(), left: left.length ? Math.max(0, Math.min(...left)) : null };
+  }
+
+  // ── codes: what the door answers (codes.mjs finds, counts and spends) ─────────────────────
+  // (relay: a phone's door too, app-door.mjs, on a server that runs one.)
+  const codes = createCodes({ dir, now, onShut: () => audited({ user: '?', verb: 'code_limit', result: 'refused', output: t('code.no.busy', { n: 15 }) }) });
+  const CODE_STATUS = { code: 404, used: 409, expired: 410, off: 410, again: 410, ended: 410, limited: 429, full: 503 };
+  const nameOf = (id) => store.find(id)?.name || null;
+  // `why` is what a page or an app decides by, `text` the same said in words. `until` and `wait`
+  // go with it, so that a page can give the date in the person's own time zone and not this one's.
+  function codeNo(res, { why, row, wait, everybody }) {
+    const until = row && (why === 'full' || why === 'expired') ? row.expires : null;
+    const vars = { date: until ? new Date(until * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'long' }) : '', n: Math.max(1, Math.ceil((wait || 0) / 60)) };
+    send(res, CODE_STATUS[why], { ok: false, why, text: t(`code.no.${everybody ? 'busy' : why}`, vars), ...(until ? { until } : {}), ...(wait ? { wait } : {}), ...(everybody ? { everybody } : {}) },
+      wait ? { 'Retry-After': String(wait) } : {});
+    return true;
+  }
+  // A good code on a server with no room left is not spent, and its person is told until when it works.
+  // Somebody who is back has their place already; one whose account is closed is told their code is off.
+  const orFull = (f) => (f.row?.person ? (f.why || live(store.find(f.row.person)) ? f : { why: 'off', row: f.row }) : f.row && !f.why && (isFull() || !license.gate().allowed) ? { why: 'full', row: f.row } : f);
+
   // ── sign-in limits: by address (proxy.mjs decides which address) ─────────────────────────
   const WINDOW_FAIL = 15 * 60;
   const failures = new Map();
@@ -162,9 +212,9 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   };
   const limited = (ip) => { const r = failures.get(ip); return !!r && r.until > now() && r.n >= 20; };
 
-  function signedIn(res, u, status = 200, extra = {}) {
+  function signedIn(res, u, by) {
     u.lastSeen = now(); store.save();
-    send(res, status, { ok: true, user: selfUser(u), ...extra }, { 'Set-Cookie': cookie(mintLogin(u), idle) });
+    send(res, 200, { ok: true, user: selfUser(u) }, { 'Set-Cookie': cookie(mintLogin(u, by), idle) });
   }
 
   // ── the space's state, as the person and the admin see it ───────────────────────────────
@@ -174,6 +224,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   const stateOf = (u, s) => {
     if (u.disabled) return 'deactivated';
     if (!s || s.state === 'absent') return 'setting-up';
+    if (s.stuck) return 'stuck';
     return s.state === 'running' ? 'active' : s.state === 'archived' || s.state === 'stopped' ? 'stopped' : 'setting-up';
   };
   const untilOf = (u, s) => {
@@ -188,7 +239,8 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   async function ensureSpace(u) {
     let s;
     try { s = await spaces.status(u.id); } catch { return { state: 'setting-up' }; }
-    const due = live(u) && (retried.get(u.id) || 0) + 30 <= now();
+    // Looked up again after the await: a space made for an account that is being deleted would be left behind.
+    const due = live(store.find(u.id)) && !going.has(u.id) && !restart.of(u.id)?.working && (retried.get(u.id) || 0) + 30 <= now();
     if (s.state === 'absent' && due) {
       retried.set(u.id, now());
       try { s = await spaces.create(u.id); } catch (e) { if (e.status !== 409) return { state: 'setting-up' }; }
@@ -198,6 +250,12 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     }
     return { state: stateOf(u, s) };
   }
+
+  // Its sandbox is dead (spaces.mjs): nothing can be done to it until root has ended it, a deletion neither.
+  // Asked before anything of the person is touched, so that a refusal has changed nothing.
+  const isStuck = async (id) => { try { return !!(await spaces.status(id)).stuck; } catch { return false; } };
+  const gone = (e, u) => (e.state === 'stuck' ? err(503, 'people.err.stuckOf', { name: u.name }) : err(502, 'people.err.space'));
+  const noGate = (e) => t(e?.state === 'stuck' ? 'spaces.stuck.now' : 'people.err.space');
 
   async function usageOf(id) {
     try {
@@ -221,44 +279,158 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       await spaces.stop(u.id);
       archivedAt = secondsOf((await spaces.archive(u.id))?.archivedAt);
     } catch (e) {
-      audited({ user: me.id, verb: 'deactivate', subject: u.name, result: 'refused', output: t('people.err.space') });
-      throw err(502, 'people.err.space');
+      audited({ user: me.id, verb: 'deactivate', subject: u.name, about: u.id, result: 'refused', output: t('people.err.closing') });
+      closeLater();
+      throw err(502, 'people.err.closing');
     }
     if (archivedAt) { u.deactivatedAt = archivedAt; store.save(); }
-    audited({ user: me.id, verb: 'deactivate', subject: u.name, result: 'ran', output: t('people.until', { date: new Date((u.deactivatedAt + WINDOW) * 1000).toISOString().slice(0, 10) }) });
+    audited({ user: me.id, verb: 'deactivate', subject: u.name, about: u.id, result: 'ran', output: t('people.until', { date: new Date((u.deactivatedAt + WINDOW) * 1000).toISOString().slice(0, 10) }) });
+  }
+  // A closed account whose space could not be stopped then: it runs on behind a closed door, with the phone
+  // that is paired with it and whatever its ghosts do by the clock. Nobody can ask for it again, because the
+  // account is closed already. So it is tried every minute until it is done, and with every sweep.
+  let later = null;
+  function closeLater() {
+    if (later) return;
+    later = setTimeout(async () => { later = null; try { if (await closeAll(await spaces.list())) closeLater(); } catch { closeLater(); } }, lateMs);
+    later.unref?.();
+  }
+  // → how many are still open.
+  async function closeAll(list) {
+    let left = 0;
+    for (const s of list) {
+      const u = store.find(s.id), closed = () => u.disabled && !going.has(u.id);
+      if (!u || !closed() || !['running', 'stopped'].includes(s.state)) continue;
+      try {
+        if (s.state === 'running') await spaces.stop(u.id);
+        // Opened again meanwhile: its space is started by whoever comes in (ensureSpace). The day the
+        // account was closed stays the one that counts: it is what the person was told.
+        if (closed()) await spaces.archive(u.id);
+      } catch { left++; }
+    }
+    return left;
   }
   async function reactivate(me, u) {
+    const may = () => { if (!store.find(u.id) || (u.deactivatedAt || 0) + WINDOW <= now()) throw err(410, 'people.err.pastWindow'); assertRoom(); };
     if (!u.disabled) return;
-    if ((u.deactivatedAt || 0) + WINDOW <= now()) throw err(410, 'people.err.pastWindow');
-    license.assertCanAdd();
+    may();
+    // Closed with a lost phone still in the space: the relay is told first to take no link of it, or
+    // the phone is in the moment the space starts (app-door.mjs). No word from the relay, no start.
+    if (u.evict) {
+      try { await app.hold(u); } catch (e) { console.error(`people: ${u.id} stays closed: ${e.message}`); throw err(502, 'people.err.space'); }
+      if (!u.disabled) return;
+      may();
+    }
     // The seat is taken before the await, not after: with the start awaited between the seat check
     // and this write, two reactivations racing for the one free seat both passed it. If the space
     // does not start, the seat is given back, and any login made in the meantime goes with it.
     const was = u.deactivatedAt;
     u.disabled = false; delete u.deactivatedAt; store.save();
     try { await spaces.start(u.id); }
-    catch {
+    catch (e) {
       u.disabled = true; u.deactivatedAt = was; store.save(); dropLogins(u.id);
-      throw err(502, 'people.err.space');
+      throw gone(e, u);
     }
-    audited({ user: me.id, verb: 'reactivate', subject: u.name, result: 'ran' });
+    app.watch(u.id);
+    audited({ user: me.id, verb: 'reactivate', subject: u.name, about: u.id, result: 'ran' });
   }
-  function forget(id) {
-    const i = store.list.findIndex(u => u.id === id);
-    if (i >= 0) { store.list.splice(i, 1); store.save(); }
+  // Everything a person comes in with, over at once: passkeys, sign-ins, and the codes they asked for
+  // that nobody used yet. Whoever has a lost phone asks for those as fast as they can.
+  function keysOut(id) {
+    linksOut(id);
     const creds = readPasskeys(dir);
     for (const [k, c] of Object.entries(creds)) if (c.user === id) delete creds[k];
     writePasskeys(dir, creds);
     dropLogins(id);
   }
+  // Only what these phones let in: the links they asked for, the passkeys made with one, and the
+  // sign-ins of those. `keep` is the passkey of the browser the person asked for the new phone's code in.
+  //   A CODE TAKES A MOMENT TO MAKE, and one that was being made when the phone went out would be
+  // written after everything was cleared. So each such moment is counted, and ownCode looks again.
+  const cut = new Map();
+  function linksOut(id, phones = [], keep = null) {
+    cut.set(id, (cut.get(id) || 0) + 1);
+    codes.endOwn(id);
+    const creds = readPasskeys(dir), gone = Object.keys(creds).filter(k => creds[k].user === id && k !== keep && phones.includes(creds[k].from));
+    if (!gone.length) return;
+    for (const k of gone) delete creds[k];
+    writePasskeys(dir, creds);
+    dropLogins(id, null, gone);
+  }
+  // A code for a device of their own (codes.mjs own): in Settings for the phone app, from the app for a
+  // browser. Making one costs a slow hash, so somebody who is signed in cannot ask without end.
+  const ownMade = new Map();
+  async function ownCode(u, kind, from) {
+    const hour = (ownMade.get(u.id) || []).filter(x => x > now() - 3600);
+    if (hour.length >= 10) return { wait: hour[0] + 3600 - now() };
+    ownMade.set(u.id, [...hour, now()]);
+    const was = cut.get(u.id);
+    return (await codes.own(u, { kind, from, still: () => cut.get(u.id) === was })) || { gone: true };
+  }
+  const ownLink = async (u, phone) => { const r = await ownCode(u, 'browser', phone); return r.wait || r.gone ? r : { link: codeLink(origin, r.code), until: r.until }; };
+  const hasKey = (id) => Object.values(readPasskeys(dir)).some(c => c.user === id);
+  // On a hosted server what the log says of somebody goes with them, and the row that says so names
+  // nobody. By ids and never by a name: two people may have the same one, and a label says what it likes.
+  // `user` did it, `about` is whom it was done to, or the code or the invite they came in with.
+  const goneName = (u) => (hosted ? '' : u.name);
+  function forget(id) {
+    const i = store.list.findIndex(u => u.id === id), joined = i >= 0 && !!store.list[i].machine;
+    if (i >= 0) { store.list.splice(i, 1); store.save(); }
+    // The codes first: their ids are in the log, and keysOut ends some of them.
+    const gone = new Set([id, ...codes.forget(id, hosted)]);
+    keysOut(id);
+    if (hosted) {
+      const all = invites();
+      for (const x of all) if (x.used?.user === id) gone.add(x.id);
+      if (all.some(x => gone.has(x.id))) writeInvites(dir, all.filter(x => !gone.has(x.id)));
+      activity.drop(r => gone.has(r.user) || gone.has(r.about));
+    }
+    app.forgot(id); restart.forget(id);
+    if (relay || joined) offRelay(`space-${id}`);
+  }
+  // Their space's place on the relay. The relay may be down at that moment, and an account does not
+  // wait for it: what could not be taken off is written down and tried again every hour.
+  const LEFT = 'relay-left.json';
+  async function offRelay(one) {
+    if (one) writeJson(LEFT, [...readJson(LEFT, []), one]);
+    if (!relay) return;
+    for (const label of readJson(LEFT, [])) {
+      try { await relay.remove(label); }
+      catch (e) {
+        console.error(`people: ${label} on the relay: ${e.message}`);
+        // Refused is an answer, and the same one every hour.
+        if (e.status !== 400) return;
+      }
+      writeJson(LEFT, readJson(LEFT, []).filter(x => x !== label));
+    }
+  }
+  // Everything a person has here, by their own wish or because nobody ever used it. The space first:
+  // if it cannot be removed the account is still there, so that somebody can ask again.
+  const going = new Set();
+  const restart = createRestart({ store, spaces, now, audited, leaving: (id) => going.has(id), delay });
+  async function leave(u, { unused = false } = {}) {
+    if (await isStuck(u.id)) throw err(503, 'people.err.stuck');
+    if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
+    going.add(u.id);
+    try {
+      dropLogins(u.id);
+      try { await spaces.remove(u.id); } catch (e) { if (e.state === 'stuck') throw err(503, 'people.err.stuck'); if (e.status !== 404) throw err(502, 'people.err.space'); }
+      forget(u.id);
+      audited({ user: hosted || unused ? 'system' : u.id, verb: unused ? 'unused_remove' : 'leave', subject: goneName(u), result: 'ran' });
+    } finally { going.delete(u.id); }
+  }
   async function removeNow(me, u) {
     if (u.id === me.id) throw err(409, 'people.err.deleteSelf');
+    if (await isStuck(u.id)) throw err(503, 'people.err.stuckOf', { name: u.name });
     if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
     // Logins first, so nothing acts as them while the space goes.
     dropLogins(u.id);
-    try { await spaces.remove(u.id); } catch { throw err(502, 'people.err.space'); }
-    forget(u.id);
-    audited({ user: me.id, verb: 'delete_person', subject: u.name, result: 'ran' });
+    going.add(u.id);
+    try {
+      try { await spaces.remove(u.id); } catch (e) { throw gone(e, u); }
+      forget(u.id);
+    } finally { going.delete(u.id); }
+    audited({ user: me.id, verb: 'delete_person', subject: goneName(u), result: 'ran' });
   }
 
   // Every archived person past the window: their space with its volume, then their account. An
@@ -269,23 +441,32 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     if (sweeping) return sweeping;
     sweeping = (async () => {
       const out = [];
+      if (hosted) try {
+        const old = now() - ACTIVITY_DAYS * 86400, all = invites();
+        activity.drop(r => r.ts < old);
+        // An invite holds the name of whom it was for, long after it is of any use.
+        if (all.some(x => (x.used?.at || x.expires) < old)) writeInvites(dir, all.filter(x => (x.used?.at || x.expires) >= old));
+      } catch (e) { console.error(`people: activity: ${e.message}`); }
+      try { dropOld(dir, now()); } catch (e) { console.error(`people: codes: ${e.message}`); }
+      try { await app.sweep(); await offRelay(); } catch (e) { console.error(`people: ${e.message}`); }
       const list = await spaces.list();
-      const due = new Map();
+      if (await closeAll(list)) closeLater();
+      const due = new Map(), space = new Map(list.map(s => [s.id, s]));
       for (const s of list) {
         const at = secondsOf(s.archivedAt);
         if (s.state === 'archived' && at && at + WINDOW <= now()) due.set(s.id, s);
       }
-      for (const u of store.list) if (u.disabled && u.deactivatedAt && u.deactivatedAt + WINDOW <= now() && !due.has(u.id)) due.set(u.id, null);
+      for (const u of store.list) if (u.disabled && u.deactivatedAt && u.deactivatedAt + WINDOW <= now() && !due.has(u.id)) due.set(u.id, space.get(u.id) || null);
       for (const [id, s] of due) {
         const u = store.find(id);
         if (u && !u.disabled) continue;
         try {
           if (s) await spaces.remove(id);
           forget(id);
-          audited({ user: 'system', verb: 'retention_remove', subject: u?.name || id, result: 'ran', output: t('people.swept', { days: WINDOW / DAY }) });
+          audited({ user: 'system', verb: 'retention_remove', subject: u ? goneName(u) : id, result: 'ran', output: t('people.swept', { days: WINDOW / DAY }) });
           out.push(id);
         } catch {
-          audited({ user: 'system', verb: 'retention_remove', subject: u?.name || id, result: 'refused', output: t('people.err.space') });
+          audited({ user: 'system', verb: 'retention_remove', subject: u?.name || id, about: id, result: 'refused', output: t('people.err.space') });
         }
       }
       return out;
@@ -294,6 +475,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   }
   function start() {
     const run = () => sweep().catch(e => console.error(`people: sweep: ${e.message}`));
+    app.resume();
     setTimeout(run, 5000).unref();
     setInterval(run, 3600 * 1000).unref();
   }
@@ -358,9 +540,63 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     if (aiMode() === 'company-key') return null;
     const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch(() => null);
     if (!r || r.status !== 200) return { status: 502, json: { ok: false, text: t('people.err.space') } };
-    if (r.json?.state === 'connected') { onboarded(me); return null; }
+    if (r.json?.state === 'connected' || r.json?.signedIn === true) { onboarded(me); return null; }
     return { status: 409, json: { ok: false, code: CLAUDE_FIRST, text: t('spaces.claudeFirst') } };
   }
+
+  // ── a new person: the account, its passkey and its space ─────────────────────────────────
+  // The ids already in use, the provisioner's asked too. It is the one await a new account needs
+  // before it exists, so it comes first, and not between a check in seat() and the write it guards.
+  async function takenIds() {
+    let listed = [];
+    try { listed = (await spaces.list()) || []; } catch {}
+    return listed.map(s => s.id);
+  }
+  // `take(id)` is the door they came by: it marks the invite or spends the code's place, or throws.
+  // `v` is their passkey; a person who signs up in the app has none, their phone's key is the space's.
+  function seat({ name, role = 'member', v = null, ids, ip, take, output, lang = null }) {
+    // ── from here to store.save(), no await ──
+    // The server takes requests concurrently. With the space list awaited between the checks and
+    // the writes, two finishes on one invite (two tabs, two passkeys) both passed and made two
+    // accounts, and two invites racing for the one free seat both passed the seat check. With no
+    // await in between, whichever request runs second finds the invite marked and the seat taken.
+    const creds = readPasskeys(dir);
+    if (v && creds[v.cred.id]) throw err(409, 'people.err.passkeyTaken');
+    const id = spaceId(name, new Set([...store.list.map(u => u.id), ...ids]), hosted);
+    take(id);
+    // A password nobody knows: the account has the same shape as every other, and the password
+    // route could not let anyone in with it even if spaces mode were switched off.
+    const u = { id, name, color: COLORS[store.list.length % COLORS.length], ...hashPw(crypto.randomBytes(32).toString('base64url')),
+                role, projects: {}, tokenCap: null, disabled: false, created: now(), passkey: !!v, ...(lang === 'es' || lang === 'en' ? { lang } : {}) };
+    store.list.push(u); store.save();
+    if (v) { creds[v.cred.id] = { ...v.cred, user: id, handle: v.userHandle, created: now() }; writePasskeys(dir, creds); }
+    audited({ user: id, verb: 'join', subject: name, ip, result: 'ran', output });
+    return u;
+  }
+  async function admit(res, a) {
+    const u = seat({ ...a, ids: await takenIds() });
+    try { await spaces.create(u.id); retried.set(u.id, now()); }
+    catch (e) { audited({ user: u.id, verb: 'space_create', subject: u.name, result: 'refused', output: t('people.err.space') }); }
+    signedIn(res, u, a.v.cred.id);
+  }
+  // Somebody who has an account, in a browser, with a code that is for them alone. The old keys go and
+  // the new one is kept with nothing awaited in between, so they are never left with none.
+  async function comeBack(res, row, v, ip) {
+    const u = store.find(row.person), creds = readPasskeys(dir);
+    if (creds[v.cred.id]) throw err(409, 'people.err.passkeyTaken');
+    if (!live(u)) return codeNo(res, { why: 'off', row });
+    if (!codes.spend(row.id, u.id)) return codeNo(res, { why: 'used', row });
+    if (row.shuts !== false) keysOut(u.id);
+    writePasskeys(dir, { ...readPasskeys(dir), [v.cred.id]: { ...v.cred, user: u.id, handle: v.userHandle, created: now(), ...(row.kind === 'browser' && row.from ? { from: row.from } : {}) } });
+    audited({ user: u.id, verb: 'phone_new', subject: u.name, ip, result: 'ran' });
+    if (row.shuts !== false) app.phonesOut(u);
+    signedIn(res, u, v.cred.id);
+    return true;
+  }
+  const app = createAppDoor({ dir, store, spaces, relay, codes, now, cleanName, codeNo, orFull, audited, body, send, err, t, delay,
+    people: { seat, takenIds, keysOut, linksOut, hasKey, leave, ownLink, restart, leaving: (id) => going.has(id) } });
+  // A refusal thrown out of `take`, already decided as one of the code's own.
+  class CodeNo extends Error { constructor(f) { super(f.why); this.f = f; } }
 
   // ── routes; true when answered ───────────────────────────────────────────────────────────
   async function route(req, res, url, { ip }) {
@@ -368,9 +604,10 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
 
     if (p === '/api/health') {
       const w = whoIs(req, res);
-      send(res, 200, { ok: true, mode, spaces: true, setup: store.list.length === 0, user: selfUser(w?.user), admin: isAdmin(w?.user) });
+      send(res, 200, { ok: true, mode, spaces: true, setup: store.list.length === 0, user: selfUser(w?.user), admin: isAdmin(w?.user), privacy, hosted, contact, trial, app: !!relay });
       return true;
     }
+    if (await app.route(req, res, p, ip)) return true;
     // No passwords in spaces mode: the routes are not there.
     if (p === '/api/login' || p === '/api/password') throw err(404, 'err.noPath', { path: p });
 
@@ -384,7 +621,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       const b = await body(req);
       const f = findInvite(b.token);
       if (!f.i) throw err(404, f.why);
-      license.assertCanAdd();
+      assertRoom('people.join.full');
       const name = cleanName(b.name) || f.i.name;
       const handle = crypto.randomBytes(16).toString('base64url');
       send(res, 200, { ok: true, options: keys.creation({ purpose: `join:${f.i.id}`, userHandle: handle, name, displayName: name }) });
@@ -397,38 +634,55 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       const name = cleanName(b.name);
       if (!name) throw err(400, 'err.emptyName');
       const v = keys.verifyRegistration(b.credential, `join:${f.i.id}`);
-      if (v.error) { audited({ user: '?', verb: 'join', subject: f.i.name, ip, result: 'refused', output: v.error }); throw httpErr(400, v.error); }
-      // The provisioner's ids, asked FIRST: it is the one await this route needs before the account
-      // exists, and it must not sit between a check below and the write it guards.
-      let listed = [];
-      try { listed = (await spaces.list()) || []; } catch {}
-      // ── from here to store.save(), no await ──
-      // The server takes requests concurrently. With the space list awaited between the checks and
-      // the writes, two finishes on one invite (two tabs, two passkeys) both passed and made two
-      // accounts, and two invites racing for the one free seat both passed the seat check. With no
-      // await in between, whichever request runs second finds the invite marked and the seat taken.
-      const creds = readPasskeys(dir);
-      if (creds[v.cred.id]) throw err(409, 'people.err.passkeyTaken');
-      // Single use, re-read from disk: an invite another request has just used says so.
-      const all = invites(), i = all.find(x => x.id === f.i.id);
-      if (!i || i.used || i.revoked) throw err(404, 'people.join.used');
-      // The seat check again, at the moment the seat is taken: invites are not seats, and two
-      // made while one seat was free cannot both be used.
-      license.assertCanAdd();
-      const id = spaceId(name, new Set([...store.list.map(u => u.id), ...listed.map(s => s.id)]));
-      i.used = { at: now(), user: id }; writeInvites(dir, all);
-      // A password nobody knows: the account has the same shape as every other, and the password
-      // route could not let anyone in with it even if spaces mode were switched off.
-      const u = { id, name, color: COLORS[store.list.length % COLORS.length], ...hashPw(crypto.randomBytes(32).toString('base64url')),
-                  role: GLOBAL_ROLES.includes(i.role) ? i.role : 'member', projects: {}, tokenCap: null, disabled: false,
-                  created: now(), passkey: true };
-      store.list.push(u); store.save();
-      creds[v.cred.id] = { ...v.cred, user: id, handle: v.userHandle, created: now() };
-      writePasskeys(dir, creds);
-      audited({ user: id, verb: 'join', subject: name, ip, result: 'ran', output: t('people.invitedBy', { who: i.by }) });
-      try { await spaces.create(id); retried.set(id, now()); }
-      catch (e) { audited({ user: id, verb: 'space_create', subject: name, result: 'refused', output: t('people.err.space') }); }
-      signedIn(res, u);
+      if (v.error) { audited({ user: '?', verb: 'join', subject: f.i.name, about: f.i.id, ip, result: 'refused', output: v.error }); throw httpErr(400, v.error); }
+      await admit(res, { name, role: GLOBAL_ROLES.includes(f.i.role) ? f.i.role : 'member', v, ip, output: t('people.invitedBy', { who: f.i.by }), take(id) {
+        // Single use, re-read from disk: an invite another request has just used says so.
+        const all = invites(), i = all.find(x => x.id === f.i.id);
+        if (!i || i.used || i.revoked) throw err(404, 'people.join.used');
+        // The seat check again, at the moment the seat is taken: invites are not seats, and two
+        // made while one seat was free cannot both be used.
+        assertRoom('people.join.full');
+        i.used = { at: now(), user: id }; writeInvites(dir, all);
+      } });
+      return true;
+    }
+
+    // ── "I have a code" ──
+    // The code itself comes up once, here. What goes on from it is a ticket (codes.mjs).
+    if (p === '/api/code/look' && m === 'POST') {
+      const f = orFull(await codes.find((await body(req)).code, ip));
+      if (f.why) return codeNo(res, f);
+      if (f.row.kind === 'app') return codeNo(res, { why: 'code' });
+      send(res, 200, { ok: true, ticket: codes.ticketFor(f.row), until: f.row.expires, ...(f.row.person ? { back: nameOf(f.row.person), adds: f.row.shuts === false } : {}) });
+      return true;
+    }
+    if (p === '/api/code/options' && m === 'POST') {
+      const b = await body(req);
+      const f = orFull(codes.byTicket(b.ticket));
+      if (f.why) return codeNo(res, f);
+      const name = f.row.person ? nameOf(f.row.person) : cleanName(b.name);
+      if (!name) throw err(400, 'err.emptyName');
+      const handle = crypto.randomBytes(16).toString('base64url');
+      send(res, 200, { ok: true, options: keys.creation({ purpose: `code:${f.row.id}`, userHandle: handle, name, displayName: name }) });
+      return true;
+    }
+    if (p === '/api/code/finish' && m === 'POST') {
+      const b = await body(req);
+      const f = orFull(codes.byTicket(b.ticket));
+      if (f.why) return codeNo(res, f);
+      const name = f.row.person ? nameOf(f.row.person) : cleanName(b.name);
+      if (!name) throw err(400, 'err.emptyName');
+      const v = keys.verifyRegistration(b.credential, `code:${f.row.id}`);
+      if (v.error) { audited({ user: '?', verb: 'join', subject: f.row.label, about: f.row.id, ip, result: 'refused', output: v.error }); throw httpErr(400, v.error); }
+      if (f.row.person) return await comeBack(res, f.row, v, ip);
+      try {
+        await admit(res, { name, role: 'member', v, ip, output: t('code.by', { label: f.row.label }), take(id) {
+          // Room before the place: a server that filled up meanwhile must not spend the code.
+          const last = orFull(codes.byTicket(b.ticket));
+          if (last.why) throw new CodeNo(last);
+          if (!codes.spend(f.row.id, id)) throw new CodeNo({ why: 'used', row: f.row });
+        } });
+      } catch (e) { if (e instanceof CodeNo) return codeNo(res, e.f); throw e; }
       return true;
     }
     if (p === '/api/passkey/options' && m === 'POST') {
@@ -449,13 +703,13 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       }
       writePasskeys(dir, creds);   // the advanced counter
       audited({ user: u.id, verb: 'login', ip, result: 'ran' });
-      signedIn(res, u);
+      signedIn(res, u, v.cred.id);
       return true;
     }
 
     // Everything below is a signed-in person's.
-    const mine = p === '/api/me/space' || p === '/api/me/onboarded' || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
-      p.startsWith('/api/admin/invites') || p === '/api/admin/company-key' ||
+    const mine = ['/api/me/space', '/api/me/restart', '/api/me/onboarded', '/api/me/app-code', '/api/me/delete', '/api/me/delete/options'].includes(p) || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
+      p.startsWith('/api/admin/invites') || p.startsWith('/api/admin/codes') || p === '/api/admin/company-key' ||
       ['/api/admin/users', '/api/admin/users/reset', '/api/admin/users/update'].includes(p);
     if (!mine) return false;
     const w = whoIs(req, res);
@@ -466,6 +720,41 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     // Which account Claude works on is said here too, so Settings can say "nothing to connect".
     // `onboarded`: when the first-run stepper was done, or null (it opens by itself).
     if (p === '/api/me/space' && m === 'GET') { send(res, 200, { ok: true, ...(await ensureSpace(me)), ai: aiMode(), onboarded: me.onboarded || null }); return true; }
+    // "Restart my space" (restart.mjs). Whose is who is signed in: the request is not read at all.
+    if (p === '/api/me/restart' && m === 'POST') {
+      const r = await restart.ask(me);
+      if (r.wait) { send(res, 429, { ok: false, text: t('spaces.restart.limited', { n: Math.ceil(r.wait / 60) }), wait: r.wait }, { 'Retry-After': String(r.wait) }); return true; }
+      if (r.failed) throw err(502, 'spaces.restart.err');
+      send(res, 202, { ok: true, restart: restart.of(me.id) });
+      return true;
+    }
+    // The phone app, for somebody who came in by a browser: the code it asks for. Its phone takes the
+    // place of the one before it, and the browsers stay.
+    if (p === '/api/me/app-code' && m === 'POST' && relay) {
+      const r = await ownCode(me, 'app', w.by);
+      if (r.gone) throw err(401, 'err.login');
+      if (r.wait) { send(res, 429, { ok: false, text: t('myapp.limited') }, { 'Retry-After': String(r.wait) }); return true; }
+      audited({ user: me.id, verb: 'app_code', subject: me.name, result: 'ran' });
+      send(res, 200, { ok: true, code: r.code, until: r.until });
+      return true;
+    }
+    // Their own account and everything in their space. Said to be done when it is. A sign-in is not
+    // enough for it, because a browser left open is one: the passkey is asked for again, and for this.
+    const mineKeys = () => { const creds = readPasskeys(dir); return { creds, own: Object.keys(creds).filter(k => creds[k].user === me.id) }; };
+    if (p === '/api/me/delete/options' && m === 'POST') {
+      send(res, 200, { ok: true, options: keys.request(`delete:${me.id}`, mineKeys().own) });
+      return true;
+    }
+    if (p === '/api/me/delete' && m === 'POST') {
+      const b = await body(req), { creds, own } = mineKeys();
+      if (b.confirm !== true) throw err(400, 'leave.err.confirm');
+      const v = keys.verifyAssertion(b.credential, (id) => (own.includes(id) ? creds[id] : null), `delete:${me.id}`);
+      if (v.error) { audited({ user: me.id, verb: 'leave', subject: me.name, ip, result: 'refused', output: v.error }); throw err(403, 'leave.err.passkey'); }
+      writePasskeys(dir, creds);   // the advanced counter
+      await leave(me);
+      send(res, 200, { ok: true, state: 'deleted' }, { 'Set-Cookie': cookie('', 0) });
+      return true;
+    }
     // The stepper's last step, handed over. With the person's own Claude it is refused until that
     // Claude is connected, as a ghost is: closing the stepper is no way past its second step.
     if (p === '/api/me/onboarded' && m === 'POST') {
@@ -483,17 +772,20 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     // the one state the relay's enum has for it.
     if (p === '/api/space/state' && m === 'GET') {
       const s = await spaces.status(me.id).catch(() => ({ state: 'absent' }));
-      const up = s.state === 'running';
-      send(res, 200, { ok: true, state: s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up });
+      const up = s.state === 'running' && !s.stuck && !restart.of(me.id)?.working;
+      if (up) restart.done(me.id);
+      send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up,
+        fresh: true, quiet: false, restart: restart.of(me.id) });
       return true;
     }
 
     // Connect Claude: the signed-in person's own gate, and only theirs.
     if (p === '/api/space/login/start' && m === 'POST') {
-      const r = await spaces.gate(me.id, '/gate/login/start', { method: 'POST', body: {} }).catch(() => null);
+      let no = null;
+      const r = await spaces.gate(me.id, '/gate/login/start', { method: 'POST', body: {} }).catch((e) => { no = e; return null; });
       audited({ user: me.id, verb: 'claude_login', subject: 'start', result: r?.status === 200 ? 'ran' : 'refused' });
       if (r?.status === 200) sawLogin(me, r.json);
-      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
+      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: noGate(no) });
       return true;
     }
     if (p === '/api/space/login/code' && m === 'POST') {
@@ -501,9 +793,9 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       let code = typeof b.code === 'string' ? b.code : '';
       b = null;
       if (!code || code.length > 4096) throw err(400, 'people.err.code');
-      let r = null;
-      try { r = await spaces.gate(me.id, '/gate/login/code', { method: 'POST', body: { code } }); } catch {}
-      const view = r ? loginView(r.json, code) : { state: 'failed', error: t('people.err.space') };
+      let r = null, no = null;
+      try { r = await spaces.gate(me.id, '/gate/login/code', { method: 'POST', body: { code } }); } catch (e) { no = e; }
+      const view = r ? loginView(r.json, code) : { state: 'failed', error: noGate(no) };
       code = '';
       if (r?.status === 200) sawLogin(me, view);
       audited({ user: me.id, verb: 'claude_login', subject: 'code', result: r?.status === 200 ? 'ran' : 'refused', output: 'login code relayed' });
@@ -511,9 +803,10 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       return true;
     }
     if (p === '/api/space/login/status' && m === 'GET') {
-      const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch(() => null);
+      let no = null;
+      const r = await spaces.gate(me.id, '/gate/login/status', { method: 'GET' }).catch((e) => { no = e; return null; });
       if (r?.status === 200) sawLogin(me, r.json);
-      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: t('people.err.space') });
+      send(res, r?.status === 200 ? 200 : 502, r ? loginView(r.json) : { state: 'failed', error: noGate(no) });
       return true;
     }
 
@@ -531,7 +824,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       if (!GLOBAL_ROLES.includes(b.role)) throw err(400, 'err.badRole', { role: String(b.role).slice(0, 20) });
       if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
       u.role = b.role; store.save();
-      audited({ user: me.id, verb: 'edit_user', subject: u.name, args: { role: b.role }, result: 'ran' });
+      audited({ user: me.id, verb: 'edit_user', subject: u.name, about: u.id, args: { role: b.role }, result: 'ran' });
       send(res, 200, { ok: true, user: selfUser(u) });
       return true;
     }
@@ -543,24 +836,25 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
         const s = spaceById?.get(u.id) || null;
         const state = stateOf(u, s);
         const use = state === 'active' ? await usageOf(u.id) : null;
-        return { id: u.id, name: u.name, color: u.color, role: u.role, state, until: untilOf(u, s),
+        return { id: u.id, name: u.name, color: u.color, role: u.role, state, stuck: !!s?.stuck, until: untilOf(u, s),
                  tokensToday: use?.tokensToday ?? null, tokensMonth: use?.tokensMonth ?? null,
                  cap: u.tokenCap?.monthly ?? null, created: u.created || null,
                  lastActive: Math.max(use?.lastTurnAt || 0, u.lastSeen || 0) || null };
       }));
-      const open = invites().filter(i => !i.used && !i.revoked && i.expires > now()).map(inviteView);
-      send(res, 200, { ok: true, people, invites: open, retentionDays: WINDOW / DAY, spaces: !!spaceById, seats: license.view() });
+      const open = hosted ? [] : invites().filter(i => !i.used && !i.revoked && i.expires > now()).map(inviteView);
+      send(res, 200, { ok: true, people, invites: open, retentionDays: WINDOW / DAY, spaces: !!spaceById, seats: license.view(), codes: codes.list(nameOf), room: roomView() });
       return true;
     }
+    if (hosted && p.startsWith('/api/admin/invites')) throw err(404, 'err.noPath', { path: p });
     if (p === '/api/admin/invites' && m === 'POST') {
       const b = await body(req);
       const name = cleanName(b.name);
       if (!name) throw err(400, 'err.emptyName');
       const role = b.role || 'member';
       if (!GLOBAL_ROLES.includes(role)) throw err(400, 'err.badRole', { role: String(role).slice(0, 20) });
-      license.assertCanAdd();
+      assertRoom();
       const { token, invite } = createInvite(dir, { name, role, by: me.id, now: now() });
-      audited({ user: me.id, verb: 'invite', subject: name, args: { role }, result: 'ran' });
+      audited({ user: me.id, verb: 'invite', subject: name, about: invite.id, args: { role }, result: 'ran' });
       send(res, 200, { ok: true, link: inviteLink(origin, token), invite: inviteView(invite) });
       return true;
     }
@@ -569,7 +863,32 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       const all = invites(), i = all.find(x => x.id === String(b.id || ''));
       if (!i || i.used || i.revoked) throw err(404, 'people.join.bad');
       i.revoked = true; writeInvites(dir, all);
-      audited({ user: me.id, verb: 'invite_revoke', subject: i.name, result: 'ran' });
+      audited({ user: me.id, verb: 'invite_revoke', subject: i.name, about: i.id, result: 'ran' });
+      send(res, 200, { ok: true });
+      return true;
+    }
+    // A code is made whatever room there is: it may be for next week. The answer and the page say
+    // how many people still fit, and a person who comes when none does is told, with the code unspent.
+    if (p === '/api/admin/codes' && m === 'POST') {
+      const b = await body(req);
+      // `person`: for somebody who is here already and lost their phone.
+      const back = b.person === undefined ? null : target(b.person);
+      if (back && !live(back)) throw err(409, 'code.err.closed', { name: back.name });
+      const label = back ? back.name : cleanName(b.label);
+      let made;
+      try { made = await createCode(dir, { label, people: back ? 1 : b.people, days: b.days, by: me.id, now: now(), person: back?.id ?? null }); }
+      catch (e) {
+        if (['label', 'people', 'days'].includes(e.message)) throw err(400, `code.err.${e.message}`, { max: e.message === 'people' ? PEOPLE_MAX : DAYS_MAX });
+        throw e;
+      }
+      audited({ user: me.id, verb: 'code', subject: label, about: made.row.id, args: { people: made.row.max, until: made.row.expires }, result: 'ran' });
+      send(res, 200, { ok: true, code: made.code, link: codeLink(origin, made.code), made: codes.view(made.row), room: roomView() });
+      return true;
+    }
+    if (p === '/api/admin/codes/off' && m === 'POST') {
+      const c = turnOff(dir, (await body(req)).id, now());
+      if (!c) throw err(404, 'code.err.gone');
+      audited({ user: me.id, verb: 'code_off', subject: c.label, about: c.id, result: 'ran' });
       send(res, 200, { ok: true });
       return true;
     }
@@ -593,12 +912,13 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       send(res, 200, { ok: true });
       return true;
     }
-    if (p === '/api/admin/company-key') {
+    // A key that would pay for everybody is a company's; on a hosted server each person has their own Claude.
+    if (p === '/api/admin/company-key' && !hosted) {
       send(res, 200, m === 'POST' ? keyAct(me, await body(req)) : keyView());
       return true;
     }
     throw err(404, 'err.noPath', { path: p });
   }
 
-  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, claudeFirst, CLAUDE_FIRST, rpId: keys.rpId };
+  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, claudeFirst, CLAUDE_FIRST, restart, rpId: keys.rpId };
 }

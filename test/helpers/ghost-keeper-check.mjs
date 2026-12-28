@@ -539,6 +539,13 @@ try {
     for (const [name, ok] of [['Reed Wren', true], ['Moss Wren', false]]) {
       const w = await introduce(name, 'Winds the clock', 'chat', ok); await w.last();
       is(`a new ghost that is asked nothing, whose first message ${ok ? 'went' : 'did not go'}, says ${ok ? 'that it is on it' : 'only that it heard'}`, ok ? 'ghosts.intro.doneTask' : 'ghosts.intro.got', introEnd(await seen(w.slug)));
+      if (ok) {
+        // Its machine ended it in its first minute (a space out of memory): the keeper brings it back by itself, and
+        // for twelve seconds its page said "Lost", with a Reopen. Before its card is in it is at work, as it was.
+        const as = async (cards) => (await G.route({ method: 'GET', p: '/api/ghosts', body: {}, deps: { grid: async () => { const g = await grid(); return { json: { ...g.json, cards: cards(g.json.cards) } }; } } })).json.ghosts.find(g => g.slug === w.slug)?.status;
+        is('...ended by its machine in its first minute, it says that it is coming back, not that it is lost', 'restarting', await as(cs => cs.map(x => (x.name === w.slug ? { ...x, lost: true, status: 'lost' } : x))));
+        is('...and with no card yet, that it is at work', 'working', await as(cs => cs.filter(x => x.name !== w.slug)));
+      }
       spawnSync('tmux', ['-u', '-L', SOCK, 'kill-session', '-t', `=${w.slug}`], { timeout: 10000 }); fs.rmSync(path.join(GH, w.slug), { recursive: true, force: true }); mode(w.slug, null);
     }
 

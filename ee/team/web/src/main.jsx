@@ -3,6 +3,10 @@ import { t, lang, setLang, useLang } from './i18n.js';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'preact/hooks';
 import { api } from './api.js';
 import { Setup, Login, ChangePassword, SpacesSetup, SpacesSignIn, Join, SettingUp, isJoin } from './auth.jsx';
+import { CodeDoor, isCode, leaveCode, toCode } from './code.jsx';
+import { LeavePage, Left, isLeave, leaveLeave } from './leave.jsx';
+import hostedWords from '../../shared/i18n/hosted.js';
+import { addWords } from '../../shared/i18n/index.js';
 import { Admin } from './admin/index.jsx';
 import { licenseNotice, LICENSE_EVENT } from './admin/license.jsx';
 import { Avatar } from './avatar.jsx';
@@ -57,7 +61,7 @@ export const TEAM_VIEWS = ['admin'];
 // there, and nothing on the screen would show them.
 const none = () => Promise.resolve(null);
 
-function Shell({ me, mode, spaces, onLogout, onAccount }) {
+function Shell({ me, mode, spaces, hosted, app, onLogout, onAccount, onLeft }) {
   const admin = me.role === 'admin';
   const [users, setUsers] = useState([me]);
   const loadUsers = useCallback(() => (spaces ? Promise.resolve() : api.users().then(r => setUsers(r.users)).catch(() => {})), []);
@@ -87,7 +91,8 @@ function Shell({ me, mode, spaces, onLogout, onAccount }) {
   const licNote = admin ? licenseNotice(lic) : null;
   const usersById = useMemo(() => Object.fromEntries(users.map(u => [u.id, u])), [users]);
   const ctx = {
-    me, mode, users, usersById, admin, spaces,
+    me, mode, users, usersById, admin, spaces, hosted, app,
+    left: () => { unbind(); onLeft(); },     // their account is deleted (leave.jsx)
     go,                                    // one history for every back (web/ui/history.js)
     logout: async () => { unbind(); try { await api.logout(); } catch {} onLogout(); },
     // The sign-in ended under the page, or the account still has a temporary password: the
@@ -142,23 +147,51 @@ function App() {
   // Spaces mode: the person's space answered once this sign-in, or an admin went on without it.
   const [up, setUp] = useState(false);
   const [joining, setJoining] = useState(isJoin);
+  // "I have a code" is an address of its own (/code), so Back leaves it.
+  const [coding, setCoding] = useState(isCode);
+  // /delete is another: their account, deleted without the app. `left`: it was, and that is all there is to say.
+  const [leaving, setLeaving] = useState(isLeave);
+  const [left, setLeft] = useState(false);
+  useEffect(() => {
+    const at = () => setCoding(isCode());
+    addEventListener('popstate', at);
+    return () => removeEventListener('popstate', at);
+  }, []);
+  // The person's space died while the app was open (server/spaces.mjs): the wait says so, and goes on by
+  // itself. Administration and Settings stay: neither is in the space, and an admin has to see it there.
+  useEffect(() => {
+    const down = () => { if (!/^#\/(admin|settings)/.test(location.hash)) setUp(false); };
+    addEventListener('gfw:stuck', down);
+    return () => removeEventListener('gfw:stuck', down);
+  }, []);
   const l = useLang();
-  const check = () => api.health().then(r => { adopt(r.user); setH(r); }).catch(e => setErr(e.message));
+  const check = () => api.health().then(r => {
+    if (r.hosted) addWords(hostedWords);   // before anything is drawn: the words of a server that is not a company's
+    // Signed in already and a code's link opened: one person has one account, and the code is not touched.
+    if (r.user && isCode()) { leaveCode(); setCoding(false); setTimeout(() => toast(t('code.already')), 300); }
+    adopt(r.user); setH(r);
+  }).catch(e => setErr(e.message));
   useEffect(() => { check(); }, []);
   if (err) return <div class="auth"><div class="auth-card"><h1>{t('app.noServer')}</h1><p class="err">{err}</p><p class="muted">{t('app.isRunning')} <code>pnpm start</code>?</p></div></div>;
   if (!h) return <div class="boot"><Logo size={48} /></div>;
-  const in_ = (user) => { adopt(user); setH({ ...h, setup: false, user }); toast(t('app.hello', { name: user.name }), 'good'); };
+  // No greeting for somebody who signed in to delete their account: it is out of place, and it lay on the
+  // sheet's button and took the tap that was for it.
+  const in_ = (user) => { adopt(user); setH({ ...h, setup: false, user }); if (!leaving) toast(t('app.hello', { name: user.name }), 'good'); };
   if (h.spaces) {
+    const over = () => { leaveLeave(); setLeaving(false); setUp(false); setLeft(true); setH({ ...h, user: null }); };
+    if (left) return <><Left mode={h.mode} app={h.app} /><Toasts /></>;
+    if (leaving && (h.user || leaving !== 'in')) return <><LeavePage mode={h.mode} user={h.user} contact={h.contact} app={h.app} onSignIn={() => setLeaving('in')} onDone={over} onBack={() => { leaveLeave(); setLeaving(false); }} /><Toasts /></>;
     // An invite link (/join#<token>) comes first: it is how the first admin gets in, too.
     if (joining) return <><Join mode={h.mode} onDone={(user) => { setJoining(false); in_(user); }} /><Toasts /></>;
+    if (coding && !h.user) return <><CodeDoor mode={h.mode} privacy={h.privacy} trial={h.trial} onDone={(user) => { setCoding(false); in_(user); }} onSignIn={() => { leaveCode(); setCoding(false); }} /><Toasts /></>;
     if (h.setup) return <><SpacesSetup mode={h.mode} onRetry={check} /><Toasts /></>;
-    if (!h.user) return <><SpacesSignIn mode={h.mode} onDone={in_} /><Toasts /></>;
+    if (!h.user) return <><SpacesSignIn mode={h.mode} onDone={in_} onCode={() => { toCode(); setCoding(true); }} /><Toasts /></>;
     const out = async () => { unbind(); try { await api.logout(); } catch {} setUp(false); setH({ ...h, user: null }); };
     // Ready: the first run is read before the app is drawn, so its stepper is the first thing seen
     // rather than a Ghosts page that would make a ghost the server then refuses.
     if (!up) return <><SettingUp mode={h.mode} admin={h.user.role === 'admin'} onReady={() => { firstRun.load({ fresh: true }).finally(() => setUp(true)); }} onLogout={out}
                                  onAdmin={() => { firstRun.close(); go('/admin/users', { replace: true }); setUp(true); }} /><Toasts /></>;
-    return <Shell key={l} me={h.user} mode={h.mode} spaces onLogout={() => { setUp(false); setH({ ...h, user: null }); }} onAccount={(user) => setH({ ...h, user })} />;
+    return <Shell key={l} me={h.user} mode={h.mode} spaces hosted={h.hosted} app={h.app} onLeft={over} onLogout={() => { setUp(false); setH({ ...h, user: null }); }} onAccount={(user) => setH({ ...h, user })} />;
   }
   if (h.setup) return <><Setup mode={h.mode} onRetry={check} /><Toasts /></>;
   if (!h.user) return <><Login mode={h.mode} onDone={in_} /><Toasts /></>;

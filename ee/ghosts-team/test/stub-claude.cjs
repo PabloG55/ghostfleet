@@ -14,6 +14,8 @@
 //                           code_challenge, and a code is accepted only with that state
 //   STUB_CLAUDE_URL=<addr>  print this address instead (a host the relay must refuse)
 //   STUB_CLAUDE_REJECT=1    refuse every code, as Claude does an expired one
+//   STUB_CLAUDE_SLOW=<ms>   take this long over an accepted code before the sign-in is on disk
+//   STUB_CLAUDE_STATUS_SLOW=<ms>  take this long to say whether somebody is signed in
 //   STUB_CLAUDE_ACCOUNT     the email it signs in as (sam@acme.example)
 // .cjs so it loads the same whatever package.json ends up beside it; `stub-claude` runs it.
 const fs = require('node:fs');
@@ -30,6 +32,7 @@ const b64 = (n) => crypto.randomBytes(n).toString('base64url');
 if (cmd === 'auth' && sub === 'status') {
   let a = null;
   try { a = JSON.parse(fs.readFileSync(accountFile, 'utf8')).oauthAccount?.emailAddress || null; } catch {}
+  if (Number(env.STUB_CLAUDE_STATUS_SLOW)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.STUB_CLAUDE_STATUS_SLOW));
   process.stdout.write(JSON.stringify(a ? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }
     : { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }, null, 2) + '\n');
   process.exit(0);
@@ -80,6 +83,9 @@ function finish(code) {
     setTimeout(() => process.exit(1), 200);
     return;
   }
+  setTimeout(signIn, Number(env.STUB_CLAUDE_SLOW) || 0);
+}
+function signIn() {
   fs.mkdirSync(cfg, { recursive: true });
   fs.writeFileSync(path.join(cfg, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `stub-${b64(16)}`, refreshToken: `stub-${b64(16)}`, expiresAt: Date.now() + 3600e3, scopes: ['user:inference'] } }), { mode: 0o600 });
   let j = {};

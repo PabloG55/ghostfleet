@@ -619,9 +619,10 @@ is('clearToken removes the stored copy', true,
    /export function clearToken\(\) \{[\s\S]{0,100}token = null; tokenExp = 0; storeToken\(\);\s*\}/.test(API));
 // ...and a refused token locks the app: the adapter turns an AuthError into the lock screen
 // rather than a page of red errors behind a session that is already gone. Only when it IS gone:
-// a refusal for a token the page has since replaced is an error for that read, not a lock.
+// a refusal for a token the page has since replaced is an error for that read, not a lock. And it
+// says that it was a refusal, so that the lock clears no more than refused() has (phone.jsx).
 is('a refused session locks the app, once access is gone', true,
-   /e instanceof api\.AuthError && !api\.haveAccess\(\)\) lock\(\)/.test(SRC.adapter));
+   /e instanceof api\.AuthError && !api\.haveAccess\(\)\) lock\(\{ refused: true \}\)/.test(SRC.adapter));
 
 // ── 9. the probe asks a route the server really has ───────────────────────
 // api.js decides between the daemon and the bundled fixtures by asking ONE endpoint, and reads a

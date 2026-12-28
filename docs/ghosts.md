@@ -1049,7 +1049,12 @@ first, it asks for that consent ahead of its first prompt. The ghost shows as ne
 and it waits for as long as you take, a restart of the machine included. When you accept, it is told what you
 made it to help with, and only then does its introduction say that it is on it. "No, exit" stops it, as Stop
 does: Start puts the question again. No message, schedule or other agent can answer it, because the Enter after
-a message would be the "No, exit".
+a message would be the "No, exit". The card says in your language what is asked and that you answer for what the
+ghost does, with Claude's own warning whole under it, a Yes and a No of the same size, and how to start the ghost
+later. In a person's space on a Team server
+it also says that nobody else uses the space, and that a new ghost still stops before it pays, writes to other
+people or opens a new site (Ask me first). Put away unanswered, the question is in **Waiting on you** and in the
+Queue until you answer it.
 
 **A sign-in to Claude that runs out** shows in one place: the ghost's answer to the next message, "Login
 expired · Please run /login". Claude calls itself signed in until then. The ghost is marked as needing a

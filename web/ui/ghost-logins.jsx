@@ -129,13 +129,14 @@ export function withSites(text, sites) {
 //   `open` is a sign-in to come back to ({ rec, read }: the record and the list it was read in,
 // ghosts.jsx's return from SMS codes): Sign-ins starts open, on that sign-in's sheet.
 //   `hold` answers what the ghost's form has not saved, for the line that leaves it (toSmsCodes).
-export function useBrowserSetting({ g, here = 'ok', install = '', display = true, open = null, hold = null, onChanged }) {
+export function useBrowserSetting({ g, here = 'ok', install = '', space = false, display = true, open = null, hold = null, onChanged }) {
   const fleet = useFleet();
   const guard = g.guard || {};
   const [want, setWant] = useState(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [none, setNone] = useState(false);
+  const [away, setAway] = useState(false);
   const view = useBrowserView(g);
   const [signins, setSignins] = useState(!!open);
   const [modeNow, setModeNow] = useState(null);
@@ -196,7 +197,7 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
                                       const v = e.currentTarget.checked;
                                       // Not on until the sheet says yes: the switch stays where it was under it.
                                       e.currentTarget.checked = on;
-                                      if (!v) turn(false); else if (shut) setNone(true); else setAsking(true);
+                                      if (!v) turn(false); else if (shut) setNone(true); else if (fleet.browserFrom) setAway(true); else setAsking(true);
                                     }} /><i /></span>
       </label>
       <div class="ghost-browser-cell" data-mode={mode}>
@@ -223,6 +224,18 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
                onYes={() => turn(true)}
                onClose={() => setAsking(false)} />
     );
+  } else if (away) {
+    // Turning it on takes a passkey the machine itself knows, and an app that signs in some other way
+    // (the Team's page, `browserFrom`) has none to give: 'app' is where one is, 'none' that nowhere is.
+    ask = (
+      <Modal key="browser-away" sheet title={t(fleet.browserFrom === 'app' ? 'ghosts.browser.app.title' : 'ghosts.browser.app.noTitle')} onClose={() => setAway(false)}>
+        <div class="modal-body">
+          {fleet.browserFrom === 'app' ? <><p>{t('ghosts.browser.app.body', { name: g.name })}</p><p class="muted">{t('ghosts.browser.app.get')}</p></>
+            : <p>{t('ghosts.browser.app.no', { name: g.name })}</p>}
+        </div>
+        <footer><Btn kind="primary" onClick={() => setAway(false)}>{t('common.close')}</Btn></footer>
+      </Modal>
+    );
   } else if (none) {
     // What this machine said to install, under the words for it: the server's sentence is the
     // machine's own (it names what it looked for), so it is quoted, not translated.
@@ -230,8 +243,8 @@ export function useBrowserSetting({ g, here = 'ok', install = '', display = true
       <Modal key="browser-none" sheet title={t('ghosts.browser.none.title')} onClose={() => setNone(false)}>
         <div class="modal-body ghost-elsewhere">
           <p>{t('ghosts.browser.none.body', { name: g.name })}</p>
-          <p class="ghost-elsewhere-do"><b>{t('ghosts.browser.none.do')}</b></p>
-          {install ? <p class="muted small ghost-browser-said">{t('ghosts.browser.none.said')} <q>{install}</q></p> : null}
+          <p class="ghost-elsewhere-do"><b>{t(space ? 'ghosts.browser.none.space' : 'ghosts.browser.none.do')}</b></p>
+          {install && !space ? <p class="muted small ghost-browser-said">{t('ghosts.browser.none.said')} <q>{install}</q></p> : null}
         </div>
         <footer><Btn kind="primary" onClick={() => setNone(false)}>{t('common.close')}</Btn></footer>
       </Modal>

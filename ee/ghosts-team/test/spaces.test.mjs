@@ -63,7 +63,7 @@ async function rig() {
     return { status: r.status, json: await r.json().catch(() => null), headers: r.headers };
   };
   const close = () => { server.close(); gates.alice.close(); gates.bob.close(); };
-  return { req, seen, calls, audits, close };
+  return { req, seen, calls, audits, spaces, close };
 }
 
 test('a person reaches only their own space, however the request names someone else', async () => {
@@ -149,12 +149,26 @@ test('the login code reaches the gate and appears in no audit row and no answer'
   } finally { r.close(); }
 });
 
+test('a gate is asked what the Team server has to ask it, its place on the relay too, and nothing else', async () => {
+  const r = await rig();
+  try {
+    for (const p of ['/gate/relay', '/gate/relay/join', '/gate/relay/pair', '/gate/relay/revoke', '/gate/usage']) {
+      await r.spaces.gate('alice', p, { method: 'POST', body: {} });
+      assert.equal(r.seen.at(-1).url, p);
+    }
+    const n = r.seen.length;
+    for (const p of ['/gate/relay/', '/gate/relay/link', '/gate/relayx', '/gate/relay/pair?x=1', '/gate/share/../relay', '/api/ghosts'])
+      await assert.rejects(r.spaces.gate('alice', p), { status: 400 }, p);
+    assert.equal(r.seen.length, n);
+  } finally { r.close(); }
+});
+
 test('the space\'s state says whether it is ready, and carries no address or token', async () => {
   const r = await rig();
   try {
     const a = await r.req('alice', 'GET', '/api/space/state');
     assert.equal(a.status, 200);
-    assert.deepEqual(Object.keys(a.json).sort(), ['archivedAt', 'ok', 'ready', 'state']);
+    assert.deepEqual(Object.keys(a.json).sort(), ['archivedAt', 'fresh', 'ok', 'quiet', 'ready', 'restart', 'state']);
     assert.equal(a.json.state, 'running');
     assert.equal(a.json.ready, true);
     const text = JSON.stringify(a.json);

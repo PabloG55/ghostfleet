@@ -112,7 +112,8 @@ export const LIMITS = Object.freeze({
   ahead: 256 * 1024,             // of photos sent before the machine has said it holds them, at the most: this phone's own socket says only what the relay has taken
   settings: 1024 * 1024,         // characters of names and values kept per machine (frame.js CAP)
   handle: 100000,                // an assertion made for a request, before its challenge lapses
-  alive: 10000,                  // a load of the frame unanswered for this long was a navigation (mount)
+  late: 25000,                   // the frame owes its first word, or an answer, for this long: the page says so (mount)
+  alive: 60000,                  // a load of the frame unanswered for this long was a navigation (mount)
 });
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 // What the frame may not say for itself. The machine sets host, origin and authorization anyway
@@ -129,9 +130,10 @@ const kvSize = (kv) => Object.entries(kv).reduce((n, [k, v]) => n + k.length + v
 
 // Mount `text` for machine `m` over tunnel `tun` inside `host`. Returns { frame, close, attach, dropped }.
 // `onGone(why)` is told when the frame is taken down for a reason of its own (it navigated).
+// `onLate(is)` is told true once the frame has owed the page a word for LIMITS.late, and false once it has spoken.
 // `boot` is what the frame starts with: { unlocked, exp, settings }, and the page's language. `ui` is the page's half of what
 // the frame asks for (app.js): unlock, assertion, prepare, lock, slid, limit, checking, openLink.
-export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = () => {} }) {
+export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, onLate, log = () => {} }) {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -156,6 +158,9 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   // navigated to is never seen or tapped while the wait runs out. The document's own load costs
   // it the moment its answer takes. An engine that fires no load for a written document is never
   // asked.
+  //   LIMITS.alive is a minute because a computer that has run out of memory stands still, and a frame that
+  // stands still cannot answer either: measured, 28 to 58 s, and then it went on by itself. At the ten
+  // seconds this was, a page that came back after that was taken down as one that had navigated.
   let state = 'boot', closed = false;
   const asked = new Map();                        // nonce -> the timer that takes the frame down
   const link = carrier(tun, { checking: (n) => ui.checking?.(n), ahead: LIMITS.ahead });   // the requests and streams that are out
@@ -172,9 +177,19 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     saving = setTimeout(write, 150);
   };
 
+  // WHAT THE FRAME OWES: its first word, from the moment it is there, and an answer to each load. A frame that never got
+  // as far as its load was asked nothing, so nothing said that it was late and nothing would ever have ended it.
+  let lateT = null;                               // null: it owes nothing
+  const owes = (it) => {
+    if (!it && lateT === null) return;
+    clearTimeout(lateT);
+    lateT = it ? setTimeout(() => onLate?.(true), LIMITS.late) : null;
+    if (!it) onLate?.(false);
+  };
   const close = (why = 'closed') => {
     if (closed) return;
     closed = true;
+    owes(false);
     for (const t of asked.values()) clearTimeout(t);
     asked.clear();
     if (saving) save(true);
@@ -196,6 +211,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
     const id = token16();
     frame.style.visibility = 'hidden';
     frame.inert = true;
+    owes(true);
     asked.set(id, setTimeout(() => {
       if (closed) return;
       log('the frame navigated away; it was taken down');
@@ -324,6 +340,8 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
 
   port.onmessage = (e) => {
     const d = e.data;
+    // Anything it says is a word, but while a load is out only the answer to that load ends the wait.
+    if (!asked.size) owes(false);
     if (!d || typeof d !== 'object' || typeof d.t !== 'string') return post({ t: 'refused', id: null, reason: 'not a message' });
     // ONE FRAME, ONE MACHINE. A frame may name the machine it belongs to, and nothing else: a
     // message for any other is answered here and reaches no tunnel at all.
@@ -353,7 +371,7 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
         if (!t) return;
         clearTimeout(t);
         asked.delete(d.id);
-        if (!asked.size) { frame.style.visibility = ''; frame.inert = false; }
+        if (!asked.size) { frame.style.visibility = ''; frame.inert = false; owes(false); }
         return;
       }
       case 'prepare': ui.prepare?.(); return;
@@ -369,5 +387,6 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, log = ()
   };
   frame.src = 'frame.html';
   host.append(frame);
+  owes(true);
   return { frame, close, attach: link.attach, dropped: link.dropped, get tunnel() { return link.tunnel; } };
 }

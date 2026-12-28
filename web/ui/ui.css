@@ -468,6 +468,7 @@ textarea { resize: vertical; }
 .ask { margin: 14px 22px 0; border-radius: var(--r); padding: 14px 16px; border: 1px solid rgba(255,215,95,.45); background: linear-gradient(180deg, rgba(255,215,95,.07), rgba(255,215,95,.02)); display: flex; flex-direction: column; gap: 10px; }
 .ask.question { border-color: rgba(255,215,95,.45); background: linear-gradient(180deg, rgba(255,215,95,.07), rgba(255,215,95,.02)); }
 .ask-head { display: flex; gap: .8em; align-items: baseline; flex-wrap: wrap; }
+.ask-head:empty { display: none; }
 .ask-head b { color: var(--yellow); }
 .ask.question .ask-head b { color: var(--yellow); }
 .ask-head span { color: var(--dim); font-family: var(--mono); font-size: 12.5px; }
@@ -478,6 +479,9 @@ textarea { resize: vertical; }
 .ask-about { color: var(--dim); }
 .ask-extra { color: var(--dim); font-size: 13px; white-space: pre-wrap; }
 .ask-q { margin: 0; color: var(--white); }
+/* Claude's own warning, as Claude wrote it, under the app's words about it. */
+.ask-says { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--dim); }
+.ask-says blockquote { margin: 0; padding: .7em .9em; border-radius: var(--r); background: var(--gf-abyss); color: var(--fg); display: flex; flex-direction: column; gap: .6em; }
 .ask-offers { margin: 0; padding-left: 1.3em; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .opt { display: flex; align-items: center; gap: .6em; text-align: left; cursor: pointer; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: .55em .9em; max-width: 100%; }
@@ -492,10 +496,16 @@ textarea { resize: vertical; }
 .opt:is(:disabled, [aria-disabled=true]) { opacity: .5; }
 .modal .ask-opts { display: grid; grid-template-columns: minmax(0, 1fr); }
 .modal .ask-opts > .opt { width: 100%; }
+/* A yes and a no of one weight, both in reach at once: one under the other, the second was off a small phone's screen. */
+.modal .ask-opts.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* WHY AN ANSWER DID NOT GO IN, in the card under the answers (session.jsx PromptCard `said`). Two
  * lines are kept for it, empty or not: a line that appeared there would push the answers up under
  * the finger about to press one again. */
-.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; }
+.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; scroll-margin-bottom: 16px; }
+/* One room for two lines, of which one shows (session.jsx PromptCard). */
+.ask-foot { display: grid; }
+.ask-foot > p { grid-area: 1 / 1; margin: 0; }
+.ask-foot.said > .small { visibility: hidden; }
 
 .tabs { display: flex; gap: 2px; padding: 12px 22px 0; border-bottom: 1px solid var(--hair); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: .45em .9em; cursor: pointer; color: var(--dim); font-weight: 500; }
@@ -987,6 +997,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .pair-body .pair-missing { padding: 4px 0 8px; align-self: stretch; text-align: left; }
 /* The other way in, as words under the code: one tap away and never competing with the QR. */
 .pair-body .link-btn { align-self: center; }
+.pair-body .pair-ours { max-width: 46ch; text-wrap: balance; }
+.pair-ours .link-btn { font: inherit; }
 /* Joining from anywhere is a form, so it reads from the left like every other one. The code is one
  * long word, broken anywhere so a paste shows whole and nothing scrolls sideways. */
 .pair-join { align-self: stretch; display: flex; flex-direction: column; gap: 12px; text-align: left; }

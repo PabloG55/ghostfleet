@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { completeFirstRun } from '../space/claude-first-run.mjs';
+import { completeFirstRun, signinFolder } from '../space/claude-first-run.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const STUB = path.join(ROOT, 'ee/ghosts-team/test/stub-claude');
@@ -72,6 +72,7 @@ test("a fresh space's sessions reach their prompt: entry.sh completes Claude's f
   const j = s.read();
   assert.equal(j.hasCompletedOnboarding, true);
   assert.equal(j.theme, 'dark');
+  assert.deepEqual(j.projects, { [signinFolder(s.home)]: { hasTrustDialogAccepted: true } }, 'the folder of the sign-in screen, and no other, is trusted');
   assert.deepEqual(j.mcpServers, JSON.parse(fs.readFileSync(path.join(s.src, '.claude/.claude.json'), 'utf8')).mcpServers, 'the MCP server install.sh registered is kept');
   assert.equal(j.firstStartTime, '2026-12-01T00:00:00.000Z');
   assert.equal(fs.statSync(s.cfg).mode & 0o777, 0o600);
@@ -89,6 +90,7 @@ test('a later start keeps the login, a theme the person chose and every other ke
   const login = { emailAddress: 'sam@acme.example', accountUuid: '00000000-0000-4000-8000-000000000001' };
   fs.writeFileSync(path.join(s.home, '.claude/.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'stub-a', refreshToken: 'stub-r' } }), { mode: 0o600 });
   const before = { ...s.read(), oauthAccount: login, theme: 'light', numStartups: 7 };
+  before.projects = { ...before.projects, '/home/ghost/ghosts/ana': { x: 1 } };
   delete before.hasCompletedOnboarding;
   fs.writeFileSync(s.cfg, JSON.stringify(before, null, 2), { mode: 0o600 });
   assert.match(s.claude(), PICKER, 'logged in, and still stopped at the picker');
@@ -97,7 +99,7 @@ test('a later start keeps the login, a theme the person chose and every other ke
   const r = s.start();
   assert.equal(r.status, 1);
   assert.doesNotMatch(r.stdout, /home prepared|runtime updated/, 'a later start of the same image prepares nothing');
-  assert.deepEqual(s.read(), { ...before, hasCompletedOnboarding: true }, 'every key as it was, the flag added, the theme kept');
+  assert.deepEqual(s.read(), { ...before, hasCompletedOnboarding: true, projects: { ...before.projects, '/home/ghost/ghosts/ana': { x: 1 }, [signinFolder(s.home)]: { hasTrustDialogAccepted: true } } }, 'every key as it was, the flag added, the theme kept');
   assert.equal(JSON.parse(s.claude('auth', 'status', '--json')).loggedIn, true, 'still signed in');
   assert.match(s.claude(), PROMPT);
   // And a start after that changes nothing at all.

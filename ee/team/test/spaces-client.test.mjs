@@ -212,6 +212,11 @@ test('the first run opens by itself while the space has no Claude, and not once 
   assert.equal(on.firstRun.get().open, null);
   assert.deepEqual(on.ghostGate.get(), { blocked: false, held: false }, 'and New ghost is open');
 
+  // A change of account that failed: the one there was still works.
+  const old = firstRunStore({ onboarded: 1787300000, login: { state: 'failed', signedIn: true } });
+  await old.firstRun.load();
+  assert.deepEqual(old.ghostGate.get(), { blocked: false, held: false });
+
   // ② done once (the mark), and the login lapsed since: not the whole screen again, but New ghost
   // is still blocked, and pressing it opens the sheet at ②.
   const lapsed = firstRunStore({ onboarded: 1787300000 });

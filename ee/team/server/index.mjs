@@ -23,7 +23,7 @@ import { createLicense } from './license.mjs';
 import { createAiAccount, profilesOf } from './ai-account.mjs';
 import { GF_HOME } from './paths.mjs';
 import { inRequest, asUser } from './i18n.mjs';
-import { t, msg, render, normLang, locale } from '../shared/i18n/index.js';
+import { t, msg, render, normLang, locale, addWords } from '../shared/i18n/index.js';
 import { createUsage } from './usage.mjs';
 import { createTerminal } from './terminal.mjs';
 import { createScreenRoutes } from './screen-routes.mjs';
@@ -97,10 +97,15 @@ const userById = (id) => store.find(String(id || ''));
 const IDLE = 12 * 3600;
 let logins = readJson('logins.json', {});
 let loginsDirty = false;
+// One that ran out goes even when its browser never comes back to hear so: only asking with it took it
+// off the file, and who last signed in, and when, stayed there for as long as the account did.
+function endedLogins() { for (const [k, s] of Object.entries(logins)) if (!(s.exp > now())) { delete logins[k]; loginsDirty = true; } }
+endedLogins(); setInterval(endedLogins, 3600e3).unref();
 setInterval(() => { if (loginsDirty) { loginsDirty = false; writeJson('logins.json', logins); } }, 5000).unref();
-function mintLogin(user) {
+// `by`: the passkey it was made with, so that it can end with that one (people.mjs linksOut).
+function mintLogin(user, by = null) {
   const tok = crypto.randomBytes(32).toString('base64url');
-  logins[sha256(tok)] = { user: user.id, exp: now() + IDLE, renewed: now() };
+  logins[sha256(tok)] = { user: user.id, exp: now() + IDLE, renewed: now(), ...(by ? { by } : {}) };
   writeJson('logins.json', logins);
   return tok;
 }
@@ -117,10 +122,10 @@ function whoIs(req, res) {
     res.setHeader('Set-Cookie', cookie(m[1], IDLE));
     s.renewed = now();
   }
-  return { user: u, key: k };
+  return { user: u, key: k, by: s.by || null };
 }
-function dropLogins(userId, keep) {
-  for (const [k, s] of Object.entries(logins)) if (s.user === userId && k !== keep) delete logins[k];
+function dropLogins(userId, keep, by = null) {
+  for (const [k, s] of Object.entries(logins)) if (s.user === userId && k !== keep && (!by || by.includes(s.by))) delete logins[k];
   writeJson('logins.json', logins);
 }
 const cookie = (tok, maxAge) => `gfw=${tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${SPACES && secureOrigin(ORIGIN) ? '; Secure' : ''}`;
@@ -169,6 +174,15 @@ function seedDemoOwners() {
 }
 const audit = (row) => appendLine('activity.jsonl', { ts: now(), ...row });
 const activity = (limit = 200) => readLines('activity.jsonl', limit);
+// Rows taken out of it: a hosted server keeps them for a time, and none of somebody who left (people.mjs).
+// The file is written whole beside itself and moved, with no await, so no row that is being added is lost.
+function dropActivity(gone) {
+  let all; try { all = fs.readFileSync(file('activity.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { return; }
+  const keep = all.filter(l => { try { return !gone(JSON.parse(l)); } catch { return false; } });
+  if (keep.length === all.length) return;
+  const tmp = `${file('activity.jsonl')}.tmp`;
+  fs.writeFileSync(tmp, keep.map(l => `${l}\n`).join(''), { mode: 0o600 }); fs.renameSync(tmp, file('activity.jsonl'));
+}
 
 // ── the verbs, by MCP tool name — the allowlist IS the enforcement ───────────────────────
 const TOOLS = {
@@ -331,7 +345,7 @@ async function route(req, res, url) {
   // (spaces.mjs route()), and every route of the shared fleet below answers 404, since there is
   // no shared fleet. Here, after sign-in and before /api/me, whose answer it extends.
   if (SPACES && share && await share.route(req, res, url, me)) return;
-  if (SPACES && spaces?.route && await spaces.route(req, res, url, me, { body, rawBody, send, audit, selfUser, claudeFirst: people?.claudeFirst })) return;
+  if (SPACES && spaces?.route && await spaces.route(req, res, url, me, { body, rawBody, send, audit, selfUser, claudeFirst: people?.claudeFirst, restart: people?.restart })) return;
   if (p === '/api/me' && req.method === 'GET') return send(res, 200, { ok: true, user: selfUser(me) });
   // Every project-named route below asks here first; 404 when it does not exist for `me`.
   const guard = (project, action) => { const no = denial(me, project, action); if (no) throw httpErr(no.status, no.text); };
@@ -615,17 +629,37 @@ const TRUST_PROXY = SPACES && process.env.GFW_TRUST_PROXY === '1';
 let PROXIES = null;
 try { PROXIES = trustedProxies(TRUST_PROXY ? process.env.GFW_TRUSTED_PROXIES : ''); }
 catch (e) { console.error(`ghostfleet team: GFW_TRUSTED_PROXIES: ${e.message}. Give addresses or CIDRs, separated by commas.`); process.exit(2); }
+// How many people this server has room for (people.mjs). A setting that is not a number stops it here:
+// read as "no limit", a typing mistake would let in more people than the machine can carry.
+const MAX_PEOPLE = SPACES ? Number(process.env.GFW_MAX_PEOPLE || 0) : 0;
+if (!Number.isInteger(MAX_PEOPLE) || MAX_PEOPLE < 0) { console.error('ghostfleet team: GFW_MAX_PEOPLE is how many people may have a space here: a whole number, or 0 for no limit'); process.exit(2); }
+// The page that says what is kept of a person here, linked beside the sentence that whoever runs this
+// server could read a space (web/src/code.jsx). A link that is not https is a typing mistake, said here.
+const PRIVACY = SPACES ? String(process.env.GFW_PRIVACY_URL || '').trim() || null : null;
+if (PRIVACY && !(URL.canParse(PRIVACY) && new URL(PRIVACY).protocol === 'https:')) { console.error('ghostfleet team: GFW_PRIVACY_URL is the address of your privacy page: https://…'); process.exit(2); }
+// A server that is one person's for others and not a company's for its people (docs/ghosts-team.md §5): the
+// words speak to one person, nobody sees anybody else, and what is kept of a person ends.
+const HOSTED = SPACES && process.env.GFW_HOSTED === '1';
+if (HOSTED) addWords((await import('../shared/i18n/hosted.js')).default);
+// Whom to write to, for somebody who has neither the app nor a passkey any more (web/src/leave.jsx).
+const CONTACT = SPACES ? String(process.env.GFW_CONTACT || '').trim() || null : null;
+if (CONTACT && !/^(https:\/\/|mailto:)\S+$/.test(CONTACT)) { console.error('ghostfleet team: GFW_CONTACT is where people write to you: mailto:… or https://…'); process.exit(2); }
 const spaces = !SPACES ? null : MODE === 'demo' ? (await import('./spaces-demo.mjs')).createSpacesDemo({ clock: () => Date.now() })
   : (await import('./spaces.mjs')).createSpaces({ dir: DATA, clock: () => Date.now(),
       socket: process.env.GFW_PROVISIONER_SOCKET || '/run/ghostfleet-prov/provisioner.sock',
       tokenFile: process.env.GFW_PROVISIONER_TOKEN_FILE || '/etc/ghostfleet/provisioner.token' });
+// The relay's local door (ee/relay/door.mjs), which puts a new person's space on the relay. Without it
+// the phone app cannot sign anybody up here, and /api/app/* is not there.
+const relayDoor = SPACES && process.env.GFW_RELAY_SOCKET ? (await import('./relay-door.mjs')).createRelayDoor({
+  socket: process.env.GFW_RELAY_SOCKET, tokenFile: process.env.GFW_RELAY_TOKEN_FILE || '/etc/ghostfleet/relay-door.token' }) : null;
 const people = !SPACES ? null : (await import('./people.mjs')).createPeople({ dir: DATA, mode: MODE, store, spaces, audit, license, origin: ORIGIN,
-  clock: () => Date.now(), retentionDays: Number(process.env.GFW_RETENTION_DAYS) || 30, mintLogin, dropLogins, cookie, idle: IDLE,
+  clock: () => Date.now(), retentionDays: Number(process.env.GFW_RETENTION_DAYS) || 30, maxPeople: MAX_PEOPLE, privacy: PRIVACY, relay: relayDoor, hosted: HOSTED, contact: CONTACT, trial: process.env.GFW_TRIAL === '1', activity: { drop: dropActivity }, mintLogin, dropLogins, cookie, idle: IDLE,
   whoIs, asUser, body, send, httpErr, readJson, writeJson,
   companyKey: process.env.GFW_SECRET_KEY_FILE ? (await import('./company-key.mjs')).createCompanyKey({ dir: DATA, keyFile: process.env.GFW_SECRET_KEY_FILE }) : null });
 people?.start();
 // A copy of a ghost, from one person's space to a teammate's, through this server (share.mjs).
-const share = !SPACES ? null : (await import('./share.mjs')).createShare({ store, spaces, audit, readJson, writeJson, body, send,
+// Not on a hosted server, where the people do not know each other: the list of who to share with would show them.
+const share = !SPACES || HOSTED ? null : (await import('./share.mjs')).createShare({ store, spaces, audit, readJson, writeJson, body, send,
   claudeFirst: people?.claudeFirst, clock: () => Date.now() });
 const cfgFor = MODE === 'demo' ? null : (await import(pathToFileURL(path.join(GF_HOME, 'lib', 'projects.mjs')).href)).cfgFor;
 const aiAccount = createAiAccount({ dir: DATA, demo: MODE === 'demo', profiles: profilesOf(fleet, cfgFor), readJson, writeJson, audit });

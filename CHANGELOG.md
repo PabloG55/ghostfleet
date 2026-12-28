@@ -68,6 +68,13 @@ What you say to a session mid-turn now counts in three other places that read on
 from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
 open item you answered that way. And a session that changes agent takes those messages over with it.
 
+**The chat works on Debian 12, and in a person's space on a server.** Both have jq 1.6, which refused the program
+that reads a conversation, so no chat showed a single message there, and a corner of the page said "did not return
+JSON". `fleet-adopt` no longer takes an open conversation for a closed one there, which would have opened a second
+copy of it. And a Linux without `lsof` and `ss`, as a slim Debian is, now shows what a session left listening, finds
+the phone's server when it runs, and does not call a turn finished while a job it started still runs. On the grid, ^N
+says why nothing opened when the machine has no editor.
+
 **A session that hit its limit gets the message you scheduled, and no `continue` on top.** A session stopped on its
 usage limit is sent `continue` once the limit resets, unless you scheduled a message for it. That exception never
 worked for a message scheduled from the grid, so the session got both.
@@ -155,6 +162,11 @@ or another agent answered "No, exit" for you, and after that No the ghost was ca
 waiting for you, you are told once, and it waits as long as you take: when you accept, it starts on what you asked.
 Until then it says that it starts once you have answered, and not that it is on it. After "No, exit" it is stopped,
 and says how to start it; started again, the question opens by itself again. Only you can answer that question.
+Claude's own warning is there to read, whole, under what the app says about it: the card had only a link. That a Yes
+makes you answer for what the ghost does is said in your language, and not only in Claude's English. On a Team
+server the card also says what is around the ghost in your space, and what it still stops at to ask you. A ghost
+that waits for this answer is in **Waiting on you** and in the Queue, and counted there: closed unanswered, the
+question was only in that ghost's own chat.
 
 **A request reaches a session once.** Tapping a project twice in the list of requests sent the request twice. And
 when the answer to a send was lost, on a weak line say, the request, the message or the reply was marked as not
@@ -208,6 +220,63 @@ that panel keeps one line, which says how much there is when the answer comes, w
 **Stacks says why it could not read a project, in words.** It printed "Failed to fetch" or an address with "HTTP
 400". And a request in a stack has the same head as in a chat: it was half as high again.
 
+**A person's space on a server has a browser of its own, and walls that match.** In a Team install each person's
+ghosts can now open pages, in a Chrome that comes with the space, with its own sandbox on. Every space runs in
+gVisor, so what a ghost runs never meets the server's own kernel; a server without it refuses to start one. From
+the shared address nobody can send mail, scan or flood, and one person's upload is slowed instead of stopping the
+rest. Each person has a share of the disk: when it is nearly full the app says so, new ghosts, check-ins and
+routines wait, and your messages still go through, so you can ask a ghost to delete something. A program that eats
+all the memory is ended by itself and your ghosts go on; if it was a page, the ghost knows why it closed. A space
+that hangs is started again by itself, about 17 minutes after it began, and holds up nobody else's. On the
+server: `host/gvisor.sh install`, then `host/disk.sh setup 40G`, before the next upgrade of the provisioner
+(docs/ghosts-team.md). Where the machine has other work too, `host/disk.sh speed` holds the spaces to a part of the
+disk's speed; the first minute after a restart is slow then, up to 73 seconds for a page. When the memory of the whole
+machine runs out, a space is ended and not the relay or the pages. What a space prints is kept nowhere any more, so
+`docker logs` of one says nothing.
+
+**A person whose space does not answer can restart it.** The server ends a space that hangs by itself, but it takes its
+time, because one that is only busy is silent too. Until now somebody who opened the page meanwhile read "Setting up your
+space…" and nothing else. Now it says **Your space is not answering**, with **Restart my space** under it. It asks once
+before: what the ghosts are doing right now is cut, and the ghosts, the conversations and the files stay. Each person can
+do it once in ten minutes, for their own space and no other, and it is in the activity log. The phone app has the same
+call (`POST /api/app/restart`); its button comes with a later version of the app.
+
+**On a Team server with spaces, people can come in with a code you say aloud.** Until now each person needed a link
+made for them by name. In Administration → Users, **Make a code** gives ten letters like `GP7CX-WRD4R`: you say how
+many people it lets in and for how long, and Share sends it with a link that already carries it. Whoever opens the
+page signed out now sees two ways in, a passkey or **I have a code**. They read what they need before they start (a
+paid Claude plan of their own), give a name, make a passkey and land in their own space. The list says who came in with
+each code, and **Turn off** ends it. `GFW_MAX_PEOPLE` says how many people the server holds; when it is full a good
+code is not used up. It is on the console too: `make-code`, `codes`, `code-off`.
+
+**A Team server can be for people, and not for a company.** `npx ghostfleet-cli install --hosted` is for a server
+you run for others. People come in only with a code you give, there is no Invite, and nothing on it speaks of a
+company or shows one person to another. Each deletes their own account and everything in their space from Settings,
+or on the page `/delete`. With `--relay-domain` the relay gets a name of its own on the same machine, and with
+`--old-domain` the computers that joined at the name before go on working. An address you gave the relay by hand in
+`relay.env` is never changed without a word: the install stops and says how to keep it. Docker starts no space there before the
+firewall is up, not at a restart of the machine either, and the system's log keeps 30 days.
+
+**A space that has died on a Team server says so.** When the sandbox around one person's space dies, Docker goes on
+calling it running, and the person's page said "Setting up your space" for ever. It now says that their ghosts are
+stopped by a failure on the server, and goes on by itself when they are back. Administration shows the space as
+Down with the line that ends it. An account deleted in the meantime is not said to be deleted. And an account closed
+while its space could not be stopped used to leave that space running behind a closed door, its phone still
+connected: the server now tries again every minute until it is stopped.
+
+**Somebody with no computer can sign up in the phone app.** On such a server the app takes the code and a name, the
+server makes the space, and the phone pairs with it over the relay as it does with a computer. Whoever loses their
+phone gets a code for a new one from you, and the old one is out once the new one is in. A ghost's own browser is
+turned on from the app too, since it takes a passkey the space knows; the page says so where the switch is.
+
+**An upgrade of a Team server no longer takes its firewall down for a moment.** It was removed and loaded again with
+everybody's space running, and at a restart of the machine Docker started the spaces before it was there. Now it is
+replaced in one step, and loaded before Docker.
+
+**Administration says which way to close somebody's space.** Deactivate keeps what is in it for 30 days and can be
+undone; Delete now keeps nothing and is only for who asked for it. Each says so beside its button. On a phone, the
+page no longer gets wider than the screen once somebody is deactivated.
+
 **The Team app's terminal opens again.** Opening a project's terminal or editor tab there answered "Could not
 attach the terminal. Open again.", every time, and opening again did not help. It was not in a release: only a
 server run from the repository had it.
@@ -220,6 +289,10 @@ was open in.
 
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
+
+**A right sign-in code is no longer called wrong on a busy server.** You pasted it, Claude signed in, and Connect
+Claude said that Claude did not accept the code. The program that ran the sign-in had missed that it was over. It is
+now told to look again. When nobody can say how it ended, the page says that Claude did not finish signing in.
 
 **A sign-in code Claude does not accept is said at once, and Try again works.** Connect Claude answered "code
 sent" to any code, so after a wrong or expired one you waited half a minute, and Try again then waited three
@@ -242,6 +315,11 @@ that the computer isn't answering, with Try again, and goes on by itself when it
 face is asked for meanwhile. On the computer itself, a slow start no longer ends in a request for a passkey, and
 neither does pointing the app at another address in Settings. The page a connected app signs in on waits the same way.
 The demo on a plain file server opens at once, as before.
+
+**A page you had just signed in to no longer opens on the lock.** A page may be open without a sign-in, as on the
+computer itself. When the computer then came to want one, and you signed in and went on to the next page, a last
+question of the old page could be refused a moment later. It locked itself, and threw away the sign-in the new page had
+started with. Locking the app yourself still forgets it.
 
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
@@ -718,11 +796,32 @@ Restart `fleet-serve` after the sync. A phone's page from before this keeps work
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no
 answer in time.
 
+**Over the relay, the connect page says when a computer is slow to open, and waits for it.** A phone that is short of
+memory can stand still for up to a minute. The page showed an empty screen meanwhile, with no word on whether to wait,
+and it closed a computer whose page took longer than ten seconds to answer. Now it says after 25 seconds that this
+takes longer than usual, and that you can wait, or go back and open it again, and it gives the answer a minute. In
+Safari's engine the connect page stands still together with the computer's page, and can say nothing until that goes
+on. It comes with the next connect page and needs nothing on your computer.
+
 **Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
 network address, computers and phones together. A server with a computer for each of seventeen people had the last
 one refused, and so could phones that share an address with others, as many do on mobile data. A computer that has
 signed in no longer counts, and phones have a number of their own: 64. Whoever has shown nothing is still held to
 16. It changes the relay only, so a relay you run yourself needs the update.
+
+**If you run a relay yourself, update it.** What it holds in memory has a limit now. Phones and computers need
+nothing. On a Team server the install does it, and looks afterwards that the relay that runs is the one it brought: a
+file beside the relay's service can start another, and the old one would have gone on without a word. A file of yours
+there is named and left.
+
+**If other people sign in to your Team server, update it.** Its terminals and the live view of a ghost's browser have
+limits of their own now, and so have those of `fleet-serve`.
+
+**A relay can take computers without an invite, if its owner says so.** `relay-admin signup open` lets a computer join by
+itself, `close` ends it, and it is closed until then. Such computers have less than an invited one, share a part of the
+relay between them, and lose a place that no phone uses. For every computer: a home's IPv6 addresses count as one
+address, a link key changes three times a minute at most, and a day of the log has an end. Nothing in ghostfleet asks
+for such a place yet.
 
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per

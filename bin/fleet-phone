@@ -89,8 +89,11 @@ BINDPORT="$(cfg_get '(c.bind||"") + ":" + (c.port||"")')"
 # Is a daemon actually listening? Asked of the PORT rather than of a process name, because
 # a pid file is a claim and a socket is a measurement — and `pgrep -f fleet-serve` would
 # also match this very command's own argv on some shells.
-#   Both probes are guarded: `lsof` is not on every Linux, `ss` is not on macOS, and a
-# missing tool must read as "cannot tell" rather than as "not running".
+#   Every probe is guarded: `lsof` is not on every Linux, `ss` is not on macOS, and a slim
+# Debian has neither, so there /proc is read (lib/ports.mjs). With nothing to ask it is "could
+# not be checked", never "not running": that is what this said on such a machine with the
+# daemon up, and its next step was to start a second one. A Mac's lsof is in /usr/sbin, which
+# not every PATH holds. CLAUDE_FLEET_LSOF and CLAUDE_FLEET_PROC are the suite's.
 #   AND THE ADDRESS, NOT ONLY THE PORT. Asking about the port alone answers "is ANYTHING
 # listening on 8787", and 8787 is this project's own default — so a second, unrelated fleet
 # on the same machine, or a config under a different HOME, reads as "your daemon is up".
@@ -99,11 +102,22 @@ BINDPORT="$(cfg_get '(c.bind||"") + ":" + (c.port||"")')"
 # that makes the answer about THIS config.
 PORT="$(cfg_get 'c.port || ""')"
 BIND="$(cfg_get 'c.bind || ""')"
+LOOKED=1
 if [ -n "$PORT" ] && [ -n "$BIND" ]; then
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP@"$BIND":"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && RUNNING=1
+  LSOF="${CLAUDE_FLEET_LSOF:-lsof}"
+  [ -n "${CLAUDE_FLEET_LSOF:-}" ] || command -v lsof >/dev/null 2>&1 || LSOF=/usr/sbin/lsof
+  if command -v "$LSOF" >/dev/null 2>&1; then
+    "$LSOF" -nP -iTCP@"$BIND":"$PORT" -sTCP:LISTEN >/dev/null 2>&1 && RUNNING=1
   elif command -v ss >/dev/null 2>&1; then
     ss -ltn 2>/dev/null | grep -q "$BIND:$PORT " && RUNNING=1
+  else
+    case "$(node --input-type=module -e '
+        const [bind, port, root, lib] = process.argv.slice(1);   // the module last: first, it would run as fleet-ports
+        const { procListening } = await import(lib);
+        process.stdout.write(String(procListening(bind, port, root)));
+      ' "$BIND" "$PORT" "${CLAUDE_FLEET_PROC:-/proc}" "$BIN_DIR/../lib/ports.mjs" 2>/dev/null)" in
+      true) RUNNING=1 ;; false) ;; *) LOOKED=0 ;;
+    esac
   fi
 fi
 
@@ -174,7 +188,7 @@ mark() { [ "$1" = 1 ] && printf '  ✓ %s\n' "$2" || printf '  · %s\n' "$2"; }
   echo
   mark "$CONFIGURED" "$([ "$CONFIGURED" = 1 ] && echo "configured — ${BINDPORT}${ORIGIN:+ · $ORIGIN}" || echo "not configured yet")"
   mark "$ENROLLED"   "$([ "$ENROLLED" = 1 ] && echo "a phone is enrolled" || { [ -n "$PENDING" ] && echo "an enrolment is open for '$PENDING', waiting for its code" || echo "no passkey enrolled yet"; })"
-  mark "$RUNNING"    "$([ "$RUNNING" = 1 ] && echo "the daemon is listening" || echo "the daemon is not running")"
+  mark "$RUNNING"    "$([ "$RUNNING" = 1 ] && echo "the daemon is listening" || { [ "$LOOKED" = 1 ] && echo "the daemon is not running" || echo "whether the daemon is running could not be checked: no lsof, no ss and no /proc here"; })"
   mark "$NOTIFY"     "$([ "$NOTIFY" = 1 ] && echo "notifications: on ($SUBS device$([ "$SUBS" = 1 ] || echo s))" || echo "notifications: not set up")"
   # THE MAC'S VOICE, BOTH HALVES, and not a step: neither is needed for the phone to work,
   # so neither counts toward "N of 4" or ever becomes the Next line. Without whisper the

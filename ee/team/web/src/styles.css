@@ -194,6 +194,7 @@
 .admin-tabs a.on { color: var(--white); border-bottom-color: var(--cyan); }
 .admin-users > .row { margin-bottom: 12px; }
 .admin-split { display: grid; grid-template-columns: minmax(240px, 360px) 1fr; gap: 16px; align-items: start; }
+.admin-split > * { min-width: 0; }
 .admin-split .row-item.on { border-color: var(--cyan); }
 .admin-split .row-item.off { opacity: .6; }
 .admin-split .row-item > .grow { display: flex; flex-direction: column; min-width: 0; }
@@ -255,6 +256,23 @@
 /* Said to a screen reader, not drawn: a step's "done", which the check already shows. */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .invite-link { font-size: 14px; letter-spacing: 0; }
+/* A code to come in with (code.jsx, admin/codes.jsx): read aloud or copied by eye, so it is large,
+   in the mono face, and typed in capitals whatever the keyboard gives. */
+.code-in { font: 600 22px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; text-align: center; }
+.code-big { font-size: 26px; font-weight: 600; letter-spacing: .08em; text-align: center; word-break: normal; white-space: nowrap; }
+.code-n { width: 6em; }
+.code-h:focus { outline: none; box-shadow: none; }   /* focused by the page, to be read out: it is no control */
+.code-card { display: flex; flex-direction: column; gap: 14px; }
+.code-card p { margin: 0; text-wrap: pretty; }
+.leave-page h2 { margin: 6px 0 -6px; font-size: 15px; }
+.leave-ways { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.leave-ways li { text-wrap: pretty; }
+.code-card > .code-out { align-self: flex-start; margin-top: -8px; padding: 4px 0; }
+/* Under the two columns of people, not touching them. */
+.panel.codes { margin-top: 14px; }
+.code-row > .grow { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.code-row.off b { color: var(--dim); }
+.warn { color: var(--yellow); }
 .people-nums .people-last { font-size: 15px; line-height: 1.5; }
 /* A phone draws a tile as one line (usage.css); the cap's note is longer than that line has room
    for and squeezed the month's number onto two. It takes a line of its own under the number. */

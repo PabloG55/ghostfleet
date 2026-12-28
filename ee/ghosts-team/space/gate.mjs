@@ -19,6 +19,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { createRelay } from './relay.mjs';
+import { keepRoom } from './room.mjs';
+import { createScreen } from './screen.mjs';
 
 export const GATE_PORT = 8790;
 const MAX_BODY = 32 * 1048576;       // an attachment is the largest thing that comes through
@@ -39,7 +42,7 @@ const PROJECT = process.env.CLAUDE_FLEET_GHOSTS_PROJECT || 'ghosts';
 const SHARE = new Map([['/gate/share/out', '/api/ghosts/share-out'], ['/gate/share/in', '/api/ghosts/share-in'], ['/gate/share/back', '/api/ghosts/share-back']]);
 const SHARE_VERB = /^\/api\/ghosts\/share-/;
 
-export function createGate({ token, upstreamPort, login = null, usage = null, home = process.env.HOME }) {
+export function createGate({ token, upstreamPort, login = null, screen = null, usage = null, relay = null, home = process.env.HOME }) {
   const want = Buffer.from(String(token || ''));
   if (!/^[a-f0-9]{64}$/.test(String(token || ''))) throw new Error('gate: no valid gate token');
 
@@ -101,6 +104,31 @@ export function createGate({ token, upstreamPort, login = null, usage = null, ho
           return send(res, 200, await login.code(String(b.code ?? '')));
         }
         return send(res, 404, { ok: false, text: 'no such login step' });
+      }
+      // Claude Code's own sign-in screen (screen.mjs), for the Team server's own calls as well: what is
+      // typed there can be a key, so no answer and no error repeats it.
+      if (p === '/gate/screen' || p.startsWith('/gate/screen/')) {
+        if (!screen) return send(res, 501, { ok: false, why: 'not-here' });
+        const verb = p.slice('/gate/screen/'.length), get = p === '/gate/screen';
+        if (get ? req.method !== 'GET' : req.method !== 'POST') return send(res, 405, { ok: false, why: 'method' });
+        if (get) return send(res, 200, await screen.read());
+        if (!['open', 'type', 'close'].includes(verb)) return send(res, 404, { ok: false, why: 'no-such-step' });
+        try { const b = json(await readBody(req, 16384)) || {}; return send(res, 200, await (verb === 'type' ? screen.type(b) : screen[verb]())); }
+        catch (e) { return send(res, e.status || 500, { ok: false, why: e.why || (e.status === 400 ? 'body' : 'failed') }); }
+      }
+      // The space's place on the relay (relay.mjs), for the Team server's own calls: a link that
+      // pairs a phone is a way in, so it is answered here and is on no path the browser's relay
+      // carries. A refusal is a word of relay.mjs's, never what the program printed.
+      if (p === '/gate/relay' || p.startsWith('/gate/relay/')) {
+        if (!relay) return send(res, 501, { ok: false, why: 'not-here' });
+        const verb = p.slice('/gate/relay/'.length);
+        if (p === '/gate/relay' ? req.method !== 'GET' : req.method !== 'POST') return send(res, 405, { ok: false, why: 'method' });
+        if (p !== '/gate/relay' && !['join', 'pair', 'revoke'].includes(verb)) return send(res, 404, { ok: false, why: 'no-such-step' });
+        try {
+          if (p === '/gate/relay') return send(res, 200, await relay.status());
+          const b = json(await readBody(req, 4096)) || {};
+          return send(res, 200, await (verb === 'join' ? relay.join(b.code) : verb === 'pair' ? relay.pair(b.name) : relay.revoke(b.id)));
+        } catch (e) { return send(res, e.status || 500, { ok: false, why: e.why || (e.status === 400 ? 'body' : 'failed') }); }
       }
       if (p === '/gate/usage' && req.method === 'GET') return send(res, 200, usage ? await usage() : { days: {}, lastTurnAt: null });
       if (SHARE.has(p)) {
@@ -187,10 +215,13 @@ if (isMain(import.meta.url)) {
   let login = null;
   try { login = (await import('./login.mjs')).createLogin({ home, env: process.env }); }
   catch (e) { if (e.code !== 'ERR_MODULE_NOT_FOUND') console.error(`gate: Connect Claude is off: ${e.message}`); }
-  const gate = createGate({ token, upstreamPort: () => servePort(home), login, usage: createUsage({ home }), home });
+  const screen = createScreen({ home });
+  const gate = createGate({ token, upstreamPort: () => servePort(home), login, screen, usage: createUsage({ home }),
+    relay: createRelay({ home }), home });
+  keepRoom({ home });
   const server = http.createServer((req, res) => { gate.handle(req, res); });
   server.headersTimeout = 15000;
   server.listen(GATE_PORT, '0.0.0.0', () => console.log(`gate: listening on :${GATE_PORT}`));
   // A sign-in still open is a tmux server of its own, which does not end because the gate does.
-  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { server.close(); try { await login?.close(); } catch {} process.exit(0); });
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => { server.close(); try { await login?.close(); await screen.close(); } catch {} process.exit(0); });
 }

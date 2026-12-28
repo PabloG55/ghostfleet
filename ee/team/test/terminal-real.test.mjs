@@ -7,7 +7,7 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { createTerminalTabs } from '../server/terminal-tab.mjs';
 import { createTerminal } from '../server/terminal.mjs';
-import { connect } from './helpers/terminal-ws.mjs';
+import { connect, masked } from './helpers/terminal-ws.mjs';
 import { ControlClient } from '../../../lib/web-term.mjs';
 
 const repo = new URL('../../../', import.meta.url).pathname;
@@ -140,6 +140,38 @@ test('real WebSocket opens the shared project tab, round-trips shell output, res
   // fleet-tab supplies the actionable editor error without starting a fallback shell.
   env.CLAUDE_FLEET_EDITOR = 'scratch-editor-not-installed';
   await assert.rejects(tabs.openTerminal('acme-api', 'edit'), e => e.status === 502 && /no editor on this machine/.test(e.message));
+});
+
+test('keys that come faster than tmux takes them wait at the browser, not in the server', async t => {
+  const root = fs.mkdtempSync('/tmp/gft-');
+  const tmuxDir = path.join(root, 'tmux'); fs.mkdirSync(tmuxDir, { mode: 0o700 });
+  const previous = process.env.TMUX_TMPDIR; process.env.TMUX_TMPDIR = tmuxDir;
+  const sock = 'scratch', session = '_term-acme-api';
+  command(['-L', sock, '-f', '/dev/null', 'new-session', '-d', '-s', session, 'stty raw -echo; exec cat > /dev/null']);
+  const user = { id: 'member', role: 'member', projects: { 'acme-api': 'member' } };
+  const terminal = createTerminal({ audit: () => {},
+    fleet: { openTerminal: async () => ({ sock, session }), checkTerminal: async () => {} },
+    authenticate: () => ({ user, key: 'scratch' }), allowedHost: () => true });
+  const server = http.createServer(); let peer;
+  server.on('upgrade', (req, socket, head) => { void terminal.upgrade(req, socket, head); });
+  t.after(async () => {
+    peer?.socket?.destroy(); terminal.close();
+    await new Promise(resolve => server.close(resolve));
+    try { command(['-L', sock, 'kill-server']); } catch {}
+    if (previous === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { ticket } = await terminal.open(user, 'scratch', { project: 'acme-api', kind: 'term' });
+  peer = await connect({ port: server.address().port, ticket });
+  await peer.wait(({ messages }) => messages.some(m => m.t === 'ready'));
+  let most = 0; const send = ControlClient.prototype.send;
+  t.mock.method(ControlClient.prototype, 'send', function (bytes) { const last = send.call(this, bytes); most = Math.max(most, this.pending.length); return last; });
+  const keys = masked(2, Buffer.alloc(60000, 97));
+  let taken = false; for (let i = 0; i < 100; i++) peer.socket.write(keys, () => { taken = i === 99; });      // 6 MB
+  await lastAnswer(() => taken, true, 60000);
+  assert.equal(taken, true, 'and it goes on once tmux has caught up');
+  assert.ok(most > 1000 && most < 12000, `${most} commands waited for tmux`);
 });
 
 test('a browser that closes while the attach is under way is told nothing more', async t => {

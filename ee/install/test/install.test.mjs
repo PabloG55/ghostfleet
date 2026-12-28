@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { main } from '../cli.mjs';
-import { CADDY_IMAGE, NODE_IMAGE } from '../lib/layout.mjs';
+import { CADDY_IMAGE, NODE_IMAGE, units } from '../lib/layout.mjs';
 import { checkTrustedProxies } from '../lib/answers.mjs';
 import { trustedProxies } from '../../team/server/proxy.mjs';
 import { fakeVM, fixturePackage, makeCert, mutating, runMain, scratch, DOMAIN, IMAGE_ID } from './helpers/fake.mjs';
@@ -120,13 +121,15 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
 
     const fw = lines('ghostfleet-firewall');
     for (const l of ['Type=oneshot', 'RemainAfterExit=yes', 'ExecStart=/opt/ghostfleet/current/ee/ghosts-team/net/firewall.sh apply',
-      'ExecStop=/opt/ghostfleet/current/ee/ghosts-team/net/firewall.sh remove', 'Before=ghostfleet-provisioner.service', 'After=docker.service']) assert.ok(fw.has(l), `firewall: ${l}`);
+      'Before=docker.service ghostfleet-provisioner.service']) assert.ok(fw.has(l), `firewall: ${l}`);
     assert.ok(!/^User=/m.test(u('ghostfleet-firewall')), 'the firewall runs as root');
 
     const pv = lines('ghostfleet-provisioner');
     for (const l of ['User=ghostfleet-prov', 'Group=ghostfleet', 'SupplementaryGroups=docker', 'RuntimeDirectory=ghostfleet-prov',
       'RuntimeDirectoryMode=0750', 'StateDirectory=ghostfleet-prov', 'StateDirectoryMode=0700',
-      'Requires=docker.service ghostfleet-firewall.service', 'RestrictAddressFamilies=AF_UNIX',
+      'Requires=docker.service ghostfleet-firewall.service',
+      // To the spaces' gates and to nothing else: not to this machine's own loopback either.
+      'RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.213.0.0/16',
       'ExecStart=/usr/bin/env node /opt/ghostfleet/current/ee/ghosts-team/provisioner/provisioner.mjs --config /etc/ghostfleet/provisioner.json']) assert.ok(pv.has(l), `provisioner: ${l}`);
 
     const tm = lines('ghostfleet-team');
@@ -144,6 +147,33 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
     assert.match(run, /caddy:2@sha256:[0-9a-f]{64}\s*$/, 'caddy is pinned by digest');
     assert.doesNotMatch(run, /docker\.sock|--privileged|--cap-add (?!NET_BIND_SERVICE)/);
   } finally { vm.cleanup(); }
+});
+
+test('when the memory runs out the machine\'s own services are the last to be ended, Caddy itself too', (t) => {
+  const all = units({ docker: '/usr/bin/docker', https: 'private', relay: true, hosted: true });
+  const has = Object.entries(all).filter(([, u]) => u.split('\n').includes('OOMScoreAdjust=-500')).map(([k]) => k);
+  // The firewall's is a command that has long ended.
+  assert.deepEqual(has.sort(), Object.keys(all).filter((k) => k !== 'ghostfleet-firewall').sort());
+  // As a flag of `docker run` it would keep Caddy from starting on a machine that may not lower it.
+  assert.doesNotMatch(all['ghostfleet-caddy'], /--oom/);
+
+  // Caddy's own process is not the unit's, so a command after the start lowers it. That command, run.
+  const line = all['ghostfleet-caddy'].split('\n').find((l) => l.startsWith('ExecStartPost='));
+  const m = /^ExecStartPost=-\+\/bin\/sh -c '([^']+)'$/.exec(line); assert.ok(m, `as root, and no reason not to start: ${line}`);
+  assert.doesNotMatch(m[1].replaceAll('$$', ''), /[$%\\]/, 'systemd would read these itself');
+  const d = scratch('caddy-last'), at = (f) => path.join(d, f); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const exe = (f, body) => fs.writeFileSync(at(f), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  exe('timeout', 'shift; exec "$@"'); exe('sleep', 'exit 0');
+  // Not there at first, then there without a process, then with one.
+  exe('docker', `n=$(cat ${at('n')}); echo $((n + 1)) > ${at('n')}\ncase $n in 0) exit 1 ;; 1|2) echo 0 ;; *) echo ${'${PID:-0}'} ;; esac`);
+  fs.mkdirSync(at('proc/4242'), { recursive: true });
+  const run = (env) => { fs.writeFileSync(at('n'), '0'); return spawnSync('/bin/sh', ['-c', m[1].replaceAll('$$', '$').replace('/usr/bin/docker', at('docker')).replace('/proc/', `${at('proc')}/`)],
+    { env: { PATH: `${d}:/usr/bin:/bin`, ...env }, encoding: 'utf8', timeout: 20000 }).status; };
+  assert.equal(run({ PID: '4242' }), 0); assert.equal(fs.readFileSync(at('proc/4242/oom_score_adj'), 'utf8'), '-500\n');
+  assert.equal(fs.readFileSync(at('n'), 'utf8'), '4\n', 'once it is done it asks no more');
+  // Where it may not be written, one try is all: the start of the page is not held up by it.
+  assert.notEqual(run({ PID: '4343' }), 0); assert.equal(fs.readFileSync(at('n'), 'utf8'), '4\n');
+  assert.equal(run({}), 1, 'a Caddy that never comes: it ends by itself'); assert.equal(fs.readFileSync(at('n'), 'utf8'), '50\n');
 });
 
 test('a dry run prints every step with its content, and changes and runs nothing', noCert, async () => {
@@ -304,6 +334,12 @@ test('a new package is a new release: built, switched to, restarted; the secrets
     for (const s of ['ghostfleet-firewall', 'ghostfleet-provisioner', 'ghostfleet-team']) assert.ok(m.includes(`systemctl restart ${s}.service`), s);
     assert.ok(!m.includes('systemctl restart ghostfleet-caddy.service'), 'Caddy does not run from the release');
     assert.ok(!m.some((c) => c.startsWith('useradd')));
+    // A run with nothing to change leaves it there too, and not only the run that made it the one before.
+    for (const r of ['0.6.0-half.partial', '0.5.0-older']) fs.mkdirSync(vm.sys.at(`/opt/ghostfleet/releases/${r}`));
+    fs.utimesSync(vm.sys.at('/opt/ghostfleet/releases/0.5.0-older'), 1, 1);
+    const twice = await runMain(main, vm, ['install', '--yes'], { pkgRoot: pkg2 });
+    assert.equal(twice.code, 0, twice.err); assert.deepEqual(vm.sys.readdir('/opt/ghostfleet/releases').map((r) => `releases/${r}`).sort(), [old, now].sort());
+    assert.match((await runMain(main, vm, ['install'], { pkgRoot: pkg2 })).out, /Nothing to change/);
     // A third release prunes the oldest.
     const pkg3 = fixturePackage(scratch('pkg3'), { version: '0.9.0' });
     assert.equal((await runMain(main, vm, ['install', '--yes'], { pkgRoot: pkg3 })).code, 0);
@@ -446,6 +482,28 @@ test('nothing it runs pipes a download into a shell, and the Team web build moun
     const create = r.calls.find((c) => c.args[0] === 'create');
     assert.ok(create.args.includes(NODE_IMAGE));
     assert.ok(!create.args.some((a) => a === '-v' || a === '--volume' || /type=bind/.test(a)), create.args.join(' '));
+  } finally { vm.cleanup(); }
+});
+
+test('the spaces\' addresses moved by hand stay moved, and the provisioner may reach those and no others', async () => {
+  const vm = fakeVM({ name: 'subnets' }), CFG = '/etc/ghostfleet/provisioner.json';
+  const cfg = () => JSON.parse(vm.sys.readText(CFG)), move = (subnets) => vm.sys.write(CFG, JSON.stringify({ ...cfg(), subnets }, null, 2) + '\n', 0o640);
+  const may = () => vm.sys.readText('/etc/systemd/system/ghostfleet-provisioner.service').split('\n').filter((l) => /^(IPAddress|RestrictAddress)/.test(l));
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--yes'])).code, 0);
+    assert.equal('subnets' in cfg(), false); assert.deepEqual(may(), ['RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.213.0.0/16']);
+    move('10.77.0.0/16');
+    const r = await install(vm, ['--yes']);
+    assert.equal(r.code, 0, r.err); assert.equal(cfg().subnets, '10.77.0.0/16');
+    assert.deepEqual(may(), ['RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.77.0.0/16']);
+    assert.ok(mutating(r.calls).map(cmdline).includes('systemctl restart ghostfleet-provisioner.service'));
+    assert.match((await install(vm, [])).out, /Nothing to change/);
+    // One that the provisioner itself would refuse is no line for the kernel either.
+    for (const bad of ['0.0.0.0/0', '10.77.0.0/16 127.0.0.0/8', '8.8.0.0/16']) {
+      move(bad);
+      const before = vm.snapshot(), no = await install(vm, ['--yes']);
+      assert.notEqual(no.code, 0, bad); assert.match(no.err, /'subnets' is not a private \/16/); assert.deepEqual([mutating(no.calls), vm.snapshot()], [[], before], bad);
+    }
   } finally { vm.cleanup(); }
 });
 

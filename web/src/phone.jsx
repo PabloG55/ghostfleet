@@ -135,8 +135,11 @@ function Root() {
   // on the word of this page. A launch that holds none is locked, and says so in its first frame.
   const [asking, setAsking] = useState(api.mayResume);
   const [ver, setVer] = useState(0);          // a new session is a new app: nothing kept from the last one
-  const lock = () => {
-    api.clearToken();
+  //   `refused`: the server turned a read down. What that read carried is forgotten already (api.js refused), and no
+  // more is: the copy the tab keeps is every page's of this tab. A page that had none of its own, already left but still
+  // running for a moment, threw away the one the page after it had just started with, and that one opened on the lock.
+  const lock = ({ refused = false } = {}) => {
+    if (!refused) api.clearToken();
     lc.drop();
     unbind();
     setLocked(true);

@@ -6,7 +6,8 @@
 // a badge that says four.
 //
 // AN ITEM LEAVES WHEN THE GHOST STOPS WAITING ON THE OWNER, AND FOR NO OTHER REASON: a question is
-// answered, a held call is answered, the sign-in is done, the text arrived, or the ghost is gone.
+// answered, a held call is answered, Claude's own question before a start is, the sign-in is done, the text
+// arrived, or the ghost is gone.
 // Nothing here reads a clock to drop one. `at` orders the list and says how long it has waited.
 //   `waiting` and `waitingFor` on a ghost are the machine's memory running out, which is nobody's
 // to answer, so they are not read here. Neither is `status`, except for a sign-in: it says one thing
@@ -30,9 +31,9 @@ export const WAITS = '_waiting';
 const INTRO = ['name', 'color', 'role'];
 
 // `anchor` is the row of the ghost's chat the item is (session.jsx data-k), or '' when that chat
-// opens on it by itself: an introduction opens at the question it is on, a sign-in's button is in
-// the page's own header or in the place of the chat, and a ghost waiting for a text is at work, at
-// the end of what it has said.
+// opens on it by itself: an introduction opens at the question it is on, Claude's own question comes
+// up over it, a sign-in's button is in the page's own header or in the place of the chat, and a ghost
+// waiting for a text is at work, at the end of what it has said.
 export function ghostWaits(data) {
   const out = [];
   for (const g of data?.ghosts || []) {
@@ -44,6 +45,9 @@ export function ghostWaits(data) {
     }
     for (const x of g.asks || []) if (!x.answered) add('ask', `ask-${x.id}`, x.at, `ask-${x.id}`, { ask: x });
     for (const h of g.holds || []) if (!h.state) add('hold', `hold-${h.id}`, h.at, `hold-${h.id}`, { hold: h });
+    // Claude's own question, which stands before its first prompt (lib/ghosts.mjs opening). A No leaves `opening`
+    // there with its state: that ghost is stopped, and waits on nobody.
+    if (g.opening?.state === 'asking') add('opening', 'opening', g.opening.at, '');
     if (g.signin || g.status === 'signin') add('signin', 'signin', g.signin?.at, '');
     if (g.sms) add('sms', 'sms', g.sms.at, '');
   }

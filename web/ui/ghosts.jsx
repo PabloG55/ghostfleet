@@ -89,6 +89,7 @@ const gb = (bytes) => {
   if (mb < 1000) return `${new Intl.NumberFormat(locale()).format(mb)}\u00a0MB`;
   return `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(b / 2 ** 30)}\u00a0GB`;
 };
+const fullWord = (m) => (m.why === 'cap' ? 'ghosts.mem.capFull' : m.why === 'disk' ? 'ghosts.mem.diskFull' : 'ghosts.mem.full');
 const whereWord = (m) => t(m && m.scope === 'space' ? 'ghosts.mem.space' : 'ghosts.mem.machine');
 // What the running ghosts use, said as the ghosts' and not the machine's: about the sum when each
 // one was measured, at least it when some could not be, and only how many when none could.
@@ -99,6 +100,7 @@ const useWords = (m) => !m.running ? t('ghosts.mem.useNone')
 function MemoryLine({ m, n }) {
   if (!m) return '\u00a0';
   if (m.full && m.why === 'cap') return <><span class="ghost-st c-yellow">{t('ghosts.mem.capFull')}</span> · {t('ghosts.mem.ofCap', { n, cap: m.cap })}</>;
+  if (m.full && m.why === 'disk') return <><span class="ghost-st c-yellow">{t('ghosts.mem.diskFull')}</span> · {t('ghosts.mem.left', { left: gb(m.left) })}</>;
   const cap = m.cap ? ` · ${t('ghosts.mem.ofCap', { n, cap: m.cap })}` : '';
   if (m.full) return <><span class="ghost-st c-yellow">{t('ghosts.mem.full')}</span> · {useWords(m)}{cap}</>;
   if (!m.known) return <>{useWords(m)}{cap}</>;
@@ -109,6 +111,14 @@ function MemorySheet({ m, n, onClose }) {
   const cap = m.full && m.why === 'cap';
   const title = cap ? t('ghosts.mem.capTitle') : m.full ? t('ghosts.mem.fullTitle') : t('ghosts.mem.title');
   const row = (k, v) => <div><dt>{k}</dt><dd>{v}</dd></div>;
+  if (m.full && m.why === 'disk') return (
+    <Modal sheet title={t('ghosts.mem.diskTitle')} onClose={onClose}>
+      <div class="modal-body ghost-mem">
+        <p>{t('ghosts.mem.diskSay', { left: gb(m.left), total: gb(m.total) })}</p>
+        <p class="muted">{t('ghosts.mem.diskWhat')}</p>
+      </div>
+    </Modal>
+  );
   return (
     <Modal sheet title={title} onClose={onClose}>
       <div class="modal-body ghost-mem">
@@ -132,7 +142,7 @@ function MemorySheet({ m, n, onClose }) {
 }
 // What New ghost does and says when there is no room: it opens the sheet instead of making one.
 const createProps = (m, openNew, openMem) => (m && m.full
-  ? { onClick: openMem, 'aria-disabled': 'true', 'aria-haspopup': 'dialog', title: m.why === 'cap' ? t('ghosts.mem.capFull') : t('ghosts.mem.full') }
+  ? { onClick: openMem, 'aria-disabled': 'true', 'aria-haspopup': 'dialog', title: t(fullWord(m)) }
   : { onClick: openNew });
 // A SESSION THAT IS A GHOST (ghost-links.jsx) has a project and a session of its own, where a ghost's are the
 // ghosts' project and its slug; and its line, until it is given one, says whose session it is.
@@ -158,7 +168,7 @@ const roomOn = (h) => h.self || h.online !== false;
 const fullOn = (h) => !!(h.memory && h.memory.full);
 // What a machine has room for, in a word or two: under its name in New ghost, on its heading.
 const roomWord = (h) => (h.online === false ? t('settings.hostOffline')
-  : fullOn(h) ? t(h.memory.why === 'cap' ? 'ghosts.mem.capFull' : 'ghosts.mem.full')
+  : fullOn(h) ? t(fullWord(h.memory))
   : h.self ? t('settings.hostThis')
   : h.memory && h.memory.known && h.memory.left != null ? t('ghosts.mem.left', { left: gb(h.memory.left) }) : '');
 // The memory New ghost answers to: this machine's alone, or with a paired one, full only when no
@@ -391,7 +401,7 @@ function NewGhost({ hosts, full = null, onFull, onFrom, onClose, onMade }) {
 // needs an answer; it cannot say how many, or for what, and a ghost stopped with a question open
 // says "Stopped".
 const WAITS_AT = `/ghosts/${WAITS}`;
-const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.question', hold: 'ghosts.waits.hold', signin: 'ghosts.needsSignin', sms: 'ghosts.waits.sms' };
+const WAIT_WORD = { intro: 'phone.queueState.question', ask: 'phone.queueState.question', hold: 'ghosts.waits.hold', opening: 'phone.queueState.question', signin: 'ghosts.needsSignin', sms: 'ghosts.waits.sms' };
 // In the words its chat has for it, and never more than the chat shows: a held call is what it would
 // do as the guard read it (actWords), never its command line, and a text is that one is awaited.
 function waitWords({ kind, g, ask, hold, step }) {
@@ -399,6 +409,7 @@ function waitWords({ kind, g, ask, hold, step }) {
   if (kind === 'intro') return t(step === 'name' ? 'ghosts.intro.hi' : `ghosts.intro.${step}`, { name: g.setup.from });
   if (kind === 'signin') return g.signin?.ran ? t('claudeSignin.ran') : t('ghosts.signinSay', { name: g.name });
   if (kind === 'sms') return t('ghosts.waits.smsSay', { name: g.name });
+  if (kind === 'opening') return t('ghosts.waits.openingSay', { name: g.name });
   const acts = hold.acts || [], login = acts.find(a => typeof a.login === 'string');
   const words = login ? t('ghosts.hold.login.q', { site: siteOf(login.origin) }) : acts.map(a => actWords(a, g.name)).filter(Boolean).join(' · ');
   return withSites(words, acts.flatMap(sitesOf));
@@ -676,7 +687,7 @@ export function Ghosts({ id, signin = null, openAt = null, way = false, asking =
         : form && form.ghost.linked ? <LinkedSettings ghost={form.ghost} onClose={() => setForm(null)} onDone={() => done(null)}
                                                       onGone={() => { done(null); fleet.go('/ghosts', { replace: true }); }} />
         : form ? <GhostForm ghost={form.ghost} current={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)} project={data?.project} team={ghosts.filter(x => !x.host_key)} here={data?.screen_here} mac={data?.screen_mac}
-                         browserHere={data?.browser_here} browserInstall={data?.browser_install} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
+                         browserHere={data?.browser_here} browserInstall={data?.browser_install} space={!!data?.space} display={data?.browser_display !== false} signin={form.signin || null} kept={form.kept || null}
                          working={ghosts.find(x => !x.host_key && x.slug === form.ghost.slug)?.status === 'working'}
                          onClose={() => setForm(null)} onDone={done} onChanged={reload} /> : null}
       {picking === 'session' ? <FromSession team={ghosts.filter(g => !g.host_key)} onClose={() => setPicking(false)} onMade={(slug) => { setPicking(false); done(slug); }} />
@@ -1819,7 +1830,7 @@ function MacSetup({ g, st, onState, onContinue, onClose }) {
 // `signin` is a sign-in to come back to (Ghosts, back from SMS codes): the form opens on Ask me
 // first, with Sign-ins and that sign-in open over it. `kept` is what this form had not saved when
 // the sign-in's SMS line left it (unsaved, below): it starts from those, still unsaved.
-function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
+function GhostForm({ ghost, current, project, team = [], working = false, here, mac = null, browserHere = 'ok', browserInstall = '', space = false, display = true, signin = null, kept = null, onClose, onDone, onChanged }) {
   const fleet = useFleet();
   const g = current || ghost;
   const [name, setName] = useState(kept?.name ?? ghost.name);
@@ -2056,7 +2067,7 @@ function GhostForm({ ghost, current, project, team = [], working = false, here, 
     if (words) e.words = words;
     return e;
   };
-  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, display, open: signin, hold: unsaved, onChanged });
+  const br = useBrowserSetting({ g, here: browserHere, install: browserInstall, space, display, open: signin, hold: unsaved, onChanged });
   let ask = null;
   if (drop) {
     const k = drop.kind;

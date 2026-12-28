@@ -9,6 +9,9 @@ export const USAGE = `usage:
   npx ghostfleet-cli install   [--domain <name>] [--https public|private]
                                [--cert <file> --key <file>] [--admin <name>]
                                [--trusted-proxies <list>|none] [--relay|--no-relay]
+                               [--relay-domain <name>|none] [--old-domain <list>|none]
+                               [--hosted|--no-hosted] [--contact <address>] [--privacy-url <url>]
+                               [--max-people <n>] [--trial|--no-trial] [--space-disk <size>|none]
                                [--yes] [--dry-run]
   npx ghostfleet-cli uninstall [--keep-data] [--yes] [--dry-run]
 
@@ -27,6 +30,25 @@ The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap)
               (docs/relay.md): its own service and user, and https://<domain>/relay/v1/*
               routed to it. --no-relay takes the service and the route out and keeps the
               list of machines in /var/lib/ghostfleet/relay.
+  --relay-domain
+              a name of its own for the relay, e.g. relay.acme.example: only /relay/v1/* answers
+              there, and --domain serves the pages alone. "none" puts it back on --domain.
+  --old-domain
+              names this VM had before, comma-separated. The computers that joined the relay under
+              one go on working there, and its pages send people on to --domain. "none" drops them.
+  --hosted    this server is yours for other people, not a company's for its own: they come in with
+              a code you give, speak to nobody's admin, and can delete everything themselves
+              (docs/ghosts-team.md, "A server for people"). Needs --contact. With --relay, the phone
+              app can sign people up as well.
+  --contact   where those people write to you: a mail address or an https:// page
+  --privacy-url
+              the page that says what is kept of a person, linked before they come in
+  --max-people
+              how many people this VM has room for; 0 is no limit
+  --trial     say that this server is free while it is a trial
+  --space-disk
+              each person's share of the disk, e.g. 4g. The disk for it comes first:
+              ee/ghosts-team/host/disk.sh setup <size of all of it>. "none" is no limit.
   --dry-run   print every step, file and command, and change nothing
   --yes       answer yes to "Proceed?"
   --keep-data (uninstall) keep the people's volumes, /var/lib/ghostfleet and the Team key
@@ -34,8 +56,9 @@ The company install of Ghosts, on a Linux VM with systemd, Docker (userns-remap)
 A re-run with no flags uses the answers of the last install, and changes only what differs.
 \`npx ghostfleet-cli\` with no argument is the one-person install.`;
 
-const VALUE = new Set(['--domain', '--https', '--cert', '--key', '--admin', '--trusted-proxies']);
-const BOOL = { install: ['--yes', '--dry-run', '--help', '--relay', '--no-relay'], uninstall: ['--yes', '--dry-run', '--keep-data', '--help'] };
+const VALUE = new Set(['--domain', '--https', '--cert', '--key', '--admin', '--trusted-proxies',
+  '--relay-domain', '--old-domain', '--contact', '--privacy-url', '--max-people', '--space-disk']);
+const BOOL = { install: ['--yes', '--dry-run', '--help', '--relay', '--no-relay', '--hosted', '--no-hosted', '--trial', '--no-trial'], uninstall: ['--yes', '--dry-run', '--keep-data', '--help'] };
 
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -67,6 +90,43 @@ export function checkDomain(d) {
   const v = String(d || '').trim().toLowerCase().replace(/\.$/, '');
   if (!DOMAIN.test(v)) return { error: `"${d}" is not a host name like ghosts.acme.example (no scheme, port or path)` };
   return { value: v };
+}
+
+// Several names, or "none". The same shape as --domain, each.
+export function checkDomains(v, flag) {
+  const raw = String(v ?? '').trim();
+  if (raw === '' || raw.toLowerCase() === 'none') return { value: [] };
+  const out = [];
+  for (const d of raw.split(/[\s,]+/).filter(Boolean)) {
+    const r = checkDomain(d);
+    if (r.error) return { error: `--${flag}: ${r.error}` };
+    if (!out.includes(r.value)) out.push(r.value);
+  }
+  return { value: out };
+}
+
+// Both land in team.env, which systemd reads and a shell sources (reinviteCommand), so what a shell
+// would act on is not an address here: no quote, $, ;, &, ~ or space.
+const LINK = /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._\/?=%+@#-]*)?$/;
+export function checkLink(v, flag, { mail = false } = {}) {
+  const raw = String(v ?? '').trim(), at = raw.replace(/^mailto:/i, '');
+  if (raw === '') return { value: '' };
+  if (LINK.test(raw)) return { value: raw };
+  if (mail && /^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/.test(at)) return { value: `mailto:${at}` };
+  return { error: `--${flag}: "${v}" is not ${mail ? 'a mail address or ' : ''}an https:// address` };
+}
+
+export function checkMaxPeople(v) {
+  const raw = String(v ?? '').trim() || '0';
+  return /^\d{1,5}$/.test(raw) ? { value: Number(raw) } : { error: `--max-people is how many people may have a space here: a whole number, or 0 for no limit, not "${v}"` };
+}
+
+// The provisioner's own rule (ee/ghosts-team/provisioner/spec.mjs checkDisk), said before anything is written.
+export function checkSpaceDisk(v) {
+  const raw = String(v ?? '').trim().toLowerCase();
+  if (raw === '' || raw === 'none') return { value: '' };
+  const m = /^(\d{1,4})g$/.exec(raw), g = m ? Number(m[1]) : 0;
+  return g >= 1 && g <= 1024 ? { value: `${g}g` } : { error: `--space-disk is a size from 1g to 1024g, like 4g, not "${v}"` };
 }
 
 export function checkHttps(h) {
@@ -143,6 +203,28 @@ export async function resolveAnswers(flags, saved, { ask, readFile = (f) => fs.r
   if (flags.relay && flags['no-relay']) errors.push('--relay and --no-relay say opposite things');
   a.relay = flags.relay ? true : flags['no-relay'] ? false : saved?.relay === true;
 
+  // The rest is never asked either, and is kept by a re-run in the same way.
+  const quiet = (key, value, check) => { const r = check(value); if (r.error) errors.push(r.error); else a[key] = r.value; };
+  const yesNo = (key) => {
+    if (flags[key] && flags[`no-${key}`]) errors.push(`--${key} and --no-${key} say opposite things`);
+    a[key] = flags[key] ? true : flags[`no-${key}`] ? false : saved?.[key] === true;
+  };
+  yesNo('hosted'); yesNo('trial');
+  quiet('relayDomain', flags['relay-domain'] ?? saved?.relayDomain, (v) => {
+    const r = checkDomains(v, 'relay-domain');
+    return r.error ? r : r.value.length > 1 ? { error: '--relay-domain is one name' } : { value: r.value[0] === a.domain ? '' : r.value[0] || '' };
+  });
+  quiet('oldDomains', flags['old-domain'] ?? (saved?.oldDomains || []).join(','), (v) => checkDomains(v, 'old-domain'));
+  // Said now, and not only remembered: plan() lets an address go only on somebody's word.
+  a.oldSaid = flags['old-domain'] !== undefined; a.relaySaid = flags['relay-domain'] !== undefined;
+  quiet('contact', flags.contact ?? saved?.contact, (v) => checkLink(v, 'contact', { mail: true }));
+  quiet('privacyUrl', flags['privacy-url'] ?? saved?.privacyUrl, (v) => checkLink(v, 'privacy-url'));
+  quiet('maxPeople', flags['max-people'] ?? saved?.maxPeople, checkMaxPeople);
+  quiet('spaceDisk', flags['space-disk'] ?? saved?.spaceDisk, checkSpaceDisk);
+  if (a.relayDomain && !a.relay) errors.push('--relay-domain goes with --relay');
+  if (a.hosted && !a.contact) errors.push('--hosted needs --contact: somebody who has lost their phone and their passkey can only write to you');
+  if (a.trial && !a.hosted) errors.push('--trial goes with --hosted');
+
   if (a.https === 'private') {
     let certPem = installed.cert ?? null;
     let keyPem = installed.key ?? null;
@@ -155,8 +237,8 @@ export async function resolveAnswers(flags, saved, { ask, readFile = (f) => fs.r
     if (!certPem || !keyPem) {
       if (!errors.length) errors.push('--https private needs --cert <file> and --key <file>');
     } else if (a.domain) {
-      const r = checkCertPair(certPem, keyPem, a.domain);
-      if (r.error) errors.push(r.error);
+      const bad = [...new Set([a.domain, a.relayDomain, ...(a.oldDomains || [])].filter(Boolean))].map((d) => checkCertPair(certPem, keyPem, d).error).find(Boolean);
+      if (bad) errors.push(bad);
       else Object.assign(a, { certPem, keyPem, keyFrom: keyFile || null });
     }
   } else if (flags.cert || flags.key) {

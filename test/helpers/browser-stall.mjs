@@ -180,6 +180,22 @@ try {
     if (!done2) { c2.kill('SIGTERM'); await new Promise((res) => { const t = setTimeout(res, 8000); c2.once('exit', () => { clearTimeout(t); res(); }); }); }
     is('...and what the browser wrote to its own temp folder is gone with its profile, not left in the caller\'s', 'yes|[]',
        `${done2 ? 'yes' : 'no: still running 20s later'}|${JSON.stringify(fs.readdirSync(tmpTmp))}`);
+
+    // ── a process that outlives its Chrome does not hold the caller ─────────────────────────
+    // Chrome's crash handler is in a process group of its own and has Chrome's stderr. After a Chrome that
+    // lived 20 s it stayed for half a minute to three, and the caller of close() with it: its rows were
+    // printed, and its file did not end. A stand-in leaves such a process on demand, for 25 s.
+    const kept = path.join(shimDir, 'kept');
+    fs.writeFileSync(shim, `#!/bin/sh\n${JSON.stringify(process.execPath)} -e 'const p = require("child_process").spawn("sleep", ["25"], { detached: true, stdio: ["ignore", "ignore", "inherit"] }); require("fs").writeFileSync(process.argv[1], String(p.pid)); p.unref()' ${JSON.stringify(kept)}\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+    const c3 = spawn(process.execPath, ['--input-type=module', '-e',
+      `const { launch } = await import(${JSON.stringify(lib)}); const b = await launch({ width: 400, height: 300 }); await b.close(); console.log('closed');`],
+      { env: { ...process.env, CHROME: shim }, stdio: ['ignore', 'pipe', 'ignore'] });
+    let closedAt = 0; c3.stdout.on('data', () => { closedAt ||= Date.now(); });   // the first: the library says a line of its own at the exit
+    const after = await new Promise((res) => c3.once('exit', () => res(Date.now() - closedAt)));
+    const pid = Number(fs.readFileSync(kept, 'utf8'));
+    let there = 'there'; try { process.kill(pid, 0); } catch { there = 'gone'; }
+    is('a process that outlives its Chrome and has its stderr does not hold whoever closed it', 'yes, and it is still there', `${after < 8000 ? 'yes' : `no: ${after} ms after close()`}, and it is still ${there}`);
+    try { process.kill(pid); } catch {}
   }
 } catch (e) {
   is('browser-stall ran', 'yes', `no: ${String((e && e.message) || e)}`);

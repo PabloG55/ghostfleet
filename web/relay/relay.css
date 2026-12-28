@@ -34,6 +34,10 @@
 .relay-back { justify-content: flex-start; }
 .relay-body { flex: 1; min-height: 0; position: relative; }
 .relay-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+/* what the page says while the document is late, over the frame's empty screen. In the page from the start and
+ * empty, so a screen reader hears it come, and never in the way of a tap */
+.relay-late { position: absolute; inset: 0; z-index: 1; margin: 0; padding: 24px max(24px, calc(50% - 20ch)); display: grid; place-items: center;
+  text-align: center; text-wrap: balance; pointer-events: none; }
 
 /* a button straight in the card (the list's Paste, the landing's Copy): a full-width tap target,
  * as the step card's slot gives its own */

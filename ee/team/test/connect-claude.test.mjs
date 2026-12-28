@@ -188,6 +188,108 @@ test('a code Claude refuses ends in failed, with a way forward', { skip: !REAL_T
   assert.equal((await l.start()).state, 'waiting-code');
 });
 
+// tmux can miss that its program ended. The pane is dead then and has no exit status, however long one waits,
+// and a right code read as refused: 5 of 36 sign-ins at once on a busy machine.
+function missedEnd(t, s, stubEnv = {}, onKick = () => {}) {
+  const missed = path.join(s.root, 'no-status'), kicks = [];
+  fs.writeFileSync(missed, '');
+  const { l, home } = login(t, s, { TEST_TMUX_NO_STATUS: missed, ...stubEnv }, { kill: (pid, sig) => { kicks.push([pid, sig]); process.kill(pid, sig); onKick(missed); } });
+  return { l, home, missed, kicks };
+}
+
+test('a right code whose end tmux missed: tmux is told to look again, and it is connected', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, kicks } = missedEnd(t, s, {}, (missed) => fs.rmSync(missed, { force: true }));
+  assert.equal((await l.start()).state, 'waiting-code');
+  assert.equal((await l.code(sentinel())).state, 'checking');
+  assert.deepEqual(await settled(l), { state: 'connected', account: 'sam@acme.example' });
+  assert.equal(kicks.length, 1, 'once was enough');
+});
+
+test('...a refused one is still refused', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = missedEnd(t, s, { STUB_CLAUDE_REJECT: '1' }, (missed) => fs.rmSync(missed, { force: true }));
+  assert.equal((await l.start()).state, 'waiting-code');
+  await l.code(sentinel());
+  assert.match((await settled(l)).error, /did not accept that code/);
+});
+
+test('...and an end that is never told is not a refusal', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, missed, kicks } = missedEnd(t, s);
+  assert.equal((await l.start()).state, 'waiting-code');
+  await l.code(sentinel());
+  const v = await settled(l);
+  assert.equal(v.state, 'failed'); assert.equal(v.error, 'Claude did not finish signing in. Start again.');
+  assert.ok(kicks.length >= 1);
+  // A pid that cannot be a tmux server's gets no signal: 0 is this whole process group, 1 the machine's first.
+  for (const pid of ['0', '1', '-7', 'x']) {
+    fs.writeFileSync(missed, pid); kicks.length = 0;
+    assert.equal((await l.start()).state, 'waiting-code');
+    await l.code(sentinel());
+    assert.match((await settled(l)).error, /did not finish signing in/);
+    assert.deepEqual(kicks, [], `a signal to ${pid}`);
+  }
+});
+
+test('the signal goes to the tmux server of this sign-in, and to no other', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t), env = { ...process.env, TMUX_TMPDIR: s.tmuxDir };
+  const tmux = (...a) => execFileSync(REAL_TMUX, ['-u', ...a], { env, encoding: 'utf8' }).trim();
+  tmux('-L', 'somebody-else', '-f', '/dev/null', 'new-session', '-d', '-s', 'work', 'sleep', '60');
+  const other = Number(tmux('-L', 'somebody-else', 'display-message', '-p', '#{pid}'));
+  const { l, kicks } = missedEnd(t, s);
+  assert.equal((await l.start()).state, 'waiting-code');
+  const own = Number(tmux('-L', 'ghost-login', 'display-message', '-p', '#{pid}'));
+  assert.ok(own > 1 && other > 1 && own !== other);
+  await l.code(sentinel());
+  await settled(l);
+  assert.ok(kicks.length >= 1);
+  assert.deepEqual([...new Set(kicks.map(String))], [`${own},SIGCHLD`]);
+});
+
+// Somebody signed in before: a session ended on Anthropic's side, or another account wanted now.
+function signedInAs(home, account) {
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: account } }));
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), '{"old":true}');
+}
+const settled = (l) => wait(async () => { const v = await l.status(); return v.state !== 'checking' && v; });
+
+test('connecting again: a refused code is a failure, whoever was signed in before, and the older sign-in is said', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, home } = login(t, s, { STUB_CLAUDE_REJECT: '1' }, { failedMs: 2500 });
+  signedInAs(home, 'old@acme.example');
+  assert.deepEqual(await l.status(), { state: 'connected', account: 'old@acme.example' });
+  assert.equal((await l.start()).state, 'waiting-code');
+  assert.equal((await l.code(sentinel())).state, 'checking');
+  const v = await settled(l);
+  assert.equal(v.state, 'failed'); assert.match(v.error, /did not accept that code/);
+  assert.equal(v.signedIn, true, 'the older sign-in still stands, and is said beside the failure');
+  assert.equal((await l.status()).state, 'failed', 'and the next to ask hears it too');
+  assert.equal(fs.readFileSync(path.join(home, '.claude', '.credentials.json'), 'utf8'), '{"old":true}');
+  assert.equal(await wait(async () => (await l.status()).state === 'connected', 6000), true, 'later it says again what is on disk');
+});
+
+test('connecting again: a right code is not cut off while Claude exchanges it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, home } = login(t, s, { STUB_CLAUDE_SLOW: '1500', STUB_CLAUDE_ACCOUNT: 'new@acme.example' });
+  signedInAs(home, 'old@acme.example');
+  assert.equal((await l.start()).state, 'waiting-code');
+  assert.equal((await l.code(sentinel())).state, 'checking');
+  assert.deepEqual(await settled(l), { state: 'connected', account: 'new@acme.example' });
+  assert.doesNotMatch(fs.readFileSync(path.join(home, '.claude', '.credentials.json'), 'utf8'), /old/);
+  typedThenCleared(s.tmuxCalls());
+});
+
+test('a status asked while a new sign-in starts does not answer for it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, home } = login(t, s, { STUB_CLAUDE_STATUS_SLOW: '600' });
+  signedInAs(home, 'old@acme.example');
+  const [, started] = await Promise.all([l.status(), l.start()]);
+  assert.equal(started.state, 'waiting-code');
+  assert.equal((await l.status()).state, 'waiting-code');
+});
+
 test('a sign-in nobody brings a code to ends by itself, and its tmux server with it', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
   const s = scratch(t);
   const { l } = login(t, s, {}, { codeWaitMs: 400 });

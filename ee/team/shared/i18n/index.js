@@ -13,5 +13,5 @@ addWords({ en, es });
 
 export {
   CATALOGS, LANGS, LANG_NAMES, pickLang, normLang, setLangSource, lang, locale,
-  msg, isMsg, render, translate, t, worded, words,
+  msg, isMsg, render, translate, t, worded, words, addWords,
 } from '../../../../web/ui/i18n.js';

@@ -109,13 +109,29 @@ the machine, a passkey or the relay.
 After that, opening the app connects through the relay, and it asks for Face ID under the same
 rule as today: after 15 minutes without a request.
 
+**Without an invite.** Steps 1 and 2 are for whoever runs a relay or was invited to one. For everybody else,
+pressing **Connect a phone** is all there is: the machine joins the relay of `DEFAULT_RELAY` by itself (§5.1), and
+the sheet opens on that relay's QR, with "Use Tailscale instead" as a link under it. Nothing joins before that press,
+and `fleet-serve relay pair` is the same press in a terminal. The sheet says that it goes through us and what we see
+of it. When the relay has no room, it says so and leads to Tailscale.
+
+It is **off** until an app that reads the QR is in the stores. The switch is one line, `RELAY_BY_ITSELF` in
+`lib/relay/join-code.mjs`. `relay_self` in serve.json is one installation's own word: `true`, `false`, or the URL of a
+relay of its own, whose client page is then the first in `relay_client_origins`. A person's space on a Team server never
+joins by itself, whatever either of them says: it comes by its server's invite, and is held and taken off by the name in
+it. Before the line is turned on, the relay has to run this version with `relay-admin signup open`: an older one refuses
+such a machine, which the sheet can only call a failure.
+
 ## 4. Where it runs for the pilot
 
 **One process in the pilot box.** `ee/relay/server.mjs` runs as a systemd unit beside the Team
 server's, under its own user (`ghostfleet-relay`), with the installer's usual hardening, plus
 `MemoryMax=256M`, and with its data in `/var/lib/ghostfleet/relay` (0700). It listens on a
 loopback port (8791 unless that is taken). The box's Caddy sends `/relay/v1/*` there and
-everything else to the Team server, as now:
+everything else to the Team server, as now. The port belongs behind such a front and is never opened to the
+internet: the front reads whole requests before it passes one on and gives the relay the caller's address, and what an
+address is held to (§10) is worth nothing without it.
+
 
 ```
 <pilot-host> {
@@ -186,18 +202,38 @@ The machine dials `wss://<pilot-host>/relay/v1/machine` and keeps one WebSocket 
 An unknown id and a bad signature get the same answer on the wire, `unknown`, so a stranger
 cannot use the answer to learn which ids exist. The relay's own log keeps the real reason.
 `disabled` is said only after a signature that verifies: only the machine can learn it is
-disabled. A phone asking for an unknown, disabled or offline machine gets the same `offline`,
+disabled. So is `held`, for a machine that may not link for the moment and asks again every 5 seconds: a
+person's space whose lost phone has not been put out yet (docs/ghosts-team.md §5). A phone asking for an unknown, disabled or offline machine gets the same `offline`,
 and `last_seen` is given only for a machine that exists and is enabled.
 
 Joining is the same exchange with `join {v: 1, invite, link_pub, sig}` in place of `auth`. The
 relay checks the invite (stored as its sha256, one use, 24 hours). It stores `link_pub` under a
 new random 128-bit machine id with the invite's label, and answers with the id.
 
+**Without an invite**, it is `signup {v: 1, link_pub, sig}`. The message carries a key and a signature and nothing
+else: no name, no label, nothing about the computer. The id is not random here but the first 16 bytes of
+sha256(`"ghostfleet-relay-id/1" ‖ 0 ‖ link_pub`), so a machine that comes back is itself again and its phones find it.
+An id whose key was rotated is not given to the old key. The relay takes such machines only while `relay-admin signup
+open` is in force, which it is not by default, and within the numbers of §10. Every refusal is one answer,
+`no_room`; only the log has which number it was. A refused stranger makes the relay write nothing but that line.
+
+Such a place is lent. It is given back after 24 hours if no phone has used it, and after 60 days if nobody has seen
+it. "Used" is the machine's first answer to a phone, which it gives only to one that holds the QR's code or a paired
+key. A machine that lost its place asks for it again if it has phones, and is otherwise on no relay until the next
+press. `relay-admin signup close` ends the taking in one command, and those that joined stay. `signup clear` closes
+nothing: it removes those that no phone uses, and `clear --all` all of them. So `close` comes first, or a machine with a
+phone asks again and is back at once. Both, in that order, belong before an older relay is put in the place of this one:
+it knows nothing of this and would take such machines for invited ones. Invited machines are touched by none of it, and
+an invite gets in however full it is. What such a machine used this month stays counted when it leaves, since it can
+be back a moment later.
+
 Why this shape:
 
 - **A signature, not a shared secret.** The relay stores only public keys, so a copy of its
   database lets nobody sign in as any machine. The signed text includes the relay's URL, so a
-  signature made for one relay cannot be replayed at another.
+  signature made for one relay cannot be replayed at another. A relay that moves to a new address would
+  refuse every machine it has, with the right key, so it can be told the ones it had before
+  (`GFR_OLD_URLS`, `--old-url`): they stay good for the machines on its list, and nobody new joins at one.
 - **A WebSocket on 443.** It passes both Caddys unchanged, needs no port, and gets out through
   company proxies that allow HTTPS.
 - **The link key is not the identity key.** `link.key` only signs the machine in at the relay.
@@ -767,12 +803,16 @@ tag `connect-v*` and on nothing else.
   the machine's document into it once and hands it one `MessagePort`. A frame that loads again
   may have navigated, so every load after the handover is asked about over the port. The
   document that was handed over answers (`frame.js`, with the page's random nonce). A document
-  the frame navigated to has no port and cannot answer, and a load unanswered for 10 s is taken
+  the frame navigated to has no port and cannot answer, and a load unanswered for a minute is taken
   down. Until a load is answered the frame is hidden and inert, so a navigated frame is never
   seen or tapped while that wait runs. The two are never told apart by time. The frame's element fires its load only after the
   document's own load handlers have run, and the client boots in them. A grace of a second,
   from the handover and then from the document saying it had loaded, was outlasted twice on a
-  slow runner, and the page took its own frame down before the client drew anything.
+  slow runner, and the page took its own frame down before the client drew anything. The minute was ten seconds, and a phone
+  that is out of memory stands still for longer than that, then goes on. While the frame owes its first word, or that answer,
+  the page says after 25 s that it takes longer than usual (§11), and takes nothing down for it.
+  That needs a page that still runs: Chrome gives the frame a process of its own, and in WebKit (measured in a headless
+  26.5) the two share a thread, so a frame that is busy for 6 s holds the page's clock and its button for the same 6 s.
 
 **The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
 (set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,
@@ -996,7 +1036,40 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | buffered for a slow reader | 1 MB per stream, then the stream closes | the relay must not soak up memory on a shared host |
 | bandwidth per machine | 4 MB/s averaged over 10 s, bursts up to 16 MB | a 6 MB photo crosses in about 2 s |
 | transfer per machine | 20 GB a month, then streams refused until the 1st | another product shares the host's bandwidth |
+| bytes on their way and not taken, of all machines | 48 MB, then the socket with the most is cut | below |
+| sockets held back for their rate, of all machines | 16, then the one that spent the most is cut | below |
+| a socket that has shown no key and no id | 16 KB in all, 10 seconds | below |
+| one message | 64 KB, in 1024 pieces at most | a piece costs memory too |
+| connections of any kind | 4096, a request's header 8 KB | those that never ask for a socket hold memory too |
 | the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
+
+**What a socket holds is not only what the relay has queued.** Under it the kernel keeps up to 4 MB that the other end has
+not taken, and counts it as the service's memory. So the relay counts what has *arrived*: a ping with eight random
+bytes goes along every 64 KB, and what was sent before the last one answered has been taken. Browsers, the phone app
+and the machine's own client all answer pings by themselves. The sum is kept as it goes, and only when it is over the limit are
+the sockets looked at, to cut the one with the most. A frame that waits counts for 512 bytes more than it has. A socket held back for
+its rate holds what its sender had on the way, which is why there are few of those. And a closed socket keeps its
+bytes for minutes, so one that is over is reset, two seconds after its goodbye at the latest.
+
+**Before it has shown a key or an id**, a socket has nobody to answer for it, so what it may send has a small end: 16 KB
+in all, of any kind of frame. From then on its frames are paid for out of its machine's rate, pings too, and none counts for less than 64 bytes.
+
+**Machines that joined by themselves** (§5.1) may be anybody's, so each has less, and all of them together have a
+part of the relay and never the whole. With four phones each, a hundred of them could otherwise hold 500 of the 512 sockets.
+
+| limit | value | why |
+|---|---|---|
+| how many | 100, and 3 new ones a day from one network (/24, /48) | filling it takes 34 networks |
+| kept without a phone, and unseen | 24 hours, 60 days | a place nobody uses is somebody else's |
+| phone streams | 4 for one, 128 for all | |
+| transfer | 5 GB a month for one, 50 GB a day for all | an app that lies open takes 14 to 18 MB an hour |
+| bandwidth for all | 16 MB/s, bursts up to 64 MB; a frame counts for 512 bytes at least | a frame of one byte is work too |
+| bytes on their way and not taken, for all | 32 of the 48 MB above, then the one of them with the most is cut | a crowd of them never takes what the others have |
+| sockets held back for their rate, for all | 8 of the 16 above | the same |
+| sign-ins | 20 a minute for one | |
+
+The rest holds for every machine: new link keys, 3 a minute; a home's IPv6 addresses are one address, its /64; and a day
+of the log stops at 64 MB for the events a stranger can repeat, with one line that says so.
 
 **An address is not a person.** One server can hold a space for each of many people, and a mobile operator
 puts many behind one address. So a machine that has signed in does not count against its address any more:
@@ -1022,6 +1095,9 @@ is 14 full days old, so 15 day files can exist at once:
 - `stream`: the machine id, when it opened and closed, bytes in each direction, why it closed;
 - `limit`: which limit, and for which machine or address;
 - `admin`: the verb and the machine.
+
+A machine's count of bytes for the month goes with it when it is taken off the list. That of one that joined by itself
+(§5.1) stays until the month is over, for it can come back as itself at any time.
 
 Client addresses go into the log shortened to their network (/24 for IPv4, /48 for IPv6). The
 full address stays in memory, for the limits, and is never written. **Never logged:** a frame's
@@ -1054,6 +1130,7 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 | a machine's page opened a ninth stream | **Too many screens to vm are open.** This phone keeps at most eight open to one computer. Close one, then try again. | **Hay demasiadas pantallas abiertas con vm.** Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar. |
 | a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That screen was closed so it would not fill this phone. Open it again. | **vm envió más de lo que esta pantalla alcanzaba a mostrar.** Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo. |
 | the app's storage on this phone was cleared | **No computers are paired with this phone.** Scan the QR code on a computer to add it. | **Este teléfono no tiene ninguna computadora vinculada.** Escanea el código QR de una computadora para agregarla. |
+| vm's page has been handed over for 25 seconds and has not said a word | vm is taking longer than usual to open. You can wait, or go back to Computers and open it again. | vm está tardando más de lo normal en abrir. Puedes esperar, o volver a Computadoras y abrirla de nuevo. |
 | the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before this phone can connect to it. Update it on vm. | **vm necesita una versión más nueva de ghostfleet** para que este teléfono pueda conectarse. Actualízala en vm. |
 | 15 minutes without a request | Unlock with Face ID, as today. | Desbloquear con Face ID, como siempre. |
 | a destructive verb, when the tap on vm's page does not carry over to the bootstrap | vm asks for Face ID again before it does this. **Continue with Face ID** | vm pide Face ID otra vez antes de hacer esto. **Continuar con Face ID** |
@@ -1083,6 +1160,7 @@ On the machine, in `fleet-serve relay status` and `serve.log`:
 | a network attacker between the phone or the machine and the relay | see less than the relay does: TLS, and Noise inside it | anything the relay cannot |
 | a stranger who knows a machine id (from a screenshot of a used QR, say) | make the machine fail up to 20 handshakes a minute | pair (the code is spent), connect, or learn anything |
 | another machine enrolled at the relay | the same as a stranger, and share the relay's capacity within per-machine caps | reach another machine's streams |
+| somebody with many addresses and no phone, while `signup` is open | take all 100 places from 34 networks, for 24 hours, or for longer with phones of their own; then no new machine joins by itself until one is free or the owner runs `signup clear`. Use the relay as a pipe between two machines of their own, within the caps. With 32 addresses, with or without `signup`, hold every socket with ones that say nothing, and then no new phone gets in, and no machine that comes back | take a place from a machine with an invite, or cut the line it has; make the relay end, or write its list or its log without end; learn whether a key or an id is known |
 | a copy of the relay's database | read labels and link public keys | sign in as any machine, or reach any phone |
 | a stolen `link.key` | take that machine's place at the relay and knock it offline; the machine's log shows it | read anything, or pass as the machine to a phone, which needs `noise.key` |
 | someone holding `<client-host>` or the release channel | serve a bootstrap that uses the phone's keys and asks for Face ID, and so act as the person | — this is the remaining trust root (§7); option E removes it |
@@ -1106,7 +1184,8 @@ Proposed for phase 2:
 | the bootstrap, its service worker and its manifest | `web/relay/` | MIT |
 | the UI's bridge transport | `web/api.js` | MIT |
 | the relay: sign-in, routing, limits, the log | `ee/relay/server.mjs` | Team |
-| `relay-admin invite`, `list`, `disable`, `enable`, `remove`, `caps` | `ee/relay/admin.mjs` | Team |
+| `relay-admin invite`, `list`, `disable`, `enable`, `remove`, `caps`, `signup` | `ee/relay/admin.mjs` | Team |
+| the relay's second door: a person's space is put on the relay, held or taken off by the Team server on the same VM, over a unix socket | `ee/relay/door.mjs` | Team |
 | `install --relay`: the unit and the Caddy route | `ee/install/` | Team |
 
 The split follows the design. Everything that holds a key or decides anything is in the core.
@@ -1130,8 +1209,8 @@ should be decided now rather than discovered later:
 
 In the pilot:
 
-- **Only machines the owner enrols with `relay-admin invite`.** The relay has no sign-up route at
-  all: `join` accepts only an unused invite.
+- **Only machines the owner enrols with `relay-admin invite`**, until `relay-admin signup open` lets machines join by
+  themselves (§5.1), which no relay does by default.
 - **Phone to machine.** One phone may pair several machines. The bootstrap lists them, and each
   runs in its own frame.
 - **The Tailscale route, unchanged, beside it.**

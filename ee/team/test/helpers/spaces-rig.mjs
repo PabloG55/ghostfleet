@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,23 @@ const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 
 // `preload: false` runs the REAL spaces.mjs, which then talks to whatever provisioner socket `env`
 // names (GFW_PROVISIONER_SOCKET, GFW_PROVISIONER_TOKEN_FILE): the relay's own end-to-end rows.
+// What a row leaves is taken away backwards: what was opened last goes first, and one step that fails does
+// not keep the others from running. node runs `t.after` in the order it was written, and stops at the first
+// that throws. A folder was removed while a server that came later still wrote into it, so that server's
+// door stayed open, and a file with one red row in it never ended.
+const ends = new WeakMap();
+export function atEnd(t, step) {
+  if (!ends.has(t)) {
+    const steps = []; ends.set(t, steps);
+    t.after(async () => {
+      let bad = null;
+      while (steps.length) { try { await steps.pop()(); } catch (e) { bad ||= e; } }
+      if (bad) throw bad;
+    });
+  }
+  ends.get(t).push(step);
+}
+
 export async function spacesServer(t, { origin = 'https://ghosts.acme.example', env = {}, root: given = null, preload = true } = {}) {
   const root = given || fs.mkdtempSync(path.join(os.tmpdir(), 'gfw-spaces-'));
   const data = path.join(root, 'data'), home = path.join(root, 'home');
@@ -29,7 +47,7 @@ export async function spacesServer(t, { origin = 'https://ghosts.acme.example', 
   const child = spawn(process.execPath, ['--import', here('./port-preload.mjs'), ...(preload ? ['--import', here('./spaces-preload.mjs')] : []), here('../../server/index.mjs'), '--port', '0'],
     { env: baseEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', d => { log += d; }); child.stderr.on('data', d => { log += d; });
-  t.after(async () => {
+  atEnd(t, async () => {
     if (child.exitCode === null && child.signalCode === null) { const ended = once(child, 'exit'); child.kill('SIGTERM'); await ended; }
     if (!given) fs.rmSync(root, { recursive: true, force: true });
   });
@@ -94,6 +112,17 @@ export async function spacesServer(t, { origin = 'https://ghosts.acme.example', 
   const activity = () => { try { return fs.readFileSync(path.join(data, 'real', 'activity.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
   return { root, data, dir: path.join(data, 'real'), home, port, call, cli, join, signIn, firstAdmin, invite, tokenOf, spaces, activity, answers,
     advance: (ms) => fs.writeFileSync(clock, String(ms)), log: () => log, clearSpaces: () => fs.writeFileSync(spacesLog, ''), child };
+}
+
+// A server with seats to spare: a key signed by a pair made here, with the public half swapped into
+// the server and the console (license-preload.mjs). Without it the free 2 would end every row.
+export async function seated(t, { env = {}, seats = 50, ...rest } = {}) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519', { privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const bytes = Buffer.from(JSON.stringify({ v: 1, id: 'acme-hosted', org: 'acme', seats, issued: '2026-01-01', expires: '2999-01-01' }));
+  const preload = fileURLToPath(new URL('./license-preload.mjs', import.meta.url));
+  const s = await spacesServer(t, { env: { TEST_LICENSE_PUBLIC_KEY: publicKey, NODE_OPTIONS: `--import ${preload}`, ...env }, ...rest });
+  fs.writeFileSync(path.join(s.dir, 'license.json'), JSON.stringify({ key: `gft1.${bytes.toString('base64url')}.${crypto.sign(null, bytes, privateKey).toString('base64url')}` }), { mode: 0o600 });
+  return s;
 }
 
 // Every file under `dir`, as bytes: for scans that must find nothing.

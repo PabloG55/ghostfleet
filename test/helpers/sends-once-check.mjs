@@ -24,7 +24,7 @@ import http from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, opensWith } from '../../lib/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const opt = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
@@ -143,8 +143,7 @@ const task = (id, over) => ({ id, at: now() - 60, from: now() - 60, title: id, t
 const init = (keep) => `(() => {
   try {
     sessionStorage.setItem('gf.session:' + location.origin, JSON.stringify({ t: 'sends-once-token', exp: Date.now() / 1000 + 3600 }));
-    if (!localStorage.getItem('sends-once')) { localStorage.setItem('sends-once', '1');
-      for (const [k, v] of Object.entries(${JSON.stringify(keep)})) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }
+    ${opensWith(keep)}
   } catch {}
   // WHAT A RED ROW NEEDS TO SAY WHY (why, below): where each press landed and what was drawn there, what the row of the
   // request showed and when, what was written to the list, and whether the page draws at all.

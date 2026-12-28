@@ -12,20 +12,24 @@ import fs from 'node:fs';
 import * as nodeModule from 'node:module';
 
 const FAKE = new URL('./spaces-fake.mjs', import.meta.url).href;
-const isSpaces = (specifier, parent) => specifier === './spaces.mjs' && String(parent || '').endsWith('/ee/team/server/index.mjs');
+const FAST = new URL('./app-door-fast.mjs', import.meta.url).href;
+// → the file to load instead, or null. (people.mjs's app-door.mjs: the same one, with short waits.)
+const swapFor = (specifier, parent, FAKE, FAST) => (specifier === './spaces.mjs' && String(parent || '').endsWith('/ee/team/server/index.mjs') ? FAKE
+  : specifier === './app-door.mjs' && String(parent || '').endsWith('/ee/team/server/people.mjs') ? FAST : null);
 
 if (process.env.TEST_SPACES_REAL === '1') {
   // nothing to swap
 } else if (typeof nodeModule.registerHooks === 'function') {
   nodeModule.registerHooks({
     resolve(specifier, context, next) {
-      return isSpaces(specifier, context.parentURL) ? { url: FAKE, format: 'module', shortCircuit: true } : next(specifier, context);
+      const url = swapFor(specifier, context.parentURL, FAKE, FAST);
+      return url ? { url, format: 'module', shortCircuit: true } : next(specifier, context);
     },
   });
 } else {
   const hooks = `export async function resolve(specifier, context, next) {
-    if (!(${isSpaces.toString()})(specifier, context.parentURL)) return next(specifier, context);
-    return { url: ${JSON.stringify(FAKE)}, format: 'module', shortCircuit: true };
+    const url = (${swapFor.toString()})(specifier, context.parentURL, ${JSON.stringify(FAKE)}, ${JSON.stringify(FAST)});
+    return url ? { url, format: 'module', shortCircuit: true } : next(specifier, context);
   }`;
   nodeModule.register(`data:text/javascript,${encodeURIComponent(hooks)}`);
 }

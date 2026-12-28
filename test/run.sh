@@ -281,7 +281,7 @@ group() { fresh_starts; GROUP="$1"; case "$GROUP" in *"$FILTER"*) printf '\n%s%s
 # failing, and that is a red row wherever it happens, including at sites nobody has
 # thought about yet. The list is phrases rather than exact strings because most of these
 # read "git or tmux missing" and the useful half is the last word.
-SKIP_ENV='missing|not available|not installed|no chrome|no claude|no node_modules|no vite.config|no jq|web/ not present|logind refuses|cannot commit|no caffeinate|read a 000 dir|neither pnpm nor npm'
+SKIP_ENV='missing|not available|not installed|no ffmpeg|no chrome|no claude|no node_modules|no vite.config|no jq|web/ not present|logind refuses|cannot commit|no caffeinate|read a 000 dir|neither pnpm nor npm'
 skip()  { case "$GROUP" in *"$FILTER"*) ;; *) return 0 ;; esac
           if grep -qE "$SKIP_ENV" <<< "$2"; then
             SKIP=$((SKIP+1)); printf '  %s○%s %s %s(%s)%s\n' "$Y" "$N" "$1" "$D" "$2" "$N"
@@ -330,6 +330,14 @@ is()    { case "$GROUP" in *"$FILTER"*) ;; *) return 0 ;; esac
           if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # grep -c, but never let a non-match kill the run under pipefail
 matches() { grep -cE -- "$1" "$2" 2>/dev/null || true; }
+# What is red in a run inside this one, from its log on stdin; nothing when nothing is. "1 failed"
+# of a run whose output is thrown away sends the reader to do it all again by hand. A row is ✘ with
+# its two lines, and the checks after the last group are ✗ with theirs, of which the first is enough.
+nested_reds() { sed 's/\x1b\[[0-9;]*m//g' | awk '
+    /^  ✘ / { row = $0; sub(/^ +/, "", row); left = 2; out = out "; red inside: " row; next }
+    /^✗ / { left = 1; out = out "; red inside: " $0; next }
+    left > 0 && /^ +[^ ]/ { gsub(/  +/, " "); out = out $0; left-- }
+    END { printf "%s", out }'; }
 # A UTILITY, NOT ONE GROUP'S FIXTURE. This lived between two groups further down, which
 # made it part of no group at all: a filtered run that kept the group that calls it lost
 # the definition and reported `free_port: command not found` as two red rows about ports.
@@ -418,6 +426,10 @@ pane_has() {                       # <socket> <pattern> [target]
 # the send-keys after it. 3.7b exits too quickly to be caught, so only that leg shows it. A server
 # is gone once a new client cannot reach it at all, which is the case where `new-session` starts a
 # fresh one instead. `command`, because one group defines a tmux() function of its own.
+#   WHICH KILL NEEDS IT: one of a server that is ALIVE, with the new-session right behind it. Measured on
+# 3.4, 450 rounds each, three loops side by side: 30 lost, and none after tmux_gone. A file command or two
+# in between lost none, and nor did a second kill-server (a function that kills as it ends and as it
+# begins), so the forty-odd places of those two kinds are left with the bare kill.
 tmux_down() {                      # <socket>: true once no server answers on it
   local e
   e="$(command tmux -u -L "$1" list-sessions 2>&1 >/dev/null)"
@@ -577,6 +589,14 @@ CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
 # looks at the space there is (lib/disk.mjs), so on a machine that is short of it every group that
 # spawns would be red for a reason of the machine's. The disk's own group sets its own number.
 CLAUDE_FLEET_DISK_FREE=500000000000; export CLAUDE_FLEET_DISK_FREE
+
+# NOR GITHUB, NOR npm. Every page a browser check opens on the real server asks it whether there is an update
+# (fleet-serve /api/update). That is `git fetch` from the origin of the checkout the suite runs in, or npm's registry
+# where the copy is no clone; and it is asked only on `main` and `staging`, so a pull request's run never did it and the
+# push after it did, once a page. One fetch that hung outlived its server and was a red line, "this run left processes
+# running", in a group about something else. git speaks to files and to nothing else from here on, and the registry is an
+# address where nobody listens: both answer "no" at once, as they would offline. A group that wants a registry sets its own.
+GIT_ALLOW_PROTOCOL=file; GHOSTFLEET_NPM_REGISTRY=http://127.0.0.1:9; export GIT_ALLOW_PROTOCOL GHOSTFLEET_NPM_REGISTRY
 
 # THE SUITE NEVER REACHES THE REAL `claude` ON THE MACHINE RUNNING IT. CI has none, so the app's
 # own question — `claude auth status --json`, run by lib/ghosts.mjs claudeAccount() — dies with
@@ -1035,6 +1055,7 @@ group "a skip may only blame the environment"
 for r in "tmux not available" "git or tmux missing" "node missing" "jq is not installed" \
          "no chrome to measure in" "no claude binary to drive" "no vite.config.mjs" \
          "no node_modules — run: npm install" "web/ not present" \
+         "no ffmpeg or afconvert, or no ffprobe or afinfo" \
          "logind refuses to inhibit on this box — no login session"; do
   is "the machine: $r" "yes" "$(grep -qE "$SKIP_ENV" <<< "$r" && echo yes || echo no)"
 done
@@ -1043,6 +1064,12 @@ for r in "no detector declared" "server did not come up: nothing in the log" \
          "the daemon never got as far as arming one"; do
   is "the subject: $r" "no" "$(grep -qE "$SKIP_ENV" <<< "$r" && echo yes || echo no)"
 done
+# A RED ROW OF A RUN INSIDE THIS ONE is told by its name, and a green one tells nothing.
+is "a run inside this one: its red row is named" "; red inside: ✘ the port is free expected: 1 got: 0" \
+   "$(printf 'a group\n  \033[32m✔\033[0m fine\n  \033[31m✘\033[0m the port is free\n     expected: 1\n     got:      0\n1 passed  1 failed\n' | nested_reds)"
+is "...and so is a check after its last group" "; red inside: ✗ this run left processes running: 77 sleep 60" \
+   "$(printf '3 passed\n\n\033[31m✗ this run left processes running:\033[0m\n    77 sleep 60\n    78 sleep 60\n' | nested_reds)"
+is "...and a green one adds nothing" "" "$(printf 'a group\n  ✔ fine\n     got:      0\n1 passed  0 failed\n' | nested_reds)"
 
 # ── the shards are the suite ─────────────────────────────────────────────────
 # CI runs this file as N slices per platform (`--shard i/N`), and a slice that quietly lost a
@@ -1196,9 +1223,9 @@ if command -v node >/dev/null 2>&1; then
   is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
   # ...and the two selections that go through the extract, which inherits it, still run.
   shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
-  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)"
+  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnamed")"
   shnone="$(shv "$ROOT/test/run.sh" --shard 5000/5000)"; shrc=$?
-  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnone")"
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
@@ -2903,6 +2930,25 @@ else
   is "...nor the same port on another bind" "fleet-serve" "$(fp --next 2>&1)"
   kill "$PH_PID" 2>/dev/null; wait "$PH_PID" 2>/dev/null
 fi
+
+# ── a machine with neither lsof nor ss: /proc answers, and nothing at all is not "no" ──
+# Only the tools fleet-phone needs on PATH, and a made-up /proc in which 127.0.0.1:5173 listens.
+mkdir -p "$PT/only" "$PT/proc/net"
+for t in bash node grep sed readlink dirname head cat; do ln -sf "$(command -v "$t")" "$PT/only/$t"; done
+printf '%s\n' '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode' \
+  '   0: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5151 1 0 100 0 0 10 0' > "$PT/proc/net/tcp"
+fpbare() { env HOME="$PT" PATH="$PT/only" CLAUDE_FLEET_LSOF=no-such-lsof CLAUDE_FLEET_PROC="$1" "$ROOT/bin/fleet-phone" "${@:2}" 2>&1; }
+fpcfg() { printf '{"bind":"%s","port":%s,"rp_id":"localhost","origins":["http://localhost:%s"],"clients":[{"id":"phone","creds":[{"id":"a"}],"push":[{"endpoint":"https://push.example/x"}]}]}\n' "$1" "$2" "$2" > "$PT/.config/ghostfleet/serve.json"; }
+fpcfg 127.0.0.1 5173
+is "no lsof, no ss: /proc shows the daemon, and nothing is left to do" "" "$(fpbare "$PT/proc" --next)"
+is "...and the report says it listens"  "1" "$(grep -c 'the daemon is listening' <<<"$(fpbare "$PT/proc")" || true)"
+fpcfg 127.0.0.1 5174
+is "...another port is not it"          "fleet-serve" "$(fpbare "$PT/proc" --next)"
+fpcfg 100.64.0.9 5173
+is "...nor the same port on another bind, there either" "fleet-serve" "$(fpbare "$PT/proc" --next)"
+is "...which reads as not running"      "1" "$(grep -c 'the daemon is not running' <<<"$(fpbare "$PT/proc")" || true)"
+is "with nothing to ask it says so, and not that the daemon is down" "1:0" \
+   "$(grep -c 'whether the daemon is running could not be checked' <<<"$(fpbare "$PT/no-proc")" || true):$(grep -c 'the daemon is not running' <<<"$(fpbare "$PT/no-proc")" || true)"
 
 # A broken config must leave it able to report, not take it down — this is the command you
 # run BECAUSE the phone is not working.
@@ -5758,6 +5804,14 @@ if command -v jq >/dev/null 2>&1; then
   # because a PR's affected plan does not run this sweep for a new file. A comment may name the form.
   is "no jq 1.8-only ')?.field' in shell code"        "" \
      "$(git -C "$ROOT" grep -nE '\)\?\.[A-Za-z_]' -- bin hooks lib scripts ':!*.mjs' ':!*.js' ':!*.swift' ':!*.cs' 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*#' || true)"
+  # AND A NAME THAT jq 1.6 HAS FOR ITSELF. `... as $end` is a name since jq 1.7; 1.6 (Debian 12, and so the
+  # image of a person's space) refuses the whole program. The reader above had one: there, no conversation
+  # was ever shown, and every machine that ran these rows had a newer jq. So the programs are looked at, and
+  # not only run. The second row is the same look at a line that has one, or the first proves nothing.
+  jqnames='(as |--(arg|argjson|slurpfile|rawfile) +)\$?(__loc__|and|as|catch|def|elif|else|end|foreach|if|import|include|label|module|or|reduce|then|try)([^A-Za-z0-9_]|$)'
+  is "no name in a jq program is one of jq's own words" "" \
+     "$(git -C "$ROOT" grep -nE "$jqnames" -- bin hooks lib mcp scripts install.sh ee ':!*.md' 2>/dev/null | grep -E 'as \$|--(arg|argjson|slurpfile|rawfile) ' | grep -vE ':[0-9]+:[[:space:]]*(#|//)' || true)"
+  is "...and such a name is seen" "3" "$(grep -cE "$jqnames" <<< "$(printf '%s\n' '| length as $end' 'jq --arg end 1' '. as $if | .' '. as $ending | .')")"
   rm -rf "${MR:?}"
 else
   skip "the phone's chat shows only what the owner wrote" "jq missing"
@@ -10965,6 +11019,14 @@ fi
 # answerRefusal: a menu that did not move to it, or any other refusal) is said in the card, in the
 # page's words, with both answers back and nothing in the card moved. Watched red on staging's
 # client given this checkout's api.js (12): fleet-answer's English sentence, in a toast.
+# Claude's own warning stands whole under the app's words, and a ghost's card says what a No does. In a person's
+# space on a Team server it says three things more, each asked of the guard itself as a new ghost has it. Watched
+# red with the warning not sent (4), with a space's words on any ghost (6), with the guard letting a new site
+# through (1), and with the two answers one under the other, where the second is off a 360 px screen (1).
+# What a Yes makes the person answer for stands above Claude's words in the app's own, not dim, and the card ends
+# where its words end: the note about a No and the line about an answer that did not go in share one room. Red with
+# that line dim (18), with the two one under the other (12), with a ghost the demo called ready behind the card (12),
+# and with the line left below the edge of a card taller than the screen (1).
 group "Claude's bypass consent as the app draws it from the demo data: sheet or modal, its words, equal answers"
 BCC_D="$(mktemp -d "$TEST_RUNS.$$.bypasscard.XXXXXX")"
 node "$ROOT/test/helpers/bypass-card-check.mjs" "$ROOT/web" > "$BCC_D/rows" 2> "$BCC_D/err"; rc=$?
@@ -10973,7 +11035,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 243)" "yes" "$([ "${bcc_n:-0}" -ge 243 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 430)" "yes" "$([ "${bcc_n:-0}" -ge 430 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
@@ -11187,6 +11249,10 @@ JS
   let_by=""; over=""; mk_n=0
   for k in BTab btab S-BTab M-BTab C-x c-x C-X ^X ^x C-S-x S-C-x M-C-x 0x18 Tab C-i Enter Escape Up Down Space BSpace x X M-x 1 y 0x78 C-c C-o C-r C-z F1 BackTab C-Tab; do
     tmux -L cf-modekey send-keys -t w1 "$k"; b="$(mk_got)"; want=sent
+    # NOTHING CAME: is the key slow, or has this tmux no bytes for it (3.3a's C-Tab)? A q sent after it
+    # arrives after it. The q alone means the key is nothing at all, and so neither of the two; no q
+    # means nobody is reading, which stays "no bytes" and a red row.
+    if [ -z "$b" ]; then tmux -L cf-modekey send-keys -t w1 q; b="$(mk_got)"; [ "$b" = 71 ] && b=none || b="${b%71}"; fi
     case "$b" in "") want="no bytes" ;; *18*|*1b5b5a*) want=refused ;; esac
     said="$(mk_is --key "$k")"; mk_n=$((mk_n+1))
     case "$want:$said" in
@@ -13399,13 +13465,11 @@ if command -v git >/dev/null 2>&1; then
   # ...AND THE CONTRACT IS ONE ARGUMENT, whole. Length compared against the source, so a
   # truncation cannot hide: the broken version delivered 673 of 3589 characters and every
   # clause still grepped fine out of the argv dump.
-  is "...and it arrives whole, not truncated" "$(python3 - <<'PYX'
-import io,re
-s=io.open("bin/claude-here",encoding="utf-8").read()
-m=re.search(r"CONTRACT=\(--append-system-prompt '(.*?)'\) ;;", s, re.S)
-print(len(m.group(1)) if m else 0)
-PYX
-)" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
+  # Counted in node, which the suite needs anyway: python3 is not on every Linux.
+  OCLEN="$(node -e '
+    const m = require("fs").readFileSync(process.argv[1], "utf8").match(/CONTRACT=\(--append-system-prompt \x27([^]*?)\x27\) ;;/);
+    console.log(m ? Buffer.byteLength(m[1]) : "no contract in the source");' "$ROOT/bin/claude-here" 2>&1 | head -1)"
+  is "...and it arrives whole, not truncated" "$OCLEN" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
   is "...and it is about OBSERVING"           "1" "$(contracthas 'state what you OBSERVED')"
   is "...and it names the test-suite trap"    "1" "$(contracthas 'not observing the thing you changed')"
   # The two boundaries the tools enforce, said where every session reads them first, so a
@@ -13543,13 +13607,6 @@ PYX
   # here and not the server the suite itself may be running under.
   RGC="$OC/rgfleet"; mkdir -p "$RGC"
   rgch() { ch TMUX= CLAUDE_FLEET_SOCK=cf-x CLAUDE_FLEET_DIR="$RGC" CLAUDE_FLEET_SLOT="${1:-w1}" "${@:2}"; }
-  OCLEN="$(python3 - <<'PYX'
-import io,re
-s=io.open("bin/claude-here",encoding="utf-8").read()
-m=re.search(r"CONTRACT=\(--append-system-prompt '(.*?)'\) ;;", s, re.S)
-print(len(m.group(1)) if m else 0)
-PYX
-)"
   rgch
   is "review gate off: no clause"             "0" "$(contracthas 'REVIEW GATE')"
   is "...and the contract is the source text, to the byte" "$OCLEN" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
@@ -15140,7 +15197,7 @@ if command -v tmux >/dev/null 2>&1; then
   # THE DIGEST IS THE FIELD THE WHOLE LOG TURNS ON, and it is written by whichever of two
   # tools the host has. An empty one would look like a logged dispatch and answer nothing,
   # so assert its shape, that different bodies differ, and that one body is stable.
-  is "...the digest is 12 hex"             "3" "$(awk -F'\t' '$4 ~ /^[0-9a-f]{12}$/' "$SNLOG" 2>/dev/null | grep -c . || true)"
+  is "...the digest is 12 hex"             "3" "$(awk -F'\t' 'length($4) == 12 && $4 ~ /^[0-9a-f]+$/' "$SNLOG" 2>/dev/null | grep -c . || true)"
   is "...and three bodies gave 3 digests"  "3" "$(awk -F'\t' '{print $4}' "$SNLOG" 2>/dev/null | sort -u | grep -c . || true)"
   SND "the"
   is "...and the same body repeats one"    "2" "$(awk -F'\t' '$3==3 {print $4}' "$SNLOG" 2>/dev/null | sort | uniq -c | awk '{print $1}' | head -1)"
@@ -15391,6 +15448,8 @@ fi
 # exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
 # GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
 # Chrome processes on its profile, and the profile still there.
+# A PROCESS THAT OUTLIVES ITS CHROME (its crash handler, which has its stderr) held the caller of close()
+# for up to three minutes after its last row. WATCHED GOING RED with that pipe left open: 24 s.
 # A CHROME THAT NEVER ANSWERS ITS FIRST PAGE is started again, once, and said (lib/browser.mjs
 # launch(), which has the numbers: eight macOS shards red over it in two weeks). A stand-in Chrome that
 # goes silent at a named call makes the state on demand. WATCHED GOING RED: on the library without
@@ -15405,7 +15464,7 @@ if command -v node >/dev/null 2>&1; then
     skip "a stalled browser" "no chrome"
   else
     is "browser-stall ran"              "0" "$bstrc"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 23 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 24 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$BST/out"
   fi
   # ...and the suite prints it: every group that swallows its helper's stderr would swallow this too.
@@ -18880,7 +18939,7 @@ elif command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command
   is "the nested run ran its groups"                  "1" \
      "$([ "$(grep -cE '^[0-9]+ passed' "$SN/nested.log" || true)" -ge 1 ] && echo 1 || echo 0)"
   is "...and they pass with a fleet calling them"     " 0 failed" \
-     "$(grep -oE ' [0-9]+ failed' <<< "$(sed 's/\x1b\[[0-9;]*m//g' "$SN/nested.log")" | tail -1)"
+     "$(grep -oE ' [0-9]+ failed' <<< "$(sed 's/\x1b\[[0-9;]*m//g' "$SN/nested.log")" | tail -1)$(nested_reds < "$SN/nested.log")"
   is "...and the caller's home and fleet dir hold only what the caller put there" "$snbefore" \
      "$(cd "$SNH" && find . -type f | sort)"
   tmux -L cf-acme-api kill-server 2>/dev/null; rm -rf "${SN:?}"
@@ -21077,10 +21136,17 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   tmux -L cfgkin kill-server 2>/dev/null; tmux -L cfgkout kill-server 2>/dev/null
   tmux -L cfgkin new-session -d -s master -c "$GK/main" 'sleep 90' 2>/dev/null
   tmux -L cfgkin new-session -d -s api-2  -c "$GK/api-2" 'sleep 90' 2>/dev/null
-  gkey() {                      # $1 = key -> the choice the grid printed
-    rm -f "$GK/choice"; tmux -L cfgkout kill-server 2>/dev/null
+  # A SCREEN OF ITS OWN FOR EACH KEY, once the one before it is gone (tmux_gone says why): the row with
+  # no editor leaves its grid up, and ^X after it was "the grid drew nothing in 8s" in 2 of 5 runs on tmux
+  # 3.4, where the new session had never started. One that does not start says that, in tmux's own words.
+  gscreen() {                   # -> nothing, or why there is no screen to press a key in
+    rm -f "$GK/choice"; tmux_gone cfgkout || { printf 'the screen before it did not go in 10s\n'; return; }
     tmux -L cfgkout new-session -d -x 200 -y 50 \
-      "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2>/dev/null
+      "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2> "$GK/why" \
+      || printf 'no screen for the grid: %s\n' "$(head -1 "$GK/why")"
+  }
+  gkey() {                      # $1 = key -> the choice the grid printed
+    local no; no="$(gscreen)"; [ -z "$no" ] || { printf '%s\n' "$no"; return; }
     # DRAWN, not slept at: a key sent before the grid is up goes to the SHELL, and the
     # next one lands on a screen nobody expected. `api-2` is a row only the real grid
     # draws, so this cannot be satisfied by an empty pane or a dead server.
@@ -21105,7 +21171,18 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   # really creates, the grid attaches to a session that does not exist
   is "...and that session exists"   "1" \
      "$(tmux -L cfgkin has-session -t '=_term-api-2' 2>/dev/null && echo 1 || echo 0)"
-  is "^N asks to attach an editor"  "attach|_edit-api-2" "$(gkey C-n)"
+  # An editor of the row's own: which one this machine has, or whether it has one, is not the question.
+  printf '#!/bin/sh\nexec sleep 60\n' > "$GK/ed"; chmod +x "$GK/ed"
+  is "^N asks to attach an editor"  "attach|_edit-api-2" "$(CLAUDE_FLEET_EDITOR="$GK/ed" gkey C-n)"
+  # WITHOUT ONE THE KEY SAYS WHY. fleet-tab puts its reason on a tmux status line, and this screen has
+  # none: ^N did nothing at all, on a machine whose first-run hint is long gone.
+  tmux -L cfgkin kill-session -t '=_edit-api-2' 2>/dev/null
+  noscreen="$(CLAUDE_FLEET_EDITOR=noed gscreen)"
+  wait_for 8 "the grid to draw its rows" 'pane_has cfgkout "api-2"' || true
+  tmux -L cfgkout send-keys C-n 2>/dev/null
+  wait_for 8 "the reason" 'pane_has cfgkout "noed"' || true
+  is "...and with no editor it stays, and names what is missing and the way out" "1:0" \
+     "${noscreen:+$noscreen; }$(grep -c "no 'noed' for ^N — re-run the installer, or set CLAUDE_FLEET_EDITOR" <<< "$(tmux -u -L cfgkout capture-pane -p 2>/dev/null)" || true):$(wc -c < "$GK/choice" | tr -d ' ')"
   is "^X is the stack"              "stack" "$(gkey C-x)"
   is "...and plain t still is too"  "stack" "$(gkey t)"
   tmux -L cfgkout kill-server 2>/dev/null; tmux -L cfgkin kill-server 2>/dev/null; rm -rf "$GK"
@@ -21384,11 +21461,15 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   # `ch > ' '`, which drops spaces — copy that filter here and a folder with a space in it
   # can be typed and never reached, which is a bug you only find on somebody else's machine.
   mkdir -p "$FP/my repos/acme-api"; : > "$FP/notadir"
+  # The browser drawn, or a red row: the rows after a start do not run without it, and only the first
+  # start of the four had an `else` to say so.
   fpstart() {
-    rm -f "$FP/choice"; tmux -L cffp kill-server 2>/dev/null
+    rm -f "$FP/choice"; tmux_gone cffp
     tmux -L cffp new-session -d -x 200 -y 40 \
-      "cd '$FP' && HOME='$FP' node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FP/choice' 2>/dev/null" 2>/dev/null
-    wait_for 8 "the folder browser to draw" 'pane_has cffp "pick a root folder"'
+      "cd '$FP' && HOME='$FP' node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FP/choice' 2>/dev/null" 2> "$FP/why" \
+      || { bad "the folder browser draws" "a screen" "no session for it: $(head -1 "$FP/why")"; return 1; }
+    wait_for 8 "the folder browser to draw" 'pane_has cffp "pick a root folder"' \
+      || { bad "the folder browser draws" "a screen" "nothing in 8s"; return 1; }
   }
   fptype() {   # open the path box and submit $1
     tmux -L cffp send-keys '/' 2>/dev/null
@@ -21411,8 +21492,6 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     # nowhere.
     is "a typed ~ path with a space lands, and s picks it" "newproject|$FP/my repos/acme-api" \
        "$(tr '\037' '|' < "$FP/choice" 2>/dev/null)"
-  else
-    bad "the folder browser draws" "a screen" "nothing in 8s"
   fi
   # BOTH WAYS OF BEING WRONG, and they are different places to look: a typo, versus a path
   # that is right about the repo and one level too deep. One message for both teaches
@@ -21456,11 +21535,14 @@ group "the folder browser filters and makes a folder (real TUI)"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   FB="$(cd "$(mktemp -d "$TEST_RUNS.$$.fb.XXXXXX")" && pwd -P)"
   mkdir -p "$FB/acme-api" "$FB/acme-web" "$FB/billing-svc" "$FB/toolbox" "$FB/scratch"
+  # As fpstart above: drawn, or a red row that says why none of the rows after it ran.
   fbstart() {
-    rm -f "$FB/choice"; tmux -L cffb kill-server 2>/dev/null
+    rm -f "$FB/choice"; tmux_gone cffb
     tmux -L cffb new-session -d -x 160 -y 40 \
-      "cd '$FB' && HOME='$FB' GIT_CONFIG_GLOBAL=/dev/null node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FB/choice' 2>/dev/null" 2>/dev/null
-    wait_for 8 "the folder browser to draw" 'pane_has cffb "pick a root folder"'
+      "cd '$FB' && HOME='$FB' GIT_CONFIG_GLOBAL=/dev/null node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FB/choice' 2>/dev/null" 2> "$FB/why" \
+      || { bad "the folder browser draws" "a screen" "no session for it: $(head -1 "$FB/why")"; return 1; }
+    wait_for 8 "the folder browser to draw" 'pane_has cffb "pick a root folder"' \
+      || { bad "the folder browser draws" "a screen" "nothing in 8s"; return 1; }
   }
   fbscreen() { tmux -L cffb capture-pane -p 2>/dev/null; }
   if fbstart; then
@@ -21476,8 +21558,6 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
     tmux -L cffb send-keys 's' 2>/dev/null
     wait_for 5 "the browser to answer" '[ -s "$FB/choice" ]'
     is "filter: ↓ ⏎ opens the second match, s picks it"     "newproject|$FB/acme-web" "$(tr '\037' '|' < "$FB/choice" 2>/dev/null)"
-  else
-    bad "the folder browser draws" "a screen" "nothing in 8s"
   fi
   if fbstart; then
     tmux -L cffb send-keys '/' 2>/dev/null; wait_for 5 "the filter box" 'pane_has cffb "type or paste"'
@@ -25269,7 +25349,7 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "...naming the session standing there"              "1" "$(printf '%s' "$out" | grep -c "session 'w1'" || true)"
   is "...and no second session was started"              "1" "$(tmux -L cflive list-sessions -F '#{session_name}' 2>/dev/null | grep -c . || true)"
   # the other direction: the same worktree, once nobody is in it, is reused as before
-  tmux -L cflive kill-server 2>/dev/null; tmux -L cflive new-session -d -s keep 'sleep 60' 2>/dev/null
+  tmux_gone cflive; tmux -L cflive new-session -d -s keep 'sleep 60' 2>/dev/null
   out="$(lvspawn w1)"
   is "...and once it is free, it is reused"              "1" "$(printf '%s' "$out" | grep -c "started 'w1'" || true)"
   tmux -L cflive kill-server 2>/dev/null; rm -rf "$LV"
@@ -26729,9 +26809,13 @@ fi
 # Stop with a background job in its history would pass the first half and hide real work.
 # The job is REAL: a `sleep` holding the output file open for writing, which is the half of
 # the signal a transcript cannot fake, killed by its captured pid.
+#   NO lsof IS NO REASON TO SKIP. This group used to, and so did the code: on a slim Debian every
+# one of these Stops was a DONE that woke the lead, and the run said "skipped". Where there is no
+# lsof the rows below run on /proc; section 4 asks the /proc reader on every machine, a Mac too,
+# with a made-up tree.
 group "a turn that ends with its own background job running is WAITING, not DONE"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
-   && command -v lsof >/dev/null 2>&1; then
+   && { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/fd ]; }; then
   BW="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$BW/bin" "$BW/home" "$BW/fleet" "$BW/cfg" "$BW/tasks"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/sent.log"\n' "$BW" > "$BW/bin/fleet-send"
   chmod +x "$BW/bin/fleet-send"
@@ -26784,13 +26868,24 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_nudged() { grep -c 'A worker finished' "$BW/sent.log" 2>/dev/null || true; }
   bw_turn()   { jq -r '.turn // ""' "$BW/fleet/bw-toolbox.json" 2>/dev/null; }
   bw_reset()  { : > "$BW/sent.log"; rm -f "$BW/fleet/cfbgw.notify.stamp"; }
+  # A wake is a process of its own and ends after the Stop that began it. One that is still on its way when
+  # the log is emptied is read as the next row's: "0:1" where the wake names its job, on a runner that was slow.
+  # So a DONE that wakes is followed by this. Those right after it are then inside the window, and wake nobody.
+  bw_woken()  { wait_for 5 "the wake of a DONE" '[ "$(bw_nudged)" -ge 1 ] && [ -s "$BW/fleet/cfbgw.notify.stamp" ]' || true; }
+  # Somebody has this file open: asked beside the hook, never through it.
+  bw_held() {
+    local l
+    if command -v lsof >/dev/null 2>&1; then [ -n "$(lsof -t -- "$1" 2>/dev/null)" ]; return; fi
+    for l in /proc/[0-9]*/fd/*; do [ "$l" -ef "$1" ] && return 0; done
+    return 1
+  }
 
   # ── 1. a turn ends with its job running: WAITING, nobody woken ──
   bw_reset
   bwfire UserPromptSubmit "fix the flaky test in billing-svc"
   bw_start bjob1 "Run the full suite"
   sleep 300 > "$BW/tasks/bjob1.output" 2>&1 & BWPID=$!
-  wait_for 5 "the job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob1.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the job to hold its file" 'bw_held "$BW/tasks/bjob1.output"' || true
   bwfire Stop
   is "a Stop with its own background job running is WAITING"   "waiting" "$(bw_last)"
   is "...and the row names the job it waits on"                "1" \
@@ -26823,6 +26918,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   printf 'x\n' > "$BW/toolbox/f"; git -C "$BW/toolbox" commit -qam work 2>/dev/null
   bwfire Stop
   is "a DONE after a commit is a row of its own"               "$(( n0 + 1 ))" "$(bw_rows)"
+  bw_woken
   # a PR verb in the turn,
   printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr create --base staging --fill"}}]}}' >> "$T"
   bwfire Stop
@@ -26839,16 +26935,47 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bwfire Stop
   is "...and one past it is a row again"                       "$(( n0 + 4 ))" "$(bw_rows)"
 
-  # ── 4. a signal that cannot be read behaves exactly as before ──
+  # ── 4. no lsof: /proc answers; and a signal nothing can read is a DONE that says so ──
   bwfire UserPromptSubmit "run the suite again"
   bw_start bjob2 "Run the suite again"
   sleep 300 > "$BW/tasks/bjob2.output" 2>&1 & BWPID=$!
-  wait_for 5 "the second job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob2.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the second job to hold its file" 'bw_held "$BW/tasks/bjob2.output"' || true
   bw_reset
-  bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof"
-  is "no lsof: the Stop is a DONE, as before"                  "done"    "$(bw_last)"
-  wait_for 5 "the no-lsof DONE's nudge" '[ "$(bw_nudged)" -ge 1 ]' || true
-  is "...and it wakes the lead"                                "1"       "$(bw_nudged)"
+  # The tree as Linux writes it: a link per open file, and its mode in fdinfo, octal.
+  mkdir -p "$BW/proc/self/fd" "$BW/proc/4242/fd" "$BW/proc/4242/fdinfo"
+  ln -s "$BW/tasks/bjob2.output" "$BW/proc/4242/fd/1"
+  bw_noproc() { bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof" CLAUDE_FLEET_PROC="$1"; }
+  for bwm in "0100001 only writing" "0102002 reading and writing"; do
+    printf 'pos:\t0\nflags:\t%s\nmnt_id:\t29\n' "${bwm%% *}" > "$BW/proc/4242/fdinfo/1"
+    bw_noproc "$BW/proc"
+    is "no lsof: a process that /proc shows ${bwm#* } the file is a running job" "waiting" "$(bw_last)"
+  done
+  sleep 1
+  is "...and wakes no lead"                                    "0"       "$(bw_nudged)"
+  if [ -d /proc/self/fd ]; then
+    bw_noproc /proc
+    is "no lsof: this machine's own /proc finds the job"       "waiting" "$(bw_last)"
+  else
+    na "no lsof: this machine's own /proc finds the job" "no /proc here"
+  fi
+  printf 'pos:\t0\nflags:\t0100000\nmnt_id:\t29\n' > "$BW/proc/4242/fdinfo/1"
+  bw_noproc "$BW/proc"
+  is "no lsof: one that only reads the file is not"            "done"    "$(bw_last)"
+  is "...and that DONE has no doubt in it"                     "0"       "$(grep -c 'may still be running' <<< "$(bw_lastd)" || true)"
+  bw_woken
+  # The lead is told what is not known, in the row and in the wake: "finished" would be a guess.
+  rm -f "$BW/fleet/bw-toolbox.donemark"; bw_reset
+  bw_noproc "$BW/no-such-proc"
+  is "neither lsof nor /proc: a DONE"                          "done"    "$(bw_last)"
+  is "...whose row says which job may still be running"        "its background job (Run the suite again) may still be running: this machine cannot say · toolbox · toolbox" "$(bw_lastd)"
+  wait_for 5 "the wake for it" '[ -s "$BW/sent.log" ]' || true
+  is "...and the wake says that, and not that a worker finished" "1:0" \
+     "$(grep -c 'its background job (Run the suite again) may still be running' "$BW/sent.log" || true):$(bw_nudged)"
+  rm -f "$BW/fleet/bw-toolbox.donemark"; bw_reset
+  bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof" CLAUDE_FLEET_PROC="$BW/no-such-proc" CLAUDE_FLEET_NOTIFY_QUIET=1 CLAUDE_FLEET_NOTIFY_TICK=1
+  wait_for 10 "the gathered wake for it" '[ -s "$BW/sent.log" ]' || true
+  is "...the same in a wake that gathers several"               "1:1:0" \
+     "$(grep -c '1 worker ended a turn (toolbox)' "$BW/sent.log" || true):$(grep -c 'NOT known to be finished, a background job may still be running: toolbox\.' "$BW/sent.log" || true):$(grep -c ' finished (' "$BW/sent.log" || true)"
   # The same chain, the job still running: only the transcript is missing. The baseline the
   # last DONE left goes too, or this Stop would fold into that DONE and pass without a row.
   rm -f "$BW/fleet/bw-toolbox.donemark"
@@ -26862,6 +26989,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_reset
   bwfire Stop
   is "a job left from an earlier task does not hold the DONE"  "done"    "$(bw_last)"
+  bw_woken
   # The key quoted inside a command is JSON-escaped, so grepping for it is not a job.
   bwfire UserPromptSubmit "find where the key is read"
   # It names the live job's file too, so a matcher that ignored the escaping would count it.
@@ -26874,7 +27002,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob3 "Serve the web client"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob3.output" 2>&1 & BWPID=$!
-  wait_for 5 "the third job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob3.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the third job to hold its file" 'bw_held "$BW/tasks/bjob3.output"' || true
   bw_reset
   bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
   is "a dev server left running makes the Stop WAITING"        "waiting" "$(bw_last)"
@@ -26893,7 +27021,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob5 "Serve the web client again"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob5.output" 2>&1 & BWPID=$!
-  wait_for 5 "the fifth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob5.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the fifth job to hold its file" 'bw_held "$BW/tasks/bjob5.output"' || true
   bw_reset
   BW_CD="$ROOT" BW_HOOK=hooks/fleet-event.sh bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
   is "a Stop run by a relative path is still WAITING"          "waiting" "$(bw_last)"
@@ -26904,7 +27032,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob4 "Run the suite a last time"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob4.output" 2>&1 & BWPID=$!
-  wait_for 5 "the fourth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob4.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the fourth job to hold its file" 'bw_held "$BW/tasks/bjob4.output"' || true
   bw_reset
   bwfire Stop
   is "a Stop with the last job running is WAITING"             "waiting" "$(bw_last)"
@@ -26945,7 +27073,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   tmux -L cfbgw kill-server 2>/dev/null
   rm -rf "${BW:?}"
 else
-  skip "a turn that ends with its own background job running is WAITING, not DONE" "tmux, jq, git or lsof missing"
+  skip "a turn that ends with its own background job running is WAITING, not DONE" "tmux, jq or git missing, or neither lsof nor /proc"
 fi
 
 # ── 5. sleep inhibitor guards ────────────────────────────────────────────────
@@ -30955,7 +31083,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
       > "$WT/probe.out" 2> "$WT/probe.err"
     is "term-probe ran"                      "0"   "$?"
     is "...without complaining"              ""    "$(head -2 "$WT/probe.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"          "yes" "$([ "$(grep -c "$US" "$WT/probe.out")" -ge 35 ] && echo yes || echo "no: $(grep -c . "$WT/probe.out") rows")"
+    is "...and produced its checks"          "yes" "$([ "$(grep -c "$US" "$WT/probe.out")" -ge 39 ] && echo yes || echo "no: $(grep -c . "$WT/probe.out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       case "$name" in ''|'#MARK') continue ;; esac
       is "$name" "$want" "$got"
@@ -34959,7 +35087,7 @@ if [ -d "$ROOT/web" ]; then
   else
     is "queue-ghosts-check ran"       "0" "$qgrc"
     is "...without complaining"       ""  "$(head -2 "$PW/qghosts.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 270 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
+    is "...and produced its checks"   "yes" "$([ "$(wc -l < "$PW/qghosts")" -ge 289 ] && echo yes || echo "no: $(wc -l < "$PW/qghosts") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$PW/qghosts"
@@ -36611,6 +36739,51 @@ else
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
+# ── who listens, on a machine with neither ss nor lsof (lib/ports.mjs) ────────
+# A slim Debian has neither, and there the scan saw nothing at all: no port in Details, and a stop
+# refused as something never seen. /proc answers instead. A made-up tree, so a Mac asks it too; the
+# group after this one, which was skipped on exactly that machine, runs on the real one.
+group "ports: with neither ss nor lsof, /proc says who listens"
+if command -v node >/dev/null 2>&1; then
+  PF="$(cd "$(mktemp -d "$TEST_RUNS.$$.proc.XXXXXX")" && pwd -P)"
+  mkdir -p "$PF/proc/net" "$PF/proc/4242/fd" "$PF/proc/4343" "$PF/fleet"
+  # Two listeners of pid 4242 on one port, v4 and v6; a connection of its own to somewhere, which is
+  # no listener; and one on every address that no process we can read holds.
+  pfh='  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
+  printf '%s\n' "$pfh" \
+    '   0: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5151 1 0 100 0 0 10 0' \
+    '   1: 0100007F:C001 0100007F:1435 01 00000000:00000000 00:00000000 00000000  1000        0 5152 1 0 20 4 0 10 -1' \
+    '   2: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5153 1 0 100 0 0 10 0' > "$PF/proc/net/tcp"
+  printf '%s\n' "$pfh" \
+    '   0: 00000000000000000000000001000000:1435 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5154 1 0 100 0 0 10 0' > "$PF/proc/net/tcp6"
+  for l in 19:5151 20:5152 21:5154 22:5151; do ln -s "socket:[${l#*:}]" "$PF/proc/4242/fd/${l%:*}"; done
+  pfq() { PF="$PF" PF_LIB="$ROOT/lib/ports.mjs" node --input-type=module -e '
+    const P = await import(process.env.PF_LIB), root = process.env.PF + "/proc";
+    const none = Object.assign(() => ({ missing: true, out: "", err: "", status: null }), { has: () => false });
+    const say = (x) => console.log(JSON.stringify(x));
+    '"$1" 2>&1; }
+  is "a listener is found with its pid and both its addresses, once" '["proc",[[4242,5173,"127.0.0.1 ::1"]]]' \
+     "$(pfq 'const L = P.listeners(none, "linux", root); say([L.source, L.rows.map(r => [r.pid, r.port, r.addrs.sort().join(" ")])]);')"
+  is "...and one no process of ours holds is somebody else's, not nobody's" '[8080]' \
+     "$(pfq 'say(P.listeners(none, "linux", root).foreign);')"
+  is "...a stop of it is refused as that" '["refused","foreign"]' \
+     "$(pfq 'const r = P.stop({ dir: process.env.PF + "/fleet", want: { port: 8080 }, platform: "linux", list: [], env: { ...process.env, HOME: process.env.PF, CLAUDE_FLEET_PROC: root } }); say([r.result, r.code]);')"
+  is "...and a port nobody listens on is still gone" '["refused","gone"]' \
+     "$(pfq 'const r = P.stop({ dir: process.env.PF + "/fleet", want: { port: 8081 }, platform: "linux", list: [], env: { ...process.env, HOME: process.env.PF, CLAUDE_FLEET_PROC: root } }); say([r.result, r.code]);')"
+  is "a /proc that cannot be read is no answer, and never an empty one" '["missing",0,null]' \
+     "$(pfq 'const L = P.listeners(none, "linux", root + "/no"); say([L.source, L.rows.length, P.procListening("127.0.0.1", 5173, root + "/no")]);')"
+  if [ -r /proc/net/tcp ]; then
+    is "this machine's own /proc finds a listener of ours" 'true' \
+       "$(pfq 'const s = (await import("node:net")).createServer().listen(0, "127.0.0.1", () => { const p = s.address().port;
+          say(P.listeners(none, "linux").rows.some(r => r.pid === process.pid && r.port === p)); process.exit(0); });')"
+  else
+    na "this machine's own /proc finds a listener of ours" "no /proc here"
+  fi
+  rm -rf "${PF:?}"
+else
+  skip "ports: with neither ss nor lsof, /proc says who listens" "node missing"
+fi
+
 # ── what a session left listening, and how it was tied to it (lib/ports.mjs) ──
 # Two profiles, as the group above: `toolbox` is the personal profile's and every scan here runs
 # as that profile; `acme-api` is the work profile's. Real throwaway node listeners on ports the
@@ -36626,7 +36799,7 @@ unset CLAUDE_FLEET_WAKE_GRACE
 # docker and a local image already are (--init --cpus 3), and no simulator is ever booted.
 group "ports: a leftover is tied to its session, and only to this profile's"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
-   && { command -v lsof >/dev/null 2>&1 || command -v ss >/dev/null 2>&1; }; then
+   && { command -v lsof >/dev/null 2>&1 || command -v ss >/dev/null 2>&1 || [ -r /proc/net/tcp ]; }; then
   PT="$(cd "$(mktemp -d "$TEST_RUNS.$$.ports.XXXXXX")" && pwd -P)"
   PTH="$PT/home"; PTW="$PTH/.claude"; PTP="$PTH/.claude-personal"
   mkdir -p "$PTW/fleet" "$PTP/fleet" "$PTH/.config/ghostfleet" "$PT/bin" "$PT/elsewhere" "$PT/acme-api"
@@ -36915,7 +37088,7 @@ SH
   for p in "$PTP1" "$PTP2" "$PTP3" "$PTP4" "$PTP5" "$PTP6" "$PTP7" "$PTP8" "$PTS1" "$PTS2" "$PTS3" "$PTS4" "$PTS5"; do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && ptleft="$ptleft :$p"; done
   is "ports: nothing this group started is still listening" "" "$ptleft"
 else
-  skip "ports: a leftover is tied to its session" "tmux, jq, node, git or lsof/ss missing"
+  skip "ports: a leftover is tied to its session" "tmux, jq, node or git missing, or none of lsof, ss and /proc"
 fi
 
 # ── 4a10c10. a session sleeps, and comes back ────────────────────────────────
@@ -39499,7 +39672,9 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
      "$(ls "$CLAUDE_CONFIG_DIR"/projects/*/a0000000-0000-0000-0000-000000000001.jsonl >/dev/null 2>&1 && echo yes || echo no)"
 
   # RENAMED IS NOT LOST UNDER ITS OLD NAME — the real fleet-rename, then the crash.
-  git init -q "$LS/repo" && git -C "$LS/repo" commit -q --allow-empty -m init 2>/dev/null
+  # Its own identity: where the machine has none and git cannot make one up, there was no commit, so
+  # no worktree and nothing to rename, and the row blamed fleet-rename for it.
+  git init -q "$LS/repo" && git -C "$LS/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "$LS/repo" worktree add -q "$LS/acme-old" -b acme-old 2>/dev/null
   tmux -L cf-acme-api new-session -d -s master -c "$LS/repo" 'sleep 120'
   tmux -L cf-acme-api new-session -d -s acme-old -c "$LS/acme-old" 'sleep 120'
@@ -40985,7 +41160,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "web-faults-check ran"           "0" "$wfcrc"
     is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 204 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 207 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$WFC/out"
@@ -41004,6 +41179,11 @@ fi
 # still there for whoever turns out to use the whole app. Red on the client before: every row but the ordinary starts and
 # the server that is older than the choice. Watched red too with the address rewritten and the first ghost made on a guess
 # (4), and with a 404 taken for silence (2). A minute and a half, most of it the waits themselves.
+#   And what the tab has stored of a sign-in is thrown away by hand, or by a refusal of that same one, and by nothing else.
+# The held sign-in's first row was red about once in fourteen runs, with nothing written down: the page before it, which the
+# server had let in without one, had its last reads refused when the server came to want one, locked itself while the next
+# page was already starting, and cleared the sign-in that one held. What it showed was the lock. Red at will with the
+# client before: 1 to 10 ms between the two, a third of the opens.
 #   The read before both, is there a fleet behind this page at all, has a group of its own below.
 group "phone client: a computer that does not answer: the sign-in says so and waits, the app opens as it was last"
 if command -v node >/dev/null 2>&1; then
@@ -41015,7 +41195,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "mode-late-check ran"            "0" "$mlcrc"
     is "...without complaining"         ""  "$(head -2 "$MLC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 56 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$MLC/out"
@@ -43420,6 +43600,38 @@ is "...and runs the wake"                     "yes" \
 is "...and a failed wake is reported, not swallowed" "yes" \
    "$(grep -q 'could not wake' "$ROOT/bin/ghostfleet" && echo yes || echo no)"
 
+
+# WHAT A TEST'S SERVER ASKS THE WORLD: nothing. The preamble says why, and here a clone's origin is an address on this
+# machine that writes down who comes. The second row takes the setting away, so the first is not green for want of a door.
+# A helper that gave its server an environment made from nothing would leave the setting behind: there is none.
+group "the suite asks neither GitHub nor npm whether there is an update"
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  NU="$(cd "$(mktemp -d "$TEST_RUNS.$$.noupdate.XXXXXX")" && pwd -P)"; mkdir -p "$NU/home" "$NU/copy"; : > "$NU/came"
+  node -e 'const fs = require("fs"), [, at, came] = process.argv;
+    const s = require("net").createServer(k => { fs.appendFileSync(came, "one\n"); k.on("error", () => {}); k.destroy(); });
+    s.listen(0, "127.0.0.1", () => { fs.writeFileSync(at + ".new", String(s.address().port)); fs.renameSync(at + ".new", at); });' "$NU/port" "$NU/came" &
+  NUP=$!
+  for _ in $(seq 100); do [ -s "$NU/port" ] && break; sleep 0.1; done
+  git init -q -b staging "$NU/clone"; git -C "$NU/clone" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+  git -C "$NU/clone" remote add origin "http://127.0.0.1:$(cat "$NU/port")/acme.git"
+  nu_why() { env "${@:2}" HOME="$NU/home" "$ROOT/bin/fleet-update" --repo "$1" --check </dev/null 2>/dev/null | sed -n 's/^why=//p'; }
+  is "a check for an update, in the suite: the clone's origin is not asked" "fetch, 0 came" "$(nu_why "$NU/clone"), $(wc -l < "$NU/came" | tr -d ' ') came"
+  nu_why "$NU/clone" -u GIT_ALLOW_PROTOCOL >/dev/null
+  is "...which it is without the preamble's setting" "asked" "$([ -s "$NU/came" ] && echo asked || echo "nobody came")"
+  is "...and a copy that is no clone gets no answer from npm" "fetch" "$(nu_why "$NU/copy")"
+  is "every helper that starts the real server hands it the run's environment" "" "$(node -e '
+    const fs = require("fs"), dir = process.argv[1], bare = [];
+    for (const f of fs.readdirSync(dir).filter(x => x.endsWith(".mjs"))) {
+      const s = fs.readFileSync(dir + "/" + f, "utf8");
+      if (!/fleet-serve\.mjs/.test(s) || !/spawn\([^;]*(fleet-serve\.mjs|\bSERVE\b|\bFS\b|\[serve\])/.test(s)) continue;
+      if (!/\.\.\.process\.env|env: process\.env/.test(s) && /\benv\b\s*[:=,]/.test(s)) bare.push(f);
+    }
+    console.log(bare.join(" "));' "$ROOT/test/helpers")"
+  kill "$NUP" 2>/dev/null; wait "$NUP" 2>/dev/null
+  rm -rf "${NU:?}"
+else
+  skip "what a check for an update asks" "node or git missing"
+fi
 
 # ── ghostfleet update ────────────────────────────────────────────────────────
 # Nothing told a clone or an npm install how to update, and every long-lived piece keeps
@@ -47427,8 +47639,10 @@ fi
 # every path of the layout has its owner and mode; a dry run writes nothing and runs nothing that
 # changes anything; a second run is a no-op and a changed answer touches only what it changes;
 # uninstall names every labelled object and leaves nothing; the npx entry still sends everything
-# else to install.sh; and the release copies exactly what `npm pack` ships. The real install on a
-# real systemd and Docker is ee/install/test/vm-rig.sh, which is too heavy for a suite run.
+# else to install.sh; and the release copies exactly what `npm pack` ships. With --hosted: only what
+# was asked for differs, an old address goes on for who joined at it, and Docker waits for the walls.
+# The real install on a real systemd and Docker is ee/install/test/vm-rig.sh (`hosted` for that one,
+# with its boots watched), which is too heavy for a suite run.
 #   TAP and a floor, as above: a file that loads and declares nothing also exits 0.
 #   Watched red: the userns check removed, rootless accepted, the token 0444, team.key root:root,
 # a dry run that applies, team.env different on each run, a secret made again when its mode is
@@ -47440,7 +47654,7 @@ if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/install/test" ]; then
   GFI="$(mktemp -d "$TEST_RUNS.$$.gfi.XXXXXX")"
   TGFI="$(GFI_TMP="$GFI" node --test --test-reporter=tap "$ROOT"/ee/install/test/*.test.mjs 2>&1)"
   is "ee/install/test/*.test.mjs pass"     "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 40 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TGFI")"; [ "$n" -ge 66 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TGFI" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TGFI"
   is "...and every certificate row ran"    "" "$(grep -m1 'SKIP openssl' <<< "$TGFI")"
@@ -47479,13 +47693,16 @@ fi
 # listed in uplink.test.mjs, whose first row takes most of a minute, as the fault did. A phone slower than
 # its computer, and a computer slower than its phone, are ee/relay/test/slow.test.mjs: the relay's own limit
 # is what ended those sessions, so it takes the relay that ships.
+#   A computer that joins by itself (itself.test.mjs, and the rows on it in server.test.mjs): each number of
+# docs/relay.md §10 taken out alone, a name sent along, a place kept for a phone that never got an answer, a join
+# without the tap or before the passkey, a place that is not asked for again, and one that is kept for nobody.
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/uplink.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
-          "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/ee/relay/test/slow.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
+          "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/installed.test.mjs" "$ROOT/ee/relay/test/itself.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/ee/relay/test/slow.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 182 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 265 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else
@@ -47555,6 +47772,8 @@ fi
 # And a lock card nobody tells that its passkey was closed (2 rows): the button stayed "Unlocking…".
 # The refused sign-in's own row saw that only on the slowest runner, where the refusal came after the
 # card's one redraw, so the row after it keeps Face ID up until that redraw is past.
+# And the page that is late: the page as it was before, with nothing said; a minute put back to ten seconds; words
+# that lie in the way of a finger; words that stay once the frame has spoken; a clock left running by a machine left.
 # And Settings, which locked the app on every opening: the client asking a tunnel for what the
 # machine refuses there, answered 403 (locked 1) and answered 400 (locked 0, and the two rows that
 # read what was asked and drawn), the line drawn late, a dead sign-in that no longer locks, and the
@@ -47575,7 +47794,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 178 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 184 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"
@@ -47590,9 +47809,16 @@ else
     is "relay-boot-check: killed mid-run, its sign-in server had come up first" "yes" "$([ -S "$(echo "$RBK"/relay-boot-*/t/tmux-*/cf-ghosts)" ] && echo yes || echo no)"
     kill -TERM "$RBKPID" 2>/dev/null; wait "$RBKPID" 2>/dev/null
     is "relay-boot-check: killed mid-run, nothing holds a path under its directory" "" "$(node "$ROOT/test/helpers/under-dir.mjs" "$RBK" 2>&1)"
-    # Both directories were kept for those two questions; they go now, each by its own name. The
+    # A FRAME THAT NEVER ANSWERS ENDS THE RUN. Each call to one cost 30 s, and nearly every row asks the frame, so
+    # on a computer that stood still the group went on for over 20 minutes with nothing said. The frame here is
+    # one that has been asked what it never answers, and three seconds is how long this run waits for it.
+    RBS="$(cd "$(mktemp -d "$TEST_RUNS.$$.rsilent.XXXXXX")" && pwd -P)"
+    RELAY_BOOT_PARENT="$RBS" RELAY_BOOT_KEEP=1 RELAY_BOOT_SILENT=1 RELAY_BOOT_FRAME_MS=3000 node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBS/rows" 2> "$RBS/err"
+    is "relay-boot-check: a frame that never answers ends the run, and the row says so" "the frame did not answer a call in 3 s"        "$(grep '^the run reached its end' "$RBS/rows" | grep -o 'the frame did not answer a call in 3 s')"
+    is "relay-boot-check: ...at the first call it leaves unanswered, and nothing holds a path under its directory" "1 row, "        "$(grep -c 'did not answer a call' "$RBS/rows") row, $(node "$ROOT/test/helpers/under-dir.mjs" "$RBS" 2>&1)"
+    # The three directories were kept for those questions; they go now, each by its own name. The
     # sweep at the end of the run matches argv and environment text, so it does not need them.
-    rm -rf "${RBC:?}" "${RBK:?}"
+    rm -rf "${RBC:?}" "${RBK:?}" "${RBS:?}"
   fi
 fi
 
@@ -47605,6 +47831,9 @@ fi
 # machine's own settings chose one. Also: a code cut short is refused before anything is sent, a
 # code the relay never made and a relay that does not answer each get their own words, and once
 # joined the sheet opens on the relay with the tailnet one tap away and back.
+#   Before all of that, the same computer with `relay_self` naming that relay: the tap joins by itself and draws its QR,
+# and a relay with no room, or none that answers, is said. It then leaves, and the rows above are the sheet with
+# the switch off, as it ships.
 #   WATCHED RED, one at a time: the page's language left out of the frame's boot (loader.js, and
 # frame.js's frozen copy of it), the client not reading it (web/ui/lang.js), the machine's saved
 # choice read after it, the sheet's check of a pasted code before anything is asked, the sheet
@@ -47621,7 +47850,7 @@ else
   else
     is "relay-app-check ran"           "0" "$rarc"
     is "...without complaining"        ""  "$(head -2 "$RAC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RAC/rows")" -ge 60 ] && echo yes || echo "no: $(wc -l < "$RAC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RAC/rows")" -ge 105 ] && echo yes || echo "no: $(wc -l < "$RAC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RAC/rows"
@@ -47640,6 +47869,23 @@ fi
 #                 archives the space, drops the logins and refuses the passkey; retention on an
 #                 injected clock keeps day 29 and removes day 31 with one audit row; the admin's
 #                 answer is numbers and states only; a member's reach into anyone else is 404
+#   codes         a code to come in with, for whoever it is given to: read in any case, only a salted
+#                 hash on disk and nothing of it in the log or the audit, a wrong code told nothing
+#                 more than "not right" and a real one told what became of it, a limit per address
+#                 and one for everybody together, its places counted once when the passkey is made
+#                 (two people on the last place: one gets in), and a full server spending nothing.
+#                 Its screens are walked in a browser by code-door.test.mjs (ee-team.yml)
+#   app-door      the same way in from the phone app: a call made again is answered and not counted, the
+#                 space joins the relay by an invite and one phone pairs with it, a lost phone's code puts
+#                 the old ones out with all they had asked for and holds the space off the relay until it
+#                 has said so, a space deleted from the app leaves nothing, and no code, claim or link is
+#                 in a file, a log or an error
+#   restart       "Restart my space": stopped and started for who is signed in and for nobody a request
+#                 names, once in ten minutes, one audit line; refused by a dead space it is being
+#                 restarted and not failed; an account closed meanwhile is not started again; and a
+#                 space that hangs is told from one that is busy or has just been started
+#   hosted        a server for people: only a code lets somebody in, no word of a company, nothing that
+#                 shows one person to another, and what is deleted is gone from every file
 #   company-key   AES-256-GCM at rest, no form of the key on disk or in an answer, a wrong key
 #                 file fails closed; and with no metering gateway in this release, choosing it
 #                 answers 409, a settings.json that already says so is read as each person's
@@ -47658,14 +47904,17 @@ fi
 #                 the first run opens by itself while the space has no Claude and not once it is
 #                 connected or the account is marked, has no Claude step with the company's key,
 #                 and a server refusal for Claude opens it at the step that was refused
-#   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them) turned its own row red.
+#   Watched red: each guard deleted or loosened in turn (34 + 11 + 4 of them, 34 for the codes, and
+# for the app's door and a server for people each rule of theirs)
+# turned its own row red.
 group "Team spaces mode: invites, passkeys, leaving, Connect Claude, company key"
 if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" ]; then
   TSPC="$(node --test --test-reporter=tap "$ROOT/ee/team/test/passkey.test.mjs" "$ROOT/ee/team/test/people.test.mjs" \
-          "$ROOT/ee/team/test/company-key.test.mjs" "$ROOT/ee/team/test/connect-claude.test.mjs" \
-          "$ROOT/ee/team/test/spaces-client.test.mjs" 2>&1)"
+          "$ROOT/ee/team/test/codes.test.mjs" "$ROOT/ee/team/test/company-key.test.mjs" \
+          "$ROOT/ee/team/test/connect-claude.test.mjs" "$ROOT/ee/team/test/spaces-client.test.mjs" \
+          "$ROOT/ee/team/test/app-door.test.mjs" "$ROOT/ee/team/test/restart.test.mjs" "$ROOT/ee/team/test/hosted.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 53 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 142 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then
@@ -47704,14 +47953,19 @@ fi
 # accepted by its sender, with no Claude, past the memory gate or its seven days, a declined
 # bundle kept, a rename dropped, a link, a path, a size, a binary or a secret let through, a
 # take-back unaudited, and a share verb a browser could reach through the relay or the gate).
+# image: the pins, the seccomp profile against Docker's own, the build's refusal of a page nobody
+# built, a home taking a new image's runtime, and saved logins off in a space. gate-relay: a space
+# put on the real relay through its gate, two phones paired one after the other and the first put
+# out; watched red with the link asked for over HTTP, which refuses once a passkey exists.
 group "Ghosts for teams: provisioner, gate and relay"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/ghosts-team/test" ] && [ -d "$ROOT/ee/team/server" ]; then
-  GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
+  GTT="$(node --test --test-reporter=tap "$ROOT/ee/ghosts-team/test/provisioner.test.mjs" "$ROOT/ee/ghosts-team/test/box-check.test.mjs" "$ROOT/ee/ghosts-team/test/gate.test.mjs" \
     "$ROOT/ee/ghosts-team/test/spaces.test.mjs" "$ROOT/ee/ghosts-team/test/firewall.test.mjs" \
     "$ROOT/ee/ghosts-team/test/relay-e2e.test.mjs" "$ROOT/ee/ghosts-team/test/first-run.test.mjs" \
-    "$ROOT/ee/ghosts-team/test/share.test.mjs" 2>&1)"
+    "$ROOT/ee/ghosts-team/test/share.test.mjs" "$ROOT/ee/ghosts-team/test/image.test.mjs" "$ROOT/ee/ghosts-team/test/room.test.mjs" "$ROOT/ee/ghosts-team/test/screen.test.mjs" \
+    "$ROOT/ee/ghosts-team/test/gate-relay.test.mjs" 2>&1)"
   is "ee/ghosts-team/test passes"  "0" "$?"
-  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 63 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"       "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$GTT")"; [ "$n" -ge 95 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"     "" "$(grep '^not ok' <<< "$GTT" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$GTT"
 else
@@ -47990,6 +48244,16 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   TBTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
   printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TBTOK" > "$TB/stub/token"
+  # THE STAND-IN LOSES NOTHING THAT IS TYPED. The cut, made up: a line's first letter comes just before
+  # a second is over and the rest after it. A `read -t 1` in its place gave back "telegram] x".
+  #   "two" is written when the reader has said that none came, and not after a time: a reader held up for
+  # a second and a half on a slow runner found it there already, and the row read x|two|end.
+  is "a line that arrives as the second runs out is whole, and the end is told" "[telegram] x|none|two|end" "$(
+    { sleep 0.8; printf '['; sleep 0.7; printf 'telegram] x\n'
+      for _ in $(seq 1 300); do [ -e "$TB/none" ] && break; sleep 0.1; done; printf 'two\n'; } | bash -c '
+      . "$1"; lines_from "$2"; for _ in $(seq 1 30); do line_next 1 && break; done; printf "%s" "$LINE"
+      line_next 1 && printf "|%s" "$LINE" || { printf "|none"; : > "$3"; }
+      line_next && printf "|%s" "$LINE"; line_next || printf "|end"' _ "$ROOT/test/helpers/pane-lines.sh" "$TB/cut" "$TB/none")"
   # A session that does what Claude Code does with a prompt typed while a turn runs. Measured
   # on real transcripts: the prompt hook fires the moment it is submitted, not when the turn
   # reads it; the turn takes it in at its next step, which leaves a `queued_command` record in
@@ -47998,12 +48262,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # decides which of those a prompt gets. "slow" keeps a turn running for 8s.
   cat > "$TB/agent" <<'AGENT'
 #!/usr/bin/env bash
+. "$LINES_SH"; lines_from "$1/typed"
 L="$1"; TR="$L/transcript.jsonl"; : >> "$TR"; rule='────────────────────────────────────────'
 frame() { printf '\033[2J\033[H'
           if [ "$1" = busy ]; then printf '✻ Working… (3s · esc to interrupt)\n'; else printf '\n'; fi
           printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
-# every line of a paste; a WHOLE second, because macOS /bin/bash is 3.2 and refuses a fraction
-take() { local x="$1" more; while IFS= read -r -t 1 more; do x="$x"$'\n'"$more"; done; got="$x"; }
+# every line of a paste, until a second goes by without one
+take() { local x="$1"; while line_next 1; do x="$x"$'\n'"$LINE"; done; got="$x"; }
 ups() { jq -nc --arg p "$1" --arg tr "$TR" --arg d "$PWD" \
           '{hook_event_name:"UserPromptSubmit",session_id:"tb-1",cwd:$d,transcript_path:$tr,prompt:$p}' \
         | "$HOOK" > "$L/context.$2" 2>/dev/null; }
@@ -48013,8 +48278,8 @@ while :; do
     p="$next"; next=""
   else
     frame idle
-    IFS= read -r line || exit 0
-    take "$line"; p="$got"
+    line_next || exit 0
+    take "$LINE"; p="$got"
     ups "$p" "$((n + 1))"
   fi
   n=$((n + 1)); frame busy
@@ -48029,8 +48294,8 @@ while :; do
   case "$p" in *slow*)
     end=$((SECONDS + 8))
     while [ "$SECONDS" -lt "$end" ]; do
-      IFS= read -r -t 1 line || continue
-      take "$line"; m=$((m + 1))
+      line_next 1 || continue
+      take "$LINE"; m=$((m + 1))
       ups "$got" "$n.$m"
       printf '%s' "$got" > "$L/typed.$n.$m"
       if [ -e "$L/absorb" ]; then
@@ -48083,7 +48348,7 @@ AGENT
 
   tmux -L cf-acme-web kill-server 2>/dev/null
   tmux -L cf-acme-web new-session -d -x 220 -y 40 -s master -c "$FH/acme-web" \
-    "env HOME='$FH' CLAUDE_CONFIG_DIR='$FH/.claude' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-acme-web \
+    "env LINES_SH='$ROOT/test/helpers/pane-lines.sh' HOME='$FH' CLAUDE_CONFIG_DIR='$FH/.claude' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-acme-web \
          CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
          HOOK='$ROOT/hooks/fleet-event.sh' GUARD='$ROOT/hooks/fleet-telegram-guard.sh' \
          PATH='$ROOT/bin':\"\$PATH\" bash '$TB/agent' '$TB/s'" 2>/dev/null
@@ -48144,21 +48409,34 @@ https://example.com/acme-web/pricing" "$P"
 
   # ── the cap: a chat that never goes quiet still goes ──────────────────────
   TBC config coalesce-ms '' >/dev/null
-  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message,
-  # on its own clock. So the row measures seconds, from the first message, and never counts
-  # loop iterations as if each were one: an iteration is a post, a check and a sleep, ~1.5 s on a
-  # slow runner, which put the first turn at message 20 or 22 with the cap firing on time. The
-  # loop is paced against the clock for the same reason, so "every second" holds however long a
-  # post takes, and the first turn is read from when its prompt file was written, not from
-  # whichever iteration happened to look.
-  cap0="$tn"; cap_t0="$(node -p 'Date.now()')"; cap_s0=$SECONDS
+  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message, on its
+  # own clock, and that moment is in its state file. When it cut it does not say, but the messages do. The
+  # last one in the first turn was sent before the cut, and the first one left out had been sent when the
+  # cut came or just after it, so each is timed as it is sent and the cut lies between the two.
+  #   Neither holds what comes after the cut. Read from when the first turn's prompt file was written, the
+  # cap was 35 s on a runner that took its time to type. Nor is a message counted as a second: one is a
+  # post and a wait, ~1.5 s on a slow runner, which once put the first turn at message 20 or 22 with the
+  # cap firing on time. The loop is paced against the clock, so "every second" holds as far as it can.
+  cap0="$tn"; cap_s0=$SECONDS; capfirst=""; : > "$TB/capsent"
   for i in $(seq 1 40); do
     while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
+    printf '%s ' "$(date +%s)" >> "$TB/capsent"
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
+    date +%s >> "$TB/capsent"
+    [ -n "$capfirst" ] || capfirst="$(jq -r '.pending.first // empty | . / 1000 | floor' "$TD/state.json" 2>/dev/null)"
   done
-  capat="$(node -e 'try { process.stdout.write(String(Math.round((require("fs").statSync(process.argv[1]).mtimeMs - process.argv[2]) / 1000))) } catch {}' "$TB/s/prompt.$((cap0 + 1))" "$cap_t0")"
   tbturn 120; C1="$P"; tbturn 120; C2="$P"
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn ${capat:-never} s after the first message)")"
+  # $1 = the first turn, $2 = when its first message was taken, $3 = when each was sent and had arrived.
+  # Three seconds to either side of the 30, for a poll of one and a daemon that was not at once awake.
+  cap_cut() {
+    local n in out
+    n="$(sed -n 's/.*cap message \([0-9][0-9]\).*/\1/p' <<< "$1" | tail -1)"
+    in="$(awk -v n="$((10#${n:-0}))" -v t="${2:-0}" 'NR == n { print $1 - t }' "$3")"
+    out="$(awk -v n="$((10#${n:-0} + 1))" -v t="${2:-0}" 'NR == n { print $2 - t }' "$3")"
+    if [ -n "$2" ] && [ -n "$in" ] && [ -n "$out" ] && [ "$in" -le 34 ] && [ "$out" -ge 27 ]; then echo yes
+    else echo "no (first taken at ${2:-never}; message ${n:-none}, the last in the first turn, sent ${in:-?} s after it; the next, left out, there at ${out:-?} s)"; fi
+  }
+  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
   is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
   is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
@@ -50060,6 +50338,45 @@ for gm_mode in host gnu; do
 done
 rm -rf "$GM"
 
+# ── a conversation that is open somewhere is not adopted a second time ───────
+# fleet-adopt reads the id off the command line of the Claude that holds it. Its pattern counted
+# with {8}, which Debian 12's awk does not do: there it found nobody, said nothing, and offered an
+# open conversation as a closed one. So a real process with an id on its command line, one
+# conversation nobody holds beside it, and then every awk program of ours, by its text.
+group "fleet-adopt: a conversation open in another terminal is said to be open"
+if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  AO="$(cd "$(mktemp -d "$TEST_RUNS.$$.adopt.XXXXXX")" && pwd -P)"; mkdir -p "$AO/root"
+  aod="$AO/home/.claude/projects/$(printf '%s' "$AO/root" | sed 's#[/.]#-#g')"; mkdir -p "$aod"
+  aoo=0a1b2c3d-0000-4000-8000-000000000001; aoc=9f8e7d6c-0000-4000-8000-000000000002
+  for i in "$aoo" "$aoc"; do printf '{"type":"user","cwd":"%s","message":{"content":"hi"}}\n' "$AO/root" > "$aod/$i.jsonl"; done
+  node -e 'setTimeout(() => {}, 60000)' -- --resume "$aoo" & AOP=$!
+  wait_for 5 "the process that holds it" 'grep -q -- "--resume $aoo" <<< "$(ps -o args= -p "$AOP" 2>/dev/null)"' || true
+  out="$(env -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR HOME="$AO/home" "$ROOT/bin/fleet-adopt" "$AO/root" --per-dir 2 2>&1)"
+  is "the open one is named with the process that holds it" "1" "$(grep -c "^  0a1b2c3d .*open now (pid $AOP)" <<< "$out" || true)"
+  is "...the other is not" "1:0" "$(grep -c '^  9f8e7d6c ' <<< "$out" || true):$(grep -c '^  9f8e7d6c .*open now' <<< "$out" || true)"
+  is "...and the plan says what adopting it would do" "1" "$(grep -c '1 of them are OPEN somewhere right now' <<< "$out" || true)"
+  kill "$AOP" 2>/dev/null; wait "$AOP" 2>/dev/null
+  rm -rf "${AO:?}"
+else
+  skip "fleet-adopt: a conversation open in another terminal is said to be open" "jq or node missing"
+fi
+
+group "no awk program of ours counts with {n}: mawk 1.3.4 does not"
+if command -v node >/dev/null 2>&1; then
+  is "every awk program in a tracked file, code and tests" "" \
+     "$(cd "$ROOT" && git grep -lw awk 2>/dev/null | tr '\n' '\0' | xargs -0 node test/helpers/awk-sweep.mjs)"
+  # The same look at programs that do, over two lines and in double quotes, and beside them what may
+  # count: a grep, a sed, a shell variable in braces, and an awk action.
+  AWS="$(mktemp -d)"
+  # (spelled with %s, or this file would hold what it looks for)
+  printf "ps | awk -v a=\"\$x\" -F'\\\\t' '\n  \$1 ~ /^[0-9]%s\$/ { print }'\nawk \"/ab%s/\" f\ngrep -E 'a%s' f | awk '{ print \$1 }' | sed -E 's/x%s//'\n# awk '/a%s/'\nawk -v n=\"\${1}\" 'n { print }' f\n" \
+    '{8}' '{2,}' '{3}' '{4}' '{5}' > "$AWS/some.sh"
+  is "...and such a one is seen, where it stands" "2 3" "$(node "$ROOT/test/helpers/awk-sweep.mjs" "$AWS/some.sh" | awk -F: '{ print $2 }' | paste -sd' ' -)"
+  rm -rf "${AWS:?}"
+else
+  skip "no awk program of ours counts with {n}" "node missing"
+fi
+
 # USE A BROWSER AND SIGN-INS, as the owner sets them (web/ui/ghost-logins.jsx, docs/ghosts/browser.md
 # §8–9): the demo backend in a headless Chrome at a phone's width, every verb answered by the
 # fixture (web/api.js `logins`), so nothing reaches a ghost, a password manager or a phone. Every
@@ -50990,11 +51307,12 @@ fresh_starts      # the last group's
 # under a second. Something still alive is asked about again for up to 45s before it is named.
 if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1; then
   reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"
-  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" LEFTOVERS_NOW="$SECONDS" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
-  if [ -z "$LEFT" ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
+  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" LEFTOVERS_NOW="$SECONDS" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"; LEFTRC=$?
+  if [ -z "$LEFT" ] && [ "$LEFTRC" = 0 ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
   else
-    FAIL=$((FAIL+1))
-    printf '\n%s✗ this run left processes running:%s\n' "$R" "$N"
+    # Red either way, but not in the same words: a check that fell over has found nothing.
+    FAIL=$((FAIL+1)); left_said='this run left processes running:'; [ "$LEFTRC" = 0 ] || left_said='what this run left running could not be looked at:'
+    printf '\n%s✗ %s%s\n' "$R" "$left_said" "$N"
     while IFS= read -r lrow; do printf '    %s\n' "$lrow"; done <<< "$LEFT"
   fi
 fi

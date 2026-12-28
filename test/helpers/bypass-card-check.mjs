@@ -12,8 +12,16 @@
 //   - "Read more about this" is a link to Claude's own page about it;
 //   - the two answers have the same weight: one class, one style, one size, and neither is focused
 //     or ringed, so the card leans toward neither. Nothing is chosen for the person;
-//   - the answers are in the page's language («No, salir», «Sí, acepto»), and tapping yes still
-//     sends the option's number, 2, against the prompt's fingerprint: the label is display only.
+//   - what a Yes makes the person answer for is said in the page's language too, right above Claude's words;
+//   - Claude's own warning stands under that, whole, as Claude wrote it, on screen and marked as English;
+//   - the answers are in the page's language («No, salir», «Sí, acepto») with Claude's own under them
+//     where they differ, and tapping yes still sends the option's number, 2, against the prompt's
+//     fingerprint: the label is display only;
+//   - a ghost's says what a No does and how it is started later, and ends there: a refused answer's line takes the
+//     same place, and is brought into sight in a card taller than the screen;
+//   - in a person's space on a Team server a ghost's says three things more, and each is asked of the
+//     guard itself here (lib/ghost-guard.mjs decide), as a ghost just made has it: that it works in its
+//     folder unasked, and that it stops before it pays, writes to somebody or opens a new site.
 // And, through a stub that is inert unless a pass switches it on, the two ways a translated label
 // could lie: a menu that is NOT the consent, with the same two labels, keeps Claude's words; and a
 // consent whose options come in the other order translates each label where it is, so «Sí, acepto»
@@ -31,6 +39,7 @@ import path from 'node:path';
 import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import { promptSummary } from '../../lib/permission-dialog.mjs';
+import { decide, contextOf } from '../../lib/ghost-guard.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -47,7 +56,24 @@ const ghostName = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures/ghosts.jso
 const VARIANTS = [
   { v: 'worker', file: 'pane-acme-api-rate-limit.json', route: '#/p/acme-api/s/rate-limit', says: (W) => W['sess.bypass.agent'] },
   { v: 'ghost', file: 'pane-ghosts-amber-otter.json', route: '#/ghosts/amber-otter', says: (W) => W['sess.bypass.ghost'].replace('{name}', ghostName) },
+  { v: 'space', file: 'pane-ghosts-amber-otter.json', route: '#/ghosts/amber-otter', stub: 'space', says: (W) => W['sess.bypass.space'].replace('{name}', ghostName),
+    more: (W) => [W['sess.bypass.space.alone'], W['sess.bypass.space.asks'].replace('{name}', ghostName)] },
 ];
+// What the space's card says of the ghost, asked of what decides it: a ghost just made, with no switch touched.
+{
+  const dir = '/home/space/ghosts/amber-otter', ctx = contextOf({ dir, home: '/home/space/ghosts', cwd: dir, runtime: '/home/space/.local/libexec/ghostfleet', ports: ['8787'] });
+  const asks = (tool, input) => { const d = decide(tool, input, undefined, ctx); return d.verdict === 'hold' ? d.acts.flatMap(a => a.reasons || []) : [d.verdict]; };
+  is('a new ghost works in its folder unasked', ['allow', 'allow', 'allow'], [asks('Write', { file_path: `${dir}/a.md`, content: 'x' }), asks('Bash', { command: 'mkdir -p out && cp a.md out/' }), asks('WebSearch', { query: 'tides' })].flat());
+  is('...and stops before it pays', true, asks('mcp__shop__create_payment', { amount: 5 }).includes('money') && asks('Bash', { command: 'curl -X POST https://api.example.com/v1/payments -d amount=5' }).includes('money'));
+  is('...before it writes to somebody', true, asks('mcp__mail__send_email', { to: 'a@example.com' }).includes('message') && asks('Bash', { command: 'mail -s hi a@example.com < a.md' }).includes('message'));
+  is('...and before it opens a new site', ['host', 'host'], [asks('WebFetch', { url: 'https://example.com', prompt: 'x' }), asks('Bash', { command: 'curl -s https://example.com' })].flat());
+}
+// In a space the prompt says so, and nowhere else.
+{
+  const pane = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures/pane-ghosts-amber-otter.json'), 'utf8')).pane, was = process.env.GHOSTFLEET_SPACE;
+  process.env.GHOSTFLEET_SPACE = '1'; const there = promptSummary(pane); if (was === undefined) delete process.env.GHOSTFLEET_SPACE; else process.env.GHOSTFLEET_SPACE = was;
+  is('the consent read in a space says that it is one, and is the same question', [true, promptSummary(pane).fingerprint], [there.space === true, there.fingerprint]);
+}
 for (const x of VARIANTS) {
   const f = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', x.file), 'utf8'));
   is(`${x.file}: its prompt is what the detector reads from its pane`, promptSummary(f.pane), f.prompt);
@@ -56,7 +82,8 @@ for (const x of VARIANTS) {
 
 // Switched on per pass by localStorage 'bcc.stub', which every clean page clears: 'plain' takes the
 // screen name out of the worker's prompt (a menu that is not the consent, same labels), 'swapped'
-// puts its two options in the other order. Off, the page fetches the fixture untouched.
+// puts its two options in the other order. 'space': the ghost's prompt as a space's server sends it.
+// Off, the page fetches the fixture untouched.
 const STUB = `(() => {
   const mode = localStorage.getItem('bcc.stub');
   if (!mode) return;
@@ -69,6 +96,10 @@ const STUB = `(() => {
       g.setup = { step: 'done', from: g.name, name: null, color: 'yellow', role: 'Reads the tide table', at: [1, 2, 3, 4], ...(window.__told ? {} : { begins: true }) };
       Object.assign(g, window.__no ? { card: null, status: 'stopped', opening: { at: 5, why: 'consent', state: 'no' } } : { card: window.__card, status: 'need-you', opening: window.__told ? null : { at: 5, why: 'consent', state: 'asking' } });
       window.__read = (window.__read || 0) + 1;
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (mode === 'space' && /pane-ghosts-amber-otter\\.json/.test(String(input && input.url || input)) && r.ok) {
+      const j = await r.clone().json(); j.prompt.space = true;
       return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (!/pane-acme-api-rate-limit\\.json/.test(String(input && input.url || input)) || !r.ok) return r;
@@ -108,14 +139,14 @@ try {
         .map(a => a.finished.catch(() => {}))).then(() => document.fonts.ready).then(() => true));
       return opened;
     };
-    const labels = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog] .ask .opt')].map(o => o.textContent.trim().replace(/^\d+\s*/, '')));
+    const labels = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog] .ask .opt')].map(o => o.querySelector('b').textContent.trim()));
     // One that has just come up takes no answer yet (web/ui/ui.jsx useStill).
     const ready = () => until(() => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')]; return o.length > 0 && o.every(x => x.getAttribute('aria-disabled') !== 'true'); });
     // Taps the answer that reads `label` and returns what the app sent: [text, no_enter, expect].
     // The demo backend records every call it would have made (web/api.js auditLog), newest first.
     const tap = async (label) => {
       await ready();
-      const hit = await b.evaluate((l) => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.textContent.trim().replace(/^\d+\s*/, '') === l); o?.click(); return !!o; }, label);
+      const hit = await b.evaluate((l) => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l); o?.click(); return !!o; }, label);
       if (!hit) return `no answer reads ${label}`;
       return await until(async () => { const a = (await import(location.origin + '/api.js')).auditLog().find(r => r.tool === 'fleet_answer')?.args;
         return a ? [a.text, a.no_enter, a.expect] : null; }) || 'nothing was sent';
@@ -124,10 +155,10 @@ try {
       const W = lang === 'es' ? es : en;
       for (const x of VARIANTS) {
         const n = `${w} ${lang}, a ${x.v}'s chat`;
-        const opened = await open(W, lang, x.route);
+        const opened = await open(W, lang, x.route, x.stub);
         is(`${n}: the consent in the demo data opens a dialog by itself`, true, opened);
         if (!opened) continue;
-        const fp = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', x.file), 'utf8')).prompt?.fingerprint;
+        const read = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', x.file), 'utf8')).prompt, fp = read?.fingerprint;
         const m = await b.evaluate(() => {
           const d = document.querySelector('[role=dialog]'), r = d.getBoundingClientRect(), ask = d.querySelector('.ask');
           const a = ask.querySelector('a[target=_blank]');
@@ -136,22 +167,41 @@ try {
             return { look: [o.className, s.backgroundColor, s.color, s.borderTopWidth, s.borderTopStyle, s.borderTopColor, s.fontWeight, s.fontSize,
                             s.boxShadow, s.outlineStyle, Math.round(q.width), Math.round(q.height)].join(' '),
                      lit: document.activeElement === o || o.matches(':focus-visible') || o.getAttribute('aria-selected') === 'true', on: !o.disabled,
-                     seen: q.top >= 0 && q.bottom <= innerHeight && q.left >= 0 && q.right <= innerWidth, label: o.textContent.trim() };
+                     seen: q.top >= 0 && q.bottom <= innerHeight && q.left >= 0 && q.right <= innerWidth, label: o.querySelector('b').textContent.trim(),
+                     claude: o.querySelector('small[lang=en]')?.textContent.trim() || '' };
           });
           return { sheet: Math.abs(r.bottom - innerHeight) < 2 && Math.abs(r.width - innerWidth) < 2,
                    centred: Math.abs(r.x + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.y + r.height / 2 - innerHeight / 2) < 2,
                    says: ask.querySelector('.ask-q')?.textContent.trim() || '', url: /https?:\/\//.test(ask.innerText),
-                   link: a ? [a.textContent.trim(), a.getAttribute('href')] : null, opts };
+                   link: a ? [a.textContent.trim(), a.getAttribute('href')] : null, opts,
+                   claude: [...ask.querySelectorAll('blockquote[lang=en] p')].map(p => p.textContent), about: [...ask.querySelectorAll(':scope > .ask-q ~ p:not(.small, .ask-said, .ask-yours)')].map(p => p.textContent),
+                   later: ask.querySelector('.ask-opts ~ .ask-foot > p.small')?.textContent || '',
+                   yours: (() => { const y = ask.querySelector('.ask-yours'), q = ask.querySelector('blockquote'); if (!y || !q) return null;
+                     return [y.textContent, y.nextElementSibling === q.parentElement, getComputedStyle(y).color !== getComputedStyle(ask.querySelector('.ask-says')).color]; })(),
+                   // From the last line that says something to the end of the card, less the card's own padding.
+                   strip: (() => { const w = document.createTreeWalker(ask, NodeFilter.SHOW_TEXT); let end = 0;
+                     while (w.nextNode()) { if (!w.currentNode.data.trim()) continue; const g = document.createRange(); g.selectNodeContents(w.currentNode); end = Math.max(end, g.getBoundingClientRect().bottom); }
+                     return Math.round(ask.getBoundingClientRect().bottom - parseFloat(getComputedStyle(ask).paddingBottom) - end); })(),
+                   behind: document.querySelector('.ghost-head .ghost-st')?.textContent.trim() || '',
+                   quote: (() => { const q = ask.querySelector('blockquote')?.getBoundingClientRect(); return !!q && q.height > 40 && q.top >= 0 && q.bottom <= innerHeight; })() };
         });
         is(mobile ? `${n}: ...as a bottom sheet` : `${n}: ...as a centred modal`, true, mobile ? m.sheet : m.centred);
         is(`${n}: ...saying what it means, in the page's language, and not the scraped link`, [x.says(W), false], [m.says, m.url]);
+        is(`${n}: ...with Claude's own warning under it, whole and on screen`, [read.says, true], [m.claude, m.quote]);
+        is(`${n}: ...what is around it, in a space and nowhere else`, x.more ? x.more(W) : [], m.about);
+        is(`${n}: ...and what a No does, where a ghost is asked about`, x.v === 'worker' ? '' : W['sess.bypass.later'].replace('{name}', ghostName), m.later);
+        is(`${n}: ...and above Claude's words, what a Yes makes the person answer for, not dim`, [W['sess.bypass.yours'], true, true], m.yours);
+        if (x.v !== 'worker') is(`${n}: ...and the card ends where its words end`, 'yes', m.strip >= 0 && m.strip <= 6 ? 'yes' : `${m.strip}px of nothing`);
+        if (x.v !== 'worker') is(`${n}: ...and the ghost behind it is said to wait for its owner`, W['ghosts.waiting'], m.behind);
         is(`${n}: ...with the link to read more`, [W['sess.bypass.more'], DOCS], m.link);
         is(`${n}: ...over both answers, in the page's language and on screen`, [W['sess.bypass.no'], W['sess.bypass.yes'], true],
-           [...m.opts.map(o => o.label.replace(/^\d+\s*/, '')), m.opts.every(o => o.seen)]);
+           [...m.opts.map(o => o.label), m.opts.every(o => o.seen)]);
+        is(`${n}: ...and in Claude's, where those are other words`, lang === 'en' ? ['', ''] : ['No, exit', 'Yes, I accept'], m.opts.map(o => o.claude));
         is(`${n}: ...both of which can be pressed`, [true, true], m.opts.map(o => o.on));
         is(`${n}: ...which carry the same weight, and neither is lit`, 'the same',
            m.opts.length === 2 && m.opts[0].look === m.opts[1].look && !m.opts.some(o => o.lit) ? 'the same' : m.opts.map(o => `${o.look}${o.lit ? ' (lit)' : ''}`).join(' | '));
         if (shots) {
+          await ready();
           const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
           fs.writeFileSync(path.join(shots, `${x.v}-${w}-${lang}.png`), Buffer.from(data, 'base64'));
         }
@@ -182,7 +232,7 @@ try {
         .map(e => Math.round(e.getBoundingClientRect().top)).join(' '));
       const before = await place();
       await ready();
-      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.textContent.trim().replace(/^\d+\s*/, '') === l)?.click(); return true; }, es['sess.bypass.yes']);
+      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
       // The first line that appears, and where: in the card, or in a toast (which goes by itself).
       const line = await until(() => { const c = document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim();
         const toast = [...document.querySelectorAll('.toast')].map(x => x.textContent.trim()).filter(Boolean).join(' | ');
@@ -192,12 +242,22 @@ try {
       is(`${rn}: ...with none of fleet-answer's words`, false, /fleet-answer|Enter was NOT|is not selected|no pane/i.test(line || ''));
       is(`${rn}: ...and the card is still open, both answers offered again`, 2, after || 0);
       is(`${rn}: ...and nothing in it moved`, before, await place());
+      is(`${rn}: ...in the place of what a No does`, 'hidden', await b.evaluate(() => { const p = document.querySelector('[role=dialog] .ask-foot > p.small'); return p ? getComputedStyle(p).visibility : 'not there'; }));
       if (shots) {
         await sleep(300);
         const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
       }
     }
+    // The longest card, a space's in Spanish: on a small phone its end is below the edge, and the line is there.
+    if (await open(es, 'es', VARIANTS[2].route, 'space', 'unmoved')) {
+      await ready();
+      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
+      await until(() => !!document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim()); await sleep(200);
+      is(`${ne}, a space's card with a refused answer: the line that says so is on screen, and the answers with it`, [true, true], await b.evaluate(() => {
+        const seen = (e) => { const q = e.getBoundingClientRect(); return q.top >= 0 && q.bottom <= innerHeight; };
+        return [seen(document.querySelector('[role=dialog] .ask .ask-said')), [...document.querySelectorAll('[role=dialog] .ask .opt')].every(seen)]; }));
+    } else is(`${ne}, a space's card with a refused answer opens`, true, false);
     // ANSWERED NO, AND STARTED AGAIN: the same question to the letter, asked anew. The page had shown that one, so it
     // stayed under a button. Put away and still asked, it does stay there, whatever is read meanwhile.
     // Start is the page's own button, and the one call the demo backend does not take: answered by the page here

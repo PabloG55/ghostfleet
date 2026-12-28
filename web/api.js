@@ -1441,7 +1441,9 @@ export async function setUiMode(mode) {
 export async function getGhosts() {
   if ((await ready()).mode !== 'server') {
     const j = await fixture('ghosts.json');
-    return links.roster({ ...j, ghosts: (j.ghosts || []).map(logins.roster).map(lessons.roster) });
+    // The one that stands on Claude's question has waited as long as its row says, on whatever day this is read.
+    const asked = (g) => (g.opening ? { ...g, opening: { ...g.opening, at: Math.floor(Date.now() / 1000) - (g.age || 0) } } : g);
+    return links.roster({ ...j, ghosts: (j.ghosts || []).map(asked).map(logins.roster).map(lessons.roster) });
   }
   return get('/api/ghosts');
 }
@@ -2030,8 +2032,9 @@ export async function startUpdate() { return postPairs('/api/update', {}); }
 // the relay's QR, and the join takes the code relay-admin printed; each on local trust or with a
 // fresh passkey assertion made for it.
 export async function relayPairState() { return get('/api/relay/pair'); }
-export async function openRelayPair(assertion = null) {
-  return postPairs('/api/relay/pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+// `join`: a computer that is on no relay joins ours by itself first (fleet-serve relayJoinItself).
+export async function openRelayPair(assertion = null, join = false) {
+  return postPairs('/api/relay/pair', join ? { join: true } : {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function joinRelay(code, assertion = null) {
   return postPairs('/api/relay/join', { code }, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});

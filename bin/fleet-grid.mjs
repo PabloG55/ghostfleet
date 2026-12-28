@@ -1404,7 +1404,14 @@ function tabChoice(kind) {
   const bin  = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fleet-tab');
   try {
     execFileSync(bin, [kind, SOCK, cwd, from], { stdio: 'ignore' });
-  } catch { return ''; }               // no editor installed, no tmux — stay on the grid
+  } catch {                            // no editor installed, no tmux — stay on the grid, and say so:
+    // fleet-tab's own reason goes to a tmux status line, which this screen does not have. Short:
+    // the line is cut at the window's width, and what is cut first is the way out.
+    wtRmMsg = kind === 'edit' && !editorFound()
+      ? `no '${editorName()}' for ^N — re-run the installer, or set CLAUDE_FLEET_EDITOR`
+      : `fleet-tab could not open ${kind === 'edit' ? 'the editor' : 'a terminal'} here`;
+    return '';
+  }
   return `attach${US}${tabName(kind, from)}`;
 }
 
