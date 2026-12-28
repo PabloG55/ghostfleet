@@ -2602,6 +2602,22 @@ test('the owner\'s "2" from their phone answers the same row of the list', async
   expect(stateOf(w)).toBe('2:open 5:done 7:open')
 })
 
+test('...but not of a list printed after they sent it, when it waited in the queue', async ($, on) => {
+  const { clock, w } = await mixed($, on)
+  await led($)
+  const send = async (n: number, sentAt: number) => {
+    w.files.set(`${SPOOL}/1000-${n}.json`, JSON.stringify({ id: `1000-${n}`, text: '2: 30 days is right', kind: 'owner', sentAt }))
+    await clock.advance(5_000)
+    await $.turn.start({ text: '2: 30 days is right', turnId: `t${n}` })
+    await $.turn.complete(done(`t${n}`, 'Noted.'))
+    await settle(clock)
+  }
+  await send(1, 1_000)
+  expect(stateOf(w)).toBe('2:open 5:open 7:open')
+  await send(2, 1_000_000_000)
+  expect(stateOf(w)).toBe('2:open 5:done 7:open')
+})
+
 test('...and their list of new work from the phone closes no row, and is an item each', async ($, on) => {
   const { clock, w } = await mixed($, on)
   await led($)
@@ -3594,26 +3610,21 @@ test("the owner's words from their phone answer an old question as typed ones do
 const CACHE_Q = 'Should the toolbox cache use sqlite or postgres?'
 const hand = (w: World, text: string, more: object) => w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text, kind: 'owner', ...more }))
 const byText = (w: World) => Object.fromEntries(asksOf(w).map((i: any) => [i.text, i.state]))
-// One turn that ends by asking, with the clock's time while it ran.
-const askingTurn = async ($: any, clock: any, answer: string) => {
+// A turn that runs from 1_001_000 and ends by asking at 1_004_000; `DURING` is a time while it ran.
+const DURING = 1_002_000
+const askingTurn = async ($: any, clock: any) => {
   await began($, clock, 'tidy the readme', 't1')
-  await clock.advance(1000)
-  const during = await $.clock.now()
-  await clock.advance(1000)
-  await ended($, clock, 't1', answer)
-  return during
+  await clock.advance(2000)
+  await ended($, clock, 't1', `Tidied.\n\n1. ${CACHE_Q}\n2. Should I tidy the docs too?`)
 }
 
 test("the owner's message sent while a turn ran and claimed after it closes what was open when it was sent, and not what the turn asked as it ended", async ($, on) => {
   const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000)])
   await start($)
-  const sentAt = 1_002_000
-  await began($, clock, 'tidy the readme', 't1')
-  await clock.advance(2000)
-  await ended($, clock, 't1', `Tidied.\n\n1. ${CACHE_Q}\n2. Should I tidy the docs too?`)
+  await askingTurn($, clock)
   w.judged = []
   w.judge = claims('use postgres')
-  hand(w, 'use postgres', { sentAt })
+  hand(w, 'use postgres', { sentAt: DURING })
   await clock.advance(1000)
   await $.turn.start({ text: 'use postgres', turnId: 't2' })
   await clock.advance(1000)
@@ -3622,7 +3633,7 @@ test("the owner's message sent while a turn ran and claimed after it closes what
   expect(personPart(w.judged.join('\n'))).not.toContain('toolbox cache')
   // nor is what the turn said as it ended shown as what the owner was answering
   expect(personPart(w.judged.join('\n'))).not.toContain('Tidied.')
-  // the same words sent once it was asked do close it
+  // the same words sent once it was asked do close it (a time ahead of the clock is now)
   hand(w, 'use postgres', { sentAt: 1_000_000_000 })
   await clock.advance(1000)
   await $.turn.start({ text: 'use postgres', turnId: 't3' })
@@ -3657,10 +3668,10 @@ test('...and so when the process that claimed it is gone: with its items on reco
 test('a number or a yes that waited is no answer to a question asked after it was sent, handed over or pasted; sent after it, it is', async ($, on) => {
   const { clock, w } = midWorld(on)
   await start($)
-  const during = await askingTurn($, clock, `Tidied.\n\n1. ${CACHE_Q}\n2. Should I tidy the docs too?`)
+  await askingTurn($, clock)
   let n = 1
   for (const text of ['2 yes', 'yes']) {
-    hand(w, text, { sentAt: during })
+    hand(w, text, { sentAt: DURING })
     await clock.advance(1000)
     expect([text, byText(w)['Should I tidy the docs too?']]).toEqual([text, 'open'])
     await $.turn.start({ text, turnId: `t${++n}` })
@@ -3668,12 +3679,12 @@ test('a number or a yes that waited is no answer to a question asked after it wa
   }
   // drained into the box instead: fleet-send's mark has the time after the length
   const pasted = async (text: string, at: number) => {
-    w.files.set(`${DIR}/cf-acme-api.w1.pasted`, `${await $.clock.now()}\towner\t0\t${text.length}\t${at}\n`)
+    w.files.set(`${DIR}/cf-acme-api.w1.pasted`, `${Math.max(...book(w).items.map((i: any) => i.at))}\towner\t0\t${text.length}\t${at}\n`)
     await type($, text)
   }
-  await pasted('2 yes', during)
+  await pasted('2 yes', DURING)
   expect(byText(w)['Should I tidy the docs too?']).toBe('open')
-  await pasted('2 yes', await $.clock.now())
+  await pasted('2 yes', 1_000_000_000)
   expect(byText(w)['Should I tidy the docs too?']).toBe('done')
 })
 
