@@ -41014,6 +41014,11 @@ fi
 # still there for whoever turns out to use the whole app. Red on the client before: every row but the ordinary starts and
 # the server that is older than the choice. Watched red too with the address rewritten and the first ghost made on a guess
 # (4), and with a 404 taken for silence (2). A minute and a half, most of it the waits themselves.
+#   And what the tab has stored of a sign-in is thrown away by hand, or by a refusal of that same one, and by nothing else.
+# The held sign-in's first row was red about once in fourteen runs, with nothing written down: the page before it, which the
+# server had let in without one, had its last reads refused when the server came to want one, locked itself while the next
+# page was already starting, and cleared the sign-in that one held. What it showed was the lock. Red at will with the
+# client before: 1 to 10 ms between the two, a third of the opens.
 #   The read before both, is there a fleet behind this page at all, has a group of its own below.
 group "phone client: a computer that does not answer: the sign-in says so and waits, the app opens as it was last"
 if command -v node >/dev/null 2>&1; then
@@ -41025,7 +41030,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "mode-late-check ran"            "0" "$mlcrc"
     is "...without complaining"         ""  "$(head -2 "$MLC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$MLC/out")" -ge 56 ] && echo yes || echo "no: $(wc -l < "$MLC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$MLC/out"

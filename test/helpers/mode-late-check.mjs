@@ -142,8 +142,11 @@ async function look(w, h) {
     const ev = (fn, ...a) => b.evaluate(fn, ...a);
     const until = async (cond, ms) => { const t0 = Date.now(); let v = await cond(); while (!v && Date.now() - t0 < ms) { await sleep(60); v = await cond(); } return v; };
     const states = () => ev(() => window.__seen.map(x => x.s));
-    // As drawn; when that is not what was wanted, with the second each came at.
-    const timed = () => ev(() => window.__seen.map(x => `${x.s} at ${((x.at - window.__asked) / 1000).toFixed(1)} s`));
+    // As drawn; when that is not what was wanted, with the second each came at. Nothing is written down before the read
+    // the row is about has gone out, so a page that never asked says what it shows instead: an empty list was once taken
+    // for an empty page, and it was the lock.
+    const timed = () => ev(() => (window.__asked ? window.__seen.map(x => `${x.s} at ${((x.at - window.__asked) / 1000).toFixed(1)} s`)
+      : [`never asked; on the screen: ${document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 120) || 'nothing'}`]));
     const drew = async (want) => { const got = await states(); return JSON.stringify(got) === JSON.stringify(want) ? got : timed(); };
     // The same for a start that is answered in good time: a machine so slow that the few seconds were over all the same
     // may have the sentence, once they were. A runner was, and the row was red for it.
@@ -247,7 +250,7 @@ async function look(w, h) {
       const promise = () => { let keep; return [new Promise(ok => { keep = ok; }), keep]; };
 
       await open(lang, [], [1000]);
-      await now('ghosts', 30000);   // what was drawn is asked, not how soon: a busy runner had drawn nothing at all after 8 s
+      await now('ghosts', 30000);   // what was drawn is asked, not how soon
       is(`${at}answered after 1 s: the app, and no sentence before it`, ['empty', 'ghosts'], await calm(['empty', 'ghosts']));
 
       // Good after 8 s, and the app's own first read as slow behind it.
@@ -291,6 +294,20 @@ async function look(w, h) {
       await open(lang, [], [{ drop: 7000 }]);
       await now('ghosts', 16000);
       is(`${at}ended with no answer once that is said: asked again by itself, not taken for signed out`, [all, [true, 0]], [await drew(all), await kept()]);
+
+      // WHAT THE TAB HAS STORED IS NOT THIS PAGE'S TO THROW AWAY, when it was let in without one: the computer itself, until
+      // its server wants a sign-in. A page just left had its last reads refused so, once the next one had started, and that
+      // one's sign-in was gone before it was looked at. Here one page is both. Then the other way: locked by hand, it goes.
+      await open(lang, [], null);
+      await now('ghosts', 15000);
+      await ev(() => { sessionStorage.setItem('gf.session:' + location.origin, JSON.stringify({ t: 'held', exp: Math.floor(Date.now() / 1000) + 600 })); return null; });
+      st.signed = true;
+      await now('lock', 20000);
+      is(`${lang} · a page let in without a sign-in, and then refused: the lock, and the sign-in the tab has stored stays`, ['lock', true], [(await states()).at(-1), await ev(() => !!window.__stored())]);
+      await open(lang, [], [0], { mode: 'ghostfleet', at: '/settings' });
+      const byHand = await until(() => ev((x) => { const k = [...document.querySelectorAll('.settings-body button')].find(o => o.textContent.trim() === x); k?.click(); return !!k; }, words['phone.lockNow']), 15000);
+      await now('lock', 6000);
+      is(`${at}locked by hand: the lock, and nothing stored`, [true, 'lock', false], [byHand, (await states()).at(-1), await ev(() => !!window.__stored())]);
     }
 
     // IS THERE A FLEET BEHIND THIS PAGE AT ALL. Only an answer says no.

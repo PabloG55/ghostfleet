@@ -88,10 +88,10 @@ export function phoneAdapter({ lock, go, place }) {
   // wherever it was noticed, instead of each screen showing "the server rejected the token".
   //   ONLY IF THE SESSION IS GONE. An AuthError now also stands for a refusal of a token this
   // page no longer holds (api.js refused): a slow read sent before a relock answers after the
-  // next unlock. lock() clears the token itself, so locking on that would wipe the new session
-  // by another road and ask for Face ID again. A refusal of the current token has already
-  // cleared it by the time this runs, so haveAccess() is what tells the two apart.
-  const guard = (p) => p.catch((e) => { if (e instanceof api.AuthError && !api.haveAccess()) lock(); throw e; });
+  // next unlock, and locking on that would ask for Face ID again. A refusal of the current token
+  // has already cleared it by the time this runs, so haveAccess() is what tells the two apart,
+  // and lock() is told that it was a refusal: it has nothing left to clear (phone.jsx).
+  const guard = (p) => p.catch((e) => { if (e instanceof api.AuthError && !api.haveAccess()) lock({ refused: true }); throw e; });
 
   // AUTOMATIONS ARE A SWITCH ON THE DAEMON, and a daemon with it off answers their read with a 404
   // (fixture mode answers the same way, api.js). The old client then had no Automations at all; the
