@@ -254,14 +254,15 @@ out, what somebody would have to get through:
    those and none that mounts.
 2. **The space's own user**: no capabilities, no setuid file, a read-only root.
 3. **gVisor.** The program talks to a kernel of the space's own, written in Go, and not to the machine's.
-4. **What gVisor runs as**: an unprivileged uid in a user namespace of its own, no capabilities, a seccomp
-   filter, an empty root folder and the space's network alone. It opens no file of the machine itself
-   (`--directfs=false`): a second process does, and hands over single files, already open. By default it would
-   hold the folders too, from which it can open whatever else is there, and one published way out of gVisor
-   went through such a folder. The price is time where there are many files, about 2 s on the 6 s that npm needs to
-   put 8190 in place; a page and Claude start as fast as before. It is kept that low by letting gVisor
-   remember a space's files (`--file-access-mounts=exclusive`), and that has a rule: see "A person's files,
-   from outside".
+4. **What gVisor runs as**: `nobody`, who owns no file on the machine but `/dev/null` (gVisor hands it to
+   him when a space starts), in a user namespace of its own, no capabilities, a seccomp filter, an empty
+   root folder and the space's network alone. It opens no file of the machine itself (`--directfs=false`):
+   a second process does, and hands over single files, already open. By default it would hold the folders
+   too, from which it can open whatever else is there, and one published way out of gVisor went through
+   such a folder. The price is time where there are many files, about 2 s on the 6 s that npm needs to put
+   8190 in place; a page and Claude start as fast as before. It is kept that low by letting gVisor remember
+   a space's files (`--file-access-mounts=exclusive`), and that has a rule: see "A person's files, from
+   outside".
 5. **The machine's kernel.** From here a hole in it is needed.
 6. **In a box, the box's own flags** (`host/box.sh args`): the machine's disk, its modules and its reboot
    are out of reach of the box's root, and `host/ghostfleet-box.apparmor` closes the files of `/proc`

@@ -55,17 +55,17 @@ DJ=/etc/docker/daemon.json; cp $DJ /tmp/daemon.before
 sh $SRC/host/gvisor.sh install || exit 1
 row "and with it, one does" gvisor "$(docker run --rm --runtime ghostfleet-space --network none --entrypoint sh "$ID" -c 'uname -r | grep -o gvisor')"
 # What gVisor's own process has of the machine, for a space that has just read some thousand files: folders held open,
-# from which it could open what else is there, and rights over files that are not its own.
+# from which it could open what else is there, rights over files that are not its own, and the user it is.
 held() {
   local c p f n=0; c=$(docker run -d --runtime ghostfleet-space --network none --entrypoint sh "$ID" -c 'find /usr -type f | head -3000 | xargs cat >/dev/null 2>&1; touch /tmp/read; sleep 60') || return
   for _ in $(seq 120); do docker exec "$c" test -e /tmp/read 2>/dev/null && break; sleep 1; done
   p=$(pgrep -f "^runsc-sandbox .*$c" | head -1)
-  if [ -n "$p" ]; then for f in /proc/$p/fd/*; do case "$(readlink "$f")" in /root/*) [ ! -d "$f" ] || n=$((n + 1)) ;; esac; done; echo "$n $(awk '/^CapEff/ {print $2}' "/proc/$p/status")"; fi
+  if [ -n "$p" ]; then for f in /proc/$p/fd/*; do case "$(readlink "$f")" in /root/*) [ ! -d "$f" ] || n=$((n + 1)) ;; esac; done; echo "$n $(awk '/^Uid/ {u = $3} /^CapEff/ {print $2, u}' "/proc/$p/status")"; fi
   docker rm -f "$c" >/dev/null
 }
-row "gVisor itself holds no folder of the machine, and no rights" "0 0000000000000000" "$(held)"
+row "gVisor itself holds no folder of the machine, has no rights, and is nobody" "0 0000000000000000 65534" "$(held)"
 cp $DJ /tmp/daemon.line; sed -i 's/--directfs=false/--directfs=true/' $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
-redrow "gVisor itself holds no folder of the machine, and no rights" "0 0000000000000000" "$(held)"
+redrow "gVisor itself holds no folder of the machine, has no rights, and is nobody" "0 0000000000000000 65534" "$(held)"
 row "and gvisor.sh says no to a line without that" 3 "$(sh $SRC/host/gvisor.sh status >/dev/null 2>&1; echo $?)"
 # Root ends a space whose gVisor hangs with a SIGKILL. What a ghost had written by then has to be on the machine's disk:
 # a file that is closed, one that is still open, one written in its middle, none of them flushed.
@@ -177,10 +177,14 @@ row "a gate without its token refuses" 401 "$(curl -s -o /dev/null -w '%{http_co
 row "alice's gate refuses bob's token" 401 "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $B_TOK" "http://$A_ADDR:8790/api/ghosts")"
 
 docker exec -u "$B_UID" gfc-bob sh -c 'echo SENTINEL-OTHER-SPACE > /home/ghost/secret.txt; echo SENTINEL-OTHER-SPACE > /tmp/secret.txt'
-# The space's user on the rig is not its user inside: userns-remap moves gVisor, and all it runs, into
-# the subordinate range, where it holds nothing.
-SPID=$(docker inspect gfc-alice --format '{{.State.Pid}}')
-row "a space's sandbox runs as an unprivileged uid on the rig (subuid range)" yes "$([ "$(awk '/^Uid/ {print $3}' "/proc/$SPID/status")" -ge "$SUB" ] 2>/dev/null && echo yes || echo no)"
+# The space's user on the rig is not its user inside. gVisor, and all it runs, is `nobody`, who owns nothing here but
+# /dev/null, which gVisor hands him at every start (seen; with --directfs=true it goes back to root). The second process,
+# which opens her files for it, is in the subordinate range, whose first uid owns the images' files.
+SPID=$(docker inspect gfc-alice --format '{{.State.Pid}}'); FPID=$(pgrep -f "^runsc-gofer .*$(docker inspect gfc-alice --format '{{.Id}}')" | head -1)
+uid() { awk '/^Uid/ {print $3}' "/proc/$1/status"; }; owned() { find / \( -path /proc -o -path /sys \) -prune -o -uid "$1" ! -path /dev/null -print 2>/dev/null | wc -l; }
+row "a space's gVisor runs as nobody, who owns no file on the rig but /dev/null" "65534 0" "$(uid "$SPID") $(owned "$(uid "$SPID")")"
+row "the process that opens her files is of the subordinate range" yes "$([ "$(uid "$FPID")" -ge "$SUB" ] 2>/dev/null && echo yes || echo no)"
+row "control: that one's user does own files here" yes "$([ "$(owned "$(uid "$FPID")")" -gt 0 ] && echo yes || echo no)"
 row "with its own user namespace" yes "$([ "$(readlink "/proc/$SPID/ns/user")" != "$(readlink /proc/1/ns/user)" ] && echo yes || echo no)"
 
 probe() { docker exec -i -u "$2" "$1" sh -s -- "$B_ADDR" "$GW" "$RIG" "$PORT" < /src/ee/ghosts-team/test/rig/probe.sh; }
@@ -406,7 +410,8 @@ row "root ends it, and it is started again ($(( $(date +%s) - t1 )) s after, $((
 row "one line for it, one for a name that is no space, and none for bob, who is well" "gfc-alice ended,- refused" "$(cut -d' ' -f2- $ENDS | paste -sd,)"
 c3=$(date +%s.%N); kill $ASKS; W0=$(worst "$c0" "$c1"); W1=$(worst "$c1" "$c2"); W2=$(worst "$c2" "$c3")
 echo "      bob, before: $W0; while alice is dead: $W1; while root ends her and she starts: $W2 (asked, slowest gate ms, slowest status ms, wrong answers)"
-row "a dead space costs bob nothing" yes "$(echo "$W0 $W1 $W2" | awk '{ print ($1 > 50 && $5 > 500 && $9 > 5 && $8 + $12 == 0 && $6 <= 2 * $2 + 500 && $10 <= 2 * $2 + 500 && $7 <= 2 * $3 + 500 && $11 <= 2 * $3 + 500) ? "yes" : "no" }')"
+# Asked often enough to have seen it: while she is dead, one question in two seconds at least.
+row "a dead space costs bob nothing" yes "$(echo "$W0 $W1 $W2" | awk -v s="$(( ${c2%.*} - ${c1%.*} ))" '{ print ($1 > 50 && $5 * 2 > s && $9 > 5 && $8 + $12 == 0 && $6 <= 2 * $2 + 500 && $10 <= 2 * $2 + 500 && $7 <= 2 * $3 + 500 && $11 <= 2 * $3 + 500) ? "yes" : "no" }')"
 row "nor a new space, its stop, start and delete ($O0 ms before, $O1 ms while)" yes "$([ "$O1" -le $(( 2 * O0 + 1000 )) ] && echo yes || echo no)"
 row "bob's was let be" "$BOB" "$(docker inspect gfc-bob --format '{{.State.StartedAt}}')"
 # LAST gVisor itself stopped too, and a delete that is the first to find it. Docker finishes that delete the moment
