@@ -39642,7 +39642,9 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command
      "$(ls "$CLAUDE_CONFIG_DIR"/projects/*/a0000000-0000-0000-0000-000000000001.jsonl >/dev/null 2>&1 && echo yes || echo no)"
 
   # RENAMED IS NOT LOST UNDER ITS OLD NAME — the real fleet-rename, then the crash.
-  git init -q "$LS/repo" && git -C "$LS/repo" commit -q --allow-empty -m init 2>/dev/null
+  # Its own identity: where the machine has none and git cannot make one up, there was no commit, so
+  # no worktree and nothing to rename, and the row blamed fleet-rename for it.
+  git init -q "$LS/repo" && git -C "$LS/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "$LS/repo" worktree add -q "$LS/acme-old" -b acme-old 2>/dev/null
   tmux -L cf-acme-api new-session -d -s master -c "$LS/repo" 'sleep 120'
   tmux -L cf-acme-api new-session -d -s acme-old -c "$LS/acme-old" 'sleep 120'
