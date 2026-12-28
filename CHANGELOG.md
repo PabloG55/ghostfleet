@@ -229,7 +229,10 @@ routines wait, and your messages still go through, so you can ask a ghost to del
 all the memory is ended by itself and your ghosts go on; if it was a page, the ghost knows why it closed. A space
 that hangs is started again by itself, about 17 minutes after it began, and holds up nobody else's. On the
 server: `host/gvisor.sh install`, then `host/disk.sh setup 40G`, before the next upgrade of the provisioner
-(docs/ghosts-team.md).
+(docs/ghosts-team.md). Where the machine has other work too, `host/disk.sh speed` holds the spaces to a part of the
+disk's speed; the first minute after a restart is slow then, up to 73 seconds for a page. When the memory of the whole
+machine runs out, a space is ended and not the relay or the pages. What a space prints is kept nowhere any more, so
+`docker logs` of one says nothing.
 
 **A person whose space does not answer can restart it.** The server ends a space that hangs by itself, but it takes its
 time, because one that is only busy is silent too. Until now somebody who opened the page meanwhile read "Setting up your
