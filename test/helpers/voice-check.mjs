@@ -184,9 +184,13 @@ try {
     if (!(await until(() => ended() && !fs.existsSync(lock)))) {
       throw new Error(`the turn's memory writer never finished: its end ${ended() ? 'recorded' : 'not recorded'}, its lock ${fs.existsSync(lock) ? 'still held' : 'released'}`);
     }
+    // ...AND THE REQUEST'S OWN LINE. serve writes it when the response is over, which is after the answer
+    // has been read here: on a loaded machine the walk came first, and a token in that very line would
+    // not have been seen.
+    const logged = await until(() => read(h.log).includes('/api/voice/ask -> 200'));
     const collect = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? collect(path.join(dir, d.name)) : [path.join(dir, d.name)]);
     const files = collect(h.dir).filter(f => !f.includes('/keys/'));
-    is('serve.log was actually written', true, read(h.log).includes('/api/voice/ask -> 200'));
+    is('serve.log was actually written', true, logged);
     is('the turn prompt was actually captured', 1, prompts());
     is('the ledger actually recorded the received prompt', true, read(path.join(ff, 'voice-session.ledger')).includes('[telegram]'));
     is('token absent from serve.log, ledgers, transcript, prompts and request storage', 0, files.filter(f => read(f).includes(token)).length);
