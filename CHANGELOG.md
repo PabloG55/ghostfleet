@@ -770,6 +770,12 @@ one refused, and so could phones that share an address with others, as many do o
 signed in no longer counts, and phones have a number of their own: 64. Whoever has shown nothing is still held to
 16. It changes the relay only, so a relay you run yourself needs the update.
 
+**The relay counts everything it holds, and a connection that has not signed in may send it 16 KB.** What a phone or a
+computer has not taken yet waits in the relay's memory, most of it where the relay did not count it. Now it counts what
+has arrived, and when too much waits it closes the connection that holds the most. A message may come in a limited
+number of pieces, every frame counts towards the rate, and a connection that is over is let go within two seconds.
+**If you run a relay yourself, update it.** Phones and computers need nothing.
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.

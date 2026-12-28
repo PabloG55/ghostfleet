@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { wsAccept, wsConnect, inbox, nextMessage } from '../../lib/relay/ws.mjs';
+import { wsAccept, wsConnect, turnAway, inbox, nextMessage } from '../../lib/relay/ws.mjs';
 
 // A hand-built frame, as a misbehaving peer would send it.
 function frame(op, payload, { fin = true, mask = true, len = null, rsv = 0 } = {}) {
@@ -141,6 +141,57 @@ test('a server refuses an unmasked client frame; a client refuses a masked serve
   await closedWith(ws);
   assert.equal(q, 'a server frame was masked');
   c.destroy(); await S.close(); raw.close();
+});
+
+test('a message may come in a thousand pieces, and not in any number of them', async () => {
+  const S = await server(), c = await rawClient(S.port);
+  await until(() => S.got.length === 1);
+  const ws = S.got[0], got = []; ws.on('message', (m) => got.push(m)); let why = ''; ws.on('protocolError', (w) => { why = w; });
+  const pieces = (n, end) => Buffer.concat([frame(1, 'a', { fin: false }), ...Array.from({ length: n - 2 }, () => frame(0, 'b', { fin: false })), ...(end ? [frame(0, 'c')] : [])]);
+  c.write(pieces(1000, true));
+  await until(() => got.length === 1);
+  assert.equal(got[0].length, 1000);
+  const closed = closedWith(ws); c.on('error', () => {});
+  c.write(pieces(1100, false));
+  assert.equal((await closed).code, 1008); assert.equal(why, 'a message in too many pieces');
+  c.destroy(); await S.close();
+});
+
+test('a request that is turned away gets its answer, and what goes wrong on that line after it is nobody\'s fault', async () => {
+  let broken = false;
+  const srv = http.createServer().on('upgrade', (req, sock) => { turnAway(sock, 404, 'Not Found'); if (broken) sock.destroy(new Error('the other end is gone')); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  await assert.rejects(wsConnect(`ws://127.0.0.1:${srv.address().port}/`), /404/);
+  broken = true;
+  await assert.rejects(wsConnect(`ws://127.0.0.1:${srv.address().port}/`));
+  await new Promise((r) => srv.close(r));                 // both lines are gone, or this never ends
+});
+
+test('a line that is dropped in the moment it says its own goodbye is gone all the same', async () => {
+  const S = await server(), c = await rawClient(S.port); c.on('error', () => {});
+  await until(() => S.got.length === 1);
+  const ws = S.got[0], wrong = []; let gone = false;
+  ws.on('socketError', (e) => wrong.push(e.code)); ws.socket.on('close', () => { gone = true; });
+  ws.on('close', () => ws.terminate());                  // its goodbye was handed over just now, and is not out yet
+  c.write(frame(8, Buffer.from([3, 232])));
+  await until(() => gone, 1500);                         // sooner than the two seconds of one that stays
+  assert.deepEqual(wrong, []);
+  c.destroy(); await S.close();
+});
+
+test('a server that is told how much to take from a stranger takes that much of anything, until it knows who it is', async () => {
+  const S = await server({ trial: 1000 });
+  for (const known of [false, true]) {
+    const n = S.got.length, c = await rawClient(S.port); c.on('error', () => {}); c.resume();
+    await until(() => S.got.length === n + 1);
+    const ws = S.got[n]; let read = 0; ws.on('control', (k) => { read += k; });
+    if (known) ws.known();
+    for (let i = 0; i < 40; i++) c.write(frame(9, 'x'.repeat(44)));           // 50 bytes each
+    if (known) { await until(() => read === 2000); assert.equal(ws.open, true); }
+    else { await until(() => ws.closed); assert.equal(read, 1000); assert.equal(ws.closeCode, 1008); }
+    c.destroy();
+  }
+  await S.close();
 });
 
 test('text that is not UTF-8, a fragmented control frame and reserved bits each close the socket', async () => {

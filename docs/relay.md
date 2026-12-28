@@ -999,7 +999,23 @@ These are the pilot's defaults (decision 5). Phase 2 measures the ones that a te
 | buffered for a slow reader | 1 MB per stream, then the stream closes | the relay must not soak up memory on a shared host |
 | bandwidth per machine | 4 MB/s averaged over 10 s, bursts up to 16 MB | a 6 MB photo crosses in about 2 s |
 | transfer per machine | 20 GB a month, then streams refused until the 1st | another product shares the host's bandwidth |
+| bytes on their way and not taken, of all machines | 48 MB, then the socket with the most is cut | below |
+| sockets held back for their rate, of all machines | 16, then the one that spent the most is cut | below |
+| a socket that has shown no key and no id | 16 KB in all, 10 seconds | below |
+| one message | 64 KB, in 1024 pieces at most | a piece costs memory too |
+| connections of any kind | 4096, a request's header 8 KB | those that never ask for a socket hold memory too |
 | the whole relay | 512 sockets, `MemoryMax=256M` | the box and the host stay up whatever the relay does |
+
+**What a socket holds is not only what the relay has queued.** Under it the kernel keeps up to 4 MB that the other end has
+not taken, and counts it as the service's memory. So the relay counts what has *arrived*: a ping with eight random
+bytes goes along every 64 KB, and what was sent before the last one answered has been taken. Browsers, the phone app
+and the machine's own client all answer pings by themselves. The sum is kept as it goes, and only when it is over the limit are
+the sockets looked at, to cut the one with the most. A frame that waits counts for 512 bytes more than it has. A socket held back for
+its rate holds what its sender had on the way, which is why there are few of those. And a closed socket keeps its
+bytes for minutes, so one that is over is reset, two seconds after its goodbye at the latest.
+
+**Before it has shown a key or an id**, a socket has nobody to answer for it, so what it may send has a small end: 16 KB
+in all, of any kind of frame. From then on its frames are paid for out of its machine's rate, pings too, and none counts for less than 64 bytes.
 
 **An address is not a person.** One server can hold a space for each of many people, and a mobile operator
 puts many behind one address. So a machine that has signed in does not count against its address any more:

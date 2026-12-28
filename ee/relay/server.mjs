@@ -26,7 +26,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { wsAccept } from '../../lib/relay/ws.mjs';
+import { wsAccept, turnAway } from '../../lib/relay/ws.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { clientIp, trustedProxies } from '../team/server/proxy.mjs';
 import * as S from './store.mjs';
@@ -49,6 +49,10 @@ export const LIMITS = Object.freeze({
   burst: 16 << 20,            // ...with this much in hand
   month: 20 * 2 ** 30,        // bytes per machine per calendar month (UTC)
   sockets: 512,               // every socket the relay holds
+  lines: 4096,                // ...and every connection, with those that never ask for a socket or are on their way out
+  strange: 16 << 10,          // bytes a socket may send in all before it has shown a key or an id
+  queued: 48 << 20,           // bytes on their way to all of them and not taken: the one with most is cut
+  held: 16,                   // sockets held back for their rate, at once: the one that spent most is cut
   usageFlush: 30000,
   logDays: 14,
   dbPoll: 1000,
@@ -117,22 +121,99 @@ export async function startRelay(opts = {}) {
   }
   function save(fn) { const r = S.updateDb(dir, fn); db = r.db; dbStamp = S.stampOf(S.files(dir).db); return r.value; }
 
+  // ── what the sockets hold, in this program and under it ──────────────────────────────────────
+  // WHAT THE OTHER END HAS NOT TAKEN. What Node has queued is the small part: under it the kernel keeps up to 4 MB
+  // for each socket, says nothing of it, and counts it as this service's memory, which has an end (MemoryMax). So every
+  // OWED bytes a ping goes along, which any WebSocket answers by itself: what was sent before the last one answered has
+  // arrived. Its eight bytes are random, so that nobody answers one that they have not read.
+  //   The sum is kept as it goes, so what one message costs does not grow with how many lines there are. Only when it is
+  // over is every line looked at, and then one of them goes.
+  //   A frame counts for FRAME more than its bytes: that is what one costs that waits, however small it is.
+  const OWED = 64 * 1024, FRAME = 512;
+  // The line of every machine and every phone that has a stream, until the kernel has let go of the socket, which is
+  // later than the stream's end.
+  const carried = new Map();
+  let owed = 0, looks = 0;
+  function watch(ws, link, st = null) {
+    carried.set(ws, { link, st, out: 0, asked: 0, took: 0, marks: new Map() });
+    ws.known();
+    ws.on('pong', (p) => took(ws, p.toString('latin1')));
+    // A ping asks for bytes too, and either is a frame that is read: they are paid for like any other.
+    ws.on('answered', (n) => sent(ws, n));
+    ws.on('control', (n) => spend(link, n, st));
+    ws.socket.once('close', () => gone(ws));
+  }
+  function sent(ws, n) {
+    const o = carried.get(ws);
+    if (!o) return;
+    o.out += n + FRAME;
+    if (o.out - o.asked < OWED) return;
+    const k = crypto.randomBytes(8);
+    owed += o.out - o.asked; o.asked = o.out;
+    o.marks.set(k.toString('latin1'), o.out); ws.ping(k);
+    if (owed > L.queued) crowded();
+  }
+  // One answer speaks for all that went before it, so the marks until then are done with, answered or not.
+  function took(ws, k) {
+    const o = carried.get(ws), at = o?.marks.get(k);
+    if (at === undefined) return;
+    owed -= at - o.took; o.took = at;
+    for (const [m, n] of o.marks) { if (n > at) break; o.marks.delete(m); }
+  }
+  function gone(ws) {
+    const o = carried.get(ws);
+    if (!o) return;
+    owed -= o.asked - o.took; carried.delete(ws);
+  }
+  function crowded() {
+    looks++;
+    const all = [...carried].sort(([, a], [, b]) => (b.asked - b.took) - (a.asked - a.took));
+    for (const [ws, o] of all) {
+      if (owed <= L.queued) return;
+      limitHit('queued', { machine: o.link.id });
+      gone(ws);
+      cut(o.link, o.st, 'slow_reader');
+    }
+  }
+  // A line that is ended without a word: it takes nothing, or it is being held back, so it would not read one.
+  function cut(link, st, why) {
+    if (st) endStream(link, st, why); else dropLink(link, why);
+    (st || link).ws.terminate();
+  }
+  // Held back is not free either: what the sender had on its way waits in the kernel, some MB of it for each socket.
+  // So few are held at once, and past that the one whose machine has spent the most is cut. One that is caught among
+  // many that push has spent the least of them.
+  const held = new Map();
+  function hold(sock, link, st) {
+    held.set(sock, { link, st });
+    for (const s of held.keys()) if (s.destroyed) held.delete(s);
+    while (held.size > L.held) {
+      const [s, x] = [...held].sort((a, b) => (buckets.get(a[1].link.id)?.tokens ?? 0) - (buckets.get(b[1].link.id)?.tokens ?? 0))[0];
+      held.delete(s);
+      limitHit('held', { machine: x.link.id });
+      cut(x.link, x.st, 'limit');
+    }
+  }
+
   // ── bandwidth: a token bucket per machine, both directions together ─────────────────────────
-  const buckets = new Map();
-  function spend(id, n, sock) {
-    const c = capsOf(id), now = Date.now();
+  // No frame counts for less than LEAST: reading one is work, however little is in it.
+  const buckets = new Map(), LEAST = 64;
+  function spend(link, n, st = null) {
+    n = Math.max(n, LEAST);
+    const id = link.id, sock = (st || link).ws.socket, c = capsOf(id), now = Date.now();
     const b = buckets.get(id) || { tokens: c.burst, at: now };
     b.tokens = Math.min(c.burst, b.tokens + ((now - b.at) / 1000) * c.rate);
     b.at = now;
     b.tokens -= n;
     buckets.set(id, b);
     // Over: stop reading the socket the bytes came from until the bucket is back above zero.
-    // That holds back the sender, through TCP, at no cost to the relay's memory.
-    if (b.tokens < 0 && sock && !sock.destroyed) {
+    // That holds back the sender, through TCP, and costs what `hold` says.
+    if (b.tokens < 0 && !sock.destroyed) {
       limitHit('rate', { machine: id });
       sock.pause();
       clearTimeout(sock.gfrResume);
-      sock.gfrResume = setTimeout(() => { if (!sock.destroyed) sock.resume(); }, Math.ceil((-b.tokens / c.rate) * 1000));
+      sock.gfrResume = setTimeout(() => { held.delete(sock); if (!sock.destroyed) sock.resume(); }, Math.ceil((-b.tokens / c.rate) * 1000));
+      hold(sock, link, st);
     }
     const m = S.monthOf(now);
     if (usage.month !== m) usage = { month: m, bytes: {} };
@@ -140,8 +221,7 @@ export async function startRelay(opts = {}) {
     usageDirty = true;
     if (usage.bytes[id] > c.month) {
       limitHit('month', { machine: id });
-      const link = live.get(id);
-      if (link) for (const st of [...link.streams.values()]) endStream(link, st, 'limit');
+      for (const s of [...link.streams.values()]) endStream(link, s, 'limit');
     }
   }
   // A machine that was taken off leaves no count behind.
@@ -249,6 +329,7 @@ export async function startRelay(opts = {}) {
           place.known(!ups.length);
           ups.push(link.upAt);
           live.set(id, link);
+          watch(ws, link);
           log.write('link_up', { machine: id, label: rec.label || '', net: link.net });
           return;
         }
@@ -303,13 +384,15 @@ export async function startRelay(opts = {}) {
       // OPEN is the relay's to send; a machine that sends one, or anything malformed, is broken.
       if (!f || f.type === P.OPEN) { for (const st of [...link.streams.values()]) endStream(link, st, 'protocol', { toMachine: false }); ws.close(4000 + P.WHY.protocol, 'protocol'); return; }
       const st = link.streams.get(f.stream);
-      if (!st) return;                      // a stream the relay already ended
+      if (!st) return void spend(link, f.payload?.length || 0);      // a stream the relay already ended, and a frame like any other
       // The machine's reason goes to the phone as it gave it (a stream it refused is `limit`).
       if (f.type === P.CLOSE) return endStream(link, st, f.why, { toMachine: false });
       st.last = Date.now(); st.down += f.payload.length;
-      spend(link.id, f.payload.length, ws.socket);
+      spend(link, f.payload.length);
       if (st.ended) return;
       st.ws.send(f.payload);
+      sent(st.ws, f.payload.length);
+      if (st.ended) return;
       if (st.ws.bufferedAmount > capsOf(link.id).slowReader) { limitHit('slow_reader', { machine: link.id }); endStream(link, st, 'slow_reader'); }
     });
   }
@@ -339,6 +422,7 @@ export async function startRelay(opts = {}) {
         recent.push(now);
         st = { sid: link.nextSid++, ws, opened: now, last: now, up: 0, down: 0, pending: 0, ended: false };
         link.streams.set(st.sid, st);
+        watch(ws, link, st);
         place.known(true);                  // a machine takes `newPerMin` of them, from wherever they come
         ws.send(JSON.stringify({ t: 'ok' }));
         link.ws.send(P.frame(P.OPEN, st.sid));
@@ -347,37 +431,39 @@ export async function startRelay(opts = {}) {
       if (st.ended) return;
       if (!bin || !m.length) return endStream(link, st, 'protocol');
       st.last = Date.now(); st.up += m.length;
-      spend(link.id, m.length, ws.socket);
+      spend(link, m.length, st);
       if (st.ended) return;
       // What this stream has queued on the machine's link, counted per stream: the link is
       // shared, so its own buffer cannot say whose bytes are waiting.
       st.pending += m.length;
       link.ws.send(P.frame(P.DATA, st.sid, new Uint8Array(m.buffer, m.byteOffset, m.length)), () => { st.pending -= m.length; });
+      sent(link.ws, m.length);
+      if (st.ended) return;
       if (st.pending > capsOf(link.id).slowReader) { limitHit('slow_reader', { machine: link.id }); endStream(link, st, 'slow_reader'); }
     });
     ws.on('close', () => { clearTimeout(timer); if (st && !st.ended) endStream(link, st, 'phone_left', { toPhone: false }); });
   }
 
   // ── the listener ────────────────────────────────────────────────────────────────────────────
-  const srv = http.createServer((req, res) => { res.writeHead(404, { 'content-length': '0' }); res.end(); });
+  const srv = http.createServer({ maxHeaderSize: 8192 }, (req, res) => { res.writeHead(404, { 'content-length': '0' }); res.end(); });
   srv.headersTimeout = 10000;
   srv.requestTimeout = 10000;
   srv.on('clientError', (e, sock) => { try { sock.destroy(); } catch {} });
-  const reject = (sock, code, text) => { try { sock.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch {} };
+  srv.maxConnections = L.lines;
   srv.on('upgrade', (req, sock, head) => {
     let path = '';
     try { path = new URL(req.url, 'http://relay.invalid').pathname; } catch {}
     const kind = path === P.PATH_MACHINE ? 'machine' : path === P.PATH_PHONE ? 'phone' : null;
-    if (!kind || stopping) return reject(sock, 404, 'Not Found');
+    if (!kind || stopping) return turnAway(sock, 404, 'Not Found');
     const addr = clientIp(req, { trust, proxies });
     const now = Date.now();
-    if (all.size >= L.sockets) { limitHit('sockets', {}); return reject(sock, 503, 'Service Unavailable'); }
+    if (all.size >= L.sockets) { limitHit('sockets', {}); return turnAway(sock, 503, 'Service Unavailable'); }
     const place = placeAt(addr, kind, now);
     if (!place) {
       limitHit('address', { net: S.netOf(addr) });
-      return reject(sock, 429, 'Too Many Requests');
+      return turnAway(sock, 429, 'Too Many Requests');
     }
-    const ws = wsAccept(req, sock, head, { maxMessage: kind === 'machine' ? P.MAX_FRAME : P.MAX_NOISE });
+    const ws = wsAccept(req, sock, head, { maxMessage: kind === 'machine' ? P.MAX_FRAME : P.MAX_NOISE, trial: L.strange });
     if (!ws) return;
     place.take();
     all.add(ws);
@@ -393,6 +479,7 @@ export async function startRelay(opts = {}) {
       if (now - link.lastIn > L.linkSilence) { link.ws.terminate(); continue; }
       for (const st of [...link.streams.values()]) if (now - st.last > L.idle) endStream(link, st, 'idle');
     }
+    for (const [k, at] of limitSaid) if (now - at >= 60000) limitSaid.delete(k);
     for (const m of [addrNew, linkNew, machineNew]) for (const [k, a] of m) if (!a.length || now - a[a.length - 1] >= 60000) m.delete(k);
   }, Math.max(20, Math.min(L.dbPoll, L.idle / 4)));
   tick.unref?.();
@@ -415,7 +502,7 @@ export async function startRelay(opts = {}) {
     log.write('stop', {});
     await new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); });
   }
-  return { url, port, dir, live, sockets: all, close, limits: L, get db() { return db; } };
+  return { url, port, dir, live, sockets: all, close, limits: L, server: srv, get db() { return db; }, get waits() { return { bytes: owed, looks }; }, get carried() { return carried.size; } };
 }
 
 // ── the command line ────────────────────────────────────────────────────────────────────────

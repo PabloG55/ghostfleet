@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { startRelay, parseArgs, LIMITS } from '../server.mjs';
 import { run as admin } from '../admin.mjs';
@@ -386,6 +387,155 @@ test('a machine that stops reading costs its own stream, not the relay', async (
   const c = await ph.done;
   assert.equal(c.code, 4000 + P.WHY.slow_reader, `closed ${JSON.stringify(c)} after ${sent} bytes`);
   L.ws.socket.resume();
+});
+
+// What the kernel holds for a socket is memory of this service's too, and no number in Node says it (server.mjs `sent`).
+test('what the kernel holds counts too: a phone that reads is never near the limit, one that does not is cut long before 4 MB', async () => {
+  const r = await relay({ queued: 600000, rate: 1 << 30, burst: 1 << 30 });
+  const m = await enrol(r), L = await machineLink(r, m, { echo: false });
+  const good = await phone(r, m.id), deaf = await phone(r, m.id), piece = Buffer.alloc(30000, 7);
+  await until('both streams', () => L.opens.length === 2);
+  let took = 0; good.ws.on('message', (d) => { took += d.length; });
+  for (let i = 0; i < 100; i++) { L.ws.send(P.frame(P.DATA, L.opens[0], piece)); await sleep(1); }
+  await until('three MB to arrive', () => took === 3000000);
+  assert.equal(good.closed, null, 'five times the limit went through one that takes it');
+  deaf.ws.socket.pause();
+  let queued = 0, n = 0;
+  const st = [...r.live.get(m.id).streams.values()][1];
+  assert.equal(r.waits.looks, 0, 'and nobody was looked at for it');
+  for (; n < 100 && !st.ended; n++) { L.ws.send(P.frame(P.DATA, L.opens[1], piece)); await sleep(2); queued = Math.max(queued, st.ws.bufferedAmount); }
+  assert.ok(st.ended && n * 30000 < 1000000, `after ${n * 30000} bytes`);
+  assert.ok(queued < 300000, `Node had only ${queued} of them, so its own count would not have said so`);
+  assert.equal(good.closed, null);
+  assert.equal(r.waits.looks, 1, 'one look, for the one that was cut');
+  await until('its share of the sum to be given back', () => r.waits.bytes < 65536);
+  // And a computer that takes nothing of what its phones send is a line with no reader as well.
+  L.ws.socket.pause();
+  for (let i = 0; i < 100 && r.live.has(m.id); i++) { good.ws.send(piece); await sleep(2); }
+  await until('the line to be cut', () => !r.live.has(m.id));
+  await until('nothing to be left of the sum', () => r.carried === 0 && r.waits.bytes === 0);
+});
+
+test('a frame that waits costs more than its bytes, and nobody is looked at for one: only for a line that goes', async () => {
+  const r = await relay({ queued: 1 << 20, rate: 1 << 30, burst: 1 << 30 });
+  const m = await enrol(r), L = await machineLink(r, m, { echo: false }), deaf = await phone(r, m.id);
+  await until('its stream', () => L.opens.length === 1);
+  deaf.ws.socket.pause();
+  const st = [...r.live.get(m.id).streams.values()][0], one = P.frame(P.DATA, L.opens[0], Buffer.from([1]));
+  for (let i = 0; i < 1500; i++) L.ws.send(one);
+  await until('all of them', () => st.down === 1500);
+  assert.ok(r.waits.bytes > 700000, `1500 frames of one byte count for ${r.waits.bytes}`);
+  assert.deepEqual([st.ended, r.waits.looks], [false, 0]);
+  for (let i = 0; i < 1500 && !st.ended; i++) { L.ws.send(one); if (i % 50 === 0) await sleep(1); }
+  await until('it to be cut', () => st.ended);
+  assert.equal(r.waits.looks, 1);
+  assert.ok(r.live.has(m.id), 'its computer stays');
+});
+
+test('pings are paid for and their answers are counted: whoever sends them without end is held back, and the others are not asked to wait', async () => {
+  const r = await relay({ rate: 50000, burst: 100000, held: 4 });
+  const m = await enrol(r), L = await machineLink(r, m), ph = await phone(r, m.id), other = await phone(r, m.id);
+  await until('both', () => L.opens.length === 2);
+  const sock = [...r.live.get(m.id).streams.values()][0].ws.socket;
+  for (let i = 0; i < 2500; i++) ph.ws.ping();
+  await until('it to be held back', () => sock.isPaused());
+  other.ws.send(Buffer.from('hello'));
+  assert.equal(Buffer.from((await other.box.next()).m).toString(), 'hello');
+  // An answer that nobody reads waits like anything else.
+  const q = await relay({ rate: 1 << 30, burst: 1 << 30 }), n = await enrol(q); await machineLink(q, n, { echo: false });
+  const deaf = await phone(q, n.id); deaf.ws.socket.pause();
+  for (let i = 0; i < 300; i++) deaf.ws.ping(Buffer.alloc(100));
+  await until('the answers to be in the sum', () => q.waits.bytes > 100000);
+});
+
+test('what a computer sends to a stream that is over is paid for as well', async () => {
+  const r = await relay({ rate: 50000, burst: 100000 });
+  const m = await enrol(r), L = await machineLink(r, m), sock = r.live.get(m.id).ws.socket;
+  for (let i = 0; i < 4; i++) L.ws.send(P.frame(P.DATA, 9999, Buffer.alloc(30000, 7)));
+  await until('its line to be held back', () => sock.isPaused());
+  assert.equal(L.closed, null, 'and it is not wrong: it may not know yet');
+});
+
+// Before a key or an id was shown there is nobody to hold to account, so all of it has a small end.
+test('a socket that has shown nothing may send 16 KB in all, of whatever kind, and is told so', async () => {
+  const r = await relay();
+  const m = await enrol(r);
+  for (const [what, send] of [
+    ['pings', (ws) => { for (let i = 0; i < 200; i++) ws.ping(Buffer.alloc(100)); }],
+    ['pieces', (ws) => { ws.socket.write(Buffer.from([0x02, 0x80, 0, 0, 0, 0])); for (let i = 0; i < 4000; i++) ws.socket.write(Buffer.from([0x00, 0x80, 0, 0, 0, 0])); }],
+    ['a first message that is announced big', (ws) => ws.socket.write(Buffer.from([0x82, 0xfe, 0x4e, 0x20, 0, 0, 0, 0]))],
+  ]) for (const p of [P.PATH_PHONE, P.PATH_MACHINE]) {
+    const ws = await wsConnect(P.endpoint(r.url, p === P.PATH_PHONE ? 'phone' : 'machine')), over = once(ws, 'close');
+    send(ws);
+    assert.equal(await over, 1008, `${what}, ${p}`);
+  }
+  // Shown an id, it is somebody's: far more than that goes through, and comes back.
+  const L = await machineLink(r, m), ph = await phone(r, m.id); let back = 0; ph.ws.on('message', (d) => { back += d.length; });
+  for (let i = 0; i < 10; i++) ph.ws.send(Buffer.alloc(20000, 7));
+  await until('200 KB to come back', () => back === 200000);
+  assert.equal(L.closed, null);
+});
+
+test('whoever is told no, or says goodbye, is off the relay soon, also when they stay on the line, and one that breaks off there breaks nothing', async () => {
+  const r = await relay(), lines = () => new Promise((yes) => r.server.getConnections((e, n) => yes(n)));
+  const ask = (path) => new Promise((yes) => {
+    const c = net.connect({ port: r.port, host: '127.0.0.1', allowHalfOpen: true }); c.on('error', () => {}); c.resume();
+    c.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\n\r\n`, () => yes(c));
+  });
+  const told = await ask('/relay/v1/nothing'), bye = await ask(P.PATH_PHONE), odd = await ask('/relay/v1/nothing');
+  await sleep(50); bye.write(Buffer.from([0x88, 0x82, 0, 0, 0, 0, 3, 232])); odd.resetAndDestroy();
+  await until('all three to be gone', async () => (await lines()) === 0, 4000);
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE), 101, 'and the relay is there');
+  for (const c of [told, bye]) c.destroy();
+  assert.equal(r.server.maxConnections, LIMITS.lines);
+});
+
+test('a phone that hangs up, says goodbye or is hung up on is gone from the relay, also with bytes it never took, and what it left is thrown away', async () => {
+  const r = await relay({ rate: 1 << 30, burst: 1 << 30, slowReader: 8 << 20 });
+  const m = await enrol(r), L = await machineLink(r, m, { echo: false }), piece = Buffer.alloc(30000, 7);
+  for (const pieces of [0, 25, 200]) for (const how of ['it hangs up', 'it says goodbye and stays', 'it says goodbye and hangs up', 'its computer ends it']) {
+    const at = `${pieces} pieces, ${how}`, n = L.opens.length, deaf = await phone(r, m.id); await until('its stream', () => L.opens.length > n);
+    deaf.ws.socket.pause();
+    const st = [...r.live.get(m.id).streams.values()][0], sock = st.ws.socket, was = { reset: 0, closed: false, bad: [] };
+    const real = sock.resetAndDestroy.bind(sock); sock.resetAndDestroy = () => { was.reset++; return real(); };
+    sock.on('close', () => { was.closed = true; }); sock.on('error', (e) => was.bad.push(e.code));
+    for (let i = 0; i < pieces; i++) L.ws.send(P.frame(P.DATA, L.opens.at(-1), piece));
+    await until(`${at}: all of it to be on its way`, () => st.down === pieces * piece.length);
+    if (how === 'it hangs up') deaf.ws.socket.end(); else if (how === 'it says goodbye and hangs up') { deaf.ws.socket.cork(); deaf.ws._write(0x8, Buffer.from([3, 232])); deaf.ws.socket.end(); deaf.ws.socket.uncork(); } else if (how === 'it says goodbye and stays') deaf.ws._write(0x8, Buffer.from([3, 232])); else L.ws.send(P.closeFrame(L.opens.at(-1), 'machine_closed'));
+    await until(`${at}: the socket to be gone`, () => was.closed);
+    assert.deepEqual(was.bad.filter((c) => c === 'EINVAL'), [], at);
+    // With nothing left to deliver, a line that both ends have ended is gone by itself.
+    if (pieces || how !== 'it says goodbye and hangs up') assert.ok(was.reset >= 1, `${at}: reset, not closed`);
+    deaf.ws.terminate();
+  }
+  assert.equal(r.sockets.size, 1, 'the line of the computer, and nothing else');
+});
+
+test('held back for its rate is for a few at once: past that the one that spent the most is cut, and one that spent little is not', async () => {
+  const r = await relay({ held: 3, rate: 2000, burst: 50000 });
+  const all = [];
+  for (let i = 0; i < 4; i++) { const m = await enrol(r, `m${i}`), L = await machineLink(r, m, { echo: false }); L.id = m.id; await phone(r, m.id); await until('its phone', () => L.opens.length); all.push(L); }
+  const push = (L, size) => L.ws.send(P.frame(P.DATA, L.opens[0], Buffer.alloc(size, 7)));
+  push(all[0], 60000); push(all[0], 60000); await sleep(100);
+  push(all[1], 52000); push(all[2], 52000); await sleep(100);
+  assert.deepEqual(all.map((L) => r.live.has(L.id)), [true, true, true, true], 'three are held, and that is what there is room for');
+  push(all[3], 52000);
+  await until('one to be cut', () => !r.live.has(all[0].id));
+  await sleep(200);
+  assert.deepEqual(all.slice(1).map((L) => r.live.has(L.id)), [true, true, true]);
+});
+
+test('...and one that was let go again is not counted any more', async () => {
+  const r = await relay({ held: 1, rate: 100000, burst: 50000 });
+  const all = [];
+  for (let i = 0; i < 2; i++) { const m = await enrol(r, `m${i}`), L = await machineLink(r, m, { echo: false }); L.id = m.id; await phone(r, m.id); await until('its phone', () => L.opens.length); all.push(L); }
+  for (const L of all) {
+    const sock = r.live.get(L.id).ws.socket;
+    L.ws.send(P.frame(P.DATA, L.opens[0], Buffer.alloc(60000, 7)));
+    await until('it to be held', () => sock.isPaused());
+    await until('it to be let go', () => !sock.isPaused());
+  }
+  assert.deepEqual(all.map((L) => r.live.has(L.id)), [true, true], 'one after the other, there was never more than one');
 });
 
 test('over its bandwidth a machine is slowed, not cut: every byte arrives, later', async () => {
