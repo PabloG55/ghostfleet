@@ -13461,13 +13461,11 @@ if command -v git >/dev/null 2>&1; then
   # ...AND THE CONTRACT IS ONE ARGUMENT, whole. Length compared against the source, so a
   # truncation cannot hide: the broken version delivered 673 of 3589 characters and every
   # clause still grepped fine out of the argv dump.
-  is "...and it arrives whole, not truncated" "$(python3 - <<'PYX'
-import io,re
-s=io.open("bin/claude-here",encoding="utf-8").read()
-m=re.search(r"CONTRACT=\(--append-system-prompt '(.*?)'\) ;;", s, re.S)
-print(len(m.group(1)) if m else 0)
-PYX
-)" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
+  # Counted in node, which the suite needs anyway: python3 is not on every Linux.
+  OCLEN="$(node -e '
+    const m = require("fs").readFileSync(process.argv[1], "utf8").match(/CONTRACT=\(--append-system-prompt \x27([^]*?)\x27\) ;;/);
+    console.log(m ? Buffer.byteLength(m[1]) : "no contract in the source");' "$ROOT/bin/claude-here" 2>&1 | head -1)"
+  is "...and it arrives whole, not truncated" "$OCLEN" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
   is "...and it is about OBSERVING"           "1" "$(contracthas 'state what you OBSERVED')"
   is "...and it names the test-suite trap"    "1" "$(contracthas 'not observing the thing you changed')"
   # The two boundaries the tools enforce, said where every session reads them first, so a
@@ -13605,13 +13603,6 @@ PYX
   # here and not the server the suite itself may be running under.
   RGC="$OC/rgfleet"; mkdir -p "$RGC"
   rgch() { ch TMUX= CLAUDE_FLEET_SOCK=cf-x CLAUDE_FLEET_DIR="$RGC" CLAUDE_FLEET_SLOT="${1:-w1}" "${@:2}"; }
-  OCLEN="$(python3 - <<'PYX'
-import io,re
-s=io.open("bin/claude-here",encoding="utf-8").read()
-m=re.search(r"CONTRACT=\(--append-system-prompt '(.*?)'\) ;;", s, re.S)
-print(len(m.group(1)) if m else 0)
-PYX
-)"
   rgch
   is "review gate off: no clause"             "0" "$(contracthas 'REVIEW GATE')"
   is "...and the contract is the source text, to the byte" "$OCLEN" "$(wc -c < "$OC/contract" 2>/dev/null | tr -d ' ')"
