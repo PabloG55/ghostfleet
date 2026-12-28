@@ -1795,7 +1795,9 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
       rdy=""; unr=""; stk=""; uns=""
       for who in $(printf "%s" "$names" | tr -d ","); do
         d="$(awk -F "\t" -v s="$who" "\$2 == s && \$3 == \"done\" { d = \$4 } END { print d }" "$inbox" 2>/dev/null)"
-        case "$d" in *"$CF_UNSURE"*) uns="$uns${uns:+, }$who" ;; esac
+        # Asked only with words to look for: an empty pattern is in every row, and would call each
+        # finish an unknown one.
+        [ -z "${CF_UNSURE:-}" ] || case "$d" in *"$CF_UNSURE"*) uns="$uns${uns:+, }$who" ;; esac
         case "$d" in "READY to merge"*) rdy="$rdy${rdy:+, }$who" ;; unreviewed*) unr="$unr${unr:+, }$who" ;; "review STUCK"*) stk="$stk${stk:+, }$who" ;; esac
       done
       if [ -n "$rdy$unr$stk$uns" ]; then
