@@ -230,7 +230,11 @@ test('a space whose sandbox is dead: failed and stuck at once, never waking, and
   const again = await r.app('start', { claim }), no = await r.app('delete', { claim, confirm: true });
   assert.deepEqual([again.status, again.body], [502, { ok: false, why: 'space', stuck: true }]);
   assert.deepEqual([no.status, no.body, r.users().length], [502, { ok: false, why: 'space', stuck: true }, 1]);
-  assert.deepEqual([r.spaces(), r.gate().ana.links.length], [[], was], 'nothing is asked of it');
+  // The server's own timer goes on too: it looks whether the phone with the open link has paired. It asks how the
+  // space stands, by itself and more than once, and then asks the space nothing.
+  const asked = r.spaces().length;
+  await r.until('the timer to look', () => r.spaces().length >= asked + 3);
+  assert.deepEqual([[...new Set(r.spaces().map((x) => x.op))], r.gate().ana.links.length], [['status'], was], 'nothing is asked of the space itself');
   // A failure of another kind does not say it.
   fs.writeFileSync(flag, 'remove');
   assert.deepEqual((await r.app('delete', { claim, confirm: true })).body, { ok: false, why: 'space' });

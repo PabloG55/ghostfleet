@@ -75,8 +75,11 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     if (!running.has(key)) running.set(key, fn().finally(() => running.delete(key)));
     return running.get(key);
   };
+  // Nothing is asked of a space whose sandbox is dead. It answers nobody, and the question goes to the address it
+  // had, where it hangs until it is given up. The timers below ask by themselves for as long as a link is open or
+  // a phone has to go, so whether it is dead is asked here, for every question, and not by whoever has one.
   const gate = async (id, p, method = 'GET', b = null) => {
-    try { const r = await spaces.gate(id, `/gate/relay${p}`, { method, body: b }); return r && r.json ? r : null; } catch { return null; }
+    try { if ((await spaces.status(id)).stuck) return null; const r = await spaces.gate(id, `/gate/relay${p}`, { method, body: b }); return r && r.json ? r : null; } catch { return null; }
   };
 
   // ── a space, up and on the relay ─────────────────────────────────────────────────────────

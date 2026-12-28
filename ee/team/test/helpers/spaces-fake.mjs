@@ -46,6 +46,7 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
   const slept = new Set();
   const nap = (id) => { let n = 0; try { n = fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').filter((l) => l === `sleep ${id}`).length; } catch {} const s = all.get(id); for (let i = 0; i < n; i++) if (s && !slept.has(`${id} ${i}`)) { slept.add(`${id} ${i}`); s.state = 'stopped'; } };
   // And `stuck <id>`: its sandbox is dead for as long as the line is there. Said to run, and it refuses every verb.
+  // Whoever asks how it stands is written down then, so that a row can wait until a timer has asked.
   const stuck = (id) => { try { return !!id && fs.readFileSync(process.env.TEST_SPACES_FAIL_FILE, 'utf8').split('\n').includes(`stuck ${id}`); } catch { return false; } };
   const maybeFail = (op, id) => { if (stuck(id)) throw Object.assign(new Error('its sandbox is dead'), { status: 503, state: 'stuck' }); if (fail.has(op) || failing(op)) throw Object.assign(new Error(`${op} failed`), { status: 502 }); };
   const logins = new Map();
@@ -57,7 +58,7 @@ export function createSpacesFake({ clock = () => Date.now(), log = null, loginFo
     async stop(id, ...rest) { await pause(); note('stop', id, more(rest)); maybeFail('stop', id); const s = must(id); s.state = 'stopped'; return out(s); },
     async archive(id, ...rest) { await pause(); note('archive', id, more(rest)); maybeFail('archive', id); const s = must(id); s.state = 'archived'; s.archivedAt = sec(); return out(s); },
     async remove(id, ...rest) { await pause(); note('remove', id, more(rest)); maybeFail('remove', id); all.delete(id); return { state: 'absent' }; },
-    async status(id) { await pause(); nap(id); return out(all.get(id), id); },
+    async status(id) { await pause(); nap(id); if (stuck(id)) note('status', id); return out(all.get(id), id); },
     async list() { await pause(); return [...all].map(([id, s]) => ({ id, ...out(s, id) })); },
     async gate(id, p, { method = 'GET', body } = {}) {
       note('gate', id, { path: p, ...(body && Object.keys(body).length && p !== '/gate/login/code' ? { body } : {}) });
