@@ -27,6 +27,7 @@ const VERBS = new Set(['create', 'start', 'stop', 'archive', 'delete']);
 const MAX_URL = 200, MAX_BODY = 64;
 export const AUDIT_DAYS = 30;
 export const REVIVE_MAX = 3;   // an hour
+export const WORK_MAX = 30 * 60e3;   // how long a space that is at work may leave its checks unanswered
 
 const fail = (status, why) => Object.assign(new Error(why), { status });
 
@@ -238,7 +239,18 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // gives up on such a one (end(), above). So: kill, wait until it is gone, start. Three times an hour and no more, since what
   // hangs again at once needs somebody to look. A start that failed is tried again at the next pulse: the
   // space is no longer running then, so Docker does not call it unhealthy either.
-  const revived = new Map(), due = new Set(), ended = new Set(), asked = new Map();
+  const revived = new Map(), due = new Set(), ended = new Set(), asked = new Map(), working = new Map();
+  // BUSY IS NOT HUNG. A person has one core, and where a ghost's programs want all of it, the gate waits its turn
+  // among them: measured, its check takes 0.8 s with 16 of them, up to 32 s with 64, and with 200 a healthy space
+  // was ended with all its work. What tells the two apart is the processor: all of the share then, and 0 % where
+  // gVisor stands still. Not for ever, since a program that spins is one way to hang.
+  const share = 50 * Number(S.checkLimits(cfg.limits).cpus);
+  async function atWork(id, rec) {
+    const since = working.get(id) ?? clock();
+    if (clock() - since >= WORK_MAX) return false;
+    try { if (!(parseFloat(await docker(S.containerCpu(id, rec.uid), 10000)) >= share)) return false; } catch { return false; }
+    working.set(id, since); return true;
+  }
   let pulsing = false;
   async function pulse() {
     if (pulsing) return;
@@ -263,10 +275,14 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
           }
           delete rec.stuck; delete rec.gaveUp; asked.delete(id); save(); if (rec.state === 'running') { due.add(id); ended.add(id); }
         }
-        if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) continue;
+        if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) { working.delete(id); continue; }
         // Docker says `unhealthy` also of one that is paused, and after that until its next check (seen: a minute),
         // with no check that failed. That one is let be. Of a dead one this is not answered, and it goes on.
-        if (!due.has(id)) { try { if ((await docker(S.containerStreak(id, rec.uid), 5000)).trim() === '0') continue; } catch {} }
+        if (!due.has(id)) {
+          let streak = null; try { streak = (await docker(S.containerStreak(id, rec.uid), 5000)).trim(); } catch {}
+          if (streak === '0' || (streak !== null && await atWork(id, rec))) continue;
+        }
+        working.delete(id);
         const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
         // The start after root's end is not counted: root counts its own, and what it ended has to come back.
         if (was.length >= REVIVE_MAX && !ended.has(id)) {

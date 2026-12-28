@@ -66,20 +66,25 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
   try { list = JSON.parse(read('/var/lib/ghostfleet-prov/spaces.json')).spaces || {}; } catch (e) { say('The list of the spaces cannot be read.'); why(e.message); }
   const names = await run(15, 'docker', 'ps', '-a', '--filter', 'label=ghostfleet.team=1', '--format', '{{.Names}}');
   const meant = Object.keys(list).filter((id) => list[id].state === 'running').map((id) => `gfc-${id}`);
-  // → { c, is: up | off | starting | dead | stopped | gone | paused | silent, since }
+  // → { c, is: up | busy | off | starting | dead | stopped | gone | paused | silent, since }
   const look = async (c) => {
     const rec = list[c.slice(4)];
     if (rec?.stuck) return { c, is: 'dead', since: rec.stuck };
-    const i = await run(5, 'docker', 'inspect', c, '--format', '{{.State.Status}} {{.HostConfig.Runtime}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}');
+    const i = await run(5, 'docker', 'inspect', c, '--format', '{{.State.Status}} {{.HostConfig.Runtime}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.RestartCount}} {{.HostConfig.NanoCpus}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}');
     if (i.late) return { c, is: 'dead' };
     if (!i.ok) return { c, is: rec?.state === 'running' ? 'gone' : 'off' };
-    const [state, runtime, up, down, again, ip] = i.out.split(' ');
+    const [state, runtime, up, down, again, nano, ip] = i.out.split(' ');
     if (state === 'exited' || state === 'created') return { c, is: rec?.state === 'running' ? 'stopped' : 'off', since: Date.parse(down) > 0 ? Date.parse(down) : undefined };
     if (state === 'paused') return { c, is: 'paused' };
     // The gate refuses who has no token: 401 is a gate that is alive.
     const a = state === 'running' ? await run(8, 'curl', '-s', '-m', '5', '-o', '/dev/null', '-w', '%{http_code}', `http://${ip}:8790/api/ghosts`) : null;
     // One that falls over at every start was always started a moment ago.
-    return { c, runtime, is: a?.out === '401' ? 'up' : Date.now() - Date.parse(up) < 180e3 && Number(again) < 3 ? 'starting' : 'silent' };
+    if (a?.out === '401') return { c, runtime, is: 'up' };
+    if (Date.now() - Date.parse(up) < 180e3 && Number(again) < 3) return { c, runtime, is: 'starting' };
+    // Busy is not down: where a ghost's programs want the whole of its share, the gate waits its turn among them.
+    // The provisioner goes by the same (atWork), and starts it again after half an hour of it.
+    const use = state === 'running' && nano > 0 ? parseFloat((await run(10, 'docker', 'stats', '--no-stream', '--format', '{{.CPUPerc}}', c)).out) : NaN;
+    return { c, runtime, is: use >= nano / 1e9 * 50 ? 'busy' : 'silent' };
   };
   // The provisioner's own helpers carry the label too, run for a second outside the sandbox, and are no space.
   let all = await Promise.all([...new Set([...names.out.split('\n').filter((c) => c.startsWith('gfc-')), ...meant])].map(look));
@@ -97,6 +102,7 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
 
   const kind = (k) => all.filter((x) => x.is === k), dead = kind('dead'), off = kind('off').length;
   const down = [...dead, ...all.filter(odd)];
+  for (const x of kind('busy')) why(`${x.c} is busy: its programs use all of its processor`);
   for (const x of down) why(`${x.c} is ${x.is}${x.since ? ` since ${at(x.since)}` : ''}`);
   if (down.length) {
     const since = Math.min(...down.map((x) => x.since || Infinity)), first = down[0].is, those = kind(first).map((x) => x.c).join(' ');
@@ -114,7 +120,7 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
   if (out.length) { say(`${n(out, 'space')} running outside the sandbox.`); for (const x of out) why(`${x.c} runs under ${x.runtime}`); }
   if (healed > most) { say(`The box had to bring spaces back more than ${most} times in 24 hours. Look: docker exec ${box} tail ${HEAL}`); why(`${healed} times: ${HEAL}, and "revive" in the audit of the provisioner`); }
   if (log.some(([t, , w]) => w === 'refused' && t * 1000 > Date.now() - 7200e3)) { say('The list of dead spaces held something that is no space of ours.'); why(`refused: ${HEAL}`); }
-  console.log(`spaces ${kind('up').length + kind('starting').length} ${off}`);
+  console.log(`spaces ${kind('up').length + kind('busy').length + kind('starting').length} ${off}`);
 })().catch((e) => { say('The check in the box failed.'); why(e.message); }).finally(() => process.exit());
 IN
 }

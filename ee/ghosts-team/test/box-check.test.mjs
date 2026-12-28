@@ -19,6 +19,7 @@ const answer = (v) => (v === 'hang' ? hang() : v == null ? process.exit(1) : con
 if (a[0] === 'exec') { const r = cp.spawnSync(process.execPath, a.slice(4), { stdio: 'inherit' }); process.exit(r.status); }
 else if (a[0] === 'info') answer(a.includes('--format') ? '/' : w.info);
 else if (a[0] === 'ps') answer(a.includes('-aq') ? Object.keys(w.beside).join('\\n') : Object.keys(w.spaces).join('\\n'));
+else if (a[0] === 'stats') answer((w.cpu[a.at(-1)] ?? '0.20') + '%');
 else if (a[0] === 'inspect') answer(a.join(' ').includes('{{.State.Running}}') ? w.box : a.map((x) => w.spaces[x] ?? w.beside[x]).find((x) => x !== undefined));
 else process.exit(1);
 `;
@@ -35,13 +36,14 @@ function rig(t) {
   const put = (f, s) => { fs.mkdirSync(path.dirname(root + f), { recursive: true }); fs.writeFileSync(root + f, s); };
   const wall = (f, s = 'exit 0') => put(`${H}/${f}`, s);
   for (const f of ['host/gvisor.sh', 'host/disk.sh', 'net/firewall.sh']) wall(f);
-  const w = { box: 'true', info: 'ok', spaces: {}, beside: { neighbour: '/neighbour abc 2026-01-01T00:00:00Z 0 running healthy' }, silent: [] };
+  const w = { box: 'true', info: 'ok', spaces: {}, cpu: {}, beside: { neighbour: '/neighbour abc 2026-01-01T00:00:00Z 0 running healthy' }, silent: [] };
   const list = {};
   // A space as Docker shows it, and as the provisioner has it written down.
   let ip = 1;
   const space = (id, o = {}) => {
-    const { state = 'running', runtime = 'ghostfleet-space', up = 60 * MIN, again = 0, hang = false, silent = false, rec = { state: 'running' }, absent = false } = o, at = `172.30.0.${++ip}`;
-    if (!absent) w.spaces[`gfc-${id}`] = hang ? 'hang' : `${state} ${runtime} ${ago(up)} ${state === 'exited' ? ago(30 * MIN) : '0001-01-01T00:00:00Z'} ${again} ${state === 'running' ? at : ''}`;
+    const { state = 'running', runtime = 'ghostfleet-space', up = 60 * MIN, again = 0, hang = false, silent = false, cpu, rec = { state: 'running' }, absent = false } = o, at = `172.30.0.${++ip}`;
+    if (!absent) w.spaces[`gfc-${id}`] = hang ? 'hang' : `${state} ${runtime} ${ago(up)} ${state === 'exited' ? ago(30 * MIN) : '0001-01-01T00:00:00Z'} ${again} 2000000000 ${state === 'running' ? at : ''}`;
+    if (cpu) w.cpu[`gfc-${id}`] = cpu;
     if (silent) w.silent.push(at);
     list[id] = rec;
   };
@@ -62,12 +64,22 @@ const DOWN = (c) => `docker exec box sh ${H}/host/gvisor.sh end ${c}`;
 test('all is well: 0, and the numbers; a space put away and one just started are no fault', async (t) => {
   const r = rig(t);
   r.space('ana'); r.space('bob'); r.space('cat', { state: 'exited', rec: { state: 'archived' } }); r.space('dan', { up: 5000, silent: true });
-  r.w.spaces.brave_turing = `running runc ${ago(500)} 0001-01-01T00:00:00Z 0 `;   // the helper that makes somebody's volume
+  r.w.spaces.brave_turing = `running runc ${ago(500)} 0001-01-01T00:00:00Z 0 0 `;   // the helper that makes somebody's volume
   await r.note();
   const a = await r.check();
   assert.equal(a.code, 0, a.out + a.err);
   assert.match(a.out, /^OK: spaces 3 up, 1 stopped; 1 beside as noted; \d+ GB of disk and \d+ MB of memory free$/);
   assert.equal(a.err, '');
+});
+
+test('a space whose programs use all of its processor is busy, and not down', async (t) => {
+  const r = rig(t);
+  r.space('ana', { silent: true, cpu: '199.10' }); r.space('bob');
+  await r.note();
+  const a = await r.check();
+  assert.equal(a.code, 0, a.out); assert.match(a.out, /^OK: spaces 2 up, 0 stopped; /); assert.match(a.err, /gfc-ana is busy/);
+  r.w.cpu['gfc-ana'] = '99.10';
+  const b = await r.check(); assert.equal(b.code, 1); assert.match(b.out, /1 space is down/, 'half of two cores is not reached');
 });
 
 test('dead spaces: how many, since when, what to type, and an end to it although Docker never answers', async (t) => {

@@ -170,7 +170,7 @@ export function containerRun(id, uid, image, token, rawLimits) {
     // an emulated machine: gVisor and what it runs each waiting for the other, 68 of 1280 processes and
     // 278 MB of 2 GB in use, nothing in any log, and not even `docker exec` got an answer. So Docker asks
     // the gate from inside, once a minute (a refusal is an answer), and the provisioner starts again
-    // what gave none three times (pulse()).
+    // what gave none three times and is not at work either (pulse()).
     '--health-cmd', `curl -s -m 10 -o /dev/null http://127.0.0.1:${GATE_PORT}/`,
     '--health-interval', '60s', '--health-timeout', '20s', '--health-retries', '3', '--health-start-period', '3m',
     ...labels(id),
@@ -186,6 +186,8 @@ export const containerRunning = (id, uid) => ['inspect', '--format', '{{.State.R
 export const unhealthy = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--filter', 'health=unhealthy', '--format', '{{.Names}}'];
 // How many checks in a row it failed.
 export const containerStreak = (id, uid) => ['inspect', '--format', '{{.State.Health.FailingStreak}}', names(id, uid).container];
+// What it uses of the processor now, in percent of one core. Docker takes two seconds to say.
+export const containerCpu = (id, uid) => ['stats', '--no-stream', '--format', '{{.CPUPerc}}', names(id, uid).container];
 export const running = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--format', '{{.Names}}'];
 export const containerRemove = (id, uid) => ['rm', '--force', names(id, uid).container];
 export const networkRemove = (id, uid) => ['network', 'rm', names(id, uid).network];

@@ -304,6 +304,11 @@ for everybody, is under 2 GB.
 **A space that hangs** is started again. Docker asks each gate from inside once a minute, and after three
 times without an answer, about five minutes, the provisioner ends the space and starts it; each is a
 `revive` line in its audit. The person loses the turn that was running, as in a restart.
+  Busy is not hung. Where a ghost's programs want the whole of its one core, the gate waits its turn among
+them: its check takes 0.8 s with 16 of them, up to 32 s with 64, and with 200 a healthy space was once ended
+with all its work. So a space that uses at least half of its share of the processor is let be, for half an
+hour; one that hangs uses next to nothing (0 % where gVisor stands still). And Docker calls a space that was
+paused unhealthy until its next check, though none failed: that one is let be too.
   That is enough where a program in the space hangs. Where gVisor hangs, or only the programs under it, Docker
 cannot end the space: gVisor's own kill waits for ever, and every other question about that container hangs
 with it. The provisioner tries once, writes it down (`stuck` in the space's status, a `revive` line with

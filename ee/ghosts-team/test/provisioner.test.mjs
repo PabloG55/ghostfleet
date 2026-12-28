@@ -340,6 +340,22 @@ test('a space that was paused is let be, though Docker calls it unhealthy until 
   assert.deepEqual(await did('3'), ['kill', 'start'], 'three did');
 });
 
+test('a space that is only busy is let be, for half an hour', async (t) => {
+  const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x); let now = 1e12;
+  t.after(() => { for (const f of ['unhealthy', 'cpu', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const make = (limits) => createProvisioner({ ...cfg, limits, stateDir: fs.mkdtempSync(path.join(dir, 'work-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
+  const p = make(cfg.limits); await p.verbs.create('oda'); put('unhealthy', 'gfc-oda\n');
+  const did = async (min, q = p) => { now += min * 60e3; clearDocker(); await q.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)).join(' '); };
+  put('cpu', '98.43'); assert.deepEqual([await did(0), await did(1), await did(28)], ['', '', ''], 'it uses its core');
+  assert.equal(await did(1), 'kill start', 'half an hour, and no check answered');
+  // Answered once in between: the half hour begins again.
+  put('unhealthy', ''); await did(1); put('unhealthy', 'gfc-oda\n'); assert.equal(await did(1), ''); assert.equal(await did(29), '');
+  put('unhealthy', ''); await did(0); put('unhealthy', 'gfc-oda\n'); assert.equal(await did(29), '');
+  put('cpu', '49.90'); assert.equal(await did(1), 'kill start', 'less than half of it is not work that keeps the gate waiting');
+  put('cpu', '98.43'); put('fail-on', 'stats '); assert.equal(await did(1), 'kill start', 'nor is no answer'); fs.rmSync(path.join(dir, 'bin', 'fail-on'));
+  const two = make({ ...cfg.limits, cpus: '2' }); await two.verbs.create('oda'); assert.equal(await did(1, two), 'kill start', 'and of two cores it is half of two');
+});
+
 test('a hung space can be stopped and deleted, though Docker says at first that it cannot be killed', async () => {
   const f = path.join(dir, 'bin', 'zombie'), w = [];
   const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'hung-')) }, { token: loadToken(cfg.tokenFile), sleep: async (ms) => { w.push(ms); } });
@@ -366,6 +382,7 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   assert.equal((await c.call('status', 'kim')).json.address, '172.30.0.2:8790'); assert.equal((await c.call('create', 'lea')).status, 201);
   assert.equal(over, false, 'both while the dead one was still being tried');
   await pulse;
+  assert.ok(!dockerLog().some((a) => a[0] === 'stats'), 'one that gives no answer is not asked for more');
   const rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive'), [row] = rows();
   assert.equal(fs.readFileSync(path.join(d, 'stuck'), 'utf8'), 'gfc-jon\n', 'and its name is left for root');
   assert.equal(row.status, 500); assert.match(row.why, /gfc-jon cannot be ended by Docker/);
