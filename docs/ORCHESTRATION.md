@@ -583,9 +583,10 @@ that ends while a background job the worker started for this task is still runni
 nobody. The turn that ends with nothing left running is the `DONE`, and it wakes as before.
 The hook reads it from two places, because neither is enough alone: the transcript says which
 jobs the session started since the last prompt somebody sent it, and has not yet recorded the
-end of, and `lsof` says whether anything still holds a job's output file open for writing
-(a job killed with its session never gets its end written). If either cannot be read, the turn
-is a `DONE`, exactly as before. A job that never exits (a dev server) or dies with its session
+end of, and `lsof`, or `/proc` on a Linux without it, says whether anything still holds a
+job's output file open for writing (a job killed with its session never gets its end written).
+With no transcript to read, the turn is a `DONE`, exactly as before; where neither `lsof` nor
+`/proc` can say, it is a `DONE` whose row and wake name the job that may still be running. A job that never exits (a dev server) or dies with its session
 still ends in a `DONE`: a watcher files it after 30 minutes (`CLAUDE_FLEET_WAIT_MAX`), or 90
 seconds after the job is gone with no turn following it (`CLAUDE_FLEET_WAIT_GRACE`), and the
 row says which. `fleet-inbox` hides a `WAITING` once its worker has a later row.

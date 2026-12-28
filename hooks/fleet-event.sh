@@ -650,7 +650,11 @@ _heartbeat_quiet() {
 # file is the other source: while the job runs, its shell and every process it started hold
 # that file open for WRITING (measured on 2.1.319: the job's zsh and its `sleep` on fd 1 and
 # 2, mode w; nothing once it exited, and lsof answers 1). So a job counts only when the
-# transcript has its start, has no end, and lsof finds a writer on its file.
+# transcript has its start, has no end, and something has its file open for writing.
+#   WHO ANSWERS THAT: lsof, or /proc where there is none. A slim Debian ships without lsof, and
+# there every one of these Stops was a DONE that woke the lead while the job went on, for as
+# long as this asked lsof alone; the suite skipped its rows on the same condition, so nothing
+# was red. A Mac keeps lsof in /usr/sbin, which a session's PATH does not always carry.
 #   The structured key is matched unescaped on purpose: the same words inside a command or a
 # tool's output are JSON-escaped (\"backgroundTaskId\"), so a session that greps for the key
 # cannot make itself look busy. A `<task-id>` quoted in prose can make a job look ENDED,
@@ -658,23 +662,42 @@ _heartbeat_quiet() {
 #   SCOPED TO THE TURN CHAIN: from the line where the last prompt somebody actually sent began
 # (<session>.chain, written on that submit). A dev server left running three tasks ago is not
 # what this turn waits for, and would otherwise hold every later DONE back.
-#   FAILS TOWARD WAKING. No transcript, no lsof, nothing parseable: the Stop is a DONE, as it
-# was before this existed. A missed DONE costs a lead that never looks; an extra one costs a
-# turn. CLAUDE_FLEET_LSOF names the lsof to ask, for the suite.
-_bg_alive() {                         # stdin: output files, one per line -> 0 if one has a writer
-  local o
+#   FAILS TOWARD WAKING. No transcript, nothing parseable: the Stop is a DONE, as it was before
+# this existed. A missed DONE costs a lead that never looks; an extra one costs a turn. A job
+# with no end on record that NOTHING here can look at (no lsof, no /proc) is a DONE as well, but
+# one that says so: its row and its wake name the job that may still be running.
+# CLAUDE_FLEET_LSOF names the lsof to ask and CLAUDE_FLEET_PROC the /proc, for the suite.
+CF_UNSURE="may still be running: this machine cannot say"; export CF_UNSURE
+_bg_writer() {                        # $1 = a file -> 0 somebody has it open for writing, 1 nobody, 2 cannot say
+  local q="${CLAUDE_FLEET_LSOF:-lsof}" proc="${CLAUDE_FLEET_PROC:-/proc}" l k v rc=1
+  [ -n "${CLAUDE_FLEET_LSOF:-}" ] || command -v lsof >/dev/null 2>&1 || q=/usr/sbin/lsof
+  if command -v "$q" >/dev/null 2>&1; then
+    grep -q '^a[wu]' <<< "$("$q" -Fa -- "$1" 2>/dev/null)"; return
+  fi
+  [ -d "$proc/self/fd" ] || return 2
+  # `-ef` is bash's own stat of both ends, so this starts no process however many there are.
+  # `flags:` is octal, and its last two bits are the access mode: 1 writes, 2 reads and writes.
+  for l in "$proc"/[0-9]*/fd/*; do
+    [ "$l" -ef "$1" ] || continue
+    v=""; while read -r k v; do [ "$k" = flags: ] && break; v=""; done 2>/dev/null < "${l%/fd/*}/fdinfo/${l##*/}"
+    case "$v" in '') rc=2 ;; *[1256]) return 0 ;; esac
+  done
+  return "$rc"
+}
+_bg_alive() {                         # stdin: output files, one per line -> 0 if one has a writer, 2 cannot say
+  local o rc=1
   while IFS= read -r o; do
     [ -n "$o" ] && [ -e "$o" ] || continue
-    grep -q '^a[wu]' <<< "$("${CLAUDE_FLEET_LSOF:-lsof}" -Fa -- "$o" 2>/dev/null)" && return 0
+    _bg_writer "$o"; case $? in 0) return 0 ;; 2) rc=2 ;; esac
   done
-  return 1
+  return "$rc"
 }
 # Prints "<output file>\x1f<tool_use id>" for each job of this turn chain still running.
-# 0 = looked (the list may be empty), 2 = cannot tell.
+# 0 = looked (the list may be empty), 2 = cannot tell, 3 = the jobs printed have no end on
+# record and nothing here can say whether they still run.
 _bg_running() {
-  local from=1 c hits o t
+  local from=1 c hits o t sure="" unsure=""
   [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || return 2
-  command -v "${CLAUDE_FLEET_LSOF:-lsof}" >/dev/null 2>&1 || return 2
   c="$(head -1 "$FLEET_DIR/$SESSION.chain" 2>/dev/null)"
   case "$c" in ''|*[!0-9]*) ;; *) from=$(( c + 1 )) ;; esac
   # grep first: a transcript runs to 100MB+, and grep finds the few lines this needs far
@@ -683,7 +706,8 @@ _bg_running() {
   [ -n "$hits" ] || return 0
   while IFS=$'\x1f' read -r o t; do
     [ -n "$o" ] || continue
-    _bg_alive <<< "$o" && printf '%s\x1f%s\n' "$o" "$t"
+    _bg_alive <<< "$o"
+    case $? in 0) sure="$sure$o"$'\x1f'"$t"$'\n' ;; 2) unsure="$unsure$o"$'\x1f'"$t"$'\n' ;; esac
   done < <(LC_ALL=C awk -v from="$from" '
     { n = $0; sub(/:.*/, "", n); if (n + 0 < from) next }
     index($0, "\"backgroundTaskId\":\"") {
@@ -696,6 +720,8 @@ _bg_running() {
       while (match(r, /<task-id>[^<]+<\/task-id>/)) {
         ended[substr(r, RSTART + 9, RLENGTH - 19)] = 1; r = substr(r, RSTART + RLENGTH) } }
     END { for (i = 1; i <= k; i++) if (!(id[i] in ended)) printf "%s\037%s\n", out[i], tu[i] }' <<< "$hits")
+  if [ -n "$sure" ]; then printf '%s' "$sure"
+  elif [ -n "$unsure" ]; then printf '%s' "$unsure"; return 3; fi
   return 0
 }
 
@@ -1156,9 +1182,13 @@ fi
 # waiting Stop held back and no later Stop came to file: its run writes no record (the
 # session may be gone, and a record written now would bring it back) and asks nothing again.
 _WFIRE="${CLAUDE_FLEET_WAIT_FIRE:-}"
-WAIT_JOBS=""
+WAIT_JOBS=""; UNSURE_JOBS=""
 if [ "$EVENT" = Stop ] && [ -z "$TURN" ] && [ -z "$_WFIRE" ] && [ -z "$NESTED" ]; then
   WAIT_JOBS="$(_bg_running)"
+  if [ $? = 3 ]; then
+    UNSURE_JOBS="$WAIT_JOBS"; WAIT_JOBS=""
+    _dbg "Stop $SESSION: background job(s) with no end on record, and neither lsof nor /proc to ask — a DONE that says so"
+  fi
   [ -n "$WAIT_JOBS" ] && { TURN=waiting; _dbg "Stop $SESSION: $(printf '%s\n' "$WAIT_JOBS" | grep -c .) background job(s) still running — WAITING, not DONE"; }
 fi
 # A Stop with nothing left running settles any wait still armed.
@@ -1762,16 +1792,18 @@ _gather_done() {                      # $1=socket $2=fleet dir $3=kind $4=target
       # gate that is true only of the rows the Stop hook marked READY. Read from the rows
       # (the newest DONE of each name), so with the gate off no row carries a mark and the
       # message is the one above, byte for byte.
-      rdy=""; unr=""; stk=""
+      rdy=""; unr=""; stk=""; uns=""
       for who in $(printf "%s" "$names" | tr -d ","); do
         d="$(awk -F "\t" -v s="$who" "\$2 == s && \$3 == \"done\" { d = \$4 } END { print d }" "$inbox" 2>/dev/null)"
+        case "$d" in *"$CF_UNSURE"*) uns="$uns${uns:+, }$who" ;; esac
         case "$d" in "READY to merge"*) rdy="$rdy${rdy:+, }$who" ;; unreviewed*) unr="$unr${unr:+, }$who" ;; "review STUCK"*) stk="$stk${stk:+, }$who" ;; esac
       done
-      if [ -n "$rdy$unr$stk" ]; then
+      if [ -n "$rdy$unr$stk$uns" ]; then
         msg="${msg% Automated nudge; no need to reply to it.}"
         [ -n "$rdy" ] && msg="$msg READY to merge (review passed at the PR head): $rdy."
         [ -n "$unr" ] && msg="$msg NOT ready — unreviewed under the review gate: $unr."
         [ -n "$stk" ] && msg="$msg Review STUCK, needs you: $stk."
+        [ -n "$uns" ] && msg="${msg/ finished (/ ended a turn (} NOT known to be finished, a background job may still be running: $uns."
         msg="$msg Automated nudge; no need to reply to it."
       fi
       if _input_empty "$sock" "$to"; then
@@ -1908,7 +1940,7 @@ _wait_watch() {                       # $1=the jobs, as _bg_running printed them
   { printf '%s\n' "$now"; printf '%s\n' "$1" | cut -d $'\x1f' -f1; } > "$f" 2>/dev/null || return 0
   p="$(cat "$f.pid" 2>/dev/null)"
   case "$p" in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 0 ;; esac
-  export -f _dbg _bg_alive
+  export -f _dbg _bg_writer _bg_alive
   ( cd / 2>/dev/null; FLEET_DIR="$FLEET_DIR" nohup bash -c '
     f="$1"; hook="$2"; payload="$3"; every="$4"; grace="$5"; max="$6"
     for v in "$every" "$grace" "$max"; do case "$v" in ""|*[!0-9]*) exit 0 ;; esac; done
@@ -2005,26 +2037,31 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
   fi
   [ "$status" != need-you ] && [ -f "$_nym.wake" ] && rm -f "$_nym.wake" 2>/dev/null
   ev=""; detail=""
-  if   [ "$status" = "need-you" ]; then ev="need-you"; detail="$NEED_DETAIL"
-  elif [ "$EVENT" = "Stop" ] && [ "$TURN" = resumed ]; then
-                                        ev="resumed";   detail="nothing new · ${folder}${branch:+ · $branch}"
-  elif [ "$EVENT" = "Stop" ] && [ "$TURN" = waiting ]; then
-    # Reads as "toolbox  WAITING  on its background job (Run the suite) · …" in fleet-inbox.
-    # The job is named by the description its Bash call carried, when it carried one.
-    _wn="$(printf '%s\n' "$WAIT_JOBS" | grep -c .)"
-    _wt="$(printf '%s\n' "$WAIT_JOBS" | head -1 | cut -d $'\x1f' -f2)"
+  # The jobs a WAITING row waits on, or a DONE could not look at: "its background job (Run the
+  # suite)", by the description its Bash call carried, when it carried one.
+  _wj=""; _wa="$WAIT_JOBS$UNSURE_JOBS"
+  if [ -n "$_wa" ]; then
+    _wn="$(printf '%s\n' "$_wa" | grep -c .)"
+    _wt="$(printf '%s\n' "$_wa" | head -1 | cut -d $'\x1f' -f2)"
     _wd=""
     case "$_wt" in ''|*[!A-Za-z0-9_-]*) ;; *)
       _wd="$(grep -F "\"id\":\"$_wt\"" "$TRANSCRIPT" 2>/dev/null | head -1 | jq -r --arg t "$_wt" \
         '.message.content[]? | select(.type == "tool_use" and .id == $t) | .input.description // empty' 2>/dev/null \
         | head -1 | tr '\t\037\r' '   ')" ;;
     esac
-    if [ "$_wn" -gt 1 ]; then _wj="on $_wn background jobs${_wd:+ (${_wd:0:80}, …)}"
-    else _wj="on its background job${_wd:+ (${_wd:0:80})}"; fi
-                                        ev="waiting";   detail="$_wj · ${folder}${branch:+ · $branch}"
+    if [ "$_wn" -gt 1 ]; then _wj="$_wn background jobs${_wd:+ (${_wd:0:80}, …)}"
+    else _wj="its background job${_wd:+ (${_wd:0:80})}"; fi
+  fi
+  if   [ "$status" = "need-you" ]; then ev="need-you"; detail="$NEED_DETAIL"
+  elif [ "$EVENT" = "Stop" ] && [ "$TURN" = resumed ]; then
+                                        ev="resumed";   detail="nothing new · ${folder}${branch:+ · $branch}"
+  elif [ "$EVENT" = "Stop" ] && [ "$TURN" = waiting ]; then
+    # Reads as "toolbox  WAITING  on its background job (Run the suite) · …" in fleet-inbox.
+                                        ev="waiting";   detail="on $_wj · ${folder}${branch:+ · $branch}"
   elif [ "$EVENT" = "Stop" ] && [ "$TURN" = heartbeat-ok ]; then
     _dbg "Stop $SESSION: HEARTBEAT_OK — no row, no wake"
   elif [ "$EVENT" = "Stop" ];      then ev="done";      detail="${folder}${branch:+ · $branch}"
+    [ -n "$UNSURE_JOBS" ] && detail="$_wj $CF_UNSURE · $detail"
     # The watcher's DONE says why it came from the watcher and not from a Stop.
     case "$_WFIRE" in
       gone:*)    detail="its background job ended and no turn followed · $detail" ;;
@@ -2149,6 +2186,12 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
       [ -n "$_parent" ] && stamp="$FLEET_DIR/${CLAUDE_FLEET_SOCK}.${_parent}.notify.stamp"
       last="$(cat "$stamp" 2>/dev/null || echo 0)"; case "$last" in ''|*[!0-9]*) last=0 ;; esac
       win="${CLAUDE_FLEET_NOTIFY_DEBOUNCE:-30}"; case "$win" in ''|*[!0-9]*) win=30 ;; esac
+      # "A worker finished" is not known of one whose background job could not be looked at.
+      _unmsg=""
+      if [ "$ev" = done ] && [ -n "$UNSURE_JOBS" ]; then
+        _unmsg="[fleet] A worker ended its turn, and $_wj $CF_UNSURE — run fleet-inbox, and ask it before you merge or give it more. Automated nudge; no need to reply to it."
+        _submsg="$_unmsg"
+      fi
       if [ "$(( now - last ))" -ge "$win" ]; then
         # Don't clobber a half-typed message, and don't paste into a pane with no box at
         # all (see _input_state). Don't stamp on skip, so the next event re-checks right
@@ -2159,13 +2202,13 @@ if [ -n "$SLOT" ] && [ "$SLOT" != master ] && [ -n "${CLAUDE_FLEET_SOCK:-}" ]; t
           if [ -n "$_parent" ]; then
             _wake_bg "$FLEET_DIR" "$CLAUDE_FLEET_SOCK" "$_parent.notify" "$_to" "$_submsg"
           else
-            _wake_bg "$FLEET_DIR" "$CLAUDE_FLEET_SOCK" notify master "[fleet] A worker finished or needs you — run fleet-inbox to see what changed, then continue (dispatch the next step, merge, or unblock). Automated nudge; no need to reply to it."
+            _wake_bg "$FLEET_DIR" "$CLAUDE_FLEET_SOCK" notify master "${_unmsg:-[fleet] A worker finished or needs you — run fleet-inbox to see what changed, then continue (dispatch the next step, merge, or unblock). Automated nudge; no need to reply to it.}"
           fi
         elif [ -n "$_parent" ]; then
           # its own kind, so the retry's lock and stamp are the sub-lead's and not master's
           _defer_nudge "$CLAUDE_FLEET_SOCK" "$FLEET_DIR" "$_parent.notify" "$_submsg" "$_parent"
         else
-          _defer_nudge "$CLAUDE_FLEET_SOCK"
+          _defer_nudge "$CLAUDE_FLEET_SOCK" "" "" "${_unmsg:-}"
         fi
       fi
     fi

@@ -26755,9 +26755,13 @@ fi
 # Stop with a background job in its history would pass the first half and hide real work.
 # The job is REAL: a `sleep` holding the output file open for writing, which is the half of
 # the signal a transcript cannot fake, killed by its captured pid.
+#   NO lsof IS NO REASON TO SKIP. This group used to, and so did the code: on a slim Debian every
+# one of these Stops was a DONE that woke the lead, and the run said "skipped". Where there is no
+# lsof the rows below run on /proc; section 4 asks the /proc reader on every machine, a Mac too,
+# with a made-up tree.
 group "a turn that ends with its own background job running is WAITING, not DONE"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
-   && command -v lsof >/dev/null 2>&1; then
+   && { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/fd ]; }; then
   BW="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$BW/bin" "$BW/home" "$BW/fleet" "$BW/cfg" "$BW/tasks"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/sent.log"\n' "$BW" > "$BW/bin/fleet-send"
   chmod +x "$BW/bin/fleet-send"
@@ -26810,13 +26814,20 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_nudged() { grep -c 'A worker finished' "$BW/sent.log" 2>/dev/null || true; }
   bw_turn()   { jq -r '.turn // ""' "$BW/fleet/bw-toolbox.json" 2>/dev/null; }
   bw_reset()  { : > "$BW/sent.log"; rm -f "$BW/fleet/cfbgw.notify.stamp"; }
+  # Somebody has this file open: asked beside the hook, never through it.
+  bw_held() {
+    local l
+    if command -v lsof >/dev/null 2>&1; then [ -n "$(lsof -t -- "$1" 2>/dev/null)" ]; return; fi
+    for l in /proc/[0-9]*/fd/*; do [ "$l" -ef "$1" ] && return 0; done
+    return 1
+  }
 
   # ── 1. a turn ends with its job running: WAITING, nobody woken ──
   bw_reset
   bwfire UserPromptSubmit "fix the flaky test in billing-svc"
   bw_start bjob1 "Run the full suite"
   sleep 300 > "$BW/tasks/bjob1.output" 2>&1 & BWPID=$!
-  wait_for 5 "the job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob1.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the job to hold its file" 'bw_held "$BW/tasks/bjob1.output"' || true
   bwfire Stop
   is "a Stop with its own background job running is WAITING"   "waiting" "$(bw_last)"
   is "...and the row names the job it waits on"                "1" \
@@ -26865,16 +26876,46 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bwfire Stop
   is "...and one past it is a row again"                       "$(( n0 + 4 ))" "$(bw_rows)"
 
-  # ── 4. a signal that cannot be read behaves exactly as before ──
+  # ── 4. no lsof: /proc answers; and a signal nothing can read is a DONE that says so ──
   bwfire UserPromptSubmit "run the suite again"
   bw_start bjob2 "Run the suite again"
   sleep 300 > "$BW/tasks/bjob2.output" 2>&1 & BWPID=$!
-  wait_for 5 "the second job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob2.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the second job to hold its file" 'bw_held "$BW/tasks/bjob2.output"' || true
   bw_reset
-  bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof"
-  is "no lsof: the Stop is a DONE, as before"                  "done"    "$(bw_last)"
-  wait_for 5 "the no-lsof DONE's nudge" '[ "$(bw_nudged)" -ge 1 ]' || true
-  is "...and it wakes the lead"                                "1"       "$(bw_nudged)"
+  # The tree as Linux writes it: a link per open file, and its mode in fdinfo, octal.
+  mkdir -p "$BW/proc/self/fd" "$BW/proc/4242/fd" "$BW/proc/4242/fdinfo"
+  ln -s "$BW/tasks/bjob2.output" "$BW/proc/4242/fd/1"
+  bw_noproc() { bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof" CLAUDE_FLEET_PROC="$1"; }
+  for bwm in "0100001 only writing" "0102002 reading and writing"; do
+    printf 'pos:\t0\nflags:\t%s\nmnt_id:\t29\n' "${bwm%% *}" > "$BW/proc/4242/fdinfo/1"
+    bw_noproc "$BW/proc"
+    is "no lsof: a process that /proc shows ${bwm#* } the file is a running job" "waiting" "$(bw_last)"
+  done
+  sleep 1
+  is "...and wakes no lead"                                    "0"       "$(bw_nudged)"
+  if [ -d /proc/self/fd ]; then
+    bw_noproc /proc
+    is "no lsof: this machine's own /proc finds the job"       "waiting" "$(bw_last)"
+  else
+    na "no lsof: this machine's own /proc finds the job" "no /proc here"
+  fi
+  printf 'pos:\t0\nflags:\t0100000\nmnt_id:\t29\n' > "$BW/proc/4242/fdinfo/1"
+  bw_noproc "$BW/proc"
+  is "no lsof: one that only reads the file is not"            "done"    "$(bw_last)"
+  is "...and that DONE has no doubt in it"                     "0"       "$(grep -c 'may still be running' <<< "$(bw_lastd)" || true)"
+  # The lead is told what is not known, in the row and in the wake: "finished" would be a guess.
+  rm -f "$BW/fleet/bw-toolbox.donemark"; bw_reset
+  bw_noproc "$BW/no-such-proc"
+  is "neither lsof nor /proc: a DONE"                          "done"    "$(bw_last)"
+  is "...whose row says which job may still be running"        "its background job (Run the suite again) may still be running: this machine cannot say · toolbox · toolbox" "$(bw_lastd)"
+  wait_for 5 "the wake for it" '[ -s "$BW/sent.log" ]' || true
+  is "...and the wake says that, and not that a worker finished" "1:0" \
+     "$(grep -c 'its background job (Run the suite again) may still be running' "$BW/sent.log" || true):$(bw_nudged)"
+  rm -f "$BW/fleet/bw-toolbox.donemark"; bw_reset
+  bwfire Stop "" CLAUDE_FLEET_LSOF="$BW/no-such-lsof" CLAUDE_FLEET_PROC="$BW/no-such-proc" CLAUDE_FLEET_NOTIFY_QUIET=1 CLAUDE_FLEET_NOTIFY_TICK=1
+  wait_for 10 "the gathered wake for it" '[ -s "$BW/sent.log" ]' || true
+  is "...the same in a wake that gathers several"               "1:1:0" \
+     "$(grep -c '1 worker ended a turn (toolbox)' "$BW/sent.log" || true):$(grep -c 'NOT known to be finished, a background job may still be running: toolbox\.' "$BW/sent.log" || true):$(grep -c ' finished (' "$BW/sent.log" || true)"
   # The same chain, the job still running: only the transcript is missing. The baseline the
   # last DONE left goes too, or this Stop would fold into that DONE and pass without a row.
   rm -f "$BW/fleet/bw-toolbox.donemark"
@@ -26900,7 +26941,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob3 "Serve the web client"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob3.output" 2>&1 & BWPID=$!
-  wait_for 5 "the third job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob3.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the third job to hold its file" 'bw_held "$BW/tasks/bjob3.output"' || true
   bw_reset
   bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
   is "a dev server left running makes the Stop WAITING"        "waiting" "$(bw_last)"
@@ -26919,7 +26960,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob5 "Serve the web client again"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob5.output" 2>&1 & BWPID=$!
-  wait_for 5 "the fifth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob5.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the fifth job to hold its file" 'bw_held "$BW/tasks/bjob5.output"' || true
   bw_reset
   BW_CD="$ROOT" BW_HOOK=hooks/fleet-event.sh bwfire Stop "" CLAUDE_FLEET_WAIT_MAX=3
   is "a Stop run by a relative path is still WAITING"          "waiting" "$(bw_last)"
@@ -26930,7 +26971,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_start bjob4 "Run the suite a last time"
   kill "$BWPID" 2>/dev/null; wait "$BWPID" 2>/dev/null
   sleep 300 > "$BW/tasks/bjob4.output" 2>&1 & BWPID=$!
-  wait_for 5 "the fourth job to hold its file" '[ -n "$(lsof -t -- "$BW/tasks/bjob4.output" 2>/dev/null)" ]' || true
+  wait_for 5 "the fourth job to hold its file" 'bw_held "$BW/tasks/bjob4.output"' || true
   bw_reset
   bwfire Stop
   is "a Stop with the last job running is WAITING"             "waiting" "$(bw_last)"
@@ -26971,7 +27012,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   tmux -L cfbgw kill-server 2>/dev/null
   rm -rf "${BW:?}"
 else
-  skip "a turn that ends with its own background job running is WAITING, not DONE" "tmux, jq, git or lsof missing"
+  skip "a turn that ends with its own background job running is WAITING, not DONE" "tmux, jq or git missing, or neither lsof nor /proc"
 fi
 
 # ── 5. sleep inhibitor guards ────────────────────────────────────────────────
