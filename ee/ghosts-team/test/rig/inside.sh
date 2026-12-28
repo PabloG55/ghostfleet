@@ -91,9 +91,14 @@ row "and leaves in Docker's file what was there" same "$(node -e "$same" /tmp/da
 mkdir -p /usr/local/lib/ghostfleet; mv /tmp/gvisor.kept /usr/local/lib/ghostfleet/gvisor; sh $SRC/host/gvisor.sh install || exit 1
 
 echo "== the people's disk"
-DISK=null
+DISK=null; SPEED="speed all 16/2000 8/1000 each 12/1000 6/500"
+D=$(sh $SRC/host/disk.sh $SPEED 2>&1); row "a limit on the disk's speed is refused while the people have no disk of their own" "refused, no node, no group" "$([ $? != 0 ] && grep -q 'no disk of their own' <<< "$D" && echo refused), $([ -e /dev/ghostfleet-disk ] && echo a || echo no) node, $([ -e /sys/fs/cgroup/ghostfleetspaces ] && echo a || echo no) group"
 if out=$(sh $SRC/host/disk.sh setup 3G 2>&1); then
   up_docker; sh $SRC/host/disk.sh status && pass "Docker takes a size for a person's volume" || bad "Docker takes no size"
+  # A machine whose loop devices cannot write straight through, as losetup would say it there.
+  mkdir -p /tmp/noloop; printf '#!/bin/sh\nexit 1\n' > /tmp/noloop/losetup; chmod 755 /tmp/noloop/losetup; LOOP=$(findmnt -no SOURCE "$(sed -n 's/^at=//p' /etc/ghostfleet/disk.conf)")
+  losetup --direct-io=off "$LOOP"; D=$(PATH=/tmp/noloop:$PATH sh $SRC/host/disk.sh $SPEED 2>&1)
+  row "and where its loop device does not write straight through" "refused, nothing written down" "$([ $? != 0 ] && grep -q 'straight through' <<< "$D" && echo refused), $(grep -qE '^(all|each|group)=' /etc/ghostfleet/disk.conf && echo written || echo nothing written) down"
   DISK='"1g"'
 else skip "a person's share of the disk: $(tail -1 <<< "$out")"; docker info >/dev/null 2>&1 || up_docker; fi
 
@@ -188,6 +193,13 @@ row "control: that one's user does own files here" yes "$([ "$(owned "$(uid "$FP
 row "with its own user namespace" yes "$([ "$(readlink "/proc/$SPID/ns/user")" != "$(readlink /proc/1/ns/user)" ] && echo yes || echo no)"
 
 probe() { docker exec -i -u "$2" "$1" sh -s -- "$B_ADDR" "$GW" "$RIG" "$PORT" < /src/ee/ghosts-team/test/rig/probe.sh; }
+
+# Everywhere a space can put a file, by trying; and what it prints, by any program in it.
+places() { timeout 200 docker exec "$1" sh -c 'find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print 2>/dev/null | while read -r d; do (: > "$d/.try") 2>/dev/null && { rm -f "$d/.try"; df --output=target "$d" | tail -1; }; done | sort -u | tr "\n" " "'; }
+printed() { timeout 200 docker exec "$1" sh -c 'echo printed-in-a-space > /proc/1/fd/1' 2>/dev/null; sleep 1; grep -rqs printed-in-a-space "$(docker info --format '{{.DockerRootDir}}')/containers/$(docker inspect "$1" --format '{{.Id}}')" && echo kept || echo nowhere; }
+row "a space can put a file in its home and in three folders of memory, and nowhere else" "/dev/shm /home/ghost /run /tmp " "$(places gfc-alice)"
+[ "$DISK" = null ] || row "its home is on the people's disk" xfs "$(df --output=fstype "$(docker volume inspect gfv-alice --format '{{.Mountpoint}}')" | tail -1)"
+row "what it prints is on no disk" nowhere "$(printed gfc-alice)"
 
 echo "== GREEN: from inside alice's space"
 P=$(probe gfc-alice "$A_UID")
@@ -335,9 +347,10 @@ sed -i -e "/^export function containerRun/,/^}/{
   /^    '--security-opt', 'no-new-privileges:true',\$/d
   /^    '--read-only',\$/d
   /^    '--ulimit', .*'--pids-limit', .*,\$/d
+  /^    '--log-driver', 'none',\$/d
 }" $RED/provisioner/spec.mjs
 node --check $RED/provisioner/spec.mjs || { bad "the red spec does not parse"; exit 1; }
-row "the red spec lost exactly six lines" 6 "$(( $(wc -l < $SRC/provisioner/spec.mjs) - $(wc -l < $RED/provisioner/spec.mjs) ))"
+row "the red spec lost exactly seven lines" 7 "$(( $(wc -l < $SRC/provisioner/spec.mjs) - $(wc -l < $RED/provisioner/spec.mjs) ))"
 echo '{"nextUid":20900,"spaces":{}}' > /var/lib/ghostfleet-prov-red/spaces.json
 chown -R ghostfleet-prov /var/lib/ghostfleet-prov-red /src-red; chmod 0700 /var/lib/ghostfleet-prov-red
 cat > /etc/ghostfleet/provisioner-red.json <<JSON
@@ -352,11 +365,47 @@ redrow "runs as its own uid, not root" "$R_UID" "$(val uid "$R")"
 redrow "no capabilities" 0000000000000000 "$(val capeff "$R")"
 redrow "no_new_privs is set" 1 "$(val nnp "$R")"
 redrow "cannot write /etc" no "$(val write_etc "$R")"
+redrow "a space can put a file in its home and in three folders of memory, and nowhere else" "/dev/shm /home/ghost /run /tmp " "$(places gfc-red)"
+redrow "what it prints is on no disk" nowhere "$(printed gfc-red)"
 redrow "processes are limited" 512 "$(val nproc "$R")"
 redrow "the kernel it meets is gVisor's and not the machine's" gvisor "$(val kernel "$R")"
 read -r ok no <<< "$(docker exec gfc-red node -e "$BOMB" 2>/dev/null)"
 redrow "forks past the limit are refused" yes "$([ "${no:-0}" -gt 0 ] && [ "${ok:-9999}" -le 512 ] && echo yes || echo "no: spawned $ok")"
 prov POST /v1/spaces/red/delete /run/ghostfleet-prov/red.sock >/dev/null
+
+echo "== how fast a space may use the disk"
+if [ "$DISK" = null ]; then skip "the disk's speed: it holds only on the people's own disk, which this machine does not take"; else
+  G=/sys/fs/cgroup/ghostfleetspaces; NOW=$(findmnt -no MAJ:MIN -T "$(sed -n 's/^image=//p' /etc/ghostfleet/disk.conf)" | tail -1 | tr -d ' '); [ ! -e "/sys/dev/block/$NOW/partition" ] || NOW=$(cat "/sys/dev/block/$NOW/../dev"); NOW="$NOW rbps=16000000 wbps=8000000 riops=2000 wiops=1000"
+  # ms: how long it took, and nothing where it did not come to its end: a space that stands still is not a slow disk.
+  wrote() { timeout 200 docker exec -u "$2" "$1" sh -c 'cd && dd if=/dev/zero of=big bs=1M count=60 conv=fsync 2>/dev/null && rm big'; }; ms() { local s; s=$(date +%s%N); "$@" >/dev/null && echo $(( ($(date +%s%N) - s) / 1000000 )); }
+  # 60 MB are 10 s at 6 MB/s and 5 s at 12.
+  least() { [ -z "$1" ] || { [ "$1" -ge "$2" ] && echo "yes" || echo "no: $1 ms"; }; }
+  reads() { timeout 200 docker exec "$1" sh -c 'f=/opt/google/chrome/chrome; [ -e $f ] || f=$(find / -xdev -type f -size +150M 2>/dev/null | head -1); dd if="$f" of=/dev/null bs=4M count=15 2>/dev/null'; }
+  sh $SRC/host/disk.sh $SPEED || bad "disk.sh speed failed"
+  row "the spaces together are held, and status says so" "$NOW 0" "$(cat $G/io.max) $(sh $SRC/host/disk.sh status >/dev/null 2>&1; echo $?)"
+  row "the node of the machine's disk is for nobody to open" "0 root" "$(stat -c '%a %U' /dev/ghostfleet-disk)"
+  prov POST /v1/spaces/alice/archive >/dev/null; prov POST /v1/spaces/alice/start >/dev/null; sleep 5
+  a=$(ms wrote gfc-alice "$A_UID"); b=$(ms wrote gfc-bob "$B_UID"); echo "      60 MB written: alice, made since, in $a ms; bob, made before, in $b ms"
+  row "a space writes 60 MB in 9 s or more" yes "$(least "$a" 9000)"; redrow "a space writes 60 MB in 9 s or more" yes "$(least "$b" 9000)"
+  sync; echo 3 > /proc/sys/vm/drop_caches; a=$(ms reads gfc-alice); echo 3 > /proc/sys/vm/drop_caches; b=$(ms reads gfc-bob); echo "      60 MB read that were not in memory: alice in $a ms, bob in $b ms"
+  row "and reads 60 MB in 4.5 s or more" yes "$(least "$a" 4500)"; redrow "and reads 60 MB in 4.5 s or more" yes "$(least "$b" 4500)"
+  prov POST /v1/spaces/bob/archive >/dev/null; prov POST /v1/spaces/bob/start >/dev/null; sleep 5; B_ADDR=$(docker inspect gfc-bob --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+  two() { local a b; wrote gfc-alice "$A_UID" & a=$!; wrote gfc-bob "$B_UID" & b=$!; wait $a && wait $b; }
+  # Each alone could do it in 10 s; together 120 MB at 8 MB/s are 15.
+  a=$(ms two); row "two at once share what all of them have ($a ms for 60 MB each)" yes "$(least "$a" 13500)"
+  echo "${NOW%% *} rbps=max wbps=max riops=max wiops=max" > $G/io.max; b=$(ms two); redrow "two at once share what all of them have" yes "$(least "$b" 13500)"
+  D=$(sh $SRC/host/disk.sh status 2>&1); redrow "with that limit gone, status says nothing" 0 "$?"
+  sh $SRC/host/disk.sh mount >/dev/null
+  # After a restart of the machine nothing of the image is in memory. Here only the browser is put out of it, by its name.
+  CH=/opt/google/chrome/chrome; inmem() { docker run --rm --network none --user 0:0 --entrypoint sh "$ID" -c "[ \$(fincore -bnro RES $CH) -ge \$(stat -c %s $CH) ] && echo all || echo not all"; }
+  docker run --rm --network none --user 0:0 --entrypoint dd "$ID" if=$CH iflag=nocache count=0 2>/dev/null
+  redrow "the browser is in memory before anybody asks for it" all "$(inmem)"
+  pkill -u ghostfleet-prov -f "provisioner.mjs --config /etc/ghostfleet/provisioner.json"; sleep 1; rm -f $SOCK; start_prov /etc/ghostfleet/provisioner.json /var/log/prov-warm.log $SRC; w=""
+  row "the provisioner answers while it reads ahead" "running yes" "$(prov GET /v1/spaces/bob | jget state) $(docker ps --format '{{.Names}}' | grep -qx gfw-warm && echo yes || echo no)"
+  row "and it reads inside what all spaces have" yes "$(for p in $(docker inspect gfw-warm --format '{{.State.Pid}}'); do grep -q '/ghostfleetspaces/' /proc/$p/cgroup && echo yes || cat /proc/$p/cgroup; done)"
+  for _ in $(seq 150); do w=$(sed -n 's/.*are in memory, after \([0-9]*\) s$/\1/p' /var/log/prov-warm.log); [ -z "$w" ] || break; sleep 2; done
+  row "the browser is in memory before anybody asks for it (after ${w:-no end} s)" "all gone" "$(inmem) $(docker inspect gfw-warm >/dev/null 2>&1 && echo there || echo gone)"
+fi
 
 echo "== the lifecycle, against the real engine"
 docker exec -u "$A_UID" gfc-alice sh -c 'echo kept > /home/ghost/marker'
@@ -437,10 +486,16 @@ row "a deleted space has no volume" gone "$(docker volume inspect gfv-alice >/de
 row "nor network" gone "$(docker network inspect gft-alice >/dev/null 2>&1 && echo present || echo gone)"
 echo "== the machine restarts"
 kill "$(cat /var/run/docker.pid)"; while [ -e /var/run/docker.pid ]; do sleep 0.3; done
-if [ "$DISK" != null ]; then umount "$(sed -n 's/^at=//p' /etc/ghostfleet/disk.conf)"; sh $SRC/host/disk.sh mount; fi
+if [ "$DISK" != null ]; then
+  # Nothing of it is left after a real one: no mount, no node in a new /dev, no group.
+  umount "$(sed -n 's/^at=//p' /etc/ghostfleet/disk.conf)"; rm -f /dev/ghostfleet-disk; find $G -depth -type d -exec rmdir {} + 2>/dev/null; [ ! -e $G ] || bad "the spaces' group is still there"
+  PATH=/tmp/noloop:$PATH sh /usr/local/lib/ghostfleet/disk.sh mount >/dev/null 2>&1; redrow "Docker may start: the disk is mounted and its limit is there" 0 "$?"
+  umount "$(sed -n 's/^at=//p' /etc/ghostfleet/disk.conf)"; sh /usr/local/lib/ghostfleet/disk.sh mount; row "Docker may start: the disk is mounted and its limit is there" "0 $NOW" "$? $(cat $G/io.max)"
+fi
 sh $SRC/net/firewall.sh apply >/dev/null; t0=$(date +%s); up_docker
 for _ in $(seq 60); do h=$(curl -s -m 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $B_TOK" "http://$B_ADDR:8790/api/ghosts"); [ "$h" = 200 ] && break; sleep 0.5; done
 row "bob's space is back by itself, at the same address ($(( $(date +%s) - t0 )) s)" 200 "$h"
+[ "$DISK" = null ] || row "and it started in the group that is held" yes "$(grep -q '/ghostfleetspaces/' "/proc/$(docker inspect gfc-bob --format '{{.State.Pid}}')/cgroup" && echo yes || echo no)"
 row "with its files" SENTINEL-OTHER-SPACE "$(docker exec -u "$B_UID" gfc-bob cat /home/ghost/secret.txt)"
 
 n_calls=$(wc -l < /var/lib/ghostfleet-prov/audit.jsonl)

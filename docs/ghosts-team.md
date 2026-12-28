@@ -158,7 +158,9 @@ What `create` does, all of it fixed in code (`provisioner/spec.mjs`):
    | `--runtime ghostfleet-space` | gVisor, with a brake on the line ([what holds a space](#what-holds-a-space)); a machine without it refuses to start a space |
    | `--security-opt seccomp=space/seccomp.json` | Docker's default and the three calls Chrome's sandbox makes, never `unconfined` |
    | `--mount type=bind,src=/etc/ghostfleet/space-resolv.conf,dst=/etc/resolv.conf,readonly` | the name servers; the one file of the host in a space, the same for everybody |
-   | `--shm-size 256m`, `--log-opt max-size=5m --log-opt max-file=2` | room for a browser's pictures; a log that ends |
+   | `--shm-size 256m` | room for a browser's pictures |
+   | `--log-driver none` | any program in a space can write to its first process's output, and Docker would put that on the machine's own disk, past the person's share and speed. So `docker logs` of a space says nothing. To read one that does not come up: `docker stop gfc-<id>`, then `docker start -a gfc-<id>` |
+   | `--cgroup-parent`, `--device-read-bps`, `--device-write-bps` and the two for operations | only where `host/disk.sh speed` was set ([below](#how-fast-a-space-may-use-the-disk)) |
    | `--read-only`, `--tmpfs /tmp:size=512m,nosuid,nodev`, `--tmpfs /run:size=16m,nosuid,nodev,noexec` | the root filesystem cannot be written; the volume and two bounded tmpfs can |
    | `--mount type=volume,src=gfv-<id>,dst=/home/ghost,volume-nocopy` | the only place it can write: no host folder, no Docker socket; `nocopy` so the image's `/home/ghost` cannot reset the volume's owner and mode |
    | `--ulimit nproc=512`, `--pids-limit 1280` | the space's own kernel refuses the 513th process and goes on; the second number only stands clear above what gVisor needs to run that many |
@@ -283,6 +285,7 @@ wall 3 missing.
 | `host/gvisor.sh install` | downloads gVisor, pinned by checksum, and gives it to Docker as `ghostfleet-space`; sets up `ghostfleet-end.timer`; reloads Docker, restarts nothing | `remove` |
 | `host/gvisor.sh end gfc-<id>...` | ends spaces whose gVisor is dead, which Docker cannot; `ghostfleet-end.timer` does it by itself | the provisioner starts them again |
 | `host/disk.sh setup 40G [--move]` | takes a file of that size at once, puts an XFS with quotas on it and mounts it where Docker keeps volumes, before Docker at every start. Every container must be stopped first | `undo`, with the files kept |
+| `host/disk.sh speed all <read> <write> each <read> <write>` | holds all spaces together, and each, to a part of the disk's speed; from the next line on, and before Docker at every start | `speed off` |
 | `host/box.sh args`, `profile` | in a box: the flags to start it with instead of `--privileged`, and its AppArmor profile | start it as before |
 | `host/box.sh note`, `check` | in a box, from outside: one line that says whether every space answers, every wall is there, and what stands beside is as it was. It can go to a phone as it is; the details are on stderr | |
 
@@ -292,6 +295,49 @@ as it is. `undo` is for taking the disk away: every space starts without a limit
 from the provisioner's config, or no new space can be made. The sizes are set aside, and a later
 `setup --move` gives them back; it refuses until the old disk's file and `volumes.before` are removed, which
 are copies of people's files.
+
+#### How fast a space may use the disk
+
+For a machine that somebody else works on too. One person who writes a big file takes the whole disk, and every
+commit of the neighbour's waits behind it: 250 ms where it was 0.5, on a disk of 48 MB/s, for as long as they
+write. So, after `disk.sh setup`:
+
+    ee/ghosts-team/host/disk.sh speed all 16/2000 8/1000 each 12/1000 6/500
+
+Every number is MB/s and operations a second, first for reading, then for writing. The kernel counts the two apart,
+so the ones after `all` have to be added: here 24 of 48 MB/s stay for others even when all spaces read and write at
+once. Two things decide whether this helps or does harm, and `speed` refuses where one is missing:
+
+- **The people's files are on a disk of their own.** On the machine's ext4, whoever makes a file longer waits for its
+  journal, and the journal waits for whoever is held back: a commit of the neighbour's then took 9 s once.
+- **That disk's loop device writes straight through** (`losetup --direct-io=on`; `disk.sh` does that at every mount,
+  and `speed` does it for a disk an older one made, while it is mounted). Through the machine's memory a write is in
+  nobody's name: a space held to 12 MB/s wrote 101.
+
+It holds the spaces and not the whole box. With a limit on the box its own services stand in the line behind the
+spaces: half a second for a commit, and five where both limits were set. With the spaces held alone, the
+neighbour and the box's own services both wrote as if nobody else did (31 and 32 ms at most, over 20 s).
+
+`speed` counts for the spaces together at once, and for each from when its container is made: for one that is there,
+`archive` and then `start`. Do that for every space after `speed off` too, before an `undo`: one that has a limit of
+its own looks for the disk's node, which is not made any more after that, and does not start. `disk.sh status`
+says no when it does not hold. A disk that cannot be held at a start is not given to Docker, so the spaces wait and
+do not run without it.
+
+**The first minute after a restart of the machine is slow.** Nothing is in memory then, and a space reads its programs
+at the speed it is held to. So the provisioner reads the image's programs once when it starts, inside the limit on all
+spaces together (`warm` in `spec.mjs`). Where no speed is set it reads nothing: the spaces are quick enough there, and
+it would take the neighbour's disk. Measured on a disk of 48 MB/s, with the numbers above and 2048 kB read ahead:
+
+| | the gate answers | a page is open |
+|---|---|---|
+| one space, in the same moment as the reading | 15 s | 68 s |
+| five at once, in the same moment | 14 s | 73 s |
+| five at once, after the reading (60 s, 1 GB) | 5 s | 14 s |
+| one space that is started again later | 0.4 s | 4 s |
+
+A browser may take 75 s to start in a space, where it is 30 elsewhere, so a page in that minute comes late and does
+not fail. The programs stay in the machine's memory until it needs the room, and count as no space's and no service's.
 
 All of them have `status` or say what is missing in one sentence. Order on a new machine: Docker with
 userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner. `gvisor.sh status`

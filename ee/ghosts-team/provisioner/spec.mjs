@@ -130,6 +130,33 @@ export function checkDisk(v) {
   if (mb < 1024 || mb > 1024 * 1024) throw new Error("refusing a config whose 'disk' is not a size from 1g to 1024g, like 4g");
   return `${mb}m`;
 }
+
+// HOW FAST A SPACE MAY USE THE DISK, as host/disk.sh `speed` wrote it down after it had tried it: the group
+// all spaces share, which is held as a whole, and what each has within it. Docker keeps the second, on the node of
+// the machine's disk that disk.sh makes. No such lines, or no such file, is no limit. Lines that say something else
+// stop a space from being made: it would run beside the others with no limit, and nobody would know.
+export const DISK_CONF = '/etc/ghostfleet/disk.conf';
+export const DEVICE = '/dev/ghostfleet-disk';
+export function readSpeed(text) {
+  const line = (k) => new RegExp(`^${k}=(.*)$`, 'm').exec(text || '')?.[1], each = line('each'), group = line('group');
+  if (each === undefined && group === undefined) return null;
+  const m = /^(\d+)\/(\d+) (\d+)\/(\d+)$/.exec(each || '');
+  if (!m || !['ghostfleetspaces.slice', '/ghostfleetspaces'].includes(group)) throw new Error(`refusing to make a space: ${DISK_CONF} has a speed that disk.sh did not write`);
+  return { group, read: `${m[1]}000000`, readOps: m[2], write: `${m[3]}000000`, writeOps: m[4] };
+}
+const speedFlags = (s) => (s ? ['--cgroup-parent', s.group, '--device-read-bps', `${DEVICE}:${s.read}`, '--device-read-iops', `${DEVICE}:${s.readOps}`,
+  '--device-write-bps', `${DEVICE}:${s.write}`, '--device-write-iops', `${DEVICE}:${s.writeOps}`] : []);
+
+// THE IMAGE'S PROGRAMS, READ ONCE INTO THE MACHINE'S MEMORY, where all spaces find them. After a restart of the machine
+// a first page has to read 600 MB, and at the speed a space is held to that was 45 s, with the browser given up on.
+// This reads inside the limit on all spaces together, and in the order a person needs them: the gate, Claude, the browser.
+//   On Docker's own runtime, as root of nothing: it is our image, and it runs `cat`. No limit on its memory: what it read
+// is counted as its own, and a limit would throw it out again as it comes. No space and no service of ours is charged.
+export const WARM = 'gfw-warm';
+export const warm = (image, speed) => ['run', '--rm', '--name', WARM, '--network', 'none', '--user', '65534:65534', '--cap-drop', 'ALL',
+  '--security-opt', 'no-new-privileges:true', '--read-only', '--log-driver', 'none', '--cgroup-parent', speed.group, '--entrypoint', '/bin/sh', checkImage(image), '-c',
+  'p() { readlink -f "$(command -v "$1")"; }; cat "$(p node)" /usr/lib/*-linux-gnu/*.so* "$(p claude)" $(find /opt/google/chrome -type f -readable ! -path "*/WidevineCdm/*") > /dev/null'];
+
 export const volumeCreate = (id, uid, disk = null) => ['volume', 'create', ...labels(id), ...(disk ? ['--opt', `size=${disk}`] : []), names(id, uid).volume];
 
 // The volume's root belongs to the person's uid and nobody else may open it. A one-shot
@@ -143,7 +170,7 @@ export function volumeInit(id, uid, image) {
     '--entrypoint', '/bin/sh', checkImage(image), '-c', `chmod 0700 /v && chown ${uid}:${uid} /v`];
 }
 
-export function containerRun(id, uid, image, token, rawLimits) {
+export function containerRun(id, uid, image, token, rawLimits, speed = null) {
   const n = names(id, uid);
   const l = checkLimits(rawLimits);
   return ['run', '--detach', '--name', n.container, '--hostname', 'ghost',
@@ -162,14 +189,17 @@ export function containerRun(id, uid, image, token, rawLimits) {
     '--mount', `type=volume,src=${n.volume},dst=/home/ghost,volume-nocopy`,
     '--mount', `type=bind,src=${RESOLV},dst=/etc/resolv.conf,readonly`,
     '--shm-size', l.shm,
-    // What the space prints is its log, on the disk everybody shares: two files of 5 MB each.
-    '--log-driver', 'json-file', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=2',
+    // WHAT A SPACE PRINTS IS KEPT NOWHERE. Any program in it can write to the first one's output, and Docker would put that
+    // on the machine's own disk as fast as it comes, in its own name: past the person's share, and past their speed.
+    // The files under its home are the only thing a space can write that is not memory. `docker start -a` shows its words as it starts.
+    '--log-driver', 'none',
     // TWO LIMITS ON PROCESSES. The first is the space's own kernel's, for processes and threads
     // together: past it a program is told no, and the space goes on. The second is the machine's, for
     // what gVisor needs to run them, about two for each process: past it gVisor itself ends, and the
     // person's ghosts with it. So it stands clear above what the first can cost.
     '--ulimit', `nproc=${l.pids}:${l.pids}`, '--pids-limit', String(l.pids * 2 + 256),
     '--memory', l.memory, '--memory-swap', l.memory,
+    ...speedFlags(speed),
     '--cpus', l.cpus,
     '--network', n.network,
     '--ipc', 'private',

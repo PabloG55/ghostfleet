@@ -199,7 +199,7 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
     ['--read-only'], ['--ulimit', 'nproc=512:512'], ['--pids-limit', '1280'], ['--memory', '2g'], ['--memory-swap', '2g'], ['--cpus', '1'],
     ['--network', 'gft-cara'], ['--mount', 'type=volume,src=gfv-cara,dst=/home/ghost,volume-nocopy'], ['--init'], ['--ipc', 'private'],
     ['--restart', 'unless-stopped'], ['--label', 'ghostfleet.team=1'], ['--runtime', 'ghostfleet-space'], ['--shm-size', '256m'],
-    ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-opt', 'max-size=5m'], ['--log-opt', 'max-file=2'],
+    ['--security-opt', `seccomp=${path.join(HERE, '../space/seccomp.json')}`], ['--log-driver', 'none'],
     ['--health-cmd', 'curl -s -m 10 -o /dev/null http://127.0.0.1:8790/'], ['--health-interval', '60s'], ['--health-timeout', '20s'], ['--health-retries', '3']])
     assert.ok(has(...seq), `missing ${seq.join(' ')}`);
   assert.equal(run.at(-1), IMAGE, 'the last argument is the pinned image');
@@ -214,6 +214,36 @@ test('the docker run it builds carries every hardening flag, the pinned image, a
   assert.equal(net[net.indexOf('--subnet') + 1], S.subnetOf(uid), 'and its addresses are its own, not one of the thirty Docker has');
   // Each person their own uid.
   assert.notEqual(prov.state().spaces.ana.uid, uid);
+});
+
+test('a space is held to the speed disk.sh wrote down, from its next container on; and never made beside a line nobody can read', async () => {
+  const conf = path.join(dir, 'disk.conf'), calls = [], held = () => { const r = calls.filter((a) => a[0] === 'run' && a.includes('--detach')).at(-1); return r.flatMap((a, i) => (/^--(cgroup-parent|device-)/.test(a) ? [`${a} ${r[i + 1]}`] : [])); };
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'speed-')) }, { token: loadToken(cfg.tokenFile), diskConf: conf, runtime: async (a) => { calls.push(a); if (gone && a[0] === 'start') throw new Error('No such container: gfc-una'); return ''; } }); let gone = false;
+  await p.verbs.create('una'); assert.deepEqual(held(), [], 'no disk of their own');
+  fs.writeFileSync(conf, 'image=/x.xfs\nat=/v\n'); await p.verbs.create('dos'); assert.deepEqual(held(), [], 'a disk, and no speed');
+  const is = (group) => [`--cgroup-parent ${group}`, ...['read-bps:12000000', 'read-iops:1000', 'write-bps:6000000', 'write-iops:500'].map((x) => `--device-${x.split(':')[0]} /dev/ghostfleet-disk:${x.split(':')[1]}`)];
+  for (const group of ['/ghostfleetspaces', 'ghostfleetspaces.slice']) {
+    fs.writeFileSync(conf, `image=/x.xfs\nat=/v\nall=16/2000 8/1000\neach=12/1000 6/500\ngroup=${group}\n`);
+    await p.verbs.archive('una'); await p.verbs.start('una'); assert.deepEqual(held(), is(group), 'made anew');
+  }
+  calls.length = 0; gone = true; await p.verbs.start('una'); assert.deepEqual(held(), is('ghostfleetspaces.slice'), 'made anew because root ended it'); gone = false;
+  const n = calls.filter((a) => a[0] === 'run' && a.includes('--detach')).length;
+  for (const bad of ['each=12 6\ngroup=/ghostfleetspaces', 'each=12/1000 6/500', 'group=/ghostfleetspaces', 'each=12/1000 6/500\ngroup=/', 'each=12/1000 6/500 --privileged\ngroup=/ghostfleetspaces']) {
+    fs.writeFileSync(conf, `image=/x.xfs\nat=/v\n${bad}\n`); await assert.rejects(p.verbs.create('tres'), /disk\.sh did not write/, bad);
+  }
+  assert.equal(calls.filter((a) => a[0] === 'run' && a.includes('--detach')).length, n); assert.equal(p.state().spaces.tres, undefined);
+});
+
+test('the image is read ahead once, inside the limit on all spaces and with none on its memory; and not at all where no speed is set', async () => {
+  const conf = path.join(dir, 'warm.conf'), calls = []; let no = null;
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'warm-')) }, { token: loadToken(cfg.tokenFile), diskConf: conf, runtime: async (a, ms) => { calls.push([a, ms]); if (no) throw new Error(no); return ''; } });
+  assert.equal(await p.warm(), null); fs.writeFileSync(conf, 'image=/x.xfs\nat=/v\n'); assert.equal(await p.warm(), null); assert.equal(calls.length, 0, 'no speed, nothing read');
+  fs.writeFileSync(conf, 'image=/x.xfs\nat=/v\nall=16/2000 8/1000\neach=12/1000 6/500\ngroup=ghostfleetspaces.slice\n');
+  assert.ok(await p.warm() >= 0); const [a, ms] = calls[0], has = (k, v) => a[a.indexOf(k) + 1] === v;
+  assert.ok(has('--cgroup-parent', 'ghostfleetspaces.slice') && has('--network', 'none') && has('--cap-drop', 'ALL') && has('--log-driver', 'none') && a.includes('--rm') && a.includes(cfg.image), a.join(' '));
+  assert.ok(!a.some((x) => /^--(memory|mount|volume|privileged|device)/.test(x)), 'a limit on its memory would throw out what it read'); assert.ok(ms >= 300000, 'at 16 MB/s it is a minute, and more beside others');
+  assert.ok(!Object.keys(p.state().spaces).length); no = 'the disk is gone'; await assert.rejects(p.warm(), /gone/);
+  no = 'Conflict. The container name "/gfw-warm" is already in use by container'; assert.equal(await p.warm(), null, 'the last run\'s goes on');
 });
 
 test('the config refuses an image that is not pinned by digest, and limits that mean none', () => {

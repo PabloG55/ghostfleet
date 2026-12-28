@@ -68,7 +68,7 @@ export function loadToken(file) {
   return Buffer.from(t);
 }
 
-export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, knock: ask = knock, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = () => Infinity, quietMax = (cfg.patience?.quiet ?? S.QUIET_S) * 1e3, cgroups = '/sys/fs/cgroup' } = {}) {
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, knock: ask = knock, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = () => Infinity, quietMax = (cfg.patience?.quiet ?? S.QUIET_S) * 1e3, cgroups = '/sys/fs/cgroup', diskConf = S.DISK_CONF } = {}) {
   const stateFile = path.join(cfg.stateDir, 'spaces.json');
   const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
@@ -167,19 +167,34 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       if (e.late) { const runs = asker(id, rec); if (await runs()) await runs(); }
       if (!/no such container/i.test(e.message)) throw e;
       try { await docker(S.networkCreate(id, rec.uid, cfg.subnets)); } catch (x) { if (!/already exists/i.test(x.message)) throw x; }
-      await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits));
+      await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits, speed()));
     }
   }
 
   // Undo what one create made, newest first, ignoring what was never made.
   async function undo(steps) { for (const s of steps.reverse()) { try { await docker(s); } catch {} } }
 
+  // Read for each container that is made, so what host/disk.sh `speed` sets counts from the next one on.
+  const speed = () => {
+    let text; try { text = fs.readFileSync(diskConf, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    return S.readSpeed(text);
+  };
+
+  // Once, when this program starts, and nobody waits for it (spec.mjs warm). Only where a speed is set: without one the
+  // spaces read as fast as the disk can, and so would this, beside whoever else uses that disk.
+  async function warm() {
+    const s = speed(), t0 = clock(); if (!s) return null;
+    // One that this program's last run began, a moment ago, goes on by itself.
+    try { await docker(S.warm(cfg.image, s), 600000); } catch (e) { if (/already in use/.test(e.message)) return null; throw e; }
+    return clock() - t0;
+  }
+
   // A `docker run` that fails can still have CREATED its container (measured: a cgroup the
   // runtime could not enter left gfc-<id> in state Created, holding the volume, so the volume
   // removal after it failed too). So the container's removal is queued BEFORE the run.
   async function runContainer(id, rec) {
     await docker(S.networkCreate(id, rec.uid, cfg.subnets));
-    try { await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits)); }
+    try { await docker(S.containerRun(id, rec.uid, cfg.image, rec.token, cfg.limits, speed())); }
     catch (e) { await undo([S.networkRemove(id, rec.uid), S.containerRemove(id, rec.uid)]); throw e; }
   }
 
@@ -198,7 +213,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
         await docker(S.volumeCreate(id, uid, cfg.disk)); made.push(S.volumeRemove(id, uid));
         await docker(S.volumeInit(id, uid, cfg.image));
         made.push(S.containerRemove(id, uid));      // before the run: see runContainer
-        await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits));
+        await docker(S.containerRun(id, uid, cfg.image, rec.token, cfg.limits, speed()));
       } catch (e) { await undo(made); throw e; }
       rec.state = 'running'; state.spaces[id] = rec; save();
       return { status: 201, json: { id, state: 'running', uid, address: await address(id, rec), gateToken: rec.token } };
@@ -401,7 +416,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
       return answer(status, { ok: false, text }, e.message);
     }
   }
-  return { handle, state: () => state, verbs, trimAudit, pulse };
+  return { handle, state: () => state, verbs, trimAudit, pulse, warm };
 }
 
 // Listen on the socket. A stale socket from a previous run is removed; anything else at that
@@ -432,6 +447,8 @@ if (isMain(import.meta.url)) {
     setInterval(() => { try { prov.trimAudit(); } catch (e) { console.error(`provisioner: the audit was not shortened: ${e.message}`); } }, 3600e3).unref();
     setInterval(() => { void prov.pulse(); }, 60e3).unref();
     console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}; a space is ended after ${cfg.patience.quiet} s without an answer, ${cfg.patience.ask} s for each${cfg.rig ? '; THIS IS A TEST RIG' : ''}`);
+    prov.warm().then((ms) => { if (ms !== null) console.log(`provisioner: the image's programs are in memory, after ${Math.round(ms / 1000)} s`); },
+      (e) => console.error(`provisioner: the image's programs were not read ahead, so a first page after a restart of the machine is slow: ${e.message}`));
     for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
   } catch (e) { console.error(e.message); process.exit(1); }
 }
