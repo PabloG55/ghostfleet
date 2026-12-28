@@ -426,6 +426,10 @@ pane_has() {                       # <socket> <pattern> [target]
 # the send-keys after it. 3.7b exits too quickly to be caught, so only that leg shows it. A server
 # is gone once a new client cannot reach it at all, which is the case where `new-session` starts a
 # fresh one instead. `command`, because one group defines a tmux() function of its own.
+#   WHICH KILL NEEDS IT: one of a server that is ALIVE, with the new-session right behind it. Measured on
+# 3.4, 450 rounds each, three loops side by side: 30 lost, and none after tmux_gone. A file command or two
+# in between lost none, and nor did a second kill-server (a function that kills as it ends and as it
+# begins), so the forty-odd places of those two kinds are left with the bare kill.
 tmux_down() {                      # <socket>: true once no server answers on it
   local e
   e="$(command tmux -u -L "$1" list-sessions 2>&1 >/dev/null)"
@@ -21457,11 +21461,15 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   # `ch > ' '`, which drops spaces — copy that filter here and a folder with a space in it
   # can be typed and never reached, which is a bug you only find on somebody else's machine.
   mkdir -p "$FP/my repos/acme-api"; : > "$FP/notadir"
+  # The browser drawn, or a red row: the rows after a start do not run without it, and only the first
+  # start of the four had an `else` to say so.
   fpstart() {
-    rm -f "$FP/choice"; tmux -L cffp kill-server 2>/dev/null
+    rm -f "$FP/choice"; tmux_gone cffp
     tmux -L cffp new-session -d -x 200 -y 40 \
-      "cd '$FP' && HOME='$FP' node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FP/choice' 2>/dev/null" 2>/dev/null
-    wait_for 8 "the folder browser to draw" 'pane_has cffp "pick a root folder"'
+      "cd '$FP' && HOME='$FP' node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FP/choice' 2>/dev/null" 2> "$FP/why" \
+      || { bad "the folder browser draws" "a screen" "no session for it: $(head -1 "$FP/why")"; return 1; }
+    wait_for 8 "the folder browser to draw" 'pane_has cffp "pick a root folder"' \
+      || { bad "the folder browser draws" "a screen" "nothing in 8s"; return 1; }
   }
   fptype() {   # open the path box and submit $1
     tmux -L cffp send-keys '/' 2>/dev/null
@@ -21484,8 +21492,6 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     # nowhere.
     is "a typed ~ path with a space lands, and s picks it" "newproject|$FP/my repos/acme-api" \
        "$(tr '\037' '|' < "$FP/choice" 2>/dev/null)"
-  else
-    bad "the folder browser draws" "a screen" "nothing in 8s"
   fi
   # BOTH WAYS OF BEING WRONG, and they are different places to look: a typo, versus a path
   # that is right about the repo and one level too deep. One message for both teaches
@@ -21529,11 +21535,14 @@ group "the folder browser filters and makes a folder (real TUI)"
 if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   FB="$(cd "$(mktemp -d "$TEST_RUNS.$$.fb.XXXXXX")" && pwd -P)"
   mkdir -p "$FB/acme-api" "$FB/acme-web" "$FB/billing-svc" "$FB/toolbox" "$FB/scratch"
+  # As fpstart above: drawn, or a red row that says why none of the rows after it ran.
   fbstart() {
-    rm -f "$FB/choice"; tmux -L cffb kill-server 2>/dev/null
+    rm -f "$FB/choice"; tmux_gone cffb
     tmux -L cffb new-session -d -x 160 -y 40 \
-      "cd '$FB' && HOME='$FB' GIT_CONFIG_GLOBAL=/dev/null node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FB/choice' 2>/dev/null" 2>/dev/null
-    wait_for 8 "the folder browser to draw" 'pane_has cffb "pick a root folder"'
+      "cd '$FB' && HOME='$FB' GIT_CONFIG_GLOBAL=/dev/null node '$ROOT/bin/fleet-grid.mjs' - --screen addproject > '$FB/choice' 2>/dev/null" 2> "$FB/why" \
+      || { bad "the folder browser draws" "a screen" "no session for it: $(head -1 "$FB/why")"; return 1; }
+    wait_for 8 "the folder browser to draw" 'pane_has cffb "pick a root folder"' \
+      || { bad "the folder browser draws" "a screen" "nothing in 8s"; return 1; }
   }
   fbscreen() { tmux -L cffb capture-pane -p 2>/dev/null; }
   if fbstart; then
@@ -21549,8 +21558,6 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command
     tmux -L cffb send-keys 's' 2>/dev/null
     wait_for 5 "the browser to answer" '[ -s "$FB/choice" ]'
     is "filter: ↓ ⏎ opens the second match, s picks it"     "newproject|$FB/acme-web" "$(tr '\037' '|' < "$FB/choice" 2>/dev/null)"
-  else
-    bad "the folder browser draws" "a screen" "nothing in 8s"
   fi
   if fbstart; then
     tmux -L cffb send-keys '/' 2>/dev/null; wait_for 5 "the filter box" 'pane_has cffb "type or paste"'
@@ -25342,7 +25349,7 @@ if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   is "...naming the session standing there"              "1" "$(printf '%s' "$out" | grep -c "session 'w1'" || true)"
   is "...and no second session was started"              "1" "$(tmux -L cflive list-sessions -F '#{session_name}' 2>/dev/null | grep -c . || true)"
   # the other direction: the same worktree, once nobody is in it, is reused as before
-  tmux -L cflive kill-server 2>/dev/null; tmux -L cflive new-session -d -s keep 'sleep 60' 2>/dev/null
+  tmux_gone cflive; tmux -L cflive new-session -d -s keep 'sleep 60' 2>/dev/null
   out="$(lvspawn w1)"
   is "...and once it is free, it is reused"              "1" "$(printf '%s' "$out" | grep -c "started 'w1'" || true)"
   tmux -L cflive kill-server 2>/dev/null; rm -rf "$LV"
