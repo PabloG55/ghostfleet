@@ -16,7 +16,8 @@
 #   back     the way back with somebody living there: this package gives up what the released one does not know,
 #            the released one goes over it, with the computer it had still in. What becomes of that person's file
 #            is looked at then, and once more after the new package came back; at the end the way back stays
-#   save     before the upgrade: the sandbox, and a copy of the settings and the data, as the deploy steps take it
+#   save     before the upgrade: a relay put in by hand between two releases, the sandbox, and a copy of the
+#            settings, the data and that relay, as the deploy steps take it
 #   last     the way back when that one does not do: all of it taken away but the data, the settings from the
 #            copy, the released package, with somebody living there; and forward again
 #   own      instead of upgrade: somebody gave the relay its own name by hand, in relay.env too, and the
@@ -69,8 +70,53 @@ lives() {
 }
 file() { cat "$(docker volume inspect "$vol" --format '{{.Mountpoint}}')/kept.txt" 2>&1; }
 account() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.filter((u) => u.name === "Luz" && !u.disabled).length'; }
+# A relay put in by hand between two releases: a folder beside the releases, and a file beside the unit that
+# starts it from there. This package's relay stands for it, or GFI_RIG_RELAY's own folder and script do.
+SIDE=/etc/systemd/system/ghostfleet-relay.service.d
+relay_runs() { tr '\0' ' ' < "/proc/$(systemctl show -p MainPID --value ghostfleet-relay)/cmdline" | grep -oE '/opt/ghostfleet/[^ ]+'; }
+standin() { cat /root/standin.txt 2>/dev/null; }
+stand_in() {
+  local d=/opt/ghostfleet/relay-0123456789ab
+  if [ -f /root/relay-box/put.sh ]; then
+    (cd /root/relay-box && bash ./put.sh go) > /root/put.txt 2>&1 || { bad "the script that puts a relay in"; quiet /root/put.txt 20; }
+    d="$(relay_runs)"; d="${d%/ee/relay/server.mjs}"
+  else
+    mkdir -p "$d/ee/team" "$SIDE"; cp -r "$NEW/lib" "$d/"; cp -r "$NEW/ee/relay" "$d/ee/"; cp -r "$NEW/ee/team/server" "$d/ee/team/"
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/env node %s/ee/relay/server.mjs\n' "$d" > "$SIDE/50-relay-fix.conf"
+    systemctl daemon-reload; systemctl restart ghostfleet-relay; sleep 1
+  fi
+  echo "$d" > /root/standin.txt
+  is "a relay is put in by hand, and is the one that runs" "/opt/ghostfleet/relay-/ee/relay/server.mjs" "$(relay_runs | sed -E 's/relay-[0-9a-f]{12}/relay-/')"
+}
+# After this package: its own relay runs, and the folder is there for the way back. $1: what the install printed.
+gave_way() {
+  [ -n "$(standin)" ] || return 0
+  is "the relay that runs is this package's, and nothing starts the other" "/opt/ghostfleet/current/ee/relay/server.mjs " "$(relay_runs) $(ls "$SIDE" 2>/dev/null)"
+  check "...whose folder is there, and is named" sh -c "test -f $(standin)/ee/relay/server.mjs && grep -qF '$(standin) is still there' $1"
+}
+# Before the older package goes in: that relay again, out of the copy, so that the older one never runs.
+stand_in_again() {
+  [ -n "$(standin)" ] || return 0
+  journalctl -n 1 --show-cursor | sed -n 's/^-- cursor: //p' > /root/again.cursor
+  tar -C / -xzf /root/before-hosted.tgz "${SIDE#/}" "$(standin | cut -c2-)" && systemctl daemon-reload; is "the relay put in by hand is there again, before the older package" 0 "$?"
+}
+still_in() { [ -z "$(standin)" ] || is "the relay that runs is the one put in by hand" "$(standin)/ee/relay/server.mjs" "$(relay_runs)"; }
+# Not only at the end: by the system's log, every start since the file was put back, with the program that came of it.
+older_never() {
+  [ -n "$(standin)" ] || return 0
+  journalctl -u ghostfleet-relay --after-cursor "$(cat /root/again.cursor)" -o json --no-pager > /root/starts.json
+  is "...and at no start since then was it another, by the system's log" "$(standin)/ee/relay/server.mjs" "$(node -e '
+    const rows = require("fs").readFileSync("/root/starts.json", "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const starts = new Set(rows.filter((r) => r.JOB_TYPE === "start" && r.JOB_RESULT === "done").map((r) => r.INVOCATION_ID)), ran = new Map();
+    for (const r of rows) if (r._PID !== "1" && r._CMDLINE) ran.set(r._SYSTEMD_INVOCATION_ID, /\/opt\/ghostfleet\/\S+/.exec(r._CMDLINE)?.[0] || r._CMDLINE);
+    const unknown = [...starts].filter((i) => !ran.has(i)).length;
+    console.error(`  | ${starts.size} starts since then`);
+    console.log([...new Set(ran.values()), ...(unknown ? [`${unknown} that said nothing`] : []), ...(starts.size ? [] : ["no start"])].join(", "));')"
+}
 # The released package is in its place, whatever came between.
 released() {
+  still_in
+  older_never
   is "...as the very release that was there" "$(cat /root/was.txt)" "$(readlink /opt/ghostfleet/current)"
   is "its page answers" 200 "$(get "https://$WAS/api/health")"
   is "the computer signs in, as it did" "$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$WAS/relay")"
@@ -81,6 +127,7 @@ forward() {
   local rc st=""
   node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/fwd.txt 2>&1; rc=$?
   is "this package goes over it once more" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/fwd.txt 20
+  gave_way /root/fwd.txt
   for _ in $(seq 30); do st="$(ask state "{\"v\":1,\"claim\":\"$claim\"}")"; grep -qE '"state":"(ready|making|waking)"' <<< "$st" && break; sleep 2; done
   echo "  | the app is told: $(sed -E 's/#[^"]*/#<a secret>/' <<< "$st" | head -c 200)"
   check "the app still has its place" grep -qE '"state":"(ready|making|waking)"' <<< "$st"
@@ -171,6 +218,7 @@ upgrade)
   start=$(date +%s)
   node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain "$WAS" --yes > /root/new.txt 2>&1; rc=$?
   quiet /root/new.txt 70; is "this package installs over it ($(( $(date +%s) - start )) s)" 0 "$rc"
+  gave_way /root/new.txt
   is "the page answers at its new name" 200 "$(get "https://$APP/api/health")"
   curl -sS --cacert /root/ca/ca.pem "https://$APP/api/health" | sed 's/^/  | /'; echo
 
@@ -329,10 +377,11 @@ back)
   is "back again, for the uninstall" "0 200" "$? $(get "https://$WAS/api/health")"
   ;;
 save)
+  stand_in
   h="$NEW/ee/ghosts-team/host/gvisor.sh"
   [ ! -f "$h" ] || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y bzip2 >/dev/null 2>&1; check "the sandbox is there before the install" sh "$h" install; }
   systemctl stop ghostfleet-team ghostfleet-relay
-  (umask 077; tar -C / -czf /root/before-hosted.tgz etc/ghostfleet var/lib/ghostfleet etc/docker/daemon.json $(cd / && ls -d etc/systemd/system/ghostfleet*)); is "a copy to go back to" 0 "$?"
+  (umask 077; tar -C / -czf /root/before-hosted.tgz etc/ghostfleet var/lib/ghostfleet etc/docker/daemon.json $(cd / && ls -d etc/systemd/system/ghostfleet* opt/ghostfleet/relay-*)); is "a copy to go back to" 0 "$?"
   systemctl start ghostfleet-relay ghostfleet-team
   ;;
 last)
@@ -342,6 +391,7 @@ last)
   is "...with nobody's space, and the sandbox out of Docker's list" "0 0" "$(spaces) $(docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space)"
   # The settings and nothing else: the data in the copy is from before anybody came in, and would go over theirs.
   tar -C / -xzf /root/before-hosted.tgz etc/ghostfleet && systemctl daemon-reload
+  stand_in_again
   sleep 11
   node /root/released/bin/npx-install.mjs install --yes > /root/old4.txt 2>&1; rc=$?
   is "the released package goes in" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/old4.txt 20
@@ -381,6 +431,7 @@ own)
   key="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"; : > /root/link.txt
   node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain none --yes > /root/new.txt 2>&1; rc=$?
   is "with it, this package installs over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/new.txt 30
+  gave_way /root/new.txt
   is "the relay goes by the name it had, and by no other" "GFR_URL=https://$RELAY/relay" "$(grep -E '^GFR_(URL|OLD)' "$E" | xargs)"
   is "the computer is in the list with the key it had" "$key" "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
   check "its link came up again by itself" up 70
@@ -393,15 +444,20 @@ own)
   # The way back. The released package knows no name but the pages', and writes that one: the two files of
   # the copy put the relay's own back.
   sleep 11
-  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1 && node /root/released/bin/npx-install.mjs install --yes > /root/old2.txt 2>&1
+  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1; is "this package takes the new settings back" 0 "$?"
+  stand_in_again
+  node /root/released/bin/npx-install.mjs install --yes > /root/old2.txt 2>&1
   is "the released package goes back in" "0 $(cat /root/was.txt)" "$? $(readlink /opt/ghostfleet/current)"
+  still_in
   is "...and the relay by the pages' name, where this computer never joined" "GFR_URL=https://$WAS/relay" "$(grep '^GFR_URL' "$E")"
   sleep 11
   tar -C / -xzf /root/before-hosted.tgz etc/ghostfleet/relay.env etc/ghostfleet/Caddyfile && systemctl restart ghostfleet-relay ghostfleet-caddy; sleep 2; : > /root/link.txt
   is "two files of the copy: the relay's own name again, and the pages at theirs" "GFR_URL=https://$RELAY/relay 404 200" "$(grep '^GFR_URL' "$E") $(get "https://$RELAY/") $(get "https://$WAS/api/health")"
   check "the computer signs in, and joined nowhere anew" node "$RIG/machine.mjs" "$OLD" auth "https://$RELAY/relay"
+  still_in
   for _ in $(seq 75); do grep -q ' up' /root/link.txt && break; sleep 1; done
   check "...and its own link came up by itself" grep -q ' up' /root/link.txt; sed 's/^/  | /' /root/link.txt
+  older_never
   kill "$link" 2>/dev/null
   ;;
 down)

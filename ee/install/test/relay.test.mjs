@@ -197,3 +197,74 @@ test('uninstall takes the relay out whole: its unit, its user, its data; --keep-
     } finally { vm.cleanup(); }
   }
 });
+
+// Between two releases a relay can be put in by hand: a folder beside the releases, and one file beside the unit
+// that starts it from there. That file goes over whatever the unit says.
+const BESIDE = '/etc/systemd/system/ghostfleet-relay.service.d', FIX = `${BESIDE}/50-relay-fix.conf`, STANDIN = '/opt/ghostfleet/relay-0123456789ab';
+const standIn = (vm) => {
+  vm.sys.mkdir(`${STANDIN}/ee/relay`, 0o755); vm.sys.write(`${STANDIN}/ee/relay/server.mjs`, '// relay, mended\n', 0o644);
+  vm.sys.mkdir(BESIDE, 0o755); vm.sys.write(FIX, `[Service]\nExecStart=\nExecStart=/usr/bin/env node ${STANDIN}/ee/relay/server.mjs\n`, 0o644);
+  vm.sys.run('systemctl', ['daemon-reload']); vm.sys.run('systemctl', ['restart', 'ghostfleet-relay.service']);
+};
+const OURS = '/usr/bin/env node /opt/ghostfleet/current/ee/relay/server.mjs';
+
+test('a relay put in by hand between two releases gives way to the one of this release, and its folder stays', async () => {
+  const vm = fakeVM({ name: 'relay-standin' });
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--relay', '--yes'])).code, 0);
+    assert.equal(vm.world.relayRuns, OURS);
+    standIn(vm);
+    assert.equal(vm.world.relayRuns, `/usr/bin/env node ${STANDIN}/ee/relay/server.mjs`);
+
+    const r = await install(vm, ['--yes']);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(vm.world.relayRuns, OURS, 'the relay of the release is the one that runs');
+    assert.equal(vm.sys.exists(BESIDE), false, 'the file is gone, and its folder, which had nothing else');
+    assert.deepEqual(mutating(r.calls).map(cmdline), ['systemctl daemon-reload', 'systemctl restart ghostfleet-relay.service'], 'and nothing else is touched');
+    assert.match(r.out, /the relay answers on 127\.0\.0\.1:8791, and it is this release's/);
+    assert.ok(vm.sys.exists(`${STANDIN}/ee/relay/server.mjs`), 'an older release put back needs it');
+    assert.ok(r.out.includes(`${STANDIN} is still there`), r.out);
+    assert.match((await install(vm, ['--yes'])).out, /Nothing to change/);
+
+    // Going back: the file is put there before the older release goes in, and that release does not look at it.
+    standIn(vm);
+    const off = await install(vm, ['--no-relay', '--yes']);
+    assert.equal(off.code, 0, off.err);
+    assert.equal(vm.sys.exists(BESIDE), false, 'turned off, it leaves no file for a unit that is gone');
+  } finally { vm.cleanup(); }
+});
+
+test('a file beside the relay\'s unit that somebody else wrote is named and left, and the install says when it starts another relay', async () => {
+  const vm = fakeVM({ name: 'relay-beside' });
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--relay', '--yes'])).code, 0);
+    const mine = `${BESIDE}/20-mine.conf`, other = `${BESIDE}/60-other.conf`;
+    standIn(vm);
+    vm.sys.write(mine, '[Service]\nNice=5\n', 0o644); vm.sys.run('systemctl', ['daemon-reload']);
+    const r = await install(vm, ['--yes']);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(vm.sys.readdir(BESIDE), ['20-mine.conf']);
+    assert.ok(r.out.includes(`${mine} changes how the relay runs`), r.out);
+    assert.ok(!r.out.includes(`${FIX} changes how`), 'the one it takes away is a step of the plan and not a note');
+    assert.equal(vm.world.relayRuns, OURS);
+
+    vm.sys.write(other, '[Service]\nExecStart=\nExecStart=/usr/bin/env node /srv/other/server.mjs\n', 0o644); standIn(vm);
+    const bad = await install(vm, ['--yes']);
+    assert.equal(bad.code, 1);
+    assert.match(bad.err, /the relay that runs is not this release's but "node \/srv\/other\/server\.mjs"/);
+
+    const un = await runMain(main, vm, ['uninstall', '--yes']);
+    assert.deepEqual(vm.sys.readdir(BESIDE), ['20-mine.conf', '60-other.conf'], un.err);
+  } finally { vm.cleanup(); }
+});
+
+test('an uninstall takes away the relay put in by hand, and the file that starts it', async () => {
+  const vm = fakeVM({ name: 'relay-standin-gone' });
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--relay', '--yes'])).code, 0);
+    standIn(vm);
+    const un = await runMain(main, vm, ['uninstall', '--yes']);
+    assert.equal(un.code, 0, un.err); assert.match(un.out, /What is left of it:\n {2}nothing\./);
+    assert.equal(vm.sys.exists(BESIDE), false); assert.equal(vm.sys.exists(STANDIN), false);
+  } finally { vm.cleanup(); }
+});

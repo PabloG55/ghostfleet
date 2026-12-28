@@ -63,7 +63,7 @@ export function probe(ctx) {
 
   const files = {};
   for (const p of [P.etc, P.tls, P.opt, P.releases, P.varLib, P.teamData, P.caddyData, P.provJson, P.provToken,
-    P.teamKey, P.teamEnv, P.caddyfile, P.cert, P.key, P.state, P.relayData, P.relayEnv, P.doorToken, P.spaceResolv, P.journalConf, P.dockerWalls, ...ALL_SERVICES.map(unitPath)]) {
+    P.teamKey, P.teamEnv, P.caddyfile, P.cert, P.key, P.state, P.relayData, P.relayEnv, P.doorToken, P.spaceResolv, P.journalConf, P.dockerWalls, P.relayFix, ...ALL_SERVICES.map(unitPath)]) {
     files[p] = fileState(sys, p);
   }
 
@@ -102,6 +102,9 @@ export function probe(ctx) {
     const r = sys.run('sh', [path.join(ctx.pkgRoot, rel), 'status']);
     return { ok: r.status === 0, why: (r.stderr || r.stdout).trim().split('\n').pop() };
   };
+  // What changes the relay's unit from beside it: ours to take away is one file (P.relayFix), the others are named.
+  const beside = sys.run('systemctl', ['show', '--property=DropInPaths', '--value', `${RELAY_SERVICE}.service`]).stdout.trim().split(/\s+/)
+    .filter((p) => p.includes(`/${RELAY_SERVICE}.service.d/`) && p !== P.relayFix);
   let machines = 0;
   try { machines = Object.keys(JSON.parse(sys.readText(`${P.relayData}/relay.json`) || '{}').machines || {}).length; } catch { machines = 1; }
 
@@ -112,6 +115,8 @@ export function probe(ctx) {
     sandbox: says(RELEASE_SCRIPTS.gvisor),
     disk: says(RELEASE_SCRIPTS.disk),
     machines,
+    beside,
+    standIns: sys.readdir(P.opt).filter((d) => /^relay-[0-9a-f]{12}$/.test(d)).map((d) => `${P.opt}/${d}`),
     provCfg,
     imageRef,
     imageId,
@@ -452,6 +457,14 @@ export function plan(ctx, st) {
 
   let unitsChanged = !!walls;
   if (walls) steps.push(walls);
+  // A relay put in by hand between two releases, which the one of this release takes the place of. That file
+  // goes over the unit: left there, this release would be on the disk and the other relay would go on running,
+  // and nothing would say so. Its folder stays: an older release put back has to be started with it again.
+  if (st.files[P.relayFix]) {
+    unitsChanged = true;
+    steps.push(step('units', '-', `${P.relayFix}   (this release's own relay runs again)`,
+      { path: P.relayFix, touches: [RELAY_SERVICE], run: async () => rmDropIn(sys, P.relayFix) }));
+  }
   for (const [svc, , why, file] of off) {
     for (const p of [unitPath(svc), file]) {
       if (!st.files[p]) continue;
@@ -624,7 +637,11 @@ export async function verify(ctx) {
       if (r.status === 404) break;
       await sys.sleep(1000);
     }
-    if (r?.status === 404) out(`  ✓ the relay answers on 127.0.0.1:${RELAY_PORT}`);
+    // And it is the one of this release: a file beside its unit can start another, which answers just the same.
+    const show = (p) => sys.run('systemctl', ['show', `--property=${p}`, '--value', `${RELAY_SERVICE}.service`]).stdout.trim();
+    const runs = (sys.readText(`/proc/${show('MainPID')}/cmdline`) || '').split('\0').filter(Boolean);
+    if (r?.status === 404 && runs.some((a) => a.startsWith(`${P.current}/`))) out(`  ✓ the relay answers on 127.0.0.1:${RELAY_PORT}, and it is this release's`);
+    else if (r?.status === 404) problems.push(`the relay that runs is not this release's but "${runs.join(' ') || '?'}"; see what starts it: systemctl cat ${RELAY_SERVICE}`);
     else problems.push(`the relay did not answer on 127.0.0.1:${RELAY_PORT} (${r?.error || r?.status}); see: journalctl -u ${RELAY_SERVICE} -n 50`);
   }
 

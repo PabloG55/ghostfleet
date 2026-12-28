@@ -24,6 +24,8 @@
 #   GFI_RIG_CPUS   --cpus for the rig (default 3)
 #   GFI_RIG_FROM   hosted: the commit whose package is the one that is out (default: where this branch left)
 #   GFI_RIG_KEEP   1 leaves the box up when a check failed, to look inside; what removes it is printed
+#   GFI_RIG_RELAY  hosted own, hosted last: a folder with the put.sh and the relay/ that put a relay in by hand
+#                  on a machine, to go over the very same one (default: this package's relay stands for it)
 #   GFI_RIG_BOX    1 starts the machine with the rights of ee/ghosts-team/host/box.sh and not with
 #                  --privileged: a unit that asks for one its box has not goes without, and says nothing
 #   SHOTS          hosted: a folder for the walk's pictures
@@ -144,6 +146,7 @@ TGZ="$(ls "$WORK"/ghostfleet-cli-*.tgz)"
 docker cp "$TGZ" "$NAME:/root/pkg.tgz"
 docker exec "$NAME" sh -euc "mkdir -p $PKGDIR && tar -xzf /root/pkg.tgz -C $PKGDIR --strip-components=1 && chown -R root:root $PKGDIR"
 docker cp "$HERE/rig" "$NAME:/root/rig"
+[ -z "${GFI_RIG_RELAY:-}" ] || docker cp "$GFI_RIG_RELAY" "$NAME:/root/relay-box"
 
 if [ "$MODE" = hosted ]; then
   FROM="${GFI_RIG_FROM:-$(git -C "$ROOT" merge-base HEAD origin/staging)}"

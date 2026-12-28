@@ -82,7 +82,7 @@ export function survey(ctx) {
     // `disk.sh undo` keeps the disk itself, with everybody's files on it, and the volumes from before it.
     image: conf('image'),
     before: conf('at') && `${conf('at')}.before`,
-    paths: [P.opt, P.etc, P.varLib, P.provState, P.provRun, P.doorRun, P.endLog, P.lib, P.journalConf, P.dockerWalls].filter((p) => sys.exists(p)),
+    paths: [P.opt, P.etc, P.varLib, P.provState, P.provRun, P.doorRun, P.endLog, P.lib, P.journalConf, P.dockerWalls, P.relayFix].filter((p) => sys.exists(p)),
     teamKey: sys.exists(P.teamKey),
     users: [USERS.relay, USERS.prov, USERS.team].filter((u) => sys.run('getent', ['passwd', u]).status === 0),
     group: sys.run('getent', ['group', GROUP]).status === 0,
@@ -113,7 +113,10 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
   // Docker's own start runs a script of the release. Left behind, it would keep Docker from starting again.
   const walls = sv.paths.includes(P.dockerWalls);
   if (walls) steps.push(step('units', P.dockerWalls, [['rm', P.dockerWalls]], async () => rmDropIn(sys, P.dockerWalls), { must: true }));
-  if (sv.units.length || sv.loaded.length || walls) {
+  // It starts a relay of a folder that goes too.
+  const relayFix = sv.paths.includes(P.relayFix);
+  if (relayFix) steps.push(step('units', P.relayFix, [['rm', P.relayFix]], async () => rmDropIn(sys, P.relayFix)));
+  if (sv.units.length || sv.loaded.length || walls || relayFix) {
     steps.push(step('units', 'systemctl daemon-reload, and forget their failed states',
       [['systemctl', 'daemon-reload'], ['systemctl', 'reset-failed', ...SERVICES.map((s) => `${s}.service`)]],
       async () => { await go('systemctl', ['daemon-reload'])(); sys.run('systemctl', ['reset-failed', ...SERVICES.map((s) => `${s}.service`)]); }));
@@ -189,7 +192,7 @@ export function planUninstall(ctx, sv, { keepData = false } = {}) {
         }));
       continue;
     }
-    if (p === P.dockerWalls) continue;   // gone with the units
+    if (p === P.dockerWalls || p === P.relayFix) continue;   // gone with the units
     if (p === P.journalConf) {
       steps.push(step('files', `${p}, and systemd-journald with its own settings again`, [['rm', p], ['systemctl', 'restart', 'systemd-journald.service']],
         async () => { rmDropIn(sys, P.journalConf); await go('systemctl', ['restart', 'systemd-journald.service'])(); }));

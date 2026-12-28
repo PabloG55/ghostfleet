@@ -58,6 +58,7 @@ export const P = {
   spaceResolv: '/etc/ghostfleet/space-resolv.conf',   // written by ee/ghosts-team/net/firewall.sh, or by you
   journalConf: '/etc/systemd/journald.conf.d/ghostfleet.conf',
   dockerWalls: '/etc/systemd/system/docker.service.d/ghostfleet-walls.conf',
+  relayFix: '/etc/systemd/system/ghostfleet-relay.service.d/50-relay-fix.conf',   // starts a relay put in by hand between two releases
   provState: '/var/lib/ghostfleet-prov',
   provList: '/var/lib/ghostfleet-prov/spaces.json',   // written by the provisioner: who has a space, and how it stands
   provRun: '/run/ghostfleet-prov',

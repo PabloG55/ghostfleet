@@ -121,6 +121,7 @@ async function run(argv, io) {
   if (answers.oldDomains.length) out(`  before: ${answers.oldDomains.map((d) => `https://${d}`).join(', ')}   (kept for the computers that joined there)`);
   if (answers.hosted) out(`  for:    people who come in with a code you give${answers.maxPeople ? `, ${answers.maxPeople} at most` : ''}; they write to ${answers.contact.replace('mailto:', '')}`);
   out(`  from:   release ${release.id}`);
+  if (answers.relay) for (const p of st.beside) out(`  note:   ${p} changes how the relay runs. The install did not write it, and leaves it.`);
 
   if (!steps.length) {
     out('\nNothing to change: everything is already as these answers ask.');
@@ -159,6 +160,7 @@ async function run(argv, io) {
   }
 
   for (const p of problems) err(`  ✗ ${p}`);
+  for (const d of st.standIns) out(`\n${d} is still there: a relay that was put in by hand. Nothing starts it now. Keep it as long as you may go back to an older release; after that: sudo rm -r ${d}`);
   if (invite?.ok) {
     out(`\nThe first admin's invite, shown this once:\n\n    ${invite.link}\n`);
     out(`Open it, make a passkey, then invite everyone else from Administration → Users.`);

@@ -88,6 +88,7 @@ export function readyWorld() {
     groups: { root: { gid: 0, members: [] }, docker: { gid: 989, members: [] } },
     nextId: 998,
     units: {},
+    read: {}, relayRuns: '',                     // what systemd read of each unit, and the relay's program
     images: new Map(),        // id → { refs: Set, labels }
     volumes: new Map(),       // name → labels
     volumeOpts: new Map(),    // name → its driver options (--opt k=v), for the ones made with any
@@ -188,17 +189,29 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
     const names = r.filter((x) => !x.startsWith('--')).map((x) => x.replace(/\.service$/, ''));
     const u = (n) => (W.units[n] ??= { enabled: false, active: false });
     const known = (n) => n === 'systemd-journald' || fs.existsSync(at(`/etc/systemd/system/${n}.service`));
+    // What systemd has read of a unit and of the files beside it. A change on the disk is nothing to it until a
+    // daemon-reload, and what is running goes on until it is started again.
+    const load = (n) => {
+      const dir = `/etc/systemd/system/${n}.service.d`, drops = sys.readdir(dir).filter((f) => f.endsWith('.conf')).sort().map((f) => `${dir}/${f}`);
+      const lines = [`/etc/systemd/system/${n}.service`, ...drops].flatMap((p) => (sys.readText(p) || '').split('\n')).filter((l) => l.startsWith('ExecStart=')).map((l) => l.slice(10));
+      W.read[n] = { drops, exec: lines.slice(lines.lastIndexOf('') + 1).pop() || '' };
+    };
+    const read = (n) => { if (!W.read[n]) load(n); return W.read[n]; };
     switch (v) {
       case 'is-active': return u(names[0]).active ? ok('active\n') : no('inactive\n', 3);
       case 'is-enabled': return u(names[0]).enabled ? ok('enabled\n') : no('disabled\n');
-      case 'show': return ok(known(names[0]) || W.units[names[0]]?.loaded ? 'loaded\n' : 'not-found\n');
-      case 'daemon-reload': for (const n of Object.keys(W.units)) W.units[n].loaded = known(n); return ok();
+      case 'show':
+        if (a.includes('--property=DropInPaths')) return ok(`${read(names[0]).drops.join(' ')}\n`);
+        if (a.includes('--property=MainPID')) return ok(`${u(names[0]).active ? 4242 : 0}\n`);
+        return ok(known(names[0]) || W.units[names[0]]?.loaded ? 'loaded\n' : 'not-found\n');
+      case 'daemon-reload': W.read = {}; for (const n of Object.keys(W.units)) load(n); for (const n of Object.keys(W.units)) W.units[n].loaded = known(n); return ok();
       case 'enable': for (const n of names) { if (!known(n)) return no(`Unit ${n}.service does not exist.`); u(n).enabled = true; } return ok();
       case 'disable': for (const n of names) u(n).enabled = false; return ok();
       case 'start': case 'restart':
         for (const n of names) {
           if (!known(n)) return no(`Unit ${n}.service not found.`);
           u(n).active = true;
+          if (n === 'ghostfleet-relay') W.relayRuns = read(n).exec;
           if (n === 'ghostfleet-firewall') W.nftTable = true;
           if (n === 'ghostfleet-caddy') { W.containers.set('ghostfleet-caddy', ['ghostfleet.team=1']); }
         }
@@ -326,6 +339,9 @@ export function fakeVM({ world = readyWorld(), name = 'vm' } = {}) {
   };
   const rm = sys.rm;
   sys.rm = (p) => { rm(p); for (const k of [...owners.keys()]) if (k === p || k.startsWith(`${p}/`)) owners.delete(k); };
+  const readText = sys.readText;
+  // /usr/bin/env is gone from the line once it has started the program.
+  sys.readText = (p) => (p === '/proc/4242/cmdline' ? W.relayRuns.split(' ').slice(1).join('\0') : readText(p));
   const rename = sys.rename;
   sys.rename = (a, b) => {
     rename(a, b);

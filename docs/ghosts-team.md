@@ -710,6 +710,14 @@ release before is kept for it, but only one is: copy its folder out of `/opt/gho
 their files stay, and they are there again after the next upgrade, but until then nobody gets in. A passkey
 belongs to the name it was made at, and a release from before the app's door does not know the app.
 
+**A relay put in by hand between two releases.** When the relay needs a mend before the next release, it can be put
+beside the installed one: its files in `/opt/ghostfleet/relay-<the first 12 of its commit>`, and
+`50-relay-fix.conf` in `/etc/systemd/system/ghostfleet-relay.service.d`, whose `ExecStart` starts it from there. That
+file goes over the unit, whatever release is installed. So the next install, which has the mend in its own relay, takes
+it away, starts the relay again and asks which program runs; the folder it leaves, and names. A release from before the
+mend does not know the file. Going back to one, put the file and the folder there again before its `install`, and that
+release's own relay never runs. Any other file beside that unit is named by the install and left as it is.
+
 **The name servers the spaces ask** are the VM's own, written to `/etc/ghostfleet/space-resolv.conf` before
 the first service starts. Where the VM names only itself (a container does), the install stops and says
 which file to write. Once it is there, no install touches it.

@@ -779,7 +779,9 @@ signed in no longer counts, and phones have a number of their own: 64. Whoever h
 computer has not taken yet waits in the relay's memory, most of it where the relay did not count it. Now it counts what
 has arrived, and when too much waits it closes the connection that holds the most. A message may come in a limited
 number of pieces, every frame counts towards the rate, and a connection that is over is let go within two seconds.
-**If you run a relay yourself, update it.** Phones and computers need nothing.
+**If you run a relay yourself, update it.** Phones and computers need nothing. On a Team server the
+install does it, and looks afterwards that the relay that runs is the one it brought: a file beside the relay's service
+can start another, and the old one would have gone on without a word. A file of yours there is named and left.
 
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
