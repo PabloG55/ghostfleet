@@ -48224,6 +48224,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   TBTOK="7$RANDOM$RANDOM:$(node -e 'console.log(require("crypto").randomBytes(16).toString("hex"))')"
   printf '%s\n' "$TBTOK" > "$FH/keys/token"; printf '9900004242\n' > "$FH/keys/chat"
   printf '%s\n' "$TBTOK" > "$TB/stub/token"
+  # THE STAND-IN LOSES NOTHING THAT IS TYPED. The cut, made up: a line's first letter comes just before
+  # a second is over and the rest after it. A `read -t 1` in its place gave back "telegram] x".
+  is "a line that arrives as the second runs out is whole, and the end is told" "[telegram] x|none|two|end" "$(
+    { sleep 0.8; printf '['; sleep 0.7; printf 'telegram] x\n'; sleep 1.5; printf 'two\n'; } | bash -c '
+      . "$1"; lines_from "$2"; for _ in 1 2 3; do line_next 1 && break; done; printf "%s" "$LINE"
+      line_next 1 && printf "|%s" "$LINE" || printf "|none"
+      line_next && printf "|%s" "$LINE"; line_next || printf "|end"' _ "$ROOT/test/helpers/pane-lines.sh" "$TB/cut")"
   # A session that does what Claude Code does with a prompt typed while a turn runs. Measured
   # on real transcripts: the prompt hook fires the moment it is submitted, not when the turn
   # reads it; the turn takes it in at its next step, which leaves a `queued_command` record in
@@ -48232,12 +48239,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # decides which of those a prompt gets. "slow" keeps a turn running for 8s.
   cat > "$TB/agent" <<'AGENT'
 #!/usr/bin/env bash
+. "$LINES_SH"; lines_from "$1/typed"
 L="$1"; TR="$L/transcript.jsonl"; : >> "$TR"; rule='────────────────────────────────────────'
 frame() { printf '\033[2J\033[H'
           if [ "$1" = busy ]; then printf '✻ Working… (3s · esc to interrupt)\n'; else printf '\n'; fi
           printf '%s\n❯ \n%s\n  status\n' "$rule" "$rule"; }
-# every line of a paste; a WHOLE second, because macOS /bin/bash is 3.2 and refuses a fraction
-take() { local x="$1" more; while IFS= read -r -t 1 more; do x="$x"$'\n'"$more"; done; got="$x"; }
+# every line of a paste, until a second goes by without one
+take() { local x="$1"; while line_next 1; do x="$x"$'\n'"$LINE"; done; got="$x"; }
 ups() { jq -nc --arg p "$1" --arg tr "$TR" --arg d "$PWD" \
           '{hook_event_name:"UserPromptSubmit",session_id:"tb-1",cwd:$d,transcript_path:$tr,prompt:$p}' \
         | "$HOOK" > "$L/context.$2" 2>/dev/null; }
@@ -48247,8 +48255,8 @@ while :; do
     p="$next"; next=""
   else
     frame idle
-    IFS= read -r line || exit 0
-    take "$line"; p="$got"
+    line_next || exit 0
+    take "$LINE"; p="$got"
     ups "$p" "$((n + 1))"
   fi
   n=$((n + 1)); frame busy
@@ -48263,8 +48271,8 @@ while :; do
   case "$p" in *slow*)
     end=$((SECONDS + 8))
     while [ "$SECONDS" -lt "$end" ]; do
-      IFS= read -r -t 1 line || continue
-      take "$line"; m=$((m + 1))
+      line_next 1 || continue
+      take "$LINE"; m=$((m + 1))
       ups "$got" "$n.$m"
       printf '%s' "$got" > "$L/typed.$n.$m"
       if [ -e "$L/absorb" ]; then
@@ -48317,7 +48325,7 @@ AGENT
 
   tmux -L cf-acme-web kill-server 2>/dev/null
   tmux -L cf-acme-web new-session -d -x 220 -y 40 -s master -c "$FH/acme-web" \
-    "env HOME='$FH' CLAUDE_CONFIG_DIR='$FH/.claude' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-acme-web \
+    "env LINES_SH='$ROOT/test/helpers/pane-lines.sh' HOME='$FH' CLAUDE_CONFIG_DIR='$FH/.claude' CLAUDE_FLEET_DIR='$FF' CLAUDE_FLEET_SOCK=cf-acme-web \
          CLAUDE_FLEET_SLOT=master CLAUDE_FLEET_NOTIFIER=off CLAUDE_FLEET_QUEUE_EVERY=0.3 \
          HOOK='$ROOT/hooks/fleet-event.sh' GUARD='$ROOT/hooks/fleet-telegram-guard.sh' \
          PATH='$ROOT/bin':\"\$PATH\" bash '$TB/agent' '$TB/s'" 2>/dev/null
