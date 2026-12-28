@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { main } from '../cli.mjs';
-import { CADDY_IMAGE, NODE_IMAGE } from '../lib/layout.mjs';
+import { CADDY_IMAGE, NODE_IMAGE, units } from '../lib/layout.mjs';
 import { checkTrustedProxies } from '../lib/answers.mjs';
 import { trustedProxies } from '../../team/server/proxy.mjs';
 import { fakeVM, fixturePackage, makeCert, mutating, runMain, scratch, DOMAIN, IMAGE_ID } from './helpers/fake.mjs';
@@ -146,6 +147,33 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
     assert.match(run, /caddy:2@sha256:[0-9a-f]{64}\s*$/, 'caddy is pinned by digest');
     assert.doesNotMatch(run, /docker\.sock|--privileged|--cap-add (?!NET_BIND_SERVICE)/);
   } finally { vm.cleanup(); }
+});
+
+test('when the memory runs out the machine\'s own services are the last to be ended, Caddy itself too', (t) => {
+  const all = units({ docker: '/usr/bin/docker', https: 'private', relay: true, hosted: true });
+  const has = Object.entries(all).filter(([, u]) => u.split('\n').includes('OOMScoreAdjust=-500')).map(([k]) => k);
+  // The firewall's is a command that has long ended.
+  assert.deepEqual(has.sort(), Object.keys(all).filter((k) => k !== 'ghostfleet-firewall').sort());
+  // As a flag of `docker run` it would keep Caddy from starting on a machine that may not lower it.
+  assert.doesNotMatch(all['ghostfleet-caddy'], /--oom/);
+
+  // Caddy's own process is not the unit's, so a command after the start lowers it. That command, run.
+  const line = all['ghostfleet-caddy'].split('\n').find((l) => l.startsWith('ExecStartPost='));
+  const m = /^ExecStartPost=-\+\/bin\/sh -c '([^']+)'$/.exec(line); assert.ok(m, `as root, and no reason not to start: ${line}`);
+  assert.doesNotMatch(m[1].replaceAll('$$', ''), /[$%\\]/, 'systemd would read these itself');
+  const d = scratch('caddy-last'), at = (f) => path.join(d, f); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const exe = (f, body) => fs.writeFileSync(at(f), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  exe('timeout', 'shift; exec "$@"'); exe('sleep', 'exit 0');
+  // Not there at first, then there without a process, then with one.
+  exe('docker', `n=$(cat ${at('n')}); echo $((n + 1)) > ${at('n')}\ncase $n in 0) exit 1 ;; 1|2) echo 0 ;; *) echo ${'${PID:-0}'} ;; esac`);
+  fs.mkdirSync(at('proc/4242'), { recursive: true });
+  const run = (env) => { fs.writeFileSync(at('n'), '0'); return spawnSync('/bin/sh', ['-c', m[1].replaceAll('$$', '$').replace('/usr/bin/docker', at('docker')).replace('/proc/', `${at('proc')}/`)],
+    { env: { PATH: `${d}:/usr/bin:/bin`, ...env }, encoding: 'utf8', timeout: 20000 }).status; };
+  assert.equal(run({ PID: '4242' }), 0); assert.equal(fs.readFileSync(at('proc/4242/oom_score_adj'), 'utf8'), '-500\n');
+  assert.equal(fs.readFileSync(at('n'), 'utf8'), '4\n', 'once it is done it asks no more');
+  // Where it may not be written, one try is all: the start of the page is not held up by it.
+  assert.notEqual(run({ PID: '4343' }), 0); assert.equal(fs.readFileSync(at('n'), 'utf8'), '4\n');
+  assert.equal(run({}), 1, 'a Caddy that never comes: it ends by itself'); assert.equal(fs.readFileSync(at('n'), 'utf8'), '50\n');
 });
 
 test('a dry run prints every step with its content, and changes and runs nothing', noCert, async () => {

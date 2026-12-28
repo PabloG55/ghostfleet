@@ -313,6 +313,12 @@ touches them:
 | the name servers' file | read when a program looks up a name | runs on with the old one until it is started again |
 | a copy of the whole machine, as a VM's snapshot | as after a power cut | see below |
 
+**When the machine's memory runs out** the kernel ends a program, and the server's own are the last it takes: the
+units of the relay, its door, the Team server, the provisioner and Caddy say `OOMScoreAdjust=-500`, and Caddy's
+process, which is in a container, gets the same after its start. So it is somebody's space that ends, most likely
+the one that filled the memory, and the way in stays open for everybody else. In a box that may not lower the
+number it is 0 and all of them run as before; `cat /proc/<pid>/oom_score_adj` says which it is.
+
 **When the power goes** nobody asks gVisor to finish. What a program had flushed (`fsync`) is there; of the
 rest the last seconds are missing: 5 and 7 in two cuts on the people's own disk, the first with gVisor's
 default line and the second with ours. So it is the machine's kernel that had not written yet, as for any

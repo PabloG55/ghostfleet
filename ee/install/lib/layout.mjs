@@ -304,6 +304,17 @@ const HARDEN = [
   'UMask=0077',
 ];
 
+// WHEN THE MEMORY RUNS OUT, the kernel ends the program that uses most for its score, and by itself that may be
+// one of these: without the relay no phone reaches anybody, without Caddy there is no page. Lowered, it is a
+// program in the space that filled it. Measured in eight runs on a full machine: none of these was ended, and
+// nobody's space but that one's. Where the machine is itself a container that may not lower it (it needs
+// CAP_SYS_RESOURCE, or to have been started that low), systemd leaves it at 0 and starts the service all the same.
+const LAST = 'OOMScoreAdjust=-500';
+// The unit of Caddy holds the docker command and not Caddy, so its own process is lowered after the start. Not
+// with `docker run --oom-score-adj`: where that may not be done the container does not start, and with it no page.
+const caddyLast = (docker) => `-+/bin/sh -c 'for i in $$(seq 50); do p=$$(timeout 5 ${docker} inspect -f "{{.State.Pid}}" ${CADDY_CONTAINER} 2>/dev/null); `
+  + `[ "$\${p:-0}" -gt 0 ] && { echo -500 > /proc/$$p/oom_score_adj; exit; }; sleep 0.2; done; exit 1'`;
+
 const unit = (sections) => HEAD + sections.map(([name, lines]) => `[${name}]\n${lines.filter(Boolean).join('\n')}\n`).join('\n');
 
 export function units({ docker, https, relay = false, hosted = false, subnets = '' }) {
@@ -351,6 +362,7 @@ export function units({ docker, https, relay = false, hosted = false, subnets = 
         `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.provisioner} --config ${P.provJson}`,
         'Restart=on-failure',
         'RestartSec=2',
+        LAST,
         ...HARDEN,
         `ReadWritePaths=${P.provState} ${P.provRun}`,
         'CapabilityBoundingSet=',
@@ -381,6 +393,7 @@ export function units({ docker, https, relay = false, hosted = false, subnets = 
         `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.team}`,
         'Restart=on-failure',
         'RestartSec=2',
+        LAST,
         ...HARDEN,
         `ReadWritePaths=${P.teamData}`,
         'CapabilityBoundingSet=',
@@ -407,8 +420,10 @@ export function units({ docker, https, relay = false, hosted = false, subnets = 
         `ExecStartPre=-${docker} rm -f ${CADDY_CONTAINER}`,
         `ExecStart=${caddyRun({ docker, https }).map((seg) => seg.join(' ')).join(' \\\n    ')}`,
         `ExecStop=${docker} stop -t 10 ${CADDY_CONTAINER}`,
+        `ExecStartPost=${caddyLast(docker)}`,
         'Restart=on-failure',
         'RestartSec=5',
+        LAST,
         ...HARDEN,
         'CapabilityBoundingSet=',
         'AmbientCapabilities=',
@@ -440,6 +455,7 @@ function relayUnit() {
       `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.relay}`,
       'Restart=on-failure',
       'RestartSec=2',
+      LAST,
       ...HARDEN,
       `ReadWritePaths=${P.relayData}`,
       'CapabilityBoundingSet=',
@@ -478,6 +494,7 @@ function doorUnit() {
       `ExecStart=/usr/bin/env node ${ROOT}/${RELEASE_SCRIPTS.relayDoor}`,
       'Restart=on-failure',
       'RestartSec=2',
+      LAST,
       ...HARDEN,
       `ReadWritePaths=${P.relayData}`,
       'CapabilityBoundingSet=',

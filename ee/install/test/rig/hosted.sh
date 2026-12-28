@@ -141,6 +141,16 @@ timer() {
   grep -q ghostfleet-end.timer "$NEW/ee/ghosts-team/host/gvisor.sh" 2>/dev/null || return 0
   is "what ends a dead space runs every minute" "active success" "$(systemctl is-active ghostfleet-end.timer) $(systemctl show -p Result --value ghostfleet-end.service)"
 }
+# When the memory runs out, the services are the last to be ended. Asked of each one's own process, and Caddy's is not
+# its unit's. A machine that is itself a container needs CAP_SYS_RESOURCE for it (bit 24), or to have been started
+# that low itself. Without either it is 0 for all of them, and what counts is that they run.
+lowered() {
+  local s out="" may=0; [ $(( (0x$(awk '/^CapEff/ {print $2}' /proc/1/status) >> 24) & 1 )) = 1 ] || [ "$(cat /proc/1/oom_score_adj)" -le -500 ] && may=-500
+  for s in relay relay-door team provisioner; do out="$out $(cat "/proc/$(systemctl show -p MainPID --value "ghostfleet-$s")/oom_score_adj" 2>&1)"; done
+  out="$out $(cat "/proc/$(docker inspect -f '{{.State.Pid}}' ghostfleet-caddy)/oom_score_adj" 2>&1)"
+  if [ $may = 0 ]; then echo "  | this machine may not lower what a program is ended for: with a full memory its services are ended like any other"; fi
+  is "relay, door, Team server, provisioner and Caddy are ended last, if this machine may say so" "$may $may $may $may $may" "${out# }"
+}
 # How long a space may be silent before it is ended, as the provisioner that runs says it. A test rig may have it
 # shorter, by a word in the unit that no install writes: with it on a real machine, spaces that are busy would be ended.
 patience() { echo "$(journalctl -u ghostfleet-provisioner -o cat --no-pager | grep -o 'ended after .*' | tail -1) $(systemctl show ghostfleet-provisioner -p Environment | grep -c GHOSTFLEET_RIG)"; }
@@ -170,6 +180,7 @@ clean)
   # The certificate names it too, so only the missing site keeps it from answering.
   is "a name no answer gave has nothing of ours, the relay neither" "0 0" "$(curl -sS --cacert /root/ca/ca.pem "https://$WAS/" 2>/dev/null | wc -c) $(curl -sS --cacert /root/ca/ca.pem "https://$WAS/relay/v1/health" 2>/dev/null | wc -c)"
   echo "  | there: $(curl -sS --cacert /root/ca/ca.pem -o /dev/null -w 'http %{http_code}' "https://$WAS/" 2>&1 | tr '\n' ' '); the relay at its own: $(get "https://$RELAY/relay/v1/health") $(get "https://$RELAY/")"
+  lowered
   ;;
 old)
   names
@@ -235,6 +246,7 @@ upgrade)
   check "the pages' name has no relay" sh -c "! node $RIG/machine.mjs $NEW auth https://$APP/relay"
 
   for s in relay relay-door team provisioner caddy firewall; do is "ghostfleet-$s" active/enabled "$(systemctl is-active "ghostfleet-$s")/$(systemctl is-enabled "ghostfleet-$s")"; done
+  lowered
   systemd-analyze security ghostfleet-relay-door.service --no-pager 2>/dev/null | tail -1 | sed 's/^/  | /'
   is "the door's folder lets in the Team server's group and nobody else" "ghostfleet-relay:ghostfleet 710" "$(stat -c '%U:%G %a' /run/ghostfleet-relay-door/team)"
   check "...so the Team server can ask" runuser -u ghostfleet -- test -S /run/ghostfleet-relay-door/team/door.sock
