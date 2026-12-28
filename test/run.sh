@@ -578,6 +578,14 @@ CLAUDE_FLEET_WAKE_LOGIN_CHECK=0; export CLAUDE_FLEET_WAKE_LOGIN_CHECK
 # spawns would be red for a reason of the machine's. The disk's own group sets its own number.
 CLAUDE_FLEET_DISK_FREE=500000000000; export CLAUDE_FLEET_DISK_FREE
 
+# NOR GITHUB, NOR npm. Every page a browser check opens on the real server asks it whether there is an update
+# (fleet-serve /api/update). That is `git fetch` from the origin of the checkout the suite runs in, or npm's registry
+# where the copy is no clone; and it is asked only on `main` and `staging`, so a pull request's run never did it and the
+# push after it did, once a page. One fetch that hung outlived its server and was a red line, "this run left processes
+# running", in a group about something else. git speaks to files and to nothing else from here on, and the registry is an
+# address where nobody listens: both answer "no" at once, as they would offline. A group that wants a registry sets its own.
+GIT_ALLOW_PROTOCOL=file; GHOSTFLEET_NPM_REGISTRY=http://127.0.0.1:9; export GIT_ALLOW_PROTOCOL GHOSTFLEET_NPM_REGISTRY
+
 # THE SUITE NEVER REACHES THE REAL `claude` ON THE MACHINE RUNNING IT. CI has none, so the app's
 # own question — `claude auth status --json`, run by lib/ghosts.mjs claudeAccount() — dies with
 # ENOENT and reads as UNKNOWN, and the "Sign in to Claude" sheet stays shut. On a machine with
@@ -43435,6 +43443,38 @@ is "...and runs the wake"                     "yes" \
 is "...and a failed wake is reported, not swallowed" "yes" \
    "$(grep -q 'could not wake' "$ROOT/bin/ghostfleet" && echo yes || echo no)"
 
+
+# WHAT A TEST'S SERVER ASKS THE WORLD: nothing. The preamble says why, and here a clone's origin is an address on this
+# machine that writes down who comes. The second row takes the setting away, so the first is not green for want of a door.
+# A helper that gave its server an environment made from nothing would leave the setting behind: there is none.
+group "the suite asks neither GitHub nor npm whether there is an update"
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  NU="$(cd "$(mktemp -d "$TEST_RUNS.$$.noupdate.XXXXXX")" && pwd -P)"; mkdir -p "$NU/home" "$NU/copy"; : > "$NU/came"
+  node -e 'const fs = require("fs"), [, at, came] = process.argv;
+    const s = require("net").createServer(k => { fs.appendFileSync(came, "one\n"); k.on("error", () => {}); k.destroy(); });
+    s.listen(0, "127.0.0.1", () => { fs.writeFileSync(at + ".new", String(s.address().port)); fs.renameSync(at + ".new", at); });' "$NU/port" "$NU/came" &
+  NUP=$!
+  for _ in $(seq 100); do [ -s "$NU/port" ] && break; sleep 0.1; done
+  git init -q -b staging "$NU/clone"; git -C "$NU/clone" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+  git -C "$NU/clone" remote add origin "http://127.0.0.1:$(cat "$NU/port")/acme.git"
+  nu_why() { env "${@:2}" HOME="$NU/home" "$ROOT/bin/fleet-update" --repo "$1" --check </dev/null 2>/dev/null | sed -n 's/^why=//p'; }
+  is "a check for an update, in the suite: the clone's origin is not asked" "fetch, 0 came" "$(nu_why "$NU/clone"), $(wc -l < "$NU/came" | tr -d ' ') came"
+  nu_why "$NU/clone" -u GIT_ALLOW_PROTOCOL >/dev/null
+  is "...which it is without the preamble's setting" "asked" "$([ -s "$NU/came" ] && echo asked || echo "nobody came")"
+  is "...and a copy that is no clone gets no answer from npm" "fetch" "$(nu_why "$NU/copy")"
+  is "every helper that starts the real server hands it the run's environment" "" "$(node -e '
+    const fs = require("fs"), dir = process.argv[1], bare = [];
+    for (const f of fs.readdirSync(dir).filter(x => x.endsWith(".mjs"))) {
+      const s = fs.readFileSync(dir + "/" + f, "utf8");
+      if (!/fleet-serve\.mjs/.test(s) || !/spawn\([^;]*(fleet-serve\.mjs|\bSERVE\b|\bFS\b|\[serve\])/.test(s)) continue;
+      if (!/\.\.\.process\.env|env: process\.env/.test(s) && /\benv\b\s*[:=,]/.test(s)) bare.push(f);
+    }
+    console.log(bare.join(" "));' "$ROOT/test/helpers")"
+  kill "$NUP" 2>/dev/null; wait "$NUP" 2>/dev/null
+  rm -rf "${NU:?}"
+else
+  skip "what a check for an update asks" "node or git missing"
+fi
 
 # ── ghostfleet update ────────────────────────────────────────────────────────
 # Nothing told a clone or an npm install how to update, and every long-lived piece keeps
