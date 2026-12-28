@@ -1584,7 +1584,7 @@ every Claude session and reports from there. It does three things:
 | **state** | `turn.start` → `working`, `turn.complete` → `ready` (`interrupted` on Esc), the permission dialog → `need-you` (the engine's `tool.check` verdict is `ask` on a real call), the call resolving → `working` again | the session's status record, `<fleet dir>/<session_id>.json`, merged beside the shell hook's fields as `source: "mod"`, `state`, `turnId`, `mod: { pid, hb }` |
 | **budget** | `session.measure`: the engine's own context and rate-limit figures, pushed after each turn | the same record, `usage.limits.five_hour: { pct, resets }` |
 | **`/fleet`, `/inbox`** | `fleet-list` and `fleet-inbox`, run as processes | the transcript, **without starting a turn**, mid-turn too |
-| **ledger** | `prompt.submit` (every message, mid-turn ones too, and the note it carries), `tool.call` (`ledger_close`, `ledger_drop`, `ledger_add`) and `turn.complete` (the turn's text) | `<fleet dir>/<session_id>.ledger`, the record's `ledger: { open, promises, oldest_at, judge_failing? }`, a row above the prompt; see "The request ledger" |
+| **ledger** | `prompt.submit` (every message, mid-turn ones too, and the note it carries), the row the conversation keeps of a message (`session.append`: which turn read it), `tool.call` (`ledger_close`, `ledger_drop`, `ledger_add`) and `turn.complete` (the turn's text) | `<fleet dir>/<session_id>.ledger`, the record's `ledger: { open, promises, oldest_at, judge_failing? }`, a row above the prompt; see "The request ledger" |
 | **peek** *(experimental)* | the prompt box's `[Image #N]` (`prompt.edit`, and a look every 500 ms), the sent prompt's, and the pointer on them | a chip row above the prompt and a preview on hover; a paste the engine kept no copy of is written once into `ghostfleet-peek/` in the session's temp folder. See "Pasted pictures on hover" |
 
 **Who believes it.** The grid (and so the phone), the push/digest scan and `fleet-list`
@@ -1689,7 +1689,8 @@ the heartbeat stops and within 150 s every reader falls back to the pane.
 **It is code that runs with your permissions**, inside every Claude session in those
 profiles, so it is kept small enough to read (`mods/ghostfleet/hooks/register.js`) and
 does very little. It makes no network calls. Its one model call is the ledger's judge (see
-"The request ledger" below): a small model, once per answered turn per ten open items, and
+"The request ledger" below): a small model, once per answered turn per ten open items (or per ten questions
+open for the person, three calls at most, when they wrote something), and
 only when something is still open after the agent closed what it finished;
 `CLAUDE_FLEET_LEDGER=off` removes it. Its observers
 (state, budget, the band) fail open: one that throws or overruns is skipped by the engine and
@@ -1699,7 +1700,7 @@ open. What it touches, as `claude plugin validate` reads it:
 
 ```
 $ claude plugin validate mods/ghostfleet
-  ❯ ./register.js hooks: session.start, turn.start, turn.step, turn.complete, tool.check, tool.call, session.end, session.measure, command.run{command=fleet}, command.run{command=inbox}, tool.call{tool=Bash}, tool.call{tool=/"^mcp__"/}, ui.render{component=AbovePrompt}, prompt.submit, command.run{command=ledger}, tool.call{tool=mcp__ghostfleet__ledger_close}, tool.call{tool=mcp__ghostfleet__ledger_drop}, tool.call{tool=mcp__ghostfleet__ledger_add}
+  ❯ ./register.js hooks: session.start, turn.start, turn.step, turn.complete, tool.check, tool.call, session.end, session.measure, command.run{command=fleet}, command.run{command=inbox}, tool.call{tool=Bash}, tool.call{tool=/"^mcp__"/}, ui.render{component=AbovePrompt}, prompt.submit, session.*{door=delivery|prompt}, command.run{command=ledger}, tool.call{tool=mcp__ghostfleet__ledger_close}, tool.call{tool=mcp__ghostfleet__ledger_drop}, tool.call{tool=mcp__ghostfleet__ledger_add}
   ❯ ./register.js answers its own command: command.run{command=fleet}
   ❯ ./register.js answers its own command: command.run{command=inbox}
   ❯ ./register.js answers its own command: command.run{command=ledger}
@@ -2169,6 +2170,15 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   1,500. A reply cut off anyway still applies every item it finished. The judge still reads
   older open items too, and may close them; it is only the gate that ignores them. It is asked
   about the newest 200, twenty calls at most, however many are open.
+- **What the person answered in their own words.** The same calls show the judge the person's
+  messages the turn read, and what was open for them when each was sent: the message that
+  started the turn, and every one typed while it ran that it took in. One that waited is read by
+  the turn it starts, once. With ten questions open or fewer this adds no call. Past ten, the
+  ones that share a word, a number or an option with a message go first, ten a call and three
+  calls at most, on the calls the turn makes anyway; with more than 30 open, those with the
+  least in common with it are left out, the oldest first, and stay open. A question closes
+  only on words the message holds, and never on words about another pull request, project,
+  environment or date than it names. Its age closes nothing.
 - **Promises.** The same call lists commitments from the final message ("next I'll add the
   tests"), firm ones only: not offers that wait on the person, not "I'll keep doing X". Each
   becomes an item with `source: promise`, drawn separately on the band, and closed the same

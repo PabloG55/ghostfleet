@@ -8254,8 +8254,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 258 ] && ok "mod: ...and all 258 tests ran" \
-      || bad "mod: ...and all 258 tests ran" ">= 258 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 270 ] && ok "mod: ...and all 270 tests ran" \
+      || bad "mod: ...and all 270 tests ran" ">= 270 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -24083,6 +24083,42 @@ out.push('opt-word ' + pick('postgres, it is already backed up', 'postgres', '')
 out.push('opt-over ' + pick('postgres, it is already backed up', 'postgres', 'a'))
 out.push('opt-place ' + pick('dale con la segunda', 'dale con la segunda', 'b'))
 out.push('opt-none ' + pick('neither, keep the log in memory for now', 'neither, keep the log in memory for now', 'b'))
+
+// (7) more open than one call shows: the nearest first, ten a call, three calls at most. `lots` is
+// question 1, the oldest, under n - 1 newer ones that share words among themselves
+const lots = n => ({ ...L.emptyLedger(), seq: n, items: Array.from({ length: n }, (_, k) => ({
+  id: String(k + 1), at: now - (n - k) * 1000, turnId: `o${k}`, state: 'open', source: 'question', via: 'judge',
+  text: k ? `Should acme-web page ${k + 100} keep its sidebar?` : 'Should billing-svc use sqlite or postgres?' })) })
+const batches = L.personBatches || (v => (v ? [v] : []))   // a build with one call only
+const calls = (n, said) => batches(L.personView(lots(n), { said, startedAt: now, messages: [{ said, at: now }], nowMs: now }))
+const old = (n, said) => calls(n, said).findIndex(v => v.items.some(i => i.id === '1')) + 1
+out.push('many ' + [1, 10, 11, 30, 100].map(n => `${n}:${calls(n, 'use postgres').length}:${calls(n, 'use postgres').every(v => v.items.length <= 10) ? 'ten' : 'over'}:${old(n, 'use postgres')}`).join(' '))
+out.push('plain ' + [30, 100].map(n => `${n}:${old(n, 'the first idea is fine')}`).join(' '))
+out.push('number ' + [...new Set(calls(100, 'page 150: yes, keep it').flatMap(v => v.items.map(i => i.text)))].filter(t => t.includes('150')).length)
+// each message is held to what was asked before it: the quote is in the older, the question between the two
+const two = L.personView(lots(3), { said: 'use postgres', startedAt: now, messages: [{ said: 'use postgres', at: now - 2500 }, { said: 'tag the release', at: now }], nowMs: now })
+out.push('two ' + (two.messages || []).map(m => m.ids.join('+')).join(' ') + ' ' + st(L.applyVerdict(lots(3), { items: [], promises: [], answered: ['1', '2'].map(id => ({ id, words: 'use postgres', option: '' })) }, { nowMs: now, turnId: 't9', promises: 'show', person: two }), ['1', '2', '3']))
+
+// (8) about another one than the question names: refused, and which of the four it was. Both ways
+const about = (text, said, words = said, extra = {}) => {
+  const l = { ...L.emptyLedger(), items: [{ id: '1', text, at: now - h, turnId: 'o', state: 'open', source: 'question', via: 'judge', ...extra }, { id: '2', text: 'fix the billing-svc export', at: now - h, state: 'done', source: 'user' }] }
+  const r = L.settleByPerson(l, [{ id: '1', words }], { nowMs: now, said, shown: ['1'] })
+  return r.ids.length ? 'closed' : r.refused[0].why.replace('its words are about another ', '')
+}
+const wrong = (name, rows) => out.push(`${name} ` + (rows.filter(([want, ...a]) => about(...a) !== want).map(([want, ...a]) => `${JSON.stringify(a)}: ${about(...a)}, not ${want}`).join(' ; ') || 'none'))
+wrong('another', [
+  ['pull request', 'Should I merge #171?', 'yes, merge #172'], ['pull request', 'Should I merge #171?', 'For PR 172: yes, merge it', 'yes, merge it'],
+  ['project', 'Should acme-web keep the v1 export?', 'acme-api keeps the v1 export'], ['project', 'Should acme-web keep the v1 export?', 'keep it in billing-svc', 'keep it'],
+  ['environment', 'Deploy the feed to staging?', 'yes, deploy it to production'], ['environment', '¿Despliego el feed en staging?', 'sí, en producción'],
+  ['date', 'Can I publish the report of 14 May?', 'yes, publish the 15 May one'], ['date', 'Should the call be on Friday?', 'the Monday call is confirmed'], ['date', '¿Publico el informe del 14 de mayo?', 'sí, publica el del 15 de mayo'],
+  ['date', 'Can I publish the report of 3 September?', 'yes, publish the March 3 one'],
+])
+wrong('own', [
+  ['closed', 'Should I merge #171?', 'yes, merge #171 and then #172'], ['closed', 'Should I merge #171?', 'yes, merge it. #172 can wait', 'yes, merge it'],
+  ['closed', 'Should acme-web use sqlite?', 'use better-sqlite3'], ['closed', 'Deploy the feed to staging?', 'no, production instead'], ['closed', 'Deploy the feed to staging?', 'production'],
+  ['closed', 'Should the call be on Friday?', 'Monday'], ['closed', 'Can I publish the 14 May report?', 'yes, publish the report, with the 5 marketing pages'], ['closed', 'Which day should acme-web ship, or is Friday ok?', 'ship it on Monday'],
+  ['closed', 'Keep the log for 30 days?', 'make it 60 days'], ['closed', 'Where does it go?', 'to production', 'to production', { options: [{ key: 'a', text: 'staging' }, { key: 'b', text: 'production' }] }],
+])
 console.log(out.join('\n'))
 NODE
 )"
@@ -24124,6 +24160,13 @@ NODE
      "done:b:postgres (postgres, the database it already has)" "$(pwv opt-over)"
   is "...by its place, \"la segunda\"" "done:b:dale con la segunda (postgres, the database it already has)" "$(pwv opt-place)"
   is "...and none when the words name none: their words are the answer" "done:-:neither, keep the log in memory for now" "$(pwv opt-none)"
+  is "up to ten open is one call; past ten the nearest go first, ten a call and three calls at most, and the oldest is in the first when the words name it" \
+     "1:1:ten:1 10:1:ten:1 11:2:ten:1 30:3:ten:1 100:3:ten:1" "$(pwv many)"
+  is "...an answer that names nothing of the oldest still reaches it with 30 open, and with 100 it is left out, open" "30:3 100:0" "$(pwv plain)"
+  is "...and one of a hundred is reached by the number it names" "1" "$(pwv number)"
+  is "two messages in one turn: a quote from the first closes what was asked before it, and never what was asked after" "1 3+2+1 1:done,2:open,3:open" "$(pwv two)"
+  is "words about another pull request, project, environment or date than the question names close nothing" "none" "$(pwv another)"
+  is "...while its own, one put in its place, and a name that is no project's still do" "none" "$(pwv own)"
 else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
 fi
