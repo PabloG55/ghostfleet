@@ -803,6 +803,10 @@ takes longer than usual, and that you can wait, or go back and open it again, an
 Safari's engine the connect page stands still together with the computer's page, and can say nothing until that goes
 on. It comes with the next connect page and needs nothing on your computer.
 
+**Over the relay, a lock tapped just as the connection is given up still locks.** The connect page stopped listening
+to the computer's page the moment it took it down. A lock on its way right then was lost, and Try again showed the
+computer with no Face ID. It comes with the next connect page and needs nothing on your computer.
+
 **Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
 network address, computers and phones together. A server with a computer for each of seventeen people had the last
 one refused, and so could phones that share an address with others, as many do on mobile data. A computer that has
