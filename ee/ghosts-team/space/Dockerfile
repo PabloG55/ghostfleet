@@ -78,6 +78,10 @@ RUN HOME=/home/ghost EDITOR=less CLAUDE_FLEET_YES=1 bash /opt/ghostfleet/install
 COPY runtime/ee/ghosts-team/space/managed-settings.json /etc/claude-code/managed-settings.json
 RUN chmod 0755 /etc/claude-code && chmod 0444 /etc/claude-code/managed-settings.json
 
+# git refuses the first commit of somebody it cannot name ("Please tell me who you are"). For the whole system, so
+# that what a person sets in their home, or in one repository, goes before it.
+RUN git config --system user.name "Ghost" && git config --system user.email "ghost@localhost" && chmod 0444 /etc/gitconfig
+
 # One passwd and group entry per uid the provisioner hands out (provisioner/spec.mjs UID_MIN..
 # UID_MAX): the root filesystem cannot be written at run time, and tmux, git and node's
 # os.userInfo() all ask the system who they are. The image's own `node` user (1000) is

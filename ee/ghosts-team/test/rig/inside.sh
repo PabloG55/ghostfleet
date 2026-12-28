@@ -204,6 +204,16 @@ printed() { timeout 200 docker exec "$1" sh -c 'echo printed-in-a-space > /proc/
 row "a space can put a file in its home and in three folders of memory, and nowhere else" "/dev/shm /home/ghost /run /tmp " "$(places gfc-alice)"
 [ "$DISK" = null ] || row "its home is on the people's disk" xfs "$(df --output=fstype "$(docker volume inspect gfv-alice --format '{{.Mountpoint}}')" | tail -1)"
 row "what it prints is on no disk" nowhere "$(printed gfc-alice)"
+# The image's jq is Debian 12's, 1.6, which is older than any other this code meets: a word that it reserves made every
+# conversation empty in every space, and the phone said nothing of it. So it is read here with what the image has.
+READS='D=/tmp/reads; mkdir -p $D; echo "{\"slot\":\"acme-web\",\"sock\":\"cf-acme\",\"ts\":1,\"session_id\":\"s1\",\"transcript\":\"$D/s1.jsonl\"}" > $D/s1.json
+  { echo "{\"type\":\"user\",\"uuid\":\"a\",\"timestamp\":\"2026-01-01T10:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}"
+    echo "{\"type\":\"assistant\",\"uuid\":\"b\",\"timestamp\":\"2026-01-01T10:00:01.000Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"good morning\"}]}}"; } > $D/s1.jsonl
+  CLAUDE_FLEET_DIR=$D /opt/ghostfleet/bin/fleet-read -s cf-acme --json acme-web 2>$D/why | jq -r ".messages[].text" 2>/dev/null | tr "\n" "|"; head -c 200 $D/why; rm -rf $D'
+COMMITS='export HOME=/tmp/commits; mkdir -p $HOME/r; cd $HOME/r; git init -q . 2>/dev/null; commit() { echo $RANDOM$RANDOM > a; git add a; git commit -qm x 2>/dev/null; git log -1 --format="%an <%ae>" 2>/dev/null || echo refused; }; echo "$(commit), $(git config --global user.name Ada; git config --global user.email ada@example.com; commit)"; rm -rf $HOME'
+row "a ghost can commit, and a person's own name goes before" "Ghost <ghost@localhost>, Ada <ada@example.com>" "$(timeout 60 docker exec -u "$A_UID" gfc-alice bash -c "$COMMITS")"
+redrow "a ghost can commit, and a person's own name goes before" "Ghost <ghost@localhost>, Ada <ada@example.com>" "$(timeout 60 docker exec -u "$A_UID" -e GIT_CONFIG_NOSYSTEM=1 gfc-alice bash -c "$COMMITS")"
+row "a conversation in a space is read back" "hello|good morning|" "$(timeout 60 docker exec -u "$A_UID" gfc-alice bash -c "$READS")"
 
 echo "== GREEN: from inside alice's space"
 P=$(probe gfc-alice "$A_UID")
