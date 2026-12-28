@@ -190,6 +190,10 @@ uid() { awk '/^Uid/ {print $3}' "/proc/$1/status"; }; owned() { find / \( -path 
 row "a space's gVisor runs as nobody, who owns no file on the rig but /dev/null" "65534 0" "$(uid "$SPID") $(owned "$(uid "$SPID")")"
 row "the process that opens her files is of the subordinate range" yes "$([ "$(uid "$FPID")" -ge "$SUB" ] 2>/dev/null && echo yes || echo no)"
 row "control: that one's user does own files here" yes "$([ "$(owned "$(uid "$FPID")")" -gt 0 ] && echo yes || echo no)"
+# Of the scores as the machine's kernel has them, not of any flag. The box was made lowered (host/box.sh args).
+last() { local p s; s=$(cat "/proc/$1/oom_score"); for p in $(pgrep -x dockerd; pgrep -x containerd; pgrep -f '^node .*provisioner.mjs'); do [ "$(cat "/proc/$p/oom_score")" -lt "$s" ] || { echo no; return; }; done; echo yes; }
+row "should the box ever be full, its own programs are the last to go" yes "$(last "$SPID")"
+P=$(pgrep -f '^node .*provisioner.mjs' | head -1); L=$(cat "/proc/$P/oom_score_adj"); echo 0 > "/proc/$P/oom_score_adj"; redrow "should the box ever be full, its own programs are the last to go" yes "$(last "$SPID")"; echo "$L" > "/proc/$P/oom_score_adj"
 row "with its own user namespace" yes "$([ "$(readlink "/proc/$SPID/ns/user")" != "$(readlink /proc/1/ns/user)" ] && echo yes || echo no)"
 
 probe() { docker exec -i -u "$2" "$1" sh -s -- "$B_ADDR" "$GW" "$RIG" "$PORT" < /src/ee/ghosts-team/test/rig/probe.sh; }

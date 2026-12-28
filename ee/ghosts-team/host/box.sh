@@ -131,6 +131,10 @@ IN
 case "${1:-}" in
   args)
     printf -- '--cap-drop ALL'; for c in $CAPS; do printf -- ' --cap-add %s' "$c"; done
+    # Should the box ever be full, the kernel ends the program with the highest score, and a space under gVisor looks as
+    # small as the relay (docs/ghosts-team.md, "Room"). A box may not lower a score itself. Made with this,
+    # everything in it starts lowered, and Docker gives each space 0 again.
+    printf -- ' --oom-score-adj -500'
     printf -- ' --security-opt seccomp=unconfined --security-opt systempaths=unconfined --device /dev/loop-control --device-cgroup-rule "b 7:* rwm"'
     if armored; then printf -- ' --security-opt apparmor=ghostfleet-box'; fi
     echo ;;

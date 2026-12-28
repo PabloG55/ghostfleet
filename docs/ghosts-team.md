@@ -576,6 +576,19 @@ the first address that is not one. Unlisted, everyone behind that proxy shares o
 - **Room.** `GFW_MAX_PEOPLE` in `team.env` is how many people the server holds (0, the default, is no
   limit). It counts beside the seats: accounts and links not used yet. When it is full a good code
   says so and is not spent, and Administration says how many more fit.
+
+  <a id="how-many-people"></a>**The number has to come from the memory, and nothing checks it yet.** Each space may
+  use 2 GB. All of them together, plus 450 MB for Docker, the relay, the Team server and the provisioner, plus 1 GB
+  that stays free, have to fit into the machine's memory, or the box's where it is one. So 12 GB are 5 people:
+  10 + 0.45 + 1 = 11.45. Five spaces, all of them just under their 2 GB at once in a box of that size, read
+  nothing from the disk and nobody was ended; all five past it at once, each was ended at its own limit, came
+  back within seconds, and nothing beside them stood still.
+  With more people than that, the box can be full before anybody is at their limit. The kernel then ends a program,
+  or for want of one worth ending throws out the programs' own files and reads them again without end, a gigabyte a
+  second on a fast disk. It cannot see how much a space under gVisor holds, and took Docker once and the relay
+  twice. That is why a box is made with `--oom-score-adj -500` (`host/box.sh args`), which everything in it
+  but the spaces keeps: then it was a space that held too much in eight of eight runs. It is the net and not the
+  wall. Whoever is ended loses the turn that was running, the open page and `/tmp`; files and conversations stay.
 - **Sign up** by an invite. The link opens one screen: their name, and **Create a passkey**. The passkey's
   `rp.id` is the public host. On success the account exists, `spaces.create` runs, and the person
   lands on Ghosts while the space starts ("Setting up your space…", then their first ghost).
