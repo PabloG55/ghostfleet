@@ -69,7 +69,7 @@ export function signInAddress(pane) {
 }
 
 export function createLogin({ home, env = process.env, tmux = 'tmux', claude = 'claude', socket = 'ghost-login',
-  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, codeWaitMs = 15 * 60000, clearAfterMs = 1000, failedMs = 2 * 60000 } = {}) {
+  pollMs = 250, startWaitMs = 8000, startTimeoutMs = 30000, checkTimeoutMs = 120000, codeWaitMs = 15 * 60000, clearAfterMs = 1000, failedMs = 2 * 60000, kill = (pid, sig) => process.kill(pid, sig) } = {}) {
   const runEnv = { ...env, HOME: home };
   const cfgDir = runEnv.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const accountFile = runEnv.CLAUDE_CONFIG_DIR ? path.join(cfgDir, '.claude.json') : path.join(home, '.claude.json');
@@ -108,13 +108,18 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
   // How the program in the pane ended: null while it runs, its exit status, or -1 when there is none to
   // read (a signal, or no pane at all). The pane stays after its program for this (remain-on-exit), and
   // tmux can say "dead" a moment before it has the status, so that alone is looked at again.
+  //   On a busy machine tmux can miss that its program ended: that stays a zombie under it, and the status
+  // stays away for good (15 s and more; 6 of 36 sign-ins at once on tmux 3.4). The signal it missed, sent
+  // once more, makes it look, and the next answer has the status. It goes to the server that answered,
+  // which is this sign-in's own (-L): nobody else's tmux is on it.
   async function ended() {
     for (let i = 0; i < 10; i++) {
-      const r = await tm('display-message', '-p', '-t', target, '#{pane_dead} #{pane_dead_status}');
+      const r = await tm('display-message', '-p', '-t', target, '#{pane_dead} #{pid} #{pane_dead_status}');
       if (!r.ok) return -1;
-      const [dead, status] = r.out.trim().split(' ');
+      const [dead, pid, status] = r.out.trim().split(' ');
       if (dead !== '1') return null;
       if (/^\d+$/.test(status || '')) return Number(status);
+      if (i >= 2 && /^\d+$/.test(pid || '') && Number(pid) > 1) { try { kill(Number(pid), 'SIGCHLD'); } catch {} }
       await sleep(100);
     }
     return -1;
@@ -151,8 +156,9 @@ export function createLogin({ home, env = process.env, tmux = 'tmux', claude = '
       const ok = end === 0 ? await loggedIn() : null;
       if (my !== gen) return;
       if (ok) { st = { state: 'connected', account: ok.account }; await tm('kill-server'); return; }
-      if (end === 0) return fail('Claude did not finish signing in. Start again.');
-      if (end !== null) return fail('Claude did not accept that code. Start again and paste the newest one.');
+      // Only a status of Claude's own says that it refused the code. With none, the code may have been right.
+      if (end > 0) return fail('Claude did not accept that code. Start again and paste the newest one.');
+      if (end !== null) return fail('Claude did not finish signing in. Start again.');
       if (Date.now() > until) return fail('Claude did not finish signing in. Start again.');
       await sleep(pollMs);
     }

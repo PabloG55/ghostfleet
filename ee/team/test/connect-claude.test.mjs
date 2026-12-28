@@ -188,6 +188,65 @@ test('a code Claude refuses ends in failed, with a way forward', { skip: !REAL_T
   assert.equal((await l.start()).state, 'waiting-code');
 });
 
+// tmux can miss that its program ended. The pane is dead then and has no exit status, however long one waits,
+// and a right code read as refused: 5 of 36 sign-ins at once on a busy machine.
+function missedEnd(t, s, stubEnv = {}, onKick = () => {}) {
+  const missed = path.join(s.root, 'no-status'), kicks = [];
+  fs.writeFileSync(missed, '');
+  const { l, home } = login(t, s, { TEST_TMUX_NO_STATUS: missed, ...stubEnv }, { kill: (pid, sig) => { kicks.push([pid, sig]); process.kill(pid, sig); onKick(missed); } });
+  return { l, home, missed, kicks };
+}
+
+test('a right code whose end tmux missed: tmux is told to look again, and it is connected', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, kicks } = missedEnd(t, s, {}, (missed) => fs.rmSync(missed, { force: true }));
+  assert.equal((await l.start()).state, 'waiting-code');
+  assert.equal((await l.code(sentinel())).state, 'checking');
+  assert.deepEqual(await settled(l), { state: 'connected', account: 'sam@acme.example' });
+  assert.equal(kicks.length, 1, 'once was enough');
+});
+
+test('...a refused one is still refused', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l } = missedEnd(t, s, { STUB_CLAUDE_REJECT: '1' }, (missed) => fs.rmSync(missed, { force: true }));
+  assert.equal((await l.start()).state, 'waiting-code');
+  await l.code(sentinel());
+  assert.match((await settled(l)).error, /did not accept that code/);
+});
+
+test('...and an end that is never told is not a refusal', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t);
+  const { l, missed, kicks } = missedEnd(t, s);
+  assert.equal((await l.start()).state, 'waiting-code');
+  await l.code(sentinel());
+  const v = await settled(l);
+  assert.equal(v.state, 'failed'); assert.equal(v.error, 'Claude did not finish signing in. Start again.');
+  assert.ok(kicks.length >= 1);
+  // A pid that cannot be a tmux server's gets no signal: 0 is this whole process group, 1 the machine's first.
+  for (const pid of ['0', '1', '-7', 'x']) {
+    fs.writeFileSync(missed, pid); kicks.length = 0;
+    assert.equal((await l.start()).state, 'waiting-code');
+    await l.code(sentinel());
+    assert.match((await settled(l)).error, /did not finish signing in/);
+    assert.deepEqual(kicks, [], `a signal to ${pid}`);
+  }
+});
+
+test('the signal goes to the tmux server of this sign-in, and to no other', { skip: !REAL_TMUX && 'no tmux' }, async (t) => {
+  const s = scratch(t), env = { ...process.env, TMUX_TMPDIR: s.tmuxDir };
+  const tmux = (...a) => execFileSync(REAL_TMUX, ['-u', ...a], { env, encoding: 'utf8' }).trim();
+  tmux('-L', 'somebody-else', '-f', '/dev/null', 'new-session', '-d', '-s', 'work', 'sleep', '60');
+  const other = Number(tmux('-L', 'somebody-else', 'display-message', '-p', '#{pid}'));
+  const { l, kicks } = missedEnd(t, s);
+  assert.equal((await l.start()).state, 'waiting-code');
+  const own = Number(tmux('-L', 'ghost-login', 'display-message', '-p', '#{pid}'));
+  assert.ok(own > 1 && other > 1 && own !== other);
+  await l.code(sentinel());
+  await settled(l);
+  assert.ok(kicks.length >= 1);
+  assert.deepEqual([...new Set(kicks.map(String))], [`${own},SIGCHLD`]);
+});
+
 // Somebody signed in before: a session ended on Anthropic's side, or another account wanted now.
 function signedInAs(home, account) {
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: account } }));

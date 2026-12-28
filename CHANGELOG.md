@@ -290,6 +290,10 @@ was open in.
 **The first offer to sign in to Claude is not used up before you see it.** The device was marked as offered just
 before the sheet opened, so an app closed in that moment never offered it again.
 
+**A right sign-in code is no longer called wrong on a busy server.** You pasted it, Claude signed in, and Connect
+Claude said that Claude did not accept the code. The program that ran the sign-in had missed that it was over. It is
+now told to look again. When nobody can say how it ended, the page says that Claude did not finish signing in.
+
 **A sign-in code Claude does not accept is said at once, and Try again works.** Connect Claude answered "code
 sent" to any code, so after a wrong or expired one you waited half a minute, and Try again then waited three
 quarters more and failed: Claude was on a screen that asks for Enter, which nobody knew. Now it says within

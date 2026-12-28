@@ -3,6 +3,8 @@
 // tmux (TEST_REAL_TMUX) with the same arguments. What is TYPED (send-keys -l -- <text>) is
 // recorded as its sha256 and nothing else, so the log proves the order of what happened to the
 // pane — the last capture-pane before the code, none after — without holding the code itself.
+//   While the file TEST_TMUX_NO_STATUS names is there, a dead pane has no exit status, as from a tmux
+// that missed the end of its program. What is in the file, if anything, is said to be the server's pid.
 // ESM: an extensionless file takes its module type from the nearest package.json, ee/team's.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -13,5 +15,12 @@ const literal = args.includes('send-keys') && args.includes('-l');
 const shown = args.map((a, i) => (literal && i === args.length - 1 && args[i - 1] === '--'
   ? `sha256:${crypto.createHash('sha256').update(a).digest('hex')}` : a));
 if (process.env.TEST_TMUX_LOG) fs.appendFileSync(process.env.TEST_TMUX_LOG, JSON.stringify(shown) + '\n');
+const missed = process.env.TEST_TMUX_NO_STATUS;
+if (missed && args.includes('display-message') && fs.existsSync(missed)) {
+  const r = spawnSync(process.env.TEST_REAL_TMUX || 'tmux', args, { stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8' });
+  const [dead, pid, ...rest] = r.stdout.trim().split(' ');
+  process.stdout.write(`${dead} ${fs.readFileSync(missed, 'utf8').trim() || pid} ${dead === '1' ? '' : rest.join(' ')}\n`);
+  process.exit(r.status === null ? 1 : r.status);
+}
 const r = spawnSync(process.env.TEST_REAL_TMUX || 'tmux', args, { stdio: 'inherit' });
 process.exit(r.status === null ? 1 : r.status);
