@@ -48226,11 +48226,14 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   printf '%s\n' "$TBTOK" > "$TB/stub/token"
   # THE STAND-IN LOSES NOTHING THAT IS TYPED. The cut, made up: a line's first letter comes just before
   # a second is over and the rest after it. A `read -t 1` in its place gave back "telegram] x".
+  #   "two" is written when the reader has said that none came, and not after a time: a reader held up for
+  # a second and a half on a slow runner found it there already, and the row read x|two|end.
   is "a line that arrives as the second runs out is whole, and the end is told" "[telegram] x|none|two|end" "$(
-    { sleep 0.8; printf '['; sleep 0.7; printf 'telegram] x\n'; sleep 1.5; printf 'two\n'; } | bash -c '
-      . "$1"; lines_from "$2"; for _ in 1 2 3; do line_next 1 && break; done; printf "%s" "$LINE"
-      line_next 1 && printf "|%s" "$LINE" || printf "|none"
-      line_next && printf "|%s" "$LINE"; line_next || printf "|end"' _ "$ROOT/test/helpers/pane-lines.sh" "$TB/cut")"
+    { sleep 0.8; printf '['; sleep 0.7; printf 'telegram] x\n'
+      for _ in $(seq 1 300); do [ -e "$TB/none" ] && break; sleep 0.1; done; printf 'two\n'; } | bash -c '
+      . "$1"; lines_from "$2"; for _ in $(seq 1 30); do line_next 1 && break; done; printf "%s" "$LINE"
+      line_next 1 && printf "|%s" "$LINE" || { printf "|none"; : > "$3"; }
+      line_next && printf "|%s" "$LINE"; line_next || printf "|end"' _ "$ROOT/test/helpers/pane-lines.sh" "$TB/cut" "$TB/none")"
   # A session that does what Claude Code does with a prompt typed while a turn runs. Measured
   # on real transcripts: the prompt hook fires the moment it is submitted, not when the turn
   # reads it; the turn takes it in at its next step, which leaves a `queued_command` record in
@@ -48386,21 +48389,34 @@ https://example.com/acme-web/pricing" "$P"
 
   # ── the cap: a chat that never goes quiet still goes ──────────────────────
   TBC config coalesce-ms '' >/dev/null
-  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message,
-  # on its own clock. So the row measures seconds, from the first message, and never counts
-  # loop iterations as if each were one: an iteration is a post, a check and a sleep, ~1.5 s on a
-  # slow runner, which put the first turn at message 20 or 22 with the cap firing on time. The
-  # loop is paced against the clock for the same reason, so "every second" holds however long a
-  # post takes, and the first turn is read from when its prompt file was written, not from
-  # whichever iteration happened to look.
-  cap0="$tn"; cap_t0="$(node -p 'Date.now()')"; cap_s0=$SECONDS
+  # The cap is the daemon's: COALESCE_CAP_MS from the moment it held the batch's FIRST message, on its
+  # own clock, and that moment is in its state file. When it cut it does not say, but the messages do. The
+  # last one in the first turn was sent before the cut, and the first one left out had been sent when the
+  # cut came or just after it, so each is timed as it is sent and the cut lies between the two.
+  #   Neither holds what comes after the cut. Read from when the first turn's prompt file was written, the
+  # cap was 35 s on a runner that took its time to type. Nor is a message counted as a second: one is a
+  # post and a wait, ~1.5 s on a slow runner, which once put the first turn at message 20 or 22 with the
+  # cap firing on time. The loop is paced against the clock, so "every second" holds as far as it can.
+  cap0="$tn"; cap_s0=$SECONDS; capfirst=""; : > "$TB/capsent"
   for i in $(seq 1 40); do
     while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
+    printf '%s ' "$(date +%s)" >> "$TB/capsent"
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
+    date +%s >> "$TB/capsent"
+    [ -n "$capfirst" ] || capfirst="$(jq -r '.pending.first // empty | . / 1000 | floor' "$TD/state.json" 2>/dev/null)"
   done
-  capat="$(node -e 'try { process.stdout.write(String(Math.round((require("fs").statSync(process.argv[1]).mtimeMs - process.argv[2]) / 1000))) } catch {}' "$TB/s/prompt.$((cap0 + 1))" "$cap_t0")"
   tbturn 120; C1="$P"; tbturn 120; C2="$P"
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$([ -n "$capat" ] && [ "$capat" -ge 29 ] && [ "$capat" -le 34 ] && echo yes || echo "no (first turn ${capat:-never} s after the first message)")"
+  # $1 = the first turn, $2 = when its first message was taken, $3 = when each was sent and had arrived.
+  # Three seconds to either side of the 30, for a poll of one and a daemon that was not at once awake.
+  cap_cut() {
+    local n in out
+    n="$(sed -n 's/.*cap message \([0-9][0-9]\).*/\1/p' <<< "$1" | tail -1)"
+    in="$(awk -v n="$((10#${n:-0}))" -v t="${2:-0}" 'NR == n { print $1 - t }' "$3")"
+    out="$(awk -v n="$((10#${n:-0} + 1))" -v t="${2:-0}" 'NR == n { print $2 - t }' "$3")"
+    if [ -n "$2" ] && [ -n "$in" ] && [ -n "$out" ] && [ "$in" -le 34 ] && [ "$out" -ge 27 ]; then echo yes
+    else echo "no (first taken at ${2:-never}; message ${n:-none}, the last in the first turn, sent ${in:-?} s after it; the next, left out, there at ${out:-?} s)"; fi
+  }
+  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
   is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
   is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
