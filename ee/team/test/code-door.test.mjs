@@ -164,6 +164,41 @@ for (const lang of ['en', 'es']) row(`${lang}: Settings say of a Claude sign-in 
   }
 });
 
+// After a good sign-in the ghosts are started again one by one, and until then their list says what it said. Whoever
+// has just signed in here is not told once more that it ran out; and a page that is open says the new thing by itself.
+for (const lang of ['en', 'es']) row(`${lang}: Settings do not send somebody who has just signed in to Claude to sign in again`, async (t) => {
+  const s = await server(t, HOSTED), first = await s.firstAdmin(), [name, value] = first.login.split('='), W = RAN[lang];
+  await s.call('POST', '/api/lang', { lang }, first.login);
+  const page = async (login) => {
+    const p = await phone(t, s, { lang, before: `const real = window.fetch; window.__login = ${JSON.stringify(login)}; window.__ran = true; window.fetch = async (u, o) => {
+      const at = new URL(u, location.href).pathname, json = (v) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+      if (at === '/api/me/space') return json({ ...(await (await real(u, o)).json()), onboarded: 1787300000 });
+      if (at === '/api/space/login/status') return json(window.__login);
+      if (at === '/api/space/login/start') return json(window.__login = { state: 'waiting-code', url: 'https://claude.com/x' });
+      if (at === '/api/space/login/code') return json(window.__login = { state: 'connected', account: 'sam@acme.example' });
+      return at === '/api/ghosts' ? json({ ok: true, ghosts: [{ slug: 'bo', name: 'Bo', status: window.__ran ? 'signin' : 'idle', signin: window.__ran ? { at: 1787300000, why: 'x', ran: true } : null }] }) : real(u, o);
+    };` });
+    await p.b.call('Network.setCookie', { name, value, url: ORIGIN });
+    const pills = () => p.b.evaluate(() => [...document.querySelectorAll('.panel .pill')].map((x) => x.innerText.trim()));
+    const says = async (w) => { await p.until(w, (x) => { if (!location.hash.startsWith('#/settings')) location.hash = '#/settings'; return [...document.querySelectorAll('.panel .pill')].some((y) => y.innerText.trim() === x); }, w); return pills(); };
+    await p.open('/#/settings');
+    return { p, pills, says };
+  };
+  const a = await page({ state: 'idle' });
+  await a.says(W.ran); await a.p.tap(W.again); await a.p.until('the sign-in', () => !!document.querySelector('.modal input'));
+  await a.p.type('.modal input', 'good#code'); await a.p.b.evaluate(() => document.querySelector('.modal form').requestSubmit());
+  await a.p.until('the end of it', () => { const b = document.querySelector('.modal .cc > footer .btn.primary'); b?.click(); return !!b; });
+  assert.ok(!(await a.says(W.on)).includes(W.ran));
+  await a.p.b.evaluate(() => { location.hash = '#/'; }); await a.p.until('another page', () => ![...document.querySelectorAll('.panel .pill')].length);
+  await a.says(W.on); await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!(await a.pills()).includes(W.ran), 'the list has not caught up, and the page knows better');
+
+  const b = await page({ state: 'connected', account: 'sam@acme.example' });
+  await b.says(W.ran); await b.p.b.evaluate(() => { window.__ran = false; });
+  assert.ok(!(await b.says(W.on)).includes(W.ran), 'signed in from somewhere else: said without a reload');
+  assert.deepEqual([...a.p.threw, ...b.p.threw], []);
+});
+
 // Turning a ghost's browser on takes a passkey its space knows, and this page's is the Team server's. So the
 // switch says where it is done, and asks the space for nothing that it would refuse.
 const AWAY = { en: { app: 'Turn it on from the phone app', none: 'this server does not pair phones', edit: 'Edit' }, es: { app: 'Actívalo desde la app del teléfono', none: 'este servidor no conecta teléfonos', edit: 'Editar' } };
