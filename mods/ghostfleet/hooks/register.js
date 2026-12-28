@@ -1578,6 +1578,8 @@ let judging = false
 let judgeNext = null     // a turn.complete that arrived while the judge was busy
 let turnsStarted = 0     // main-loop turn.starts, so a verdict can tell it went stale
 let turnStarts = new Map() // turnId -> when it started, for the last few turns (settleTurn, closedInTurn)
+let mainRuns = []        // the last main-loop turns: { id, from, to }, `to` 0 while it runs (sentOverTurn)
+let runsKnownFrom = 0    // ...and since when this process has seen them
 let answers = []         // the last few judged turns: { at, turnId, blocks }
 let stepTexts = new Map() // turnId -> the text each of its main-loop steps wrote, in order
 let ledgerShown = ''     // what the band and the record last said
@@ -1716,6 +1718,7 @@ async function showLedger($, ledger) {
 async function ledgerStart($) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
+  if (!runsKnownFrom && !mainRuns.length) runsKnownFrom = await $.clock.now()
   await bounded($, Promise.all([
     $.command.register({
       name: 'ledger', description: 'What waits on you, numbered, and how to answer each; all, history, close <n>, explain <n>, clear (no turn)', immediate: true,
@@ -1885,8 +1888,7 @@ async function ledgerPromptSubmit($, e, next, sentAt) {
   let window = 0
   // The list /ledger printed, when it is what a number typed now is read by.
   const view = source === 'user' ? await ledgerView($, via ? via.sentAt : 0) : null
-  // An "ok" typed over a running turn is about the work it is looking at, not the question before it.
-  const yes = e.turnId && ackOnly(requestText(e.text)) ? '' : yesOf()
+  const yes = yesFor(e.text, { sentAt: via ? via.sentAt : 0, over: Boolean(e.turnId) })
   let seen = null
   let cur = source ? await changeLedger($, l => {
     window = Number(l.window) || 0
@@ -2037,6 +2039,31 @@ function askTurnOf(l) {
 // own, which a yes is as likely to mean ("Pushed. Shall I tag it too?"); and after a reload, when what
 // came between is not known, only a turn's one question.
 const yesOf = () => (askTurn === null ? 'one' : askedSince ? '' : 'all')
+// ...and by THIS message: an "ok" sent while a turn ran is about the work it was looking at, and not
+// the question before that turn, so it answers none. Typed over the turn, the submit says so (`over`).
+// One that waited in the fleet's queue comes when the turn is over, handed over or pasted, and only
+// the time it was sent says it. Sent with nothing running, it still answers the question before it.
+const yesFor = (text, { sentAt = 0, over = false }) => ((over || sentOverTurn(sentAt)) && ackOnly(requestText(text)) ? '' : yesOf())
+// Was a main-loop turn running at `sentAt`? The queue keeps whole seconds, rounded down, so such a time
+// is any moment of its second. Before this process saw any turn (a reload) nobody can say, and it
+// counts as one that ran: a question left open is asked again, one closed by mistake is not.
+const RUNS_KEPT = 50
+function sentOverTurn(sentAt) {
+  if (!sentAt) return false
+  const until = sentAt % 1000 ? sentAt : sentAt + 999
+  return until < runsKnownFrom || mainRuns.some(t => t.from <= until && (!t.to || sentAt < t.to))
+}
+function runBegan(id, at) {
+  // One that never said it ended is over by now: the main loop runs one turn at a time.
+  mainRuns = [...mainRuns.map(t => (t.to ? t : { ...t, to: at })), { id, from: at, to: 0 }].slice(-RUNS_KEPT)
+  // Those dropped are not known any more.
+  if (mainRuns.length === RUNS_KEPT) runsKnownFrom = Math.max(runsKnownFrom, mainRuns[0].from)
+}
+function runEnded(id, at) {
+  // A turn this process never saw start was running when it came (a reload mid-turn).
+  if (!mainRuns.some(t => t.id === id)) mainRuns = [...mainRuns, { id, from: 0, to: at }].slice(-RUNS_KEPT)
+  else mainRuns = mainRuns.map(t => (t.id === id && !t.to ? { ...t, to: at } : t))
+}
 
 // THE SENDER'S MARK ON A PASTE (bin/fleet-send _paste_marker, bin/fleet-schedule): lines of
 // `<epoch ms>\t<kind>\t<reply>\t<length>\t<sent ms>` in <sock>.<slot>.pasted under this fleet dir, the
@@ -2075,7 +2102,9 @@ function readOnlyMark(kind) {
 async function ledgerTurnStart($, e) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
-  turnStarts.set(e.turnId, await $.clock.now())
+  const startedAt = await $.clock.now()
+  if (e.agentId === undefined) runBegan(e.turnId, startedAt)
+  turnStarts.set(e.turnId, startedAt)
   while (turnStarts.size > 8) turnStarts.delete(turnStarts.keys().next().value)
   if (e.agentId === undefined) {
     const said = String(e.text || '').trim()
@@ -2123,7 +2152,7 @@ async function ledgerDelivery($, p) {
   // its numbers there too. The note on which is which waits for a tool result, as all of it does.
   const view = source === 'user' ? await ledgerView($, p.sentAt) : null
   if (source) await changeLedger($, l => {
-    const answered = source === 'user' ? settlePerson(l, p.text, { at, sentAt: p.sentAt, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
+    const answered = source === 'user' ? settlePerson(l, p.text, { at, sentAt: p.sentAt, choiceTurn: askTurnOf(l), view, yes: yesFor(p.text, { sentAt: p.sentAt }) }) : null
     const base = answered ? answered.ledger : l
     p.viewNote = (answered && answered.note) || ''
     if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: answered.ids.length > 0, about: answered.about, readOnly: p.readOnly }, ids, made) || base
@@ -2200,6 +2229,7 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   const cfg = await ledgerConfigOf($)
   if (!cfg.on) return
   const at = await $.clock.now()
+  runEnded(e.turnId, at)
   const started = turnKinds.get(e.turnId)
   turnKinds.delete(e.turnId)
   const last = blocks[blocks.length - 1] || ''
