@@ -21150,7 +21150,19 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   # really creates, the grid attaches to a session that does not exist
   is "...and that session exists"   "1" \
      "$(tmux -L cfgkin has-session -t '=_term-api-2' 2>/dev/null && echo 1 || echo 0)"
-  is "^N asks to attach an editor"  "attach|_edit-api-2" "$(gkey C-n)"
+  # An editor of the row's own: which one this machine has, or whether it has one, is not the question.
+  printf '#!/bin/sh\nexec sleep 60\n' > "$GK/ed"; chmod +x "$GK/ed"
+  is "^N asks to attach an editor"  "attach|_edit-api-2" "$(CLAUDE_FLEET_EDITOR="$GK/ed" gkey C-n)"
+  # WITHOUT ONE THE KEY SAYS WHY. fleet-tab puts its reason on a tmux status line, and this screen has
+  # none: ^N did nothing at all, on a machine whose first-run hint is long gone.
+  tmux -L cfgkin kill-session -t '=_edit-api-2' 2>/dev/null; tmux -L cfgkout kill-server 2>/dev/null; rm -f "$GK/choice"
+  CLAUDE_FLEET_EDITOR=noed tmux -L cfgkout new-session -d -x 200 -y 50 \
+    "node '$ROOT/bin/fleet-grid.mjs' cfgkin > '$GK/choice' 2>/dev/null" 2>/dev/null
+  wait_for 8 "the grid to draw its rows" 'pane_has cfgkout "api-2"' || true
+  tmux -L cfgkout send-keys C-n 2>/dev/null
+  wait_for 8 "the reason" 'pane_has cfgkout "noed"' || true
+  is "...and with no editor it stays, and names what is missing and the way out" "1:0" \
+     "$(grep -c "no 'noed' for ^N — re-run the installer, or set CLAUDE_FLEET_EDITOR" <<< "$(tmux -u -L cfgkout capture-pane -p 2>/dev/null)" || true):$(wc -c < "$GK/choice" | tr -d ' ')"
   is "^X is the stack"              "stack" "$(gkey C-x)"
   is "...and plain t still is too"  "stack" "$(gkey t)"
   tmux -L cfgkout kill-server 2>/dev/null; tmux -L cfgkin kill-server 2>/dev/null; rm -rf "$GK"
