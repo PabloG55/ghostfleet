@@ -54,7 +54,7 @@ import {
   deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
   turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
-  claimCards, answerItem, replyFor, excerpt, personView, personLedger, settlePerson, VIEW_WIDTH,
+  claimCards, answerItem, replyFor, excerpt, personView, personBatches, ackOnly, requestText, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
 import { reviewNote, markReviewTold } from './ledger.js'
 import { inferFacts, INFER_MODEL, INFER_TOKENS, INFER_MS } from './know-shape.js'
@@ -260,6 +260,7 @@ async function startState($) {
 
 async function onTurnStart($, e, next) {
   currentTurn = e.turnId
+  if (e.agentId === undefined) mainTurn = e.turnId
   turnsStarted++
   await setState($, 'working', e.turnId)
   await deliveryTurnStart($, e)
@@ -1032,6 +1033,9 @@ export const register = on => {
   // as the hooks beneath left it (onBandRender says why it is always passed on).
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => onBandRender($, e, ee => onPeekBand($, ee, next)))
   on('prompt.submit', onPromptSubmit)
+  // `session.append`, by a glob and its `door`: a name a build does not know refuses the whole module
+  // there, and a glob only finds nothing to match (personRow).
+  on('session.*', { door: ['delivery', 'prompt'] }, onPersonRow)
   on('command.run', { command: 'ledger' }, onLedgerCommand)
   // Spelled out, not TOOL.*: `claude plugin validate` reads a matcher only from its literal.
   on('tool.call', { tool: 'mcp__ghostfleet__ledger_close' }, onLedgerTool)
@@ -1553,6 +1557,7 @@ const JUDGE_MS = 30_000
 let ledgerCfg = null
 let ledgerQueue = Promise.resolve()
 let currentTurn = ''
+let mainTurn = ''        // the main loop's: a subagent's start moves currentTurn too
 let judging = false
 let judgeNext = null     // a turn.complete that arrived while the judge was busy
 let turnsStarted = 0     // main-loop turn.starts, so a verdict can tell it went stale
@@ -1564,14 +1569,14 @@ let ledgerAsOf = 0
 let gateTurns = []       // the last few turns the gate's own re-prompt started
 let choiceTurn = ''      // the last turn, when it ended on a numbered question (ledger.js foldReply)
 let choiceAsked = ''     // ...and what it asked, for quoting beside the answer (ledger.js askedIn)
-let personTexts = []     // the person's own messages, submitted and not yet started as a turn
+let personTexts = []     // messages submitted and in no turn yet: { text, at, said, before } (notePerson)
+let entering = []        // ...the ones whose rows are in, ahead of the turn.start they share
 let personTurns = []     // the last few turns one of those started (ledger.js revisitTurn)
-let personSaid = new Map() // turnId -> the person's message that started it (ledger.js personView)
+let personSaid = new Map() // turnId -> the person's messages it read, in order (ledger.js personView)
 let askTurn = null       // the turn whose numbered questions a "1" answers (ledger.js settleQuestions);
                          // '' once a later turn put another numbered list in front of the person,
                          // null when not known (a reload): then the newest open question's turn
 let askedSince = false    // a turn after that one ended by asking something in prose (yesOf)
-let viewTexts = []       // messages the /ledger list took (viewed), not yet started as a turn
 let pastedTexts = []     // prompts a paste marker accounted for (pastedBy), not yet started as a turn
 let turnKinds = new Map() // turnId -> { kind, reply, explain } for a turn the fleet started, not the person
 
@@ -1809,9 +1814,10 @@ async function adoptMoved($, file) {
 // turn they belong to is stamped after, once `next` has started it. A slash command is the
 // harness's, and carries nothing.
 async function onPromptSubmit($, e, next) {
+  const sentAt = await $.clock.now()       // before namedFiles, which may take seconds
   const note = await namedFiles($, e)
   await peekPrompt($, e)
-  const r = await ledgerPromptSubmit($, note ? { ...e, context: [...(e.context || []), note] } : e, next)
+  const r = await ledgerPromptSubmit($, note ? { ...e, context: [...(e.context || []), note] } : e, next, sentAt)
   await peekSubmitted($, e)
   return r
 }
@@ -1843,7 +1849,7 @@ async function namedFiles($, e) {
   } catch { return '' }
 }
 
-async function ledgerPromptSubmit($, e, next) {
+async function ledgerPromptSubmit($, e, next, sentAt) {
   const cfg = await ledgerConfigOf($)
   if (!cfg.on || String(e.text || '').trimStart().startsWith('/')) return next(e)
   const before = currentTurn
@@ -1863,11 +1869,13 @@ async function ledgerPromptSubmit($, e, next) {
   let window = 0
   // The list /ledger printed, when it is what a number typed now is read by.
   const view = source === 'user' ? await ledgerView($) : null
+  // An "ok" typed over a running turn is about the work it is looking at, not the question before it.
+  const yes = e.turnId && ackOnly(requestText(e.text)) ? '' : yesOf()
   let seen = null
   let cur = source ? await changeLedger($, l => {
     window = Number(l.window) || 0
     // The person's answer by number settles the question of that number (ledger.js FOR YOU).
-    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view, yes: yesOf() }) : null
+    const answered = source === 'user' ? settlePerson(l, e.text, { at, choiceTurn: askTurnOf(l), view, yes }) : null
     const base = answered ? answered.ledger : l
     seen = answered && answered.note ? answered : null
     // An answer to that list is one message about other turns' questions: one item, saying what it
@@ -1888,14 +1896,16 @@ async function ledgerPromptSubmit($, e, next) {
   // to "whats the status" was whatever the model remembered of the turn that asked.
   const notes = [...(seen ? [seen.note] : []), ...(cur ? promptNotes(cur, e.text, at) : [])]
   const raise = cur ? raiseTargets(cur, at).map(i => i.id) : []
-  if (source) notePerson(e.text)
-  if (seen) viewTexts = [...viewTexts, String(e.text || '').trim()].slice(-6)
+  // Answered by the list's numbers already: its judge is not asked what else a "2 b" answers. And a
+  // brief a sender pasted is noted as a turn's start, with no words of the person's.
+  const noted = source ? notePerson(e.text, { at: sentAt, said: source === 'user' && !seen, over: e.turnId || '' }) : null
   const r = await next(notes.length ? { ...e, context: [...(e.context || []), ...notes] } : e)
   // The promises that note raised (ledger.js PROMISE_CAP), marked once it is on its way and not
   // before: one marked in a prompt that never entered would close without the agent having read it.
   if (raise.length && r && r.drop === undefined) {
     await changeLedger($, l => markRaised(l, raise, { at, turnId: !e.turnId && currentTurn !== before ? currentTurn : '' }))
   }
+  if (!r || r.drop !== undefined) personTexts = personTexts.filter(m => m !== noted)
   if (!ids.length) return r
   if (!r || r.drop !== undefined) {
     // It never entered: its items go, and the window goes back to the one before. An item it
@@ -1936,16 +1946,56 @@ async function onLedgerTool($, e) {
 // text, as stampTurn knows a turn: the message is noted when it is submitted (one typed over a
 // running turn starts its own turn later) and the turn.start that carries it is theirs. Its
 // judge is shown their waiting items (ledger.js revisitTurn).
-function notePerson(text) {
+//   `at` is when they sent it, which says what it can answer; `before`, what the agent had last said by
+// then; `said`, whether its judge is to read the words. The same words sent idle again replace the copy
+// noted before (a message pulled back out of the queue leaves one); over a running turn both may be waiting.
+const PERSON_KEPT = 20
+function notePerson(text, { at, said = true, over = '' }) {
   const t = String(text || '').trim()
-  if (t) personTexts = [...personTexts.filter(x => x !== t), t].slice(-6)
+  if (!t) return null
+  const last = blocks => [...(blocks || [])].reverse().find(b => String(b || '').trim()) || ''
+  const noted = { text: t, at, said: said ? t : '', before: last(over ? stepTexts.get(over) : []) || last((answers[answers.length - 1] || {}).blocks) }
+  personTexts = [...(over ? personTexts : personTexts.filter(m => m.text !== t)), noted].slice(-PERSON_KEPT)
+  return noted
 }
 // ...and the turn it started, with the words: its judge is asked which of their open items those
 // words answer (ledger.js personView).
-function personStarted(turnId, text) {
+function personStarted(turnId, messages) {
   personTurns = [...personTurns, turnId].slice(-4)
-  personSaid.set(turnId, String(text || ''))
+  readInTurn(turnId, messages)
+}
+function readInTurn(turnId, messages) {
+  personSaid.set(turnId, messages.slice(-PERSON_KEPT))
   while (personSaid.size > 4) personSaid.delete(personSaid.keys().next().value)
+}
+
+// WHICH TURN READ A MESSAGE TYPED WHILE ONE RAN. prompt.submit cannot say: it fires at Enter, with the
+// running turn's id, and Claude Code then queues every such message alike. The row the conversation
+// keeps can. Measured on 2.1.354, its events logged by a mod while a real session was typed into:
+//   taken in    submit(turnId t1) .. session.append door `delivery`, name `queued_command`, origin
+//               composer .. t1's next turn.step .. t1's turn.complete. No turn.start, ever
+//   it waited   submit(turnId t1) .. t1's turn.complete .. session.append door `prompt` .. turn.start
+//   several     each has its `prompt` row, then ONE turn.start, with the text of the last alone: the
+//               others were in no turn this mod knew
+//   pulled back (Up) neither row: nobody read it, and nothing is compared
+// So a message is one turn's, once: the running one's by the first row, the next one's by the second.
+// A build that raises no such row leaves the turn.start's text to say it, as before (ledgerTurnStart).
+//   The row's text is framed ("The user sent a new message while you were working: ..."), so the message
+// is the noted one that is in it as whole lines, the longest when one is inside another.
+const PERSON_ORIGINS = ['composer', 'bridge', 'unclassified']
+function onPersonRow($, e, next) {
+  if (next.event === 'session.append' && e.agentId === undefined && PERSON_ORIGINS.includes(e.origin?.kind)) personRow(e)
+  return next(e)
+}
+const linesOf = t => `\n${String(t || '').split('\n').map(l => l.trim()).join('\n').trim()}\n`
+function personRow(e) {
+  if (e.door === 'delivery' && e.message?.name !== 'queued_command') return
+  const row = linesOf((e.message?.content || []).map(b => (b && b.type === 'text' ? b.text : '')).join('\n'))
+  const noted = personTexts.filter(m => row.includes(linesOf(m.text))).sort((a, b) => b.text.length - a.text.length)[0]
+  if (!noted) return
+  personTexts = personTexts.filter(m => m !== noted)
+  if (e.door === 'prompt') entering = [...entering, noted].slice(-PERSON_KEPT)
+  else if (mainTurn) readInTurn(mainTurn, [...(personSaid.get(mainTurn) || []), noted])
 }
 
 // WHO STARTED A TURN, when it was not the person: a delivery (DELIVERY's pending) or a paste
@@ -2010,6 +2060,14 @@ async function ledgerTurnStart($, e) {
   if (!cfg.on) return
   turnStarts.set(e.turnId, await $.clock.now())
   while (turnStarts.size > 8) turnStarts.delete(turnStarts.keys().next().value)
+  if (e.agentId === undefined) {
+    const said = String(e.text || '').trim()
+    const mine = entering
+    entering = []
+    const own = said && !mine.some(m => m.text === said) && personTexts.find(m => m.text === said)
+    if (own) { personTexts = personTexts.filter(m => m !== own); mine.push(own) }
+    if (mine.length) personStarted(e.turnId, mine)
+  }
   if (!e.text) return
   // A connected app's turn (ledger.js isAppTurn), however it arrived: delivered, the mark is
   // already the delivery's (deliveryKind); pasted, it is made here, so its end is skipped too.
@@ -2023,12 +2081,6 @@ async function ledgerTurnStart($, e) {
   if (pasted) {
     pastedTexts = pastedTexts.filter(x => x !== pasted)
     noteTurnKind(e.turnId, pasted.kind, pasted.reply, said)
-  }
-  if (personTexts.includes(said)) {
-    personTexts = personTexts.filter(x => x !== said)
-    // Answered by the list's numbers already: its judge is not asked what else a "2 b" answers.
-    personStarted(e.turnId, viewTexts.includes(said) ? '' : said)
-    viewTexts = viewTexts.filter(x => x !== said)
   }
   await changeLedger($, l => stampTurn(l, e.text, e.turnId))
 }
@@ -2056,8 +2108,7 @@ async function ledgerDelivery($, p) {
     if (p.viewNote) return addPrompt(base, { text: p.text, at, source, whole: answered.ids.length > 0, about: answered.about, readOnly: p.readOnly }, ids, made) || base
     return addPrompt(base, { text: p.text, at, source, whole: source === 'fleet', readOnly: p.readOnly }, ids, made) || (answered ? base : null)
   })
-  if (source === 'user') notePerson(p.text)
-  if (p.viewNote) viewTexts = [...viewTexts, String(p.text || '').trim()].slice(-6)
+  if (source === 'user') notePerson(p.text, { at, said: !p.viewNote })
   // `ledgered` is every item it names (its turn stamps them); `ledgerMade` only the ones it
   // created. A delivery that never lands undoes those alone: a brief sent twice folds into the
   // first copy (ledger.js repeatOf), and undoing the second send must not delete the first.
@@ -2095,7 +2146,7 @@ async function ledgerFleetItem($, p, turnId) {
   if (!cfg.on) return
   const source = deliverySource(deliveryKind(p), p.text)
   if (!source) return
-  if (source === 'user') personStarted(turnId, p.text)
+  if (source === 'user') personStarted(turnId, [{ text: p.text, said: p.text, at: p.at, before: '' }])
   const at = await $.clock.now()
   await changeLedger($, l => addPrompt(l, { text: p.text, at, turnId, source, whole: source === 'fleet', readOnly: p.readOnly }))
 }
@@ -2167,7 +2218,12 @@ async function ledgerTurnComplete($, e, blocks = turnBlocks([], e.answer), gener
   if (e.reason === 'aborted') await changeLedger($, l => markInterrupted(l, e.turnId, at))
   if (e.reason !== 'answer') { await settleOf($, e.turnId, generation); return }
   answers = [...answers, { at, turnId: e.turnId, blocks }].slice(-3)
-  if (judging) { judgeNext = { e, blocks, generation }; return }
+  if (judging) {
+    // The one that waited is not judged after all: what the person said in it is read with this one.
+    if (judgeNext) readInTurn(e.turnId, [...(personSaid.get(judgeNext.e.turnId) || []), ...(personSaid.get(e.turnId) || [])])
+    judgeNext = { e, blocks, generation }
+    return
+  }
   judging = true
   try {
     await judgeTurn($, cfg, e, blocks, at, generation, leadTurn)
@@ -2232,13 +2288,14 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   // A list held for pairing, and a turn that asks the person something in prose, are read too.
   const relist = cur.relist && cur.relist.turnId === e.turnId ? cur.relist : null
   const asksPerson = cfg.promises !== 'off' && !leadTurn && ASKS_PERSON.test(e.answer)
-  // On a turn the person's own message started: which of their open items that message answers.
-  // Read by the first call, never by a call of its own (ledger.js personView).
+  // Which of their open items the person's messages answer: the one that started this turn, and any it
+  // took in while it ran, a lead's brief's turn too. Read by the calls the turn makes anyway, the first
+  // alone while ten are open or fewer (ledger.js personView, which says what the most is).
   const mine = answers.findIndex(a => a.turnId === e.turnId)
   const prior = mine > 0 ? answers[mine - 1] : null
-  const person = !leadTurn && personSaid.has(e.turnId)
-    ? personView(cur, { said: personSaid.get(e.turnId), before: prior ? prior.blocks[prior.blocks.length - 1] || '' : '', turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, nowMs })
-    : null
+  const spoke = (personSaid.get(e.turnId) || []).filter(m => m.said)
+    .map(m => ({ said: m.said, at: m.at, before: m.before || (prior ? prior.blocks[prior.blocks.length - 1] || '' : '') }))
+  const person = spoke.length ? personView(cur, { messages: spoke, nowMs }) : null
   // One that holds back no line (ledger.js captureForYou `added`) is paired only if a call is made anyway.
   if (!open.length && !back.length && (closedOwn || !promises) && !(relist && relist.items.length) && !asksPerson && !person) return  // nothing to judge: no call
   // The turns since the oldest open item was made, this one last: a request answered one
@@ -2272,14 +2329,17 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   let answered = 0
   let waitingOnPerson = false
   const usage = []         // each call's `usage`, as the host reports it (ledger.js countJudge)
-  for (const [k, batch] of batches.entries()) {
+  const views = personBatches(person)
+  const calls = Math.max(batches.length, views.length)
+  for (let k = 0; k < calls; k++) {
+    const batch = batches[k] || [], theirs = views[k] || null
     const r = await $.model.complete({
       model: cfg.model,
-      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView, person: k ? null : person, context: k ? null : context }),
+      prompt: judgePrompt(batch, blocks, { ...cfg, promises: k ? 'off' : cfg.promises, earlier, openPromises, forPerson: k ? [] : forPerson, relist: k ? null : relistView, person: theirs, context: k ? null : context }),
       maxTokens: JUDGE_TOKENS + (context && !k ? CONTEXT_TOKENS : 0), effort: 'low', timeoutMs: JUDGE_MS,
     })
     if (r && r.usage) usage.push(r.usage)
-    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id), !k && person ? person.items.map(i => i.id) : [], said) : null
+    const verdict = r && r.isAnswered ? parseVerdict(r.text, batch.map(i => i.id), theirs ? theirs.items.map(i => i.id) : [], said) : null
     if (!verdict) {
       failed.push(!r ? 'no result' : !r.isAnswered ? `${r.reason}${r.error ? ` ${r.error}` : ''}` : 'reply was not the JSON asked for')
       continue
@@ -2288,19 +2348,19 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
     if (verdict.partial) failed.push(`reply cut off after ${verdict.items.length} of ${batch.length} items`)
     answered += verdict.items.length
     waitingOnPerson = waitingOnPerson || verdict.waitingOnPerson
-    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn, person: k ? null : person })) || after
+    after = await changeLedger($, l => applyVerdict(l, verdict, { nowMs, turnId: e.turnId, startedAt: turnStarts.get(e.turnId) || 0, promises: k ? 'off' : cfg.promises, relist: !k, forPerson: !leadTurn, person: theirs })) || after
   }
   // What the judge added for the person (a step, a "by":"person" line) is answered by number or
   // a yes as the turn's own questions are, unless a turn has started since.
   if (after && !leadTurn && turnsStarted === generation && askTurn !== e.turnId && after.items.some(i => forYou(i) && i.turnId === e.turnId)) { askTurn = e.turnId; askedSince = false }
   const judge = failed.length
-    ? { at: nowMs, ok: false, why: failed[0], items: answered, calls: batches.length, failedCalls: failed.length }
-    : { at: nowMs, ok: true, items: answered, calls: batches.length }
+    ? { at: nowMs, ok: false, why: failed[0], items: answered, calls, failedCalls: failed.length }
+    : { at: nowMs, ok: true, items: answered, calls }
   const kept = await changeLedger($, l => ({
-    ...l, judge, judged: countJudge(l.judged, { at: nowMs, calls: batches.length, failedCalls: failed.length, items: answered, usage }),
+    ...l, judge, judged: countJudge(l.judged, { at: nowMs, calls, failedCalls: failed.length, items: answered, usage }),
   }))
   if (failed.length) {
-    void $.ui.log(`ghostfleet ledger: judge failed open on ${failed.length} of ${batches.length} call(s) (${failed[0]}); ${open.length - answered} item(s) unjudged`, { to: 'debug' })
+    void $.ui.log(`ghostfleet ledger: judge failed open on ${failed.length} of ${calls} call(s) (${failed[0]}); ${open.length - answered} item(s) unjudged`, { to: 'debug' })
     // A batch that failed closes nothing and re-prompts nothing: no gate on this turn.
     return
   }

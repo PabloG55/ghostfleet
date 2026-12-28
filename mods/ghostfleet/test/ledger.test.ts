@@ -3346,3 +3346,262 @@ test('an answer with a word of address in it answers as it does without, and lea
   expect(asksOf(w).map((i: any) => [i.state, i.answer?.text])).toEqual([['done', 'dale bro'], ['done', 'dale bro'], ['done', 'dale bro']])
   expect(asksTyped(w).length).toBe(was)
 })
+
+// ── A MESSAGE THE RUNNING TURN READ, AND ONE THAT WAITED ─────────────────────────────────────
+// A message typed while a turn runs starts no turn when that turn reads it, so at its end there was
+// nothing to compare: over a third of one person's messages came that way, and two of them answered
+// questions that stayed open. These rows go through register.js's hooks, with the events in the order
+// Claude Code 2.1.354 raised them, taken from the log of a mod that hooked prompt.submit, turn.*, and
+// session.append while a real interactive session (its model a stub on loopback) was typed into:
+//   taken in   prompt.submit{turnId} .. session.append{delivery, queued_command, composer} ..
+//              the same turn's next turn.step .. its turn.complete
+//   waited     prompt.submit{turnId} .. turn.complete .. session.append{prompt} for each that
+//              waited .. ONE turn.start, with the text of the last
+//   Up         prompt.submit{turnId} and no row at all
+// `frame` is that row's text as it was logged.
+const frame = (text: string) => `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn — within the running turn, often alongside the next tool result, rather than as a separate turn.\n</system-reminder>`
+let rows = 0
+const row = ($: any, door: string, text: string, message: object, origin = 'composer') =>
+  $.session.append({ door, origin: { kind: origin }, uuid: `row-${++rows}`, message: { role: 'user', content: [{ type: 'text', text }], ...message } } as any)
+const readsIt = ($: any, text: string, origin?: string) => row($, 'delivery', frame(text), { type: 'attachment', name: 'queued_command' }, origin)
+const enters = ($: any, text: string) => row($, 'prompt', text, { type: 'user' })
+const midWorld = (on: any, items: any[] = [], now = 1_000_000) => {
+  const clock = mock.clock(on, { now })
+  const w = world(on)
+  if (items.length) w.files.set(LEDGER, JSON.stringify({ v: 1, seq: items.length, forYouV: 99, items }))
+  return { clock, w }
+}
+const began = async ($: any, clock: any, text: string, turnId: string) => {
+  await clock.advance(1000)
+  await type($, text)
+  await enters($, text)
+  await $.turn.start({ text, turnId })
+  await clock.advance(1000)
+}
+// Typed over `turnId`, and read by it at its next step.
+const typedIn = async ($: any, clock: any, text: string, turnId: string) => {
+  await type($, text, turnId)
+  await clock.advance(1000)
+  await readsIt($, text)
+  await step($, turnId, 1, 'Carrying on.')
+  await clock.advance(1000)
+}
+const ended = async ($: any, clock: any, turnId: string, answer = 'Tidied it.') => { await $.turn.complete(done(turnId, answer)); await settle(clock) }
+const STORE_Q = 'Should billing-svc use sqlite or postgres for the webhook log?'
+const KEEP_Q = 'Should toolbox keep node 18?'
+const states = (w: World) => asksOf(w).map((i: any) => `${i.id}:${i.state}`).join(' ')
+
+test('an answer typed while a turn runs closes its question at that turn\'s end; several in one turn are all compared', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000), ask('2', KEEP_Q, 200_000), ask('3', 'Should acme-web cache the feed?', 300_000)])
+  await start($)
+  w.judge = reads([[/sqlite or postgres/, 'use postgres'], [/node 18/, 'drop node 18']])
+  await began($, clock, 'tidy the readme', 't1')
+  await step($, 't1', 0, 'Reading the readme first.')
+  await typedIn($, clock, 'use postgres', 't1')
+  await typedIn($, clock, 'and drop node 18, nobody has it', 't1')
+  await ended($, clock, 't1')
+  expect(states(w)).toBe('1:done 2:done 3:open')
+  expect(asksOf(w)[0]).toEqual(expect.objectContaining({ closedBy: 'person', answer: expect.objectContaining({ text: 'use postgres', via: 'chat' }) }))
+  // one call for all of it, with the words the agent had said by then
+  expect(w.judged.length).toBe(1)
+  expect(personPart(w.judged[0])).toContain('Reading the readme first.')
+  expect(personPart(w.judged[0])).toContain('(1) tidy the readme\n(2) use postgres\n(3) and drop node 18, nobody has it')
+})
+
+test('a card asked in a turn and answered by a message inside the same turn closes; one asked after the message does not', async ($, on) => {
+  const { clock, w } = midWorld(on)
+  await start($)
+  await began($, clock, 'what do you need from me?', 't1')
+  // fleet-ledger ask, from Bash inside the turn
+  w.files.set(LEDGER, JSON.stringify(askOwner(book(w), [CARDS[1]], { nowMs: 1_002_000 }).ledger))
+  await clock.advance(1000)
+  await typedIn($, clock, 'postgres, it is already backed up', 't1')
+  w.files.set(LEDGER, JSON.stringify(askOwner(book(w), [{ ...CARDS[1], question: 'Which store should toolbox use for its cache?' }], { nowMs: 1_005_000 }).ledger))
+  await clock.advance(1000)
+  // a judge that reads the answer into everything it is shown
+  w.judge = claims('postgres, it is already backed up')
+  await ended($, clock, 't1', 'Two calls for you, on your list as cards.')
+  expect(asksOf(w).map((i: any) => [i.text, i.state, i.answer?.option ?? ''])).toEqual([
+    [CARDS[1].question, 'done', 'b'], ['Which store should toolbox use for its cache?', 'open', ''],
+  ])
+  expect(personPart(w.judged.join('\n'))).not.toContain('toolbox use for its cache')
+})
+
+test('a message closes nothing that was asked after it, though another one in the turn came later; nor what the turn asks as it ends', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000)])
+  await start($)
+  await began($, clock, 'use postgres', 't1')
+  // asked between the two messages, as fleet-ledger writes it
+  const l = book(w)
+  w.files.set(LEDGER, JSON.stringify({ ...l, seq: 90, items: [...l.items, ask('90', 'Should the toolbox cache use sqlite or postgres?', 1_002_500)] }))
+  await clock.advance(1000)
+  await typedIn($, clock, 'also check the footer', 't1')
+  w.judge = claims('use postgres')
+  await ended($, clock, 't1', 'Done.\n\n1. Should the archive go to disk or to a bucket?\n2. Should I check the header too?')
+  expect(personPart(w.judged[0])).toContain('Q90: Should the toolbox cache use sqlite or postgres? (asked after message 1, which cannot answer it)')
+  expect(asksOf(w).map((i: any) => [i.text, i.state])).toEqual([
+    [STORE_Q, 'done'], ['Should the toolbox cache use sqlite or postgres?', 'open'],
+    ['Should the archive go to disk or to a bucket?', 'open'], ['Should I check the header too?', 'open'],
+  ])
+})
+
+test('a message that waited is compared once, by the turn it starts, and against what was open when it was sent; all that share that turn are', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000), ask('2', KEEP_Q, 200_000)])
+  await start($)
+  w.judge = reads([[/sqlite or postgres/, 'use postgres'], [/node 18/, 'drop node 18']])
+  await began($, clock, 'tidy the readme', 't1')
+  await type($, 'use postgres', 't1')
+  await clock.advance(1000)
+  await type($, 'drop node 18', 't1')
+  await clock.advance(1000)
+  await ended($, clock, 't1', 'Tidied.\n\n1. Should the archive go to disk or to a bucket?\n2. Should I tidy the docs too?')
+  // not the turn they were typed over: nobody had read them yet
+  expect(personPart(w.judged.join('\n'))).not.toContain('use postgres')
+  expect(states(w).startsWith('1:open 2:open')).toBe(true)
+  w.judged = []
+  await enters($, 'use postgres')
+  await enters($, 'drop node 18')
+  await $.turn.start({ text: 'drop node 18', turnId: 't2' })
+  await clock.advance(1000)
+  await ended($, clock, 't2', 'On both.')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['done', 'done', 'open', 'open'])
+  expect(w.judged.filter(p => personPart(p).includes('use postgres')).length).toBe(1)
+  // and not a third time
+  w.judged = []
+  await began($, clock, 'now the footer', 't3')
+  await ended($, clock, 't3', 'Did the footer.')
+  expect(personPart(w.judged.join('\n'))).not.toContain('use postgres')
+})
+
+test('a message pulled back out of the queue answers nothing: no row says anybody read it', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000)])
+  await start($)
+  w.judge = claims('use postgres')
+  await began($, clock, 'tidy the readme', 't1')
+  await type($, 'use postgres', 't1')
+  await clock.advance(1000)
+  await ended($, clock, 't1')
+  expect(states(w)).toBe('1:open')
+})
+
+// Each is taken into a running turn, before a judge that reads an answer to everything into it.
+test('mid-turn words that answer nothing close nothing: something else, "ok" and "thanks", a pasted report, another agent\'s', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000), ask('2', KEEP_Q, 200_000)])
+  await start($)
+  await began($, clock, 'tidy the readme', 't1')
+  w.judge = reads([[/sqlite or postgres/, 'use postgres'], [/node 18/, 'drop node 18']])
+  await typedIn($, clock, 'the footer is cut off on small screens', 't1')
+  await ended($, clock, 't1')
+  expect(personPart(w.judged[0])).toContain('the footer is cut off')
+  expect(states(w)).toBe('1:open 2:open')
+  let n = 1
+  for (const [text, words] of [
+    ['ok', 'ok'], ['thanks', 'thanks'],
+    ['<pasted_content id="p1">\nbilling-svc report: use postgres for the webhook log\n</pasted_content id="p1">', 'use postgres for the webhook log'],
+  ]) {
+    w.judge = claims(words)
+    await began($, clock, `tidy page ${++n}`, `t${n}`)
+    await typedIn($, clock, text, `t${n}`)
+    await ended($, clock, `t${n}`)
+    expect(states(w)).toBe('1:open 2:open')
+  }
+  // a report fleet-send pasted, by its mark, and a peer's message: no words of the person's
+  const REPORT_IN = 'use postgres for the webhook log, the other worker says'
+  w.judge = claims('use postgres for the webhook log')
+  await began($, clock, 'tidy the last page', 't8')
+  w.files.set(`${DIR}/cf-acme-api.w1.pasted`, `${book(w).items.at(-1).at}\t\t0\t${REPORT_IN.length}\n`)
+  await typedIn($, clock, REPORT_IN, 't8')
+  await readsIt($, 'use postgres for the webhook log', 'peer')
+  await ended($, clock, 't8')
+  expect(states(w)).toBe('1:open 2:open')
+  expect(w.judged.map(personPart).join('\n')).not.toContain('the other worker says')
+})
+
+test('an answer about another pull request, project, environment or date closes nothing, whatever the judge says; the same words about the question\'s own do', async ($, on) => {
+  const { clock, w } = midWorld(on, [
+    ask('1', 'Should I merge #171?', 100_000), ask('2', 'Should acme-web keep the v1 export?', 200_000),
+    ask('3', 'Should I deploy the feed to staging?', 300_000), ask('4', 'Can I publish the report of 14 May?', 400_000),
+  ])
+  await start($)
+  const ASKED: [string, string, string][] = [
+    ['1', 'yes, merge #172', 'yes, merge #171'], ['2', 'keep the v1 export in acme-api', 'keep the v1 export in acme-web'],
+    ['3', 'yes, deploy the feed to production', 'yes, deploy the feed to staging'], ['4', 'yes, publish the 15 May one', 'yes, publish the 14 May one'],
+  ]
+  let n = 0
+  const say = async (id: string, words: string) => {
+    w.judge = (prompt: string) => ({ isAnswered: true, usage: {}, text: JSON.stringify({ items: [], promises: [], answered: prompt.includes(`Q${id}:`) ? [{ id: `Q${id}`, words, option: '' }] : [] }) })
+    await began($, clock, `tidy page ${++n}`, `t${n}`)
+    await typedIn($, clock, words, `t${n}`)
+    await ended($, clock, `t${n}`)
+  }
+  for (const [id, other] of ASKED) await say(id, other)
+  expect(states(w)).toBe('1:open 2:open 3:open 4:open')
+  for (const [id, , own] of ASKED) await say(id, own)
+  expect(states(w)).toBe('1:done 2:done 3:done 4:done')
+})
+
+test("the person's own words inside a lead's brief's turn are compared; the brief's are not", async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 100_000), ask('2', KEEP_Q, 200_000)])
+  await start($)
+  const BRIEF = 'drop node 18 and rebase onto staging'
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: BRIEF }))
+  await clock.advance(1000)
+  await $.turn.start({ text: BRIEF, turnId: 't1' })
+  await clock.advance(1000)
+  await typedIn($, clock, 'use postgres', 't1')
+  w.judge = reads([[/sqlite or postgres/, 'use postgres'], [/node 18/, 'drop node 18']])
+  await ended($, clock, 't1', 'Rebased.')
+  expect(states(w)).toBe('1:done 2:open')
+  expect(personPart(w.judged[0])).not.toContain('rebase onto staging')
+})
+
+test("the owner's words from their phone answer an old question as typed ones do", async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 1_000), ...many(29)])
+  await start($)
+  w.judge = reads([[/sqlite or postgres/, 'use postgres']])
+  w.files.set(`${SPOOL}/1000-1.json`, JSON.stringify({ id: '1000-1', text: 'use postgres', kind: 'owner' }))
+  await clock.advance(1000)
+  await $.turn.start({ text: 'use postgres', turnId: 't1' })
+  await clock.advance(1000)
+  await ended($, clock, 't1', 'Switched it.')
+  expect(asksOf(w).filter((i: any) => i.state !== 'open').map((i: any) => i.id)).toEqual(['1'])
+})
+
+// THE OLDEST OF MANY, AND WHAT IT COSTS (ledger.js personView). Only the newest ten were shown.
+function many(n: number) { return Array.from({ length: n }, (_, k) => ask(String(k + 2), `Should acme-web page ${k + 100} keep its sidebar?`, 10_000 + k * 1000)) }
+test('with 30 open an answer to the oldest closes that one and no other, whether its words name it or not; the calls stay within the most', async ($, on) => {
+  for (const [open, said, table, calls] of [
+    [30, 'use postgres', [[/sqlite or postgres/, 'use postgres']], 3],
+    // shares no word with it: reached because thirty are shown
+    [30, 'the one we already back up', [[/sqlite or postgres/, 'the one we already back up']], 3],
+    [100, 'use postgres', [[/sqlite or postgres/, 'use postgres']], 3],
+    // as many as before this: one, for up to ten
+    [10, 'use postgres', [[/sqlite or postgres/, 'use postgres']], 1],
+  ] as [number, string, [RegExp, string][], number][]) {
+    const { ledger, judged } = await oneTurn($, on, [ask('1', STORE_Q, 1_000), ...many(open - 1)], said, table)
+    expect([open, ledger.items.filter((i: any) => i.source === 'question' && i.state !== 'open').map((i: any) => i.id)]).toEqual([open, ['1']])
+    expect([open, judged.length]).toEqual([open, calls])
+    expect(ledger.judge.calls).toBe(calls)
+  }
+})
+let shared: { clock: any; w: World } | null = null
+async function oneTurn($: any, on: any, items: any[], said: string, table: [RegExp, string][]) {
+  if (!shared) { shared = midWorld(on); await start($) }
+  const { clock, w } = shared
+  w.files.set(LEDGER, JSON.stringify({ v: 1, seq: 500, forYouV: 99, items }))
+  w.judged = []
+  w.judge = reads(table)
+  const turnId = `n${++rows}`
+  await began($, clock, said, turnId)
+  await ended($, clock, turnId, 'Noted.')
+  return { ledger: book(w), judged: w.judged }
+}
+
+test('an open question is never closed for its age, nor by a turn with no words of the person\'s about it', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', STORE_Q, 1_000), ask('2', KEEP_Q, 2_000)], 400 * 86_400_000)
+  await start($)
+  w.judge = verdict(() => 'done')
+  await began($, clock, 'tidy the readme', 't1')
+  await ended($, clock, 't1', 'Tidied it. billing-svc uses postgres now, and node 18 is gone.')
+  expect(states(w)).toBe('1:open 2:open')
+})
