@@ -431,17 +431,25 @@ hung)
   s="$(told restart ',"confirm":true')"; check "its person asks for it: it is being restarted" grep -q '"restarting":true' <<< "$s"; echo "  | after $(( $(date +%s) - t0 )) s: $s"
   check "...and not a second time" grep -q '"why":"limited"' <<< "$(told restart ',"confirm":true')"
   again() { local at; at="$(seen '{{.State.StartedAt}}')"; [ -n "$at" ] && [ "$at" != "$began" ] && well; }
+  # Until the space itself is well, and not until the phone stops saying "restarting": it cannot read "up" here. The
+  # relay's name is made up, so no space of this rig gets onto it, and three minutes after a space runs again its
+  # phone is told that this failed. A row that waited for that word blamed Docker for those three minutes.
   : > /root/says.txt; for _ in $(seq 100); do
     s="$(told state | grep -oE '"(state|restarting|stuck)":[^,}]*' | paste -sd' ')"
     [ "$s" = "$(tail -1 /root/says.txt | cut -d' ' -f3-)" ] || echo "$(( $(date +%s) - t0 )) s $s" >> /root/says.txt
-    again && ! grep -q restarting <<< "$s" && break; sleep 3
+    again && break; sleep 3
   done; t1=$(( $(date +%s) - t0 )); sed 's/^/  | /' /root/says.txt
   check "it was started again and is well, $t1 s after it died" again
-  check "...long before the ten minutes are over" test "$t1" -lt 420
-  is "the phone was told that it is being restarted, and never that it failed" "yes 0" "$(head -1 /root/says.txt | grep -q '"restarting":true' && echo yes || echo no) $(grep -c failed /root/says.txt)"
+  check "...before its phone would call that a failure, at 300 s" test "$t1" -lt 300
+  is "until then the phone was told that it is being restarted, and nothing else" "1 of 1" "$(grep -c '"restarting":true' /root/says.txt) of $(wc -l < /root/says.txt)"
+  echo "  | NOT SHOWN: that the phone reads it is up again; no space of this rig reaches the relay"
   is "their file is there" "of Luz" "$(file)"
   is "one line in the record says that they asked" 1 "$(grep -c '"space_restart"' /var/lib/ghostfleet/team/real/activity.jsonl)"
+  # Written down while the machine stands, green or red: it is gone a minute later, and a red row without
+  # them says that something took long and not what.
   tail -2 /var/lib/ghostfleet-end/log 2>/dev/null | sed 's/^/  | root: /'
+  grep -vE '"verb":"(status|list)"' /var/lib/ghostfleet-prov/audit.jsonl | tail -8 | cut -c1-400 | sed 's/^/  | provisioner: /'
+  journalctl -u docker -u ghostfleet-team --since "@$t0" --no-pager -o short-iso | grep -v 'broken pipe' | tail -20 | cut -c1-260 | sed 's/^/  | log: /'
   leave "$claim" > /dev/null; for _ in $(seq 20); do [ "$(spaces)" = 0 ] && break; sleep 2; done; is "they leave, and nothing is left" 0 "$(spaces)"
   ;;
 own)
