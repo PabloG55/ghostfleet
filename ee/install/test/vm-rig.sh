@@ -165,10 +165,10 @@ if [ "$MODE" = hosted ]; then
   reboot() { inside "set-$1"; log "hosted: the machine starts again"; docker restart -t 60 "$NAME" >/dev/null; booted; at; inside "boot-$1"; }
   at; export GFI_RIG_WALK="$WORK/walk.json"
   walk() { log "hosted: the walk, $1"; printf '\n== a phone outside: %s\n' "$1"; node "$ROOT/ee/install/test/rig/walk.mjs" "$1" "$AT" https://app.acme.example "${@:2}" || rc=1; }
+  finish() { [ "$rc" = 0 ] && log "hosted: every check passed" || log "hosted: the FAIL lines above name what did not"; exit "$rc"; }
   case "$WALK" in clean) inside clean ;; own) inside old; inside own; inside down; finish ;; last) inside old; inside save; inside upgrade ;; *) inside old; inside upgrade ;; esac
   # Without an install there is nobody to walk with.
   [ "$rc" = 0 ] || docker exec "$NAME" curl -sSfk --resolve app.acme.example:443:127.0.0.1 -o /dev/null https://app.acme.example/api/health || exit 1
-  finish() { [ "$rc" = 0 ] && log "hosted: every check passed" || log "hosted: the FAIL lines above name what did not"; exit "$rc"; }
   if [ "$WALK" = back ]; then inside back; inside down; finish; fi
   if [ "$WALK" = last ]; then inside last; inside down; finish; fi
   CODE="$(docker exec "$NAME" bash /root/rig/hosted.sh code "$OLDDIR" "$PKGDIR")" || { echo "$CODE"; exit 1; }
