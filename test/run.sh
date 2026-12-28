@@ -15183,7 +15183,7 @@ if command -v tmux >/dev/null 2>&1; then
   # THE DIGEST IS THE FIELD THE WHOLE LOG TURNS ON, and it is written by whichever of two
   # tools the host has. An empty one would look like a logged dispatch and answer nothing,
   # so assert its shape, that different bodies differ, and that one body is stable.
-  is "...the digest is 12 hex"             "3" "$(awk -F'\t' '$4 ~ /^[0-9a-f]{12}$/' "$SNLOG" 2>/dev/null | grep -c . || true)"
+  is "...the digest is 12 hex"             "3" "$(awk -F'\t' 'length($4) == 12 && $4 ~ /^[0-9a-f]+$/' "$SNLOG" 2>/dev/null | grep -c . || true)"
   is "...and three bodies gave 3 digests"  "3" "$(awk -F'\t' '{print $4}' "$SNLOG" 2>/dev/null | sort -u | grep -c . || true)"
   SND "the"
   is "...and the same body repeats one"    "2" "$(awk -F'\t' '$3==3 {print $4}' "$SNLOG" 2>/dev/null | sort | uniq -c | awk '{print $1}' | head -1)"
@@ -50269,6 +50269,45 @@ for gm_mode in host gnu; do
      "$(PATH="$gm_path" HOME="$GA/home" "$ROOT/bin/fleet-adopt" "$GR" 2>&1 | grep -c '1 conversation(s)' || true)"
 done
 rm -rf "$GM"
+
+# ── a conversation that is open somewhere is not adopted a second time ───────
+# fleet-adopt reads the id off the command line of the Claude that holds it. Its pattern counted
+# with {8}, which Debian 12's awk does not do: there it found nobody, said nothing, and offered an
+# open conversation as a closed one. So a real process with an id on its command line, one
+# conversation nobody holds beside it, and then every awk program of ours, by its text.
+group "fleet-adopt: a conversation open in another terminal is said to be open"
+if command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  AO="$(cd "$(mktemp -d "$TEST_RUNS.$$.adopt.XXXXXX")" && pwd -P)"; mkdir -p "$AO/root"
+  aod="$AO/home/.claude/projects/$(printf '%s' "$AO/root" | sed 's#[/.]#-#g')"; mkdir -p "$aod"
+  aoo=0a1b2c3d-0000-4000-8000-000000000001; aoc=9f8e7d6c-0000-4000-8000-000000000002
+  for i in "$aoo" "$aoc"; do printf '{"type":"user","cwd":"%s","message":{"content":"hi"}}\n' "$AO/root" > "$aod/$i.jsonl"; done
+  node -e 'setTimeout(() => {}, 60000)' -- --resume "$aoo" & AOP=$!
+  wait_for 5 "the process that holds it" 'grep -q -- "--resume $aoo" <<< "$(ps -o args= -p "$AOP" 2>/dev/null)"' || true
+  out="$(env -u CLAUDE_CONFIG_DIR -u CLAUDE_FLEET_DIR HOME="$AO/home" "$ROOT/bin/fleet-adopt" "$AO/root" --per-dir 2 2>&1)"
+  is "the open one is named with the process that holds it" "1" "$(grep -c "^  0a1b2c3d .*open now (pid $AOP)" <<< "$out" || true)"
+  is "...the other is not" "1:0" "$(grep -c '^  9f8e7d6c ' <<< "$out" || true):$(grep -c '^  9f8e7d6c .*open now' <<< "$out" || true)"
+  is "...and the plan says what adopting it would do" "1" "$(grep -c '1 of them are OPEN somewhere right now' <<< "$out" || true)"
+  kill "$AOP" 2>/dev/null; wait "$AOP" 2>/dev/null
+  rm -rf "${AO:?}"
+else
+  skip "fleet-adopt: a conversation open in another terminal is said to be open" "jq or node missing"
+fi
+
+group "no awk program of ours counts with {n}: mawk 1.3.4 does not"
+if command -v node >/dev/null 2>&1; then
+  is "every awk program in a tracked file, code and tests" "" \
+     "$(cd "$ROOT" && git grep -lw awk 2>/dev/null | tr '\n' '\0' | xargs -0 node test/helpers/awk-sweep.mjs)"
+  # The same look at programs that do, over two lines and in double quotes, and beside them what may
+  # count: a grep, a sed, a shell variable in braces, and an awk action.
+  AWS="$(mktemp -d)"
+  # (spelled with %s, or this file would hold what it looks for)
+  printf "ps | awk -v a=\"\$x\" -F'\\\\t' '\n  \$1 ~ /^[0-9]%s\$/ { print }'\nawk \"/ab%s/\" f\ngrep -E 'a%s' f | awk '{ print \$1 }' | sed -E 's/x%s//'\n# awk '/a%s/'\nawk -v n=\"\${1}\" 'n { print }' f\n" \
+    '{8}' '{2,}' '{3}' '{4}' '{5}' > "$AWS/some.sh"
+  is "...and such a one is seen, where it stands" "2 3" "$(node "$ROOT/test/helpers/awk-sweep.mjs" "$AWS/some.sh" | awk -F: '{ print $2 }' | paste -sd' ' -)"
+  rm -rf "${AWS:?}"
+else
+  skip "no awk program of ours counts with {n}" "node missing"
+fi
 
 # USE A BROWSER AND SIGN-INS, as the owner sets them (web/ui/ghost-logins.jsx, docs/ghosts/browser.md
 # §8–9): the demo backend in a headless Chrome at a phone's width, every verb answered by the
