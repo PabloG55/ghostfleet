@@ -1451,11 +1451,34 @@ dialog_on_screen() {   # pane config-dir cwd -> the reason, or nothing
 # /login" and 2.1.336 "run /login" (claude-logged-out-start-*), and the capitalised pattern let
 # every wake into a signed-out 2.1.336 report success. lib/account-login-shape.mjs's
 # LOGGED_OUT_FOOTER is the same pattern, for the same lines.
+#   AND THE HINT'S SLOT, the one line that touches the box's top rule: with DISABLE_TELEMETRY set,
+# 2.1.354 says it there and not under the box (claude-logged-out-2.1.354-no-telemetry-*). What else is
+# above the box is the conversation, so the words count there only alone on the line and drawn to the
+# right as a hint is: from column 18 or later, to one or two columns before the end of the rule
+# (hintAt in lib/account-login-shape.mjs, which says how that was measured). The slot holds one hint
+# at a time and changes, so a wake that looks while another is in it does not see the words.
+# How many characters a line has, less the spaces it ends in, under any locale: every byte that does not
+# continue a UTF-8 character.
+glyphs() { printf '%s' "${1%"${1##*[![:space:]]}"}" | LC_ALL=C tr -d '\200-\277' | wc -c; }
 logged_out_footer() {   # pane config-dir -> the reason, or nothing
   [ "$LOGIN_CHECK" = 1 ] || return 0
-  local foot
-  foot="$(awk '/^─/ { f = ""; next } { f = f $0 "\n" } END { printf "%s", f }' <<< "$1")"
-  grep -qiE '(^|[[:space:]])Not logged in · (Please )?run /login[[:space:]]*$' <<< "$foot" || return 0
+  local seen rule slot foot short words='Not logged in · (Please )?run /login[[:space:]]*$'
+  # The bottom rule, then the slot, then the lines under the rule. Nothing under a ▔, which is a
+  # dialog's edge and never the composer's. LC_ALL=C, and glyphs only as alternatives, for titled-border.awk.
+  seen="$(LC_ALL=C awk -f "$TITLED" <<< "$1" | LC_ALL=C awk '
+    { l[NR] = $0 } /^─/ { over = under; under = NR } /^▔/ { top = NR }
+    END {
+      if (!under || top > under) exit
+      for (i = over + 1; over && i < under; i++) if (l[i] ~ /[^ \t]/) { box = (l[i] ~ /^(❯|!)/); break }
+      print l[under]; print (box ? l[over - 1] : "")
+      for (i = under + 1; i <= NR; i++) print l[i]
+    }')"
+  { IFS= read -r rule; IFS= read -r slot; foot="$(cat)"; } <<< "$seen"
+  if ! grep -qiE "(^|[[:space:]])$words" <<< "$foot"; then
+    grep -qiE "^ {17,}$words" <<< "$slot" || return 0
+    short=$(( $(glyphs "$rule") - $(glyphs "$slot") ))
+    [ "$short" -ge 1 ] && [ "$short" -le 2 ] || return 0
+  fi
   printf '%s is logged out: log in with `CLAUDE_CONFIG_DIR=%s claude` then /login' "$(profile_name "$2")" "$(tilde "$2")"
 }
 

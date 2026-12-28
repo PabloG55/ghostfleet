@@ -257,6 +257,11 @@ or on the page `/delete`. With `--relay-domain` the relay gets a name of its own
 `relay.env` is never changed without a word: the install stops and says how to keep it. Docker starts no space there before the
 firewall is up, not at a restart of the machine either, and the system's log keeps 30 days.
 
+**Connect Claude works in a new space.** The phone waited 45 seconds and said that Claude had opened, but not on its
+sign-in, every time. A space runs Claude with its telemetry switched off, and Claude then writes "Not logged in" above
+its input box and not below it, where nobody looked. It is read in both places now. If you set `DISABLE_TELEMETRY` on
+your own computer you had the same fault, and a sleeping session woken there without an account was reported awake.
+
 **A space that has died on a Team server says so.** When the sandbox around one person's space dies, Docker goes on
 calling it running, and the person's page said "Setting up your space" for ever. It now says that their ghosts are
 stopped by a failure on the server, and goes on by itself when they are back. Administration shows the space as

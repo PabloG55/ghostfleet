@@ -37217,6 +37217,13 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # blank rows under them (the probe's pane was 40 tall), which would scroll the prompt off this one.
   wfcut() { awk 'NF { for (; n > 0; n--) print ""; print; next } { n++ }' "$ROOT/test/fixtures/$1" > "$HF/screens/$2"; }
   for wfw in 40 56 80 120 200; do wfcut "claude-logged-out-start-${wfw}col.txt" "start$wfw"; done
+  # 2.1.354 with DISABLE_TELEMETRY set says it over the box and not under it, in a slot that holds other hints too.
+  wfcut claude-logged-out-2.1.354-no-telemetry-80col.txt hint80
+  wfcut claude-logged-out-2.1.354-no-telemetry-closed-80col.txt hintclosed80
+  wfcut claude-effort-hint-2.1.354-no-telemetry-80col.txt effort80
+  # ...and that line quoted at the end of the conversation, right over the box and with a blank line between.
+  awk '/^ +◐ medium/ { print "● The hint reads:"; print "  Not logged in · run /login"; next } { print }' "$HF/screens/effort80" > "$HF/screens/quote80"
+  awk '/^ +◐ medium/ { print "● The hint reads:"; print "  Not logged in · run /login"; print ""; next } { print }' "$HF/screens/effort80" > "$HF/screens/quoteblank80"
   wfcut claude-first-run-theme-40col.txt firstrun40
   wfcut claude-first-run-theme-80col.txt firstrun80
   printf "  ctx:3%%  auto mode on\n" > "$HF/screens/ok"
@@ -37257,7 +37264,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "wake fail: a logged-in profile wakes as before" "0:yes:no" "$?:$(wfup):$(wfmk)"
 
   # ── logged out, and the probe did not say: the resumed pane's footer does ──
-  for wfw in footer70 footer120 start40 start56 start80 start120 start200; do
+  for wfw in footer70 footer120 start40 start56 start80 start120 start200 hint80 hintclosed80; do
     wfwake "$wfw" true
     is "wake fail: a ready pane saying 'Not logged in' ($wfw) fails" "1" "$?"
     is "...at once, not at the timeout"               "yes" "$(wfat)"
@@ -37283,6 +37290,31 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # ── the other direction: the same words in the conversation, over a clean prompt ──
   wfwake mention true
   is "wake fail: a conversation that mentions both, over a clean prompt, wakes" "0:yes:no" "$?:$(wfup):$(wfmk)"
+  for wfw in effort80 quote80 quoteblank80; do
+    wfwake "$wfw" true
+    is "wake fail: a signed-in prompt, $wfw over its box, wakes" "0:yes:no" "$?:$(wfup):$(wfmk)"
+  done
+  # The wake's reader and lib/account-login-shape.mjs's say the same of every capture there is, at widths
+  # this pane does not have, under both locales: the shell counts characters in bytes.
+  wfsaid() {   # locale -> the captures the wake reads as logged out
+    ( eval "$(sed -n '/^glyphs() {/p; /^logged_out_footer() {/,/^}/p' "$ROOT/bin/fleet-hibernate")"
+      profile_name() { echo profile; }; tilde() { echo "$1"; }
+      LOGIN_CHECK=1; TITLED="$ROOT/lib/titled-border.awk"; export LC_ALL="$1"
+      for f in "$ROOT"/test/fixtures/*.txt; do
+        # Plain, as the wake captures it.
+        [ -z "$(logged_out_footer "$(sed $'s/\x1b\\[[0-9;]*m//g' "$f")" /cfg)" ] || printf '%s\n' "${f##*/}"
+      done ) 2>&1
+  }
+  WFJS="$(ROOT="$ROOT" node --input-type=module -e '
+    import fs from "node:fs"; const d = process.env.ROOT + "/test/fixtures/";
+    const { loggedOutFooter } = await import(process.env.ROOT + "/lib/account-login-shape.mjs");
+    for (const f of fs.readdirSync(d).filter(f => f.endsWith(".txt")).sort()) if (loggedOutFooter(fs.readFileSync(d + f, "utf8"))) console.log(f);')"
+  is "wake fail: the captures with the line over the box are among those read as signed out" "4" \
+     "$(grep -c '^claude-logged-out-2.1.354-no-telemetry-' <<< "$WFJS")"
+  for wfw in C "$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"; do
+    [ -n "$wfw" ] || continue
+    is "wake fail: $wfw: over every capture, the wake says signed out where the app does" "$(LC_ALL=C sort <<< "$WFJS")" "$(wfsaid "$wfw" | LC_ALL=C sort)"
+  done
 
   tmux -L cf-acme-web kill-server 2>/dev/null
   export PATH="$OLDPATH"
