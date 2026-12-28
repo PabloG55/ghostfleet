@@ -20,11 +20,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 LABEL=ghostfleet.test=ghosts-team-isolation
 RIG=gft-isolation-rig
 KEEP=0; [ "${1:-}" = --keep ] && KEEP=1
+# Said before anything is built. A name that is taken stopped a run after half an hour, with the last rows never asked,
+# and a volume that is still there would be used again, with the old rig's Docker in it.
+AWAY="docker rm -f $RIG $RIG-beside; docker volume rm $RIG-docker"
+if docker container inspect "$RIG" >/dev/null 2>&1 || docker container inspect "$RIG-beside" >/dev/null 2>&1 || docker volume inspect "$RIG-docker" >/dev/null 2>&1; then
+  echo "an earlier rig is still here. If nobody is using it: $AWAY"; exit 1
+fi
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/gft-rig.XXXXXX")"
 
 cleanup() {
   rm -rf "$SCRATCH"
-  [ "$KEEP" = 1 ] && { echo "kept: docker rm -f $RIG; docker volume rm $RIG-docker"; return; }
+  [ "$KEEP" = 1 ] && { echo "kept: $AWAY"; return; }
   docker ps -aq --filter "label=$LABEL" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker volume ls -q --filter "label=$LABEL" | xargs -r docker volume rm >/dev/null 2>&1 || true
 }
