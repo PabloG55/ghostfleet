@@ -354,8 +354,9 @@ export function plan(ctx, st) {
   }
 
   // ── config files ──
-  const provContent = () => provisionerJson({ image: ctx.image, docker, spaceDisk: answers.spaceDisk });
-  const provDisplay = provisionerJson({ image: buildImage ? '<the image id build.sh prints last: sha256:…>' : st.imageId, docker, spaceDisk: answers.spaceDisk });
+  const subnets = st.provCfg?.subnets || '';
+  const provContent = () => provisionerJson({ image: ctx.image, docker, spaceDisk: answers.spaceDisk, subnets });
+  const provDisplay = provisionerJson({ image: buildImage ? '<the image id build.sh prints last: sha256:…>' : st.imageId, docker, spaceDisk: answers.spaceDisk, subnets });
   const files = [
     { p: P.provJson, spec: MODES.provJson, content: buildImage ? undefined : provDisplay, lazy: buildImage ? provContent : null, display: provDisplay, touches: ['ghostfleet-provisioner'] },
     { p: P.teamEnv, spec: MODES.teamEnv, content: teamEnv(answers), touches: ['ghostfleet-team'] },
@@ -461,7 +462,7 @@ export function plan(ctx, st) {
   }
 
   // ── units ──
-  const unitText = units({ docker, https: answers.https, relay: answers.relay, hosted: answers.hosted });
+  const unitText = units({ docker, https: answers.https, relay: answers.relay, hosted: answers.hosted, subnets });
   for (const svc of servicesFor(answers)) {
     const s = fileStep(ctx, st, { p: unitPath(svc), spec: MODES.unit, content: unitText[svc], touches: [svc] });
     if (s) { s.group = 'units'; steps.push(s); unitsChanged = true; }

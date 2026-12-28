@@ -220,6 +220,14 @@ in)
   c="$(docker ps --format '{{.Names}}' | grep '^gfc-' | head -1)"
   docker inspect "$c" --format '  | {{.Name}} runtime={{.HostConfig.Runtime}} readonly={{.HostConfig.ReadonlyRootfs}} memory={{.HostConfig.Memory}} network={{.HostConfig.NetworkMode}}'
   is "it runs in the sandbox" ghostfleet-space "$(docker inspect "$c" --format '{{.HostConfig.Runtime}}')"
+  # The provisioner's own lines, held by this kernel and not only written down: beside each address, the same
+  # try from outside the unit, so that a closed one is known to be closed by it.
+  walls=(); while read -r l; do walls+=(-p "$l"); done < <(grep -E '^(IPAddress|RestrictAddressFamilies)' /etc/systemd/system/ghostfleet-provisioner.service)
+  knock() { "${@:3}" /usr/bin/env node -e 'const s = require("net").connect(+process.argv[2], process.argv[1]); const end = (w) => { console.log(w); process.exit(0); }; s.on("connect", () => end("open")); s.on("error", () => end("closed")); setTimeout(() => end("closed"), 3000)' "$1" "$2" 2>/dev/null; }
+  unit() { systemd-run -q --pipe --wait -p User=ghostfleet-prov "${walls[@]}" "$@"; }
+  gate="$(docker inspect "$c" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
+  is "the provisioner may ask the space's gate ($gate)" "open open" "$(knock "$gate" 8790 env) $(knock "$gate" 8790 unit)"
+  is "...and not the Team server, nor the relay, on this machine" "open closed, open closed" "$(knock 127.0.0.1 8790 env) $(knock 127.0.0.1 8790 unit), $(knock 127.0.0.1 8791 env) $(knock 127.0.0.1 8791 unit)"
   check "the code is in no file and no log" sh -c '! grep -rqF "$0" /var/lib/ghostfleet /var/lib/ghostfleet-prov /etc/ghostfleet && ! journalctl --no-pager | grep -qF "$0"' "$(cat /root/code.txt)"
   timer ;;
 set-*)

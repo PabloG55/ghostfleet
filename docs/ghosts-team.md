@@ -106,10 +106,12 @@ port, ever.
   **by content** (the bare image id `sha256:…` that `build.sh` prints, or `name@sha256:<digest>`), the limits, and the state and audit paths. Nothing
   in a request can change any of it. Two more, both optional: `"disk": "2g"`, each person's share of
   the disk (needs `host/disk.sh`; without it there is no limit, and the provisioner says so at every
-  start), and `"subnets": "10.213.0.0/16"`, the private /16 the spaces' networks are cut from. And how
-  long a gate may be silent before its space is ended, `"quietSeconds": 600`, with `"askSeconds": 60` for
-  each answer ("A space that hangs"). Under 300 and 30 it refuses to start, but for a test rig that says it
-  is one (`GHOSTFLEET_RIG=1`); its first line in the log has both.
+  start), and `"subnets": "10.213.0.0/16"`, the private /16 the spaces' networks are cut from. An install keeps
+  a `subnets` that was written there by hand. And how long a gate may be silent before its space is ended,
+  `"quietSeconds": 600`, with `"askSeconds": 60` for each answer ("A space that hangs"). Under 300 and 30 it
+  refuses to start, but for a test rig that says it is one (`GHOSTFLEET_RIG=1`); its first line in the log has both.
+- **Its network:** unix sockets, and IP to that /16 alone (`IPAddressDeny=any`, `IPAddressAllow=` in its unit),
+  to ask a space's gate whether it answers. It reaches nothing else, this machine's own loopback included.
 
 The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing else:
 

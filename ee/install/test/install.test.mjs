@@ -126,7 +126,9 @@ test('the units carry the hardening, users and paths of the contract', noCert, a
     const pv = lines('ghostfleet-provisioner');
     for (const l of ['User=ghostfleet-prov', 'Group=ghostfleet', 'SupplementaryGroups=docker', 'RuntimeDirectory=ghostfleet-prov',
       'RuntimeDirectoryMode=0750', 'StateDirectory=ghostfleet-prov', 'StateDirectoryMode=0700',
-      'Requires=docker.service ghostfleet-firewall.service', 'RestrictAddressFamilies=AF_UNIX',
+      'Requires=docker.service ghostfleet-firewall.service',
+      // To the spaces' gates and to nothing else: not to this machine's own loopback either.
+      'RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.213.0.0/16',
       'ExecStart=/usr/bin/env node /opt/ghostfleet/current/ee/ghosts-team/provisioner/provisioner.mjs --config /etc/ghostfleet/provisioner.json']) assert.ok(pv.has(l), `provisioner: ${l}`);
 
     const tm = lines('ghostfleet-team');
@@ -452,6 +454,28 @@ test('nothing it runs pipes a download into a shell, and the Team web build moun
     const create = r.calls.find((c) => c.args[0] === 'create');
     assert.ok(create.args.includes(NODE_IMAGE));
     assert.ok(!create.args.some((a) => a === '-v' || a === '--volume' || /type=bind/.test(a)), create.args.join(' '));
+  } finally { vm.cleanup(); }
+});
+
+test('the spaces\' addresses moved by hand stay moved, and the provisioner may reach those and no others', async () => {
+  const vm = fakeVM({ name: 'subnets' }), CFG = '/etc/ghostfleet/provisioner.json';
+  const cfg = () => JSON.parse(vm.sys.readText(CFG)), move = (subnets) => vm.sys.write(CFG, JSON.stringify({ ...cfg(), subnets }, null, 2) + '\n', 0o640);
+  const may = () => vm.sys.readText('/etc/systemd/system/ghostfleet-provisioner.service').split('\n').filter((l) => /^(IPAddress|RestrictAddress)/.test(l));
+  try {
+    assert.equal((await install(vm, [...PUBLIC, '--yes'])).code, 0);
+    assert.equal('subnets' in cfg(), false); assert.deepEqual(may(), ['RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.213.0.0/16']);
+    move('10.77.0.0/16');
+    const r = await install(vm, ['--yes']);
+    assert.equal(r.code, 0, r.err); assert.equal(cfg().subnets, '10.77.0.0/16');
+    assert.deepEqual(may(), ['RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=10.77.0.0/16']);
+    assert.ok(mutating(r.calls).map(cmdline).includes('systemctl restart ghostfleet-provisioner.service'));
+    assert.match((await install(vm, [])).out, /Nothing to change/);
+    // One that the provisioner itself would refuse is no line for the kernel either.
+    for (const bad of ['0.0.0.0/0', '10.77.0.0/16 127.0.0.0/8', '8.8.0.0/16']) {
+      move(bad);
+      const before = vm.snapshot(), no = await install(vm, ['--yes']);
+      assert.notEqual(no.code, 0, bad); assert.match(no.err, /'subnets' is not a private \/16/); assert.deepEqual([mutating(no.calls), vm.snapshot()], [[], before], bad);
+    }
   } finally { vm.cleanup(); }
 });
 

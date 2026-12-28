@@ -3,6 +3,8 @@
 // owner and unit line lives here once, and the plan, the uninstall and the tests all take
 // them from here rather than spelling them again.
 
+import { checkSubnets } from '../../ghosts-team/provisioner/spec.mjs';
+
 export const LABEL = 'ghostfleet.team=1';
 
 // Pinned by digest, never by tag: a tag is a name somebody else can move. Both are the
@@ -137,7 +139,8 @@ export const MODES = {
   unit:      { owner: 'root', group: 'root', mode: 0o644 },
 };
 
-export function provisionerJson({ image, docker, spaceDisk = '' }) {
+// `subnets` is nobody's answer: whoever moved the spaces' addresses wrote it here by hand, and it is kept.
+export function provisionerJson({ image, docker, spaceDisk = '', subnets = '' }) {
   return JSON.stringify({
     socket: P.socket,
     tokenFile: P.provToken,
@@ -145,6 +148,7 @@ export function provisionerJson({ image, docker, spaceDisk = '' }) {
     image,
     docker,
     ...(spaceDisk ? { disk: spaceDisk } : {}),
+    ...(subnets ? { subnets } : {}),
   }, null, 2) + '\n';
 }
 
@@ -303,7 +307,7 @@ const HARDEN = [
 
 const unit = (sections) => HEAD + sections.map(([name, lines]) => `[${name}]\n${lines.filter(Boolean).join('\n')}\n`).join('\n');
 
-export function units({ docker, https, relay = false, hosted = false }) {
+export function units({ docker, https, relay = false, hosted = false, subnets = '' }) {
   const fw = `${ROOT}/${RELEASE_SCRIPTS.firewall}`;
   return {
     ...(relay ? { [RELAY_SERVICE]: relayUnit() } : {}),
@@ -352,8 +356,13 @@ export function units({ docker, https, relay = false, hosted = false }) {
         `ReadWritePaths=${P.provState} ${P.provRun}`,
         'CapabilityBoundingSet=',
         'AmbientCapabilities=',
-        // Its own socket and the Docker socket: unix, and nothing else.
-        'RestrictAddressFamilies=AF_UNIX',
+        // Its own socket and the Docker socket are unix. It speaks IP to one thing, a space's gate: it asks
+        // whether the gate answers before it takes the space for a dead one and ends it. This is the user that
+        // may talk to Docker, so the kernel lets it reach the spaces' own addresses and no other: not this
+        // machine's loopback, no neighbour, not the internet.
+        'RestrictAddressFamilies=AF_UNIX AF_INET',
+        'IPAddressDeny=any',
+        `IPAddressAllow=${checkSubnets(subnets || undefined)}`,
       ]],
       ['Install', ['WantedBy=multi-user.target']],
     ]),
