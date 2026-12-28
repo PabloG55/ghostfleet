@@ -4,7 +4,7 @@
 // browser against a server that counts.
 //
 //     node test/helpers/web-faults-check.mjs                     # one "name <US> want <US> got" row per check
-//     node test/helpers/web-faults-check.mjs --only send,heads   # some of: send, queue, heads, unread
+//     node test/helpers/web-faults-check.mjs --only send,heads   # some of: send, queue, heads, unread, settings, fresh
 //     node test/helpers/web-faults-check.mjs --web <dir>         # another built client (how each row was seen red)
 //     node test/helpers/web-faults-check.mjs --shots <dir>       # pictures of what each row looked at
 //
@@ -15,7 +15,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contentSecurityPolicy } from '../../lib/csp.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, opensWith } from '../../lib/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const opt = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
@@ -100,17 +100,16 @@ async function server() {
 const init = (keep) => `(() => {
   try {
     sessionStorage.setItem('gf.session:' + location.origin, JSON.stringify({ t: 'web-faults-token', exp: Date.now() / 1000 + 3600 }));
-    if (!localStorage.getItem('web-faults')) { localStorage.setItem('web-faults', '1');
-      for (const [k, v] of Object.entries(${JSON.stringify(keep)})) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }
+    ${opensWith(keep)}
   } catch {}
   const later = window.setTimeout;
   window.setTimeout = (f, ms, ...a) => later(f, ms >= 170000 && ms <= 190000 ? ${LIMIT_MS} : ms, ...a);
 })();`;
 
 let browser = null;
-// One window and one server per scenario, one at a time.
-async function play(name, { size = [390, 844], lang = 'en', scheme = 'dark', keep = {}, at = '#/', setup = () => {} }, run) {
-  const d = await server();
+// One window and one server per scenario, one at a time. `on`: a server that is there already, and stays.
+async function play(name, { size = [390, 844], lang = 'en', scheme = 'dark', keep = {}, at = '#/', setup = () => {}, on = null }, run) {
+  const d = on || await server();
   setup(d.st);
   let target = '';
   try {
@@ -155,7 +154,7 @@ async function play(name, { size = [390, 844], lang = 'en', scheme = 'dark', kee
     await run({ b, st: d.st, wait, until, tap, say, text, shot });
   } catch (e) {
     is(`${name}: ran`, 'yes', `no: ${String((e && e.stack) || e).split('\n').slice(0, 2).join(' ')}`);
-  } finally { if (target) await browser.call('Target.closeTarget', { targetId: target }).catch(() => {}); d.close(); }
+  } finally { if (target) await browser.call('Target.closeTarget', { targetId: target }).catch(() => {}); if (!on) d.close(); }
 }
 
 // ── 1. a send, a read before it, that is never answered ───────────────────────
@@ -484,7 +483,21 @@ async function settings() {
     });
   }
 }
-const RUN = { send, queue, heads, unread, settings };
+
+// ── 5. a scenario has its own settings, whatever address it is given ─────────
+// The system hands out a port that an earlier scenario had, now and then: here both have the one server.
+async function fresh() {
+  const on = await server(), lang = (o) => o.b.evaluate(() => [document.documentElement.lang, localStorage.getItem('gfw.rail')]);
+  await play('fresh, the first', { on, lang: 'en', keep: { 'gfw.rail': '1' } }, async (o) => { is('a scenario opens with its own language and settings', ['en', '1'], await lang(o)); });
+  await play('fresh, the second', { on, lang: 'es' }, async (o) => {
+    is('...and so does the next one at the same address', ['es', '0'], await lang(o));
+    await o.b.evaluate(() => { localStorage.setItem('gfw.lang', 'en'); window.__old = true; location.reload(); return null; });
+    await o.until(() => !window.__old && !!document.querySelector('.app .main'), null, 20000);
+    is('...whose reload keeps what was stored since', ['en', '0'], await lang(o));
+  });
+  on.close();
+}
+const RUN = { send, queue, heads, unread, settings, fresh };
 try {
   browser = await launch({ width: 390, height: 844, scale: 1, args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] });
   for (const [k, f] of Object.entries(RUN)) if (!ONLY.length || ONLY.includes(k)) await f();
