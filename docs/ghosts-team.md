@@ -251,8 +251,14 @@ out, what somebody would have to get through:
    those and none that mounts.
 2. **The space's own user**: no capabilities, no setuid file, a read-only root.
 3. **gVisor.** The program talks to a kernel of the space's own, written in Go, and not to the machine's.
-4. **What gVisor runs as**: an unprivileged uid in a user namespace of its own, no capabilities it can
-   use outside, a seccomp filter, an empty root folder and the space's network alone.
+4. **What gVisor runs as**: an unprivileged uid in a user namespace of its own, no capabilities, a seccomp
+   filter, an empty root folder and the space's network alone. It opens no file of the machine itself
+   (`--directfs=false`): a second process does, and hands over single files, already open. By default it would
+   hold the folders too, from which it can open whatever else is there, and one published way out of gVisor
+   went through such a folder. The price is time where there are many files, about 2 s on the 6 s that npm needs to
+   put 8190 in place; a page and Claude start as fast as before. It is kept that low by letting gVisor
+   remember a space's files (`--file-access-mounts=exclusive`), and that has a rule: see "A person's files,
+   from outside".
 5. **The machine's kernel.** From here a hole in it is needed.
 6. **In a box, the box's own flags** (`host/box.sh args`): the machine's disk, its modules and its reboot
    are out of reach of the box's root, and `host/ghostfleet-box.apparmor` closes the files of `/proc`
@@ -285,6 +291,27 @@ All of them have `status` or say what is missing in one sentence. Order on a new
 userns-remap, `gvisor.sh install`, `disk.sh setup`, `firewall.sh apply`, the provisioner. `gvisor.sh status`
 also says no when root's copy of the script or Docker's line is another release's, so ask it with every
 upgrade and run `install` again when it does.
+
+**A person's files, from outside.** gVisor remembers a running space's files, and what a ghost writes goes to
+the machine's disk at once. So reading them from outside is right at any moment, also when gVisor is killed in
+the next. Changing them is not: the space goes on with the old size and the old names, and what it then
+appends lands in the middle of the other's text. Stop the space first, or go through it (`docker exec`). Who
+touches them:
+
+| Who | What | The space |
+|---|---|---|
+| the provisioner | gives the empty volume its owner; removes it on delete | not made yet; container gone |
+| `disk.sh setup --move`, `undo` | copies every volume | all containers stopped, or it refuses |
+| the disk's share | counted by the machine's kernel as the bytes arrive | runs; the count is right |
+| `box.sh check`, the Team server | ask Docker, the provisioner and the gate | runs; no file is read |
+| the name servers' file | read when a program looks up a name | runs on with the old one until it is started again |
+| a copy of the whole machine, as a VM's snapshot | as after a power cut | see below |
+
+**When the power goes** nobody asks gVisor to finish. What a program had flushed (`fsync`) is there; of the
+rest the last seconds are missing: 5 and 7 in two cuts on the people's own disk, the first with gVisor's
+default line and the second with ours. So it is the machine's kernel that had not written yet, as for any
+program on Linux. A snapshot of a running machine is the same. For a copy with nothing missing stop the
+spaces first.
 
 ### What a person costs
 
@@ -568,7 +595,9 @@ What no test here can do, run once by a person on the first real install:
    ```
 
    If it prints nothing, write the right servers in `/etc/ghostfleet/space-resolv.conf` and run
-   `firewall.sh apply` again: the file is never written over, and the opening follows it.
+   `firewall.sh apply` again: the file is never written over, and the opening follows it. A space that runs
+   goes on with the old file, so start them again: `sudo docker restart $(sudo docker ps -q --filter
+   label=ghostfleet.team=1)`.
 
 ## Proof
 

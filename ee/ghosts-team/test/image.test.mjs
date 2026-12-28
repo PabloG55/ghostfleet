@@ -132,7 +132,7 @@ test('gvisor.sh status says no to what an older release left, so that the instal
     const text = fs.readFileSync(sh, 'utf8'), version = /^VERSION=(.*)$/m.exec(text)[1], runsc = path.join(lib, 'gvisor', version, 'runsc'), [, rate, burst] = /^RATE=(\d+) BURST=(\d+)$/m.exec(text);
     fs.mkdirSync(bin); fs.mkdirSync(path.dirname(runsc), { recursive: true }); fs.writeFileSync(runsc, '', { mode: 0o755 });
     fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\necho \'{"ghostfleet-space":{},"runc":{}}\'\n', { mode: 0o755 }); fs.writeFileSync(path.join(bin, 'systemctl'), `#!/bin/sh\n[ "$1" != is-failed ] || [ -e '${d}/fails' ]\n`, { mode: 0o755 });
-    const daemon = (r) => { const s = JSON.stringify({ runtimes: { 'ghostfleet-space': { path: runsc, runtimeArgs: ['--qdisc=tbf', `--qdisc-tbf-rate=${r}`, `--qdisc-tbf-burst=${burst}`] } } }); fs.writeFileSync(f, s); return s; };
+    const daemon = (r, files = ['--directfs=false', '--file-access-mounts=exclusive']) => { const s = JSON.stringify({ runtimes: { 'ghostfleet-space': { path: runsc, runtimeArgs: [...files, '--qdisc=tbf', `--qdisc-tbf-rate=${r}`, `--qdisc-tbf-burst=${burst}`] } } }); fs.writeFileSync(f, s); return s; };
     const status = (from = sh) => { const r = spawnSync('sh', [from, 'status'], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, NODE: process.execPath, GHOSTFLEET_DOCKER_CONFIG: f, GHOSTFLEET_GVISOR_DIR: path.join(lib, 'gvisor'), GHOSTFLEET_LIB: lib, GHOSTFLEET_SYSTEMD: d } }); return [r.status, r.stderr]; };
     const keep = path.join(lib, 'gvisor.sh'), was = daemon(rate);
     assert.deepEqual([status()[0], /is not this release's/.test(status()[1])], [3, true], 'a package from before the timer left no copy');
@@ -141,6 +141,7 @@ test('gvisor.sh status says no to what an older release left, so that the instal
     fs.writeFileSync(path.join(d, 'fails'), ''); assert.deepEqual([status()[0], /ghostfleet-end\.service fails/.test(status()[1])], [3, true], 'root\'s timer runs and what it runs fails'); fs.rmSync(path.join(d, 'fails'));
     const old = daemon(Number(rate) + 1); assert.equal(status()[0], 3, 'another speed in the file of Docker'); assert.equal(fs.readFileSync(f, 'utf8'), old, 'a look changes nothing');
     assert.notEqual(was, old);
+    daemon(rate, []); assert.equal(status()[0], 3, 'a line that leaves the folders in gVisor\'s own hands'); daemon(rate, ['--directfs=true']); assert.equal(status()[0], 3); daemon(rate); assert.equal(status()[0], 0);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 

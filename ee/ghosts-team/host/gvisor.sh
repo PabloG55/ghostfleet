@@ -13,6 +13,18 @@
 # upload sent 76 MB in a second and nothing in the next 25; a plain container settled at the limit).
 # So the queue holds a space well under the wall, and the wall is for a queue that is not there.
 #
+# NO FOLDER OF THE MACHINE IN gVisor'S OWN HANDS: --directfs=false. By default gVisor opens a space's files itself:
+# it holds the folders they are in (677 in one that had read 3000 files), from which it can open whatever else is
+# there, and has the right to pass over their owners. With this a second process of its own does that and hands over
+# single files, already open; gVisor holds no folder and has no such right. A published way out of gVisor went
+# through one of those folders; the release here has the repairs, but a way round one of them was reported too.
+#   It costs time where there are many files, and --file-access-mounts=exclusive wins most of that back: gVisor
+# remembers what it was told instead of asking again (8190 files put in place by npm: 6 s by default, 14 s without
+# the folders, 8 s with both). So nobody may change a space's files from outside while it runs: it goes on with what it
+# remembers, and what it then appends lands in the middle of the other's text (seen). And nobody does: the
+# provisioner does it before the first start, disk.sh with every space stopped. What a program writes is on the disk
+# at once all the same (seen: gVisor killed in the middle of it, and no line was lost).
+#
 # Docker reads a new runtime on a reload, so nothing that runs is restarted. Run as root.
 #
 # A SPACE WHOSE gVisor HANGS cannot be ended by Docker: gVisor's own `runsc kill` waits for ever and holds the
@@ -61,7 +73,7 @@ edit() {
     fs.writeFileSync(`${f}.tmp`, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o644 }); fs.renameSync(`${f}.tmp`, f);
     console.log("changed");' "$DAEMON" "$@"
 }
-line() { edit "$1" "$NAME" "$bin" --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST"; }
+line() { edit "$1" "$NAME" "$bin" --directfs=false --file-access-mounts=exclusive --qdisc=tbf "--qdisc-tbf-rate=$RATE" "--qdisc-tbf-burst=$BURST"; }
 known() { docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q "\"$NAME\""; }
 reload() {
   if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet docker 2>/dev/null; then systemctl reload docker

@@ -48,6 +48,32 @@ row "with no sandbox installed, no space starts" yes "$(docker run --rm --runtim
 DJ=/etc/docker/daemon.json; cp $DJ /tmp/daemon.before
 sh $SRC/host/gvisor.sh install || exit 1
 row "and with it, one does" gvisor "$(docker run --rm --runtime ghostfleet-space --network none --entrypoint sh "$ID" -c 'uname -r | grep -o gvisor')"
+# What gVisor's own process has of the machine, for a space that has just read some thousand files: folders held open,
+# from which it could open what else is there, and rights over files that are not its own.
+held() {
+  local c p f n=0; c=$(docker run -d --runtime ghostfleet-space --network none --entrypoint sh "$ID" -c 'find /usr -type f | head -3000 | xargs cat >/dev/null 2>&1; touch /tmp/read; sleep 60') || return
+  for _ in $(seq 120); do docker exec "$c" test -e /tmp/read 2>/dev/null && break; sleep 1; done
+  p=$(pgrep -f "^runsc-sandbox .*$c" | head -1)
+  if [ -n "$p" ]; then for f in /proc/$p/fd/*; do case "$(readlink "$f")" in /root/*) [ ! -d "$f" ] || n=$((n + 1)) ;; esac; done; echo "$n $(awk '/^CapEff/ {print $2}' "/proc/$p/status")"; fi
+  docker rm -f "$c" >/dev/null
+}
+row "gVisor itself holds no folder of the machine, and no rights" "0 0000000000000000" "$(held)"
+cp $DJ /tmp/daemon.line; sed -i 's/--directfs=false/--directfs=true/' $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
+redrow "gVisor itself holds no folder of the machine, and no rights" "0 0000000000000000" "$(held)"
+row "and gvisor.sh says no to a line without that" 3 "$(sh $SRC/host/gvisor.sh status >/dev/null 2>&1; echo $?)"
+# Root ends a space whose gVisor hangs with a SIGKILL. What a ghost had written by then has to be on the machine's disk:
+# a file that is closed, one that is still open, one written in its middle, none of them flushed.
+kept() {
+  local c p v; docker volume create gfk >/dev/null; v=$(docker volume inspect gfk --format '{{.Mountpoint}}')
+  c=$(docker run -d --runtime ghostfleet-space --network none -v gfk:/v --entrypoint node "$ID" -e 'const fs=require("fs"),c=require("crypto"),b=c.randomBytes(6e6);fs.writeFileSync("/v/closed",b);const o=fs.openSync("/v/open","w"),m=fs.openSync("/v/middle","w+");fs.writeSync(o,"open\n");fs.writeSync(m,"x".repeat(9000));fs.writeSync(m,Buffer.from("MIDDLE"),0,6,4096);console.log(c.createHash("sha256").update(b).digest("hex"));setInterval(()=>{},1e3)')
+  for _ in $(seq 1200); do [ -z "$(docker logs "$c" 2>/dev/null)" ] || break; sleep 0.05; done
+  p=$(pgrep -f "^runsc-sandbox .*$c" | head -1); [ -n "$p" ] && kill -9 "$p" && [ "$(docker logs "$c")" = "$(sha256sum "$v/closed" 2>/dev/null | cut -d' ' -f1)" ] && [ "$(cat "$v/open")" = open ] && [ "$(dd if="$v/middle" bs=1 skip=4096 count=6 2>/dev/null)" = MIDDLE ] && echo "all there" || echo "not there"
+  docker rm -f "$c" >/dev/null; docker volume rm gfk >/dev/null
+}
+cp /tmp/daemon.line $DJ; sed -i 's/"--directfs=false",/"--directfs=false", "--overlay2=all:memory",/' $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
+redrow "what a ghost wrote is on the disk when gVisor is killed" "all there" "$(kept 2>/dev/null)"
+cp /tmp/daemon.line $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
+row "what a ghost wrote is on the disk when gVisor is killed" "all there" "$(kept)"
 # Taken out again, on a real Docker, which keeps a runtime the file has only stopped naming.
 known() { docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space | sed 's/^0$/gone/; s/^1$/there/'; }
 cp $DJ /tmp/daemon.with; cp -a /usr/local/lib/ghostfleet/gvisor /tmp/gvisor.kept; cp /tmp/daemon.before $DJ; kill -HUP "$(cat /var/run/docker.pid)"; sleep 3
