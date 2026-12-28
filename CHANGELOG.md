@@ -790,6 +790,11 @@ number of pieces, every frame counts towards the rate, and a connection that is 
 install does it, and looks afterwards that the relay that runs is the one it brought: a file beside the relay's service
 can start another, and the old one would have gone on without a word. A file of yours there is named and left.
 
+**One terminal can no longer fill the memory of the server it is on.** A message comes in a limited number of pieces,
+one answer waits for a browser that reads none, and keys that come faster than tmux takes them wait at the browser.
+That is so for the terminals of `fleet-serve` and of a Team server, and for the live view of a ghost's browser. If
+other people sign in to your Team server, update it.
+
 **A relay can take computers without an invite, if its owner says so.** `relay-admin signup open` lets a computer join by
 itself, `close` ends it, and it is closed until then. Such computers have less than an invited one, share a part of the
 relay between them, and lose a place that no phone uses. For every computer: a home's IPv6 addresses count as one

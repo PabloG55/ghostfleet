@@ -446,6 +446,20 @@ try {
     is('a reader that answers but never reads: frames are dropped, and what waits unsent for it stays under the 2 MB budget and a frame', [true, true],
        [ss.dropped >= 10, ss.kb >= 0 && ss.kb <= 2048 + 1024]);
 
+    // What it asks for without end and never reads: pings, and input that is refused.
+    const deafTo = async (one, n, answer) => {
+      let took = 0;
+      await reader({ ack: false }, async (w) => {
+        w.sock.removeAllListeners('data'); w.sock.on('data', () => {}); w.pause(); const was = w.sock.bytesRead;   // counted, not read
+        await new Promise((r) => w.sock.write(Buffer.concat(Array(n).fill(one)), r));
+        w.sock.resume(); await sleep(1500); took = w.sock.bytesRead - was;
+      });
+      return [took > 0, took < n * answer / 2];
+    };
+    const raw = (op, s) => { const p = Buffer.from(s); return Buffer.concat([Buffer.from([0x80 | op, 0x80 | p.length, 0, 0, 0, 0]), p]); };
+    is('a reader that asks without end and never reads: one answer waits for it, not each of them, for pings and for refused input', [[true, true], [true, true]],
+       [await deafTo(raw(9, Buffer.alloc(125)), 320000, 127), await deafTo(raw(1, '{"t":"input","kind":"x"}'), 800000, 34)]);
+
     // ── two views of one ghost: the newer takes the one stream, and the older is told ────────
     // The engine casts to one connection, so the second view starves the first; before 4010 the
     // first kept its socket and its last picture and went on saying live.

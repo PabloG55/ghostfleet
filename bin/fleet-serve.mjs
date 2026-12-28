@@ -57,7 +57,7 @@ import * as A from '../lib/accounts.mjs';
 import * as X from '../lib/experimental.mjs';
 import * as PW from '../lib/pr-watch.mjs';
 import * as shots from '../lib/shots.mjs';
-import { wsAccept, wsFrame, FrameReader, OP, ControlClient } from '../lib/web-term.mjs';
+import { wsAccept, wsFrame, FrameReader, OP, ControlClient, newest, typeInto } from '../lib/web-term.mjs';
 import * as P from '../lib/peers.mjs';
 import * as RT from '../lib/reply-tickets.mjs';
 import { appendAudit, verifyAudit } from '../lib/audit.mjs';
@@ -7588,7 +7588,7 @@ function termBridge(sock, t, ip) {
       sock.once('drain', () => { try { cc.proc.stdout.resume(); } catch {} });
     }
   };
-  const ctl = (o) => write(OP.text, JSON.stringify(o));
+  const ctl = (o) => write(OP.text, JSON.stringify(o)), pong = newest(sock, (data) => write(OP.pong, data));
   const b = {
     client: t.client, project: t.project, session: t.session,
     end(code, why) {
@@ -7630,12 +7630,12 @@ function termBridge(sock, t, ip) {
     for (const m of reader.push(chunk)) {
       if (m.error) return b.end(m.code, m.error);
       if (m.op === OP.close) return b.end(1000, 'closed by the browser');
-      if (m.op === OP.ping) { write(OP.pong, m.data); continue; }
+      if (m.op === OP.ping) { pong(m.data); continue; }
       if (m.op === OP.pong) { lastPong = Date.now(); continue; }
       if (m.op === OP.binary) {
         // A KEYSTROKE, which is the only thing that counts as somebody being there.
         lastInput = Date.now(); bytesIn += m.data.length;
-        if (ready) cc.send(m.data);
+        if (ready) typeInto(cc, sock, m.data);
         continue;
       }
       let o = null;

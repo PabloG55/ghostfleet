@@ -159,6 +159,43 @@ test('terminal upgrade handles pipelined frames and closes malformed input', asy
   assert.ok(peer.messages.some(m => m.close === 1002));
 });
 
+// What one terminal can make the server hold has an end: a message is counted in pieces too, and of the answers that
+// nobody reads only the newest is kept.
+const attached = async (t, r) => {
+  const cookie = await r.login('member'), { body } = await open(r, cookie);
+  const peer = await connect({ port: r.port, cookie, ticket: body.ticket });
+  t.after(() => peer.socket?.destroy()); await ready(peer);
+  return peer;
+};
+const piece = (op, data, fin) => { const f = masked(op, Buffer.from(data)); if (!fin) f[0] &= 0x7f; return f; };
+
+test('terminal: a message in 1024 pieces is read, and one more ends that terminal', async t => {
+  const r = await rig(t), whole = await attached(t, r);
+  whole.socket.write(Buffer.concat([piece(2, 'in-', false), ...Array.from({ length: 1022 }, () => piece(0, '', false)), piece(0, 'pieces', true)]));
+  await whole.wait(({ output }) => output.includes('in-pieces'));
+  whole.socket.write(Buffer.concat([piece(2, '', false), ...Array.from({ length: 1024 }, () => piece(0, '', false))]));
+  await closed(whole);
+  assert.ok(whole.messages.some(m => m.close === 1008));
+});
+
+test('terminal: a browser that reads nothing has one answer waiting, not all of them', async t => {
+  const r = await rig(t), N = 320000;
+  for (const [op, name] of [[OP.ping, 'pings'], [OP.binary, 'the demo\'s echo']]) {
+    const { socket } = await attached(t, r), got = []; let n = 0;
+    socket.removeAllListeners('data'); socket.pause();
+    const data = Buffer.alloc(125), all = Array.from({ length: N }, (_, i) => { data.writeUInt32BE(i); return masked(op, data); });
+    await new Promise(taken => socket.write(Buffer.concat(all), taken));       // 41 MB, and the server took them all
+    const last = Buffer.alloc(4); last.writeUInt32BE(N - 1);
+    await new Promise((yes, no) => {
+      const timer = setTimeout(() => no(new Error(`${name}: the last one was never answered`)), 10000);
+      socket.on('data', chunk => { got.push(chunk); n += chunk.length;
+        if (Buffer.concat(got.slice(-2)).includes(last)) { clearTimeout(timer); yes(); } });
+      socket.resume();
+    });
+    assert.ok(n < N * 127 / 2, `${name}: ${n} bytes had waited for it`);
+  }
+});
+
 test('terminal rechecks project grants and forced password change at upgrade and while connected', async t => {
   const r = await rig(t), cookie = await r.login('member'), admin = await r.login('admin');
   const { body } = await open(r, cookie);

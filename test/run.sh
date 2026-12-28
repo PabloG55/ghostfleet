@@ -30965,7 +30965,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
       > "$WT/probe.out" 2> "$WT/probe.err"
     is "term-probe ran"                      "0"   "$?"
     is "...without complaining"              ""    "$(head -2 "$WT/probe.err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"          "yes" "$([ "$(grep -c "$US" "$WT/probe.out")" -ge 35 ] && echo yes || echo "no: $(grep -c . "$WT/probe.out") rows")"
+    is "...and produced its checks"          "yes" "$([ "$(grep -c "$US" "$WT/probe.out")" -ge 39 ] && echo yes || echo "no: $(grep -c . "$WT/probe.out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       case "$name" in ''|'#MARK') continue ;; esac
       is "$name" "$want" "$got"
