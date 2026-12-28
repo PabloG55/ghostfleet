@@ -2178,7 +2178,9 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   calls at most, on the calls the turn makes anyway; with more than 30 open, those with the
   least in common with it are left out, the oldest first, and stay open. A question closes
   only on words the message holds, and never on words about another pull request, project,
-  environment or date than it names. Its age closes nothing.
+  environment or date than it names, unless they answer it all the same ("no, move it to
+  Monday", "yes, merge it and then rebase #172"). Projects are known by their names in the
+  projects files. Its age closes nothing.
 - **Promises.** The same call lists commitments from the final message ("next I'll add the
   tests"), firm ones only: not offers that wait on the person, not "I'll keep doing X". Each
   becomes an item with `source: promise`, drawn separately on the band, and closed the same

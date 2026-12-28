@@ -1152,22 +1152,34 @@ async function isLinked($, dir) {
 // The registered project a checkout belongs to, as hooks/fleet-guard.sh registered_project
 // finds it: ~/.config/ghostfleet/projects and projects.<profile>, physical paths both sides.
 async function registeredProject($, gitroot) {
-  const dir = `${await $.env.get('HOME')}/.config/ghostfleet`
-  if (!(await $.fs.exists(dir))) return ''
-  const files = (await $.fs.list(dir)).map(f => f.name).filter(n => n === 'projects' || /^projects\.[A-Za-z0-9_-]+$/.test(n))
   const home = await $.env.get('HOME')
+  for (const [name, raw] of await projectRows($)) {
+    let root = raw.replace(/^~/, home).replace(/\/$/, '')
+    const phys = await guardRun($, ['/bin/sh', '-c', 'cd "$1" 2>/dev/null && pwd -P', 'sh', root])
+    if (phys.code === 0 && phys.out.trim()) root = phys.out.trim()
+    if (gitroot === root || gitroot.startsWith(`${root}/`)) return name
+  }
+  return ''
+}
+async function projectRows($) {
+  const dir = `${await $.env.get('HOME')}/.config/ghostfleet`
+  if (!(await $.fs.exists(dir))) return []
+  const files = (await $.fs.list(dir)).map(f => f.name).filter(n => n === 'projects' || /^projects\.[A-Za-z0-9_-]+$/.test(n))
+  const rows = []
   for (const f of files) {
     for (const line of (await $.fs.read(`${dir}/${f}`)).split('\n')) {
       if (/^\s*#/.test(line)) continue
       const [name, raw] = line.split('\t')
-      if (!name || !raw) continue
-      let root = raw.replace(/^~/, home).replace(/\/$/, '')
-      const phys = await guardRun($, ['/bin/sh', '-c', 'cd "$1" 2>/dev/null && pwd -P', 'sh', root])
-      if (phys.code === 0 && phys.out.trim()) root = phys.out.trim()
-      if (gitroot === root || gitroot.startsWith(`${root}/`)) return name
+      if (name && raw) rows.push([name, raw])
     }
   }
-  return ''
+  return rows
+}
+// The names alone, for telling an answer about another project (ledger.js aboutAnother). Files that
+// cannot be read are no names: the rest of that check still holds.
+async function projectNames($) {
+  const rows = await bounded($, projectRows($).catch(() => []), IO_MS, [])
+  return [...new Set(rows.map(([name]) => name.trim()).filter(Boolean))]
 }
 
 // The sessions whose <sock>.<child>.parent marker names `me`, and their branches.
@@ -2295,7 +2307,7 @@ async function judgeTurnOnce($, cfg, e, blocks, nowMs, generation, leadTurn) {
   const prior = mine > 0 ? answers[mine - 1] : null
   const spoke = (personSaid.get(e.turnId) || []).filter(m => m.said)
     .map(m => ({ said: m.said, at: m.at, before: m.before || (prior ? prior.blocks[prior.blocks.length - 1] || '' : '') }))
-  const person = spoke.length ? personView(cur, { messages: spoke, nowMs }) : null
+  const person = spoke.length ? personView(cur, { messages: spoke, projects: await projectNames($), nowMs }) : null
   // One that holds back no line (ledger.js captureForYou `added`) is paired only if a call is made anyway.
   if (!open.length && !back.length && (closedOwn || !promises) && !(relist && relist.items.length) && !asksPerson && !person) return  // nothing to judge: no call
   // The turns since the oldest open item was made, this one last: a request answered one
