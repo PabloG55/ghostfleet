@@ -64,6 +64,10 @@ come back between two `pasted_content` tags. Scrolling up a long conversation go
 conversation began, and no longer leaves out one of two messages from the same second. And a chat over a very long
 conversation opens faster: a read of one of 1.8 GB took 1.4 seconds and takes 0.2.
 
+**The chat works on Debian 12, and in a person's space on a server.** Both have jq 1.6, which refused the program
+that reads a conversation, so no chat showed a single message there, and a corner of the page said "did not return
+JSON". The reader no longer uses a name that jq 1.6 keeps for itself.
+
 What you say to a session mid-turn now counts in three other places that read only what starts a turn. A ghost learns
 from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
 open item you answered that way. And a session that changes agent takes those messages over with it.

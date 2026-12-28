@@ -5766,6 +5766,14 @@ if command -v jq >/dev/null 2>&1; then
   # because a PR's affected plan does not run this sweep for a new file. A comment may name the form.
   is "no jq 1.8-only ')?.field' in shell code"        "" \
      "$(git -C "$ROOT" grep -nE '\)\?\.[A-Za-z_]' -- bin hooks lib scripts ':!*.mjs' ':!*.js' ':!*.swift' ':!*.cs' 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*#' || true)"
+  # AND A NAME THAT jq 1.6 HAS FOR ITSELF. `... as $end` is a name since jq 1.7; 1.6 (Debian 12, and so the
+  # image of a person's space) refuses the whole program. The reader above had one: there, no conversation
+  # was ever shown, and every machine that ran these rows had a newer jq. So the programs are looked at, and
+  # not only run. The second row is the same look at a line that has one, or the first proves nothing.
+  jqnames='(as |--(arg|argjson|slurpfile|rawfile) +)\$?(__loc__|and|as|catch|def|elif|else|end|foreach|if|import|include|label|module|or|reduce|then|try)([^A-Za-z0-9_]|$)'
+  is "no name in a jq program is one of jq's own words" "" \
+     "$(git -C "$ROOT" grep -nE "$jqnames" -- bin hooks lib mcp scripts install.sh ee ':!*.md' 2>/dev/null | grep -E 'as \$|--(arg|argjson|slurpfile|rawfile) ' | grep -vE ':[0-9]+:[[:space:]]*(#|//)' || true)"
+  is "...and such a name is seen" "3" "$(grep -cE "$jqnames" <<< "$(printf '%s\n' '| length as $end' 'jq --arg end 1' '. as $if | .' '. as $ending | .')")"
   rm -rf "${MR:?}"
 else
   skip "the phone's chat shows only what the owner wrote" "jq missing"

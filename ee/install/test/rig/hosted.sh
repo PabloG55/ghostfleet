@@ -69,6 +69,19 @@ lives() {
   docker exec "$c" sh -c 'echo "of Luz" > "$HOME/kept.txt"'; is "somebody lives there, with a file" "of Luz" "$(docker exec "$c" sh -c 'cat "$HOME/kept.txt"')"
 }
 file() { cat "$(docker volume inspect "$vol" --format '{{.Mountpoint}}')/kept.txt" 2>&1; }
+# What a ghost says reaches its person only through the space's own tools (its jq, its shell), and a real answer needs an
+# account with Claude, so nothing here ever had one: a space went out that could not read any. So a conversation is put
+# in one, a question and its answer, and read there as the page does.
+reads() {
+  is "a conversation is read in the space, question and answer" "user: what time is it / assistant: three" "$(docker exec -i "$1" sh <<'IN' 2>&1 | node -e 'let s = ""; process.stdin.on("data", (x) => { s += x; }).on("end", () => { try { console.log(JSON.parse(s).messages.map((m) => `${m.role}: ${m.text}`).join(" / ")); } catch { console.log(s.trim().slice(0, 200) || "nothing"); } })'
+d=$(mktemp -d); t=$d/said.jsonl
+echo '{"type":"user","timestamp":"2026-01-01T10:00:00.000Z","message":{"role":"user","content":"what time is it"}}' > "$t"
+echo '{"type":"assistant","timestamp":"2026-01-01T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"three"}],"stop_reason":"end_turn"}}' >> "$t"
+echo '{"session_id":"rig-1","sock":"cf-rig","slot":"said","transcript":"'"$t"'","ts":1}' > "$d/rig-1.json"
+CLAUDE_FLEET_DIR=$d /opt/ghostfleet/bin/fleet-read -s cf-rig --json said; rm -rf "$d"
+IN
+)"
+}
 account() { node -p 'JSON.parse(require("fs").readFileSync("/var/lib/ghostfleet/team/real/users.json")).users.filter((u) => u.name === "Luz" && !u.disabled).length'; }
 # A relay put in by hand between two releases: a folder beside the releases, and a file beside the unit that
 # starts it from there. This package's relay stands for it, or GFI_RIG_RELAY's own folder and script do.
@@ -284,6 +297,7 @@ in)
   c="$(docker ps --format '{{.Names}}' | grep '^gfc-' | head -1)"
   docker inspect "$c" --format '  | {{.Name}} runtime={{.HostConfig.Runtime}} readonly={{.HostConfig.ReadonlyRootfs}} memory={{.HostConfig.Memory}} network={{.HostConfig.NetworkMode}}'
   is "it runs in the sandbox" ghostfleet-space "$(docker inspect "$c" --format '{{.HostConfig.Runtime}}')"
+  reads "$c"
   is "it may be silent for ten minutes, and nothing here says that this is a test rig" "$TEN" "$(patience)"
   # The provisioner's own lines, held by this kernel and not only written down: beside each address, the same
   # try from outside the unit, so that a closed one is known to be closed by it.
