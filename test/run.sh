@@ -36678,6 +36678,51 @@ else
 fi
 unset CLAUDE_FLEET_WAKE_GRACE
 
+# ── who listens, on a machine with neither ss nor lsof (lib/ports.mjs) ────────
+# A slim Debian has neither, and there the scan saw nothing at all: no port in Details, and a stop
+# refused as something never seen. /proc answers instead. A made-up tree, so a Mac asks it too; the
+# group after this one, which was skipped on exactly that machine, runs on the real one.
+group "ports: with neither ss nor lsof, /proc says who listens"
+if command -v node >/dev/null 2>&1; then
+  PF="$(cd "$(mktemp -d "$TEST_RUNS.$$.proc.XXXXXX")" && pwd -P)"
+  mkdir -p "$PF/proc/net" "$PF/proc/4242/fd" "$PF/proc/4343" "$PF/fleet"
+  # Two listeners of pid 4242 on one port, v4 and v6; a connection of its own to somewhere, which is
+  # no listener; and one on every address that no process we can read holds.
+  pfh='  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
+  printf '%s\n' "$pfh" \
+    '   0: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5151 1 0 100 0 0 10 0' \
+    '   1: 0100007F:C001 0100007F:1435 01 00000000:00000000 00:00000000 00000000  1000        0 5152 1 0 20 4 0 10 -1' \
+    '   2: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5153 1 0 100 0 0 10 0' > "$PF/proc/net/tcp"
+  printf '%s\n' "$pfh" \
+    '   0: 00000000000000000000000001000000:1435 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5154 1 0 100 0 0 10 0' > "$PF/proc/net/tcp6"
+  for l in 19:5151 20:5152 21:5154 22:5151; do ln -s "socket:[${l#*:}]" "$PF/proc/4242/fd/${l%:*}"; done
+  pfq() { PF="$PF" PF_LIB="$ROOT/lib/ports.mjs" node --input-type=module -e '
+    const P = await import(process.env.PF_LIB), root = process.env.PF + "/proc";
+    const none = Object.assign(() => ({ missing: true, out: "", err: "", status: null }), { has: () => false });
+    const say = (x) => console.log(JSON.stringify(x));
+    '"$1" 2>&1; }
+  is "a listener is found with its pid and both its addresses, once" '["proc",[[4242,5173,"127.0.0.1 ::1"]]]' \
+     "$(pfq 'const L = P.listeners(none, "linux", root); say([L.source, L.rows.map(r => [r.pid, r.port, r.addrs.sort().join(" ")])]);')"
+  is "...and one no process of ours holds is somebody else's, not nobody's" '[8080]' \
+     "$(pfq 'say(P.listeners(none, "linux", root).foreign);')"
+  is "...a stop of it is refused as that" '["refused","foreign"]' \
+     "$(pfq 'const r = P.stop({ dir: process.env.PF + "/fleet", want: { port: 8080 }, platform: "linux", list: [], env: { ...process.env, HOME: process.env.PF, CLAUDE_FLEET_PROC: root } }); say([r.result, r.code]);')"
+  is "...and a port nobody listens on is still gone" '["refused","gone"]' \
+     "$(pfq 'const r = P.stop({ dir: process.env.PF + "/fleet", want: { port: 8081 }, platform: "linux", list: [], env: { ...process.env, HOME: process.env.PF, CLAUDE_FLEET_PROC: root } }); say([r.result, r.code]);')"
+  is "a /proc that cannot be read is no answer, and never an empty one" '["missing",0,null]' \
+     "$(pfq 'const L = P.listeners(none, "linux", root + "/no"); say([L.source, L.rows.length, P.procListening("127.0.0.1", 5173, root + "/no")]);')"
+  if [ -r /proc/net/tcp ]; then
+    is "this machine's own /proc finds a listener of ours" 'true' \
+       "$(pfq 'const s = (await import("node:net")).createServer().listen(0, "127.0.0.1", () => { const p = s.address().port;
+          say(P.listeners(none, "linux").rows.some(r => r.pid === process.pid && r.port === p)); process.exit(0); });')"
+  else
+    na "this machine's own /proc finds a listener of ours" "no /proc here"
+  fi
+  rm -rf "${PF:?}"
+else
+  skip "ports: with neither ss nor lsof, /proc says who listens" "node missing"
+fi
+
 # ── what a session left listening, and how it was tied to it (lib/ports.mjs) ──
 # Two profiles, as the group above: `toolbox` is the personal profile's and every scan here runs
 # as that profile; `acme-api` is the work profile's. Real throwaway node listeners on ports the
@@ -36693,7 +36738,7 @@ unset CLAUDE_FLEET_WAKE_GRACE
 # docker and a local image already are (--init --cpus 3), and no simulator is ever booted.
 group "ports: a leftover is tied to its session, and only to this profile's"
 if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1 \
-   && { command -v lsof >/dev/null 2>&1 || command -v ss >/dev/null 2>&1; }; then
+   && { command -v lsof >/dev/null 2>&1 || command -v ss >/dev/null 2>&1 || [ -r /proc/net/tcp ]; }; then
   PT="$(cd "$(mktemp -d "$TEST_RUNS.$$.ports.XXXXXX")" && pwd -P)"
   PTH="$PT/home"; PTW="$PTH/.claude"; PTP="$PTH/.claude-personal"
   mkdir -p "$PTW/fleet" "$PTP/fleet" "$PTH/.config/ghostfleet" "$PT/bin" "$PT/elsewhere" "$PT/acme-api"
@@ -36982,7 +37027,7 @@ SH
   for p in "$PTP1" "$PTP2" "$PTP3" "$PTP4" "$PTP5" "$PTP6" "$PTP7" "$PTP8" "$PTS1" "$PTS2" "$PTS3" "$PTS4" "$PTS5"; do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && ptleft="$ptleft :$p"; done
   is "ports: nothing this group started is still listening" "" "$ptleft"
 else
-  skip "ports: a leftover is tied to its session" "tmux, jq, node, git or lsof/ss missing"
+  skip "ports: a leftover is tied to its session" "tmux, jq, node or git missing, or none of lsof, ss and /proc"
 fi
 
 # ── 4a10c10. a session sleeps, and comes back ────────────────────────────────

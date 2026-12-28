@@ -15,7 +15,7 @@
 #                                    it running. Never another profile's, never the work
 #                                    profile's, never one not tied to a session or project.
 #
-# Listing is read only. It lists TCP listeners (lsof on macOS, ss on Linux), docker containers
+# Listing is read only. It lists TCP listeners (lsof on macOS, ss or /proc on Linux), docker containers
 # and booted simulators, and names a session only when a parent process, a working directory, a
 # compose label, a bind mount or a process that names the device says so. Everything else is
 # "not tied to a session". Another profile's sessions are counted, never listed: run it from
