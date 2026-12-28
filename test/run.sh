@@ -26868,6 +26868,10 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_nudged() { grep -c 'A worker finished' "$BW/sent.log" 2>/dev/null || true; }
   bw_turn()   { jq -r '.turn // ""' "$BW/fleet/bw-toolbox.json" 2>/dev/null; }
   bw_reset()  { : > "$BW/sent.log"; rm -f "$BW/fleet/cfbgw.notify.stamp"; }
+  # A wake is a process of its own and ends after the Stop that began it. One that is still on its way when
+  # the log is emptied is read as the next row's: "0:1" where the wake names its job, on a runner that was slow.
+  # So a DONE that wakes is followed by this. Those right after it are then inside the window, and wake nobody.
+  bw_woken()  { wait_for 5 "the wake of a DONE" '[ "$(bw_nudged)" -ge 1 ] && [ -s "$BW/fleet/cfbgw.notify.stamp" ]' || true; }
   # Somebody has this file open: asked beside the hook, never through it.
   bw_held() {
     local l
@@ -26914,6 +26918,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   printf 'x\n' > "$BW/toolbox/f"; git -C "$BW/toolbox" commit -qam work 2>/dev/null
   bwfire Stop
   is "a DONE after a commit is a row of its own"               "$(( n0 + 1 ))" "$(bw_rows)"
+  bw_woken
   # a PR verb in the turn,
   printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"gh pr create --base staging --fill"}}]}}' >> "$T"
   bwfire Stop
@@ -26957,6 +26962,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_noproc "$BW/proc"
   is "no lsof: one that only reads the file is not"            "done"    "$(bw_last)"
   is "...and that DONE has no doubt in it"                     "0"       "$(grep -c 'may still be running' <<< "$(bw_lastd)" || true)"
+  bw_woken
   # The lead is told what is not known, in the row and in the wake: "finished" would be a guess.
   rm -f "$BW/fleet/bw-toolbox.donemark"; bw_reset
   bw_noproc "$BW/no-such-proc"
@@ -26983,6 +26989,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   bw_reset
   bwfire Stop
   is "a job left from an earlier task does not hold the DONE"  "done"    "$(bw_last)"
+  bw_woken
   # The key quoted inside a command is JSON-escaped, so grepping for it is not a job.
   bwfire UserPromptSubmit "find where the key is read"
   # It names the live job's file too, so a matcher that ignored the escaping would count it.
