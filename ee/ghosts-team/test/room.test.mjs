@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { roomTick, logTick, memTick, toEnd, memWait, heldFile, HELD, OUT, MEM_OUT } from '../space/room.mjs';
 import { spaceRoom, roomWords, roomNote, lineOf, MB } from '../../../lib/space-room.mjs';
 import * as C from '../../../lib/ghost-capacity.mjs';
-import { installWords, notStarted } from '../../../lib/ghost-browser.mjs';
+import { installWords, notStarted, startMs } from '../../../lib/ghost-browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const scratch = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-room-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
@@ -86,6 +86,11 @@ test('a browser that is missing or does not start in a space is not something th
   const e = new Error('no chrome: spawn ENOMEM');
   assert.match(notStarted(e, true), /^the browser did not start: no chrome: spawn ENOMEM\. This space may be out of memory/);
   assert.equal(notStarted(e, false), 'the browser did not start: no chrome: spawn ENOMEM');
+  // Memory is named where it is short, and nowhere else: a slow start is not a reason to end one's work.
+  const slow = new Error('it took too long, no answer in 75s');
+  assert.match(notStarted(slow, true), /^the browser did not start: it took too long, no answer in 75s\. Try once more\. If it still does not start, tell the person/);
+  assert.match(notStarted(slow, true, true), /This space may be out of memory/); assert.doesNotMatch(notStarted(slow, false, true), /memory|space/);
+  assert.deepEqual([startMs(true), startMs(false)], [75000, 30000]);
 });
 
 test('a space reads its memory as its own where the cgroups say nothing, and four ghosts fit where one did', (t) => {
