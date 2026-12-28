@@ -43,7 +43,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   const real = Date.now;
   let skew = 0;
   Date.now = () => real() + skew;
-  const { post, reconcile, settle, outbox, wasNote, fill } = await import(pathToFileURL(path.join(WEB, 'ui', 'outbox.js')));
+  const { post, reconcile, settle, outbox, wasNote, fill, lookFor } = await import(pathToFileURL(path.join(WEB, 'ui', 'outbox.js')));
   const s = () => Math.floor(Date.now() / 1000);
   let n = 0;
   const box = () => `acme-api/unit-${++n}`;
@@ -109,6 +109,32 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     draw(k3, page); skew += 15e3;
     is('taken out of the queue from another place, it does not stay for two minutes', [], draw(k3, page).words);
   }
+  // THE PAGE BEGINS AFTER IT: a phone put away comes back to the newest twenty of an hour's work. `said` is the whole
+  // conversation, read as the server gives it and looked through by the client's own way (sent.js).
+  const { arrivedAt } = await import(pathToFileURL(path.join(WEB, 'ui', 'sent.js')));
+  const steps = (t, n) => Array.from({ length: n }, (_, i) => ai(t + i, `step ${t + i}`));
+  const talk = (said) => ({ said, asked: 0, down: false,
+    page(limit = 20, before = null) { const all = this.said.filter(m => before === null || m.ts < Number(before)), messages = all.slice(-limit); return { messages, next_before: all.length > limit ? String(messages[0].ts) : null }; },
+    async open(key) {
+      const once = () => { const p = this.page(), r = reconcile(key, keyed(p.messages), [], true, !!p.next_before); settle(key, r.confirmed); return r; };
+      const find = (it) => { this.asked++; return arrivedAt({ session: async (_p, _s, at, { limit }) => { if (this.down) throw new Error('no line'); return this.page(limit, at); } }, 'acme-api', 'api-fix', it.message, it); };
+      const r = once(); if (lookFor && r.look.length) { const looked = lookFor(key, r.look, find); if (this.down) await Promise.race([looked, sleep(50)]); else await looked; }
+      return [r.waiting.map(i => i.message), once().waiting.map(i => i.message)];
+    } });
+  {
+    const key = box(), t = s(), c = talk(steps(t - 30, 30));
+    await send(key, 'also this', c.page()); c.said.push(...steps(t, 5), me(t + 65, 'also this'), ...steps(t + 66, 60)); skew += 3600e3;
+    is('read while the phone was away and further up than its page: not under what was said since, nor while it is looked for', [[], []], await c.open(key));
+    is('...and it is let go', [1, 0], [c.asked, outbox(key).length]);
+    const k2 = box(), t2 = s(), d = talk(steps(t2 - 30, 30)); await send(k2, 'also this', d.page()); d.said.push(...steps(t2, 40));
+    is('not read yet, it still waits, last, and is looked for once', [['also this'], ['also this'], 1], [(await d.open(k2))[1], (await d.open(k2))[0], d.asked]);
+    const k3 = box(), t3 = s(), e = talk(steps(t3 - 30, 30)); await send(k3, 'go on', e.page()); await send(k3, 'go on', e.page()); e.said.push(me(t3 + 3, 'go on'), ...steps(t3 + 4, 60));
+    is('the same words sent twice and read once: one still waits', [['go on'], 1], [(await e.open(k3))[1], outbox(k3).length]);
+    const k4 = box(), t4 = s(), f = talk(steps(t4 - 30, 30)); await send(k4, 'also this', f.page()); f.said.push(...steps(t4, 60)); f.down = true;
+    is('a look that fails draws it nowhere and keeps it', [[], [], 1], [...(await f.open(k4)), outbox(k4).length]);
+    const k5 = box(), t5 = s(), g = talk(steps(t5 - 30, 30)); await post(k5, { message: 'not sent', page: g.page() }, async () => null).done; g.said.push(...steps(t5, 60)); skew += 3600e3;
+    is('one that never left stays where it is, and is not looked for', [['not sent'], ['not sent'], 0], [...(await g.open(k5)), g.asked]);
+  }
   Date.now = real;
 }
 
@@ -131,7 +157,7 @@ const typed = (text) => line({ type: 'user', origin: { kind: 'human' }, message:
 const paste = (text) => (text.split('\n').length > 4 ? `<pasted_content id="p1">\n${text}\n</pasted_content id="p1">` : text);
 const readMidTurn = (m) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: paste(m.text), commandMode: 'prompt', humanTurn: true, origin: { kind: 'human' }, timestamp: iso(m.at) }, timestamp: iso(m.at) });
 
-const st = { sent: [], queue: [], status: 'working', queues: false };
+const st = { sent: [], queue: [], status: 'working', queues: false, away: false };
 const card = (name, status) => ({ name, label: null, status, folder: name, branch: 'main', agent: 'claude', pr: null, msg: '', age: 60, attached: false, sched: null, limit_at: null, lead: name === 'master', exited: false, parent: null, workers: null, sub_head: false });
 const cards = () => [card('master', 'ready'), card('api-fix', st.status)];
 const read = (q) => new Promise((done) => execFile(READER, ['-s', 'cf-scratch', 'api-fix', '--json', '--limit', q('limit') || '20', ...(q('before') ? ['--before', q('before')] : [])],
@@ -157,6 +183,7 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/waiting') return json(200, { ok: true, items: [], away: [] });
   if (p === '/api/voice') return json(200, { ok: true, voice: { ready: false, why: null, fix: null }, speak: { ready: false, why: null, fix: null }, machine: 'laptop' });
   if (p === '/api/pane') return json(200, { ok: true, project: 'acme-api', session: q('session'), scrollback: 0, at: now(), pane: '', prompt: null });
+  if (p === '/api/session' && st.away) return json(503, { ok: false, text: 'the phone is away' });
   if (p === '/api/session') { const page = await read(q); return page ? json(200, { ...page, ...(q('before') ? {} : { queue: st.queue.slice() }) }) : json(502, { ok: false, text: 'the reader did not answer' }); }
   if (p === '/api/verb') {
     let raw = '';
@@ -264,6 +291,24 @@ try {
   await says('Tagging.');
   is('...and one the queue lets go before it is written down is not gone', [[1, 1], true], [await seen('five'), await same('and tag it')]);
   is('...and both are in their place', [...DONE, 'ai: Lint is clean.', 'me: then the release notes', 'me: and tag it', 'ai: Tagging.'], await drawn());
+
+  // THE PHONE IS PUT AWAY while the session works, and what was sent is read, a conversation is made shorter and
+  // thirty more things are said before it is back.
+  st.queues = false; call('c6', 'pnpm release --dry-run');
+  const six = await send('six', 'say when the notes', 'say when the notes are up');
+  st.away = true; await sleep(300); result('c6'); readMidTurn(six); note('The notes are up.');
+  line({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', timestamp: iso(now()) });
+  // Two minutes a step.
+  for (let i = 1; i <= 30; i++) wrote([{ type: 'text', text: `Release step ${i}.` }], { t: six.at + i * 120 });
+  wrote([{ type: 'text', text: 'Nearly there.' }], { t: six.at + 3660 });
+  await b.evaluate(() => { window.__skew += 3700e3; }); st.away = false;
+  await says('Nearly there.'); await sleep(2600);
+  is('back after an hour, the last thing in the chat is the last thing said, and not what was sent before it', 'ai: Nearly there.', (await drawn()).at(-1));
+  const times = () => b.evaluate(() => [...document.querySelectorAll('.chat .msg')].filter(m => m.querySelector('.bubble').textContent.includes('say when the notes')).length);
+  is('...where it is not drawn at all', 0, await times());
+  await picture('back');
+  for (let i = 0; i < 6 && !(await times()); i++) { await b.evaluate(() => { const c = document.querySelector('.chat'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); }); await sleep(900); }
+  is('...and it is in its place, once, for who goes up to it', [1, true], [await times(), await b.evaluate(() => { const all = [...document.querySelectorAll('.chat .msg')].map(m => m.querySelector('.bubble').textContent); return all.findIndex(x => x.includes('say when the notes')) < all.findIndex(x => x.includes('The notes are up')); })]);
 } catch (e) {
   if (/no chrome/i.test(String(e && e.message))) console.log('#SKIP' + US + 'a message sent mid-turn, in the page' + US + 'no chrome to look in');
   else is('the page: ran', 'yes', `no: ${String((e && e.stack) || e).split('\n').slice(0, 3).join(' ')}`);

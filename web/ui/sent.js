@@ -16,8 +16,9 @@ export const SKEW_S = 30;  // this device's clock against the server's, for a `s
 
 // When these words arrived there, by the server's clock, or 0. `since` is the earliest they can have; `seen` and
 // `seenQ` are what was there before them, as outbox.js keeps it, so that the same words said earlier are not taken for
-// these. `bare` takes off what was put around them on the way.
-export async function arrivedAt(fleet, project, session, words, { since, seen = [], seenQ = [] }, bare = (s) => s) {
+// these. `bare` takes off what was put around them on the way. `skip` is how many of the same words since then are
+// known to be other messages, and with `queue` false what still waits its turn is no answer.
+export async function arrivedAt(fleet, project, session, words, { since, seen = [], seenQ = [], skip = 0, queue = true }, bare = (s) => s) {
   const want = plain(words);
   const is = (text, at, had) => at >= since && plain(bare(text)) === want && !had.includes(`${at}:${plain(text)}`);
   const tooFar = () => Object.assign(new Error(t('look.tooFar')), { status: 200 });
@@ -26,9 +27,11 @@ export async function arrivedAt(fleet, project, session, words, { since, seen = 
     const said = page.messages || [];
     // A page mark that is no longer in what the server reads is answered with the newest page, over and over.
     if (before != null && (!said.length || said[said.length - 1].ts > Number(before))) throw tooFar();
-    const hit = said.find(m => m.role === 'user' && is(m.text, Number(m.ts) || 0, seen));
-    if (hit) return Number(hit.ts);
-    const queued = before == null && (page.queued || page.queue || []).find(q => is(q.text, Number(q.at) || 0, seenQ));
+    const hits = said.filter(m => m.role === 'user' && is(m.text, Number(m.ts) || 0, seen));
+    if (hits.length > skip) return Number(hits[skip].ts);
+    // Those of a page's first second are on the page before it too, and counted there.
+    skip -= hits.filter(m => m.ts !== said[0].ts).length;
+    const queued = queue && before == null && (page.queued || page.queue || []).find(q => is(q.text, Number(q.at) || 0, seenQ));
     if (queued) return Number(queued.at);
     if (!said.length || said[0].ts < since) return 0;
     if (!page.next_before) {

@@ -17,7 +17,7 @@ import { useReading, toggleRead, stopRead, useSpeakMode } from './chatvoice.js';
 import { draftKey, draftText, draftFiles, lostFiles, keepDraft, seenLost, sentDraft } from './drafts.js';
 import { useWake, ASLEEP_FAILED } from './wake.jsx';
 import { arrivedAt, lookFailed } from './sent.js';
-import { outbox, onOutbox, post, retry, reconcile, settle, fill, discard, wasNote } from './outbox.js';
+import { outbox, onOutbox, post, retry, reconcile, lookFor, settle, fill, discard, wasNote } from './outbox.js';
 import { hearNote } from './voice.js';
 import { useVoiceNote, keepNoteAudio, noteAudio, forgetNoteAudio, mmss } from './voicenote.jsx';
 import { SwitchAgent } from './switch.jsx';
@@ -424,7 +424,7 @@ function dropKeyboard(e) {
 // `onReply(message, k, who)` starts a reply to one message (SessionView's strip; reply.js): `k` is
 // its row, `who` the name it is drawn under.
 function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent = 0, box: boxKey, loading = false, thinking = false, busy = false, onRetry, onView,
-               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null, openAt = null, onOpened = null }) {
+               speaker = null, prelude = null, simple = false, cards = null, hideMsg = null, eventOf = null, onSteps = null, onReply = null, openAt = null, onOpened = null, find = null }) {
   const author = useSlot('author');
   const reading = useReading();
   const ref = useRef(null);
@@ -474,8 +474,8 @@ function Chat({ scope, page, queued, older, onOlder, onRetryOlder, onStep, sent 
   // Every message is matched against what the owner sent (the outbox, outbox.js); only the ones
   // drawn are `rows`.
   const all = keyed(msgs);
-  const { waiting, confirmed, alias, over } = reconcile(boxKey, all, queued, busy);
-  useLayoutEffect(() => { settle(boxKey, confirmed); });
+  const { waiting, confirmed, alias, over, look } = reconcile(boxKey, all, queued, busy, !!page.next_before);
+  useLayoutEffect(() => { settle(boxKey, confirmed); if (look.length && find) lookFor(boxKey, look, find); });
   // Where the server's copy confirmed a message of ours, it keeps that message's key.
   const keyOf = (k) => alias.get(k) || k;
   const enterOf = (k) => { const id = alias.get(k); return id && Date.now() - parseInt(id.slice(1, -4), 36) < ENTER_MS ? ' enter' : ''; };
@@ -1746,7 +1746,8 @@ export function SessionView({ project, name, card, waiting = false, onChanged, o
         ? (!tr.page && !pending.length && !prelude ? <ChatLoading load={tr.load} />
             : <Chat scope={scope} page={tr.page || NO_PAGE} loading={!tr.page} queued={tr.page?.queued || []} older={tr.older} onOlder={tr.loadOlder}
                     onRetryOlder={tr.retryOlder} onStep={onStep} sent={sends} box={dkey} thinking={thinking} busy={['working', 'starting', 'need-you'].includes(st)} onRetry={resend} onView={setViewing}
-                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} openAt={openAt} onOpened={onOpened} />)
+                    speaker={speaker} prelude={prelude} simple={simple} cards={cards} hideMsg={hideMsg} eventOf={eventOf} onSteps={setStepsOpen} onReply={pickReply} openAt={openAt} onOpened={onOpened}
+                    find={(it) => arrivedAt(fleet, project, name, it.message, it)} />)
         : <Terminal pane={pane.data?.pane ?? null} />}
 
       {/* The composer is the agent's; a Terminal or Editor tab has the keyboard to itself. */}
