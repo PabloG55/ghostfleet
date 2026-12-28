@@ -179,8 +179,8 @@ is('...it stays asleep: the marker is kept and nothing runs under its name', 'tr
 // ── the client half: the phone's own pages, through the pairing ─────────────────────────
 // The real client in headless Chrome, on the machine the phone talks to (local trust on, so no
 // passkey ceremony stands between the tap and the verb), opened on the vm's project.
-let launch = null;
-try { ({ launch } = await import(pathToFileURL(path.join(SRC, 'lib', 'browser.mjs')).href)); } catch {}
+let launch = null, bypassWorker = null;
+try { ({ launch, bypassWorker } = await import(pathToFileURL(path.join(SRC, 'lib', 'browser.mjs')).href)); } catch {}
 if (process.env.WAKE_CHECK_NO_BROWSER || !launch) {
   rows.push(`#SKIP${US}the phone waking an asleep session through the pairing${US}${launch ? 'WAKE_CHECK_NO_BROWSER' : 'no lib/browser.mjs'}`);
   await finish(0);
@@ -235,8 +235,7 @@ const press = (word) => browser.evaluate((w) => { [...document.querySelectorAll(
   .find(b => b.getAttribute('aria-label') === w || b.textContent.trim() === w)?.click(); }, word);
 try {
   browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
-  await browser.call('Network.enable');
-  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
 
   // A tap on the asleep card wakes it, says so while the wake is out, and opens it once it is up.
   asleep();

@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -43,7 +43,7 @@ const srv = await serveDir(WEB);
 let browser;
 try {
   browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
   // The sheet's own entrance is a slide; a frame of it half in is not what a person sees for long.
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `

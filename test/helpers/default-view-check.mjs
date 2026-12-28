@@ -20,7 +20,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { request } from './serve-client.mjs';
 import { serveUp, stopChild } from './serve-up.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -83,7 +83,7 @@ try {
   try { b = await launch({ width: 1280, height: 800, scale: 1, mobile: false }); }
   catch (e) { if (!/no chrome/i.test(String(e?.message))) throw e; rows.push(`#SKIP${US}the default view in a browser${US}no chrome`); }
   if (b) {
-    await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassWorker(b);
     const ev = (fn, ...a) => b.evaluate(fn, ...a);
     const until = async (fn, ms = 10000, ...a) => { const end = Date.now() + ms; for (;;) { const v = await ev(fn, ...a).catch(() => null); if (v || Date.now() > end) return v; await sleep(80); } };
     const shot = async (name) => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); await sleep(500); const r = await b.call('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64')); };

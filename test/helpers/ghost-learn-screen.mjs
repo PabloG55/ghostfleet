@@ -14,7 +14,7 @@
 import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -44,7 +44,7 @@ const srv = await serveDir(WEB);
 let b = null;
 try {
   b = await launch({ width: 390, height: 844, scale: 1, mobile: true });
-  await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(b);
   await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: STUB });
   const errors = [];

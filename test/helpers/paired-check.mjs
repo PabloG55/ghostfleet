@@ -23,7 +23,7 @@
 // of the machine's own label (lib/peers.mjs keyFor). The address is the app's, not the reader's:
 // a remote project is drawn as its name and its machine, never as `acme-api@vm`, and this machine
 // has projects of the same names, which is what the address is for.
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,8 +49,7 @@ try {
     if (/no chrome/i.test(String(e && e.message))) { skipGroup('the paired client', 'no chrome to look in'); done(0); }
     throw e;
   }
-  await b.call('Network.enable');
-  await b.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(b);
   // These navigation scenarios start with no assistant approval covering the controls. The
   // wrapper also counts the reads that are out (window.__out), which a press waits on (below).
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `

@@ -28,7 +28,7 @@
 import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import { promptSummary } from '../../lib/permission-dialog.mjs';
 import en from '../../web/ui/words/en.js';
@@ -204,7 +204,7 @@ try {
     // (window.__verb), as the server answers when the start ended on the question.
     b.onEvent((m, p) => { if (m === 'Fetch.requestPaused') b.call('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/javascript' }],
       body: Buffer.from(API).toString('base64') }).catch(() => {}); });
-    await b.call('Network.enable'); await b.call('Network.setBypassServiceWorker', { bypass: true }); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
+    await bypassWorker(b); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
     await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api.js*' }] });
     for (const lang of ['en', 'es']) {
       const W = lang === 'es' ? es : en, n = `${w} ${lang}, a new ghost`;

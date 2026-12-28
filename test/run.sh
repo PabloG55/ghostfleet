@@ -15418,6 +15418,47 @@ else
   skip "a stalled browser" "node missing"
 fi
 
+# ── a check that goes round the service worker really does ────────────────────
+# Chrome takes the bypass while the Network domain is off, answers with no error and does nothing.
+# Five checks made that call alone: the page they tested came from the app's own worker. The two
+# calls are one now, lib/browser.mjs bypassWorker. WATCHED GOING RED: with its first call taken out,
+# the two rows that the server answers; with `on` ignored, the two that the worker is back.
+group "a check that goes round the service worker is answered by the server"
+if command -v node >/dev/null 2>&1; then
+  BWK="$(mktemp -d "$TEST_RUNS.$$.bwk.XXXXXX")"
+  node "$ROOT/test/helpers/bypass-worker-check.mjs" > "$BWK/rows" 2> "$BWK/err"
+  is "bypass-worker-check ran"       "0" "$?"
+  is "...without complaining"        ""  "$(head -2 "$BWK/err" | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced its rows"      "yes" "$(grep -q '^#SKIP' "$BWK/rows" || [ "$(grep -c "$US" "$BWK/rows")" -ge 10 ] && echo yes || echo "no: $(wc -l < "$BWK/rows") rows")"
+  while IFS=$'\x1f' read -r name want got; do
+    if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; else is "$name" "$want" "$got"; fi
+  done < "$BWK/rows"
+  rm -rf "${BWK:?}"
+else
+  skip "going round the service worker" "node missing"
+fi
+
+# THE NEXT CHECK, WRITTEN BY HAND. Every file of every test folder is read, this one too, and none is
+# let off: the method is named in lib/browser.mjs, which is no check, and nowhere else. The pattern
+# is spelled with a bracket so that it does not find itself, and the planted lines are put together
+# at run time. A file git does not track yet counts, or the row says nothing until it is committed.
+group "no check makes the service worker bypass by hand"
+if command -v git >/dev/null 2>&1; then
+  rawsw() { git -C "$1" grep --untracked -nI 'set[B]ypassServiceWorker' -- ':(glob)test/**' ':(glob)**/test/**' ':(glob)**/*.test.*' | cut -d: -f1,2; }
+  RSW="$(mktemp -d "$TEST_RUNS.$$.rsw.XXXXXX")"
+  git -C "$RSW" init -q; mkdir -p "$RSW/test/deep" "$RSW/part/one/test" "$RSW/lib"
+  printf "  await b.call('Network.%s', { bypass: true });\n" "setBypass""ServiceWorker" \
+    | tee "$RSW/test/deep/a.mjs" "$RSW/part/one/test/b.mjs" "$RSW/lib/c.test.mjs" > "$RSW/lib/browser.mjs"
+  printf '  await bypassWorker(b);\n' > "$RSW/test/ok.mjs"
+  is "the sweep names the raw call in every test folder, and only there" "lib/c.test.mjs:1 part/one/test/b.mjs:1 test/deep/a.mjs:1" \
+     "$(rawsw "$RSW" | sort | tr '\n' ' ' | sed 's/ $//')"
+  is "no check calls the raw method (lib/browser.mjs bypassWorker does)" "" "$(rawsw "$ROOT")"
+  is "...and the method it looks for is the one the helper calls" "yes" "$(grep -q 'set[B]ypassServiceWorker' "$ROOT/lib/browser.mjs" && echo yes || echo no)"
+  rm -rf "${RSW:?}"
+else
+  skip "the service worker bypass sweep" "git missing"
+fi
+
 # ── 4a10c. Claude's own worktrees are not ghostfleet's to hand out ────────────
 # They are git worktrees like any other, so a stale one lands in the free-list looking
 # clean and sessionless. fleet-spawn then shadows itself: it offers a tree you cannot
