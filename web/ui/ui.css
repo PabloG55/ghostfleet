@@ -468,6 +468,7 @@ textarea { resize: vertical; }
 .ask { margin: 14px 22px 0; border-radius: var(--r); padding: 14px 16px; border: 1px solid rgba(255,215,95,.45); background: linear-gradient(180deg, rgba(255,215,95,.07), rgba(255,215,95,.02)); display: flex; flex-direction: column; gap: 10px; }
 .ask.question { border-color: rgba(255,215,95,.45); background: linear-gradient(180deg, rgba(255,215,95,.07), rgba(255,215,95,.02)); }
 .ask-head { display: flex; gap: .8em; align-items: baseline; flex-wrap: wrap; }
+.ask-head:empty { display: none; }
 .ask-head b { color: var(--yellow); }
 .ask.question .ask-head b { color: var(--yellow); }
 .ask-head span { color: var(--dim); font-family: var(--mono); font-size: 12.5px; }
@@ -500,7 +501,11 @@ textarea { resize: vertical; }
 /* WHY AN ANSWER DID NOT GO IN, in the card under the answers (session.jsx PromptCard `said`). Two
  * lines are kept for it, empty or not: a line that appeared there would push the answers up under
  * the finger about to press one again. */
-.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; }
+.ask-said { margin: 0; min-height: 2.8em; line-height: 1.4; font-size: 13px; scroll-margin-bottom: 16px; }
+/* One room for two lines, of which one shows (session.jsx PromptCard). */
+.ask-foot { display: grid; }
+.ask-foot > p { grid-area: 1 / 1; margin: 0; }
+.ask-foot.said > .small { visibility: hidden; }
 
 .tabs { display: flex; gap: 2px; padding: 12px 22px 0; border-bottom: 1px solid var(--hair); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: .45em .9em; cursor: pointer; color: var(--dim); font-weight: 500; }

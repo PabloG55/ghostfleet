@@ -12,11 +12,13 @@
 //   - "Read more about this" is a link to Claude's own page about it;
 //   - the two answers have the same weight: one class, one style, one size, and neither is focused
 //     or ringed, so the card leans toward neither. Nothing is chosen for the person;
+//   - what a Yes makes the person answer for is said in the page's language too, right above Claude's words;
 //   - Claude's own warning stands under that, whole, as Claude wrote it, on screen and marked as English;
 //   - the answers are in the page's language («No, salir», «Sí, acepto») with Claude's own under them
 //     where they differ, and tapping yes still sends the option's number, 2, against the prompt's
 //     fingerprint: the label is display only;
-//   - a ghost's says what a No does and how it is started later;
+//   - a ghost's says what a No does and how it is started later, and ends there: a refused answer's line takes the
+//     same place, and is brought into sight in a card taller than the screen;
 //   - in a person's space on a Team server a ghost's says three things more, and each is asked of the
 //     guard itself here (lib/ghost-guard.mjs decide), as a ghost just made has it: that it works in its
 //     folder unasked, and that it stops before it pays, writes to somebody or opens a new site.
@@ -172,8 +174,15 @@ try {
                    centred: Math.abs(r.x + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.y + r.height / 2 - innerHeight / 2) < 2,
                    says: ask.querySelector('.ask-q')?.textContent.trim() || '', url: /https?:\/\//.test(ask.innerText),
                    link: a ? [a.textContent.trim(), a.getAttribute('href')] : null, opts,
-                   claude: [...ask.querySelectorAll('blockquote[lang=en] p')].map(p => p.textContent), about: [...ask.querySelectorAll(':scope > .ask-q ~ p:not(.small, .ask-said)')].map(p => p.textContent),
-                   later: ask.querySelector('.ask-opts ~ p.small')?.textContent || '',
+                   claude: [...ask.querySelectorAll('blockquote[lang=en] p')].map(p => p.textContent), about: [...ask.querySelectorAll(':scope > .ask-q ~ p:not(.small, .ask-said, .ask-yours)')].map(p => p.textContent),
+                   later: ask.querySelector('.ask-opts ~ .ask-foot > p.small')?.textContent || '',
+                   yours: (() => { const y = ask.querySelector('.ask-yours'), q = ask.querySelector('blockquote'); if (!y || !q) return null;
+                     return [y.textContent, y.nextElementSibling === q.parentElement, getComputedStyle(y).color !== getComputedStyle(ask.querySelector('.ask-says')).color]; })(),
+                   // From the last line that says something to the end of the card, less the card's own padding.
+                   strip: (() => { const w = document.createTreeWalker(ask, NodeFilter.SHOW_TEXT); let end = 0;
+                     while (w.nextNode()) { if (!w.currentNode.data.trim()) continue; const g = document.createRange(); g.selectNodeContents(w.currentNode); end = Math.max(end, g.getBoundingClientRect().bottom); }
+                     return Math.round(ask.getBoundingClientRect().bottom - parseFloat(getComputedStyle(ask).paddingBottom) - end); })(),
+                   behind: document.querySelector('.ghost-head .ghost-st')?.textContent.trim() || '',
                    quote: (() => { const q = ask.querySelector('blockquote')?.getBoundingClientRect(); return !!q && q.height > 40 && q.top >= 0 && q.bottom <= innerHeight; })() };
         });
         is(mobile ? `${n}: ...as a bottom sheet` : `${n}: ...as a centred modal`, true, mobile ? m.sheet : m.centred);
@@ -181,6 +190,9 @@ try {
         is(`${n}: ...with Claude's own warning under it, whole and on screen`, [read.says, true], [m.claude, m.quote]);
         is(`${n}: ...what is around it, in a space and nowhere else`, x.more ? x.more(W) : [], m.about);
         is(`${n}: ...and what a No does, where a ghost is asked about`, x.v === 'worker' ? '' : W['sess.bypass.later'].replace('{name}', ghostName), m.later);
+        is(`${n}: ...and above Claude's words, what a Yes makes the person answer for, not dim`, [W['sess.bypass.yours'], true, true], m.yours);
+        if (x.v !== 'worker') is(`${n}: ...and the card ends where its words end`, 'yes', m.strip >= 0 && m.strip <= 6 ? 'yes' : `${m.strip}px of nothing`);
+        if (x.v !== 'worker') is(`${n}: ...and the ghost behind it is said to wait for its owner`, W['ghosts.waiting'], m.behind);
         is(`${n}: ...with the link to read more`, [W['sess.bypass.more'], DOCS], m.link);
         is(`${n}: ...over both answers, in the page's language and on screen`, [W['sess.bypass.no'], W['sess.bypass.yes'], true],
            [...m.opts.map(o => o.label), m.opts.every(o => o.seen)]);
@@ -230,12 +242,22 @@ try {
       is(`${rn}: ...with none of fleet-answer's words`, false, /fleet-answer|Enter was NOT|is not selected|no pane/i.test(line || ''));
       is(`${rn}: ...and the card is still open, both answers offered again`, 2, after || 0);
       is(`${rn}: ...and nothing in it moved`, before, await place());
+      is(`${rn}: ...in the place of what a No does`, 'hidden', await b.evaluate(() => { const p = document.querySelector('[role=dialog] .ask-foot > p.small'); return p ? getComputedStyle(p).visibility : 'not there'; }));
       if (shots) {
         await sleep(300);
         const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
       }
     }
+    // The longest card, a space's in Spanish: on a small phone its end is below the edge, and the line is there.
+    if (await open(es, 'es', VARIANTS[2].route, 'space', 'unmoved')) {
+      await ready();
+      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
+      await until(() => !!document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim()); await sleep(200);
+      is(`${ne}, a space's card with a refused answer: the line that says so is on screen, and the answers with it`, [true, true], await b.evaluate(() => {
+        const seen = (e) => { const q = e.getBoundingClientRect(); return q.top >= 0 && q.bottom <= innerHeight; };
+        return [seen(document.querySelector('[role=dialog] .ask .ask-said')), [...document.querySelectorAll('[role=dialog] .ask .opt')].every(seen)]; }));
+    } else is(`${ne}, a space's card with a refused answer opens`, true, false);
     // ANSWERED NO, AND STARTED AGAIN: the same question to the letter, asked anew. The page had shown that one, so it
     // stayed under a button. Put away and still asked, it does stay there, whatever is read meanwhile.
     // Start is the page's own button, and the one call the demo backend does not take: answered by the page here

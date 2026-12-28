@@ -300,6 +300,7 @@ export default {
   'sess.bypass.space': '{name} will work in this space without Claude asking you before each step.',
   'sess.bypass.space.alone': 'Nobody else uses this space. All it holds is what you put in it and what your ghosts make.',
   'sess.bypass.space.asks': '{name} still stops and asks you before it pays, writes to other people or opens a new site. You can change that in Ask me first.',
+  'sess.bypass.yours': 'If you accept, you answer for what it does.',
   'sess.bypass.says': 'What Claude says about it:',
   'sess.bypass.later': 'If you say No, {name} does not start. You can start it later, here, with Start.',
   'sess.bypass.more': 'Read more about this',

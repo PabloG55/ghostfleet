@@ -10969,6 +10969,10 @@ fi
 # space on a Team server it says three things more, each asked of the guard itself as a new ghost has it. Watched
 # red with the warning not sent (4), with a space's words on any ghost (6), with the guard letting a new site
 # through (1), and with the two answers one under the other, where the second is off a 360 px screen (1).
+# What a Yes makes the person answer for stands above Claude's words in the app's own, not dim, and the card ends
+# where its words end: the note about a No and the line about an answer that did not go in share one room. Red with
+# that line dim (18), with the two one under the other (12), with a ghost the demo called ready behind the card (12),
+# and with the line left below the edge of a card taller than the screen (1).
 group "Claude's bypass consent as the app draws it from the demo data: sheet or modal, its words, equal answers"
 BCC_D="$(mktemp -d "$TEST_RUNS.$$.bypasscard.XXXXXX")"
 node "$ROOT/test/helpers/bypass-card-check.mjs" "$ROOT/web" > "$BCC_D/rows" 2> "$BCC_D/err"; rc=$?
@@ -10977,7 +10981,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 370)" "yes" "$([ "${bcc_n:-0}" -ge 370 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 430)" "yes" "$([ "${bcc_n:-0}" -ge 430 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
