@@ -23,6 +23,8 @@
 # image goes too unless it was here before.
 #   GFI_RIG_LABEL  the label (default ghostfleet.test=install-rig)
 #   GFI_RIG_CPUS   --cpus for the rig (default 3)
+#   GFI_RIG_MEM    --memory for the rig (default 6g): without one it can take all that Docker has, and what else
+#                  runs there stands still or is killed, which reads as a fault of the rig or of the other
 #   GFI_RIG_FROM   hosted: the commit whose package is the one that is out (default: where this branch left)
 #   GFI_RIG_KEEP   1 leaves the box up when a check failed, to look inside; what removes it is printed
 #   GFI_RIG_RELAY  hosted own, hosted last: a folder with the put.sh and the relay/ that put a relay in by hand
@@ -42,7 +44,7 @@ ROOT="$(cd "$HERE/../../.." && pwd -P)"
 MODE="${1:-company}" WALK="${2:-}"
 case "$MODE" in company|hosted) ;; *) echo "usage: vm-rig.sh [hosted]" >&2; exit 2 ;; esac
 LABEL="${GFI_RIG_LABEL:-ghostfleet.test=install-rig}"
-CPUS="${GFI_RIG_CPUS:-3}"
+CPUS="${GFI_RIG_CPUS:-3}" MEM="${GFI_RIG_MEM:-6g}"
 LOCK="${GFI_RIG_LOCK:-}"
 BASE='ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391'
 NAME="gfi-rig-$$"
@@ -93,7 +95,7 @@ trap 'exit 130' INT TERM
 # ── 1. the "VM" image: packages first, in a plain container, then committed with the label (no
 # build cache is left behind, which a Dockerfile build would leave and no label would find) ──
 log "preparing Ubuntu 24.04: systemd, Docker (userns-remap), nftables, Node 22 from NodeSource"
-docker run -d --name "$NAME-prep" --label "$LABEL" --cpus "$CPUS" "$BASE" sleep infinity >/dev/null
+docker run -d --name "$NAME-prep" --label "$LABEL" --cpus "$CPUS" --memory "$MEM" "$BASE" sleep infinity >/dev/null
 # Node exactly as ee/install/lib/check.mjs tells an admin to install it, without the sudo.
 NODE_LINES="$(node --input-type=module -e "
   import('$ROOT/ee/install/lib/check.mjs').then(({ checkPrereqs }) => {
@@ -120,9 +122,9 @@ docker commit --change "LABEL $LABEL" --change 'CMD ["/sbin/init"]' --change 'ST
 docker rm -f "$NAME-prep" >/dev/null
 
 # ── 2. boot it ──
-log "booting the rig (systemd as PID 1, --cpus $CPUS)"
+log "booting the rig (systemd as PID 1, --cpus $CPUS, --memory $MEM)"
 docker volume create --label "$LABEL" "$VOL" >/dev/null
-docker run -d --name "$NAME" --hostname ghosts-vm --label "$LABEL" --cpus "$CPUS" \
+docker run -d --name "$NAME" --hostname ghosts-vm --label "$LABEL" --cpus "$CPUS" --memory "$MEM" \
   $([ "$MODE" = hosted ] && printf -- '-p 127.0.0.1::443') "${RIGHTS[@]}" --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
   -v "$VOL:/var/lib/docker" "${START[@]}" >/dev/null
 booted() {
