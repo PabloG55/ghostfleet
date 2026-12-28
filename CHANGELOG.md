@@ -809,18 +809,13 @@ one refused, and so could phones that share an address with others, as many do o
 signed in no longer counts, and phones have a number of their own: 64. Whoever has shown nothing is still held to
 16. It changes the relay only, so a relay you run yourself needs the update.
 
-**The relay counts everything it holds, and a connection that has not signed in may send it 16 KB.** What a phone or a
-computer has not taken yet waits in the relay's memory, most of it where the relay did not count it. Now it counts what
-has arrived, and when too much waits it closes the connection that holds the most. A message may come in a limited
-number of pieces, every frame counts towards the rate, and a connection that is over is let go within two seconds.
-**If you run a relay yourself, update it.** Phones and computers need nothing. On a Team server the
-install does it, and looks afterwards that the relay that runs is the one it brought: a file beside the relay's service
-can start another, and the old one would have gone on without a word. A file of yours there is named and left.
+**If you run a relay yourself, update it.** What it holds in memory has a limit now. Phones and computers need
+nothing. On a Team server the install does it, and looks afterwards that the relay that runs is the one it brought: a
+file beside the relay's service can start another, and the old one would have gone on without a word. A file of yours
+there is named and left.
 
-**One terminal can no longer fill the memory of the server it is on.** A message comes in a limited number of pieces,
-one answer waits for a browser that reads none, and keys that come faster than tmux takes them wait at the browser.
-That is so for the terminals of `fleet-serve` and of a Team server, and for the live view of a ghost's browser. If
-other people sign in to your Team server, update it.
+**If other people sign in to your Team server, update it.** Its terminals and the live view of a ghost's browser have
+limits of their own now, and so have those of `fleet-serve`.
 
 **A relay can take computers without an invite, if its owner says so.** `relay-admin signup open` lets a computer join by
 itself, `close` ends it, and it is closed until then. Such computers have less than an invited one, share a part of the
