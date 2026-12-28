@@ -2912,6 +2912,25 @@ else
   kill "$PH_PID" 2>/dev/null; wait "$PH_PID" 2>/dev/null
 fi
 
+# ── a machine with neither lsof nor ss: /proc answers, and nothing at all is not "no" ──
+# Only the tools fleet-phone needs on PATH, and a made-up /proc in which 127.0.0.1:5173 listens.
+mkdir -p "$PT/only" "$PT/proc/net"
+for t in bash node grep sed readlink dirname head cat; do ln -sf "$(command -v "$t")" "$PT/only/$t"; done
+printf '%s\n' '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode' \
+  '   0: 0100007F:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5151 1 0 100 0 0 10 0' > "$PT/proc/net/tcp"
+fpbare() { env HOME="$PT" PATH="$PT/only" CLAUDE_FLEET_LSOF=no-such-lsof CLAUDE_FLEET_PROC="$1" "$ROOT/bin/fleet-phone" "${@:2}" 2>&1; }
+fpcfg() { printf '{"bind":"%s","port":%s,"rp_id":"localhost","origins":["http://localhost:%s"],"clients":[{"id":"phone","creds":[{"id":"a"}],"push":[{"endpoint":"https://push.example/x"}]}]}\n' "$1" "$2" "$2" > "$PT/.config/ghostfleet/serve.json"; }
+fpcfg 127.0.0.1 5173
+is "no lsof, no ss: /proc shows the daemon, and nothing is left to do" "" "$(fpbare "$PT/proc" --next)"
+is "...and the report says it listens"  "1" "$(grep -c 'the daemon is listening' <<<"$(fpbare "$PT/proc")" || true)"
+fpcfg 127.0.0.1 5174
+is "...another port is not it"          "fleet-serve" "$(fpbare "$PT/proc" --next)"
+fpcfg 100.64.0.9 5173
+is "...nor the same port on another bind, there either" "fleet-serve" "$(fpbare "$PT/proc" --next)"
+is "...which reads as not running"      "1" "$(grep -c 'the daemon is not running' <<<"$(fpbare "$PT/proc")" || true)"
+is "with nothing to ask it says so, and not that the daemon is down" "1:0" \
+   "$(grep -c 'whether the daemon is running could not be checked' <<<"$(fpbare "$PT/no-proc")" || true):$(grep -c 'the daemon is not running' <<<"$(fpbare "$PT/no-proc")" || true)"
+
 # A broken config must leave it able to report, not take it down — this is the command you
 # run BECAUSE the phone is not working.
 printf 'not json at all\n' > "$PT/.config/ghostfleet/serve.json"
