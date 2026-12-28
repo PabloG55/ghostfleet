@@ -15399,6 +15399,8 @@ fi
 # exited; a macOS job sat 17 minutes in the local-trust group that way, to its timeout. WATCHED
 # GOING RED with launch()'s close on that failure taken out: still running 20s later, eleven
 # Chrome processes on its profile, and the profile still there.
+# A PROCESS THAT OUTLIVES ITS CHROME (its crash handler, which has its stderr) held the caller of close()
+# for up to three minutes after its last row. WATCHED GOING RED with that pipe left open: 24 s.
 # A CHROME THAT NEVER ANSWERS ITS FIRST PAGE is started again, once, and said (lib/browser.mjs
 # launch(), which has the numbers: eight macOS shards red over it in two weeks). A stand-in Chrome that
 # goes silent at a named call makes the state on demand. WATCHED GOING RED: on the library without
@@ -15413,7 +15415,7 @@ if command -v node >/dev/null 2>&1; then
     skip "a stalled browser" "no chrome"
   else
     is "browser-stall ran"              "0" "$bstrc"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 23 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$BST/out")" -ge 24 ] && echo yes || echo "no: $(wc -l < "$BST/out") rows, $(head -1 "$BST/err")")"
     while IFS=$'\x1f' read -r name want got; do is "$name" "$want" "$got"; done < "$BST/out"
   fi
   # ...and the suite prints it: every group that swallows its helper's stderr would swallow this too.
