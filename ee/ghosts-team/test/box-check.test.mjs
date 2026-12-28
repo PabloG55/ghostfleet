@@ -19,7 +19,6 @@ const answer = (v) => (v === 'hang' ? hang() : v == null ? process.exit(1) : con
 if (a[0] === 'exec') { const r = cp.spawnSync(process.execPath, a.slice(4), { stdio: 'inherit' }); process.exit(r.status); }
 else if (a[0] === 'info') answer(a.includes('--format') ? '/' : w.info);
 else if (a[0] === 'ps') answer(a.includes('-aq') ? Object.keys(w.beside).join('\\n') : Object.keys(w.spaces).join('\\n'));
-else if (a[0] === 'stats') answer((w.cpu[a.at(-1)] ?? '0.20') + '%');
 else if (a[0] === 'inspect') answer(a.join(' ').includes('{{.State.Running}}') ? w.box : a.map((x) => w.spaces[x] ?? w.beside[x]).find((x) => x !== undefined));
 else process.exit(1);
 `;
@@ -36,14 +35,13 @@ function rig(t) {
   const put = (f, s) => { fs.mkdirSync(path.dirname(root + f), { recursive: true }); fs.writeFileSync(root + f, s); };
   const wall = (f, s = 'exit 0') => put(`${H}/${f}`, s);
   for (const f of ['host/gvisor.sh', 'host/disk.sh', 'net/firewall.sh']) wall(f);
-  const w = { box: 'true', info: 'ok', spaces: {}, cpu: {}, beside: { neighbour: '/neighbour abc 2026-01-01T00:00:00Z 0 running healthy' }, silent: [] };
+  const w = { box: 'true', info: 'ok', spaces: {}, beside: { neighbour: '/neighbour abc 2026-01-01T00:00:00Z 0 running healthy' }, silent: [] };
   const list = {};
   // A space as Docker shows it, and as the provisioner has it written down.
   let ip = 1;
   const space = (id, o = {}) => {
-    const { state = 'running', runtime = 'ghostfleet-space', up = 60 * MIN, again = 0, hang = false, silent = false, cpu, rec = { state: 'running' }, absent = false } = o, at = `172.30.0.${++ip}`;
-    if (!absent) w.spaces[`gfc-${id}`] = hang ? 'hang' : `${state} ${runtime} ${ago(up)} ${state === 'exited' ? ago(30 * MIN) : '0001-01-01T00:00:00Z'} ${again} 2000000000 ${state === 'running' ? at : ''}`;
-    if (cpu) w.cpu[`gfc-${id}`] = cpu;
+    const { state = 'running', runtime = 'ghostfleet-space', up = 60 * MIN, again = 0, hang = false, silent = false, rec = { state: 'running' }, absent = false } = o, at = `172.30.0.${++ip}`;
+    if (!absent) w.spaces[`gfc-${id}`] = hang ? 'hang' : `${state} ${runtime} ${ago(up)} ${state === 'exited' ? ago(30 * MIN) : '0001-01-01T00:00:00Z'} ${again} ${state === 'running' ? at : ''}`;
     if (silent) w.silent.push(at);
     list[id] = rec;
   };
@@ -64,22 +62,12 @@ const DOWN = (c) => `docker exec box sh ${H}/host/gvisor.sh end ${c}`;
 test('all is well: 0, and the numbers; a space put away and one just started are no fault', async (t) => {
   const r = rig(t);
   r.space('ana'); r.space('bob'); r.space('cat', { state: 'exited', rec: { state: 'archived' } }); r.space('dan', { up: 5000, silent: true });
-  r.w.spaces.brave_turing = `running runc ${ago(500)} 0001-01-01T00:00:00Z 0 0 `;   // the helper that makes somebody's volume
+  r.w.spaces.brave_turing = `running runc ${ago(500)} 0001-01-01T00:00:00Z 0 `;   // the helper that makes somebody's volume
   await r.note();
   const a = await r.check();
   assert.equal(a.code, 0, a.out + a.err);
   assert.match(a.out, /^OK: spaces 3 up, 1 stopped; 1 beside as noted; \d+ GB of disk and \d+ MB of memory free$/);
   assert.equal(a.err, '');
-});
-
-test('a space whose programs use all of its processor is busy, and not down', async (t) => {
-  const r = rig(t);
-  r.space('ana', { silent: true, cpu: '199.10' }); r.space('bob');
-  await r.note();
-  const a = await r.check();
-  assert.equal(a.code, 0, a.out); assert.match(a.out, /^OK: spaces 2 up, 0 stopped; /); assert.match(a.err, /gfc-ana is busy/);
-  r.w.cpu['gfc-ana'] = '99.10';
-  const b = await r.check(); assert.equal(b.code, 1); assert.match(b.out, /1 space is down/, 'half of two cores is not reached');
 });
 
 test('dead spaces: how many, since when, what to type, and an end to it although Docker never answers', async (t) => {
@@ -145,6 +133,26 @@ test('one answer that Docker was too busy for is not a dead space: nobody is cal
   await new Promise((x) => setTimeout(x, 1500));       // the first question hangs already; the second is answered
   r.space('ana'); fs.writeFileSync(r.world, JSON.stringify(r.w));
   const a = await looking; assert.equal(a.code, 0, a.out);
+});
+
+test('a space whose gate is silent is busy, as long as the provisioner looks at it and has not ended it', async (t) => {
+  for (const [watch, says, why] of [
+    [{ at: 1, quiet: { ana: 4 } }, /^OK: spaces 2 up, 1 of them busy, 0 stopped; /, /gfc-ana is busy: its gate gives no answer since .* UTC, and after ten minutes of that it is ended and started again/],
+    [{ at: 1, quiet: {} }, /^OK: spaces 2 up, 1 of them busy, 0 stopped; /, /gfc-ana is busy: its gate gives no answer, and/],     // Docker did not call it unhealthy yet
+    [{ at: 1, quiet: { ana: 16 } }, /^NOT OK: 1 space is down since .* UTC\. The box tries by itself\. .*gvisor\.sh end gfc-ana$/, /gfc-ana is silent since/],
+    [{ at: 6, quiet: { ana: 7 } }, /^NOT OK: 1 space is down since /, /gfc-ana is silent/],                                        // nobody looks
+    [null, /^NOT OK: 1 space is down\. /, /gfc-ana is silent/],
+  ]) {
+    const r = rig(t); r.space('bob'); r.space('ana', { silent: true }); await r.note(); const ms = (m) => Date.now() - m * MIN;
+    if (watch) r.put('/var/lib/ghostfleet-prov/watch', JSON.stringify({ at: ms(watch.at), quiet: Object.fromEntries(Object.entries(watch.quiet).map(([k, m]) => [k, ms(m)])) }));
+    const a = await r.check(); assert.match(a.out, says); assert.match(a.err, why); assert.equal(a.code, a.out.startsWith('OK') ? 0 : 1);
+  }
+});
+
+test('how often spaces were ended and started again in a day is in the line, also when all is well', async (t) => {
+  const r = rig(t); r.space('ana'); await r.note();
+  log(r, [2 * MIN, 'gfc-ana', 'ended'], [25 * 60 * MIN, 'gfc-ana', 'ended']); audit(r, [90 * MIN, { how: 'watcher' }], [80 * MIN, { how: 'root' }]);
+  const a = await r.check(); assert.equal(a.code, 0); assert.match(a.out, /^OK: spaces 1 up, 0 stopped, 2 ended and started again in 24 hours; /);
 });
 
 test('a box that heals itself more than three times a day is not well', async (t) => {

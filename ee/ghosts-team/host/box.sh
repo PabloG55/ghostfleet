@@ -36,7 +36,7 @@ armored() { docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep 
 # container with no health check has no such field, and `.State.Health` then prints an empty line.
 beside() { lim 20 docker ps -aq --no-trunc | xargs -n 1 -P 8 ${T:+"$T" 5} docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{else}}-{{end}}' 2>/dev/null | sed 's#^/##' | awk -v b="$1" '$1 != b' | sort; }
 
-# Run in the box, by its own node. Prints `say <sentence>` for the phone, `why <detail>`, and `spaces <up> <stopped>`.
+# Run in the box, by its own node. Prints `say <sentence>` for the phone, `why <detail>`, and `spaces <what they are>`.
 # Every question has a limit and they are all asked at once: of a dead space `docker inspect` never answers, and
 # one after the other a few of those would keep this from ending.
 inside() { cat <<'IN'
@@ -66,14 +66,19 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
   try { list = JSON.parse(read('/var/lib/ghostfleet-prov/spaces.json')).spaces || {}; } catch (e) { say('The list of the spaces cannot be read.'); why(e.message); }
   const names = await run(15, 'docker', 'ps', '-a', '--filter', 'label=ghostfleet.team=1', '--format', '{{.Names}}');
   const meant = Object.keys(list).filter((id) => list[id].state === 'running').map((id) => `gfc-${id}`);
+  // Busy is not down: where a ghost's programs want all of a space's core its gate waits its turn among them. The
+  // provisioner asks it for ten minutes before it ends it, and writes down since when it is silent. Longer than that,
+  // or with nobody watching, a silent one is down.
+  let watch = {}; try { watch = JSON.parse(read('/var/lib/ghostfleet-prov/watch')); } catch {}
+  const since = (c) => watch.quiet?.[c.slice(4)], busy = (c) => Date.now() - watch.at < 300e3 && !(Date.now() - since(c) > 900e3);
   // → { c, is: up | busy | off | starting | dead | stopped | gone | paused | silent, since }
   const look = async (c) => {
     const rec = list[c.slice(4)];
     if (rec?.stuck) return { c, is: 'dead', since: rec.stuck };
-    const i = await run(5, 'docker', 'inspect', c, '--format', '{{.State.Status}} {{.HostConfig.Runtime}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.RestartCount}} {{.HostConfig.NanoCpus}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}');
+    const i = await run(5, 'docker', 'inspect', c, '--format', '{{.State.Status}} {{.HostConfig.Runtime}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.RestartCount}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}');
     if (i.late) return { c, is: 'dead' };
     if (!i.ok) return { c, is: rec?.state === 'running' ? 'gone' : 'off' };
-    const [state, runtime, up, down, again, nano, ip] = i.out.split(' ');
+    const [state, runtime, up, down, again, ip] = i.out.split(' ');
     if (state === 'exited' || state === 'created') return { c, is: rec?.state === 'running' ? 'stopped' : 'off', since: Date.parse(down) > 0 ? Date.parse(down) : undefined };
     if (state === 'paused') return { c, is: 'paused' };
     // The gate refuses who has no token: 401 is a gate that is alive.
@@ -81,17 +86,14 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
     // One that falls over at every start was always started a moment ago.
     if (a?.out === '401') return { c, runtime, is: 'up' };
     if (Date.now() - Date.parse(up) < 180e3 && Number(again) < 3) return { c, runtime, is: 'starting' };
-    // Busy is not down: where a ghost's programs want the whole of its share, the gate waits its turn among them.
-    // The provisioner goes by the same (atWork), and starts it again after half an hour of it.
-    const use = state === 'running' && nano > 0 ? parseFloat((await run(10, 'docker', 'stats', '--no-stream', '--format', '{{.CPUPerc}}', c)).out) : NaN;
-    return { c, runtime, is: use >= nano / 1e9 * 50 ? 'busy' : 'silent' };
+    return { c, runtime, is: state === 'running' && busy(c) ? 'busy' : 'silent', since: since(c) };
   };
   // The provisioner's own helpers carry the label too, run for a second outside the sandbox, and are no space.
   let all = await Promise.all([...new Set([...names.out.split('\n').filter((c) => c.startsWith('gfc-')), ...meant])].map(look));
   // One that is being put away, made or started looks the same as one that is down. So once more.
   const odd = (x) => ['stopped', 'gone', 'paused', 'silent'].includes(x.is);
   // And one that Docker alone was silent about, once: on a machine that is only busy that is not a dead one.
-  const twice = (x) => odd(x) || (x.is === 'dead' && !x.since);
+  const twice = (x) => odd(x) || x.is === 'busy' || (x.is === 'dead' && !x.since);
   if (all.some(twice)) { await wait(Number(process.env.GHOSTFLEET_BOX_AGAIN || 8)); all = await Promise.all(all.map((x) => (twice(x) ? look(x.c) : x))); }
 
   const HEAL = '/var/lib/ghostfleet-end/log', day = Date.now() - 86400e3;
@@ -102,8 +104,8 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
 
   const kind = (k) => all.filter((x) => x.is === k), dead = kind('dead'), off = kind('off').length;
   const down = [...dead, ...all.filter(odd)];
-  for (const x of kind('busy')) why(`${x.c} is busy: its programs use all of its processor`);
   for (const x of down) why(`${x.c} is ${x.is}${x.since ? ` since ${at(x.since)}` : ''}`);
+  for (const x of kind('busy')) why(`${x.c} is busy: its gate gives no answer${x.since ? ` since ${at(x.since)}` : ''}, and after ten minutes of that it is ended and started again`);
   if (down.length) {
     const since = Math.min(...down.map((x) => x.since || Infinity)), first = down[0].is, those = kind(first).map((x) => x.c).join(' ');
     // The provisioner's word for one that hung a fourth time in an hour, or root's for one it ended three times.
@@ -120,7 +122,8 @@ setTimeout(() => { say('The box did not finish its check in a minute.'); process
   if (out.length) { say(`${n(out, 'space')} running outside the sandbox.`); for (const x of out) why(`${x.c} runs under ${x.runtime}`); }
   if (healed > most) { say(`The box had to bring spaces back more than ${most} times in 24 hours. Look: docker exec ${box} tail ${HEAL}`); why(`${healed} times: ${HEAL}, and "revive" in the audit of the provisioner`); }
   if (log.some(([t, , w]) => w === 'refused' && t * 1000 > Date.now() - 7200e3)) { say('The list of dead spaces held something that is no space of ours.'); why(`refused: ${HEAL}`); }
-  console.log(`spaces ${kind('up').length + kind('busy').length + kind('starting').length} ${off}`);
+  const b = kind('busy').length;
+  console.log(`spaces ${kind('up').length + kind('starting').length + b} up, ${b ? `${b} of them busy, ` : ''}${off} stopped${healed ? `, ${healed} ended and started again in 24 hours` : ''}`);
 })().catch((e) => { say('The check in the box failed.'); why(e.message); }).finally(() => process.exit());
 IN
 }
@@ -148,7 +151,7 @@ case "${1:-}" in
     if [ "$(lim 10 docker inspect "$box" --format '{{.State.Running}}' 2>/dev/null)" != true ]; then no "The box is not running. Type: docker start $box"
     else
       out=$(inside | lim 75 docker exec -i "$box" node - "$box" "${GHOSTFLEET_HEALED_A_DAY:-3}" 2>/dev/null) || :
-      n=$(echo "$out" | sed -n 's/^spaces \([0-9]*\) \([0-9]*\)$/\1 up, \2 stopped/p'); [ -z "$n" ] || spaces=$n
+      n=$(echo "$out" | sed -n 's/^spaces \([0-9]* up, .*\)$/\1/p'); [ -z "$n" ] || spaces=$n
       while read -r w l; do case "$w" in say) no "$l" ;; why) echo "box.sh: $l" >&2 ;; esac; done <<L
 $out
 L

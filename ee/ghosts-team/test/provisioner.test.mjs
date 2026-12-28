@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { createProvisioner, listen, loadConfig, loadToken } from '../provisioner/provisioner.mjs';
+import { createProvisioner, knock, listen, loadConfig, loadToken } from '../provisioner/provisioner.mjs';
 import { createClient } from '../provisioner/client.mjs';
 import * as S from '../provisioner/spec.mjs';
 
@@ -237,6 +237,26 @@ test("every person's network is their own /28 of a private /16, for every uid th
   for (const bad of ['8.8.0.0/16', '172.32.0.0/16', '10.0.0.0/8', '10.300.0.0/16', '10.1.2.0/16', '--opt', '', 10]) assert.throws(() => S.checkSubnets(bad), /private \/16/, String(bad));
 });
 
+test('how long a silent space is let be comes from the config: 600 s and 60 s, and shorter ones only for a test rig', async (t) => {
+  const f = path.join(dir, 'patience.json'), base = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+  const load = (x, rig) => { fs.writeFileSync(f, JSON.stringify({ ...base, ...x })); return loadConfig(f, rig === undefined ? undefined : { rig }).patience; };
+  assert.deepEqual(load({}), { quiet: 600, ask: 60 }); assert.deepEqual(load({ quietSeconds: 300, askSeconds: 30 }), { quiet: 300, ask: 30 });
+  for (const x of [{ quietSeconds: 299 }, { quietSeconds: 0 }, { quietSeconds: '600' }, { quietSeconds: null }, { quietSeconds: 1e9 }, { askSeconds: 29 }, { askSeconds: 600 }]) assert.throws(() => load(x), /refusing a config whose '(quiet|ask)Seconds'/, JSON.stringify(x));
+  const short = { quietSeconds: 60, askSeconds: 5 }; assert.deepEqual(load(short, true), { quiet: 60, ask: 5 }); assert.throws(() => load({ quietSeconds: 0 }, true));
+  process.env.GHOSTFLEET_RIG = '1'; t.after(() => { delete process.env.GHOSTFLEET_RIG; }); assert.deepEqual(load(short), { quiet: 60, ask: 5 }); delete process.env.GHOSTFLEET_RIG; assert.throws(() => load(short));
+  // What the installer writes has neither, and its unit does not say that it is a rig.
+  const { provisionerJson, units } = await import('../../install/lib/layout.mjs'), unit = units({})['ghostfleet-provisioner'];
+  assert.match(unit, /ExecStart=.*provisioner\.mjs/); assert.doesNotMatch(unit, /GHOSTFLEET_RIG/); assert.doesNotMatch(provisionerJson({ image: base.image, docker: '/usr/bin/docker' }), /Seconds/);
+  // And they are what it goes by.
+  const says = []; let now = 1e12; fs.writeFileSync(path.join(dir, 'bin', 'unhealthy'), 'gfc-kai running\n'); fs.writeFileSync(path.join(dir, 'bin', 'ip'), '10.213.0.2'); t.after(() => { for (const x of ['unhealthy', 'ip']) fs.rmSync(path.join(dir, 'bin', x), { force: true }); });
+  for (const [x, want] of [[{ quiet: 60, ask: 5 }, 60], [undefined, 600]]) {
+    const p = createProvisioner({ ...cfg, patience: x, stateDir: fs.mkdtempSync(path.join(dir, 'patience-')) }, { token: loadToken(cfg.tokenFile), clock: () => now, sleep: async () => {}, most: 400, knock: async (ip, { ms }) => { says.push(ms); return null; } });
+    await p.verbs.create('kai'); const did = async (s) => { now += s * 1e3; clearDocker(); await p.pulse(); return dockerLog().some((a) => a[0] === 'kill'); };
+    assert.deepEqual([await did(0), await did(want - 1), await did(1)], [false, false, true]);
+  }
+  assert.deepEqual([...new Set(says)], [5000, 60000]);
+});
+
 test("a person's volume has the size the config gives, and a size that means none is refused", async () => {
   const f = path.join(dir, 'disk.json'), base = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
   const load = (x) => { fs.writeFileSync(f, JSON.stringify({ ...base, ...x })); return loadConfig(f); };
@@ -302,7 +322,7 @@ test('a space that hangs is started again: noticed by Docker, killed whatever Do
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 3).join(' ')).filter((l) => /^(kill|start|stop) /.test(l));
   t.after(() => { for (const f of ['unhealthy', 'zombie', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
   const d = fs.mkdtempSync(path.join(dir, 'pulse-')); let now = Date.now(); const waited = [];
-  const p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), clock: () => now, sleep: async (ms) => { waited.push(ms); } });
+  const p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), clock: () => now, sleep: async (ms) => { waited.push(ms); } });
   const rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive');
   for (const id of ['fay', 'gus', 'hal']) await p.verbs.create(id);
   await p.verbs.stop('hal');
@@ -330,30 +350,88 @@ test('a space that hangs is started again: noticed by Docker, killed whatever Do
   put('running', 'gfc-fay\ngfc-gus\n'); put('unhealthy', 'gfc-fay\n'); await p.pulse(); assert.equal(fay().length, 6); now += 3600e3; await p.pulse(); assert.equal(fay().length, 6);
 });
 
-test('a space that was paused is let be, though Docker calls it unhealthy until its next check', async (t) => {
+test('a space that somebody paused is let be, though Docker calls it unhealthy', async (t) => {
   const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x);
-  t.after(() => { for (const f of ['unhealthy', 'streak']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'paused-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
-  await p.verbs.create('ned'); put('unhealthy', 'gfc-ned\n');
-  const did = async (streak) => { put('streak', streak); clearDocker(); await p.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)); };
-  assert.deepEqual(await did('0'), [], 'no check of it failed');
-  assert.deepEqual(await did('3'), ['kill', 'start'], 'three did');
+  t.after(() => fs.rmSync(path.join(dir, 'bin', 'unhealthy'), { force: true }));
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'paused-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, quietMax: 0 });
+  await p.verbs.create('ned');
+  const did = async (is) => { put('unhealthy', `gfc-ned ${is}\n`); clearDocker(); await p.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)); };
+  assert.deepEqual(await did('paused'), []);
+  assert.deepEqual(await did('running'), ['kill', 'start']);
 });
 
-test('a space that is only busy is let be, for half an hour', async (t) => {
-  const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x); let now = 1e12;
-  t.after(() => { for (const f of ['unhealthy', 'cpu', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const make = (limits) => createProvisioner({ ...cfg, limits, stateDir: fs.mkdtempSync(path.join(dir, 'work-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
-  const p = make(cfg.limits); await p.verbs.create('oda'); put('unhealthy', 'gfc-oda\n');
-  const did = async (min, q = p) => { now += min * 60e3; clearDocker(); await q.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)).join(' '); };
-  put('cpu', '98.43'); assert.deepEqual([await did(0), await did(1), await did(28)], ['', '', ''], 'it uses its core');
-  assert.equal(await did(1), 'kill start', 'half an hour, and no check answered');
-  // Answered once in between: the half hour begins again.
-  put('unhealthy', ''); await did(1); put('unhealthy', 'gfc-oda\n'); assert.equal(await did(1), ''); assert.equal(await did(29), '');
-  put('unhealthy', ''); await did(0); put('unhealthy', 'gfc-oda\n'); assert.equal(await did(29), '');
-  put('cpu', '49.90'); assert.equal(await did(1), 'kill start', 'less than half of it is not work that keeps the gate waiting');
-  put('cpu', '98.43'); put('fail-on', 'stats '); assert.equal(await did(1), 'kill start', 'nor is no answer'); fs.rmSync(path.join(dir, 'bin', 'fail-on'));
-  const two = make({ ...cfg.limits, cpus: '2' }); await two.verbs.create('oda'); assert.equal(await did(1, two), 'kill start', 'and of two cores it is half of two');
+// A space Docker calls unhealthy, a clock that is set by hand, and a gate that answers what `says` or `next` say.
+function quietRig(t, id) {
+  const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x), d = fs.mkdtempSync(path.join(dir, 'quiet-')), w = { now: 1e12, says: null, next: [], asked: [], put, d };
+  t.after(() => { for (const f of ['unhealthy', 'ip', 'cid', 'running']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const cg = path.join(d, 'cg', 'system.slice', `docker-${'ab'.repeat(32)}.scope`); fs.mkdirSync(cg, { recursive: true }); put('cid', 'ab'.repeat(32));
+  w.use = (cpu, pids, mb) => { fs.writeFileSync(path.join(cg, 'cpu.stat'), `usage_usec ${cpu}\nuser_usec 1\n`); fs.writeFileSync(path.join(cg, 'pids.current'), `${pids}\n`); fs.writeFileSync(path.join(cg, 'memory.current'), `${mb * 1048576}\n`); };
+  w.p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => w.now, cgroups: path.join(d, 'cg'), knock: async (ip, { keep, late }) => { w.asked.push(ip); w.late = late; w.keep = keep; const a = w.next.length ? w.next.shift() : w.says; return typeof a === 'function' ? a() : a; } });
+  // → what was done to a container in one round, `min` minutes later
+  w.did = async (min) => { w.now += min * 60e3; clearDocker(); await w.p.pulse(); return dockerLog().filter((a) => ['kill', 'start'].includes(a[0])).map((a) => a.join(' ')).join(', '); };
+  w.rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive');
+  w.watch = () => JSON.parse(fs.readFileSync(path.join(d, 'watch'), 'utf8'));
+  put('unhealthy', `gfc-${id} running\n`); put('ip', '10.213.0.2');
+  return w;
+}
+
+test('a space is ended only when its gate gave no answer at all for ten minutes, and none once more', async (t) => {
+  const w = quietRig(t, 'oda'), ENDED = 'kill gfc-oda, start gfc-oda'; await w.p.verbs.create('oda');
+  assert.equal(await w.did(0), ''); assert.equal(await w.did(9), '', 'nine minutes');
+  w.next = [59000]; assert.equal(await w.did(0.9), '', 'one answer, however slow'); assert.equal(await w.did(1), ''); assert.equal(await w.did(9.9), '', 'the ten minutes began again');
+  w.next = [null, 20]; assert.equal(await w.did(1), '', 'asked once more, it answers'); assert.equal(w.next.length, 0);
+  assert.equal(await w.did(1), ''); w.asked.length = 0; assert.equal(await w.did(10), ENDED); assert.deepEqual(w.asked, ['10.213.0.2', '10.213.0.2']);
+  // Docker's own check got an answer in between: that is one too.
+  assert.equal(await w.did(1), ''); w.put('unhealthy', ''); await w.did(5); w.put('unhealthy', 'gfc-oda running\n'); assert.equal(await w.did(5), ''); assert.equal(await w.did(9), '');
+  // Somebody started it again meanwhile, or does while the last question is asked: that is not the same silence.
+  await w.p.verbs.start('oda'); assert.equal(await w.did(1), ''); assert.equal(await w.did(9), '');
+  w.next = [null, async () => { await w.p.verbs.stop('oda'); await w.p.verbs.start('oda'); clearDocker(); return null; }]; assert.equal(await w.did(1), '');
+  assert.equal(await w.did(1), ''); w.next = [null, async () => { await w.p.verbs.stop('oda'); clearDocker(); return null; }]; assert.equal(await w.did(10), '', 'stopped by somebody, it stays stopped');
+  w.asked.length = 0; assert.equal(await w.did(30), ''); assert.deepEqual(w.asked, [], 'and one that is stopped is not asked');
+});
+
+test('an answer that comes after its minute counts all the same: the question stays open for the ten', async (t) => {
+  const w = quietRig(t, 'sue'); await w.p.verbs.create('sue');
+  assert.equal(await w.did(0), ''); assert.equal(w.keep, 600e3); const first = w.late; assert.equal(await w.did(8), '');
+  w.now += 60e3; first(540e3); assert.deepEqual(w.watch().quiet, {}, 'answered after nine minutes'); assert.equal(await w.did(1), ''); assert.equal(await w.did(9), '');
+  // Heard while another question waits: the ten minutes begin where it was heard, not where that one was asked.
+  const old = w.late; w.next = [() => { w.now += 30e3; old(70e3); w.now += 30e3; return null; }]; await w.did(0); assert.deepEqual(w.watch().quiet, { sue: w.now - 30e3 }); w.next = [5]; await w.did(0); assert.equal(await w.did(1), ''); assert.equal(await w.did(9), '');
+  // The last question gets no answer in its minute, but one from before does.
+  const before = w.late; w.next = [null, () => { before(61e3); return null; }]; assert.equal(await w.did(1), '');
+  assert.equal(await w.did(1), ''); assert.equal(await w.did(10), 'kill gfc-sue, start gfc-sue'); assert.ok(w.rows()[0].saw.includes('(01:55:40 an answer after 540.0 s)'), w.rows()[0].saw.join('; '));
+});
+
+test('what was seen of a silent space is written down, for whoever asks why it was ended', async (t) => {
+  const w = quietRig(t, 'pam'); await w.p.verbs.create('pam');
+  w.use(1e6, 712, 640); w.next = [4321]; await w.did(0); w.use(1e6 + 57e6, 713, 641); await w.did(1);
+  assert.deepEqual(w.watch(), { at: w.now, quiet: { pam: w.now } }, 'and since when, for box.sh check');
+  w.use(1e6 + 57e6 + 6e6, 65, 70); await w.did(10); const [row] = w.rows();
+  assert.deepEqual([row.status, row.how], [200, 'watcher']);
+  assert.deepEqual(row.saw, ['01:46:40 4.3 s, 712 processes, 640 MB', '01:47:40 no answer, 95 % cpu, 713 processes, 641 MB', '01:57:40 no answer, 1 % cpu, 65 processes, 70 MB', '01:57:40 no answer, 65 processes, 70 MB']);
+  assert.deepEqual(w.watch().quiet, {}, 'started again, it is silent no more');
+  for (let i = 0; i < 40; i++) { w.next = [100]; await w.did(1); } for (let i = 0; i < 2; i++) await w.did(10); assert.equal(w.rows()[1].saw.length, 15, 'the last of it, not all');
+});
+
+test('a question that takes its minute keeps nobody else waiting, and is not asked twice at once', async (t) => {
+  const w = quietRig(t, 'quy'); await w.p.verbs.create('quy'); await w.p.verbs.create('rob');
+  let answer; w.next = [() => new Promise((r) => { answer = r; })]; w.put('running', ''); w.p.state().spaces.rob.stuck = w.now;
+  const first = w.p.pulse(); while (!answer) await new Promise((r) => setTimeout(r, 5));
+  w.p.state().spaces.rob.stuck = w.now; clearDocker(); await w.p.pulse();
+  assert.ok(dockerLog().some((a) => a.join(' ') === 'start gfc-rob'), 'the one root ended is started meanwhile'); assert.equal(w.asked.length, 1);
+  answer(50); await first; await w.p.pulse(); assert.equal(w.asked.length, 2);
+});
+
+test('a gate is asked over the network: a refusal is an answer, silence and a closed door are none', async (t) => {
+  const open = [], serve = async (f) => { const s = http.createServer(f); await new Promise((r) => s.listen(0, '127.0.0.1', r)); open.push(s); return s.address().port; };
+  t.after(() => { for (const s of open) { s.closeAllConnections(); s.close(); } });
+  const no = await serve((q, r) => { setTimeout(() => { r.writeHead(401); r.end('no'); }, 150); }), mute = await serve(() => {}), gone = await serve(() => {}); await new Promise((r) => { open.pop().close(r); });
+  const early = [], at = Date.now(), [a, b, c] = await Promise.all([knock('127.0.0.1', { port: no, late: (v) => early.push(v) }), knock('127.0.0.1', { port: mute, ms: 300 }), knock('127.0.0.1', { port: gone })]);
+  assert.ok(a >= 140 && a < 5000, `it took ${a} ms`); assert.deepEqual([b, c], [null, null]); assert.ok(Date.now() - at < 5000); assert.deepEqual(early, [], 'one in time is not called late');
+  // Later than its time: none, and then it is said all the same. One that never comes is hung up on in the end.
+  const t0 = Date.now(), late = []; assert.equal(await knock('127.0.0.1', { port: no, ms: 40, keep: 5000, late: (v) => late.push(v) }), null); assert.ok(Date.now() - t0 < 140);
+  while (!late.length && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 10)); assert.ok(late.length === 1 && late[0] >= 140, String(late));
+  let closed = 0; open[1].on('connection', (s) => s.on('close', () => { closed = Date.now(); })); const t1 = Date.now(); await knock('127.0.0.1', { port: mute, ms: 30, keep: 200, late: (v) => late.push(v) });
+  while (!closed && Date.now() - t1 < 5000) await new Promise((r) => setTimeout(r, 10)); assert.ok(closed - t1 >= 190 && closed - t1 < 4000, `closed after ${closed - t1} ms`); assert.equal(late.length, 1);
 });
 
 test('a hung space can be stopped and deleted, though Docker says at first that it cannot be killed', async () => {
@@ -372,7 +450,7 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s);
   t.after(() => { for (const f of ['unhealthy', 'dead', 'running']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
   const d = fs.mkdtempSync(path.join(dir, 'dead-')), sock = path.join(d, 's');
-  const p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
+  const p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
   const srv = await listen({ ...cfg, socket: sock }, p), c = createClient({ socket: sock, tokenFile: cfg.tokenFile }); t.after(() => srv.close());
   for (const id of ['jon', 'kim']) await c.call('create', id);
   put('dead', 'gfc-jon'); put('unhealthy', 'gfc-jon\n');
@@ -382,7 +460,6 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   assert.equal((await c.call('status', 'kim')).json.address, '172.30.0.2:8790'); assert.equal((await c.call('create', 'lea')).status, 201);
   assert.equal(over, false, 'both while the dead one was still being tried');
   await pulse;
-  assert.ok(!dockerLog().some((a) => a[0] === 'stats'), 'one that gives no answer is not asked for more');
   const rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive'), [row] = rows();
   assert.equal(fs.readFileSync(path.join(d, 'stuck'), 'utf8'), 'gfc-jon\n', 'and its name is left for root');
   assert.equal(row.status, 500); assert.match(row.why, /gfc-jon cannot be ended by Docker/);
@@ -391,7 +468,7 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   assert.ok((await c.call('list')).json.spaces.find((s) => s.id === 'jon').stuck > 0, 'and the list says it, for whoever tells its owner');
   // Not tried again, and not by the next start of the provisioner either.
   put('running', 'gfc-jon\ngfc-kim\n');
-  const again = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
+  const again = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
   clearDocker(); await p.pulse(); await again.pulse();
   assert.deepEqual(dockerLog().filter((a) => a[0] !== 'ps'), [], 'Docker is asked nothing more about it');
   assert.equal((await again.verbs.status('jon')).json.stuck > 0, true);
@@ -404,7 +481,7 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
 test('a delete or a start that finds its space dead says 503, and once root ended it the space comes back with its files', async (t) => {
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
   t.after(() => { for (const f of ['dead', 'running', 'gone', 'there', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
+  const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
   for (const id of ['pia', 'raf']) await p.verbs.create(id);
   for (const [id, verb] of [['pia', 'delete'], ['raf', 'start']]) {
     put('dead', `gfc-${id}`); clearDocker();
@@ -424,7 +501,7 @@ test('a delete or a start that finds its space dead says 503, and once root ende
 test('a space that was called dead on a machine that was only busy is given back, and a dead one is not', async (t) => {
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s); let now = 1e12;
   t.after(() => { for (const f of ['dead', 'running', 'unhealthy']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const d = fs.mkdtempSync(path.join(dir, 'busy-')), p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
+  const d = fs.mkdtempSync(path.join(dir, 'busy-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
   await p.verbs.create('sol'); put('dead', 'gfc-sol'); put('running', 'gfc-sol\n'); await assert.rejects(p.verbs.stop('sol'));
   const stuck = () => p.state().spaces.sol.stuck > 0, asks = async (min) => { now += min * 60e3; clearDocker(); await p.pulse(); return dockerLog().filter((a) => a[0] !== 'ps').length; };
   assert.deepEqual([await asks(9), stuck()], [0, true], 'not before ten minutes');

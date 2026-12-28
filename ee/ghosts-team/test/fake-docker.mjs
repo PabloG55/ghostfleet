@@ -20,13 +20,12 @@ if (failOn && args.join(' ').includes(failOn)) { process.stderr.write(`fake dock
 const file = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
 if (args[0] !== 'ps' && file('dead') && args.includes(file('dead'))) await new Promise((r) => setTimeout(r, 60000));
 if (args[0] === 'start' && file('gone') && args.includes(file('gone'))) { process.stderr.write(`Error response from daemon: No such container: ${file('gone')}\n`); process.exit(1); }
-// `there` names a network Docker has already, `streak` is how many checks in a row a space failed
-// (3), `cpu` what it uses of a core, in percent (0.20).
+// `there` names a network Docker has already, `ip` is where a space's gate is (nowhere), `cid` its container's id.
 if (args[0] === 'network' && args[1] === 'create' && file('there') && args.at(-1) === file('there')) { process.stderr.write(`Error response from daemon: network with name ${file('there')} already exists\n`); process.exit(1); }
-if (args[0] === 'ps') process.stdout.write(args.includes('health=unhealthy') ? file('unhealthy') : file('running'));
+if (args[0] === 'network' && args[1] === 'inspect') process.stdout.write(file('ip') ? `${file('ip')}/28\n` : '\n');
+else if (args[0] === 'ps' && args.includes('--no-trunc')) process.stdout.write(file('cid'));
+else if (args[0] === 'ps') process.stdout.write(args.includes('health=unhealthy') ? file('unhealthy') : file('running'));
 else if (['kill', 'stop', 'rm'].includes(args[0]) && Number(file('zombie'))) { process.stderr.write('PID 1380 is zombie and can not be killed\n'); process.exit(1); }
 else if (args[2] === '{{.State.Running}}') { const n = Number(file('zombie')) || 0; if (n) fs.writeFileSync(path.join(dir, 'zombie'), String(n - 1)); process.stdout.write(`${n > 0}\n`); }
-else if (args[0] === 'stats') process.stdout.write(`${file('cpu') || '0.20'}%\n`);
-else if (/FailingStreak/.test(args[2])) process.stdout.write(`${file('streak') || 3}\n`);
 else if (args[0] === 'inspect') process.stdout.write('true 172.30.0.2\n');
 else if (args[0] === 'run') process.stdout.write('0123456789ab\n');

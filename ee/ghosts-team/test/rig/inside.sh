@@ -125,6 +125,8 @@ cat > /etc/ghostfleet/provisioner.json <<JSON
 {"socket":"$SOCK","tokenFile":"$TOKF","stateDir":"/var/lib/ghostfleet-prov","image":"$IMAGE","disk":$DISK}
 JSON
 start_prov /etc/ghostfleet/provisioner.json /var/log/prov.log $SRC || exit 1
+patience() { for _ in $(seq 50); do grep 'ended after' "$1" >/dev/null && break; sleep 0.2; done; sed -n 's/.*ended after \([0-9]*\) s without an answer, \([0-9]*\) s for each\(.*\)$/\1 \2\3/p' "$1" | tail -1; }
+row "as installed, a silent space is let be for ten minutes, with a minute for each answer" "600 60" "$(patience /var/log/prov.log)"
 [ "$(stat -c %a $SOCK)" = 660 ] && pass "the socket is 0660" || bad "the socket is $(stat -c %a $SOCK)"
 runuser -u nobody -- curl -sS --unix-socket $SOCK http://p/v1/spaces >/dev/null 2>&1; rc=$?
 row "another uid cannot open the provisioner's socket (curl exit)" 7 "$rc"
@@ -370,12 +372,19 @@ marker() { timeout 20 docker exec -u "$A_UID" gfc-alice cat /home/ghost/marker 2
 revives() { grep '"verb":"revive","id":"alice"' $AUDIT | sed 's/.*"status":\([0-9]*\).*/\1/' | tr '\n' ' '; }; how() { grep '"verb":"revive","id":"alice","status":200' $AUDIT | tail -1 | sed 's/.*"how":"\([a-z]*\)".*/\1/'; }
 stuck() { prov GET /v1/spaces/alice | grep '"stuck":[0-9]' >/dev/null && echo yes || echo no; }
 rm -f $ENDS; sh $SRC/host/gvisor.sh install >/dev/null; KEEP=/usr/local/lib/ghostfleet/gvisor.sh
+# The ten minutes are walked in a trial of their own. Here one, with 5 s for each answer: the steps are the same.
+sed 's/}$/,"quietSeconds":60,"askSeconds":5}/' /etc/ghostfleet/provisioner.json > /etc/ghostfleet/provisioner-short.json
+other_prov() { pkill -u ghostfleet-prov -f "provisioner.mjs --config $1"; sleep 1; rm -f $SOCK; }
+row "a minute is refused to whoever does not say that it is a rig" refusing "$(runuser -u ghostfleet-prov -- timeout 10 node $SRC/provisioner/provisioner.mjs --config /etc/ghostfleet/provisioner-short.json 2>&1 | cut -d' ' -f1)"
+other_prov /etc/ghostfleet/provisioner.json; GHOSTFLEET_RIG=1 start_prov /etc/ghostfleet/provisioner-short.json /var/log/prov-short.log $SRC
+redrow "as installed, a silent space is let be for ten minutes, with a minute for each answer" "600 60" "$(patience /var/log/prov-short.log)"
 # FIRST the plain kind: gVisor is well, and the program that answers for the space stands still.
 healthy; BOB=$(docker inspect gfc-bob --format '{{.State.StartedAt}}'); STARTED=$(docker inspect gfc-alice --format '{{.State.StartedAt}}'); t0=$(date +%s)
 docker exec -u "$A_UID" gfc-alice sh -c 'for p in $(ps ax -o pid,args | awk "/[g]ate\.mjs/ { print \$1 }"); do kill -STOP $p; done'
 sleep 60; redrow "a space whose program hangs is started again" 401 "$(gate "$A_ADDR")"; row "and Docker alone calls it running" "running yes" "$(docker inspect gfc-alice --format '{{.State.Status}}') $(still)"
-for _ in $(seq 120); do [ -n "$(revives)" ] && break; sleep 3; done; back 30
+for _ in $(seq 200); do [ -n "$(revives)" ] && break; sleep 3; done; back 30
 row "a space whose program hangs is started again ($(( $(date +%s) - t0 )) s)" "401 no 200  watcher kept" "$(gate "$A_ADDR") $(still) $(revives) $(how) $(marker)"
+saw=$(grep '"verb":"revive","id":"alice"' $AUDIT | tail -1); row "and the audit says what was seen of it before" yes "$([ "$(grep -o 'no answer, [0-9]* % cpu, [0-9]* processes, [0-9]* MB' <<< "$saw" | wc -l)" -ge 2 ] && echo yes || echo "no: $saw")"
 # THEN the kind only root can end: the programs under gVisor stand still, gVisor's own process lives, and its
 # kill never comes back. What that costs bob is asked five times a second, at his gate and at the provisioner.
 healthy; B_ADDR=$(addr bob); BOBLOG=$(mktemp)
@@ -385,7 +394,7 @@ others() { prov POST /v1/spaces/cleo/create; prov POST /v1/spaces/cleo/stop; pro
 worst() { awk -v a="$1" -v b="$2" '$1 >= a && $1 <= b { n++; if ($3 > g) g = $3; if ($5 > p) p = $5; if ($2 != 401 || $4 != 200) bad++ } END { printf "%d %d %d %d\n", n, g * 1000, p * 1000, bad }' "$BOBLOG"; }
 c0=$(date +%s.%N); O0=$(ms others); sleep 40; t0=$(date +%s); c1=$(date +%s.%N)
 L=$(cat "$(cgroup gfc-alice)/cgroup.procs"); for p in $L; do grep -qx "$(awk '/^PPid/ { print $2 }' "/proc/$p/status")" <<< "$L" && kill -STOP "$p"; done
-for _ in $(seq 200); do pgrep -f '^/usr/bin/docker kill gfc-alice' >/dev/null && break; sleep 2; done; echo "      Docker's kill began after $(( $(date +%s) - t0 )) s"
+for _ in $(seq 300); do pgrep -f '^/usr/bin/docker kill gfc-alice' >/dev/null && break; sleep 2; done; echo "      Docker's kill began after $(( $(date +%s) - t0 )) s"
 O1=$(ms others); row "the kill still hangs while the others are served" yes "$(pgrep -f '^/usr/bin/docker kill gfc-alice' >/dev/null && echo yes || echo no)"
 redrow "one Docker call about it answers" yes "$(timeout 5 docker inspect gfc-alice >/dev/null 2>&1 && echo yes || echo no)"
 for _ in $(seq 40); do [ "$(stuck)" = yes ] && break; sleep 2; done; row "the provisioner says it is dead ($(( $(date +%s) - t0 )) s), and leaves its name" "yes gfc-alice" "$(stuck) $(cat /var/lib/ghostfleet-prov/stuck)"
@@ -405,7 +414,7 @@ row "bob's was let be" "$BOB" "$(docker inspect gfc-bob --format '{{.State.Start
 healthy; for p in $(cat "$(cgroup gfc-alice)/cgroup.procs"); do kill -STOP "$p"; done; t0=$(date +%s); N=$(revives | wc -w)
 row "a delete that finds the space dead says so" 503 "$(curl -s -o /dev/null -w '%{http_code}' --max-time 150 --unix-socket $SOCK -X POST -H "Authorization: Bearer $(cat $TOKF)" http://p/v1/spaces/alice/delete)"
 echo "      after $(( $(date +%s) - t0 )) s"; row "and has deleted nothing" gfv-alice "$(docker volume inspect gfv-alice --format '{{.Name}}' 2>&1)"
-pkill -u ghostfleet-prov -f 'provisioner.mjs --config /etc/ghostfleet/provisioner.json'; sleep 1
+other_prov /etc/ghostfleet/provisioner-short.json
 row "a provisioner that starts now serves the others at once" running "$(start_prov /etc/ghostfleet/provisioner.json /var/log/prov.log $SRC && prov GET /v1/spaces/bob | jget state)"
 sleep 130; row "and does not try the dead one again" "$N 0 yes" "$(revives | wc -w) $(pgrep -fc '^/usr/bin/docker (kill|start|inspect|stop|rm) .*gfc-alice') $(stuck)"
 sh $KEEP end-stuck; sleep 2; redrow "her container is still there to be started" gfc-alice "$(docker ps -a --filter 'name=^/gfc-alice$' --format '{{.Names}}' | grep . || echo none)"

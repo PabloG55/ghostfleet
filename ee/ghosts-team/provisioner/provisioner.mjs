@@ -27,11 +27,25 @@ const VERBS = new Set(['create', 'start', 'stop', 'archive', 'delete']);
 const MAX_URL = 200, MAX_BODY = 64;
 export const AUDIT_DAYS = 30;
 export const REVIVE_MAX = 3;   // an hour
-export const WORK_MAX = 30 * 60e3;   // how long a space that is at work may leave its checks unanswered
+
+// How many ms a gate takes to answer, or null: none within its time. Any answer is one; it refuses who has no token. The
+// question stays open for `keep` ms all the same, and an answer that comes after its time is given to `late`. A unit
+// that gives the provisioner unix sockets only (RestrictAddressFamilies) makes every space silent, and then one that is
+// only busy is ended: that is said, once.
+let toldNoWay = false;
+export const knock = (host, { port = S.GATE_PORT, ms = S.ASK_S * 1e3, keep = ms, late = () => {} } = {}) => new Promise((done) => {
+  const t0 = Date.now(), end = (v) => { clearTimeout(t); clearTimeout(k); if (v !== null && v > ms) late(v); done(v); req.destroy(); };
+  const req = http.get({ host, port, path: '/', agent: false }, () => end(Date.now() - t0)), t = setTimeout(() => done(null), ms), k = setTimeout(() => end(null), Math.max(ms, keep)); k.unref();
+  req.on('error', (e) => {
+    if (['EAFNOSUPPORT', 'EPERM', 'EACCES'].includes(e.code) && !toldNoWay) { toldNoWay = true; console.error(`provisioner: it is not allowed to ask a gate (${e.code}), so a space that is only busy is taken for one that hangs`); }
+    end(null);
+  });
+});
 
 const fail = (status, why) => Object.assign(new Error(why), { status });
 
-export function loadConfig(file) {
+// GHOSTFLEET_RIG=1 is what a test rig says of itself; no unit has it.
+export function loadConfig(file, { rig = process.env.GHOSTFLEET_RIG === '1' } = {}) {
   let raw;
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (e) { throw new Error(`provisioner: cannot read the config ${file}: ${e.message}`); }
@@ -41,7 +55,7 @@ export function loadConfig(file) {
     docker: raw.docker === undefined ? '/usr/bin/docker' : abs('docker'),
     image: S.checkImage(raw.image),
     limits: S.checkLimits(raw.limits),
-    disk: S.checkDisk(raw.disk), subnets: S.checkSubnets(raw.subnets),
+    disk: S.checkDisk(raw.disk), subnets: S.checkSubnets(raw.subnets), patience: S.checkPatience(raw, rig), rig,
   };
   return c;
 }
@@ -54,7 +68,7 @@ export function loadToken(file) {
   return Buffer.from(t);
 }
 
-export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = 120000 } = {}) {
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, knock: ask = knock, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = 120000, quietMax = (cfg.patience?.quiet ?? S.QUIET_S) * 1e3, cgroups = '/sys/fs/cgroup' } = {}) {
   const stateFile = path.join(cfg.stateDir, 'spaces.json');
   const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
@@ -135,6 +149,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   };
   async function end(id, rec, args) {
     if (rec.stuck) throw fail(503, deadWord(id, rec));
+    quiet.delete(id);
     try { await docker(args, 30000); return; } catch (e) {
       const runs = asker(id, rec);
       for (let i = 0; await runs(); i++) { if (i === 30) throw e; await sleep(1000); }
@@ -147,6 +162,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // up a Docker with its containers stopped takes that too.
   async function bring(id, rec) {
     if (rec.stuck) throw fail(503, deadWord(id, rec));
+    quiet.delete(id);
     try { await docker(S.containerStart(id, rec.uid), 60000); } catch (e) {
       if (e.late) { const runs = asker(id, rec); if (await runs()) await runs(); }
       if (!/no such container/i.test(e.message)) throw e;
@@ -239,24 +255,53 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   // gives up on such a one (end(), above). So: kill, wait until it is gone, start. Three times an hour and no more, since what
   // hangs again at once needs somebody to look. A start that failed is tried again at the next pulse: the
   // space is no longer running then, so Docker does not call it unhealthy either.
-  const revived = new Map(), due = new Set(), ended = new Set(), asked = new Map(), working = new Map();
-  // BUSY IS NOT HUNG. A person has one core, and where a ghost's programs want all of it, the gate waits its turn
-  // among them: measured, its check takes 0.8 s with 16 of them, up to 32 s with 64, and with 200 a healthy space
-  // was ended with all its work. What tells the two apart is the processor: all of the share then, and 0 % where
-  // gVisor stands still. Not for ever, since a program that spins is one way to hang.
-  const share = 50 * Number(S.checkLimits(cfg.limits).cpus);
-  async function atWork(id, rec) {
-    const since = working.get(id) ?? clock();
-    if (clock() - since >= WORK_MAX) return false;
-    try { if (!(parseFloat(await docker(S.containerCpu(id, rec.uid), 10000)) >= share)) return false; } catch { return false; }
-    working.set(id, since); return true;
+  const revived = new Map(), due = new Set(), ended = new Set(), asked = new Map(), quiet = new Map();   // quiet: id → { seen, since, ip, used, asking }
+  // BUSY IS NOT DEAD. Docker asks from inside, which starts a program there, and where a ghost's programs want all of
+  // the person's one core a new one waits long: 0.8 s beside 16 of them, 48 s beside 64. The gate itself, asked from
+  // here, has only to wait its turn, but beside 200 that too was 19 to 60 s for as long as it was measured, and a
+  // healthy space was ended with all its work, twice, by a rule that counted seconds. No number of them tells the two
+  // apart. So this leans to one side: a start that was not needed costs somebody their work, a dead space found late
+  // costs minutes.
+  //   Docker's word only begins it. Then the gate has ten minutes, a question in each, and one answer, however slow,
+  // begins them again. A question is not taken back after its minute: hung up on each time, a space that did answer was
+  // silent for seven minutes. (Its processor tells nothing: with only the programs under gVisor standing still, gVisor
+  // was seen spinning at 57 to 98 %.) What was seen is kept, for the line in the audit: next time it can be read.
+  //   Only `docker ps` and `docker network inspect` are asked about it: of a dead one they still answer, in 10 ms.
+  function use(q, cid) {
+    try {
+      const d = ['', ...fs.readdirSync(cgroups)].map((x) => path.join(cgroups, x)).map((x) => { try { return path.join(x, fs.readdirSync(x).find((n) => n.includes(cid))); } catch { return null; } }).find(Boolean);
+      const n = (f) => fs.readFileSync(path.join(d, f), 'utf8'), cpu = Number(/usage_usec (\d+)/.exec(n('cpu.stat'))[1]), at = clock(), was = q.used;
+      q.used = { at, cpu };
+      return `, ${was && at > was.at ? `${Math.round((cpu - was.cpu) / (at - was.at) / 10)} % cpu, ` : ''}${n('pids.current').trim()} processes, ${Math.round(n('memory.current') / 1048576)} MB`;
+    } catch { return ''; }
+  }
+  // For `box.sh check`, which tells a busy space from one that is down: who is silent, since when, and that somebody looks.
+  const watching = path.join(cfg.stateDir, 'watch');
+  function tell() {
+    try { fs.writeFileSync(`${watching}.tmp`, JSON.stringify({ at: clock(), quiet: Object.fromEntries([...quiet].filter(([, q]) => q.since !== undefined).map(([id, q]) => [id, q.since])) }), { mode: 0o600 }); fs.renameSync(`${watching}.tmp`, watching); } catch {}
+  }
+  async function silent(id, rec, q) {
+    const one = async () => {
+      const at = clock(); let cid = '', ms = null;
+      try { q.ip = (await docker(S.spaceAddress(id, rec.uid), 5000)).split('/')[0] || q.ip; cid = await docker(S.containerId(id, rec.uid), 5000); } catch {}
+      if (q.ip) ms = await ask(q.ip, { ms: (cfg.patience?.ask ?? S.ASK_S) * 1e3, keep: quietMax, late: (v) => { q.seen.push(`(${new Date(clock()).toISOString().slice(11, 19)} an answer after ${(v / 1000).toFixed(1)} s)`); delete q.since; q.heard = clock(); tell(); } });
+      q.seen.push(`${new Date(at).toISOString().slice(11, 19)} ${ms === null ? (q.ip ? 'no answer' : 'no address') : `${(ms / 1000).toFixed(1)} s`}${cid ? use(q, cid) : ''}`); q.seen.splice(0, q.seen.length - 15);
+      if (ms !== null) delete q.since; else q.since ??= Math.max(at, q.heard ?? 0);
+      tell(); return ms === null;
+    };
+    // Ten minutes of it, and then once more. Stopped or started by somebody meanwhile, or an earlier question answered
+    // while the last one waits: that is another silence.
+    if (!await one() || clock() - q.since < quietMax) return false;
+    const since = q.since; return await one() && q.since === since && quiet.get(id) === q;
   }
   let pulsing = false;
   async function pulse() {
     if (pulsing) return;
-    pulsing = true;
+    pulsing = true; const suspects = [];
     try {
-      let names, up; try { names = (await docker(S.unhealthy(), 30000)).split('\n'); } catch { return; }
+      let names, up;
+      // One that is paused is let be: Docker calls it unhealthy, and somebody did that.
+      try { names = (await docker(S.unhealthy(), 30000)).split('\n').map((l) => l.split(' ')).filter(([, is]) => is !== 'paused').map(([n]) => n); } catch { return; }
       for (const [id, rec] of Object.entries(state.spaces)) {
         if (rec.stuck) {
           // `docker ps` is the one question about it that is answered. Gone from there: root ended it.
@@ -275,38 +320,40 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
           }
           delete rec.stuck; delete rec.gaveUp; asked.delete(id); save(); if (rec.state === 'running') { due.add(id); ended.add(id); }
         }
-        if (!due.has(id) && !names.includes(S.names(id, rec.uid).container)) { working.delete(id); continue; }
-        // Docker says `unhealthy` also of one that is paused, and after that until its next check (seen: a minute),
-        // with no check that failed. That one is let be. Of a dead one this is not answered, and it goes on.
-        if (!due.has(id)) {
-          let streak = null; try { streak = (await docker(S.containerStreak(id, rec.uid), 5000)).trim(); } catch {}
-          if (streak === '0' || (streak !== null && await atWork(id, rec))) continue;
-        }
-        working.delete(id);
-        const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
-        // The start after root's end is not counted: root counts its own, and what it ended has to come back.
-        if (was.length >= REVIVE_MAX && !ended.has(id)) {
-          // Hung a fourth time: it stays down, and that is said as of a dead one, so that its owner does not
-          // read "starting" for ever. Root ends it by hand; the timer lets one be that Docker still answers for,
-          // and so writes no `gave-up` in its log. `gaveUp` is that word, for box.sh check.
-          if (!due.has(id) && rec.state === 'running') { rec.stuck = t0; rec.gaveUp = true; save(); audit({ verb: 'revive', id, status: 500, ms: 0, why: 'hung again after the last time this hour; root has to look' }); }
-          continue;
-        }
-        let why = '', did = false, how = 'watcher';
-        await serial(id, async () => {
-          due.delete(id);
-          // Stopped or deleted while this waited its turn: that is what somebody wanted.
-          if (record(id) !== rec || rec.state !== 'running') return;
-          did = true; if (!ended.has(id)) revived.set(id, [...was, t0]);
-          await end(id, rec, S.containerKill(id, rec.uid));
-          await bring(id, rec);
-          if (ended.delete(id)) how = 'root';
-        }).catch((e) => { why = e.message; due.add(id); });
-        if (!did) continue;
-        if (how === 'watcher' && !ended.has(id) && was.length + 1 === REVIVE_MAX) why += `${why ? '; ' : ''}the last time this hour`;
-        audit({ verb: 'revive', id, status: due.has(id) ? 500 : 200, ms: clock() - t0, ...(due.has(id) ? {} : { how }), ...(why ? { why: why.slice(0, 300) } : {}) });
+        if (due.has(id)) { await again(id, rec); continue; }
+        if (rec.state !== 'running' || !names.includes(S.names(id, rec.uid).container)) { quiet.delete(id); continue; }
+        if (!quiet.has(id)) quiet.set(id, { seen: [] });
+        if (!quiet.get(id).asking) suspects.push([id, rec, quiet.get(id)]);
       }
+      tell();
     } finally { pulsing = false; }
+    // All at once and after everything else: a question takes a minute, and the next round does not wait for it.
+    await Promise.all(suspects.map(async ([id, rec, q]) => { q.asking = true; try { if (await silent(id, rec, q)) { await again(id, rec, q); tell(); } } finally { q.asking = false; } }));
+  }
+  // Ends it and starts it, or only starts it where root ended it. `q` is what was seen of its silence.
+  async function again(id, rec, q) {
+    const t0 = clock(), was = (revived.get(id) || []).filter((t) => t0 - t < 3600e3);
+    // The start after root's end is not counted: root counts its own, and what it ended has to come back.
+    if (was.length >= REVIVE_MAX && !ended.has(id)) {
+      // Hung a fourth time: it stays down, and that is said as of a dead one, so that its owner does not
+      // read "starting" for ever. Root ends it by hand; the timer lets one be that Docker still answers for,
+      // and so writes no `gave-up` in its log. `gaveUp` is that word, for box.sh check.
+      if (!due.has(id) && rec.state === 'running') { rec.stuck = t0; rec.gaveUp = true; save(); audit({ verb: 'revive', id, status: 500, ms: 0, why: 'hung again after the last time this hour; root has to look', ...(q ? { saw: q.seen } : {}) }); }
+      return;
+    }
+    let why = '', did = false, how = 'watcher';
+    await serial(id, async () => {
+      due.delete(id);
+      // Stopped or deleted while this waited its turn: that is what somebody wanted.
+      if (record(id) !== rec || rec.state !== 'running' || (q && quiet.get(id) !== q)) return;
+      did = true; if (!ended.has(id)) revived.set(id, [...was, t0]);
+      await end(id, rec, S.containerKill(id, rec.uid));
+      await bring(id, rec);
+      if (ended.delete(id)) how = 'root';
+    }).catch((e) => { why = e.message; due.add(id); });
+    if (!did) return;
+    if (how === 'watcher' && !ended.has(id) && was.length + 1 === REVIVE_MAX) why += `${why ? '; ' : ''}the last time this hour`;
+    audit({ verb: 'revive', id, status: due.has(id) ? 500 : 200, ms: clock() - t0, ...(due.has(id) ? {} : { how }), ...(why ? { why: why.slice(0, 300) } : {}), ...(q ? { saw: q.seen } : {}) });
   }
 
   // Printable ASCII only and short, so a refused id cannot write a second line into the audit
@@ -384,7 +431,7 @@ if (isMain(import.meta.url)) {
     const server = await listen(cfg, prov);
     setInterval(() => { try { prov.trimAudit(); } catch (e) { console.error(`provisioner: the audit was not shortened: ${e.message}`); } }, 3600e3).unref();
     setInterval(() => { void prov.pulse(); }, 60e3).unref();
-    console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}`);
+    console.log(`provisioner: listening on ${cfg.socket}; image ${cfg.image}; ${cfg.disk ? `${cfg.disk} of disk each` : "NO LIMIT on a person's disk (host/disk.sh, then \"disk\" in the config)"}; a space is ended after ${cfg.patience.quiet} s without an answer, ${cfg.patience.ask} s for each${cfg.rig ? '; THIS IS A TEST RIG' : ''}`);
     for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { server.close(); process.exit(0); });
   } catch (e) { console.error(e.message); process.exit(1); }
 }

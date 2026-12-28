@@ -92,6 +92,15 @@ const labels = (id) => ['--label', LABEL, '--label', `ghostfleet.space=${id}`];
 // So each space's network is a /28 of one /16 of ours, picked by its uid, which is given out once and
 // never again. `subnets` in the config moves the /16 for a machine whose own network is on it.
 export const DEFAULT_SUBNETS = '10.213.0.0/16';
+// Seconds: how long a gate gives no answer at all before its space is ended, and how long it has for each answer.
+// Shorter ones end spaces that are only busy, with the work in them. Only a test may have them, and it says that it is one.
+export const QUIET_S = 600, ASK_S = 60;
+export function checkPatience({ quietSeconds: quiet = QUIET_S, askSeconds: ask = ASK_S } = {}, rig = false) {
+  const ok = (v, least, most) => Number.isInteger(v) && v >= (rig ? 1 : least) && v <= most;
+  if (!ok(quiet, 300, 3600)) throw new Error("refusing a config whose 'quietSeconds' is not 300 to 3600: a shorter one ends spaces that are only busy");
+  if (!ok(ask, 30, 120)) throw new Error("refusing a config whose 'askSeconds' is not 30 to 120");
+  return { quiet, ask };
+}
 export function checkSubnets(v = DEFAULT_SUBNETS) {
   const m = /^(\d{1,3})\.(\d{1,3})\.0\.0\/16$/.exec(String(v));
   const [a, b] = m ? [Number(m[1]), Number(m[2])] : [];
@@ -169,8 +178,8 @@ export function containerRun(id, uid, image, token, rawLimits) {
     // IS ANYBODY THERE. --restart is for a space that ends; one that hangs goes on running. Seen once, in
     // an emulated machine: gVisor and what it runs each waiting for the other, 68 of 1280 processes and
     // 278 MB of 2 GB in use, nothing in any log, and not even `docker exec` got an answer. So Docker asks
-    // the gate from inside, once a minute (a refusal is an answer), and the provisioner starts again
-    // what gave none three times and is not at work either (pulse()).
+    // the gate from inside, once a minute (a refusal is an answer). What gave none three times the
+    // provisioner asks itself, and starts it again after ten minutes with no answer at all (pulse()).
     '--health-cmd', `curl -s -m 10 -o /dev/null http://127.0.0.1:${GATE_PORT}/`,
     '--health-interval', '60s', '--health-timeout', '20s', '--health-retries', '3', '--health-start-period', '3m',
     ...labels(id),
@@ -183,11 +192,10 @@ export const containerStart = (id, uid) => ['start', names(id, uid).container];
 export const containerStop = (id, uid) => ['stop', '--time', '10', names(id, uid).container];
 export const containerKill = (id, uid) => ['kill', names(id, uid).container];
 export const containerRunning = (id, uid) => ['inspect', '--format', '{{.State.Running}}', names(id, uid).container];
-export const unhealthy = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--filter', 'health=unhealthy', '--format', '{{.Names}}'];
-// How many checks in a row it failed.
-export const containerStreak = (id, uid) => ['inspect', '--format', '{{.State.Health.FailingStreak}}', names(id, uid).container];
-// What it uses of the processor now, in percent of one core. Docker takes two seconds to say.
-export const containerCpu = (id, uid) => ['stats', '--no-stream', '--format', '{{.CPUPerc}}', names(id, uid).container];
+export const unhealthy = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--filter', 'health=unhealthy', '--format', '{{.Names}} {{.State}}'];
+// These two are answered of a dead space too, where `inspect` of its container hangs.
+export const containerId = (id, uid) => ['ps', '--no-trunc', '--filter', `name=^/${names(id, uid).container}$`, '--format', '{{.ID}}'];
+export const spaceAddress = (id, uid) => ['network', 'inspect', '--format', '{{range .Containers}}{{.IPv4Address}}{{end}}', names(id, uid).network];
 export const running = () => ['ps', '--filter', 'label=ghostfleet.team=1', '--format', '{{.Names}}'];
 export const containerRemove = (id, uid) => ['rm', '--force', names(id, uid).container];
 export const networkRemove = (id, uid) => ['network', 'rm', names(id, uid).network];

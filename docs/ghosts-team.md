@@ -106,7 +106,10 @@ port, ever.
   **by content** (the bare image id `sha256:…` that `build.sh` prints, or `name@sha256:<digest>`), the limits, and the state and audit paths. Nothing
   in a request can change any of it. Two more, both optional: `"disk": "2g"`, each person's share of
   the disk (needs `host/disk.sh`; without it there is no limit, and the provisioner says so at every
-  start), and `"subnets": "10.213.0.0/16"`, the private /16 the spaces' networks are cut from.
+  start), and `"subnets": "10.213.0.0/16"`, the private /16 the spaces' networks are cut from. And how
+  long a gate may be silent before its space is ended, `"quietSeconds": 600`, with `"askSeconds": 60` for
+  each answer ("A space that hangs"). Under 300 and 30 it refuses to start, but for a test rig that says it
+  is one (`GHOSTFLEET_RIG=1`); its first line in the log has both.
 
 The API is HTTP/1.1 with JSON bodies. Every verb takes one **id** and nothing else:
 
@@ -328,14 +331,22 @@ Measured on arm64 under gVisor, one space of the default size, with a stand-in f
 On disk: 15 MB when made, about 40 MB after a ghost and a few turns, and 64 MB held back. The image, once
 for everybody, is under 2 GB.
 
-**A space that hangs** is started again. Docker asks each gate from inside once a minute, and after three
-times without an answer, about five minutes, the provisioner ends the space and starts it; each is a
-`revive` line in its audit. The person loses the turn that was running, as in a restart.
-  Busy is not hung. Where a ghost's programs want the whole of its one core, the gate waits its turn among
-them: its check takes 0.8 s with 16 of them, up to 32 s with 64, and with 200 a healthy space was once ended
-with all its work. So a space that uses at least half of its share of the processor is let be, for half an
-hour; one that hangs uses next to nothing (0 % where gVisor stands still). And Docker calls a space that was
-paused unhealthy until its next check, though none failed: that one is let be too.
+**A space that hangs** is started again, about a quarter of an hour after it began. Docker asks each gate
+from inside once a minute. After three times without an answer, about five minutes, the provisioner asks the
+gate too, from outside, with a minute for each question; and only when there was no answer at all for ten
+minutes, and none once more, it ends the space and starts it. Each is a `revive` line in its audit, with what
+was seen in those minutes: the answers, the processor, the processes and the memory. The person loses the turn
+that was running, as in a restart.
+  An answer counts however late it comes: a question stays open until the ten minutes are over. Ten, because
+busy is not dead. Where a ghost's programs want the whole of a space's one core, its gate and every new
+program wait their turn among them: Docker's question took 48 s beside 64 programs, and beside 200 the gate
+itself took 19 to 60 s for as long as that was measured. A healthy space was ended for that, twice, with
+all its work, by rules that counted seconds. A start that was not needed costs somebody their work, a dead
+space found late costs minutes, so one answer, however slow, begins the ten minutes again. In between
+`box.sh check` calls the space busy, and its line says how many were ended and started again in a day.
+  The provisioner needs TCP to the spaces' addresses for that and nothing else of the network. Without it every
+gate is silent to it, a busy space is taken for a dead one after ten minutes, and it says so in its log. A
+space that somebody paused is let be.
   That is enough where a program in the space hangs. Where gVisor hangs, or only the programs under it, Docker
 cannot end the space: gVisor's own kill waits for ever, and every other question about that container hangs
 with it. The provisioner tries once, writes it down (`stuck` in the space's status, a `revive` line with
