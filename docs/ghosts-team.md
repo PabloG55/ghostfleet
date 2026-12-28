@@ -334,7 +334,7 @@ Measured on arm64 under gVisor, one space of the default size, with a stand-in f
 On disk: 15 MB when made, about 40 MB after a ghost and a few turns, and 64 MB held back. The image, once
 for everybody, is under 2 GB.
 
-**A space that hangs** is started again, about a quarter of an hour after it began. Docker asks each gate
+**A space that hangs** is started again, about 17 minutes after it began (measured: 1013 s). Docker asks each gate
 from inside once a minute. After three times without an answer, about five minutes, the provisioner asks the
 gate too, from outside, with a minute for each question; and only when there was no answer at all for ten
 minutes, and none once more, it ends the space and starts it. Each is a `revive` line in its audit, with what
@@ -430,7 +430,7 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   every few minutes from outside the box, and have it write to you when it ends with anything but 0.
 
   **"Restart my space"** (`restart.mjs`). The provisioner ends a space that hangs by itself, but only after
-  about a quarter of an hour, because one that is busy is silent too. Its person need not wait for that: the
+  about 17 minutes, because one that is busy is silent too. Its person need not wait for that: the
   page that waits for the space offers it once the space is `stuck` or `quiet`, asks once before (what is
   running is cut, the files stay), and calls `POST /api/me/restart`, which is `spaces.stop` and then
   `spaces.start`. Whose space is who is signed in; the request is not read. It answers
