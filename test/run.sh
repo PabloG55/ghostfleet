@@ -47635,7 +47635,7 @@ else
   else
     is "relay-boot-check ran"          "0" "$rbrc"
     is "...without complaining"        ""  "$(head -2 "$RBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 178 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RBC/rows")" -ge 179 ] && echo yes || echo "no: $(wc -l < "$RBC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RBC/rows"
@@ -47650,9 +47650,16 @@ else
     is "relay-boot-check: killed mid-run, its sign-in server had come up first" "yes" "$([ -S "$(echo "$RBK"/relay-boot-*/t/tmux-*/cf-ghosts)" ] && echo yes || echo no)"
     kill -TERM "$RBKPID" 2>/dev/null; wait "$RBKPID" 2>/dev/null
     is "relay-boot-check: killed mid-run, nothing holds a path under its directory" "" "$(node "$ROOT/test/helpers/under-dir.mjs" "$RBK" 2>&1)"
-    # Both directories were kept for those two questions; they go now, each by its own name. The
+    # A FRAME THAT NEVER ANSWERS ENDS THE RUN. Each call to one cost 30 s, and nearly every row asks the frame, so
+    # on a computer that stood still the group went on for over 20 minutes with nothing said. The frame here is
+    # one that has been asked what it never answers, and three seconds is how long this run waits for it.
+    RBS="$(cd "$(mktemp -d "$TEST_RUNS.$$.rsilent.XXXXXX")" && pwd -P)"
+    RELAY_BOOT_PARENT="$RBS" RELAY_BOOT_KEEP=1 RELAY_BOOT_SILENT=1 RELAY_BOOT_FRAME_MS=3000 node "$ROOT/test/helpers/relay-boot-check.mjs" > "$RBS/rows" 2> "$RBS/err"
+    is "relay-boot-check: a frame that never answers ends the run, and the row says so" "the frame did not answer a call in 3 s"        "$(grep '^the run reached its end' "$RBS/rows" | grep -o 'the frame did not answer a call in 3 s')"
+    is "relay-boot-check: ...at the first call it leaves unanswered, and nothing holds a path under its directory" "1 row, "        "$(grep -c 'did not answer a call' "$RBS/rows") row, $(node "$ROOT/test/helpers/under-dir.mjs" "$RBS" 2>&1)"
+    # The three directories were kept for those questions; they go now, each by its own name. The
     # sweep at the end of the run matches argv and environment text, so it does not need them.
-    rm -rf "${RBC:?}" "${RBK:?}"
+    rm -rf "${RBC:?}" "${RBK:?}" "${RBS:?}"
   fi
 fi
 
