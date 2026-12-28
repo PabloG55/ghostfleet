@@ -16,6 +16,8 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { startRelay, parseArgs, LIMITS } from '../server.mjs';
+import { createDoor } from '../door.mjs';
+import { parseJoinCode } from '../../../lib/relay/join-code.mjs';
 import { run as admin } from '../admin.mjs';
 import * as S from '../store.mjs';
 import * as P from '../../../lib/relay/protocol.mjs';
@@ -763,6 +765,276 @@ test('the log keeps 14 days and writes a network, never an address', () => {
   assert.equal(S.netOf('2001:db8:abcd:12::1'), '2001:db8:abcd::/48');
   assert.equal(S.netOf('2001:db8::1'), '2001:db8:0::/48');
   assert.equal(S.netOf('not an address'), 'unknown');
+});
+
+// ── a computer that joins by itself (docs/relay.md §5.1, "Without an invite") ─────────────────
+const newKey = () => crypto.generateKeyPairSync('ed25519').privateKey;
+const run = (r, ...args) => { const out = []; assert.equal(admin(['--data', r.dir, ...args], { env: {}, out: (s) => out.push(s) }), 0); return out; };
+// A relay whose door is open, with every client address a test wants to be (X-Forwarded-For, as behind Caddy).
+async function openRelay(limits = {}, opts = {}) {
+  const r = await relay({ addrPerMin: 10000, ...limits }, { trustProxy: true, ...opts });
+  run(r, 'signup', 'open');
+  await until('the relay to read it', () => r.db.signup?.open);
+  return r;
+}
+const from = (ip) => ({ 'X-Forwarded-For': ip });
+// What a computer says to join, over a socket from any address, and what it hears. signIn takes no headers.
+async function signUp(r, key, ip, { url = r.url, t = 'signup' } = {}) {
+  const ws = await wsConnect(P.endpoint(r.url, 'machine'), { maxMessage: P.MAX_FRAME, headers: from(ip) });
+  const box = inbox(ws);
+  const ch = Buffer.from(JSON.parse((await box.next(3000)).m).challenge, 'base64url');
+  ws.send(JSON.stringify({ t, v: 1, link_pub: linkPub(key), sig: signLink(key, url, ch) }));
+  const a = JSON.parse((await box.next(3000)).m);
+  ws.close();
+  return a;
+}
+const signedUp = async (r, ip = '203.0.113.9') => { const key = newKey(), a = await signUp(r, key, ip); assert.equal(a.t, 'ok', JSON.stringify(a)); return { id: a.machine, key }; };
+const rewrite = async (r, fn) => { S.updateDb(r.dir, fn); await until('the relay to read it', () => S.stampOf(S.files(r.dir).db) && JSON.stringify(r.db.machines) === JSON.stringify(S.readDb(r.dir).machines)); };
+
+test('nobody joins by themselves until relay-admin says so, and one command ends it: those that joined stay, and an invite gets in all the time', async () => {
+  const r = await relay({ addrPerMin: 1000 }, { trustProxy: true });
+  assert.match(run(r, 'signup').join('\n'), /by themselves: no\n0 joined/);
+  const no = { t: 'refused', reason: 'no_room', text: 'this relay takes no new computers right now' };
+  const before = S.stampOf(S.files(r.dir).db);
+  assert.deepEqual(await signUp(r, newKey(), '203.0.113.9'), no);
+  assert.equal(S.stampOf(S.files(r.dir).db), before, 'a stranger who is refused had the relay write its list');
+  run(r, 'signup', 'open');
+  await until('it to open', () => r.db.signup?.open);
+  const m = await signedUp(r);
+  assert.match(run(r, 'signup').join('\n'), /YES, since .*\n1 joined that way \(1 with no phone yet, 0 disabled\)/);
+  assert.match(run(r, 'list')[0], /\(joined by itself, no phone yet\)/);
+  run(r, 'signup', 'close');
+  await until('it to close', () => !r.db.signup?.open);
+  assert.deepEqual(await signUp(r, newKey(), '198.51.100.7'), no);
+  assert.equal((await machineLink(r, m)).closed, null, 'one that joined goes on');
+  assert.equal((await signUp(r, m.key, '203.0.113.9')).machine, m.id, 'and is answered with its place');
+  await enrol(r, 'billing-svc');
+});
+
+test('its id comes from its key, and nothing else is kept of it: no name, no address; a wrong signature joins nobody', async () => {
+  const r = await openRelay();
+  const m = await signedUp(r);
+  assert.equal(m.id, S.idFromKey(linkPub(m.key)));
+  assert.match(m.id, P.ID_RE);
+  assert.deepEqual(Object.keys(r.db.machines[m.id]).sort(), ['created', 'label', 'pub', 'self']);
+  const text = fs.readdirSync(r.dir, { recursive: true }).map((f) => path.join(r.dir, f)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, 'utf8')).join('');
+  assert.ok(text.includes('203.0.113.0/24') && !text.includes('203.0.113.9'), 'a full address was written');
+  // Signed for another relay's URL, so by a computer that never meant this one.
+  assert.equal((await signUp(r, newKey(), '203.0.113.9', { url: 'https://relay.example/relay' })).reason, 'bad_signature');
+  assert.equal(S.byThemselves(r.db).length, 1);
+});
+
+test('three a day from one network, a hundred in all, and an invited one gets in when it is full', async () => {
+  const r = await openRelay({ selfMax: 4 });
+  for (const ip of ['203.0.113.1', '203.0.113.2', '203.0.113.3']) await signedUp(r, ip);
+  assert.equal((await signUp(r, newKey(), '203.0.113.200')).reason, 'no_room', 'a fourth from the same /24');
+  // One that leaves gives its place back, and not its turn: or one network could go round for ever.
+  const last = await signedUp(r, '198.51.100.1');
+  assert.equal((await signUp(r, newKey(), '192.0.2.1')).reason, 'no_room', 'a fifth, from a network of its own');
+  await enrol(r, 'billing-svc');
+  const ctl = await signIn({ url: r.url, kind: 'control', machine: last.id, linkKey: last.key });
+  await controlCall(ctl, { t: 'leave' }, 'left');
+  assert.equal((await signUp(r, newKey(), '203.0.113.201')).reason, 'no_room', 'the network had its three');
+  await signedUp(r, '192.0.2.1');
+  assert.equal(LIMITS.selfMax, 100); assert.equal(LIMITS.selfPerNet, 3);
+  // Tomorrow it has three again.
+  await rewrite(r, (d) => { d.signup.nets = d.signup.nets.map(([n, at]) => [n, at - 25 * 3600000]); delete d.machines[Object.keys(d.machines)[0]]; });
+  await signedUp(r, '203.0.113.201');
+  assert.equal(r.db.signup.nets.length, 1, 'and the networks of yesterday are forgotten');
+  // Which of the limits it was is for the log, one line a minute each.
+  const said = logLines(r).filter((l) => l.ev === 'limit').map((l) => `${l.which} ${l.net}`).sort();
+  assert.deepEqual(said, ['signup_full 192.0.2.0/24', 'signup_network 203.0.113.0/24']);
+});
+
+test('a place no phone used goes after 24 hours, and one that nobody saw after 60 days; it comes back as itself, and a blocked one does not', async () => {
+  const r = await openRelay({ selfSweep: 100 });
+  const [none, used, old, bad] = [await signedUp(r), await signedUp(r), await signedUp(r), await signedUp(r, '198.51.100.9')];
+  const inv = await enrol(r, 'billing-svc');
+  const L = await machineLink(r, used), N = await machineLink(r, none);
+  const ph = await phone(r, used.id);
+  ph.ws.send(Buffer.from('hello'));
+  await until('the relay to see it answered', () => r.db.machines[used.id].phone);
+  // A socket that names a computer and is never answered is no phone: somebody can have read its id anywhere.
+  await phone(r, none.id);
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  await sleep(300);
+  assert.equal(Object.keys(r.db.machines).length, 5, 'none of them is due yet');
+  await rewrite(r, (d) => {
+    for (const id of [none.id, used.id, old.id, bad.id, inv.id]) d.machines[id].created = ago(61 * 24);
+    d.machines[old.id].phone = ago(61 * 24); d.machines[old.id].last_seen = ago(60 * 24 + 1); d.machines[bad.id].disabled = ago(1);
+    d.machines[used.id].last_seen = ago(61 * 24);       // here all that time, and the relay fell over since
+  });
+  await until('the two to go', () => !r.db.machines[none.id] && !r.db.machines[old.id]);
+  await until('its line to be cut', () => N.closed);
+  assert.equal(L.closed, null, 'one that is here is not unseen');
+  assert.ok(Date.now() - Date.parse(r.db.machines[used.id].last_seen) < 60000, 'and it is written down as seen');
+  assert.deepEqual(Object.keys(r.db.machines).sort(), [used.id, bad.id, inv.id].sort(), 'an invited one is never let go');
+  assert.equal((await signUp(r, old.key, '192.0.2.7')).machine, old.id, 'the same key is the same id, so its phones find it');
+  assert.equal((await signUp(r, bad.key, '192.0.2.8')).reason, 'disabled');
+  run(r, 'signup', 'clear', '--all');
+  await until('all but the blocked and the invited', () => Object.keys(r.db.machines).length === 2);
+});
+
+test('a person\'s space is never one of them: the door\'s invite gets it in when they are full, it has an invited one\'s limits, and it is held and taken off by its name', async (t) => {
+  const r = await openRelay({ selfMax: 1, selfStreams: 1, selfSweep: 100 }), self = await signedUp(r);
+  const door = createDoor({ data: r.dir, url: r.url, client: 'https://relay-client.example', token: 'a'.repeat(64) });
+  await new Promise((ok) => door.listen(0, '127.0.0.1', ok)); t.after(() => door.close());
+  const ask = async (verb) => { const a = await fetch(`http://127.0.0.1:${door.address().port}/v1/${verb}`, { method: 'POST', headers: { Authorization: `Bearer ${'a'.repeat(64)}` }, body: '{"label":"space-acme"}' }); assert.equal(a.status, 200); return a.json(); };
+  const key = newKey(), { url, invite: code } = parseJoinCode((await ask('invite')).code);
+  const s = await signIn({ url, kind: 'join', invite: code, linkKey: key }); s.ws.close();
+  const space = { id: s.machine, key };
+  assert.deepEqual([r.db.machines[space.id].label, r.db.machines[space.id].self], ['space-acme', undefined]);
+  assert.deepEqual(S.byThemselves(r.db).map(([id]) => id), [self.id], 'it is not one of those that joined by themselves');
+  assert.match(run(r, 'signup').join('\n'), /\n1 joined that way /);
+  const L = await machineLink(r, space);
+  for (let i = 0; i < 3; i++) assert.equal((await phone(r, space.id)).answer.t, 'ok', 'and has more phones than one of those');
+  // Made older than either of them may be with no phone to its name: the sweep takes the other one, and not this.
+  await rewrite(r, (d) => { for (const m of Object.values(d.machines)) { m.created = new Date(Date.now() - 61 * 24 * 3600000).toISOString(); delete m.phone; } });
+  await until('the other one to be let go', () => !r.db.machines[self.id]);
+  assert.ok(r.db.machines[space.id]);
+
+  // Held, there is no way round it: not by its link, and not by asking to join with the key it has.
+  await ask('hold');
+  await until('its link to be cut', () => L.closed);
+  await assert.rejects(signIn({ url: r.url, machine: space.id, linkKey: key }), { reason: 'held' });
+  assert.equal((await signUp(r, key, '198.51.100.7')).reason, 'held');
+  await ask('open');
+  (await machineLink(r, space)).ws.close();
+  await ask('remove');
+  await until('it to go', () => !r.db.machines[space.id]);
+});
+
+test('what one of them has used this month stays counted when it leaves, for it can be back a moment later', async () => {
+  const r = await openRelay({ usageFlush: 50, selfMonth: 40000 }), m = await signedUp(r), inv = await enrol(r, 'billing-svc');
+  for (const x of [m, inv]) { await machineLink(r, x, { echo: false }); (await phone(r, x.id)).ws.send(crypto.randomBytes(50000)); }
+  await until('both to be counted', () => { const b = S.readUsage(r.dir).bytes; return b[m.id] >= 50000 && b[inv.id] >= 50000; });
+  for (const x of [m, inv]) await controlCall(await signIn({ url: r.url, kind: 'control', machine: x.id, linkKey: x.key }), { t: 'leave' }, 'left');
+  await until('the invited one\'s count to go', () => !(inv.id in S.readUsage(r.dir).bytes));
+  assert.ok(S.readUsage(r.dir).bytes[m.id] >= 50000);
+  assert.equal((await signUp(r, m.key, '198.51.100.7')).machine, m.id);
+  await machineLink(r, m);
+  assert.equal((await phone(r, m.id)).answer.limit, 'month', 'back as itself, with the month it had');
+});
+
+test('an address the relay had before is for those it has: nobody signs up at it', async () => {
+  const OLD = 'https://old.example/relay', r = await openRelay({}, { oldUrls: [OLD] });
+  assert.equal((await signUp(r, newKey(), '203.0.113.9', { url: OLD })).reason, 'bad_signature');
+  assert.equal(S.byThemselves(r.db).length, 0);
+  await signedUp(r);
+});
+
+test('an id whose key was changed is not given back to the old key', async () => {
+  const r = await openRelay();
+  const m = await signedUp(r), k2 = newKey();
+  const ctl = await signIn({ url: r.url, kind: 'control', machine: m.id, linkKey: m.key });
+  await controlCall(ctl, { t: 'rotate', link_pub: linkPub(k2), sig: signLink(k2, r.url, ctl.challenge) }, 'rotated');
+  assert.equal((await signUp(r, m.key, '198.51.100.7')).reason, 'no_room');
+  assert.equal(r.db.machines[m.id].pub, linkPub(k2));
+  assert.equal((await signUp(r, k2, '198.51.100.7')).machine, m.id);
+});
+
+test('all of them together have a part of the relay: its phones, its bytes a day, and an invited one is not held by either', async () => {
+  const r = await openRelay({ selfStreams: 2, selfPhones: 3, selfDay: 300000 });
+  const [a, b] = [await signedUp(r), await signedUp(r)], inv = await enrol(r, 'billing-svc');
+  for (const m of [a, b, inv]) await machineLink(r, m);
+  const p1 = await phone(r, a.id);
+  assert.equal(p1.answer.t, 'ok');
+  assert.equal((await phone(r, a.id)).answer.t, 'ok');
+  assert.equal((await phone(r, a.id)).answer.limit, 'streams', 'one of them has fewer than an invited one');
+  assert.equal((await phone(r, b.id)).answer.t, 'ok');
+  assert.equal((await phone(r, b.id)).answer.limit, 'self_phones');
+  for (let i = 0; i < 4; i++) assert.equal((await phone(r, inv.id)).answer.t, 'ok');
+  for (let i = 0; i < 5; i++) p1.ws.send(Buffer.alloc(60000));
+  await until('the day to be used up', () => p1.closed);
+  const no = (await phone(r, b.id)).answer;
+  assert.equal(no.limit, 'self_day');
+  assert.ok(no.retry_after > 0 && no.retry_after <= 86400);
+  assert.equal((await phone(r, inv.id)).answer.t, 'ok');
+  await until('the bytes to be written', async () => { await r.close(); return S.readUsage(r.dir).self?.bytes > 300000; });
+});
+
+test('phones that take nothing fill a part of the memory and no more: the fullest is closed, a small one goes on, and an invited one that holds more than any of them is not asked', async () => {
+  const r = await openRelay({ selfQueued: 1 << 20, selfRate: 1 << 30, selfBurst: 1 << 30, rate: 1 << 30, burst: 1 << 30, slowReader: 8 << 20 });
+  const m = await signedUp(r), L = await machineLink(r, m, { echo: false });
+  const inv = await enrol(r), I = await machineLink(r, inv, { echo: false }), own = await phone(r, inv.id);
+  await until('the invited one\'s phone', () => I.opens.length); own.ws.socket.pause();
+  for (let i = 0; i < 100; i++) I.ws.send(P.frame(P.DATA, I.opens[0], Buffer.alloc(60000, 7)));
+  await until('6 MB to wait for it', () => r.waits.bytes > 5 << 20); assert.equal(r.waits.lent, 0);
+  const deaf = await phone(r, m.id), deaf2 = await phone(r, m.id), good = await phone(r, m.id);
+  deaf.ws.socket.pause(); deaf2.ws.socket.pause();
+  const piece = Buffer.alloc(60000, 7), get = () => [...r.live.get(m.id).streams.values()].reduce((n, s) => n + s.ws.bufferedAmount, 0);
+  let most = 0;
+  for (let i = 0; i < 400; i++) {
+    for (const sid of L.opens.slice(0, 2)) L.ws.send(P.frame(P.DATA, sid, piece));
+    if (i % 20 === 0) { L.ws.send(P.frame(P.DATA, L.opens[2], Buffer.from('small'))); await sleep(5); }
+    most = Math.max(most, r.live.get(m.id) ? get() : 0);
+  }
+  await until('both to be closed', () => L.closes.length >= 2);
+  assert.ok(most < (1 << 20) + 200000, `${most} bytes waited`);
+  assert.equal(good.closed, null);
+  assert.equal(L.closed, null);
+  assert.deepEqual([I.closes.length, I.closed, r.live.get(inv.id).streams.size], [0, null, 1], 'the invited one was asked for it');
+});
+
+test('of the sockets held back for their rate they have a part as well, and past it the one of them that spent the most is cut', async () => {
+  const r = await openRelay({ selfHeld: 3, selfRate: 20000, selfBurst: 400000, selfPerNet: 9 });
+  const all = [];
+  for (let i = 0; i < 4; i++) { const m = await signedUp(r, `203.0.${i}.9`), L = await machineLink(r, m, { echo: false }); L.id = m.id; await phone(r, m.id); await until('its phone', () => L.opens.length); all.push(L); }
+  const push = (L, n, size) => { for (let i = 0; i < n; i++) L.ws.send(P.frame(P.DATA, L.opens[0], Buffer.alloc(size, 7))); };
+  push(all[0], 10, 60000);                       // the one that spends the shared part, and is held
+  await sleep(100);
+  push(all[1], 1, 100); push(all[2], 1, 100); push(all[3], 1, 100);
+  await until('one to be cut', () => !r.live.has(all[0].id));
+  await sleep(200);
+  assert.deepEqual(all.slice(1).map((L) => r.live.has(L.id)), [true, true, true]);
+});
+
+test('a frame of one byte is not free: it counts for what the work is', async () => {
+  const r = await openRelay({ rate: 1000, burst: 51200 });
+  const m = await signedUp(r), L = await machineLink(r, m, { echo: false }); await phone(r, m.id); await until('its phone', () => L.opens.length);
+  const sock = r.live.get(m.id).ws.socket;
+  for (let i = 0; i < 90; i++) L.ws.send(P.frame(P.DATA, L.opens[0], Buffer.from('x')));
+  await sleep(200); assert.equal(sock.isPaused(), false);
+  for (let i = 0; i < 20; i++) L.ws.send(P.frame(P.DATA, L.opens[0], Buffer.from('x')));
+  await until('it to be held back', () => sock.isPaused());
+  await r.close();
+  assert.ok(S.readUsage(r.dir).bytes[m.id] < 200, 'and its month is what it sent');
+});
+
+test('one key cannot make the relay write its list all day: new keys, sign-ins and lines that end', async () => {
+  const r = await openRelay({ selfLinks: 4 });
+  const m = await signedUp(r);
+  const ctl = await signIn({ url: r.url, kind: 'control', machine: m.id, linkKey: m.key });
+  const turn = (k) => controlCall(ctl, { t: 'rotate', link_pub: linkPub(k), sig: signLink(k, r.url, ctl.challenge) }, 'rotated');
+  let key = m.key;
+  for (let i = 0; i < 3; i++) { key = newKey(); await turn(key); }
+  await assert.rejects(turn(newKey()), { reason: 'limit' });
+  m.key = key;
+  const writes = new Set();
+  for (let i = 0; i < 4; i++) { const L = await machineLink(r, m); L.ws.close(); await until('it to be gone', () => !r.live.has(m.id)); writes.add(S.stampOf(S.files(r.dir).db)); }
+  assert.equal(writes.size, 1, 'the end of a line is written once a minute');
+  await assert.rejects(machineLink(r, m), { reason: 'limit' });
+});
+
+test('an IPv6 home is one address: its /64 has the 16 sockets, and not each of its addresses', async () => {
+  assert.equal(S.oneOf('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2::/64');
+  assert.equal(S.oneOf('2001:db8:1:2::9'), S.oneOf('2001:0db8:1:2:ffff::'));
+  assert.equal(S.oneOf('::ffff:203.0.113.9'), '203.0.113.9');
+  const r = await relay({}, { trustProxy: true });
+  const got = [];
+  for (let i = 0; i < 17; i++) got.push(await wsConnect(P.endpoint(r.url, 'phone'), { maxMessage: P.MAX_NOISE, headers: from(`2001:db8:1:2::${i + 1}`) }).then(() => 101, () => 429));
+  assert.deepEqual(got, [...Array(16).fill(101), 429]);
+  assert.equal(await upgradeStatus(r, P.PATH_PHONE, from('2001:db8:1:3::1')), 101);
+});
+
+test('a day of the log has an end: what a stranger can repeat stops there, with one line, and the rest is still written', () => {
+  const log = new S.Log(path.join(TMP, 'full'), { most: 2000 });
+  for (let i = 0; i < 100; i++) log.write('link_refused', { reason: 'unknown_id', net: '203.0.113.0/24' });
+  log.write('signup', { machine: 'x' });
+  const d = S.files(path.join(TMP, 'full')).logs, lines = fs.readFileSync(path.join(d, fs.readdirSync(d)[0]), 'utf8').trim().split('\n').map((l) => JSON.parse(l).ev);
+  assert.ok(lines.length < 30, `${lines.length} lines`);
+  assert.deepEqual(lines.slice(-2), ['log_full', 'signup']);
+  assert.equal(lines.filter((l) => l === 'log_full').length, 1);
 });
 
 // ── the control link and relay-admin ──────────────────────────────────────────────────────────

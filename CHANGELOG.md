@@ -790,6 +790,12 @@ number of pieces, every frame counts towards the rate, and a connection that is 
 install does it, and looks afterwards that the relay that runs is the one it brought: a file beside the relay's service
 can start another, and the old one would have gone on without a word. A file of yours there is named and left.
 
+**A relay can take computers without an invite, if its owner says so.** `relay-admin signup open` lets a computer join by
+itself, `close` ends it, and it is closed until then. Such computers have less than an invited one, share a part of the
+relay between them, and lose a place that no phone uses. For every computer: a home's IPv6 addresses count as one
+address, a link key changes three times a minute at most, and a day of the log has an end. Nothing in ghostfleet asks
+for such a place yet.
+
 **What the relay costs, and how the license counts it.** The license counts people, not machines:
 one person with three machines and two phones is one User. The hosted relay is $5 per person per
 month or $48 per year, after a 14-day trial with no card, and a paid Team seat includes it.

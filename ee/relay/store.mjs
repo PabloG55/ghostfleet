@@ -2,8 +2,9 @@
 // (docs/relay.md §4, §5.1, §10).
 //
 //   <data>/relay.json   the enrolled machines (id, link public key, label, caps, disabled) and
-//                       the open invites, each stored as its sha256 and nothing else
-//   <data>/usage.json   bytes carried per machine this month, for the 20 GB cap
+//                       the open invites, each stored as its sha256 and nothing else; whether a
+//                       computer may join by itself, and from which networks some did today
+//   <data>/usage.json   bytes carried per machine this month, for its cap
 //   <data>/log/         one JSON line per event, a file per UTC day, kept 14 days
 //
 // NOTHING HERE IS A SECRET, and that is the design rather than a hope: a copy of this directory
@@ -87,8 +88,45 @@ export function inviteFor(db, code, now = Date.now()) {
   return { inv };
 }
 
+// ── joining by itself (docs/relay.md §5.1, "Without an invite") ─────────────────────────────
+// WHO MAY: anybody, while the owner of this relay has it open (relay-admin signup), up to a number of
+// them, and a few a day from one network. There is no account behind it and nothing is asked, so a place
+// is only lent: one that no phone ever used, or that nobody has seen for long, is given to the next.
+//   THE ID COMES FROM THE KEY, so a computer that was let go comes back as itself, and the phones that
+// wrote its id down find it. An invited one's is random, as ever.
+export const idFromKey = (pub) => crypto.createHash('sha256').update('ghostfleet-relay-id/1\0').update(Buffer.from(pub, 'base64url')).digest().subarray(0, 16).toString('base64url');
+export const byThemselves = (db) => Object.entries(db.machines).filter(([, m]) => m.self);
+const DAY = 24 * 3600 * 1000;
+// What a sign-up comes to: { id, had } to let in (`had`: it is on the list already), or { why }. It changes
+// nothing, so the server asks it of the list in memory before it takes the lock and reads the disk.
+//   A blocked computer is found by its key, or it would only have to ask again. And an id whose key was
+// changed (rotate) is not given back to the old key, which may be the reason it was changed.
+export function maySignUp(db, pub, net, L, now = Date.now()) {
+  const had = Object.entries(db.machines).find(([, m]) => m.pub === pub);
+  if (had) return had[1].disabled ? { why: 'disabled' } : had[1].held ? { why: 'held' } : { id: had[0], had: true };
+  const id = idFromKey(pub);
+  if (!db.signup?.open) return { why: 'closed' };
+  if (db.machines[id]) return { why: 'old_key' };
+  // One that is blocked does not take a place from the others.
+  if (byThemselves(db).filter(([, m]) => !m.disabled).length >= L.selfMax) return { why: 'full' };
+  if ((db.signup.nets || []).filter(([n, at]) => n === net && now - at < DAY).length >= L.selfPerNet) return { why: 'network' };
+  return { id };
+}
+export function addByItself(db, id, pub, net, now = Date.now()) {
+  db.machines[id] = { pub, self: true, label: '', created: new Date(now).toISOString() };
+  db.signup.nets = [...(db.signup.nets || []).filter(([, at]) => now - at < DAY), [net, now]];
+}
+// Whose place goes to the next one. A blocked one stays on the list, or it would be back with a clean slate.
+export function letGo(db, isLive, L, now = Date.now()) {
+  return byThemselves(db).filter(([id, m]) => !m.disabled && (m.phone
+    ? !isLive(id) && now - Date.parse(m.last_seen || m.created) >= L.selfUnseen
+    : now - Date.parse(m.created) >= L.selfNoPhone)).map(([id]) => id);
+}
+
 // ── usage ───────────────────────────────────────────────────────────────────────────────────
 export const monthOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 7);
+export const dayOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+export const nextDayStart = (t = Date.now()) => Date.parse(`${dayOf(t)}T00:00:00Z`) + DAY;
 export function nextMonthStart(t = Date.now()) {
   const d = new Date(t);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
@@ -105,22 +143,33 @@ export const writeUsage = (dir, u) => write(files(dir).usage, u);
 // What the log keeps of a client's address: its network, /24 or /48. The full address is used
 // in memory, for the limits, and is never written (§10).
 export function netOf(addr) {
-  let a = String(addr || '').trim();
-  if (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(a)) a = a.slice(7);
-  const k = net.isIP(a);
+  const a = bare(addr), k = net.isIP(a);
   if (k === 4) return `${a.split('.').slice(0, 3).join('.')}.0/24`;
-  if (k !== 6) return 'unknown';
+  return k === 6 ? `${groups(a, 3)}::/48` : 'unknown';
+}
+// What the limits count as one address: an IPv4 one, or an IPv6 /64, which is what one home or one phone is
+// given. Counted singly, one person had as many addresses as they liked, and every socket of the relay.
+export function oneOf(addr) {
+  const a = bare(addr);
+  return net.isIP(a) === 6 ? `${groups(a, 4)}::/64` : a;
+}
+const bare = (addr) => { const a = String(addr || '').trim(); return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(a) ? a.slice(7) : a; };
+function groups(a, n) {
   const [l, r = ''] = a.toLowerCase().split('::');
   const left = l ? l.split(':') : [], right = a.includes('::') && r ? r.split(':') : [];
   const full = a.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
-  return `${full.slice(0, 3).map((h) => h.replace(/^0+(?=.)/, '')).join(':')}::/48`;
+  return full.slice(0, n).map((h) => h.replace(/^0+(?=.)/, '')).join(':');
 }
 
 // ── the log ─────────────────────────────────────────────────────────────────────────────────
 // A file per UTC day; anything older than `days` is deleted when the day turns and at start.
+//   AND A DAY HAS AN END: `most` bytes. What a stranger can have written again and again (refused, a stream, a
+// limit) stops there, with one line that says so. A thousand addresses that knock as often as they may write
+// eleven gigabytes a day, and the disk is not this program's alone.
+const AGAIN = new Set(['link_refused', 'stream', 'limit', 'link_up', 'link_down', 'rotate']);
 export class Log {
-  constructor(dir, { days = 14, now = () => Date.now() } = {}) {
-    this.dir = files(dir).logs; this.days = days; this.now = now; this.day = '';
+  constructor(dir, { days = 14, most = 64 << 20, now = () => Date.now() } = {}) {
+    this.dir = files(dir).logs; this.days = days; this.most = most; this.now = now; this.day = '';
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
   // A line that cannot be written (a full disk, a directory gone) is said once on stderr and
@@ -128,9 +177,12 @@ export class Log {
   write(ev, fields = {}) {
     try {
       const t = this.now(), day = new Date(t).toISOString().slice(0, 10);
-      if (day !== this.day) { this.day = day; this.prune(); }
       const f = path.join(this.dir, `${day}.jsonl`);
-      const fresh = !fs.existsSync(f);
+      if (day !== this.day) { this.day = day; this.full = false; this.prune(); }
+      let size = -1;
+      try { size = fs.statSync(f).size; } catch {}
+      const fresh = size < 0;
+      if (AGAIN.has(ev) && size >= this.most) { if (this.full) return; this.full = true; ev = 'log_full'; fields = {}; }
       fs.appendFileSync(f, JSON.stringify({ at: new Date(t).toISOString(), ev, ...fields }) + '\n', { mode: 0o600 });
       if (fresh) ownLikeDir(f);
       this.failed = false;
