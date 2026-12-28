@@ -325,26 +325,19 @@ test('no space is up without its walls: not when they fail at boot, not at an up
   assert.ok(rm >= 0 && rm < calls.indexOf('firewall.sh remove'), calls.join('\n'));
 });
 
-test('a server for people: the relay takes all its spaces from one address, and the system log forgets after 30 days', async (t) => {
-  const f = '/etc/systemd/journald.conf.d/ghostfleet.conf', limits = (vm) => {
-    // Read as systemd does and as a shell does: the two have to agree on the quotes.
-    const line = /^GFR_LIMITS='(.*)'$/m.exec(read(vm, 'relay.env')); if (!line) return null;
-    const sh = spawnSync('sh', ['-c', 'set -a; . "$0"; printf %s "$GFR_LIMITS"', vm.sys.at('/etc/ghostfleet/relay.env')], { encoding: 'utf8' }).stdout;
-    assert.equal(sh, line[1]); return JSON.parse(sh);
-  };
+test('a server for people: the relay holds a stranger to its own limits, and the system log forgets after 30 days', async (t) => {
+  const f = '/etc/systemd/journald.conf.d/ghostfleet.conf';
   const vm = await on(t, 'one-address', HOSTED);
-  assert.deepEqual(limits(vm), { addrSockets: 64, addrPerMin: 300 });
+  assert.doesNotMatch(read(vm, 'relay.env'), /GFR_LIMITS/);
   assert.equal(vm.sys.readText(f), '# Written by `npx ghostfleet-cli install --hosted`.\n[Journal]\nMaxRetentionSec=30day\nMaxFileSec=1day\nSystemMaxUse=200M\n');
   assert.ok(did(vm.first).includes('systemctl restart systemd-journald.service'));
-  assert.equal((await install(vm, ['--max-people', '100', '--yes'])).code, 0);
-  assert.equal(limits(vm).addrSockets, 132, 'one for each space, and some for the phones behind the same address');
   const back = await install(vm, ['--no-hosted', '--max-people', '0', '--yes']);
   assert.equal(back.code, 0, back.err);
-  assert.equal(limits(vm), null); assert.equal(vm.sys.exists('/etc/systemd/journald.conf.d'), false);
+  assert.equal(vm.sys.exists('/etc/systemd/journald.conf.d'), false);
   assert.ok(did(back).includes('systemctl restart systemd-journald.service'));
 
   const company = await on(t, 'own-journal', [...COMPANY, '--relay']);
-  assert.equal(limits(company), null); assert.equal(company.sys.exists('/etc/systemd/journald.conf.d'), false, 'a company\'s machine keeps its log as it was');
+  assert.equal(company.sys.exists('/etc/systemd/journald.conf.d'), false, 'a company\'s machine keeps its log as it was');
   assert.ok(!did(company.first).some((c) => c.includes('journald')));
 
   const gone = await on(t, 'journal-gone', HOSTED);

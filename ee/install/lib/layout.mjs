@@ -184,11 +184,10 @@ export function teamEnv(a) {
 
 // The relay's settings (ee/relay/server.mjs reads GFR_*). GFR_URL is what a machine signs at
 // sign-in, so it is the name people use, exactly as `fleet-serve relay join` is given it.
-//   ON A SERVER FOR PEOPLE every space is a machine of the relay's, and all of them come from this one
-// address. With the relay's own limit for an address, the seventeenth was refused.
+//   No GFR_LIMITS, also on a server for people, where every space is a machine from this one address: the
+// relay counts per address only what has shown nothing yet, and a larger number would be a stranger's too.
 export function relayEnv(a) {
   const { trustedProxies = '' } = a;
-  const limits = { addrSockets: Math.max(64, (a.maxPeople || 0) + 32), addrPerMin: 300 };
   const old = (a.oldDomains || []).filter((d) => d !== relayHost(a)).map((d) => `https://${d}/relay`);
   return [
     `GFR_URL=${relayUrl(a)}`,
@@ -198,7 +197,6 @@ export function relayEnv(a) {
     'GFR_BIND=127.0.0.1',
     'GFR_TRUST_PROXY=1',
     ...(trustedProxies ? [`GFR_TRUSTED_PROXIES=${trustedProxies}`] : []),
-    ...(a.hosted ? [`GFR_LIMITS='${JSON.stringify(limits)}'`] : []),
   ].join('\n') + '\n';
 }
 
