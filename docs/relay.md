@@ -109,13 +109,29 @@ the machine, a passkey or the relay.
 After that, opening the app connects through the relay, and it asks for Face ID under the same
 rule as today: after 15 minutes without a request.
 
+**Without an invite.** Steps 1 and 2 are for whoever runs a relay or was invited to one. For everybody else,
+pressing **Connect a phone** is all there is: the machine joins the relay of `DEFAULT_RELAY` by itself (§5.1), and
+the sheet opens on that relay's QR, with "Use Tailscale instead" as a link under it. Nothing joins before that press,
+and `fleet-serve relay pair` is the same press in a terminal. The sheet says that it goes through us and what we see
+of it. When the relay has no room, it says so and leads to Tailscale.
+
+It is **off** until an app that reads the QR is in the stores. The switch is one line, `RELAY_BY_ITSELF` in
+`lib/relay/join-code.mjs`. `relay_self` in serve.json is one installation's own word: `true`, `false`, or the URL of a
+relay of its own, whose client page is then the first in `relay_client_origins`. A person's space on a Team server never
+joins by itself, whatever either of them says: it comes by its server's invite, and is held and taken off by the name in
+it. Before the line is turned on, the relay has to run this version with `relay-admin signup open`: an older one refuses
+such a machine, which the sheet can only call a failure.
+
 ## 4. Where it runs for the pilot
 
 **One process in the pilot box.** `ee/relay/server.mjs` runs as a systemd unit beside the Team
 server's, under its own user (`ghostfleet-relay`), with the installer's usual hardening, plus
 `MemoryMax=256M`, and with its data in `/var/lib/ghostfleet/relay` (0700). It listens on a
 loopback port (8791 unless that is taken). The box's Caddy sends `/relay/v1/*` there and
-everything else to the Team server, as now:
+everything else to the Team server, as now. The port belongs behind such a front and is never opened to the
+internet: the front reads whole requests before it passes one on and gives the relay the caller's address, and what an
+address is held to (§10) is worth nothing without it.
+
 
 ```
 <pilot-host> {

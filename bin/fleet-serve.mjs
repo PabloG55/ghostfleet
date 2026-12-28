@@ -96,7 +96,7 @@ import * as RS from '../lib/relay/state.mjs';
 import { RelayLink, signIn as relaySignIn, controlCall as relayControl, linkPub as relayLinkPub, signLink as relaySignLink } from '../lib/relay/machine.mjs';
 import { defaultBackend as noiseBackend } from '../lib/relay/backend.mjs';
 import { normalizeRelayUrl } from '../lib/relay/protocol.mjs';
-import { parseJoinCode, DEFAULT_CLIENT_ORIGIN } from '../lib/relay/join-code.mjs';
+import { parseJoinCode, ownRelay, DEFAULT_CLIENT_ORIGIN, DEFAULT_RELAY } from '../lib/relay/join-code.mjs';
 import { uiDoc, UiDocError, HASH_RE as UI_HASH_RE } from '../lib/relay/ui-doc.mjs';
 import { knownMode, saysMode } from '../lib/ui-mode.mjs';
 
@@ -5898,7 +5898,9 @@ async function api(req, res, url, ip) {
       const mine = (x) => x && (!by || x.by === by);
       const w = r?.pair && r.pair.exp > now() && mine(r.pair) ? r.pair : null;
       const u = mine(r?.pair_used) ? r.pair_used : null, ud = u && r.devices.find((d) => d.id === u.device);
+      // `self`: this computer joined the relay by itself, or would on the tap (relayJoinItself).
       return send(res, 200, { ok: true, joined: !!r, name: r?.label || '', tailnet: !phoneAt(c).missing,
+        ...((r ? r.self : ownRelay(c)) ? { self: true } : {}),
         // A phone that has the code and is still making its passkey has spent the window, and
         // the sheet keeps waiting for it rather than calling the code replaced.
         window: w ? { id: w.wid, left: w.exp - now() } : ud?.pending ? { id: u.wid, left: 0, pending: true } : null,
@@ -5907,6 +5909,20 @@ async function api(req, res, url, ip) {
     if (req.method !== 'POST') return send(res, 405, { ok: false, text: 'GET or POST' });
     const g = windowGate('relay-pair', 'relay_pair_open', 'pairing a phone', 'fleet-serve relay pair');
     if (!g) return;
+    // ON NO RELAY YET, and the sheet asks for this computer to join by itself. One tap and one passkey for both:
+    // the join has a purpose of its own because a pasted code names a relay and a page that somebody else chose,
+    // and here both are this installation's. Never without `join`, so nothing that only asks for a QR joins.
+    if (body.join === true) {
+      let j = null;
+      try { j = await relayJoinItself(c); }
+      catch (e) {
+        const why = e.why || 'offline';
+        auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: '-', result: 'failed', confirmed: g.confirmed, output: e.message });
+        return send(res, why === 'offline' ? 502 : 409, { ok: false, why, text: e.message });
+      }
+      if (j) auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_join', subject: j.machine, result: 'ran', confirmed: g.confirmed,
+                           output: `'${req.client.id}' joined ${j.url} by itself from Connect a phone; phones will open ${j.client}` });
+    }
     const w = relayOpenPair(typeof body.name === 'string' ? body.name : '', by || '', g.first);
     if (w.error) return send(res, 409, { ok: false, text: w.error });
     auditAppend({ ts: now(), client: req.client.id, ip, verb: 'relay_pair_open', subject: w.wid, result: 'ran',
@@ -8392,6 +8408,7 @@ async function relayMatch(srv) {
     relayRun = { key, link };
     link.start();
   }
+  if (r?.self && relayRun?.link.refusedAs === 'unknown') await relayLetGo(r);
   relayRun?.link.sweepDevices();
 }
 function relayUndoPair(id, why = 'did not make its passkey in time') {
@@ -8439,7 +8456,42 @@ function relayPages(c) {
 // check is made again under relay.json's lock just before the write, for the CLI running beside
 // the daemon: the loser's enrolment at the relay is then left unused, and it says so.
 let relayJoining = false;
-async function relayJoin({ url: url0, invite, client }) {
+// BY ITSELF, with no invite: on the relay this installation names (join-code.mjs ownRelay), from the tap on Connect
+// a phone or `relay pair`, and never before. → what relayJoin answers, or null when it is on a relay already.
+//   The page is the official one, or the first that this installation lists when it names a relay of its own: the
+// official page reaches only our relays.
+async function relayJoinItself(c) {
+  const url = ownRelay(c);
+  let cur = null;
+  try { cur = RS.readRelay(RELAY_DIR); } catch (e) { throw new RelayJoinError('broken', e.message); }
+  if (cur || !url) return null;
+  try { return await relayJoin({ url, client: relayPages(c)[url === DEFAULT_RELAY ? 0 : 1] || DEFAULT_CLIENT_ORIGIN, self: true }); }
+  catch (e) { if (e.why === 'joined') return null; throw e; }       // the terminal was first, and that is as good
+}
+// LET GO: a place on that relay is lent (docs/relay.md §5.1), and one that no phone used, or that nobody saw for
+// long, goes to somebody else. The relay then says it does not know this computer. Where a phone knows it, or a
+// QR is on the screen, it asks again, as itself, for its id is made from its key. Otherwise it is on no relay any
+// more, and the next tap joins again.
+let relayAskedAgain = 0;
+async function relayLetGo(r) {
+  const qr = r.pair && r.pair.exp > now();
+  if (!r.devices.length && !qr) {
+    relayUpdate((cur) => (cur && cur.self && cur.machine === r.machine && !cur.devices.length && !(cur.pair?.exp > now()) ? { write: null } : {}));
+    log('relay: no phone uses this computer, and its place there went to another one. Connect a phone joins again.');
+    return;
+  }
+  if (now() - relayAskedAgain < (qr ? 20 : 3600)) return;
+  relayAskedAgain = now();
+  let s;
+  try { s = await relaySignIn({ url: r.url, kind: 'signup', linkKey: RS.readLinkKey(RELAY_DIR) }); }
+  catch (e) { log(`relay: this computer lost its place there, and did not get one now (${e.message}) — asking again later`); return; }
+  try { s.ws.close(1000, 'joined'); } catch {}
+  // Another id: its link key was changed after it joined (relay rotate), and its phones know the old one.
+  if (s.machine !== r.machine) log('relay: this computer has a new place there, under a new id: its phones have to be connected again');
+  relayUpdate((cur) => (cur && cur.self && cur.machine === r.machine ? { write: { ...cur, machine: s.machine } } : {}));
+  if (s.machine === r.machine) relayRun?.link.again();
+}
+async function relayJoin({ url: url0, invite, client, self = false }) {
   if (relayJoining) throw new RelayJoinError('busy', 'this machine is already joining a relay');
   relayJoining = true;
   try {
@@ -8452,8 +8504,9 @@ async function relayJoin({ url: url0, invite, client }) {
     try { url = normalizeRelayUrl(url0); } catch (e) { throw new RelayJoinError('url', e.message); }
     const keys = RS.ensureKeys(RELAY_DIR);
     let s;
-    try { s = await relaySignIn({ url, kind: 'join', invite, linkKey: keys.link }); }
+    try { s = await relaySignIn({ url, kind: self ? 'signup' : 'join', invite, linkKey: keys.link }); }
     catch (e) {
+      if (self && e.reason) throw new RelayJoinError(e.reason === 'no_room' ? 'no_room' : 'refused', `${url}: ${e.message}`);
       // The relay answered and said no (e.reason is its word), or it never answered at all. Only
       // the second is this computer's network; an invite the relay will not take is never that.
       if (e.reason === 'invite' || e.reason === 'refused') throw new RelayJoinError('used', `the relay refused that invite (${e.message}) — it is single use and good for 24 hours; ask for a new one`);
@@ -8464,7 +8517,7 @@ async function relayJoin({ url: url0, invite, client }) {
     const backend = await noiseBackend();
     const identity = b64u((await backend.keyPairFromPrivate(keys.noise)).pub);
     const raced = relayUpdate((now0) => now0 ? { value: now0 }
-      : { write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null }, value: null });
+      : { write: { v: RS.RELAY_V, url, machine: s.machine, label: s.label, client_origin: co.value, identity, joined: now(), devices: [], pair: null, ...(self ? { self: true } : {}) }, value: null });
     if (raced) throw new RelayJoinError('joined', `joined ${raced.url} from somewhere else while this join ran; the relay's new entry for this machine (${s.machine}) goes unused`);
     return { url, machine: s.machine, label: s.label, client: co.value };
   } finally { relayJoining = false; }
@@ -8521,6 +8574,16 @@ async function relayCli(argv) {
       : `. That is not the official page (${DEFAULT_CLIENT_ORIGIN}): every phone paired from this machine trusts it with its key.`}`);
     say('A running fleet-serve connects within a few seconds. Next: fleet-serve relay pair');
     return;
+  }
+  // The tap's other form: where this installation joins a relay by itself, `pair` joins it first.
+  if (!r && sub === 'pair') {
+    let j;
+    try { j = await relayJoinItself(loadConfig()); r = RS.readRelay(RELAY_DIR); }
+    catch (e) { return fail(e.why === 'no_room' ? 'the relay takes no new computers right now: try tomorrow, or connect the phone over Tailscale (fleet-serve enroll)' : e.message); }
+    if (j) {
+      auditAppend({ ts: now(), client: '-', ip: 'cli', verb: 'relay_join', subject: j.machine, result: 'ran', output: `joined ${j.url} by itself; phones will open ${j.client}` });
+      say(`joined ${j.url} (machine ${j.machine}).`);
+    }
   }
   if (!r && !(sub === 'leave' && argv.includes('--force')))
     return fail(`this machine has not joined a relay${sub === 'leave' ? ` (or ${RELAY_JSON} is unreadable: --force removes what is there)` : ''} — fleet-serve relay join <join-code>, the code relay-admin prints`);

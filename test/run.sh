@@ -47491,13 +47491,16 @@ fi
 # listed in uplink.test.mjs, whose first row takes most of a minute, as the fault did. A phone slower than
 # its computer, and a computer slower than its phone, are ee/relay/test/slow.test.mjs: the relay's own limit
 # is what ended those sessions, so it takes the relay that ships.
+#   A computer that joins by itself (itself.test.mjs, and the rows on it in server.test.mjs): each number of
+# docs/relay.md §10 taken out alone, a name sent along, a place kept for a phone that never got an answer, a join
+# without the tap or before the passkey, a place that is not asked for again, and one that is kept for nobody.
 group "the phone relay: Noise, records, the machine link, the relay server"
 if command -v node >/dev/null 2>&1 && [ -d "$ROOT/ee/relay/test" ]; then
   TRLY="$(node --test --test-reporter=tap "$ROOT/test/relay/noise.test.mjs" "$ROOT/test/relay/noise-mutants.test.mjs" \
           "$ROOT/test/relay/link.test.mjs" "$ROOT/test/relay/uplink.test.mjs" "$ROOT/test/relay/carry.test.mjs" "$ROOT/test/relay/ws.test.mjs" "$ROOT/test/relay/serve.test.mjs" "$ROOT/test/relay/pair-link.test.mjs" \
-          "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/installed.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/ee/relay/test/slow.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
+          "$ROOT/test/relay/join.test.mjs" "$ROOT/ee/relay/test/server.test.mjs" "$ROOT/ee/relay/test/installed.test.mjs" "$ROOT/ee/relay/test/itself.test.mjs" "$ROOT/ee/relay/test/e2e.test.mjs" "$ROOT/ee/relay/test/slow.test.mjs" "$ROOT/test/relay/bootstrap.test.mjs" 2>&1)"
   is "the relay's tests pass"              "0" "$?"
-  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 217 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran their checks"             "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TRLY")"; [ "$n" -ge 265 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"             "" "$(grep '^not ok' <<< "$TRLY" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TRLY"
 else
@@ -47617,6 +47620,9 @@ fi
 # machine's own settings chose one. Also: a code cut short is refused before anything is sent, a
 # code the relay never made and a relay that does not answer each get their own words, and once
 # joined the sheet opens on the relay with the tailnet one tap away and back.
+#   Before all of that, the same computer with `relay_self` naming that relay: the tap joins by itself and draws its QR,
+# and a relay with no room, or none that answers, is said. It then leaves, and the rows above are the sheet with
+# the switch off, as it ships.
 #   WATCHED RED, one at a time: the page's language left out of the frame's boot (loader.js, and
 # frame.js's frozen copy of it), the client not reading it (web/ui/lang.js), the machine's saved
 # choice read after it, the sheet's check of a pasted code before anything is asked, the sheet
@@ -47633,7 +47639,7 @@ else
   else
     is "relay-app-check ran"           "0" "$rarc"
     is "...without complaining"        ""  "$(head -2 "$RAC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RAC/rows")" -ge 60 ] && echo yes || echo "no: $(wc -l < "$RAC/rows" | tr -d ' ') rows")"
+    is "...and produced its checks"    "yes" "$([ "$(wc -l < "$RAC/rows")" -ge 105 ] && echo yes || echo "no: $(wc -l < "$RAC/rows" | tr -d ' ') rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$RAC/rows"

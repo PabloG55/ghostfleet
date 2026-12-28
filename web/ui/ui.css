@@ -997,6 +997,8 @@ small.at { color: var(--dim); font-weight: 400; font-size: .8em; letter-spacing:
 .pair-body .pair-missing { padding: 4px 0 8px; align-self: stretch; text-align: left; }
 /* The other way in, as words under the code: one tap away and never competing with the QR. */
 .pair-body .link-btn { align-self: center; }
+.pair-body .pair-ours { max-width: 46ch; text-wrap: balance; }
+.pair-ours .link-btn { font: inherit; }
 /* Joining from anywhere is a form, so it reads from the left like every other one. The code is one
  * long word, broken anywhere so a paste shows whole and nothing scrolls sideways. */
 .pair-join { align-self: stretch; display: flex; flex-direction: column; gap: 12px; text-align: left; }

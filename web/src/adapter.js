@@ -391,7 +391,8 @@ export function phoneAdapter({ lock, go, place }) {
           // purpose, so an assertion made to show the QR cannot join and the other way round.
           relay: {
             state: () => guard(api.relayPairState()),
-            open: () => passkeyFor('relay-pair').then((a) => guard(api.openRelayPair(a))),
+            // `itself`: join our relay first, on the same tap and the same passkey.
+            open: (itself = false) => passkeyFor('relay-pair').then((a) => guard(api.openRelayPair(a, itself))),
             status: () => guard(api.relayPairState()),
             join: (code) => passkeyFor('relay-join').then((a) => guard(api.joinRelay(code, a))),
           },

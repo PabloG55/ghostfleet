@@ -2032,8 +2032,9 @@ export async function startUpdate() { return postPairs('/api/update', {}); }
 // the relay's QR, and the join takes the code relay-admin printed; each on local trust or with a
 // fresh passkey assertion made for it.
 export async function relayPairState() { return get('/api/relay/pair'); }
-export async function openRelayPair(assertion = null) {
-  return postPairs('/api/relay/pair', {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
+// `join`: a computer that is on no relay joins ours by itself first (fleet-serve relayJoinItself).
+export async function openRelayPair(assertion = null, join = false) {
+  return postPairs('/api/relay/pair', join ? { join: true } : {}, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
 }
 export async function joinRelay(code, assertion = null) {
   return postPairs('/api/relay/join', { code }, assertion ? { 'X-Fleet-Assertion': JSON.stringify(assertion) } : {});
