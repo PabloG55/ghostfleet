@@ -68,6 +68,11 @@ What you say to a session mid-turn now counts in three other places that read on
 from a correction you make while it works, and from the words you write after a paste. `fleet-ledger sweep` finds an
 open item you answered that way. And a session that changes agent takes those messages over with it.
 
+**A message you sent an hour ago no longer stands under everything said since.** If you put the phone away while a
+session worked, and the session read your message meanwhile, the chat came back with that message drawn last, under newer
+ones, for as long as the session went on working. The chat now looks for it further up, where the session has it, and
+shows it only there. One the session has not read yet still waits at the end.
+
 **The chat works on Debian 12, and in a person's space on a server.** Both have jq 1.6, which refused the program
 that reads a conversation, so no chat showed a single message there, and a corner of the page said "did not return
 JSON". `fleet-adopt` no longer takes an open conversation for a closed one there, which would have opened a second

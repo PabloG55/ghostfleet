@@ -41089,13 +41089,16 @@ fi
 # while it was still there, so it was on screen twice, or gone for a read, as the queue let it go.
 #   Real reader, real client, a transcript written a line at a time. 13 of the 31 rows were red on the client before
 # this and 7 on the reader before it; the matching rows that were right already, on outbox.js with one rule taken out.
+#   And the page that begins after it: a phone put away while the session works comes back to the newest twenty messages,
+# the one it sent is further up, and it stood last, under everything said since. 8 of its 9 rows were red on the client
+# before; the ninth, one that never left, is the calm one beside them.
 group "phone client: a message sent mid-turn is in the chat once, from the tap to the answer"
 if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   CMC="$(mktemp -d "$TEST_RUNS.$$.chatmid.XXXXXX")"
   node "$ROOT/test/helpers/chat-midturn-check.mjs" > "$CMC/out" 2> "$CMC/err"
   is "chat-midturn-check ran"           "0" "$?"
   is "...without complaining"           ""  "$(head -2 "$CMC/err" | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced its checks"       "yes" "$([ "$(wc -l < "$CMC/out")" -ge "$(grep -q '^#SKIP' "$CMC/out" && echo 19 || echo 31)" ] && echo yes || echo "no: $(wc -l < "$CMC/out") rows")"
+  is "...and produced its checks"       "yes" "$([ "$(wc -l < "$CMC/out")" -ge "$(grep -q '^#SKIP' "$CMC/out" && echo 25 || echo 40)" ] && echo yes || echo "no: $(wc -l < "$CMC/out") rows")"
   while IFS=$'\x1f' read -r name want got; do
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"; continue; fi
     is "$name" "$want" "$got"
