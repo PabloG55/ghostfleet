@@ -3688,6 +3688,64 @@ test('a number or a yes that waited is no answer to a question asked after it wa
   expect(byText(w)['Should I tidy the docs too?']).toBe('done')
 })
 
+// AN "OK" SENT WHILE A LATER TURN RAN, and read once it is over. Turn A ends on one yes-or-no question and
+// B, about something else, asks nothing, so A's is still the last thing asked; but the "ok" was sent
+// at B's work. Typed over B the submit carries B's id; one that waited in fleet-send's queue comes
+// with no turn at all, and only the time it was sent says it. Same order as above: B's turn.complete,
+// then the claim or the paste. `sentAt` is in whole seconds, as fleet-send writes it.
+const DOCS_Q = 'Should I tidy the docs too?'
+const BY = {
+  'handed over': async ($: any, clock: any, w: World, text: string, sentAt: number) => { hand(w, text, { sentAt }); await clock.advance(1000) },
+  'pasted': async ($: any, clock: any, w: World, text: string, sentAt: number) => {
+    w.files.set(`${DIR}/cf-acme-api.w1.pasted`, `${clock.now()}\towner\t0\t${text.length}\t${sentAt}\n`)
+    await type($, text)
+  },
+}
+for (const [how, send] of Object.entries(BY)) {
+  test(`an "ok" sent while a later turn ran answers nothing asked before that turn, ${how}; sent with nothing running, it does`, async ($, on) => {
+    const { clock, w } = midWorld(on)
+    await start($)
+    const closed = () => byText(w)[DOCS_Q]
+    await began($, clock, 'tidy the readme', 'a1')
+    await ended($, clock, 'a1', `Tidied.\n\n1. ${DOCS_Q}`)
+    expect(closed()).toBe('open')
+    await clock.advance(5_000)
+    const idle = Math.floor(clock.now() / 1000) * 1000      // after A, before B
+    await clock.advance(5_000)
+    await began($, clock, 'fix the footer', 'b1')
+    await clock.advance(5_000)
+    const during = Math.floor(clock.now() / 1000) * 1000
+    await clock.advance(5_000)
+    await ended($, clock, 'b1', 'Fixed the footer.')
+    await clock.advance(5_000)
+    let n = 0
+    for (const text of ['ok', 'thanks', 'ok, thanks']) {
+      await send($, clock, w, text, during)
+      expect([text, closed()]).toEqual([text, 'open'])
+      await $.turn.start({ text, turnId: `c${++n}` })
+      await ended($, clock, `c${n}`, 'Noted.')
+      expect([text, closed()]).toEqual([text, 'open'])
+    }
+    await send($, clock, w, 'ok', idle)
+    expect(closed()).toBe('done')
+  })
+}
+
+test('an "ok" that waited for a process that reloaded since answers nothing: what ran when it was sent is not known', async ($, on) => {
+  const { clock, w } = midWorld(on, [ask('1', DOCS_Q, 100_000)])
+  await start($)
+  hand(w, 'ok', { sentAt: 500_000 })
+  await clock.advance(1000)
+  expect(states(w)).toBe('1:open')
+  await $.turn.start({ text: 'ok', turnId: 't1' })
+  await ended($, clock, 't1', 'Noted.')
+  expect(states(w)).toBe('1:open')
+  await clock.advance(5_000)
+  hand(w, 'ok', { sentAt: Math.floor(clock.now() / 1000) * 1000 })
+  await clock.advance(1000)
+  expect(states(w)).toBe('1:done')
+})
+
 // THE OLDEST OF MANY, AND WHAT IT COSTS (ledger.js personView). Only the newest ten were shown.
 function many(n: number) { return Array.from({ length: n }, (_, k) => ask(String(k + 2), `Should acme-web page ${k + 100} keep its sidebar?`, 10_000 + k * 1000)) }
 test('with 30 open an answer to the oldest closes that one and no other, whether its words name it or not; the calls stay within the most', async ($, on) => {
