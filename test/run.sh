@@ -330,6 +330,14 @@ is()    { case "$GROUP" in *"$FILTER"*) ;; *) return 0 ;; esac
           if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 # grep -c, but never let a non-match kill the run under pipefail
 matches() { grep -cE -- "$1" "$2" 2>/dev/null || true; }
+# What is red in a run inside this one, from its log on stdin; nothing when nothing is. "1 failed"
+# of a run whose output is thrown away sends the reader to do it all again by hand. A row is ✘ with
+# its two lines, and the checks after the last group are ✗ with theirs, of which the first is enough.
+nested_reds() { sed 's/\x1b\[[0-9;]*m//g' | awk '
+    /^  ✘ / { row = $0; sub(/^ +/, "", row); left = 2; out = out "; red inside: " row; next }
+    /^✗ / { left = 1; out = out "; red inside: " $0; next }
+    left > 0 && /^ +[^ ]/ { gsub(/  +/, " "); out = out $0; left-- }
+    END { printf "%s", out }'; }
 # A UTILITY, NOT ONE GROUP'S FIXTURE. This lived between two groups further down, which
 # made it part of no group at all: a filtered run that kept the group that calls it lost
 # the definition and reported `free_port: command not found` as two red rows about ports.
@@ -1052,6 +1060,12 @@ for r in "no detector declared" "server did not come up: nothing in the log" \
          "the daemon never got as far as arming one"; do
   is "the subject: $r" "no" "$(grep -qE "$SKIP_ENV" <<< "$r" && echo yes || echo no)"
 done
+# A RED ROW OF A RUN INSIDE THIS ONE is told by its name, and a green one tells nothing.
+is "a run inside this one: its red row is named" "; red inside: ✘ the port is free expected: 1 got: 0" \
+   "$(printf 'a group\n  \033[32m✔\033[0m fine\n  \033[31m✘\033[0m the port is free\n     expected: 1\n     got:      0\n1 passed  1 failed\n' | nested_reds)"
+is "...and so is a check after its last group" "; red inside: ✗ this run left processes running: 77 sleep 60" \
+   "$(printf '3 passed\n\n\033[31m✗ this run left processes running:\033[0m\n    77 sleep 60\n    78 sleep 60\n' | nested_reds)"
+is "...and a green one adds nothing" "" "$(printf 'a group\n  ✔ fine\n     got:      0\n1 passed  0 failed\n' | nested_reds)"
 
 # ── the shards are the suite ─────────────────────────────────────────────────
 # CI runs this file as N slices per platform (`--shard i/N`), and a slice that quietly lost a
@@ -1205,9 +1219,9 @@ if command -v node >/dev/null 2>&1; then
   is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
   # ...and the two selections that go through the extract, which inherits it, still run.
   shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
-  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)"
+  is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnamed")"
   shnone="$(shv "$ROOT/test/run.sh" --shard 5000/5000)"; shrc=$?
-  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)"
+  is "...and so does a shard"   "0:1" "$shrc:$([ "$(grep -c '^shard 5000/5000: 0 groups' <<< "$shnone")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnone")"
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
@@ -18930,7 +18944,7 @@ elif command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command
   is "the nested run ran its groups"                  "1" \
      "$([ "$(grep -cE '^[0-9]+ passed' "$SN/nested.log" || true)" -ge 1 ] && echo 1 || echo 0)"
   is "...and they pass with a fleet calling them"     " 0 failed" \
-     "$(grep -oE ' [0-9]+ failed' <<< "$(sed 's/\x1b\[[0-9;]*m//g' "$SN/nested.log")" | tail -1)"
+     "$(grep -oE ' [0-9]+ failed' <<< "$(sed 's/\x1b\[[0-9;]*m//g' "$SN/nested.log")" | tail -1)$(nested_reds < "$SN/nested.log")"
   is "...and the caller's home and fleet dir hold only what the caller put there" "$snbefore" \
      "$(cd "$SNH" && find . -type f | sort)"
   tmux -L cf-acme-api kill-server 2>/dev/null; rm -rf "${SN:?}"
@@ -51258,11 +51272,12 @@ fresh_starts      # the last group's
 # under a second. Something still alive is asked about again for up to 45s before it is named.
 if [ -f "$ROOT/test/helpers/leftovers.mjs" ] && command -v node >/dev/null 2>&1; then
   reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"; kill_servers_in "$TMUX_TMPDIR"
-  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" LEFTOVERS_NOW="$SECONDS" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"
-  if [ -z "$LEFT" ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
+  LEFT="$(LEFTOVERS_ALSO="${RBC:-}:${RBK:-}" LEFTOVERS_NOW="$SECONDS" node "$ROOT/test/helpers/leftovers.mjs" "$TMUX_TMPDIR" "$ROOT" "$$" "$TMUX_TMPDIR/ps.before" 2>&1)"; LEFTRC=$?
+  if [ -z "$LEFT" ] && [ "$LEFTRC" = 0 ]; then printf '\n%sleft running: nothing%s\n' "$D" "$N"
   else
-    FAIL=$((FAIL+1))
-    printf '\n%s✗ this run left processes running:%s\n' "$R" "$N"
+    # Red either way, but not in the same words: a check that fell over has found nothing.
+    FAIL=$((FAIL+1)); left_said='this run left processes running:'; [ "$LEFTRC" = 0 ] || left_said='what this run left running could not be looked at:'
+    printf '\n%s✗ %s%s\n' "$R" "$left_said" "$N"
     while IFS= read -r lrow; do printf '    %s\n' "$lrow"; done <<< "$LEFT"
   fi
 fi

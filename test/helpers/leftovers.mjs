@@ -22,6 +22,9 @@
 // whose argv names the INSTALLED fleet under the real home: an agent that starts a run in the
 // background and ends its turn has its own hook arm a watcher, re-parented, in this checkout, a
 // moment after the run began. The suite runs under a HOME of its own and starts none of those.
+//
+// Exit 3 with one line when it could not look at all: a user without an entry in the machine's list
+// of users (a container run with a bare number) has no real home to leave alone.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,7 +40,9 @@ const sh = (cmd, args) => {
   catch (e) { return String(e.stdout || ''); }          // lsof exits 1 when one pid has gone
 };
 // userInfo, not $HOME: the suite's HOME is a scratch one.
-const home = os.userInfo().homedir;
+let home;
+try { home = os.userInfo().homedir; }
+catch { console.log(`this user (${process.getuid?.()}) has no entry in the machine's list of users, so whose home is the real one cannot be said`); process.exit(3); }
 const installed = (r) => ['.local/libexec/ghostfleet/', '.claude', '.config/ghostfleet/'].some((d) => r.cmd.includes(`${home}/${d}`));
 const linux = fs.existsSync('/proc/self/environ');
 const read = (f) => { try { return fs.readFileSync(f, 'utf8').replaceAll('\0', ' '); } catch { return ''; } };
