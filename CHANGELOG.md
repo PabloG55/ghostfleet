@@ -234,6 +234,15 @@ had is left alone until the new one is accepted, so stopping halfway or a wrong 
 ghosts that were waiting start again by themselves on the same conversation. The message that got no answer is not
 sent twice for you: send it once more. Sign in again is also there when Claude is signed in, for another account.
 
+**A computer that is slow to answer is no longer taken for a page of demo data.** The first thing the app asks is
+whether there is a Ghostfleet behind its page, and it gave up on that after four seconds, or as soon as the connection
+failed. A computer that was waking up, or a phone with no network for a moment, then showed the demo's door, to
+somebody who was signed in too, and nothing asked again. Now only an answer decides. After a few seconds the app says
+that the computer isn't answering, with Try again, and goes on by itself when it does: your sign-in is kept, and no
+face is asked for meanwhile. On the computer itself, a slow start no longer ends in a request for a passkey, and
+neither does pointing the app at another address in Settings. The page a connected app signs in on waits the same way.
+The demo on a plain file server opens at once, as before.
+
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
 nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't

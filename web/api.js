@@ -289,7 +289,15 @@ const FORCED_FIXTURES = 'fixtures';
 // routing table, and asserts it is NOT in that server's OPEN set, because a 401 is the
 // signal being relied on.
 export const PROBE_PATH = '/api/health';
-const PROBE_TIMEOUT = 4000;
+// NO ANSWER IS NOT "NO FLEET HERE". The probe used to give up after four seconds and take that, or a connection that
+// ended, for a page with nothing behind it: a computer that was slow to wake showed four projects that do not exist, or
+// the lock to somebody who was signed in, and nothing asked again. So only an answer decides (probeVerdict), whenever it
+// comes, and until there is one it is asked for again. One ask has no time limit, because a slow answer is an answer.
+// Past ASK_BESIDE there is a second one beside it, new every ASK_RENEW, because a request that was out when the network
+// changed is never answered at all. One that ends with no answer is asked again after 1 s, 2 s, 4 s and then every 5 s.
+const ASK_BESIDE = 4000, ASK_RENEW = 15000;
+// How long a caller of ready() waits for one before it is told there is none yet.
+const READY_WAIT = 5000;
 
 // ── configuration ─────────────────────────────────────────────────────────
 // pref() is what is STORED; resolution() is what we are actually talking to. They are
@@ -301,11 +309,16 @@ export function pref() {
   if (v === FORCED_FIXTURES) return { kind: 'fixtures' };
   return { kind: 'server', base: v.replace(/\/+$/, '') };
 }
-let resolved = null;      // { mode, base, source, detail } — decided once per load
-let resolving = null;     // the in-flight probe, so ten callers make one request
+let resolved = null;      // { mode, base, source, detail } — decided once per load, by an answer
+let search = null;        // the asking under way ({ ask, stop }), one for every caller
+let pinned = false;       // pinToPage: this load answers for the page's own origin, whatever is stored
+const wanting = new Set();                  // found()'s callers
+const missing = new Set();                  // ready()'s: told when an ask ends with no answer
+function forgetPlace() { resolved = null; if (search) search.stop(); }
 function store(v) {
   try { if (v) localStorage.setItem(LS.base, v); else localStorage.removeItem(LS.base); } catch {}
-  resolved = null; resolving = null;        // a different backend is a different answer
+  forgetPlace();                            // a different backend is a different answer
+  if (wanting.size) look();                 // whoever waits for one waits for this one's
 }
 export function setBaseUrl(u) { store(String(u || '').trim().replace(/\/+$/, '')); }
 export function useFixtures() { store(FORCED_FIXTURES); }
@@ -330,39 +343,63 @@ function pageOrigin() {
 // 200 text/html, which is the trap — a body arrives, the status is fine, and only the
 // content type says it is a page and not an answer. And some *other* JSON service on
 // that port is not this one, so the body has to look like fleet-serve's envelope.
+//   'unknown' is the third verdict: nothing was said about it. No answer, and a 5xx that is not
+// fleet-serve's own: what a proxy in front of a computer says while the computer behind it does
+// not answer (tailscale serve's 502 while the daemon restarts).
 export function probeVerdict(r) {
-  if (!r || !r.status) return 'fixtures';                                  // never answered
+  if (!r || !r.status) return 'unknown';                                   // never answered
   if (r.status === 404) return 'fixtures';                                 // a server, but not this one
-  if (!/^application\/json\b/i.test(r.contentType || '')) return 'fixtures';
-  const b = r.body;
-  if (!b || typeof b !== 'object') return 'fixtures';
-  return ('ok' in b || 'needs' in b || 'error' in b || 'version' in b) ? 'server' : 'fixtures';
+  const b = /^application\/json\b/i.test(r.contentType || '') ? r.body : null;
+  if (b && typeof b === 'object' && ('ok' in b || 'needs' in b || 'error' in b || 'version' in b)) return 'server';
+  return r.status >= 500 ? 'unknown' : 'fixtures';
 }
 
-async function probeFetch(url) {
-  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const t = setTimeout(() => { if (ctl) ctl.abort(); }, PROBE_TIMEOUT);
-  try {
-    const r = await net(url, { cache: 'no-store', headers: { accept: 'application/json' },
-                                 signal: ctl ? ctl.signal : undefined });
-    const contentType = r.headers.get('content-type') || '';
-    let body = null;
-    if (/json/i.test(contentType)) { try { body = await r.json(); } catch {} }
-    return { status: r.status, contentType, body };
-  } finally { clearTimeout(t); }
+async function probeFetch(url, signal) {
+  const r = await net(url, { cache: 'no-store', headers: { accept: 'application/json' }, signal });
+  const contentType = r.headers.get('content-type') || '';
+  let body = null;
+  // A body that is not JSON is an answer; one that broke off on its way is none.
+  if (/json/i.test(contentType)) { try { body = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) throw e; } }
+  return { status: r.status, contentType, body };
 }
 
 const fixturesBecause = (detail) => ({ mode: 'fixtures', base: '', source: 'probe', detail });
-async function detect(origin) {
-  if (!origin) return fixturesBecause('fixtures — this page has no http(s) origin to ask');
-  let r;
-  try { r = await probeFetch(origin + PROBE_PATH); }
-  catch (e) { return fixturesBecause(`fixtures — nothing answered ${origin}${PROBE_PATH} (${String((e && e.message) || e)})`); }
-  if (probeVerdict(r) === 'server')
-    return { mode: 'server', base: origin, source: 'probe', localTrust: r.status === 200 && r.body?.local_trust === true,
-             detail: origin };
+// What an answer makes known, or null for one that says nothing. An origin somebody chose is the server whatever it
+// answers: all that is asked of it is whether this page is on the computer itself.
+function placeOf(p, origin, r) {
+  const v = probeVerdict(r), localTrust = r.status === 200 && r.body?.local_trust === true;
+  if (v === 'unknown') return null;
+  if (p.kind === 'server') return { ...setPlace(p), localTrust };
+  if (v === 'server') return { mode: 'server', base: origin, source: 'probe', localTrust, detail: origin };
   return fixturesBecause(`fixtures — ${origin} serves this app but no fleet is behind it `
     + `(${PROBE_PATH} → ${r.status} ${(r.contentType || 'no content-type').split(';')[0]})`);
+}
+function know(place) {
+  resolved = place;
+  if (search) search.stop();
+  const all = [...wanting]; wanting.clear();
+  for (const f of all) f(place);
+}
+function look() {
+  const p = wanted(), origin = p.kind === 'server' ? p.base : pageOrigin();
+  if (p.kind === 'fixtures') return know(setPlace(p));
+  if (!origin) return know(fixturesBecause('fixtures — this page has no http(s) origin to ask'));
+  let long = null, beside = null, timer = 0, ended = 0;
+  const next = (ms) => { clearTimeout(timer); timer = setTimeout(ask, ms); if (timer.unref) timer.unref(); };
+  const ask = () => {
+    const c = new AbortController(), first = !long;
+    if (first) long = c; else { if (beside) beside.abort(); beside = c; }
+    next(first ? ASK_BESIDE : ASK_RENEW);
+    probeFetch(origin + PROBE_PATH, c.signal).then((r) => placeOf(p, origin, r), () => null).then((place) => {
+      if (search !== me) return;
+      if (c === long) long = null; else if (c === beside) beside = null; else return;      // renewed since
+      if (place) return know(place);
+      next(Math.min(5000, 1000 * 2 ** ended++));
+      for (const f of [...missing]) f();
+    });
+  };
+  const me = search = { ask, stop: () => { clearTimeout(timer); search = null; for (const c of [long, beside]) if (c) c.abort(); } };
+  ask();
 }
 
 // Synchronous, for the renderer: an explicit setting is known without asking anybody,
@@ -370,12 +407,15 @@ async function detect(origin) {
 // optimistic 'fixtures' — guessing fixtures for a few hundred milliseconds is how the
 // screens end up drawing sample data on a real fleet, which is the bug.
 const BRIDGED = { mode: 'server', base: '', source: 'bridge', localTrust: false, detail: 'through the relay' };
+const wanted = () => (pinned ? { kind: 'auto' } : pref());
+const setPlace = (p) => (p.kind === 'fixtures'
+  ? { mode: 'fixtures', base: '', source: 'setting', detail: 'fixtures — chosen in settings' }
+  : { mode: 'server', base: p.base, source: 'setting', detail: `${p.base} — set in settings` });
 export function resolution() {
   if (BRIDGE) return BRIDGED;
   if (resolved) return resolved;
-  const p = pref();
-  if (p.kind === 'fixtures') return { mode: 'fixtures', base: '', source: 'setting', detail: 'fixtures — chosen in settings' };
-  if (p.kind === 'server') return { mode: 'server', base: p.base, source: 'setting', detail: `${p.base} — set in settings` };
+  const p = wanted();
+  if (p.kind !== 'auto') return setPlace(p);
   const o = pageOrigin();
   return { mode: 'probing', base: '', source: 'probe',
            detail: o ? `looking for a fleet at ${o}…` : 'looking for a fleet…' };
@@ -392,23 +432,37 @@ export function modeLabel() {
   if (r.mode === 'server') return r.base.replace(/^https?:\/\//, '');
   return r.mode === 'probing' ? 'looking for a fleet…' : 'fixtures';
 }
-// Awaited by every call below, so no request can be made before it is known where
-// requests go. Memoised: the probe happens once per load.
-export async function ready() {
-  if (BRIDGE) { resolved = BRIDGED; return resolved; }
-  if (resolved) return resolved;
-  if (pref().kind !== 'auto') {
-    const chosen = resolution();
-    if (chosen.mode === 'server') {
-      try { const r = await probeFetch(chosen.base + PROBE_PATH); chosen.localTrust = r.status === 200 && r.body?.local_trust === true; } catch {}
-    }
-    resolved = chosen; return resolved;
-  }
-  if (!resolving) resolving = detect(pageOrigin()).then(r => { resolved = r; resolving = null; return r; });
-  return resolving;
+// Has anything said which it is? An origin somebody chose is the server before it has (mode()), and whether this page is
+// on that computer itself is not known until it has: no passkey is asked for, and none refused, on a guess.
+export const known = () => !!(BRIDGE || resolved || wanted().kind === 'fixtures');
+// What is known, WHENEVER that is: for the door (web/src/phone.jsx), which shows meanwhile that the computer isn't
+// answering. It outlives a change of server: the answer is then the new one's.
+export function found() {
+  if (BRIDGE) resolved = BRIDGED;
+  if (resolved) return Promise.resolve(resolved);
+  const p = new Promise((ok) => { wanting.add(ok); });
+  if (!search) look();
+  return p;
 }
-// For "the daemon started after I opened this page", and for the suite.
-export function reprobe() { resolved = null; resolving = null; return ready(); }
+// Awaited by every call below, so no request can be made before it is known where requests go. The asking happens once
+// per load. NOBODY HANGS ON IT, AND NOBODY IS TOLD "FIXTURES" FOR A SILENCE: an ask that ends with no answer, or
+// READY_WAIT of nothing, is an OfflineError, which every screen already shows as a read that was not answered. The asking
+// goes on under it, and the next call takes what it has found.
+export function ready() {
+  if (BRIDGE) resolved = BRIDGED;
+  if (resolved) return Promise.resolve(resolved);
+  return new Promise((ok, no) => {
+    const done = () => { clearTimeout(t); missing.delete(quit); };
+    const quit = () => { done(); no(new OfflineError(`nothing answered ${resolution().base || pageOrigin()}${PROBE_PATH} yet`)); };
+    const t = setTimeout(quit, READY_WAIT);
+    missing.add(quit);
+    found().then((r) => { done(); ok(r); });
+  });
+}
+// Ask this moment, beside whatever is out: Try again, a phone picked up again, a network that is back.
+export function askNow() { if (!known()) { if (search) search.ask(); else look(); } return found(); }
+// For "the daemon started after I opened this page", and for the suite: what is known after it, 'probing' if nothing is.
+export function reprobe() { forgetPlace(); return ready().catch(() => resolution()); }
 
 // The fixture backend's whole routing table. `project` is the payload's own project
 // field, so tapping a project on the Projects screen lands on that project's fixture —
@@ -1987,7 +2041,7 @@ export async function joinRelay(code, assertion = null) {
 // answers for the server that served it and nothing else: a browser whose own copy of this app
 // was pointed at fixtures or at another server must not take that choice to an app's sign-in,
 // so it is pinned to its own origin for this load, and nothing is stored.
-export async function pinToPage() { resolving = null; resolved = await detect(pageOrigin()); return resolved; }
+export function pinToPage() { pinned = true; forgetPlace(); return found(); }
 async function connectFetch(path, { method = 'GET', body, assertion = null } = {}) {
   const sent = token;
   let r;

@@ -4,7 +4,10 @@
 //
 //   NO ACTION UNTIL THE PROBE ANSWERS. "Register a passkey" means one thing against a server and
 //   another against fixtures, and the fixture bypass must never be offered on a page that turns
-//   out to be served BY the daemon — which is exactly the window a probe is open for.
+//   out to be served BY the daemon — which is exactly the window a probe is open for. An origin
+//   somebody chose waits too: until it has answered, nobody knows whether this page is on that
+//   computer itself, where no passkey is asked for. `late`: it has not for a few seconds, and the
+//   card says so, with Try again (`ask`).
 //   THE UNLOCK TAP IS SYNCHRONOUS. passkey.js open() has to reach navigator.credentials.get()
 //   inside the tap, so nothing awaits before it; the challenge it signs is fetched ahead (prepare).
 //   ONE AUTOMATIC ATTEMPT per open or resume (passkey.js autoUnlock), silent when WebKit wants a
@@ -20,13 +23,14 @@ import { useState, useEffect } from 'preact/hooks';
 import * as api from '../api.js';
 import * as pk from '../passkey.js';
 import { Gate, LangToggle } from '../ui/gate.jsx';
+import { Late } from '../ui/late.jsx';
 import { Btn } from '../ui/ui.jsx';
 import { Connection } from '../ui/views.jsx';
 import { devKind } from './adapter.js';
 import { t } from '../ui/i18n.js';
 import { scannedCode, spendScan, dropScan, onScan } from './scan.js';
 
-export function Lock({ onIn, connection }) {
+export function Lock({ onIn, connection, late, ask }) {
   const [, bump] = useState(0);
   const redraw = () => bump(n => n + 1);
   const [err, setErr] = useState('');
@@ -35,15 +39,15 @@ export function Lock({ onIn, connection }) {
   const [where, setWhere] = useState(false);
   const [scan, setScan] = useState('');            // '' | checking | creating | tap | used | expired | wrong | closed
   const r = api.resolution();
-  const server = r.mode === 'server';
-  const probing = r.mode === 'probing';
+  const probing = !api.known() || api.localTrusted();      // the computer itself: the app is on its way, with nothing to press
+  const server = r.mode === 'server' && !probing;
 
   // The button says what the passkey is doing, however that began: the app's own attempt can be up
   // before this card is drawn, and closed long after. One that ended before this listened is caught
   // by the redraw below it.
   useEffect(() => {
     const off = pk.onUnlocking(redraw);
-    api.ready().then(redraw);
+    api.found().then(redraw);
     return off;
   }, []);
   // The challenge the tap will sign, fetched NOW so the tap has nothing to wait for. Once per
@@ -121,7 +125,7 @@ export function Lock({ onIn, connection }) {
         {!probing && !pk.available() ? <p class="warn">{t('lock.unavailable', { why: pk.unavailableReason() })}</p> : null}
         {r.mode === 'fixtures' ? <p class="warn small">{t('lock.fixturesGate')}</p> : null}
       </div>
-      {probing ? null : (
+      {probing ? late ? <Late ask={ask} /> : null : (
         <div class="stack">
           {pk.available() && !pk.registered() && server ? <>
             {dead ? <p class="warn" role="alert">{t(`lock.scan.${scan}`)} {t('lock.scan.again')}</p>
@@ -147,7 +151,7 @@ export function Lock({ onIn, connection }) {
           {pk.registered() && dead ? <p class="warn" role="alert">{t(`lock.scan.${scan}`)} {t('lock.scan.again')}</p> : null}
           {pk.bypassAllowed() ? <Btn kind="ghost" onClick={() => { pk.bypass(); onIn('bypass'); }}>{t('lock.bypass')}</Btn> : null}
           {r.mode === 'fixtures' && r.source === 'probe'
-            ? <Btn kind="ghost" onClick={async () => { await api.reprobe(); redraw(); }}>{t('lock.lookAgain')}</Btn> : null}
+            ? <Btn kind="ghost" onClick={async () => { await connection.choose('auto'); redraw(); }}>{t('lock.lookAgain')}</Btn> : null}
         </div>
       )}
       {err ? <p class="err" role="alert">{err}</p> : null}

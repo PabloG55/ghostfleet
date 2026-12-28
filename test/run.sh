@@ -40960,10 +40960,11 @@ fi
 # still there for whoever turns out to use the whole app. Red on the client before: every row but the ordinary starts and
 # the server that is older than the choice. Watched red too with the address rewritten and the first ghost made on a guess
 # (4), and with a 404 taken for silence (2). A minute and a half, most of it the waits themselves.
+#   The read before both, is there a fleet behind this page at all, has a group of its own below.
 group "phone client: a computer that does not answer: the sign-in says so and waits, the app opens as it was last"
 if command -v node >/dev/null 2>&1; then
   MLC="$(mktemp -d "$TEST_RUNS.$$.modelate.XXXXXX")"
-  node "$ROOT/test/helpers/mode-late-check.mjs" > "$MLC/out" 2> "$MLC/err"
+  node "$ROOT/test/helpers/mode-late-check.mjs" --only mode,signin > "$MLC/out" 2> "$MLC/err"
   mlcrc=$?
   if grep -q '^#SKIP' "$MLC/out" 2>/dev/null; then
     skip "a first read that is late" "no chrome to run the client in"
@@ -40978,6 +40979,35 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${MLC:?}"
 else
   skip "a first read that is late" "node missing"
+fi
+
+# THE READ BEFORE THOSE TWO, LATE (the same helper, --only health): is there a fleet behind this page at all. It was given
+# up after 4 s, or when the connection ended, and that was read as "no": demo data, and the demo's door for somebody who
+# was signed in, with nothing asking again. It is also why the held sign-in's first row above came back empty twice, on a
+# runner that took longer than that. Late, never, cut off, a proxy's 502, and offline with the app installed (its worker is
+# on for that one): signed in, signed out and on the computer itself. Then the answers that do say no, which open the demo
+# at once. Red on the client before: 42 of 53; the rest are those answers, that a session ends when the app is pointed
+# elsewhere, and what the run says of itself. Watched red too, one rule at a time: a 404 or a page taken for silence, an
+# ask never renewed or not asked anew on waking, the sensor's one attempt spent while nothing is known, and the lock's
+# buttons shown on the computer itself. Two minutes, most of it the waits themselves.
+group "phone client: a slow first answer is not a page of demo data"
+if command -v node >/dev/null 2>&1; then
+  FAL="$(mktemp -d "$TEST_RUNS.$$.firstlate.XXXXXX")"
+  node "$ROOT/test/helpers/mode-late-check.mjs" --only health > "$FAL/out" 2> "$FAL/err"
+  falrc=$?
+  if grep -q '^#SKIP' "$FAL/out" 2>/dev/null; then
+    skip "a first answer that is late" "no chrome to run the client in"
+  else
+    is "mode-late-check ran, for the first answer" "0" "$falrc"
+    is "...without complaining"         ""  "$(head -2 "$FAL/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$FAL/out")" -ge 52 ] && echo yes || echo "no: $(wc -l < "$FAL/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$FAL/out"
+  fi
+  rm -rf "${FAL:?}"
+else
+  skip "a first answer that is late" "node missing"
 fi
 
 # WHAT SOMEBODY WHO HAS CHOSEN NOTHING OPENS ON (test/helpers/default-view-check.mjs: a real fleet-serve, a throwaway
