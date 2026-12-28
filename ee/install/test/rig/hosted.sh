@@ -485,6 +485,33 @@ own)
   node "$NEW/bin/npx-install.mjs" install > /root/again.txt 2>&1
   check "again, with no flags: nothing to change" grep -q 'Nothing to change' /root/again.txt
 
+  # Joining with no invite: closed by an install, and an upgrade leaves it as the admin had it.
+  st() { node "$RIG/stranger.mjs" "$NEW" "https://$RELAY/relay" "/root/$1.pem"; }
+  self() { node -p 'Object.values(JSON.parse(require("fs").readFileSync(process.argv[1])).machines).filter((m) => m.self).length' "$DB"; }
+  is "after the install nobody joins without an invite" "refused: no_room" "$(st a)"
+  check "...and the relay says so" sh -c "node /opt/ghostfleet/current/ee/relay/admin.mjs --data /var/lib/ghostfleet/relay signup | grep -q 'by themselves: no'"
+  is "...and the computer that was invited is none of those" 0 "$(self)"
+  admin signup open | sed 's/^/  | /'; sleep 2
+  A="$(st a)"; check "opened, a stranger is let in, from outside through Caddy" grep -qE '^[A-Za-z0-9_-]{22}$' <<< "$A"
+  : > /root/link.txt; cp -a "$NEW" /root/next; sed -i -E 's/"version": "([^"]+)"/"version": "\1-next"/' /root/next/package.json
+  node /root/next/bin/npx-install.mjs install --yes > /root/next.txt 2>&1; rc=$?
+  is "the next release goes over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/next.txt 20
+  is "...and is the one that runs" "1 /opt/ghostfleet/current/ee/relay/server.mjs" "$(readlink /opt/ghostfleet/current | grep -c next) $(relay_runs)"
+  check "...with the invited computer back on its link" up 70
+  is "...the stranger's place is still its own" "$A" "$(node "$RIG/stranger.mjs" "$NEW" "https://$RELAY/relay" /root/a.pem auth "$A")"
+  check "...and it is still open" grep -qE '^[A-Za-z0-9_-]{22}$' <<< "$(st b)"
+  is "two joined by themselves" 2 "$(self)"
+  admin list | sed 's/^/  | /'
+  admin signup close >/dev/null; sleep 2; is "closed again: no third" "refused: no_room" "$(st c)"
+  sleep 11
+  node "$NEW/bin/npx-install.mjs" install --yes > /root/prev.txt 2>&1; is "this package again" 0 "$?"
+  is "...and it is still closed" "refused: no_room 2" "$(st c) $(self)"
+  # The way back's own step, before an older relay is there: it knows nothing of this, and would take the two for
+  # invited ones. Closed first: one that has a phone and lost its place asks for it again by itself.
+  admin signup close >/dev/null; admin signup clear --all | sed 's/^/  | /'; sleep 2
+  is "taken off the list for the way back, and the invited computer is not" "0 $key" "$(self) $(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
+  : > /root/link.txt
+
   # The way back. The released package knows no name but the pages', and writes that one: the two files of
   # the copy put the relay's own back.
   sleep 11
@@ -502,6 +529,7 @@ own)
   for _ in $(seq 75); do grep -q ' up' /root/link.txt && break; sleep 1; done
   check "...and its own link came up by itself" grep -q ' up' /root/link.txt; sed 's/^/  | /' /root/link.txt
   older_never
+  is "a relay from before: neither the stranger that had joined nor a new one gets in" "refused refused" "$(node "$RIG/stranger.mjs" "$NEW" "https://$RELAY/relay" /root/a.pem auth "$A" | cut -d: -f1) $(st d | cut -d: -f1)"
   kill "$link" 2>/dev/null
   ;;
 down)
