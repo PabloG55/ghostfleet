@@ -68,7 +68,7 @@ export function loadToken(file) {
   return Buffer.from(t);
 }
 
-export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, knock: ask = knock, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = 120000, quietMax = (cfg.patience?.quiet ?? S.QUIET_S) * 1e3, cgroups = '/sys/fs/cgroup' } = {}) {
+export function createProvisioner(cfg, { token, clock = () => Date.now(), runtime, knock: ask = knock, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), most = () => Infinity, quietMax = (cfg.patience?.quiet ?? S.QUIET_S) * 1e3, cgroups = '/sys/fs/cgroup' } = {}) {
   const stateFile = path.join(cfg.stateDir, 'spaces.json');
   const auditFile = path.join(cfg.stateDir, 'audit.jsonl');
   fs.mkdirSync(cfg.stateDir, { recursive: true, mode: 0o700 });
@@ -106,7 +106,7 @@ export function createProvisioner(cfg, { token, clock = () => Date.now(), runtim
   //   A LIMIT ON EACH CALL. Of a space whose gVisor is dead Docker can answer nothing at all: a kill waits
   // for gVisor for ever and holds that container's lock, and then even `docker inspect` of it hangs.
   const docker = runtime || ((args, ms = 120000) => new Promise((resolve, reject) => {
-    execFile(cfg.docker, args, { timeout: Math.min(ms, most), killSignal: 'SIGKILL', maxBuffer: 1 << 20, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }, (err, out, errOut) => {
+    execFile(cfg.docker, args, { timeout: Math.min(ms, most(args)), killSignal: 'SIGKILL', maxBuffer: 1 << 20, env: { PATH: '/usr/bin:/bin', LANG: 'C' } }, (err, out, errOut) => {
       if (err?.killed) return reject(Object.assign(new Error(`docker ${args[0]} gave no answer`), { runtime: true, late: true }));
       if (err) return reject(Object.assign(new Error(String(errOut || err.message).trim().slice(0, 300)), { runtime: true }));
       resolve(String(out).trim());

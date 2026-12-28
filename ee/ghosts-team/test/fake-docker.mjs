@@ -13,11 +13,13 @@ fs.appendFileSync(path.join(dir, 'docker.log'), JSON.stringify(args) + '\n');
 let failOn = '';
 try { failOn = fs.readFileSync(path.join(dir, 'fail-on'), 'utf8').trim(); } catch {}
 if (failOn && args.join(' ').includes(failOn)) { process.stderr.write(`fake docker: told to fail on "${failOn}"\n`); process.exit(1); }
+// `slow` is a text as `fail-on` is: a call with it is answered, after 600 ms, as on a busy machine.
 // `dead` names a container Docker answers nothing about, as one whose gVisor is dead: the call hangs.
 // `gone` names a container that is not there: a start of it fails in Docker's words.
 // `unhealthy` and `running` are what `docker ps` finds; a kill with a `zombie` file there fails as Docker's does, and
 // the container is still seen running that many times more.
 const file = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return ''; } };
+if (file('slow') && args.join(' ').includes(file('slow'))) await new Promise((r) => setTimeout(r, 600));
 if (args[0] !== 'ps' && file('dead') && args.includes(file('dead'))) await new Promise((r) => setTimeout(r, 60000));
 if (args[0] === 'start' && file('gone') && args.includes(file('gone'))) { process.stderr.write(`Error response from daemon: No such container: ${file('gone')}\n`); process.exit(1); }
 // `there` names a network Docker has already, `ip` is where a space's gate is (nowhere), `cid` its container's id.

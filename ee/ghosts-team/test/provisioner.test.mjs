@@ -19,6 +19,15 @@ let dir, cfg, server, client, prov;
 
 const dockerLog = () => { try { return fs.readFileSync(path.join(dir, 'bin', 'docker.log'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
 const clearDocker = () => fs.rmSync(path.join(dir, 'bin', 'docker.log'), { force: true });
+// THE LIMIT IS SHORT FOR THE CALLS THE FAKE HOLDS FOR EVER, AND FOR NO OTHER. Short for all of them, it also ended calls
+// that were only slow to start: on a busy machine a `network create` took longer than 400 ms, "gave no answer", and a
+// row about something else was red. The rule is the fake's own (`dead`, fake-docker.mjs).
+//   `asked` is what the provisioner asked for, noted as it asks. A held call can be ended before the fake has written
+// it down, so what was asked of a dead space is read here and not in the fake's log.
+function onlyHeld(ms) {
+  const asked = [], dead = () => { try { return fs.readFileSync(path.join(dir, 'bin', 'dead'), 'utf8'); } catch { return ''; } };
+  return { asked, most: (args) => { asked.push(args); return args[0] !== 'ps' && dead() && args.includes(dead()) ? ms : Infinity; } };
+}
 const audit = () => fs.readFileSync(path.join(dir, 'state', 'audit.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
 // A raw request, for the shapes the client refuses to send.
 function raw(method, p, { token = TOKEN, body, authorization } = {}) {
@@ -250,7 +259,7 @@ test('how long a silent space is let be comes from the config: 600 s and 60 s, a
   // And they are what it goes by.
   const says = []; let now = 1e12; fs.writeFileSync(path.join(dir, 'bin', 'unhealthy'), 'gfc-kai running\n'); fs.writeFileSync(path.join(dir, 'bin', 'ip'), '10.213.0.2'); t.after(() => { for (const x of ['unhealthy', 'ip']) fs.rmSync(path.join(dir, 'bin', x), { force: true }); });
   for (const [x, want] of [[{ quiet: 60, ask: 5 }, 60], [undefined, 600]]) {
-    const p = createProvisioner({ ...cfg, patience: x, stateDir: fs.mkdtempSync(path.join(dir, 'patience-')) }, { token: loadToken(cfg.tokenFile), clock: () => now, sleep: async () => {}, most: 400, knock: async (ip, { ms }) => { says.push(ms); return null; } });
+    const p = createProvisioner({ ...cfg, patience: x, stateDir: fs.mkdtempSync(path.join(dir, 'patience-')) }, { token: loadToken(cfg.tokenFile), clock: () => now, sleep: async () => {}, knock: async (ip, { ms }) => { says.push(ms); return null; } });
     await p.verbs.create('kai'); const did = async (s) => { now += s * 1e3; clearDocker(); await p.pulse(); return dockerLog().some((a) => a[0] === 'kill'); };
     assert.deepEqual([await did(0), await did(want - 1), await did(1)], [false, false, true]);
   }
@@ -353,7 +362,7 @@ test('a space that hangs is started again: noticed by Docker, killed whatever Do
 test('a space that somebody paused is let be, though Docker calls it unhealthy', async (t) => {
   const put = (f, x) => fs.writeFileSync(path.join(dir, 'bin', f), x);
   t.after(() => fs.rmSync(path.join(dir, 'bin', 'unhealthy'), { force: true }));
-  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'paused-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, quietMax: 0 });
+  const p = createProvisioner({ ...cfg, stateDir: fs.mkdtempSync(path.join(dir, 'paused-')) }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, quietMax: 0 });
   await p.verbs.create('ned');
   const did = async (is) => { put('unhealthy', `gfc-ned ${is}\n`); clearDocker(); await p.pulse(); return dockerLog().map((a) => a[0]).filter((v) => ['kill', 'start'].includes(v)); };
   assert.deepEqual(await did('paused'), []);
@@ -366,7 +375,7 @@ function quietRig(t, id) {
   t.after(() => { for (const f of ['unhealthy', 'ip', 'cid', 'running']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
   const cg = path.join(d, 'cg', 'system.slice', `docker-${'ab'.repeat(32)}.scope`); fs.mkdirSync(cg, { recursive: true }); put('cid', 'ab'.repeat(32));
   w.use = (cpu, pids, mb) => { fs.writeFileSync(path.join(cg, 'cpu.stat'), `usage_usec ${cpu}\nuser_usec 1\n`); fs.writeFileSync(path.join(cg, 'pids.current'), `${pids}\n`); fs.writeFileSync(path.join(cg, 'memory.current'), `${mb * 1048576}\n`); };
-  w.p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => w.now, cgroups: path.join(d, 'cg'), knock: async (ip, { keep, late }) => { w.asked.push(ip); w.late = late; w.keep = keep; const a = w.next.length ? w.next.shift() : w.says; return typeof a === 'function' ? a() : a; } });
+  w.p = createProvisioner({ ...cfg, stateDir: d }, { token: loadToken(cfg.tokenFile), sleep: async () => {}, clock: () => w.now, cgroups: path.join(d, 'cg'), knock: async (ip, { keep, late }) => { w.asked.push(ip); w.late = late; w.keep = keep; const a = w.next.length ? w.next.shift() : w.says; return typeof a === 'function' ? a() : a; } });
   // → what was done to a container in one round, `min` minutes later
   w.did = async (min) => { w.now += min * 60e3; clearDocker(); await w.p.pulse(); return dockerLog().filter((a) => ['kill', 'start'].includes(a[0])).map((a) => a.join(' ')).join(', '); };
   w.rows = () => fs.readFileSync(path.join(d, 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.verb === 'revive');
@@ -449,14 +458,14 @@ test('a hung space can be stopped and deleted, though Docker says at first that 
 test('a space whose gVisor is dead blocks nobody else: every other request is answered while it is tried, and it is said', async (t) => {
   const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s);
   t.after(() => { for (const f of ['unhealthy', 'dead', 'running']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const d = fs.mkdtempSync(path.join(dir, 'dead-')), sock = path.join(d, 's');
-  const p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
+  const d = fs.mkdtempSync(path.join(dir, 'dead-')), sock = path.join(d, 's'), { asked, most } = onlyHeld(2000);
+  const p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most });
   const srv = await listen({ ...cfg, socket: sock }, p), c = createClient({ socket: sock, tokenFile: cfg.tokenFile }); t.after(() => srv.close());
   for (const id of ['jon', 'kim']) await c.call('create', id);
   put('dead', 'gfc-jon'); put('unhealthy', 'gfc-jon\n');
-  clearDocker(); let over = false; const pulse = p.pulse().then(() => { over = true; });
+  asked.length = 0; let over = false; const pulse = p.pulse().then(() => { over = true; });
   // Asked once the kill hangs, which is what waits in a queue. The question before it waits in none.
-  for (let i = 0; i < 300 && !dockerLog().some((a) => a[0] === 'kill'); i++) await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 300 && !asked.some((a) => a[0] === 'kill'); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal((await c.call('status', 'kim')).json.address, '172.30.0.2:8790'); assert.equal((await c.call('create', 'lea')).status, 201);
   assert.equal(over, false, 'both while the dead one was still being tried');
   await pulse;
@@ -468,9 +477,9 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
   assert.ok((await c.call('list')).json.spaces.find((s) => s.id === 'jon').stuck > 0, 'and the list says it, for whoever tells its owner');
   // Not tried again, and not by the next start of the provisioner either.
   put('running', 'gfc-jon\ngfc-kim\n');
-  const again = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 2000 });
-  clearDocker(); await p.pulse(); await again.pulse();
-  assert.deepEqual(dockerLog().filter((a) => a[0] !== 'ps'), [], 'Docker is asked nothing more about it');
+  const again = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most });
+  asked.length = 0; await p.pulse(); await again.pulse();
+  assert.deepEqual(asked.filter((a) => a[0] !== 'ps'), [], 'Docker is asked nothing more about it');
   assert.equal((await again.verbs.status('jon')).json.stuck > 0, true);
   // Root ended it: it is started, and it is a space like any other again.
   put('running', 'gfc-kim\n'); fs.rmSync(path.join(dir, 'bin', 'dead')); put('unhealthy', ''); clearDocker(); await again.pulse();
@@ -479,31 +488,33 @@ test('a space whose gVisor is dead blocks nobody else: every other request is an
 });
 
 test('a delete or a start that finds its space dead says 503, and once root ended it the space comes back with its files', async (t) => {
-  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), ran = () => dockerLog().map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
-  t.after(() => { for (const f of ['dead', 'running', 'gone', 'there', 'fail-on']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400 });
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s), { asked, most } = onlyHeld(400), ran = () => asked.map((a) => a.slice(0, 2).join(' ')).filter((l) => /^(rm|start|run|volume|network) /.test(l));
+  t.after(() => { for (const f of ['dead', 'running', 'gone', 'there', 'fail-on', 'slow']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'midway-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most });
+  put('slow', 'network create');      // one that is only slow is waited for
   for (const id of ['pia', 'raf']) await p.verbs.create(id);
   for (const [id, verb] of [['pia', 'delete'], ['raf', 'start']]) {
-    put('dead', `gfc-${id}`); clearDocker();
+    put('dead', `gfc-${id}`); asked.length = 0;
     await assert.rejects(p.verbs[verb](id), (e) => e.status === 503 && /root has to end it/.test(e.message), verb);
     assert.deepEqual(ran(), [verb === 'delete' ? 'rm --force' : `start gfc-${id}`], 'its files and its network were not touched');
     assert.ok(p.state().spaces[id].stuck > 0);
   }
   // Root ends pia's. Docker then finishes the rm nobody waited for, so there is nothing left to start.
-  fs.rmSync(path.join(dir, 'bin', 'dead')); put('running', 'gfc-raf\n'); put('gone', 'gfc-pia'); put('there', 'gft-pia'); clearDocker(); await p.pulse();
-  assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']); const run = dockerLog().find((a) => a[0] === 'run').join(' ');
+  fs.rmSync(path.join(dir, 'bin', 'dead')); put('running', 'gfc-raf\n'); put('gone', 'gfc-pia'); put('there', 'gft-pia'); asked.length = 0; await p.pulse();
+  assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']); const run = asked.find((a) => a[0] === 'run').join(' ');
   assert.match(run, /gfv-pia/); assert.equal(p.state().spaces.pia.stuck, undefined);
   // Its network went too: that is made. And one that cannot be made is said, with no container on a network that is not there.
-  put('there', ''); clearDocker(); assert.equal((await p.verbs.start('pia')).status, 200); assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']);
-  put('fail-on', 'network create'); clearDocker(); await assert.rejects(p.verbs.start('pia')); assert.deepEqual(ran(), ['start gfc-pia', 'network create']);
+  put('there', ''); asked.length = 0; assert.equal((await p.verbs.start('pia')).status, 200); assert.deepEqual(ran(), ['start gfc-pia', 'network create', 'run --detach']);
+  put('fail-on', 'network create'); asked.length = 0; await assert.rejects(p.verbs.start('pia')); assert.deepEqual(ran(), ['start gfc-pia', 'network create']);
 });
 
 test('a space that was called dead on a machine that was only busy is given back, and a dead one is not', async (t) => {
-  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s); let now = 1e12;
-  t.after(() => { for (const f of ['dead', 'running', 'unhealthy']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
-  const d = fs.mkdtempSync(path.join(dir, 'busy-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most: 400, clock: () => now });
+  const put = (f, s) => fs.writeFileSync(path.join(dir, 'bin', f), s); let now = 1e12; const { asked, most } = onlyHeld(400);
+  t.after(() => { for (const f of ['dead', 'running', 'unhealthy', 'slow']) fs.rmSync(path.join(dir, 'bin', f), { force: true }); });
+  const d = fs.mkdtempSync(path.join(dir, 'busy-')), p = createProvisioner({ ...cfg, stateDir: d }, { quietMax: 0, token: loadToken(cfg.tokenFile), sleep: async () => {}, most, clock: () => now });
+  put('slow', 'network create');
   await p.verbs.create('sol'); put('dead', 'gfc-sol'); put('running', 'gfc-sol\n'); await assert.rejects(p.verbs.stop('sol'));
-  const stuck = () => p.state().spaces.sol.stuck > 0, asks = async (min) => { now += min * 60e3; clearDocker(); await p.pulse(); return dockerLog().filter((a) => a[0] !== 'ps').length; };
+  const stuck = () => p.state().spaces.sol.stuck > 0, asks = async (min) => { now += min * 60e3; asked.length = 0; await p.pulse(); return asked.filter((a) => a[0] !== 'ps').length; };
   assert.deepEqual([await asks(9), stuck()], [0, true], 'not before ten minutes');
   assert.deepEqual([await asks(1), stuck()], [1, true], 'one question, not answered: it is dead');
   assert.deepEqual([await asks(9), stuck()], [0, true], 'and no second one for ten minutes');
