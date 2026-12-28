@@ -302,6 +302,11 @@ face is asked for meanwhile. On the computer itself, a slow start no longer ends
 neither does pointing the app at another address in Settings. The page a connected app signs in on waits the same way.
 The demo on a plain file server opens at once, as before.
 
+**A page you had just signed in to no longer opens on the lock.** A page may be open without a sign-in, as on the
+computer itself. When the computer then came to want one, and you signed in and went on to the next page, a last
+question of the old page could be refused a moment later. It locked itself, and threw away the sign-in the new page had
+started with. Locking the app yourself still forgets it.
+
 **A computer that does not answer no longer leaves the app an empty page.** Before it opens, the app asks whether your
 sign-in is still good and which app you use, Ghostfleet or Ghosts. Until each was answered there was a grey line or
 nothing at all, for as long as it took. After five seconds without the first it now says that your computer isn't
