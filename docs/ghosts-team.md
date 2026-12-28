@@ -693,14 +693,18 @@ npx ghostfleet-cli install --domain app.acme.example --https public --admin Ana 
   into every sign-in. A passkey belongs to the name it was made at: after a new `--domain`, the install
   prints the line that makes an admin's new link. A site or a path that somebody wrote into the Caddyfile by
   hand is asked about in the same way, since the file is written whole: the relay's under `--relay-domain`
-  or `--relay`, and anything else has to be taken out first.
+  or `--relay`, and anything else has to be taken out first. So is an address that somebody gave the relay
+  by hand in `relay.env`: that file is what the relay goes by and what its computers signed, so a run that
+  would put another one there stops and names it. `--relay-domain` with that name keeps those computers joined.
 - `--space-disk 2g` is each person's share of the disk, once `ee/ghosts-team/host/disk.sh setup` has made
   the disk for all of it.
 
 **Going back to the release before** is two runs: this package's `install --no-hosted --no-trial --max-people 0
 --domain <the old name> --relay-domain none --old-domain none`, and then that release's own `install`. The
 release before is kept for it, but only one is: copy its folder out of `/opt/ghostfleet/releases` first, and run
-`bin/npx-install.mjs install` from the copy. With people inside, know what it does to them: their accounts, their spaces and
+`bin/npx-install.mjs install` from the copy. Where the relay had its own name by hand before the upgrade, put
+`relay.env` and the Caddyfile back from a copy after that, and start both again: a release from before
+`--relay-domain` writes the pages' name into them, and the computers that joined at the relay's own are refused. With people inside, know what it does to them: their accounts, their spaces and
 their files stay, and they are there again after the next upgrade, but until then nobody gets in. A passkey
 belongs to the name it was made at, and a release from before the app's door does not know the app.
 

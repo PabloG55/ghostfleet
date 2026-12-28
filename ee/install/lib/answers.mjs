@@ -216,7 +216,7 @@ export async function resolveAnswers(flags, saved, { ask, readFile = (f) => fs.r
   });
   quiet('oldDomains', flags['old-domain'] ?? (saved?.oldDomains || []).join(','), (v) => checkDomains(v, 'old-domain'));
   // Said now, and not only remembered: plan() lets an address go only on somebody's word.
-  a.oldSaid = flags['old-domain'] !== undefined;
+  a.oldSaid = flags['old-domain'] !== undefined; a.relaySaid = flags['relay-domain'] !== undefined;
   quiet('contact', flags.contact ?? saved?.contact, (v) => checkLink(v, 'contact', { mail: true }));
   quiet('privacyUrl', flags['privacy-url'] ?? saved?.privacyUrl, (v) => checkLink(v, 'privacy-url'));
   quiet('maxPeople', flags['max-people'] ?? saved?.maxPeople, checkMaxPeople);

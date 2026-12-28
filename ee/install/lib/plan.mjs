@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   P, MODES, USERS, GROUP, LABEL, ALL_SERVICES, RELAY_SERVICE, DOOR_SERVICE, hasDoor, relayUrl, servicesFor, unitPath, units,
-  provisionerJson, teamEnv, relayEnv, journalConf, dockerWalls, caddyfile, hostsOf, pathsOf, relayHostIn, CADDY_IMAGE, NODE_IMAGE, PNPM, CADDY_VOLUME, WEB_BUILD_CONTAINER, RELEASE_SCRIPTS,
+  provisionerJson, teamEnv, relayEnv, journalConf, dockerWalls, caddyfile, hostsOf, pathsOf, relayHostIn, relayUrlIn, CADDY_IMAGE, NODE_IMAGE, PNPM, CADDY_VOLUME, WEB_BUILD_CONTAINER, RELEASE_SCRIPTS,
   TEAM_PORT, RELAY_PORT, SYSTEMD_PATH, caddyRun, caddyVolumeArgs,
 } from './layout.mjs';
 import { copyRelease } from './release.mjs';
@@ -226,9 +226,17 @@ function userSteps(ctx, st) {
 // that is not in the answers: a computer that joined the relay signs the address it joined at, so it is
 // refused everywhere else; and a site or a path somebody added to the Caddyfile by hand is nowhere but in
 // it. The relay itself may be such a path, put in before the install knew one: the file says at what name.
+// Its address may have been changed in relay.env alone, and then the computers joined at that one while the
+// answers still say the other: that file is asked first, since it is what the relay goes by.
 function keepNames(st, answers) {
   const file = st.files[P.caddyfile]?.content, byHand = st.saved?.relay ? null : relayHostIn(file);
-  const old = st.saved?.relay ? relayUrl(st.saved) : byHand && `https://${byHand}/relay`, host = old && new URL(old).hostname;
+  const told = st.saved?.relay ? relayUrl(st.saved) : byHand && `https://${byHand}/relay`, set = relayUrlIn(st.files[P.relayEnv]?.content);
+  const old = set || told, host = old && new URL(old).hostname;
+  if (set && set !== told && answers.relay && set !== relayUrl(answers) && !answers.relaySaid) {
+    throw new Error(`${P.relayEnv} was set by hand: the relay's address there is ${set}, and this would put ${relayUrl(answers)} in its place. `
+      + `A computer that joined at the first would be refused at the second. Say which one it is:\n`
+      + `    --relay-domain ${host}     keeps it as it is now\n    --relay-domain none${' '.repeat(Math.max(1, host.length + 1))}the relay goes by the pages' name`);
+  }
   if (old && answers.relay && (st.machines || byHand) && old !== relayUrl(answers) && !answers.oldDomains.includes(host) && !answers.oldSaid) {
     throw new Error(`computers have joined the relay at ${old}, and each signs in with that address. Say what becomes of it:\n`
       + `    --old-domain ${host}     keeps it for them\n    --old-domain none${' '.repeat(Math.max(1, host.length + 1))}lets it go; they join again`);

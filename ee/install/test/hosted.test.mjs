@@ -168,6 +168,45 @@ test('a relay put in by hand, which no answer of the install before knows: its c
   await refused(other, ['--trusted-proxies', '192.0.2.1'], /\/status, which .* write it away/);
 });
 
+// The relay's address was changed on the machine, in relay.env, and the computer joined at the new one. The answers of
+// the install before still say the old one, and nothing but that file knows better.
+test('a relay whose address was set by hand: named, its computers stay joined, and no run puts the old one back in silence', async (t) => {
+  const env = '/etc/ghostfleet/relay.env', byHand = (w) => `GFR_URL=${w}https://${RELAY}/relay${w}`;
+  const made = async (name, w = '') => {
+    const vm = await on(t, name, [...COMPANY, '--relay']);
+    vm.sys.write(env, vm.sys.readText(env).replace(`GFR_URL=https://${DOMAIN}/relay`, byHand(w)), 0o640);
+    vm.sys.write(`${DATA}/relay.json`, ONE, 0o600);
+    return vm;
+  };
+  const vm = await made('set-by-hand'), was = vm.sys.readText(env), says = new RegExp(`set by hand[\\s\\S]*https://${RELAY}/relay[\\s\\S]*--relay-domain ${RELAY} `);
+  // What it says is the way on, and nothing is written. `--old-domain none` was said of another name.
+  for (const more of [[], ['--trusted-proxies', '192.0.2.1'], ['--old-domain', 'none'], ['--domain', APP, '--old-domain', DOMAIN], ['--old-domain', RELAY]]) {
+    assert.doesNotMatch((await refused(vm, more, says)).err, new RegExp(`joined the relay at https://${DOMAIN}/|--old-domain`), 'nobody joined at the old one, and to keep the new one as an old one would turn the two round');
+  }
+  assert.equal(vm.sys.readText(env), was);
+  // Also with nobody joined yet: somebody wrote it there.
+  const empty = await made('set-by-hand-empty', '"'); empty.sys.write(`${DATA}/relay.json`, '{"v":1,"machines":{},"invites":{}}', 0o600);
+  await refused(empty, ['--trusted-proxies', '192.0.2.1'], says);
+
+  // Named, it is the address it had, and there is nobody to ask about at the old one: with the word that lets
+  // the old one go, and without it.
+  const plain = await made('set-by-hand-plain');
+  assert.equal((await install(plain, ['--relay-domain', RELAY, '--yes'])).code, 0);
+  assert.match(plain.sys.readText(env), new RegExp(`^GFR_URL=https://${RELAY}/relay\n`)); assert.deepEqual(hostsOf(read(plain, 'Caddyfile')), [DOMAIN, RELAY]);
+  const r = await install(vm, [...HOSTED, '--old-domain', 'none', '--yes']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(vm.sys.readText(env), new RegExp(`^GFR_URL=https://${RELAY}/relay\n`)); assert.doesNotMatch(vm.sys.readText(env), /OLD/);
+  assert.equal(vm.sys.readText(`${DATA}/relay.json`), ONE);
+  assert.deepEqual(hostsOf(read(vm, 'Caddyfile')), [APP, RELAY]);
+  assert.match((await install(vm, [])).out, /Nothing to change/, 'and from then on the answers know it');
+
+  // To another name on purpose, it is asked as for any other: what becomes of those who joined.
+  const other = await made('set-by-hand-away');
+  await refused(other, ['--relay-domain', 'none'], new RegExp(`computers have joined the relay at https://${RELAY}/relay[\\s\\S]*--old-domain ${RELAY} `));
+  assert.equal((await install(other, ['--relay-domain', 'none', '--old-domain', RELAY, '--yes'])).code, 0);
+  assert.match(other.sys.readText(env), new RegExp(`^GFR_URL=https://${DOMAIN}/relay\nGFR_OLD_URLS=https://${RELAY}/relay\n`));
+});
+
 test('a site somebody added to the Caddyfile by hand is not written away', async (t) => {
   const vm = await on(t, 'by-hand', [...COMPANY, '--relay']);
   const f = '/etc/ghostfleet/Caddyfile';

@@ -19,6 +19,9 @@
 #   save     before the upgrade: the sandbox, and a copy of the settings and the data, as the deploy steps take it
 #   last     the way back when that one does not do: all of it taken away but the data, the settings from the
 #            copy, the released package, with somebody living there; and forward again
+#   own      instead of upgrade: somebody gave the relay its own name by hand, in relay.env too, and the
+#            computer joined there and holds its link. This package goes over it, and the link comes up
+#            again by itself; then the way back, with the same computer
 #   down     uninstall: the machine as it was
 #   clean    instead of old and upgrade: this package where there was nothing before
 # Each prints ok and FAIL lines, and ends 1 when any failed.
@@ -338,6 +341,60 @@ last)
   sleep 11
   forward
   is "...in the sandbox again" 1 "$(docker info --format '{{json .Runtimes}}' | grep -c ghostfleet-space)"
+  ;;
+own)
+  E=/etc/ghostfleet/relay.env
+  cp -a "$(readlink -f /opt/ghostfleet/current)" /root/released; readlink /opt/ghostfleet/current > /root/was.txt
+  sed -i "s#^GFR_URL=.*#GFR_URL=https://$RELAY/relay#" "$E"; systemctl restart ghostfleet-relay; sleep 1
+  first="$(node -p 'JSON.parse(require("fs").readFileSync("/root/machine.json")).machine')"
+  admin() { runuser -u ghostfleet-relay -- node /opt/ghostfleet/current/ee/relay/admin.mjs --data /var/lib/ghostfleet/relay "$@" 2>&1; }
+  admin remove "$first" >/dev/null
+  code="$(admin invite --label laptop --url "https://$RELAY/relay" | grep -oE '[A-Za-z0-9_-]{60,}' | head -1)"
+  id="$(node "$RIG/machine.mjs" "$OLD" join "https://$RELAY/relay" "$code")"
+  is "the relay goes by its own name, set by hand, and the computer joined there" "$id 1" "$(node "$RIG/machine.mjs" "$OLD" auth "https://$RELAY/relay") $(machines | tr ',' '\n' | grep -c laptop)"
+  setsid nohup node "$RIG/machine.mjs" "$OLD" hold "https://$RELAY/relay" > /root/link.txt 2>&1 < /dev/null & link=$!
+  up() { for _ in $(seq "$1"); do [ "$(tail -1 /root/link.txt | cut -d' ' -f2)" = up ] && return 0; sleep 1; done; return 1; }
+  check "...and holds its link" up 10
+  # The copy of the deploy steps, as it is made on such a machine.
+  bash "$0" save "$OLD" "$NEW" || FAILS=$((FAILS + 1))
+  check "a relay started again: the link is back" up 70
+  cat /etc/ghostfleet/space-resolv.conf >/dev/null 2>&1 || echo 'nameserver 1.1.1.1' > /etc/ghostfleet/space-resolv.conf
+
+  was="$(snap)"; a=(--domain "$APP" --https private --cert /root/ca/all.pem --key /root/ca/all.key)
+  for more in "" "--old-domain none" "--old-domain $WAS"; do
+    # shellcheck disable=SC2086
+    node "$NEW/bin/npx-install.mjs" install "${a[@]}" $more --yes > /root/no.txt 2>&1; rc=$?
+    check "without the relay's name it stops and says which one is there (${more:-no word on it})" sh -c "[ $rc != 0 ] && grep -q 'set by hand' /root/no.txt && grep -q -- '--relay-domain $RELAY ' /root/no.txt"
+  done
+  grep -A3 'set by hand' /root/no.txt | sed 's/^/  | /'
+  is "...and nothing was changed" "" "$(diff <(grep -v '^/var/lib/' <<< "$was") <(snap | grep -v '^/var/lib/'))"
+  is "...the relay's address neither" "GFR_URL=https://$RELAY/relay" "$(grep '^GFR_URL' "$E")"
+
+  key="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"; : > /root/link.txt
+  node "$NEW/bin/npx-install.mjs" install "${want[@]}" --old-domain none --yes > /root/new.txt 2>&1; rc=$?
+  is "with it, this package installs over it" 0 "$rc"; [ "$rc" = 0 ] || quiet /root/new.txt 30
+  is "the relay goes by the name it had, and by no other" "GFR_URL=https://$RELAY/relay" "$(grep -E '^GFR_(URL|OLD)' "$E" | xargs)"
+  is "the computer is in the list with the key it had" "$key" "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).machines[process.argv[2]].pub' "$DB" "$id")"
+  check "its link came up again by itself" up 70
+  sed 's/^/  | /' /root/link.txt
+  check "...after it had gone down" grep -qE 'down|connecting' /root/link.txt
+  check "...in the same program, which nobody touched" kill -0 "$link"
+  node "$NEW/bin/npx-install.mjs" install > /root/again.txt 2>&1
+  check "again, with no flags: nothing to change" grep -q 'Nothing to change' /root/again.txt
+
+  # The way back. The released package knows no name but the pages', and writes that one: the two files of
+  # the copy put the relay's own back.
+  sleep 11
+  node "$NEW/bin/npx-install.mjs" install --no-hosted --no-trial --max-people 0 --domain "$WAS" --relay-domain none --old-domain none --yes > /root/less.txt 2>&1 && node /root/released/bin/npx-install.mjs install --yes > /root/old2.txt 2>&1
+  is "the released package goes back in" "0 $(cat /root/was.txt)" "$? $(readlink /opt/ghostfleet/current)"
+  is "...and the relay by the pages' name, where this computer never joined" "GFR_URL=https://$WAS/relay" "$(grep '^GFR_URL' "$E")"
+  sleep 11
+  tar -C / -xzf /root/before-hosted.tgz etc/ghostfleet/relay.env etc/ghostfleet/Caddyfile && systemctl restart ghostfleet-relay ghostfleet-caddy; sleep 2; : > /root/link.txt
+  is "two files of the copy: the relay's own name again, and the pages at theirs" "GFR_URL=https://$RELAY/relay 404 200" "$(grep '^GFR_URL' "$E") $(get "https://$RELAY/") $(get "https://$WAS/api/health")"
+  check "the computer signs in, and joined nowhere anew" node "$RIG/machine.mjs" "$OLD" auth "https://$RELAY/relay"
+  for _ in $(seq 75); do grep -q ' up' /root/link.txt && break; sleep 1; done
+  check "...and its own link came up by itself" grep -q ' up' /root/link.txt; sed 's/^/  | /' /root/link.txt
+  kill "$link" 2>/dev/null
   ;;
 down)
   node "$NEW/bin/npx-install.mjs" uninstall --yes > /root/un.txt 2>&1; rc=$?

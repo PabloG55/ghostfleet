@@ -263,6 +263,11 @@ ${more.map((s) => `\n${s}`).join('')}`;
 export const hostsOf = (text) => [...String(text || '').matchAll(/^([^\s{}#(][^{}\n]*?)\s*\{\s*$/gm)].flatMap((m) => m[1].split(/[\s,]+/)).filter(Boolean);
 // The paths it treats apart, in any site: `handle /relay/v1/* {`, `respond /status 200`. A certificate is none.
 export const pathsOf = (text) => [...new Set([...String(text || '').matchAll(/^\s+(?!tls\s)[a-z_]+\s+(\/\S*)/gm)].map((m) => m[1]))];
+// The address in a relay.env, whoever wrote it: as systemd reads it, the last one counts and quotes are none of it.
+export const relayUrlIn = (text) => {
+  const v = [...String(text || '').matchAll(/^\s*GFR_URL\s*=\s*(["']?)(.*?)\1\s*$/gm)].at(-1)?.[2].replace(/\/+$/, '');
+  return v && URL.canParse(v) ? v : null;
+};
 // The host whose site sends the relay's path on.
 export const relayHostIn = (text) => {
   let host = null;

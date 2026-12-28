@@ -230,7 +230,8 @@ code is not used up. It is on the console too: `make-code`, `codes`, `code-off`.
 you run for others. People come in only with a code you give, there is no Invite, and nothing on it speaks of a
 company or shows one person to another. Each deletes their own account and everything in their space from Settings,
 or on the page `/delete`. With `--relay-domain` the relay gets a name of its own on the same machine, and with
-`--old-domain` the computers that joined at the name before go on working. Docker starts no space there before the
+`--old-domain` the computers that joined at the name before go on working. An address you gave the relay by hand in
+`relay.env` is never changed without a word: the install stops and says how to keep it. Docker starts no space there before the
 firewall is up, not at a restart of the machine either, and the system's log keeps 30 days.
 
 **A space that has died on a Team server says so.** When the sandbox around one person's space dies, Docker goes on
