@@ -6,6 +6,7 @@
 //   POST /api/app/start   { v, code, name, lang, claim }   repeated until it says ready
 //   POST /api/app/state   { v, claim }                     what is true of a space that does not answer
 //   POST /api/app/browser { v, claim }                     a link that adds a browser to the account
+//   POST /api/app/restart { v, claim, confirm: true }      a space that does not answer, started again
 //   POST /api/app/delete  { v, claim, confirm: true }      the account, the space and all in it
 //
 // THE CLAIM is 32 random bytes the app makes before its first call. It says "the same phone is
@@ -59,7 +60,7 @@ function writeClaims(dir, claims) {
 // person, ee/relay/door.mjs hold). A space that answers at once is never held.
 // people:  seat(…) makes the account; keysOut(id) ends all they come in with, and linksOut(id, phones,
 //          keep) what those phones let in; leave(u) deletes it all; ownLink(u, phone) is a code for a
-//          browser of theirs, as a link.
+//          browser of theirs, as a link; restart is "Restart my space" (restart.mjs).
 // relay:   relay-door.mjs, or null on a server without one, where none of this is there.
 export function createAppDoor({ dir, store, spaces, relay, codes, now, people, cleanName, codeNo, orFull, audited, body, send, err, t,
   waitMs = 8000, pollMs = 3000, delay = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -97,14 +98,19 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     return { state: failed ? 'failed' : state };
   }
   const bring = (u) => once(`up:${u.id}`, async () => {
-    const was = mine(u.id).some((c) => c.paired) ? 'waking' : 'making';
+    const was = mine(u.id).some((c) => c.paired) ? 'waking' : 'making', again = people.restart.of(u.id);
+    // Being stopped at the person's wish: what it answers now is not that it is up. And the wait for it is
+    // counted from there, not from when somebody began to wait for a space that hung.
+    if (again && (since.get(u.id)?.from ?? Infinity) < now() - again.since) since.delete(u.id);
+    if (again?.working) return { state: was };
     let s;
     try { s = await spaces.status(u.id); } catch (e) { return notYet(u, was, `status: ${e.message}`); }
     // Asked after the await: an account closed or deleted meanwhile must not have its space started.
     const live = () => { const x = store.find(u.id); return !!x && !x.disabled && !people.leaving(u.id); };
     if (!live()) return { state: 'off' };
-    // Its sandbox is dead (spaces.mjs). Asking again does nothing for it, so it is said at once.
-    if (s.stuck) return { state: 'stuck' };
+    // Its sandbox is dead (spaces.mjs). Asking again does nothing for it, so it is said at once, unless its
+    // person has just asked for it to be restarted: then root is about to end it.
+    if (s.stuck) return { state: again?.going && !again.late ? was : 'stuck' };
     try {
       // Only a live account comes this far, so a space that is down was not stopped by an admin:
       // it slept, or the machine was restarted.
@@ -123,7 +129,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     if (typeof g.machine === 'string' && u.machine !== g.machine) { u.machine = g.machine; store.save(); }
     settle(u, g);
     if (!g.up) return notYet(u, was, 'its link to the relay is not up');
-    since.delete(u.id);
+    since.delete(u.id); people.restart.done(u.id);
     return { state: 'up', g };
   });
   // Ten seconds between two tries of the same thing, whoever asks and however often.
@@ -306,9 +312,24 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     if (c.out) return { state: 'new-phone' };
     if (u.disabled) return { state: 'off' };
     const s = (await bring(u)).state;
+    // A word more beside the one every app knows: it is being started, and because its person asked for it.
+    if ((s === 'waking' || s === 'making') && people.restart.of(u.id)?.going) return { state: 'waking', restarting: true, again: AGAIN };
     // `failed` with a word more: an app that does not know the word still says that we have to look at it.
     if (s === 'stuck') return { state: 'failed', stuck: true, again: 30 };
     return s === 'up' ? { state: 'ready', again: AGAIN } : s === 'off' ? { state: 'gone' } : { state: s, again: s === 'failed' ? 30 : AGAIN };
+  }
+  // "Restart my space": whose is what the claim says. A code for a lost phone, not used yet to pair one, is no
+  // power over the space either.
+  async function restart(res, c) {
+    const u = personOf(c);
+    if (!u) return no(res, 410, 'gone');
+    if (c.out) return no(res, 409, 'new-phone');
+    if (u.disabled) return no(res, 410, 'off');
+    if (c.back && !c.paired) return no(res, 409, 'not-paired');
+    const r = await people.restart.ask(u);
+    if (r.wait) return send(res, 429, { ok: false, why: 'limited', wait: r.wait }, { 'Retry-After': String(r.wait) });
+    if (r.failed) return no(res, 502, 'space');
+    send(res, 202, { ok: true, state: 'waking', restarting: true, again: AGAIN });
   }
   async function remove(res, c) {
     if (c?.gone) return send(res, 200, { ok: true, state: 'deleted' });
@@ -345,7 +366,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
   // True when answered. The version comes before everything: an app from a store lives for months
   // beside a server that goes on, and one that is too old must spend nothing and be told so.
   async function route(req, res, p, ip) {
-    const verb = /^\/api\/app\/(start|state|browser|delete)$/.exec(p)?.[1];
+    const verb = /^\/api\/app\/(start|state|browser|restart|delete)$/.exec(p)?.[1];
     if (!relay || !verb || req.method !== 'POST') return false;
     const b = await body(req);
     if (b?.v !== APP_V) return no(res, 426, 'update'), true;
@@ -355,6 +376,7 @@ export function createAppDoor({ dir, store, spaces, relay, codes, now, people, c
     else if (verb === 'state') send(res, 200, { ok: true, ...(await state(known(hash))) });
     else if (verb === 'browser') await browser(res, known(hash));
     else if (b.confirm !== true) no(res, 400, 'confirm');
+    else if (verb === 'restart') await restart(res, known(hash));
     else await remove(res, known(hash));
     return true;
   }

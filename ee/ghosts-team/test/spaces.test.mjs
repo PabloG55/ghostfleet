@@ -168,7 +168,7 @@ test('the space\'s state says whether it is ready, and carries no address or tok
   try {
     const a = await r.req('alice', 'GET', '/api/space/state');
     assert.equal(a.status, 200);
-    assert.deepEqual(Object.keys(a.json).sort(), ['archivedAt', 'ok', 'ready', 'state']);
+    assert.deepEqual(Object.keys(a.json).sort(), ['archivedAt', 'fresh', 'ok', 'quiet', 'ready', 'restart', 'state']);
     assert.equal(a.json.state, 'running');
     assert.equal(a.json.ready, true);
     const text = JSON.stringify(a.json);

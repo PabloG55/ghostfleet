@@ -64,7 +64,7 @@ test('a code and a name: the space is made, joins the relay by an invite of its 
 
 test('an app of another version is told first, whatever else it sends, and nothing is spent', async (t) => {
   const r = await rig(t), code = await r.code();
-  for (const v of [undefined, 0, 2, '1', null]) for (const verb of ['start', 'state', 'delete']) {
+  for (const v of [undefined, 0, 2, '1', null]) for (const verb of ['start', 'state', 'restart', 'delete']) {
     const x = await r.call('POST', `/api/app/${verb}`, { v, code, name: 'Ana', claim: 'short' });
     assert.deepEqual([x.status, x.body.why], [426, 'update'], `${verb} with v ${v}`);
   }
@@ -217,6 +217,39 @@ test('a space that cannot be removed: the account is still there, and the next t
   assert.deepEqual([no.status, no.body.why, r.users().length], [502, 'space', 1]);
   fs.writeFileSync(flag, '');
   assert.equal((await r.app('delete', { claim, confirm: true })).body.state, 'deleted');
+});
+
+test('restart my space: by the phone whose space it is, asked once more before, and once in ten minutes', async (t) => {
+  const flag = path.join('/tmp', `gfw-again-${process.pid}`);
+  t.after(() => fs.rmSync(flag, { force: true }));
+  const r = await rig(t, { env: { TEST_SPACES_FAIL_FILE: flag } }), claim = claimOf(), other = claimOf();
+  await r.start({ code: await r.code(), name: 'Ana', claim }); await r.start({ code: await r.code(), name: 'Ben', claim: other });
+  const did = () => r.spaces().filter((c) => ['stop', 'start', 'archive', 'remove'].includes(c.op)).map((c) => `${c.op} ${c.id}`);
+  r.clearSpaces();
+  const ask = async (b) => { const x = await r.app('restart', b); return [x.status, x.body]; };
+  assert.deepEqual(await ask({ claim }), [400, { ok: false, why: 'confirm' }]);
+  assert.deepEqual(await ask({ claim: claimOf(), confirm: true, id: 'ana', name: 'Ana' }), [410, { ok: false, why: 'gone' }], 'a phone nobody knows, whatever it names');
+  assert.deepEqual(did(), []);
+  assert.deepEqual(await ask({ claim, confirm: true, id: 'ben' }), [202, { ok: true, state: 'waking', restarting: true, again: 3 }]);
+  await r.until('the start', () => did().length === 2);
+  assert.deepEqual(did(), ['stop ana', 'start ana']);
+  assert.deepEqual((await r.app('state', { claim })).body, { ok: true, state: 'ready', again: 3 });
+  const [no, why] = await ask({ claim, confirm: true });
+  assert.deepEqual([no, why.why, why.wait > 500], [429, 'limited', true]);
+  // Dead: it is refused with 503, and the phone hears that it is being restarted, for five minutes.
+  fs.writeFileSync(flag, 'stuck ben');
+  assert.equal((await r.app('state', { claim: other })).body.stuck, true);
+  assert.deepEqual((await ask({ claim: other, confirm: true }))[1], { ok: true, state: 'waking', restarting: true, again: 3 });
+  assert.deepEqual((await r.app('state', { claim: other })).body, { ok: true, state: 'waking', restarting: true, again: 3 });
+  assert.deepEqual([(await r.app('start', { claim: other })).status], [202], 'nor does the other question call it failed');
+  r.advance(301000);
+  assert.deepEqual((await r.app('state', { claim: other })).body, { ok: true, state: 'failed', stuck: true, again: 30 });
+  fs.writeFileSync(flag, '');
+  assert.equal((await r.app('state', { claim: other })).body.state, 'ready');
+  assert.deepEqual(r.activity().filter((a) => a.verb === 'space_restart').map((a) => [a.user, a.result]), [['ana', 'ran'], ['ben', 'ran']]);
+  // It could not be asked for: said, and it does not cost the ten minutes.
+  r.advance(1000000); fs.writeFileSync(flag, 'stop');
+  assert.deepEqual(await ask({ claim, confirm: true }), [502, { ok: false, why: 'space' }]);
 });
 
 test('a space whose sandbox is dead: failed and stuck at once, never waking, and a deletion is not called done', async (t) => {

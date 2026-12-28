@@ -103,6 +103,7 @@ export const api = {
   deleteMe: (credential) => call('POST', '/api/me/delete', { confirm: true, credential }),
   mySpace: () => call('GET', '/api/me/space'),
   spaceState: () => call('GET', '/api/space/state'),
+  restartSpace: () => call('POST', '/api/me/restart', {}),
   // Connect Claude. The code goes up once, in a body, and is never kept on this side.
   claudeStart: () => call('POST', '/api/space/login/start'),
   claudeCode: (code) => call('POST', '/api/space/login/code', { code }),

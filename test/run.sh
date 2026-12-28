@@ -47663,6 +47663,10 @@ fi
 #                 the old ones out with all they had asked for and holds the space off the relay until it
 #                 has said so, a space deleted from the app leaves nothing, and no code, claim or link is
 #                 in a file, a log or an error
+#   restart       "Restart my space": stopped and started for who is signed in and for nobody a request
+#                 names, once in ten minutes, one audit line; refused by a dead space it is being
+#                 restarted and not failed; an account closed meanwhile is not started again; and a
+#                 space that hangs is told from one that is busy or has just been started
 #   hosted        a server for people: only a code lets somebody in, no word of a company, nothing that
 #                 shows one person to another, and what is deleted is gone from every file
 #   company-key   AES-256-GCM at rest, no form of the key on disk or in an answer, a wrong key
@@ -47691,9 +47695,9 @@ if command -v node >/dev/null 2>&1 && [ -f "$ROOT/ee/team/test/people.test.mjs" 
   TSPC="$(node --test --test-reporter=tap "$ROOT/ee/team/test/passkey.test.mjs" "$ROOT/ee/team/test/people.test.mjs" \
           "$ROOT/ee/team/test/codes.test.mjs" "$ROOT/ee/team/test/company-key.test.mjs" \
           "$ROOT/ee/team/test/connect-claude.test.mjs" "$ROOT/ee/team/test/spaces-client.test.mjs" \
-          "$ROOT/ee/team/test/app-door.test.mjs" "$ROOT/ee/team/test/hosted.test.mjs" 2>&1)"
+          "$ROOT/ee/team/test/app-door.test.mjs" "$ROOT/ee/team/test/restart.test.mjs" "$ROOT/ee/team/test/hosted.test.mjs" 2>&1)"
   is "the spaces-mode rows pass"            "0" "$?"
-  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 124 ] && echo yes || echo "no: $n top-level oks")"
+  is "...and ran its checks"                "yes" "$(n="$(grep -c '^ok [0-9]' <<< "$TSPC")"; [ "$n" -ge 142 ] && echo yes || echo "no: $n top-level oks")"
   is "...none of them failing"              "" "$(grep '^not ok' <<< "$TSPC" | head -3)"
   node "$ROOT/test/helpers/tap-why.mjs" <<< "$TSPC"
   if command -v tmux >/dev/null 2>&1; then

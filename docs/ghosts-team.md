@@ -412,18 +412,37 @@ Spaces mode is on when `GFW_SPACES=1`. Then:
   `POST /api/ghosts/<verb>`, `/api/session`, `/api/pane`, `/api/grid`, `/api/models`,
   `/api/attach`, and `/api/act`, which becomes the space's `/api/verb`. So the Ghosts client runs unchanged. The
   routes spaces mode adds are its own: `GET /api/space/state` answers
-  `{state: running|stopped|archived|absent|stuck, archivedAt, ready}`, where `ready` means the space's
-  gate answered its health check (on a first start that comes a few seconds after `running`,
-  and it is what "Setting up your space…" waits on), and `/api/space/login/{start,code,status}`
+  `{state: running|stopped|archived|absent|stuck, archivedAt, ready, fresh, quiet, restart}`, where `ready`
+  means the space's gate answered its health check (on a first start that comes a few seconds after
+  `running`, and it is what "Setting up your space…" waits on), `fresh` that this server started it less than
+  two minutes ago, `quiet` that it runs, is not fresh and has been asked in vain for 20 seconds, and
+  `restart` is what follows below or null. It is answered within three seconds whatever the space does: one
+  question to the gate is open for each person, for a minute, and a space that is only busy is let in when it
+  answers. `/api/space/login/{start,code,status}`
   is Connect Claude. Neither carries the space's address or gate token.
 
   **A space whose sandbox is dead** (`stuck`, the provisioner's word) runs as far as Docker knows, nothing in
   it answers, and only root can end it. Every verb for it is a 503. So it is never said to start: the
-  person's page says that their ghosts are stopped by a failure on the server, and goes on by itself when
-  the space is back. In the app it is `failed` with `stuck: true`. Administration says **Down** and
+  person's page says that their space does not answer, and goes on by itself when it is back. In the app it
+  is `failed` with `stuck: true`. Administration says **Down** and
   shows the line that ends it. The Team server tells nobody unasked. **On a server
   for people the page says that you have been told, so see to it that you are:** run `host/box.sh check`
   every few minutes from outside the box, and have it write to you when it ends with anything but 0.
+
+  **"Restart my space"** (`restart.mjs`). The provisioner ends a space that hangs by itself, but only after
+  about a quarter of an hour, because one that is busy is silent too. Its person need not wait for that: the
+  page that waits for the space offers it once the space is `stuck` or `quiet`, asks once before (what is
+  running is cut, the files stay), and calls `POST /api/me/restart`, which is `spaces.stop` and then
+  `spaces.start`. Whose space is who is signed in; the request is not read. It answers
+  `202 {restart: {working, going, failed, since, late, wait}}` within six seconds and goes on by itself:
+  - `going`: asked for, and the space has not answered since. The page says that it is being restarted, also
+    where the stop was refused with 503. That stop is what has a dead space written down as dead, root ends it
+    within a minute or two, and the provisioner starts it. After five minutes (`late`) a space that is still
+    dead is said to be stopped by a failure on the server, as above.
+  - `429 {wait}`: it was asked for less than ten minutes ago. For each person, and kept in memory only.
+  - `502`: it could not be asked for at all. That does not cost the ten minutes; the next try is 30 s later.
+  - One `space_restart` line in the audit for each that was begun. A space that answers is restarted as well,
+    but the page does not offer it. An account closed or deleted during the stop is not started again.
 
   The relay takes the container from the **signed-in person**, never from the request: there is
   no parameter that names whose space. A deactivated person has no login, so no relay.
@@ -478,7 +497,17 @@ the first address that is not one. Unlisted, everyone behind that proxy shares o
     phone pairs with. The app repeats the call until it says `ready`. From there it speaks to the space
     through the relay, with the protocol of docs/relay.md and no other. `/api/app/state` says what is
     true of a space that does not answer (waking, off, gone), `/api/app/browser` gives a link that adds
-    a browser to the same account, and `/api/app/delete` deletes the account and all in it.
+    a browser to the same account, `/api/app/restart` starts the space again, and `/api/app/delete` deletes
+    the account and all in it.
+  - `POST /api/app/restart {v, claim, confirm: true}` is "Restart my space" (§4) for the space of that claim.
+    The app offers it when the state is `failed`, with `stuck` or without, and asks the person once before.
+    `202 {state: "waking", restarting: true, again}`: it is under way, also when the space is dead. From then
+    on `/api/app/state` answers the same until the space is up (`ready`), and `failed` again if it is still
+    dead after five minutes, or starts and does not come up in three. `restarting` is exactly `true` or
+    absent, and an app that does not know it reads the `waking` it always had. Refused: `400 confirm`,
+    `429 limited` with `wait` in seconds (once in ten minutes, the page and the app counted together),
+    `502 space` (it could not be asked for; ask again after 30 s), `409 new-phone`, `409 not-paired` (a code
+    for a lost phone that has not paired one yet), `410 off`, `410 gone`.
   - The **claim** is 32 random bytes the app makes first. It says "the same phone is asking again", so an
     answer lost on the way costs nothing. It is a key: only its hash is kept. It gives a link until an
     hour after its phone paired, and nothing at all once a newer phone of that person has.

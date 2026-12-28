@@ -49,12 +49,21 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
   // on a connection error, so a restarted container (a new address) is found on the next call.
   const targets = new Map();
   const TTL = 30000;
+  // Whether a person's gate answers: ONE question open for each, and whoever asks waits SOON for it and no
+  // longer. A space that hangs takes the connection and says nothing, and the page that waits for it learnt
+  // nothing for as long as that lasts. A busy one needs half a minute, so its question is not given up, and a yes
+  // that came between two askings is kept for the next.
+  //   began   when this server last started it: a space that starts is silent too
+  //   silent  { from, seen }: since when it has been asked in vain, and when last. A page that was closed
+  //           meanwhile asks nothing, so what it saw an hour ago says nothing of now.
+  const asking = new Map(), began = new Map(), silent = new Map();
+  const SOON = 3000, FRESH = 120000, QUIET = 20000, ASKED = 60000;
 
   const ask = async (verb, id) => {
     // A string, and an id: String(undefined) is 'undefined', which the pattern accepts.
     if (typeof id !== 'string' || !ID_RE.test(id)) throw fail(400, 'not a space id');
     const r = await prov.call(verb, id);
-    if (verb !== 'status' && verb !== 'list') targets.delete(id);
+    if (verb !== 'status' && verb !== 'list') { targets.delete(id); asking.delete(id); silent.delete(id); }
     if (r.status === 503) throw stuck();
     if (r.status >= 400) throw fail(r.status === 404 ? 404 : r.status === 409 ? 409 : 502, (r.json && r.json.text) || `provisioner answered ${r.status}`);
     return r.json;
@@ -77,11 +86,11 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
 
   // One request to a person's gate. `body` is a Buffer or null. Resolves the gate's status, its
   // content type and a stream, or, with `collect`, its parsed JSON.
-  function toGate(t, method, path, body, { collect = false, contentType } = {}) {
+  function toGate(t, method, path, body, { collect = false, contentType, timeout = 120000 } = {}) {
     return new Promise((resolve, reject) => {
       const headers = { Authorization: `Bearer ${t.token}`, Accept: 'application/json' };
       if (body) { headers['Content-Type'] = contentType || 'application/json'; headers['Content-Length'] = body.length; }
-      const opts = { host: t.address, port: t.port, path, method, headers, timeout: 120000 };
+      const opts = { host: t.address, port: t.port, path, method, headers, timeout };
       const req = connect ? connect(opts) : http.request(opts);
       req.on('response', (r) => {
         if (!collect) return resolve({ status: r.statusCode, type: r.headers['content-type'], stream: r });
@@ -108,9 +117,21 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
     }
   }
 
+  function answers(id) {
+    let a = asking.get(id);
+    if (!a || (a.at && now() - a.at > 5000)) {
+      a = { at: 0 };
+      a.p = withTarget(id, (t) => toGate(t, 'GET', '/api/health', null, { collect: true, timeout: 60000 })).then((r) => r.status === 200, () => false);
+      asking.set(id, a);
+      a.p.then((yes) => { if (yes) a.at = now(); else if (asking.get(id) === a) asking.delete(id); });
+    }
+    let timer;
+    return Promise.race([a.p, new Promise((r) => { timer = setTimeout(r, SOON, false); })]).finally(() => clearTimeout(timer));
+  }
+
   const api = {
-    async create(id) { const r = await ask('create', id); return { state: r.state, uid: r.uid }; },
-    async start(id) { const r = await ask('start', id); return { state: r.state }; },
+    async create(id) { const r = await ask('create', id); began.set(id, now()); return { state: r.state, uid: r.uid }; },
+    async start(id) { const r = await ask('start', id); began.set(id, now()); return { state: r.state }; },
     async stop(id) { const r = await ask('stop', id); return { state: r.state }; },
     async archive(id) { const r = await ask('archive', id); return { state: r.state, archivedAt: r.archivedAt }; },
     async remove(id) { const r = await ask('delete', id); return { state: r.state }; },
@@ -161,13 +182,17 @@ export function createSpaces({ socket, tokenFile, token, clock = () => Date.now(
       // What "Setting up your space…" waits on. `running` is the container; `ready` is its gate
       // answering, which on a first start is a few seconds later (entry.sh fills the volume).
       if (p === '/api/space/state' && req.method === 'GET') {
-        const s = await api.status(me.id);
-        let ready = false;
-        if (s.state === 'running' && !s.stuck) {
-          try { ready = (await withTarget(me.id, (t) => toGate(t, 'GET', '/api/health', null, { collect: true }))).status === 200; }
-          catch {}
-        }
-        deps.send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state, archivedAt: s.archivedAt || null, ready });
+        // Being stopped at the person's wish (restart.mjs): what it answers now is not that it is back, and the
+        // provisioner has no answer for anybody until that stop is over.
+        if (deps.restart?.of(me.id)?.working) { deps.send(res, 200, { ok: true, state: 'running', archivedAt: null, ready: false, fresh: true, quiet: false, restart: deps.restart.of(me.id) }); return true; }
+        const s = await api.status(me.id), up = s.state === 'running' && !s.stuck;
+        const ready = up && await answers(me.id), fresh = now() - (began.get(me.id) ?? -FRESH) < FRESH;
+        if (ready) deps.restart?.done(me.id);
+        if (!up) asking.delete(me.id);
+        const was = silent.get(me.id), from = was && now() - was.seen < ASKED ? was.from : now();
+        if (!up || ready || fresh) silent.delete(me.id); else silent.set(me.id, { from, seen: now() });
+        deps.send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state, archivedAt: s.archivedAt || null, ready, fresh,
+          quiet: silent.has(me.id) && now() - from >= QUIET, restart: deps.restart?.of(me.id) || null });
         return true;
       }
 

@@ -33,6 +33,7 @@ import { slug, hashPw, selfUser, COLORS } from './users.mjs';
 import { isAdmin, GLOBAL_ROLES } from './access.mjs';
 import { createCodes, createCode, turnOff, dropOld, codeLink, PEOPLE_MAX, DAYS_MAX } from './codes.mjs';
 import { createAppDoor } from './app-door.mjs';
+import { createRestart } from './restart.mjs';
 import { t, locale } from '../shared/i18n/index.js';
 
 export const INVITE_TTL = 7 * 86400;
@@ -239,7 +240,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     let s;
     try { s = await spaces.status(u.id); } catch { return { state: 'setting-up' }; }
     // Looked up again after the await: a space made for an account that is being deleted would be left behind.
-    const due = live(store.find(u.id)) && !going.has(u.id) && (retried.get(u.id) || 0) + 30 <= now();
+    const due = live(store.find(u.id)) && !going.has(u.id) && !restart.of(u.id)?.working && (retried.get(u.id) || 0) + 30 <= now();
     if (s.state === 'absent' && due) {
       retried.set(u.id, now());
       try { s = await spaces.create(u.id); } catch (e) { if (e.status !== 409) return { state: 'setting-up' }; }
@@ -384,7 +385,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
       if (all.some(x => gone.has(x.id))) writeInvites(dir, all.filter(x => !gone.has(x.id)));
       activity.drop(r => gone.has(r.user) || gone.has(r.about));
     }
-    app.forgot(id);
+    app.forgot(id); restart.forget(id);
     if (relay || joined) offRelay(`space-${id}`);
   }
   // Their space's place on the relay. The relay may be down at that moment, and an account does not
@@ -406,6 +407,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
   // Everything a person has here, by their own wish or because nobody ever used it. The space first:
   // if it cannot be removed the account is still there, so that somebody can ask again.
   const going = new Set();
+  const restart = createRestart({ store, spaces, now, audited, leaving: (id) => going.has(id), delay });
   async function leave(u, { unused = false } = {}) {
     if (await isStuck(u.id)) throw err(503, 'people.err.stuck');
     if (u.role === 'admin' && !u.disabled && activeAdmins().length <= 1) throw err(409, 'err.lastAdmin');
@@ -592,7 +594,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     return true;
   }
   const app = createAppDoor({ dir, store, spaces, relay, codes, now, cleanName, codeNo, orFull, audited, body, send, err, t, delay,
-    people: { seat, takenIds, keysOut, linksOut, hasKey, leave, ownLink, leaving: (id) => going.has(id) } });
+    people: { seat, takenIds, keysOut, linksOut, hasKey, leave, ownLink, restart, leaving: (id) => going.has(id) } });
   // A refusal thrown out of `take`, already decided as one of the code's own.
   class CodeNo extends Error { constructor(f) { super(f.why); this.f = f; } }
 
@@ -706,7 +708,7 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     }
 
     // Everything below is a signed-in person's.
-    const mine = ['/api/me/space', '/api/me/onboarded', '/api/me/app-code', '/api/me/delete', '/api/me/delete/options'].includes(p) || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
+    const mine = ['/api/me/space', '/api/me/restart', '/api/me/onboarded', '/api/me/app-code', '/api/me/delete', '/api/me/delete/options'].includes(p) || p.startsWith('/api/space/login/') || (mode === 'demo' && p === '/api/space/state') || p.startsWith('/api/admin/people') ||
       p.startsWith('/api/admin/invites') || p.startsWith('/api/admin/codes') || p === '/api/admin/company-key' ||
       ['/api/admin/users', '/api/admin/users/reset', '/api/admin/users/update'].includes(p);
     if (!mine) return false;
@@ -718,6 +720,14 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     // Which account Claude works on is said here too, so Settings can say "nothing to connect".
     // `onboarded`: when the first-run stepper was done, or null (it opens by itself).
     if (p === '/api/me/space' && m === 'GET') { send(res, 200, { ok: true, ...(await ensureSpace(me)), ai: aiMode(), onboarded: me.onboarded || null }); return true; }
+    // "Restart my space" (restart.mjs). Whose is who is signed in: the request is not read at all.
+    if (p === '/api/me/restart' && m === 'POST') {
+      const r = await restart.ask(me);
+      if (r.wait) { send(res, 429, { ok: false, text: t('spaces.restart.limited', { n: Math.ceil(r.wait / 60) }), wait: r.wait }, { 'Retry-After': String(r.wait) }); return true; }
+      if (r.failed) throw err(502, 'spaces.restart.err');
+      send(res, 202, { ok: true, restart: restart.of(me.id) });
+      return true;
+    }
     // The phone app, for somebody who came in by a browser: the code it asks for. Its phone takes the
     // place of the one before it, and the browsers stay.
     if (p === '/api/me/app-code' && m === 'POST' && relay) {
@@ -762,8 +772,10 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     // the one state the relay's enum has for it.
     if (p === '/api/space/state' && m === 'GET') {
       const s = await spaces.status(me.id).catch(() => ({ state: 'absent' }));
-      const up = s.state === 'running' && !s.stuck;
-      send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up });
+      const up = s.state === 'running' && !s.stuck && !restart.of(me.id)?.working;
+      if (up) restart.done(me.id);
+      send(res, 200, { ok: true, state: s.stuck ? 'stuck' : s.state === 'creating' ? 'running' : s.state, archivedAt: s.archivedAt ?? null, ready: up,
+        fresh: true, quiet: false, restart: restart.of(me.id) });
       return true;
     }
 
@@ -908,5 +920,5 @@ export function createPeople({ dir, store, spaces, clock = () => Date.now(), aud
     throw err(404, 'err.noPath', { path: p });
   }
 
-  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, claudeFirst, CLAUDE_FIRST, rpId: keys.rpId };
+  return { route, sweep, start, deactivate, reactivate, removeNow, aiMode, claudeFirst, CLAUDE_FIRST, restart, rpId: keys.rpId };
 }

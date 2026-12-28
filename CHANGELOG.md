@@ -223,6 +223,13 @@ all the memory is ended by itself and your ghosts go on; if it was a page, the g
 that hangs is started again within minutes, and holds up nobody else's. On the server: `host/gvisor.sh install`,
 then `host/disk.sh setup 40G`, before the next upgrade of the provisioner (docs/ghosts-team.md).
 
+**A person whose space does not answer can restart it.** The server ends a space that hangs by itself, but it takes its
+time, because one that is only busy is silent too. Until now somebody who opened the page meanwhile read "Setting up your
+space…" and nothing else. Now it says **Your space is not answering**, with **Restart my space** under it. It asks once
+before: what the ghosts are doing right now is cut, and the ghosts, the conversations and the files stay. Each person can
+do it once in ten minutes, for their own space and no other, and it is in the activity log. The phone app has the same
+call (`POST /api/app/restart`); its button comes with a later version of the app.
+
 **On a Team server with spaces, people can come in with a code you say aloud.** Until now each person needed a link
 made for them by name. In Administration → Users, **Make a code** gives ten letters like `GP7CX-WRD4R`: you say how
 many people it lets in and for how long, and Share sends it with a link that already carries it. Whoever opens the

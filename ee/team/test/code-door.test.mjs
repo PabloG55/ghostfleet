@@ -351,10 +351,12 @@ for (const lang of ['en', 'es']) row(`${lang}: hosted: the page that deletes an 
 // ── a space whose sandbox is dead ────────────────────────────────────────────────────────────
 // The real server and the real spaces.mjs over a pretended provisioner, because the demo has no such space.
 const DEAD = {
-  en: { title: 'Your ghosts are stopped', say: 'We have been told of it', goes: 'it goes on when they are back', not: 'Your account was not deleted', later: 'nothing can be deleted', pill: 'Down' },
-  es: { title: 'Tus ghosts están detenidos', say: 'Ya nos llegó el aviso', goes: 'sigue sola cuando vuelvan', not: 'Tu cuenta no se eliminó', later: 'no se puede eliminar nada', pill: 'Caído' },
+  en: { quiet: 'Your space is not answering', kept: 'The files in your space are kept', again: 'Restart my space', sure: 'Restart your space?', cut: 'is cut, and they do not take it up again', no: 'Cancel', busy: 'Restarting your space…', how: 'This page goes on by itself', opening: 'Opening your space…', wait: /You can restart it again in \d+ min\./,
+    title: 'Your ghosts are stopped', say: 'We have been told of it', goes: 'it goes on when they are back', not: 'Your account was not deleted', later: 'nothing can be deleted', pill: 'Down' },
+  es: { quiet: 'Tu espacio no responde', kept: 'Los archivos de tu espacio se conservan', again: 'Reiniciar mi espacio', sure: '¿Reiniciar tu espacio?', cut: 'se corta, y no lo retoman solos', no: 'Cancelar', busy: 'Reiniciando tu espacio…', how: 'Esta página sigue sola', opening: 'Abriendo tu espacio…', wait: /Puedes reiniciarlo de nuevo en \d+ min\./,
+    title: 'Tus ghosts están detenidos', say: 'Ya nos llegó el aviso', goes: 'sigue sola cuando vuelvan', not: 'Tu cuenta no se eliminó', later: 'no se puede eliminar nada', pill: 'Caído' },
 };
-for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on the server is said to be, with the page open, and the page goes on when it is back`, async (t) => {
+for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on the server is said to be, is restarted by its person, and the page goes on when it is back`, async (t) => {
   const { ghosts } = JSON.parse(fs.readFileSync(new URL('../../../web/fixtures/ghosts.json', import.meta.url), 'utf8'));
   const prov = await fakeProvisioner(t, { ghosts: () => ghosts.slice(0, 2) }), W = MINE[lang], D = DEAD[lang];
   const s = await server(t, { ...HOSTED, ...prov.env, GFW_MODE: '', TEST_SPACES_REAL: '1' }), first = await s.firstAdmin();
@@ -365,9 +367,21 @@ for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on t
   const id = [...prov.spaces.keys()].at(-1);   // the admin's was made first
   // It dies while the page is open, and nobody touches anything.
   prov.spaces.get(id).stuck = Date.now(); s.advance(60000);
+  const bar = () => p.b.evaluate(() => !!document.querySelector('.space-up')), stops = () => prov.calls.filter(([v]) => v === 'stop').length;
+  await p.says(D.quiet); await p.says(D.kept);
+  assert.equal(await bar(), false, 'nothing is under way, so no bar');
+  assert.doesNotMatch(await p.text(), COMPANY); await p.shot('space-quiet');
+  // It asks before: a no asks nothing of anybody. A yes is refused by the provisioner, and that is no failure.
+  await p.tap(D.again); await p.says(D.sure); await p.says(D.cut); await p.shot('restart-asks');
+  await p.tap(D.no); await p.says(D.quiet); assert.equal(stops(), 0);
+  await p.tap(D.again); await p.says(D.sure); await p.tap(D.again);
+  await p.says(D.busy); await p.says(D.how); await p.shot('restarting');
+  assert.deepEqual([await bar(), stops(), (await p.text()).includes(D.say)], [true, 1, false]);
+  await p.open('/'); await p.says(D.busy);   // opened again, it says the same
+  // Five minutes on, it is called what it is.
+  s.advance(60000 + 301000);
   await p.says(D.title); await p.says(D.say); await p.says(D.goes);
-  assert.equal(await p.b.evaluate(() => !!document.querySelector('.space-up')), false, 'nothing is under way, so no bar');
-  assert.doesNotMatch(await p.text(), COMPANY); await p.shot('dead-space');
+  assert.equal(await bar(), false); assert.doesNotMatch(await p.text(), COMPANY); await p.shot('dead-space');
   // Deleting: said not to be done, on the sheet, and the account is still there.
   await p.open('/delete'); await p.tap(W.del); await p.tap(W.yes);
   await p.says(D.not); await p.says(D.later); await p.shot('dead-space-delete');
@@ -387,4 +401,32 @@ for (const lang of ['en', 'es']) row(`${lang}: hosted: a space that is dead on t
   delete prov.spaces.get(id).stuck;
   await p.says('Steady Heron');
   assert.deepEqual([...p.threw, ...a.threw], []);
+});
+
+// Not dead for Docker, and silent all the same: for this one the page used to say "Setting up your space" for
+// as long as the server let a question hang. On a screen of a computer's size, where the picture is another one.
+for (const lang of ['en', 'es']) row(`${lang}: hosted: somebody who lands on a space that hangs restarts it, and is in`, async (t) => {
+  const { ghosts } = JSON.parse(fs.readFileSync(new URL('../../../web/fixtures/ghosts.json', import.meta.url), 'utf8'));
+  const prov = await fakeProvisioner(t, { ghosts: () => ghosts.slice(0, 2) }), W = MINE[lang], D = DEAD[lang];
+  const s = await server(t, { ...HOSTED, ...prov.env, GFW_MODE: '', TEST_SPACES_REAL: '1' }); await s.firstAdmin();
+  const p = await phone(t, s, { lang, width: 1280, height: 800 });
+  await p.open(`/code#${await consoleCode(s, 'Sam')}`);
+  await p.tap(W.plan); await p.type('.auth-card input', 'Sam'); await p.tap(W.make); await p.says('Steady Heron');
+  const id = [...prov.spaces.keys()].at(-1), space = prov.spaces.get(id);
+  assert.ok(!(await p.text()).includes(D.again), 'nobody whose space answers is offered this');
+  s.advance(180000); space.hangs = true;
+  await p.open('/'); await p.says(D.opening); await p.shot('space-opening');
+  s.advance(205000);
+  await p.says(D.quiet); await p.shot('space-quiet-wide');
+  await p.tap(D.again); await p.says(D.sure); await p.shot('restart-asks-wide');
+  space.takes = { stop: 2500 };
+  await p.tap(D.again); await p.says(D.busy); await p.shot('restarting-wide');
+  await p.says('Steady Heron');
+  assert.deepEqual(prov.calls.filter(([v]) => ['stop', 'start', 'archive', 'delete'].includes(v)), [['stop', id], ['start', id]]);
+  // It hangs again within the ten minutes: said, with the button there and not yet to be pressed.
+  s.advance(205000 + 180000); space.hangs = true;
+  await p.open('/'); await p.says(D.opening); s.advance(205000 + 180000 + 25000);
+  await p.says(D.quiet); await p.until('until when', (re) => new RegExp(re).test(document.body.innerText), D.wait.source); await p.shot('restart-not-yet');
+  assert.equal(await p.b.evaluate((w) => [...document.querySelectorAll('.auth-card button')].find((x) => x.innerText.trim() === w).disabled, D.again), true);
+  assert.deepEqual(p.threw, []);
 });
