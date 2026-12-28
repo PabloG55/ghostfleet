@@ -484,7 +484,8 @@ test('an account closed with a lost phone still in its space: opened again, the 
   assert.deepEqual([starts(), held(r)], [was + 1, true]);
   r.setGate('ana', { silent: false });
   await outThenOpen();
-  assert.equal(r.users().find((u) => u.id === 'ana').held, undefined);
+  // Written down after the relay has opened it, never before: a stop in between must leave a link to open.
+  await r.until('nothing to be written down any more', () => r.users().find((u) => u.id === 'ana').held === undefined);
 });
 test('a lost phone whose space is awake: its link is never held, and nor is that of an account opened again with nobody to put out', async (t) => {
   const { r, back, as } = await lostAsleep(t);
