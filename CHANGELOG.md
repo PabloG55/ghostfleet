@@ -782,6 +782,13 @@ Restart `fleet-serve` after the sync. A phone's page from before this keeps work
 limit until it is opened again with the new page, and where the computer is not sure it says that there was no
 answer in time.
 
+**Over the relay, the connect page says when a computer is slow to open, and waits for it.** A phone that is short of
+memory can stand still for up to a minute. The page showed an empty screen meanwhile, with no word on whether to wait,
+and it closed a computer whose page took longer than ten seconds to answer. Now it says after 25 seconds that this
+takes longer than usual, and that you can wait, or go back and open it again, and it gives the answer a minute. In
+Safari's engine the connect page stands still together with the computer's page, and can say nothing until that goes
+on. It comes with the next connect page and needs nothing on your computer.
+
 **Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
 network address, computers and phones together. A server with a computer for each of seventeen people had the last
 one refused, and so could phones that share an address with others, as many do on mobile data. A computer that has
