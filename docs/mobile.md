@@ -128,6 +128,7 @@ two of its eight cards, plus one `free_worktrees` row from `grid-free.json`, sin
       "switching": null,
       "pr":        null,                  // PR number for `branch`, as a string; null = unknown
       "msg":       "Dispatched the retry work to api-fix. Waiting on its PR.",
+      "opens":     null,
       "age":       95,
       "attached":  true,
       "sched":     null,
@@ -151,6 +152,8 @@ two of its eight cards, plus one `free_worktrees` row from `grid-free.json`, sin
                                           // PR and a cold cache all land there, and the card
                                           // then draws exactly as it did before the field
       "msg":       "All three cases covered. Running the full suite before I touch the migration.",
+      "opens":     null,                  // "consent" or "mode": Claude's own question before it starts,
+                                          // which only the owner answers. `status` is then need-you
       "age":       41,                    // seconds; null when unknown
       "attached":  false,
       "sched":     null,                  // { "at": <epoch>, "msg": "…" } → card shows @HH:MM

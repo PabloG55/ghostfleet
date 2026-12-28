@@ -10771,7 +10771,7 @@ if command -v tmux >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   mw_n=0
   while IFS=$'\x1f' read -r name want got; do [ -n "$name" ] || continue; mw_n=$((mw_n+1)); is "$name" "$want" "$got"; done \
     < <(node "$ROOT/test/helpers/message-waits-check.mjs" 2>/dev/null)
-  is "the check gave every row"               "54" "$mw_n"
+  is "the check gave every row"               "57" "$mw_n"
 else
   skip "a message waits for an answer" "tmux or node missing"
 fi
@@ -10877,31 +10877,34 @@ JS
                grep -m1 '^CHOSE' "$MX/$1.log" 2>/dev/null; }
   mxa() { TMUX= "$ROOT/bin/fleet-answer" -s cfansm "$@" 2>&1; echo "rc=$?"; }
   FP_BC="$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-80col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')"
-  # The app's own call: the option's number, no Enter, and the prompt's fingerprint.
+  # The app's own call for its owner: the option's number, no Enter, the prompt's fingerprint, and that a
+  # person said it. This consent is the owner's, so without that flag nothing is chosen (m3).
   mx_pane m1 claude-bypass-consent-80col.txt
-  out="$(mxa --no-enter --expect "$FP_BC" -- m1 2)"
+  out="$(mxa --human-approved --no-enter --expect "$FP_BC" -- m1 2)"
   is "the app's 'Yes, I accept' is chosen"   "CHOSE [Yes, I accept]" "$(mx_chose m1)"
   is "...by one Down, and no digit typed"    "DOWN" "$(grep -v '^CHOSE' "$MX/m1.log" | tr '\n' ' ' | sed 's/ $//')"
   is "...saying why"                         "1" "$(grep -c 'this menu takes no digits' <<< "$out" || true)"
   mx_pane m2 claude-bypass-consent-56col.txt
-  mxa --no-enter --expect "$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')" -- m2 1 >/dev/null
+  mxa --human-approved --no-enter --expect "$(node "$ROOT/lib/permission-dialog.mjs" --fingerprint < "$ROOT/test/fixtures/claude-bypass-consent-56col.txt" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).fingerprint)')" -- m2 1 >/dev/null
   is "'No, exit' is chosen with no arrow"    "CHOSE [No, exit]" "$(mx_chose m2)"
-  # An agent's call, with Enter: "2" + Enter used to choose the highlighted "No, exit".
+  # An agent's call, with Enter: "2" + Enter used to choose the highlighted "No, exit". Now it is refused.
   mx_pane m3 claude-bypass-consent-120col.txt
-  mxa -- m3 2 >/dev/null
-  is "an agent's 2 is 'Yes, I accept', not the highlight" "CHOSE [Yes, I accept]" "$(mx_chose m3)"
+  out="$(mxa -- m3 2)"
+  is "an agent's 2 is refused, and nothing is pressed" "1 " "$(grep -c '^rc=3$' <<< "$out" || true) $(sleep 0.3; cat "$MX/m3.log")"
+  mxa --human-approved -- m3 2 >/dev/null
+  is "...and the owner's is 'Yes, I accept', not the highlight" "CHOSE [Yes, I accept]" "$(mx_chose m3)"
   mx_pane m4 claude-trust.txt
   mxa -- m4 2 >/dev/null
   is "the trust prompt's 2 trusts the folder" "CHOSE [Yes, I trust this folder]" "$(mx_chose m4)"
   # THE OTHER DIRECTION: arrows that do not move the "❯" get no Enter, so nothing is chosen.
   mx_pane m5 claude-bypass-consent-80col.txt stuck
-  out="$(mxa --no-enter --expect "$FP_BC" -- m5 2)"
+  out="$(mxa --human-approved --no-enter --expect "$FP_BC" -- m5 2)"
   is "a selection that did not move: refused" "1" "$(grep -c '^rc=5$' <<< "$out" || true)"
   is "...saying Enter was not pressed"       "1" "$(grep -c 'Enter was NOT pressed' <<< "$out" || true)"
   is "...and nothing was chosen"             "" "$(sleep 0.5; grep '^CHOSE' "$MX/m5.log")"
   # Nor one onto another menu that looks the same: its answers and its "❯" are as wanted, its question is not.
   mx_pane m8 claude-bypass-consent-80col.txt other
-  out="$(mxa --no-enter -- m8 2)"
+  out="$(mxa --human-approved --no-enter -- m8 2)"
   is "another menu came up under the arrows: refused, with nothing chosen" "1 ANOTHER" "$(grep -c '^rc=5$' <<< "$out" || true) $(sleep 0.5; tr '\n' ' ' < "$MX/m8.log" | sed 's/ $//')"
   # A PERMISSION DIALOG CAN BE ONE OF THESE. "Enter plan mode?" has no numbers and its highlight is on Yes:
   # a "2" for its No is a decline, so it goes in, and typed as a digit its Enter would have said yes.
@@ -25848,7 +25851,7 @@ if command -v tmux >/dev/null 2>&1; then
   # names, so a rename is a broken client, not a refactor.
   is "top-level keys"    "project profile sub counts cards free_worktrees" "$(J 'Object.keys(o).join(" ")')"
   is "counts keys"       "need_you working ready parked limit interrupted" "$(J 'Object.keys(o.counts).join(" ")')"
-  is "card keys"         "name label status status_from team_status folder branch agent switching pr msg age exited asleep lost queued attached sched limit_at lead parent workers sub_head" \
+  is "card keys"         "name label status status_from team_status folder branch agent switching pr msg opens age exited asleep lost queued attached sched limit_at lead parent workers sub_head" \
                          "$(J 'Object.keys(o.cards[0]).join(" ")')"
   is "project is the fleet's project" "demoproj" "$(J 'o.project')"
   is "profile is the profile"         "work"     "$(J 'o.profile')"

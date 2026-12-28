@@ -31,9 +31,9 @@ const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return 
 const kill = (pid) => { try { process.kill(-pid, 'SIGTERM'); } catch {} };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 let n = 0; const started = [];
-const pane = async (capture, mode = 'question', agent = 'claude') => {
+const pane = async (capture, mode = 'question', agent = 'claude', tall = 60) => {
   const s = `w${++n}`, log = path.join(tmp, `${s}.log`); fs.writeFileSync(log, ''); fs.writeFileSync(path.join(F, `${SOCK}.${s}.agent`), agent + '\n');
-  tmux('new-session', '-d', '-x', '120', '-y', '60', '-s', s, `'${process.execPath}' '${path.join(here, 'message-waits-pane.mjs')}' '${path.join(root, 'test/fixtures', capture)}' '${log}' ${mode}`);
+  tmux('new-session', '-d', '-x', '120', '-y', String(tall), '-s', s, `'${process.execPath}' '${path.join(here, 'message-waits-pane.mjs')}' '${path.join(root, 'test/fixtures', capture)}' '${log}' ${mode}`);
   await until(() => tmux('capture-pane', '-p', '-t', s).trim()); await sleep(100);
   return { s, log: () => read(log).trim().split('\n').join(' + ') || 'nothing', answer: () => tmux('send-keys', '-t', s, '-l', '1'),
     filed: () => read(path.join(F, `${SOCK}.inbox`)).split('\n').filter(l => l.split('\t')[1] === s).map(l => l.split('\t').slice(2).join(': ')) };
@@ -59,7 +59,14 @@ try {
     is('...answered by a person, it goes in, once', ['answered by its number + sent: continue', 0], [w.log(), p.code]);
   }
   const menu = await pane('claude-bypass-consent-80col.txt'), pm = schedule(menu.s); await sleep(2500);
-  is('a menu with no numbers holds it too', ['nothing', null], [menu.log(), pm.code]); kill(pm.pid);
+  is('a menu with no numbers holds it too', ['nothing', null], [menu.log(), pm.code]);
+  menu.answer(); await until(() => pm.code !== null);
+  is('...and once its owner has answered it, the prompt goes in', ['answered by its number + sent: continue', 0], [menu.log(), pm.code]);
+  // The same question where only its two answers are left on the screen.
+  const low = await pane('claude-bypass-consent-80col.txt', 'question', 'claude', 6), pl = schedule(low.s); await until(() => low.filed().length, 8000); await sleep(1000);
+  is('...in a pane too short for its words as well', ['nothing', null, 1, true], [low.log(), pl.code, low.filed().length, /^need-you: a scheduled prompt waits until this is answered/.test(low.filed()[0] || '')]);
+  low.answer(); await until(() => pl.code !== null);
+  is('...and there too it goes in after the answer', ['answered by its number + sent: continue', 0], [low.log(), pl.code]);
   const free = await pane('codex-approval.txt', 'box', 'codex'), pf = schedule(free.s, 'read the notes'); await until(() => pf.code !== null);
   is('with no question up it goes in at once, and nothing is filed', ['sent: read the notes', 0, 0], [free.log(), pf.code, free.filed().length]);
   const under = await pane('codex-approval.txt', 'later', 'codex'), pu = schedule(under.s); await until(() => under.filed().length, 8000); await sleep(1000);

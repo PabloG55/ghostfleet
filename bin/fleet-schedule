@@ -78,11 +78,15 @@ ORG_DIALOG_LIB="$BIN_DIR/../lib"
 if [ -f "$ORG_DIALOG_LIB/org-dialog.sh" ]; then . "$ORG_DIALOG_LIB/org-dialog.sh"
 else ORG_DIALOG_WHY=""; org_dialog_on() { return 1; }
 fi
-_org_stop() {
+_on_ask() {
   local a=""
   [ -f "$_pdir/$SOCK.$SESSION.agent" ] && { IFS= read -r a < "$_pdir/$SOCK.$SESSION.agent" || true; }
   case "$a" in ""|claude) org_dialog_on "$SOCK" "$SESSION" ;; *) return 1 ;; esac
 }
+# ONE OF THE THREE IS WAITED FOR: Claude's consent to run without asking first. It is over once its owner
+# has answered it, minutes later, and then the session takes prompts like any other. Given up, a prompt
+# scheduled for a session that had just been started was lost while its owner was still reading.
+_org_stop() { _on_ask && [ "${ORG_DIALOG_KIND:-}" != consent ]; }
 # For the session's lead, the way fleet-send files a delivery nobody would see: nobody reads this
 # process's output, and a scheduled prompt that simply never ran says nothing.
 _file() {                          # $1 = the kind of row, $2 = its words
@@ -117,7 +121,9 @@ LIMIT_MENU_LIB="$ORG_DIALOG_LIB"
 _menu_stays=""
 _asks() {                          # what the pane asks, on stdout; 1 when it asks nothing
   [ -n "$_menu_stays" ] || limit_menu_away "$SOCK" "$SESSION" || _menu_stays=1   # tried once, not every pass
-  tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$ORG_DIALOG_LIB/permission-dialog.mjs" --ask 2>/dev/null
+  tmux -L "$SOCK" capture-pane -p -t "$SESSION" 2>/dev/null | node "$ORG_DIALOG_LIB/permission-dialog.mjs" --ask 2>/dev/null && return 0
+  # A short pane has lost the words above the consent's two answers, and the Enter there does the same.
+  _on_ask && [ "${ORG_DIALOG_KIND:-}" = consent ] && echo "Claude Code's consent to run without asking first"
 }
 # One of these processes at a time has a claim on the session: 0 when this one has it, 1 when another that
 # still runs does. The pid is on the session itself, so it goes with it. Two that start together both find
@@ -215,7 +221,7 @@ if tmux -L "$SOCK" has-session -t "$SESSION" 2>/dev/null; then
   # it (lib/one-key.mjs): with none up, or where Claude says that it sends the words. Otherwise the words
   # stay in the box and the Enter waits.
   while :; do
-    _org_stop && _org_refuse
+    _on_ask && _org_refuse         # the consent too: the words are gone, and an Enter there ends the session
     case "$(command -v node >/dev/null 2>&1 && node "$ONEKEY" --settle "$SOCK" "$SESSION" --was "- - none -" 2>/dev/null || echo enter)" in
       enter) break ;;
       came)  _hold ;;
