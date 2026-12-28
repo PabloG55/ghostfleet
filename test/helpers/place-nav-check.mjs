@@ -18,7 +18,7 @@
 // nothing of it is drawn before.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, sleep, serveDir } from '../../lib/browser.mjs';
+import { launch, sleep, serveDir, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -57,8 +57,7 @@ try {
     await t.call('Emulation.setTouchEmulationEnabled', { enabled: touch, ...(touch ? { maxTouchPoints: 5 } : {}) });
     await t.call('Emulation.setFocusEmulationEnabled', { enabled: true });
     // Past the service worker: a cached shell from an earlier step would be a different client.
-    await t.call('Network.enable');
-    await t.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassWorker(t);
     // WHERE THE APP IS, in words: `lock`, `projects/<tab>`, `grid:<project>`,
     // `session:<project>/<name>/<view>`, `reviews`, `review:<branch>`.
     const look = () => t.evaluate(() => {

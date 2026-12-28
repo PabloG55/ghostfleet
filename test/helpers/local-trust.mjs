@@ -12,7 +12,7 @@ import http from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, bypassWorker } from '../../lib/browser.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gf-local-trust-'));
@@ -565,8 +565,7 @@ try {
   if (!process.env.LOCAL_TRUST_NO_BROWSER) {
   step('launching the browser');
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
-  await browser.call('Network.enable');
-  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
   // A PAGE OF ANOTHER SITE, in a real browser, before the app has run: its image and its no-cors
   // fetch of a GET that makes something (the push key, made on the first ask) are sent with no
   // Origin, and made nothing.

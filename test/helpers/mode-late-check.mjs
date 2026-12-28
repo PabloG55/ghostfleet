@@ -22,7 +22,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { contentSecurityPolicy } from '../../lib/csp.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 
@@ -137,9 +137,8 @@ async function look(w, h) {
   try { b = await launch({ width: w, height: h, scale: 1, mobile: w < 500 }); }
   catch (e) { srv.close(); if (/no chrome/i.test(String(e && e.message))) return null; throw e; }
   try {
-    // Both: the bypass does nothing without the network domain on, and the client's worker would answer for its files.
-    await b.call('Network.enable');
-    await b.call('Network.setBypassServiceWorker', { bypass: true });
+    // Past the client's worker, which would answer for its files.
+    await bypassWorker(b);
     const ev = (fn, ...a) => b.evaluate(fn, ...a);
     const until = async (cond, ms) => { const t0 = Date.now(); let v = await cond(); while (!v && Date.now() - t0 < ms) { await sleep(60); v = await cond(); } return v; };
     const states = () => ev(() => window.__seen.map(x => x.s));
@@ -423,7 +422,7 @@ async function look(w, h) {
       is(`${at}of the demo chosen in Settings, and of this computer again: the lock, and the sign-in it had is gone`, ['lock', null], [(await states()).at(-1), await ev(() => window.__stored())]);
 
       // OFFLINE, WITH THE APP INSTALLED: the worker has the app, and nothing answers for the computer. Last: it needs the worker.
-      await b.call('Network.setBypassServiceWorker', { bypass: false });
+      await bypassWorker(b, false);
       await health([0], 'held');
       await until(() => ev(async () => !!(await navigator.serviceWorker.ready) && !!navigator.serviceWorker.controller), 20000);
       srv.close();

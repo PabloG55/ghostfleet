@@ -26,7 +26,7 @@
 // argv: [web dir] [shots dir]. With a shots dir, it photographs each screen it checks.
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
@@ -131,7 +131,7 @@ let browser, csp = [];
 async function device(phone) {
   if (browser) { csp.push(...(browser.cspViolations ? browser.cspViolations() : [])); await browser.close(); browser = null; }
   browser = await wholeApp(launch(phone ? { width: 390, height: 844, scale: 1, mobile: true } : { width: 1280, height: 800, scale: 1, mobile: false, args: [MOUSE] }));
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   // Fixture mode, and a record of every row that began a swipe, whatever happens to it after.
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `

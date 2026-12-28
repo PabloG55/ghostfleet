@@ -283,8 +283,8 @@ is('...and a start refused over a lost lead as refused', true,
 // ── the phone's page, through the pairing: a lost lead, Reopen, ready ────────────────
 // The real client in headless Chrome at a phone's size, on the machine the phone talks to
 // (local trust on, so no passkey ceremony is needed to look), opened on the vm's project.
-let launch = null;
-try { ({ launch } = await import(pathToFileURL(path.join(SRC, 'lib', 'browser.mjs')).href)); } catch {}
+let launch = null, bypassWorker = null;
+try { ({ launch, bypassWorker } = await import(pathToFileURL(path.join(SRC, 'lib', 'browser.mjs')).href)); } catch {}
 if (process.env.PAIR_LEAD_NO_BROWSER || !launch) {
   rows.push(`#SKIP${US}the phone's project page reopening a lost lead through the pairing${US}${launch ? 'PAIR_LEAD_NO_BROWSER' : 'no lib/browser.mjs'}`);
 } else {
@@ -300,8 +300,7 @@ if (process.env.PAIR_LEAD_NO_BROWSER || !launch) {
   const until = async (fn, ms = 15000) => { const end = Date.now() + ms; do { const v = await fn().catch(() => false); if (v) return v; await sleep(120); } while (Date.now() < end); return false; };
   try {
     browser = await launch({ width: 390, height: 844, scale: 2, mobile: true });
-    await browser.call('Network.enable');
-    await browser.call('Network.setBypassServiceWorker', { bypass: true });
+    await bypassWorker(browser);
     await browser.call('Page.navigate', { url: `${A.base}/#/p/${encodeURIComponent('toolbox@vm')}` });
     // The header's button, by its four labels: the master card and the tree row say "lead" too.
     const btn = () => browser.evaluate(() => [...document.querySelectorAll('button')].map(b => b.textContent.trim())

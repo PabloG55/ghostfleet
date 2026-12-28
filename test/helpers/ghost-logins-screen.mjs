@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
-import { launch, serveDir, sleep } from '../../lib/browser.mjs';
+import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import { wholeApp } from './whole-app.mjs';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
@@ -59,7 +59,7 @@ let browser;
 const titles = [];   // every sheet reached: [title, a sheet, in a scrim, over another]
 try {
   browser = await wholeApp(launch({ width: 390, height: 844, scale: 1, mobile: true }));
-  await browser.call('Network.enable'); await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: `
     localStorage.setItem('gf.base','fixtures');

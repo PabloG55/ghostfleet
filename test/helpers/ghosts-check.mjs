@@ -20,7 +20,7 @@ import net from 'node:net';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request, Authenticator } from './serve-client.mjs';
-import { launch, sleep } from '../../lib/browser.mjs';
+import { launch, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import { SESSIONS_FILE } from '../../lib/ghost-guard.mjs';
 import es from '../../web/ui/words/es.js';
@@ -1243,8 +1243,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   // Its own try: a machine with no Chrome skips these rows and still runs the cap's.
   try {
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
-  await browser.call('Network.enable');
-  await browser.call('Network.setBypassServiceWorker', { bypass: true });
+  await bypassWorker(browser);
   const shot = async (name) => {
     if (!process.env.GHOSTS_SHOTS) return;
     fs.mkdirSync(process.env.GHOSTS_SHOTS, { recursive: true });
