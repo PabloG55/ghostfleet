@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const { FAIL, W, ago, TABLES, setLanguage, language } = await import('../../web/relay/src/words.js');
+const { LIMITS } = await import('../../web/relay/src/loader.js');
 
 // ── §11, word for word, in both languages ───────────────────────────────────────────────────
 // The table is parsed out of docs/relay.md, so a change to either side is a red row here: the
@@ -55,6 +56,7 @@ for (const lang of ['en', 'es']) {
         'the machine used up its monthly transfer': md(FAIL.allowance('vm')),
         'the app\'s storage on this phone was cleared': md(FAIL.none('vm')),
         'the machine\'s ghostfleet is too old for this app': md(FAIL.too_old('vm')),
+        [`vm's page has been handed over for ${LIMITS.late / 1000} seconds and has not said a word`]: W.late('vm'),
         '15 minutes without a request': `${W.unlock('Face ID')}${x.today.replace(/^, /, ', ')}`,
         // The bridge's rows (2c): the page asks on the frame's behalf, and these are its sheets.
         'the connection dropped after a change was sent and before its answer came':

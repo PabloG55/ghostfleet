@@ -803,12 +803,16 @@ tag `connect-v*` and on nothing else.
   the machine's document into it once and hands it one `MessagePort`. A frame that loads again
   may have navigated, so every load after the handover is asked about over the port. The
   document that was handed over answers (`frame.js`, with the page's random nonce). A document
-  the frame navigated to has no port and cannot answer, and a load unanswered for 10 s is taken
+  the frame navigated to has no port and cannot answer, and a load unanswered for a minute is taken
   down. Until a load is answered the frame is hidden and inert, so a navigated frame is never
   seen or tapped while that wait runs. The two are never told apart by time. The frame's element fires its load only after the
   document's own load handlers have run, and the client boots in them. A grace of a second,
   from the handover and then from the document saying it had loaded, was outlasted twice on a
-  slow runner, and the page took its own frame down before the client drew anything.
+  slow runner, and the page took its own frame down before the client drew anything. The minute was ten seconds, and a phone
+  that is out of memory stands still for longer than that, then goes on. While the frame owes its first word, or that answer,
+  the page says after 25 s that it takes longer than usual (§11), and takes nothing down for it.
+  That needs a page that still runs: Chrome gives the frame a process of its own, and in WebKit (measured in a headless
+  26.5) the two share a thread, so a frame that is busy for 6 s holds the page's clock and its button for the same 6 s.
 
 **The bridge as built (phase 2c).** The client reads one thing at start, `window.gfBridge`
 (set by `frame.js`, frozen, holding the port and the machine's id and name). With it set,
@@ -1126,6 +1130,7 @@ On the phone, in the phone's language: Spanish for a phone set to any `es-*`, En
 | a machine's page opened a ninth stream | **Too many screens to vm are open.** This phone keeps at most eight open to one computer. Close one, then try again. | **Hay demasiadas pantallas abiertas con vm.** Este teléfono mantiene como máximo ocho abiertas con una computadora. Cierra una y vuelve a intentar. |
 | a stream sent 1 MB more than the page read | **vm sent more than this screen could keep up with.** That screen was closed so it would not fill this phone. Open it again. | **vm envió más de lo que esta pantalla alcanzaba a mostrar.** Esa pantalla se cerró para no llenar este teléfono. Ábrela de nuevo. |
 | the app's storage on this phone was cleared | **No computers are paired with this phone.** Scan the QR code on a computer to add it. | **Este teléfono no tiene ninguna computadora vinculada.** Escanea el código QR de una computadora para agregarla. |
+| vm's page has been handed over for 25 seconds and has not said a word | vm is taking longer than usual to open. You can wait, or go back to Computers and open it again. | vm está tardando más de lo normal en abrir. Puedes esperar, o volver a Computadoras y abrirla de nuevo. |
 | the machine's ghostfleet is too old for this app | **vm needs a newer ghostfleet** before this phone can connect to it. Update it on vm. | **vm necesita una versión más nueva de ghostfleet** para que este teléfono pueda conectarse. Actualízala en vm. |
 | 15 minutes without a request | Unlock with Face ID, as today. | Desbloquear con Face ID, como siempre. |
 | a destructive verb, when the tap on vm's page does not carry over to the bootstrap | vm asks for Face ID again before it does this. **Continue with Face ID** | vm pide Face ID otra vez antes de hacer esto. **Continuar con Face ID** |

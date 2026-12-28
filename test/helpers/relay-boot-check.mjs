@@ -74,7 +74,7 @@ import { launch, sleep, SESSION_GONE } from '../../lib/browser.mjs';
 import { wsAccept, wsConnect } from '../../lib/relay/ws.mjs';
 import * as P from '../../lib/relay/protocol.mjs';
 import { uiDoc } from '../../lib/relay/ui-doc.mjs';
-import { PART } from '../../web/relay/src/loader.js';
+import { PART, LIMITS } from '../../web/relay/src/loader.js';
 import { TABLES } from '../../web/relay/src/words.js';
 // The client's own words, so a label this check presses is read from the table the client draws it
 // from, and the suite ties this group to the file (test/helpers/affected.mjs follows the import).
@@ -600,13 +600,18 @@ async function as({ standalone }) {
     // How long the page waits for each thing it asks of a connection (tunnel.mjs openTunnel, 12 s):
     // giveUp() ends the waits there are now, as if that long had passed.
     const st = window.setTimeout, ct = window.clearTimeout;
+    // The same for how long a frame may owe its first word (loader.js LIMITS.late) and an answer to its load
+    // (LIMITS.alive): tooLate() and navigated().
+    const kept = { 12000: G.waits, ${LIMITS.late}: G.lates = new Map(), ${LIMITS.alive}: G.loads = new Map() };
     window.setTimeout = (f, ms, ...a) => {
-      if (ms !== 12000) return st(f, ms, ...a);
-      const go = () => { ct(id); G.waits.delete(id); f(...a); }, id = st(go, ms);
-      G.waits.set(id, go); return id;
+      const w = kept[ms];
+      if (!w) return st(f, ms, ...a);
+      const go = () => { ct(id); w.delete(id); f(...a); }, id = st(go, ms);
+      w.set(id, go); return id;
     };
-    window.clearTimeout = (id) => { G.waits.delete(id); return ct(id); };
-    G.giveUp = () => { for (const go of [...G.waits.values()]) go(); };
+    window.clearTimeout = (id) => { for (const w of Object.values(kept)) w.delete(id); return ct(id); };
+    const end = (w) => { const all = [...w.values()]; for (const go of all) go(); return all.length; };
+    G.giveUp = () => end(G.waits); G.tooLate = () => end(G.lates); G.navigated = () => end(G.loads);
     // What waits for the page to be in front again (app.js front), counted the same way.
     G.vis = new Set();
     const al = document.addEventListener.bind(document), rl = document.removeEventListener.bind(document);
@@ -626,14 +631,22 @@ async function as({ standalone }) {
         return om.set.call(this, typeof f === 'function' ? function (e) {
           G.port.push('up ' + asText(e.data));
           if (G.held && e.data?.t === 'req') { G.held.push(() => f.call(this, e)); return; }
+          // heldAlive: the same for its answer to a load it was asked about.
+          if (G.heldAlive && e.data?.t === 'alive') { G.heldAlive.push(() => f.call(this, e)); return; }
           return f.call(this, e); } : f); } });
     G.letGo = () => { const q = G.held || []; G.held = null; for (const go of q) go(); };
+    G.answer = () => { const q = G.heldAlive || []; G.heldAlive = null; for (const go of q) go(); };
+    // heldDoc: while it is an array, the document handed to the frame waits in it, as it does on a phone that
+    // stands still: the page has done its part, and the frame has said nothing (handOver sends it on).
+    G.handOver = () => { const q = G.heldDoc || []; G.heldDoc = null; for (const go of q) go(); };
     // ...and the one message that goes to the frame's window instead: the document and its boot.
     // The document is the client's own bytes, so it is recorded by its length.
     const cw = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
     Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { configurable: true, get() {
       const w = cw.get.call(this);
-      return w && { postMessage(m, o, t) { G.port.push('down ' + asText(m && typeof m.doc === 'string' ? { ...m, doc: '[' + m.doc.length + ' chars]' } : m)); return w.postMessage(m, o, t); } };
+      return w && { postMessage(m, o, t) { G.port.push('down ' + asText(m && typeof m.doc === 'string' ? { ...m, doc: '[' + m.doc.length + ' chars]' } : m));
+        if (G.heldDoc) { G.heldDoc.push(() => w.postMessage(m, o, t)); return; }
+        return w.postMessage(m, o, t); } };
     } });
     // Every sheet the page raises, in order, with its words: a sheet replaced quickly is still seen.
     new MutationObserver(() => {
@@ -1870,6 +1883,48 @@ try {
   await backToList();
   is('a frame that goes away while this check asks it something is an answer, and the run goes on', 'the frame went away while it was asked', (await unanswered).none);
 
+  // ── a page that is late says so ──────────────────────────────────────────────────────────
+  // The document is handed over and the frame says nothing: a phone that stands still. There was only an empty
+  // screen then, with no words, and nothing that would ever have ended it.
+  const lateSays = () => b.evaluate(() => { const x = document.querySelector('.relay-late'); return x ? x.textContent : 'no such line'; });
+  const LATE = (ES ? TABLES.es : TABLES.en).W.late('acme-api');
+  const lateFrame = async () => {
+    await signedIn(TTL);
+    await backToList();
+    await b.evaluate(() => { window.__gf.heldDoc = []; });
+    await openRow(acme.id);
+    await until(() => b.evaluate(() => window.__gf.heldDoc?.length > 0), 20000, 20, 'the page to hand its document over');
+  };
+  await lateFrame();
+  const early = await lateSays();
+  await b.evaluate(() => window.__gf.tooLate());
+  is('a frame that says nothing: the page says that it takes longer than usual, once that is so, and takes nothing down',
+     `, then ${LATE}, frame, nothing raised`, `${early}, then ${await lateSays()}, ${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}`);
+  await shot('09f-late');
+  // Where a finger lands on the words is the frame under them.
+  is('...over the frame and in the way of nothing', 'the frame', await b.evaluate(() => {
+    const r = document.querySelector('.relay-body').getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return e?.className === 'relay-frame' ? 'the frame' : e?.className || 'nothing'; }));
+  await b.evaluate(() => window.__gf.handOver());
+  const lateIn = await until(fleetIn, 20000, 50, 'the fleet, from a frame that was late');
+  is('...the words go when it speaks, and it opens', 'in, ""', `${lateIn ? 'in' : 'not in'}, ${JSON.stringify(await lateSays())}`);
+  // Its load is asked about, and the answer is as late: longer than the ten seconds that once took it down.
+  await backToList();
+  await b.evaluate(() => { window.__gf.heldAlive = []; });
+  await openRow(acme.id);
+  await until(() => b.evaluate(() => window.__gf.heldAlive?.length > 0), 20000, 20, 'the answer to the frame\'s load');
+  await sleep(11000);
+  await b.evaluate(() => window.__gf.tooLate());
+  const slowLoad = `${(await page()).frame ? 'frame' : 'no frame'}, ${await raised()}, ${await lateSays()}`;
+  await b.evaluate(() => window.__gf.answer());
+  is('a load answered after 11 s is no navigation: the frame stays, the page says that it is late, and then shows it', `frame, nothing raised, ${LATE}; then visible, ""`,
+     `${slowLoad}; then ${await b.evaluate(() => { const f = document.querySelector('iframe.relay-frame'); return f ? f.style.visibility || 'visible' : 'no frame'; })}, ${JSON.stringify(await lateSays())}`);
+  // Left while it is late: the way back works, and the words do not come after it.
+  await lateFrame();
+  await click(L('‹ Computers'));
+  await until(async () => (await page()).machines.length === 3, 5000, 50, 'the list, from a machine that is late');
+  is('...and left while it is late: the list, nothing raised, and no clock left', '3 machines, nothing raised, 0 clocks', `${(await page()).machines.length} machines, ${await raised()}, ${await b.evaluate(() => window.__gf.tooLate())} clocks`);
+
   // Back before the sign-in runs out: nothing to see, and nothing lost.
   await signedIn(TTL);
   const ASK4 = 'count the acme-api routes once', DRAFT = 'and while you are there';
@@ -2093,6 +2148,7 @@ try {
   await until(async () => (await alive()).asked > nav0.asked, 10000);
   const hid = await b.evaluate(() => { const f = document.querySelector('iframe.relay-frame'); return f ? `${f.style.visibility || 'visible'}${f.inert ? ', inert' : ''}` : 'no frame'; });
   await shot('11b-navigating');
+  await b.evaluate(() => window.__gf.navigated());               // its minute, over
   const pv = await until(async () => { const x = await page(); return x.fail ? x : null; }, 20000);
   is('a frame that navigates itself is taken down', 'closed, its page navigated, no frame',
      pv ? `${pv.fail}, ${/its page navigated/.test(pv.sheet) ? 'its page navigated' : pv.sheet}, ${pv.frame ? 'frame still up' : 'no frame'}` : 'no sheet');
