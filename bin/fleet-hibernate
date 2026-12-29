@@ -1454,8 +1454,8 @@ dialog_on_screen() {   # pane config-dir cwd -> the reason, or nothing
 #   AND THE HINT'S SLOT, the one line that touches the box's top rule: with DISABLE_TELEMETRY set,
 # 2.1.354 says it there and not under the box (claude-logged-out-2.1.354-no-telemetry-*). What else is
 # above the box is the conversation, so the words count there only alone on the line and drawn to the
-# right as a hint is: from column 18 or later, to one or two columns before the end of the rule
-# (hintAt in lib/account-login-shape.mjs, which says how that was measured). The slot holds one hint
+# right as a hint is: at least 8 empty columns, then the words, to one or two columns before the end
+# of the rule (hintAt in lib/account-login-shape.mjs, which says how that was measured). The slot holds one hint
 # at a time and changes, so a wake that looks while another is in it does not see the words.
 # How many characters a line has, less the spaces it ends in, under any locale: every byte that does not
 # continue a UTF-8 character.
@@ -1475,7 +1475,7 @@ logged_out_footer() {   # pane config-dir -> the reason, or nothing
     }')"
   { IFS= read -r rule; IFS= read -r slot; foot="$(cat)"; } <<< "$seen"
   if ! grep -qiE "(^|[[:space:]])$words" <<< "$foot"; then
-    grep -qiE "^ {17,}$words" <<< "$slot" || return 0
+    grep -qiE "^ {8,}$words" <<< "$slot" || return 0
     short=$(( $(glyphs "$rule") - $(glyphs "$slot") ))
     [ "$short" -ge 1 ] && [ "$short" -le 2 ] || return 0
   fi

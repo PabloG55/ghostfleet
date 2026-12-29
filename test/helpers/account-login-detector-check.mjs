@@ -195,6 +195,34 @@ for (const [name, pane, want] of rows) { const got = claudeSigninReason(pane); i
     ['at its prompt, a line of ▔ said over it', atPrompt, over(effort, [top.trimEnd()]), true],
     ['a first run quoted over the box under ▔', firstRunScreen, `  Let's get started.\n\n  Choose the text style that looks best with your terminal\n\n${chooser.slice(chooser.search(/^▔/m))}`, false],
   ]) { if (read(pane) !== want) fail(`${name}: ${read.name} expected ${want}`); n++; }
+  // A NARROW PANE. Nobody has a capture of one with the variable set, so the signed-out words, or a line of
+  // conversation, are put into the slot of the real captures at 40 and 56 columns, whose own footer hints are taken
+  // out. The gap to the left of the hint is what the pane's width leaves, and a wrapped line has its indent there.
+  const narrow = (w, lines, cols = w) => {
+    const l = fx(`claude-logged-out-start-${w}col.txt`).split('\n').filter(x => !/Not logged in|◐ medium/.test(x)), at = l.findIndex(x => /^─/.test(x));
+    return [...l.slice(0, at - 1), ...lines, ...l.slice(at)].join('\n').replaceAll('─'.repeat(w), '─'.repeat(cols));
+  };
+  const tail = { 40: `  it reads: ${words}`, 56: `  a line over the box reads ${words}` };
+  for (const w of [40, 56]) {
+    const full = `  ${'and so on '.repeat(6).slice(0, w - 5)}.`, at = `words put in, ${w} columns:`;
+    if ([...tail[w]].length !== w - 2 || full.length !== w - 2) fail(`${w} columns: a wrapped line does not end where a hint does`);
+    for (const [name, read, pane, want] of [
+      [`${at} the signed-out hint`, loggedOutFooter, narrow(w, [right(words, 2, w)]), true],
+      [`${at} the signed-out hint, one column before the end of the rule`, loggedOutFooter, narrow(w, [right(words, 1, w)]), true],
+      [`${at} nothing in the slot`, loggedOutFooter, narrow(w, ['']), false],
+      [`${at} the effort hint`, loggedOutFooter, narrow(w, [right('◐ medium · /effort', 2, w)]), false],
+      [`${at} a wrapped line that is the words, touching the rule`, loggedOutFooter, narrow(w, ['● The hint over the box then reads', `  ${words}`]), false],
+      [`${at} a wrapped line that ends in the words where a hint ends`, loggedOutFooter, narrow(w, ['● The hint is over the box, and there', tail[w]]), false],
+      [`${at} run out, over the signed-out hint`, signinRanOut, narrow(w, [...ranOut, right(words, 2, w)]), true],
+      [`${at} Enter pressed on a sign-in, over the signed-out hint`, loginTaken, narrow(w, [...ok, right(words, 2, w)]), true],
+      [`${at} Enter pressed on a sign-in, over a wrapped line that ends where a hint ends`, loginTaken, narrow(w, [...ok, full]), false],
+    ]) { if (read(pane) !== want) fail(`${name}: ${read.name} expected ${want}`); n++; }
+  }
+  // ...and where it stops: 8 empty columns are a hint's, 7 are a line's own indent.
+  for (const [cols, want] of [[36, true], [35, false]]) {
+    if (loggedOutFooter(narrow(40, [right(words, 2, cols)], cols)) !== want) fail(`words put in, ${cols} columns: the words after ${cols - 28} empty ones: signed out expected ${want}`);
+    n++;
+  }
   // What a refusal says of the box is the box's own words, and none of what is above it.
   if (!screenSaid(chooser).startsWith('Login · Claude Code can be used')) fail(`the chooser under ▔ is said as: ${screenSaid(chooser)}`);
   // ▔ is an edge of other dialogs too, and none of their readers takes the Login box for its own.

@@ -37224,6 +37224,22 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # ...and that line quoted at the end of the conversation, right over the box and with a blank line between.
   awk '/^ +◐ medium/ { print "● The hint reads:"; print "  Not logged in · run /login"; next } { print }' "$HF/screens/effort80" > "$HF/screens/quote80"
   awk '/^ +◐ medium/ { print "● The hint reads:"; print "  Not logged in · run /login"; print ""; next } { print }' "$HF/screens/effort80" > "$HF/screens/quoteblank80"
+  # ...and in a narrow pane, which nobody has a capture of with the variable set: the words are put over the box of
+  # the real 40 and 56 column captures, less the hints under it. A hint has at least 8 empty columns before it, and
+  # a wrapped line that touches the rule has its indent.
+  wfslot() {   # screen-in line screen-out [glyphs the rules lose]
+    awk -v t="$2" -v cut="${4:-0}" '/Not logged in|◐ medium/ { next } /^─/ { if (!u++) held = t; for (i = 0; i < cut; i++) sub(/^─/, "") }
+      seen { print held } { held = $0; seen = 1 } END { print held }' "$HF/screens/$1" > "$HF/screens/$3"
+  }
+  WFW='Not logged in · run /login'
+  wfslot start40 "            $WFW" slot40
+  wfslot start56 "                            $WFW" slot56
+  wfslot start40 "        $WFW" slot36 4
+  wfslot start40 "       $WFW" slot35 5
+  wfslot start40 "  $WFW" words40
+  wfslot start56 "  $WFW" words56
+  wfslot start40 "  it reads: $WFW" wrapped40
+  wfslot start56 "  a line over the box reads $WFW" wrapped56
   wfcut claude-first-run-theme-40col.txt firstrun40
   wfcut claude-first-run-theme-80col.txt firstrun80
   printf "  ctx:3%%  auto mode on\n" > "$HF/screens/ok"
@@ -37264,7 +37280,7 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   is "wake fail: a logged-in profile wakes as before" "0:yes:no" "$?:$(wfup):$(wfmk)"
 
   # ── logged out, and the probe did not say: the resumed pane's footer does ──
-  for wfw in footer70 footer120 start40 start56 start80 start120 start200 hint80 hintclosed80; do
+  for wfw in footer70 footer120 start40 start56 start80 start120 start200 hint80 hintclosed80 slot40 slot56; do
     wfwake "$wfw" true
     is "wake fail: a ready pane saying 'Not logged in' ($wfw) fails" "1" "$?"
     is "...at once, not at the timeout"               "yes" "$(wfat)"
@@ -37290,27 +37306,31 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   # ── the other direction: the same words in the conversation, over a clean prompt ──
   wfwake mention true
   is "wake fail: a conversation that mentions both, over a clean prompt, wakes" "0:yes:no" "$?:$(wfup):$(wfmk)"
-  for wfw in effort80 quote80 quoteblank80; do
+  for wfw in effort80 quote80 quoteblank80 wrapped40 wrapped56; do
     wfwake "$wfw" true
     is "wake fail: a signed-in prompt, $wfw over its box, wakes" "0:yes:no" "$?:$(wfup):$(wfmk)"
   done
   # The wake's reader and lib/account-login-shape.mjs's say the same of every capture there is, at widths
-  # this pane does not have, under both locales: the shell counts characters in bytes.
+  # this pane does not have, under both locales: the shell counts characters in bytes. And of the screens
+  # made above, which are the narrow ones.
   wfsaid() {   # locale -> the captures the wake reads as logged out
     ( eval "$(sed -n '/^glyphs() {/p; /^logged_out_footer() {/,/^}/p' "$ROOT/bin/fleet-hibernate")"
       profile_name() { echo profile; }; tilde() { echo "$1"; }
       LOGIN_CHECK=1; TITLED="$ROOT/lib/titled-border.awk"; export LC_ALL="$1"
-      for f in "$ROOT"/test/fixtures/*.txt; do
+      for f in "$ROOT"/test/fixtures/*.txt "$HF"/screens/*; do
         # Plain, as the wake captures it.
         [ -z "$(logged_out_footer "$(sed $'s/\x1b\\[[0-9;]*m//g' "$f")" /cfg)" ] || printf '%s\n' "${f##*/}"
       done ) 2>&1
   }
-  WFJS="$(ROOT="$ROOT" node --input-type=module -e '
-    import fs from "node:fs"; const d = process.env.ROOT + "/test/fixtures/";
+  WFJS="$(ROOT="$ROOT" SCREENS="$HF/screens/" node --input-type=module -e '
+    import fs from "node:fs"; const d = process.env.ROOT + "/test/fixtures/", s = process.env.SCREENS;
     const { loggedOutFooter } = await import(process.env.ROOT + "/lib/account-login-shape.mjs");
-    for (const f of fs.readdirSync(d).filter(f => f.endsWith(".txt")).sort()) if (loggedOutFooter(fs.readFileSync(d + f, "utf8"))) console.log(f);')"
+    for (const f of fs.readdirSync(d).filter(f => f.endsWith(".txt")).sort()) if (loggedOutFooter(fs.readFileSync(d + f, "utf8"))) console.log(f);
+    for (const f of fs.readdirSync(s)) if (loggedOutFooter(fs.readFileSync(s + f, "utf8"))) console.log(f);')"
   is "wake fail: the captures with the line over the box are among those read as signed out" "4" \
      "$(grep -c '^claude-logged-out-2.1.354-no-telemetry-' <<< "$WFJS")"
+  is "wake fail: words put in: of the narrow panes, the ones with 8 empty columns before them read as signed out" "slot36 slot40 slot56" \
+     "$(grep -E '^(slot|words|wrapped)[0-9]' <<< "$WFJS" | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   for wfw in C "$(locale -a 2>/dev/null | grep -iE 'utf-?8$' | head -1)"; do
     [ -n "$wfw" ] || continue
     is "wake fail: $wfw: over every capture, the wake says signed out where the app does" "$(LC_ALL=C sort <<< "$WFJS")" "$(wfsaid "$wfw" | LC_ALL=C sort)"
