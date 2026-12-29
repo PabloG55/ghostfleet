@@ -1,8 +1,12 @@
+import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
-const { accountLoginReason, atPrompt, loggedOutFooter, loginTaken, firstRunScreen, claudeSigninReason, accountLoginURL, accountLoginPrompt, codeRefusal, signinRanOut } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
+const { accountLoginReason, atPrompt, loggedOutFooter, loginTaken, firstRunScreen, claudeSigninReason, accountLoginURL, accountLoginPrompt, codeRefusal, signinRanOut, screenSaid } = await import(pathToFileURL(path.join(root, 'lib/account-login-shape.mjs')));
+const { onOrgDialog, opensOnAsk } = await import(pathToFileURL(path.join(root, 'lib/org-dialog.mjs')));
+const { onLimitMenu } = await import(pathToFileURL(path.join(root, 'lib/limit-menu.mjs')));
+const { permissionDialog, signinDialog, signinCut } = await import(pathToFileURL(path.join(root, 'lib/permission-dialog.mjs')));
 let n = 0;
 const fx0 = (f) => fs.readFileSync(path.join(root, 'test/fixtures', f), 'utf8');
 const fail = (s) => { console.error(s); process.exitCode = 1; };
@@ -37,7 +41,14 @@ for (const file of fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => 
 }
 // ...and there are captures of each kind, at each width they were taken at: a set that is empty
 // would pass every row above.
-const widths = (pre) => fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.startsWith(pre)).map(f => f.match(/-(\d+)col\.txt$/)?.[1]).filter(Boolean).sort((a, b) => a - b).join(',');
+//   The ones taken with DISABLE_TELEMETRY set are a drawing of their own, counted by themselves: one of them
+// would otherwise stand in for a width of the others that went missing.
+const BARE = '-2.1.354-no-telemetry-';
+const bare = fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.includes(BARE)).sort().join(' ');
+if (bare !== ['claude-code-refused-2.1.354-no-telemetry-80col.txt', 'claude-effort-hint-2.1.354-no-telemetry-80col-e.txt', 'claude-effort-hint-2.1.354-no-telemetry-80col.txt',
+  'claude-logged-out-2.1.354-no-telemetry-120col.txt', 'claude-logged-out-2.1.354-no-telemetry-80col-e.txt', 'claude-logged-out-2.1.354-no-telemetry-80col.txt',
+  'claude-logged-out-2.1.354-no-telemetry-closed-80col.txt', 'claude-login-method-2.1.354-no-telemetry-80col.txt'].join(' ')) fail(`captures with telemetry off: ${bare}`);
+const widths = (pre) => fs.readdirSync(path.join(root, 'test/fixtures')).filter(f => f.startsWith(pre) && !f.includes(BARE)).map(f => f.match(/-(\d+)col\.txt$/)?.[1]).filter(Boolean).sort((a, b) => a - b).join(',');
 if (widths('claude-logged-out-start-') !== '40,56,80,120,200') fail(`signed-out start captures at ${widths('claude-logged-out-start-')}`);
 if (widths('claude-first-run-theme-') !== '40,56,80,120,200') fail(`first-run captures at ${widths('claude-first-run-theme-')}`);
 for (const pre of ['claude-login-expired-', 'claude-login-expired-reopened-', 'claude-login-unused-', 'claude-login-renewed-reopened-', 'claude-login-renewed-answered-', 'claude-login-again-']) {
@@ -127,5 +138,98 @@ for (const [name, pane, want] of [
   ['quoted in an answer', fx('claude-login-unused-80col.txt').replace(/^─/m, '● It says "✔ Login successful. Press Enter to continue"\n  ✔ Login successful. Press Enter to continue\n\n─'), false],
 ]) { if (loginTaken(pane) !== want) fail(`${name}: taken expected ${want}`); n++; }
 for (const [name, pane, want] of rows) { const got = claudeSigninReason(pane); if (got !== want) fail(`${name}: expected ${want}, got ${got}`); n++; }
+// THE HINT'S SLOT, over the box and touching it, where 2.1.354 says "Not logged in" with DISABLE_TELEMETRY set. The
+// captures themselves are asked above. Nobody has one of the screen after a good code, or of a sign-in that ran out
+// with a hint in the slot: those rows put Claude's own words into the real captures, and say so.
+{
+  const out80 = fx('claude-logged-out-2.1.354-no-telemetry-80col.txt'), effort = fx('claude-effort-hint-2.1.354-no-telemetry-80col.txt');
+  const quiet = fx('claude-login-unused-80col.txt'), chooser = fx('claude-login-method-2.1.354-no-telemetry-80col.txt');
+  const words = 'Not logged in · run /login', right = (s, short = 2, w = 80) => s.padStart(w - short), rule = '─'.repeat(80);
+  // Lines put in over the box, instead of the blank ones there, with the slot's own line kept under them or not.
+  const over = (pane, said, slot = true) => {
+    const l = pane.split('\n'), u = l.findLastIndex(x => /^─/.test(x)), at = l.slice(0, u).findLastIndex(x => /^─/.test(x));
+    let end = at - 1; while (end > 0 && !l[end - 1].trim()) end--;
+    return [...l.slice(0, end), '', ...said, ...(slot ? [l[at - 1]] : []), ...l.slice(at)].join('\n');
+  };
+  const hinted = (pane, hint) => pane.replace(right(words), hint), body = fx('claude-login-again-80col.txt').split('\n');
+  const taken = body.slice(body.findLastIndex(x => /^─/.test(x)) + 1).join('\n');
+  const upTo = (pane, re) => pane.slice(0, pane.search(re)), top = '▔'.repeat(80) + '\n';
+  const okBox = upTo(chooser, /^▔/m) + top + taken, box = `● The input box looks like this:\n${rule}\n❯ hi\n${rule}\n  ${words}\n\n`;
+  const said = ['● The hint reads:', `  ${words}`], ranOut = ['❯ hi', '', '∷ Login expired · Please run /login'], ok = ['❯ /login', '  ⎿  Login successful'];
+  const offer = (pane) => pane.replace(/^❯\s*$/m, '❯ Once fixed, send a message');
+  for (const [name, read, pane, want] of [
+    ['the hint, in 2.1.321\'s capital Run', loggedOutFooter, hinted(out80, right('Not logged in · Run /login')), true],
+    ['the hint, one column before the end of the rule', loggedOutFooter, hinted(out80, right(words, 1)), true],
+    ['the hint over a draft of two lines', loggedOutFooter, out80.replace(/^❯\s*$/m, '❯ list the routes\n  and the pages'), true],
+    ['the hint under a title of wide glyphs', loggedOutFooter, out80.replace(/^─.* ─$/m, `${'─'.repeat(68)} 作業場の件 ─`), true],
+    ['the hint under a title cut to the pane\'s width', loggedOutFooter, out80.replace(/^─.* ─$/m, ` ${'a'.repeat(76)}… ─`), true],
+    ['the hint with trailing spaces, as a joined capture has them', loggedOutFooter, out80.split('\n').map(x => x.padEnd(80)).join('\n'), true],
+    ['another hint in the slot', loggedOutFooter, hinted(out80, right('tmux focus-events off · /help tmux')), false],
+    ['the words at the end of a longer hint', loggedOutFooter, hinted(out80, right(`it says ${words}`)), false],
+    ['the words at the end of the rule itself', loggedOutFooter, hinted(out80, right(words, 0)), false],
+    ['the words three columns before its end', loggedOutFooter, hinted(out80, right(words, 3)), false],
+    ['a quote as the last line, a blank line under it', loggedOutFooter, over(quiet, [...said, ''], false), false],
+    ['...and none', loggedOutFooter, over(quiet, said, false), false],
+    ['...deep in a list, and none', loggedOutFooter, over(quiet, [`${' '.repeat(30)}${words}`], false), false],
+    ['...ending where a hint ends, in a narrow pane', loggedOutFooter, over(quiet, [`  ${words}`], false).replaceAll(rule, '─'.repeat(30)), false],
+    ['...right over another hint', loggedOutFooter, over(effort, said), false],
+    ['...drawn to the right as the hint is, a blank line under it', loggedOutFooter, over(quiet, [right(words), ''], false), false],
+    ['the hint with a dialog under it and no box', loggedOutFooter, `${right(words)}\n${rule}\n  Select login method:\n`, false],
+    ['words put in: run out, over the effort hint', signinRanOut, offer(over(effort, ranOut)), true],
+    ['words put in: run out, a blank line over the effort hint', signinRanOut, offer(over(effort, [...ranOut, ''])), true],
+    ['words put in: run out, over the signed-out hint', signinRanOut, over(out80, ranOut), true],
+    ['words put in: run out, over the effort hint and nothing that says it is still so', signinRanOut, over(effort, ranOut), false],
+    ['words put in: run out, and answered since, over a hint', signinRanOut, offer(over(effort, [...ranOut, '', '● Sure.'])), false],
+    ['words put in: Enter pressed on a sign-in, over the effort hint', loginTaken, over(effort, ok), true],
+    ['words put in: Enter pressed on a sign-in, a blank line over the effort hint', loginTaken, over(effort, [...ok, '']), true],
+    ['words put in: Enter pressed on a sign-in, and something said since, over a hint', loginTaken, over(effort, [...ok, '', '● Hello.']), false],
+    ['words put in: a sign-in that took the code, in the box under ▔', loginTaken, okBox, true],
+    ['the same box under ─, as captured', loginTaken, fx('claude-login-again-80col.txt'), true],
+    ['words put in: the box under ▔, an input box quoted over it', loginTaken, upTo(chooser, /^▔/m) + box + top + taken, true],
+    ['the box under ▔ with its method still to choose', loginTaken, chooser, false],
+    ['words put in: at its prompt, with the box under ▔ open', atPrompt, okBox, false],
+    ['at its prompt, with the chooser under ▔ open', atPrompt, chooser, false],
+    ['...an input box quoted over it', atPrompt, upTo(chooser, /^▔/m) + box + chooser.slice(chooser.search(/^▔/m)), false],
+    ['signed out, by an input box and its footer quoted over a box under ▔', loggedOutFooter, upTo(chooser, /^▔/m) + box + chooser.slice(chooser.search(/^▔/m)), false],
+    ['at its prompt, with a hint in the slot', atPrompt, out80, true],
+    ['at its prompt, a line of ▔ said over it', atPrompt, over(effort, [top.trimEnd()]), true],
+    ['a first run quoted over the box under ▔', firstRunScreen, `  Let's get started.\n\n  Choose the text style that looks best with your terminal\n\n${chooser.slice(chooser.search(/^▔/m))}`, false],
+  ]) { if (read(pane) !== want) fail(`${name}: ${read.name} expected ${want}`); n++; }
+  // A NARROW PANE. Nobody has a capture of one with the variable set, so the signed-out words, or a line of
+  // conversation, are put into the slot of the real captures at 40 and 56 columns, whose own footer hints are taken
+  // out. The gap to the left of the hint is what the pane's width leaves, and a wrapped line has its indent there.
+  const narrow = (w, lines, cols = w) => {
+    const l = fx(`claude-logged-out-start-${w}col.txt`).split('\n').filter(x => !/Not logged in|◐ medium/.test(x)), at = l.findIndex(x => /^─/.test(x));
+    return [...l.slice(0, at - 1), ...lines, ...l.slice(at)].join('\n').replaceAll('─'.repeat(w), '─'.repeat(cols));
+  };
+  const tail = { 40: `  it reads: ${words}`, 56: `  a line over the box reads ${words}` };
+  for (const w of [40, 56]) {
+    const full = `  ${'and so on '.repeat(6).slice(0, w - 5)}.`, at = `words put in, ${w} columns:`;
+    if ([...tail[w]].length !== w - 2 || full.length !== w - 2) fail(`${w} columns: a wrapped line does not end where a hint does`);
+    for (const [name, read, pane, want] of [
+      [`${at} the signed-out hint`, loggedOutFooter, narrow(w, [right(words, 2, w)]), true],
+      [`${at} the signed-out hint, one column before the end of the rule`, loggedOutFooter, narrow(w, [right(words, 1, w)]), true],
+      [`${at} nothing in the slot`, loggedOutFooter, narrow(w, ['']), false],
+      [`${at} the effort hint`, loggedOutFooter, narrow(w, [right('◐ medium · /effort', 2, w)]), false],
+      [`${at} a wrapped line that is the words, touching the rule`, loggedOutFooter, narrow(w, ['● The hint over the box then reads', `  ${words}`]), false],
+      [`${at} a wrapped line that ends in the words where a hint ends`, loggedOutFooter, narrow(w, ['● The hint is over the box, and there', tail[w]]), false],
+      [`${at} run out, over the signed-out hint`, signinRanOut, narrow(w, [...ranOut, right(words, 2, w)]), true],
+      [`${at} Enter pressed on a sign-in, over the signed-out hint`, loginTaken, narrow(w, [...ok, right(words, 2, w)]), true],
+      [`${at} Enter pressed on a sign-in, over a wrapped line that ends where a hint ends`, loginTaken, narrow(w, [...ok, full]), false],
+    ]) { if (read(pane) !== want) fail(`${name}: ${read.name} expected ${want}`); n++; }
+  }
+  // ...and where it stops: 8 empty columns are a hint's, 7 are a line's own indent.
+  for (const [cols, want] of [[36, true], [35, false]]) {
+    if (loggedOutFooter(narrow(40, [right(words, 2, cols)], cols)) !== want) fail(`words put in, ${cols} columns: the words after ${cols - 28} empty ones: signed out expected ${want}`);
+    n++;
+  }
+  // What a refusal says of the box is the box's own words, and none of what is above it.
+  if (!screenSaid(chooser).startsWith('Login · Claude Code can be used')) fail(`the chooser under ▔ is said as: ${screenSaid(chooser)}`);
+  // ▔ is an edge of other dialogs too, and none of their readers takes the Login box for its own.
+  for (const pane of [chooser, okBox, fx('claude-code-refused-2.1.354-no-telemetry-80col.txt')]) {
+    for (const reader of [onOrgDialog, opensOnAsk, onLimitMenu, permissionDialog, signinDialog, signinCut]) if (reader(pane)) fail(`the Login box under ▔ read by ${reader.name || 'opensOnAsk'}`);
+    n++;
+  }
+}
 if (!(sets.chooser >= 5)) fail(`only ${sets.chooser} login-method captures`);
 console.log(`${n} detector assertions over ${sets.login} sign-in, ${sets.chooser} login-method, ${sets.footer} signed-out, ${sets.first} first-run, ${sets.ran} run-out, ${sets.taken} taken and ${sets.other} other captures (${process.env.LC_ALL || 'default locale'})`);
