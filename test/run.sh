@@ -18372,7 +18372,7 @@ SHIM
   qkat="$(date +%s)"
   "${QKENV[@]}" CLAUDE_FLEET_QUEUE_SENT=5 CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --owner tgt "and sqlite for scratch" >/dev/null 2>&1 & qkp=$!
   qkk="$(qkkind .sentAt)"; wait "$qkp"
-  is "...and a send that waited in no queue has its own" "yes" "$(case "$qkk" in *[!0-9]*|'') echo "no ($qkk)" ;; *) [ "$qkk" -ge "${qkat}000" ] && echo yes || echo "no ($qkk)" ;; esac)"
+  is "...and a send that waited in no queue has its own" "yes" "$(case "$qkk" in (*[!0-9]*|'') echo "no ($qkk)" ;; (*) [ "$qkk" -ge "${qkat}000" ] && echo yes || echo "no ($qkk)" ;; esac)"
   # Stranded mid-delivery and re-queued by the owner: still the owner's when it goes out again.
   printf '%s\x1f\x1f\x1f\x1f%s\x1fowner\n' "$(date +%s)" "$(printf '%s' 'the owner asks for the toolbox notes' | base64 | tr -d '\n')" \
     > "$QKF/cfqk.tgt.queue.$(date +%s)-1-1.indoubt"
