@@ -6,6 +6,16 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**An answer closes its question, also when you type it while Claude is working, or when the question is old.** What
+waits on you kept questions you had already answered, and grew by dozens a day. A message sent while a turn runs was
+never held against them, and neither were the first of several you sent in a row; an answer to anything but the newest
+ten closed nothing either. Now each message counts once, for the questions that were there when you sent it, also when you sent it from your
+phone to go after the turn, and with
+many open the ones your words are nearest to are looked at first. Nothing closes without your words: not for its age,
+not on an "ok" sent while Claude works, and not when you wrote about another pull request, project, environment or date.
+"No, move it to Monday" and "yes, merge it and then rebase #172" are answers, and close theirs.
+What is on your list already stays until you answer it.
+
 **A session that was open when you shut the computer down shows as lost, like one that crashed.** Shutting down
 ends some sessions properly, and those had no card anywhere: not on the grid, not on the phone, not in
 `fleet-list`. You had to remember the name. They now get the same lost card, for the same seven days, and pressing

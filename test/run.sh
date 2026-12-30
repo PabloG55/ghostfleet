@@ -8254,8 +8254,8 @@ STUB
       skip "mod: its harness" "mods not available in this claude: $(grep -o 'the rollout switch[^:]*' <<< "$mdt" | head -1)"
     else
     is "mod: its harness runs and nothing fails" "0" "$(grep -oE '^ *[0-9]+ fail$' <<< "$mdt" | grep -oE '[0-9]+')"
-    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 258 ] && ok "mod: ...and all 258 tests ran" \
-      || bad "mod: ...and all 258 tests ran" ">= 258 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
+    [ "$(grep -cE '^\(pass\)' <<< "$mdt" || true)" -ge 278 ] && ok "mod: ...and all 278 tests ran" \
+      || bad "mod: ...and all 278 tests ran" ">= 278 passing" "$(grep -cE '^\(pass\)' <<< "$mdt" || true) passing"
     fi
   else
     skip "mod: claude plugin validate/test" "no claude with plugin test"
@@ -18335,10 +18335,10 @@ SHIM
   qkfresh; : > "$QK/got"; rm -f "$QKQ"
   sleep 120 & qkm=$!
   mkdir -p "$QKF/qk-1.handoff"; printf '%s\n' "$qkm" > "$QKF/qk-1.handoff/.ready"
-  qkkind() {   # the kind of the next handoff the drain writes, or "none"
+  qkkind() {   # the kind (or the field $1) of the next handoff the drain writes, or "none"
     local k=none
     for _ in $(seq 1 50); do
-      for f in "$QKF/qk-1.handoff/"*.json; do [ -s "$f" ] && { k="$(jq -r '.kind // "-"' "$f" 2>/dev/null)"; break 2; }; done
+      for f in "$QKF/qk-1.handoff/"*.json; do [ -s "$f" ] && { k="$(jq -r "${1:-.kind} // \"-\"" "$f" 2>/dev/null)"; break 2; }; done
       sleep 0.1
     done
     printf '%s' "$k"
@@ -18359,6 +18359,20 @@ SHIM
   "${QKENV[@]}" CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --dequeue tgt >/dev/null 2>&1 & qkp=$!
   qkk="$(qkkind)"; wait "$qkp"
   is "...while a plain queued prompt is handed over unmarked" "-" "$qkk"
+  # WHEN IT WAS SENT GOES WITH IT, and not when it was drained: the mod's ledger holds an answer to
+  # what was asked before that (register.js ledgerDelivery). A record of an hour ago, so the two times
+  # cannot be one; handed over first, then, unclaimed, pasted with the same time on its mark.
+  qkat=$(( $(date +%s) - 3600 )); rm -f "$QKF/cfqk.tgt.pasted"
+  qkrec "use postgres for the toolbox" "$qkat" | sed $'s/$/\x1fowner/' > "$QKQ"
+  "${QKENV[@]}" CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --dequeue tgt >/dev/null 2>&1 & qkp=$!
+  qkk="$(qkkind .sentAt)"; wait "$qkp"
+  is "the drain hands over the time a prompt was sent, not the drain's" "${qkat}000" "$qkk"
+  is "...and so does the mark of the paste it falls back to" "owner ${qkat}000" "$(tail -1 "$QKF/cfqk.tgt.pasted" 2>/dev/null | awk -F'\t' '{ print $2, $5 }')"
+  # Sent with no queue: now, whatever a caller's environment says of a queue.
+  qkat="$(date +%s)"
+  "${QKENV[@]}" CLAUDE_FLEET_QUEUE_SENT=5 CLAUDE_FLEET_MOD_CLAIM=1 "$ROOT/bin/fleet-send" -s cfqk --owner tgt "and sqlite for scratch" >/dev/null 2>&1 & qkp=$!
+  qkk="$(qkkind .sentAt)"; wait "$qkp"
+  is "...and a send that waited in no queue has its own" "yes" "$(case "$qkk" in (*[!0-9]*|'') echo "no ($qkk)" ;; (*) [ "$qkk" -ge "${qkat}000" ] && echo yes || echo "no ($qkk)" ;; esac)"
   # Stranded mid-delivery and re-queued by the owner: still the owner's when it goes out again.
   printf '%s\x1f\x1f\x1f\x1f%s\x1fowner\n' "$(date +%s)" "$(printf '%s' 'the owner asks for the toolbox notes' | base64 | tr -d '\n')" \
     > "$QKF/cfqk.tgt.queue.$(date +%s)-1-1.indoubt"
@@ -24083,6 +24097,64 @@ out.push('opt-word ' + pick('postgres, it is already backed up', 'postgres', '')
 out.push('opt-over ' + pick('postgres, it is already backed up', 'postgres', 'a'))
 out.push('opt-place ' + pick('dale con la segunda', 'dale con la segunda', 'b'))
 out.push('opt-none ' + pick('neither, keep the log in memory for now', 'neither, keep the log in memory for now', 'b'))
+
+// (7) more open than one call shows: the nearest first, ten a call, three calls at most. `lots` is
+// question 1, the oldest, under n - 1 newer ones that share words among themselves
+const lots = n => ({ ...L.emptyLedger(), seq: n, items: Array.from({ length: n }, (_, k) => ({
+  id: String(k + 1), at: now - (n - k) * 1000, turnId: `o${k}`, state: 'open', source: 'question', via: 'judge',
+  text: k ? `Should acme-web page ${k + 100} keep its sidebar?` : 'Should billing-svc use sqlite or postgres?' })) })
+const batches = L.personBatches || (v => (v ? [v] : []))   // a build with one call only
+const calls = (n, said) => batches(L.personView(lots(n), { said, startedAt: now, messages: [{ said, at: now }], nowMs: now }))
+const old = (n, said) => calls(n, said).findIndex(v => v.items.some(i => i.id === '1')) + 1
+out.push('many ' + [1, 10, 11, 30, 100].map(n => `${n}:${calls(n, 'use postgres').length}:${calls(n, 'use postgres').every(v => v.items.length <= 10) ? 'ten' : 'over'}:${old(n, 'use postgres')}`).join(' '))
+out.push('plain ' + [30, 100].map(n => `${n}:${old(n, 'the first idea is fine')}`).join(' '))
+out.push('number ' + [...new Set(calls(100, 'page 150: yes, keep it').flatMap(v => v.items.map(i => i.text)))].filter(t => t.includes('150')).length)
+// each message is held to what was asked before it: the quote is in the older, the question between the two
+const two = L.personView(lots(3), { said: 'use postgres', startedAt: now, messages: [{ said: 'use postgres', at: now - 2500 }, { said: 'tag the release', at: now }], nowMs: now })
+out.push('two ' + (two.messages || []).map(m => m.ids.join('+')).join(' ') + ' ' + st(L.applyVerdict(lots(3), { items: [], promises: [], answered: ['1', '2'].map(id => ({ id, words: 'use postgres', option: '' })) }, { nowMs: now, turnId: 't9', promises: 'show', person: two }), ['1', '2', '3']))
+
+// (8) about another one than the question names: refused, and which of the four it was. Both ways
+const FLEET = ['toolbox', 'scratch', 'acme-web']      // as its projects file names them; acme-api and billing-svc are in none
+const about = (text, said, words = said, extra = {}) => {
+  const l = { ...L.emptyLedger(), items: [{ id: '1', text, at: now - h, turnId: 'o', state: 'open', source: 'question', via: 'judge', ...extra }, { id: '2', text: 'fix the billing-svc export, it is read-write', at: now - h, state: 'done', source: 'user' }] }
+  const r = L.settleByPerson(l, [{ id: '1', words }], { nowMs: now, said, shown: ['1'], projects: FLEET })
+  return r.ids.length ? 'closed' : r.refused[0].why.replace('its words are about another ', '')
+}
+const wrong = (name, rows) => out.push(`${name} ` + (rows.filter(([want, ...a]) => about(...a) !== want).map(([want, ...a]) => `${JSON.stringify(a)}: ${about(...a)}, not ${want}`).join(' ; ') || 'none'))
+wrong('another', [
+  ['pull request', 'Should I merge #171?', 'yes, merge #172'], ['pull request', 'Should I merge #171?', 'For PR 172: yes, merge it', 'yes, merge it'],
+  ['project', 'Should acme-web keep the v1 export?', 'acme-api keeps the v1 export'], ['project', 'Should acme-web keep the v1 export?', 'keep it in billing-svc', 'keep it'],
+  ['environment', 'Deploy the feed to staging?', 'yes, deploy it to production'], ['environment', '¿Despliego el feed en staging?', 'sí, en producción'],
+  ['date', 'Can I publish the report of 14 May?', 'yes, publish the 15 May one'], ['date', 'Should the call be on Friday?', 'the Monday call is confirmed'], ['date', '¿Publico el informe del 14 de mayo?', 'sí, publica el del 15 de mayo'],
+  ['date', 'Can I publish the report of 3 September?', 'yes, publish the March 3 one'],
+  // a no that speaks of the other alone, and a yes whose act is done to the other
+  ['pull request', 'Should I merge #171?', "no, don't merge #172"], ['pull request', 'Should I merge #171?', 'yes, #172 needs it'], ['date', 'Should the release go out on Friday?', 'not on Monday'], ['environment', 'Deploy the feed to staging?', 'go ahead and deploy it to production'],
+  // projects with one-word names, on either side
+  ['project', 'Should toolbox keep node 18?', 'yes, scratch should keep node 18'], ['project', 'Should acme-web keep the v1 export?', 'toolbox should keep the v1 export'],
+  ['project', 'Should scratch keep the v1 export?', 'yes, acme-web should keep it'],
+  // a month without a day
+  ['date', 'Can I publish the May report?', 'yes, publish the June report'], ['date', 'Can I publish the June report?', 'yes, publish the may report'],
+  ['date', 'Can I publish the report of 14 May?', 'yes, publish the June one'], ['date', '¿Publico el informe de mayo?', 'sí, publica el de junio'],
+  ['date', 'Can I publish the March report?', 'yes, May is the one to publish'],
+])
+// A guard that only asks whether another one is named refuses most of these.
+wrong('still', [
+  ['closed', 'Should the release go out on Friday?', 'no, move it to Monday'], ['closed', 'Should the release go out on Friday?', 'push it to Monday'], ['closed', 'Can I publish the report of 14 May?', 'yes, publish it on Monday'],
+  ['closed', 'Should I merge #171?', 'yes, merge it and then rebase #172'], ['closed', 'Should I merge #171?', 'no, merge #172 first'],
+  ['closed', 'Should I deploy the feed to staging?', 'no, deploy it to production'], ['closed', 'Should I deploy the feed to staging?', 'yes, and production after that'],
+  ['closed', 'Should I deploy the feed to staging?', 'No. Deploy it to production', 'Deploy it to production'],
+  ['closed', 'Should I merge #171?', 'yes, once #172 is in'], ['closed', 'Should I merge #171?', 'yes, #172 can wait'], ['closed', 'Should I merge #171?', 'not until #172 is merged'],
+  ['closed', 'Can I publish the May report?', 'yes, publish the report in June'], ['closed', '¿Publico el informe del 14 de mayo?', 'sí, publícalo el lunes'],
+  ['closed', 'Should toolbox keep node 18?', 'no, move it to scratch'], ['closed', 'Should toolbox keep node 18?', 'yes, toolbox and scratch should both keep it'],
+  ['closed', 'Should I use a read-only token?', 'yes, read-write is too much'], ['closed', 'Should toolbox use a read-only token?', 'yes, read-write is too much'],
+  ['closed', 'Can I publish the May report?', 'yes, publish the 14 May one'], ['closed', 'Can I publish the June report?', 'yes, it may be late already'], ['closed', 'Can I publish the June report?', 'yes, march on'],
+])
+wrong('own', [
+  ['closed', 'Should I merge #171?', 'yes, merge #171 and then #172'], ['closed', 'Should I merge #171?', 'yes, merge it. #172 can wait', 'yes, merge it'],
+  ['closed', 'Should acme-web use sqlite?', 'use better-sqlite3'], ['closed', 'Deploy the feed to staging?', 'no, production instead'], ['closed', 'Deploy the feed to staging?', 'production'],
+  ['closed', 'Should the call be on Friday?', 'Monday'], ['closed', 'Can I publish the 14 May report?', 'yes, publish the report, with the 5 marketing pages'], ['closed', 'Which day should acme-web ship, or is Friday ok?', 'ship it on Monday'],
+  ['closed', 'Keep the log for 30 days?', 'make it 60 days'], ['closed', 'Where does it go?', 'to production', 'to production', { options: [{ key: 'a', text: 'staging' }, { key: 'b', text: 'production' }] }],
+])
 console.log(out.join('\n'))
 NODE
 )"
@@ -24124,6 +24196,14 @@ NODE
      "done:b:postgres (postgres, the database it already has)" "$(pwv opt-over)"
   is "...by its place, \"la segunda\"" "done:b:dale con la segunda (postgres, the database it already has)" "$(pwv opt-place)"
   is "...and none when the words name none: their words are the answer" "done:-:neither, keep the log in memory for now" "$(pwv opt-none)"
+  is "up to ten open is one call; past ten the nearest go first, ten a call and three calls at most, and the oldest is in the first when the words name it" \
+     "1:1:ten:1 10:1:ten:1 11:2:ten:1 30:3:ten:1 100:3:ten:1" "$(pwv many)"
+  is "...an answer that names nothing of the oldest still reaches it with 30 open, and with 100 it is left out, open" "30:3 100:0" "$(pwv plain)"
+  is "...and one of a hundred is reached by the number it names" "1" "$(pwv number)"
+  is "two messages in one turn: a quote from the first closes what was asked before it, and never what was asked after" "1 3+2+1 1:done,2:open,3:open" "$(pwv two)"
+  is "words about another pull request, project, environment or date than the question names close nothing" "none" "$(pwv another)"
+  is "...while its own, one put in its place, and a name that is no project's still do" "none" "$(pwv own)"
+  is "...and so does a no with another in its place, a yes to the question's own that names a second one, and a compound word" "none" "$(pwv still)"
 else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
 fi

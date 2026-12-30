@@ -3,7 +3,7 @@
 // names, and test/run.sh imports this file with node to hold the three to each other.
 //
 // <fleet dir>/<session_id>.handoff/
-//   <id>.json     a prompt fleet-send left for this session: { id, text, reply? }
+//   <id>.json     a prompt fleet-send left for this session: { id, text, reply?, kind?, sentAt? }
 //   <id>.taken    claimed by the mod, not submitted yet: a restart puts it back as .json
 //   <id>.sent     submitted, its turn not seen to start: a restart waits for it, never
 //                 submits it again (register.js, DELIVERY, says why the two are apart)
@@ -106,6 +106,13 @@ export function replyOf(entry) {
   if (!r || !NAME.test(String(r.sock || '')) || !NAME.test(String(r.sess || ''))) return null
   if (typeof r.dir !== 'string' || !r.dir.startsWith('/') || /[\n\x1f]/.test(r.dir)) return null
   return { sock: r.sock, sess: r.sess, dir: r.dir }
+}
+
+// When an entry's words were sent (epoch ms), or 0 when its sender did not say (a fleet-send from
+// before it did). Never later than now, whatever a clock did.
+export function sentOf(entry, nowMs) {
+  const at = Number(entry && entry.sentAt)
+  return at > 0 && Number.isFinite(at) ? Math.min(at, nowMs) : 0
 }
 
 // hooks/fleet-event.sh's reply-to marker and its arming, as that hook reads them: the

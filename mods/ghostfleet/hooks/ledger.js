@@ -796,7 +796,8 @@ export const EARLIER_CHARS = 1500
 // `forPerson`: what is already open for the person, so a line the turn asks of them again is named
 // (`same`) rather than added twice. `relist`: lines asked this turn, for pairing (captureForYou),
 // { items: [{ text }], old: [{ id, text }] }. `person`: on a turn the person's own message started,
-// that message and what is still open for them (personView), to say which it answers. `context`: on a
+// that message and what is still open for them (personView), to say which it answers; so are the ones
+// taken into it while it ran. `context`: on a
 // turn that asks the person something, what to say each ask is about (contextWanted).
 export function judgePrompt(items, turn, { promises, earlier = [], openPromises = [], forPerson = [], relist = null, person = null, context = null }) {
   const blocks = typeof turn === 'string' ? [turn] : turn || []
@@ -896,17 +897,25 @@ function contextSection({ items, lang }, { promises, held }) {
 // `<id> [` of the items it judges: an answer is the person's, never a verdict on the agent.
 // Only an answer closes one (settleByPerson): never time, never the turn's own work.
 function personSection(person) {
+  // One message, as it was; several are numbered in the one block, and a question asked between two of
+  // them says so.
+  const msgs = (person.messages || []).filter(m => person.items.some(i => m.ids.includes(i.id)))
+  const many = msgs.length > 1
+  const late = i => { const n = msgs.flatMap((m, k) => (m.ids.includes(i.id) ? [] : [k + 1])); return many && n.length ? ` (asked after message ${n.join(', ')}, which cannot answer it)` : '' }
+  const befores = many ? msgs.map((m, k) => [k + 1, m.before]).filter(([, b]) => b) : []
   const line = i => `Q${i.id}${i.via === 'step' ? ' [a step for them to do]' : i.via === 'ask' ? ' [a decision card]' : ''}: ${excerpt(i.text, 200)}${
-    i.options && i.options.length ? ` [options: ${i.options.map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')}]` : ''}`
+    i.options && i.options.length ? ` [options: ${i.options.map(o => `${o.key}) ${excerpt(o.text, 60)}`).join('; ')}]` : ''}${late(i)}`
   return [
-    "THE PERSON'S OWN MESSAGE, the one that started this turn:",
-    '<<<', person.said, '>>>',
-    ...(person.before ? ['What the agent had said just before that message (the end of its previous turn):', '<<<', person.before, '>>>'] : []),
+    many ? "THE PERSON'S OWN MESSAGES, which started this turn or came while it ran, oldest first and numbered here:" : "THE PERSON'S OWN MESSAGE, which started this turn or came while it ran:",
+    '<<<', many ? msgs.map((m, k) => `(${k + 1}) ${m.said}`).join('\n') : msgs.length ? msgs[0].said : person.said, '>>>',
+    ...befores.flatMap(([k, b]) => [`What the agent had said just before message ${k}:`, '<<<', b, '>>>']),
+    ...(!many && (msgs.length ? msgs[0].before : person.before) ? ['What the agent had said just before that message (the end of its previous turn, or its last words in this one):', '<<<', msgs.length ? msgs[0].before : person.before, '>>>'] : []),
     'STILL OPEN FOR THE PERSON, asked of them before that message, newest first:',
     ...person.items.map(line),
     'List in "answered" each of these that THE PERSON\'S MESSAGE itself answers, decides, refuses or reports done. Judge by their message alone, never by what the agent did or wrote in this turn.',
     '- A question or a decision is answered when the message gives its answer, in any words or language: the pick, the yes or the no, the go-ahead, or a different instruction in its place ("neither, keep the current store").',
     '- A step for them to do is answered when the message says they did it or that it is done ("done", "ya está", "rotated it", "works now"), or that they will not do it.',
+    '- An answer about another pull request, project, environment or date than the question names is not its answer, however alike the words.',
     '- A message about something else answers none of them, and neither does a bare "ok" or "thanks". When unsure, leave the item out: it stays in front of the person, which is the safe side.',
     '- Text they pasted from an agent (its list of options, a report, a summary) is not their answer: only what they wrote themselves is.',
     '- "words" is the part of the message that answers that item, copied exactly as they wrote it. "option" is the key of the option those words pick, only when they name one; "" otherwise.',
@@ -1245,9 +1254,11 @@ function answeredOnly(i, v, nowMs, turnId) {
 // `startedAt`: when the turn started, 0 when not known: which promises it was told of (PROMISE_CAP).
 export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, promises, relist = false, forPerson = true, person = null }) {
   const by = new Map(verdict.items.map(i => [i.id, i]))
-  const base = person && verdict.answered && verdict.answered.length
-    ? settleByPerson(ledger, verdict.answered, { nowMs, said: person.said, shown: person.items.map(i => i.id) }).ledger
-    : ledger
+  // Each message against the questions asked before it, the newest first: a quote out of an older one
+  // cannot close what was asked after it.
+  const answers = (person && verdict.answered) || []
+  const messages = !answers.length ? [] : person.messages || [{ said: person.said, ids: person.items.map(i => i.id) }]
+  const base = [...messages].reverse().reduce((l, m) => settleByPerson(l, answers, { nowMs, said: m.said, shown: m.ids, projects: person.projects }).ledger, ledger)
   let next = {
     ...base,
     items: base.items.map(i => {
@@ -2489,7 +2500,9 @@ function optionPicked(q, said) {
 // that is not known: the turn's only question. '', when something else has been asked of them since: a
 // yes is as likely to that, and the judge reads it beside what was said. An "ok" is a yes to one
 // question, and to several it is as often an acknowledgement (ackOnly), so it answers none.
-export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
+//   `sentAt`: when the words were sent, for a message that waited in the fleet's queue. The turn it
+// waited behind may have asked since, and its "2" is no answer to that turn's second question.
+export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all', sentAt = 0 }) {
   const reply = replyOf(text)
   if (reply) {
     const q = standsFor(ledger, reply.id)
@@ -2499,7 +2512,7 @@ export function settleQuestions(ledger, text, { at, choiceTurn, yes = 'all' }) {
     return { ledger: wakeAwaiting({ ...ledger, items: ledger.items.map(i => (i === q ? answered(i, a, at) : i)) }, [q.id], reply.said, at), ids: [q.id] }
   }
   if (!choiceTurn) return null
-  const asked = ledger.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId === choiceTurn)
+  const asked = ledger.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId === choiceTurn && !(sentAt && sinceOf(i) >= sentAt))
   if (!asked.length) return null
   const whole = requestText(text), said = plain(whole)      // what is recorded, and what is read
   if (!said || whole.length > ANSWER_MAX) return null
@@ -2780,7 +2793,7 @@ export function answerFromView(ledger, text, { at, view }) {
 // The person's message against what is in front of them: the item it quotes (replyOf), the list
 // /ledger printed, then the last turn's own questions, by number only when no list stands before
 // them. { ledger, ids, note?, about? } or null, as settleQuestions answers.
-export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }) {
+export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all', sentAt = 0 }) {
   if (view && view.chat && view.yours && !replyOf(text)) {
     const seen = answerFromView(ledger, text, { at, view })
     if (seen) return seen
@@ -2788,16 +2801,29 @@ export function settlePerson(ledger, text, { at, choiceTurn, view, yes = 'all' }
     // the list is what is in front of them now, and it holds more than that turn's questions
     if (view.chat === 'front' && yes === 'all') yes = 'one'
   }
-  return settleQuestions(ledger, text, { at, choiceTurn, yes })
+  return settleQuestions(ledger, text, { at, choiceTurn, yes, sentAt })
 }
 
 // ── ANSWERED IN THE PERSON'S OWN WORDS (judgePrompt's person section) ─────────────
-// What the judge is shown on a turn the person's own message started: that message, the end of
-// the agent's turn before it (what they were replying to), and what is open for them that was
-// asked BEFORE it, newest first, at most JUDGE_BATCH. Null when there is nothing to ask: no
-// message, a reply the queue already bound to its item (replyOf), a bare acknowledgement, or
-// nothing open. An item this turn asked, or asked again, came after the message: the agent
-// itself still treats it as open, so the message cannot be what answered it.
+// What the judge is shown on a turn that took in a message of the person's: the one that started
+// it, and every one typed while it ran that it read (register.js personRow). With each, the end of
+// what the agent had said before it, and what is open for them that was asked BEFORE it. Null when
+// there is nothing to ask: no message, a reply the queue already bound to its item (replyOf), a
+// bare acknowledgement, or nothing open.
+//   BEFORE IS MEASURED BY THE MESSAGE'S OWN TIME, and not by its turn's start. A card asked in a turn
+// is answered by a message typed later in that turn; what the turn asked after the message, or asked
+// again, the agent itself still treats as open, so the message cannot be what answered it. For one that
+// waited in the fleet's queue that is when it was sent, and not when the mod was handed it.
+//   EVERY OPEN QUESTION CAN BE REACHED, IN AT MOST PERSON_BATCHES CALLS. Only the newest ten were
+// shown, so with 85 open an answer to an older one could close nothing. Up to JUDGE_BATCH open, all
+// are shown in the turn's first call, as they were: no call more. Past that they are put in order by
+// rule (nearest) and shown ten a call, in PERSON_BATCHES calls at the most: 30 questions a turn.
+// They ride on the calls the turn's own items make, so a turn costs whichever of the two is more
+// and never their sum.
+//   LEFT OUT, WHEN MORE THAN 30 ARE OPEN: those with the least in common with the messages (no word,
+// number or option of theirs, or only words that most of the open questions have too), and of those
+// the oldest. They stay open, and a later message that names one brings it to the front.
+export const PERSON_BATCHES = 3
 export const PERSON_CHARS = 1500
 export const BEFORE_CHARS = 1200
 // "ok", "thanks", "got it": an acknowledgement answers nothing, whatever a judge reads into it.
@@ -2809,19 +2835,173 @@ const sinceOf = i => Math.max(Number(i.askedAgain) || 0, Number(i.at) || 0)
 // theirs. Another agent's report reaches a lead as a user turn whose whole body is one paste, and
 // its words, quoted exactly, closed an item that waited on the person.
 const pasteOnly = text => text.startsWith('[pasted] ')
-export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, nowMs }) {
-  const text = requestText(said)
-  if (!text || replyOf(said) || ackOnly(text) || pasteOnly(text)) return null
-  const open = new Set(forYouItems(ledger, nowMs).map(r => r.id))
-  const items = ledger.items
-    .filter(i => open.has(i.id) && !(turnId && i.turnId === turnId) && !(startedAt && sinceOf(i) >= startedAt))
-    .sort((a, b) => sinceOf(b) - sinceOf(a) || Number(b.id) - Number(a.id))
-    .slice(0, JUDGE_BATCH)
-    .map(i => ({ id: i.id, text: i.text, ...(i.via ? { via: i.via } : {}), ...(i.options ? { options: i.options } : {}) }))
-  if (!items.length) return null
+// `messages`: [{ said, before, at }], `at` when the person sent it. A caller with one message may
+// give it as `said` and `before`, with its turn's start and id in place of its time. `projects`: the
+// fleet's own names, for telling an answer about another one (aboutAnother).
+export function personView(ledger, { said, before = '', turnId = '', startedAt = 0, messages = null, projects = [], nowMs }) {
   const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 401)} […] ${t.slice(-400)}` : t)
-  const prev = oneLine(before)
-  return { said: cut(text, PERSON_CHARS), before: prev.length > BEFORE_CHARS ? `…${prev.slice(-(BEFORE_CHARS - 1))}` : prev, items }
+  const tail = t => (t.length > BEFORE_CHARS ? `…${t.slice(-(BEFORE_CHARS - 1))}` : t)
+  const msgs = (messages || [{ said, before, at: startedAt, turnId }])
+    .map(m => ({ ...m, text: requestText(m.said) }))
+    .filter(m => m.text && !replyOf(m.said) && !ackOnly(m.text) && !pasteOnly(m.text))
+    .map(m => ({ said: cut(m.text, PERSON_CHARS), before: tail(oneLine(m.before)), at: Number(m.at) || 0, turnId: m.turnId }))
+  if (!msgs.length) return null
+  const can = (m, i) => !(m.turnId && i.turnId === m.turnId) && !(m.at && sinceOf(i) >= m.at)
+  const open = new Set(forYouItems(ledger, nowMs).map(r => r.id))
+  const newest = (a, b) => sinceOf(b) - sinceOf(a) || Number(b.id) - Number(a.id)
+  let found = ledger.items.filter(i => open.has(i.id) && msgs.some(m => can(m, i))).sort(newest)
+  if (!found.length) return null
+  if (found.length > JUDGE_BATCH) {
+    const order = nearest(found, msgs, can)
+    found = Array.from({ length: PERSON_BATCHES }, (_, k) => order.slice(k * JUDGE_BATCH, (k + 1) * JUDGE_BATCH).sort(newest)).flat()
+  }
+  const items = found.map(i => ({ id: i.id, text: i.text, ...(i.via ? { via: i.via } : {}), ...(i.options ? { options: i.options } : {}) }))
+  const seen = msgs.map(m => ({ said: m.said, before: m.before, ids: found.filter(i => can(m, i)).map(i => i.id) })).filter(m => m.ids.length)
+  return { said: seen.map(m => m.said).join('\n'), before: seen[0].before, items, messages: seen, projects }
+}
+// The view, one call's worth at a time.
+export function personBatches(view) {
+  const out = []
+  for (let k = 0; view && k < view.items.length; k += JUDGE_BATCH) out.push({ ...view, items: view.items.slice(k, k + JUDGE_BATCH) })
+  return out
+}
+// The questions a message is most likely to answer first: by the words and #numbers the two share, the
+// question's own number, and an option of it that the message names. Each counts for less the more of
+// the open questions have it, or "acme-web" in eighty of them would weigh as much as the one word that
+// tells them apart. Alike in that, the newest first (`found` comes so).
+function nearest(found, msgs, can) {
+  const said = msgs.map(m => ({ m, words: new Set([...contentOf(m.said), ...numbersOf(m.said)]), numbers: pickedNumbers(m.said) }))
+  const shares = found.map(i => {
+    const texts = [i.text, ...(i.said || []), ...(i.options || []).map(o => o.text)]
+    const own = new Set(texts.flatMap(t => [...contentOf(t), ...numbersOf(t)]))
+    const out = new Set()
+    for (const { m, words, numbers } of said) {
+      if (!can(m, i)) continue
+      for (const w of words) if (own.has(w)) out.add(w)
+      if (i.n && numbers.includes(Number(i.n))) out.add(' number')
+      if (optionsNamed(i, m.said).length) out.add(' option')
+    }
+    return out
+  })
+  const having = new Map()
+  for (const s of shares) for (const w of s) having.set(w, (having.get(w) || 0) + 1)
+  const score = shares.map(s => [...s].reduce((n, w) => n + 1 / having.get(w), 0))
+  return found.map((i, k) => k).sort((a, b) => score[b] - score[a] || a - b).map(k => found[k])
+}
+// IS THE ANSWER ABOUT ANOTHER ONE? "yes, merge #172" is no answer to "Should I merge #171?", and a judge
+// can pair the two on every other word. So where the sentence the quote is from names a pull request,
+// a project, an environment or a date, and the question names one of that kind and none of these, the
+// question stays open, said which. Not when the question asks for that very thing ("which day"), and not
+// when the words answer it all the same (stillAnswers): most answers that name a second one do.
+//   PROJECTS are the fleet's own (`projects`, from its projects files: register.js projectNames), one-word
+// names too. A repo that is in no such file counts by its shape alone, a name with a repo's ending
+// (acme-web, billing-svc), and then only beside one with the same first word, or one another item here
+// has. "read-only" and "better-sqlite3" have a hyphen as well, and name no project.
+//   A MONTH counts without a day ("the June report"). "may" and "march" are words of their own, so they
+// count only after a word that a month follows, or with a capital inside a sentence.
+const WEEKDAYS = ['monday lunes', 'tuesday martes', 'wednesday miercoles', 'thursday jueves', 'friday viernes', 'saturday sabado', 'sunday domingo'].map(d => d.split(' '))
+const MONTHS = ['jan january ene enero', 'feb february febrero', 'mar march marzo', 'apr april abr abril', 'may mayo', 'jun june junio', 'jul july julio',
+  'aug august ago agosto', 'sep sept september septiembre', 'oct october octubre', 'nov november noviembre', 'dec december dic diciembre'].map(m => m.split(' '))
+const NO_MONTH_ALONE = new Set(['may', 'march', 'mar', 'ago'])
+const names = groups => groups.flat().sort((a, b) => b.length - a.length).join('|')
+const DAY_MONTH = new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+|de\s+)?(${names(MONTHS)})\b|\b(${names(MONTHS)})\s+(\d{1,2})(?:st|nd|rd|th)?\b`, 'g')
+const MONTH_ALONE = new RegExp(String.raw`\b(?:${names(MONTHS.map(ns => ns.filter(n => !NO_MONTH_ALONE.has(n))))})\b`, 'g')
+const MONTH_OR_WORD = /\b(?:in|of|the|for|since|until|last|early|late|mid|en|de)\s+(may|march)\b/g
+const MONTH_CAPITAL = /[a-z0-9,]\s+(May|March|Mar)\b(?!\s+(?:I|we|you|he|she|it|they|be)\b)/g
+const WEEKDAY = new RegExp(String.raw`\b(?:${names(WEEKDAYS)})\b`, 'g')
+const bare = t => oneLine(t).normalize('NFD').replace(/[̀-ͯ]/g, '')
+// Each finder: [{ v, at, end }], what is named and where, in `t` as `bare` gives it.
+function datesOf(t) {
+  const w = t.toLowerCase(), out = []
+  const month = name => MONTHS.findIndex(ns => ns.includes(name)) + 1
+  const add = (m, v, len = m[0].length, at = m.index) => { if (!out.some(d => at < d.end && at + len > d.at)) out.push({ v, at, end: at + len }) }
+  const word = m => add(m, { month: month(m[1].toLowerCase()) }, m[1].length, m.index + m[0].length - m[1].length)
+  for (const m of w.matchAll(/\b\d{4}-(\d{2})-(\d{2})\b/g)) add(m, { month: Number(m[1]), day: Number(m[2]) })
+  for (const m of w.matchAll(DAY_MONTH)) add(m, { month: month(m[2] || m[3]), day: Number(m[1] || m[4]) })
+  for (const m of w.matchAll(WEEKDAY)) add(m, { weekday: WEEKDAYS.findIndex(ns => ns.includes(m[0])) + 1 })
+  for (const m of w.matchAll(MONTH_ALONE)) add(m, { month: month(m[0]) })
+  for (const m of w.matchAll(MONTH_OR_WORD)) word(m)
+  for (const m of t.matchAll(MONTH_CAPITAL)) word(m)
+  return out
+}
+// "May" and "14 May" can be one date; "May" and "June", or a weekday and a day of a month, are told apart.
+const sameDate = (a, b) => (a.weekday || b.weekday ? a.weekday === b.weekday : a.month === b.month && (!a.day || !b.day || a.day === b.day))
+const found = (t, re, v) => [...t.toLowerCase().matchAll(re)].map(m => ({ v: v(m), at: m.index, end: m.index + m[0].length }))
+const prsOf = t => found(t, /#(\d+)\b|\b(?:pr|pull request)\s*#?(\d+)\b/g, m => m[1] || m[2])
+const envsOf = t => found(t, /[a-z0-9]+(?:[.\-/]+[a-z0-9]+)*/g, m => m[0]).filter(e => RIVALS[0].has(e.v)).map(e => ({ ...e, v: e.v.startsWith('prod') ? 'production' : e.v }))
+const REPO_NAME = /(?<![\w./-])(?!(?:web|api|app|rest|server|client)-)[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*[-_](?:web|api|svc|service|app|server|client|ui|db|infra|core|lib|sdk|cli|worker|backend|frontend|mobile|ios|android|site)(?![\w-])/g
+function projectsOf(t, known) {
+  const out = known.flatMap(name => {
+    const n = bare(name).toLowerCase(), one = /^[a-z0-9]+$/.test(n)      // "docs/web" is a path, and no project "web"
+    return found(t, new RegExp(String.raw`(?<![\w.${one ? '/' : ''}-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\w-]|\.\w${one ? '|/' : ''})`, 'g'), () => n)
+  })
+  return [...out, ...found(t, REPO_NAME, m => m[0]).filter(r => !out.some(k => r.at < k.end && r.end > k.at)).map(r => ({ ...r, shape: true }))]
+}
+// THE WORDS NAME ANOTHER ONE AND ARE THE ANSWER ALL THE SAME. `at`: where they first name it. When
+//   a no comes first and what follows is itself no refusal: "no, merge #172 first" puts another in its
+//     place, where "no, don't merge #172" speaks of #172 alone
+//   the yes is over before the other is named: "yes, and production after that", "yes, once #172 is in"
+//   the question's own subject is answered before it: "merge it and then rebase #172". Not where the
+//     other belongs to the same act ("deploy it to production"), save a day, which is when to do it
+//   the other comes as a second one: "yes, #172 can wait"
+//   the question's date is the thing's ("the report of 14 May") and theirs the day to do it on
+// Anything else is about the other one, and the question stays open: the safe side.
+const NO_FIRST = /^(?:(?:no|nope|nah|neither|ninguno|ninguna|not (?:yet|now|until|before)|todavia no|aun no|wait|hold (?:on|off)|espera|don'?t(?=\s*[,;.]))(?![\w'])[\s,;:.]*)+/
+const NEGATED = /\b(?:not|never|don'?t|doesn'?t|shouldn'?t|can'?t|won'?t|cannot|no|nunca)\b/
+const THEN = String.raw`(?:and|then|after|before|once|when|while|until|but(?!\s+(?:only|for|in|on|to)\b)|y|luego|despues|antes|cuando|hasta|pero(?!\s+(?:solo|en|para)\b))`
+const YES_OVER = new RegExp(String.raw`^${THEN}\b`)
+const JUST_BEFORE = /\b(?:after|before|once|when|until|despues de|antes de|cuando|hasta)\s+(?:the\s+|el\s+|la\s+|pr\s+)?$/
+const SECOND = /^\s*(?:(?:can|could|should|will|must|puede)\s+(?:wait|esperar|come (?:later|after|next))|later|next|too|also|as well|after(?:wards| that)|despues|luego|tambien)\b/
+const ON_DAY = /\b(?:on|by|in|to|till|next|al|this|until|before|after|el|este|proximo|en|hasta)\s+$/
+const THE_ONE = /\bones?\s+(?:on|by|in|from)\s+$/
+const DO_IT = /\b([a-z]+)\s+(?:it|them)\b(?!['’]|\s+(?:is|was|has|can|should|will|would|looks|seems)\b)/g
+const HAZLO = /\b(haz|publica|despliega|mergea|sube|manda|envia|deja|usa|pon|borra|quita|mueve|cambia|guarda|corre|cierra|lanza|saca|pasa)(?:lo|la|los|las)\b/g
+const ANY_DO = new Set('do ship move push hold leave make take send release start run go'.split(' '))
+function stillAnswers(q, said, at, kind, asked) {
+  const t = said.toLowerCase(), head = t.slice(0, at)
+  const no = NO_FIRST.exec(t)
+  if (no && no[0].length <= at) {
+    const from = Math.max(no[0].length, head.search(/[,;:][^,;:]*$/) + 1)      // the clause that names it
+    return !NEGATED.test(t.slice(from).split(/[,;:]/)[0])
+  }
+  let rest = t, last = ''
+  for (let m; (m = YES_WORD.exec(rest)); rest = rest.slice(m[0].length).replace(/^[\s,;:.]*(?:please\b|por favor\b)?[\s,;:.]*/, '')) last = m[0].trim()
+  const yes = rest.length < t.length && t.length - rest.length <= at
+  // "go ahead and deploy": the and goes on with the act
+  if (yes && YES_OVER.test(rest) && !(/^(?:go ahead|adelante|do)$/.test(last) && /^(?:and|y)\b/.test(rest))) return true
+  if (yes && (JUST_BEFORE.test(head) || SECOND.test(t.slice(at).replace(/^(?:pr |pull request )?#?[\w-]+/, '')))) return true
+  const onDay = kind === 'date' && ON_DAY.test(head) && !THE_ONE.test(head)
+  const verbs = askWords(q.text)
+  for (const m of [...head.matchAll(DO_IT), ...head.matchAll(HAZLO)]) {
+    if (m[0].includes(' ') && !ANY_DO.has(m[1]) && !verbs.has([...askWords(m[1])][0])) continue
+    const between = head.slice(m.index + m[0].length)
+    if (new RegExp(String.raw`(?:^|[\s,;.])${THEN}\b`).test(between) || (kind === 'date' ? onDay || !between.trim() : /[,;]/.test(between))) return true
+  }
+  return onDay && asked.every(d => !ON_DAY.test(d.head))
+}
+const IN_PLACE = /\b(?:instead|rather|en vez|en lugar|mejor)\b/
+const ASKS_THAT = /\b(?:where|when|(?:which|what) (?:pr|pull request|project|repo\w*|service|app|env\w*|branch|day|date|week|month)|donde|cuando|(?:que|cual) (?:pr|proyecto|repo\w*|servicio|rama|entorno|dia|fecha|semana|mes))\b/
+function aboutAnother(q, quote, msg, items, known = []) {
+  if (asksFor(q.text) === 'which' && ASKS_THAT.test(fold(q.text))) return ''
+  const asked = bare([q.text, ...(q.options || []).map(o => o.text)].join(' ; '))
+  // The sentence of the quote, with the "No." that opened it when that stands alone.
+  const all = sentencesOf(msg)
+  const own = all.flatMap((s, k) => (` ${foldWords(s)} `.includes(` ${foldWords(quote)} `) ? [k && NOT.test(all[k - 1]) ? `${all[k - 1]} ${s}` : s] : []))
+  const said = bare(own.length ? own.join(' ; ') : quote)
+  if (IN_PLACE.test(said.toLowerCase())) return ''
+  // "production", "Monday", and nothing else: put in the other's place
+  const alone = !YES_WORD.test(said) && !NEGATED.test(said.toLowerCase()) && [...askWords(said)].every(w => saidWith(w) || WHEN.has(w) || RIVALS[0].has(w))
+  const other = (kind, a, b, same = (x, y) => x === y) => {
+    if (!a.length || !b.length || b.some(x => a.some(y => same(x.v, y.v)))) return false
+    return !stillAnswers(q, said, Math.min(...b.map(x => x.at)), kind, a.map(x => ({ head: asked.toLowerCase().slice(0, x.at) })))
+  }
+  if (other('pull request', prsOf(asked), prsOf(said))) return 'pull request'
+  const mine = projectsOf(asked, known), first = v => v.split(/[-_]/)[0]
+  const here = r => !r.shape || mine.some(m => m.v === r.v || first(m.v) === first(r.v)) || items.some(i => i.id !== q.id && projectsOf(bare(i.text), []).some(x => x.v === r.v))
+  if (other('project', mine, projectsOf(said, known).filter(here))) return 'project'
+  if (alone) return ''
+  if (other('environment', envsOf(asked), envsOf(said))) return 'environment'
+  return other('date', datesOf(asked), datesOf(said), sameDate) ? 'date' : ''
 }
 // Which options of a card the words NAME: by key ("b", "la 2", "option b", "(b)"), by the
 // option's own words, or by a word only that option has ("postgres" of sqlite/postgres). The
@@ -2856,14 +3036,15 @@ function optionsNamed(q, words) {
 }
 // The judge's `answered`, held to what the person wrote. Each one closes only when: it was shown
 // (`shown`) and is still open for the person; the words it quotes are not one line of a numbered list
-// of new work (ownWork: a judge can pair "1. …" with question 1 as easily as the numbers did); they
+// of new work (ownWork: a judge can pair "1. …" with question 1 as easily as the numbers did), nor
+// about another pull request, project, environment or date than it names (aboutAnother); they
 // are in the message (a quote
 // the message does not contain is the judge's reading, not their answer, and the item stays; so
 // is a pick that quotes nothing, which would close it on the whole message, held to no words);
 // and the message is more than an acknowledgement. Closed as answerItem closes one, the person's
 // words as the answer, `via` saying where they were read; then a request that waited on it is
 // the session's move again (wakeAwaiting).
-export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = 'chat', saidAt = 0 }) {
+export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = 'chat', saidAt = 0, projects = [] }) {
   const msg = requestText(said)
   const out = { ledger, ids: [], refused: [] }
   if (!picks || !picks.length) return out
@@ -2883,6 +3064,9 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
     if (!hay.includes(` ${q} `)) { out.refused.push({ id, why: 'its words are not in the message' }); continue }
     const line = listed.length > 1 && listed.find(r => ` ${foldWords(r.own)} `.includes(` ${q} `))
     if (line && ownWork(it, line.own)) { out.refused.push({ id, why: 'its line is a request of its own' }); continue }
+    // The sweep prints what a judge proposes for the person to read, and never closes on it.
+    const another = via === 'chat' ? aboutAnother(it, quote, msg, next.items, projects) : ''
+    if (another) { out.refused.push({ id, why: `its words are about another ${another}` }); continue }
     const words = quote
     const named = optionsNamed(it, words)
     const key = named.includes(String(p.option || '').toLowerCase()) ? String(p.option).toLowerCase() : named.length === 1 ? named[0] : ''
