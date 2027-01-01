@@ -101,7 +101,8 @@ async function machine(key) {
     req.resume();
     if (m.hold(p)) return;                       // the connection stays open and nothing is said on it
     const own = m.say(p, who, req.method);       // read when it is asked, and sent when it is ready
-    if (m.delay) await sleep(m.delay);
+    const wait = typeof m.delay === 'function' ? m.delay(req.method) : m.delay;
+    if (wait) await sleep(wait);
     const json = (j) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
     if (own) { res.writeHead(own.status || 200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(own.json)); }
     if (p === '/healthz') { res.writeHead(200); return res.end('ok\n'); }
@@ -416,7 +417,7 @@ if (HALF === 'asleep') {
   const shown = async () => { const w = await timed('waiting'), g = await timed('ghosts'); return `${(w.json.items || []).filter(i => i.host === 'slow').length} ${(g.json.ghosts || []).filter(x => x.host_key === 'slow').map(x => `${x.slug}:${x.asks.filter(a => !a.answered).length}`).join(' ')}`; };
   const before = await shown();
   // Asked for just before the tap and answered after it: it still has the request in it.
-  slow.delay = 1200;
+  slow.delay = (method) => (method === 'GET' ? 1200 : 0);
   const crossing = Promise.all([timed('waiting'), timed('ghosts')]);
   await sleep(300);
   const taps = [await phone.api(base, 'POST', '/api/ghosts/ask-answer', { host: 'slow', slug: 'toolbox', id: 'a1', text: 'yes' }),
