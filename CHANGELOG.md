@@ -6,6 +6,14 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**With Skip permissions on, a ghost stops asking in its own browser too, except before it pays.** You turned it on and
+were still asked at every new site, and at every press that sends a form, messages someone or deletes something. Those
+now go through, each with its line in the record. What pays always waits for you, with Spends money off as well, and
+not only when the button says Pay: "Continue" on a form that goes to a checkout waits, and so does a harmless button
+whose page then sends an order, which is stopped before it leaves. Your own rules still ask, and what was refused still is.
+A first sign-in goes through without teaching the ghost which page is the login: turn the switch off and you are asked
+at the next one. A ghost that has both switches on restarts once after the update, on the same chat, to learn it.
+
 **An answer closes its question, also when you type it while Claude is working, or when the question is old.** What
 waits on you kept questions you had already answered, and grew by dozens a day. A message sent while a turn runs was
 never held against them, and neither were the first of several you sent in a row; an answer to anything but the newest

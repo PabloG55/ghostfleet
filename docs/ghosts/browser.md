@@ -444,6 +444,25 @@ owner's rules and Always:
   - A control with no readable name is `unknown` and is held while any switch is on.
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
+- **Skip permissions** (`skip`, docs/ghosts.md), on: what the switches would hold here goes through (a new
+  site, a submit, a send, a delete, an issue, a control with no name, a sign-in's first submit), each with a
+  `ghost_skip_ran` row that says what it was and why it would have been asked. What is refused is refused as
+  before, and the owner's own rules still hold. **What pays is always held**, with the Spends money switch
+  off too, and Once or No is the answer. It is paying when:
+  - the control's words say it, or those of the button Enter presses, as with the switch off;
+  - its form posts to an address that says money: in its host (`pay.`, `payments.`, `checkout.`, `billing.`),
+    its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query;
+  - a write the page sends after the press says it, by its address or its body: a word for it (`placeOrder`,
+    `payment`, `subscribe`), a card's number, or an amount with a currency. The engine reads the body and tells
+    the server only whether it says money (`sent.money`), never what it says. A body the browser does not
+    give, and a tool from before this that says nothing of it, count as paying.
+  Words for sorting (`orderBy`) do not count. A GET pays for nothing, whether a link, an address opened or a
+  form: a link to `/orders` is only a page. In doubt it asks, so a message that talks of an order is asked
+  about. **What it cannot see** is a payment whose button, address and body say nothing of it, or whose body
+  is compressed or in a binary form.
+  With it on, a yes is for one press or one write, never for all that the press sends (`each` in the
+  answer): a page's analytics may leave first and the order second, so every write is asked about.
+  With it off, nothing here is different.
 - **The press's writes.** What a press is cannot be read off the element alone: a `type=button`
   whose click handler calls `fetch('/transfer', {method: 'POST'})` submits nothing a form would
   show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another
@@ -505,7 +524,7 @@ owner's rules and Always:
     when none is learned. So a write can spend a grant: the password's only, and only at that page.
   - Every other allowed press is asked again at its first write, with `sent` (the method, and the
     address with no query) and with `submit` added to its kinds. That one answer covers every other
-    write the press sends in its window. Allow: they leave. Hold: none leaves, the press answers
+    write the press sends in its window (with Skip permissions on, a yes covers that write alone). Allow: they leave. Hold: none leaves, the press answers
     that what it sent was stopped before it left, and a hold waits for the owner. Their Once lets
     the ghost press it again, and that press is let through whole. Deny: none leaves either, with
     nothing to ask.
@@ -589,7 +608,8 @@ owner's rules and Always:
     password change and a new account: an email change beside the current password is held and
     says it typed (`typed`), and so is a login whose username the ghost typed.
     With the data switch off, nothing is held as a submit, this included: a first sign-in goes,
-    and nothing is learned.
+    and nothing is learned. With Skip permissions on a first sign-in goes too: its fill is spent by it,
+    and nothing is learned, so the owner is asked at the first one after the switch goes off.
     One endpoint for everything (a site that logs in and changes settings at the same path, such
     as GraphQL) is not told apart by (e): a script's write there carrying the password goes as the
     sign-in's. A field typed into its form is still caught by the typed rule, so an email change

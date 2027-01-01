@@ -93,6 +93,10 @@
 //                  Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
+//   /shop          for Skip permissions: "Save" posts a note, "Continue" posts a form to /checkout/pay and
+//                  "Confirm" one to /api/orders; "Go on" sends two looks (/shop/seen) and then an order to
+//                  /api/orders; "Finish" sends an order that only its body names (/shop/graph); "Keep" two looks
+//                  at once. Each is answered 204, and seen() says which arrived
 //   /gone?way=     "Put away" POSTs to /transfer-do, ?late= ms after, and what sent it is gone at once, or ?shut= ms
 //                  after: its own window ("Another window" opens the page again in one) closes itself (self); a frame
 //                  of the other site is taken out of the page (frame); a worker is ended (worker); the page goes to
@@ -398,6 +402,17 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       return setTimeout(() => { if (!req.socket.destroyed) send(200, page('Payment', `<h1>Taking your payment</h1><script>${then ? `setTimeout(() => { ${go} }, ${then});` : go}${own}</script>`)); }, hold);
     }
     if (['/one', '/alive', '/collect'].includes(u.pathname) && req.method === 'POST') return body0().then((b) => { if (u.pathname === '/one') ones.push(b); if (u.pathname === '/alive') beats.push(b); res.writeHead(204); res.end(); });
+    if (u.pathname === '/shop') {
+      return send(200, page('Basket', `<h1>Your basket</h1><form method="post" action="/shop/note"><input name="n" aria-label="Note" value="x"><button>Save</button></form>
+        <form method="post" action="/checkout/pay"><input type="hidden" name="n" value="1"><button>Continue</button></form>
+        <form method="post" action="/api/orders"><input type="hidden" name="n" value="1"><button>Confirm</button></form>
+        <button type="button" id="go">Go on</button> <button type="button" id="op">Finish</button> <button type="button" id="ok">Keep</button> <p id="out">Nothing yet</p>
+        <script>const post = (to, body) => fetch(to, { method: 'POST', body }).then(() => 1, () => 0), say = (x) => { document.getElementById('out').textContent = x; };
+          document.getElementById('go').onclick = async () => { await post('/shop/seen', 'a look'); await post('/shop/seen', 'another'); say('order ' + await post('/api/orders', 'n=1')); };
+          document.getElementById('op').onclick = async () => { say('sent ' + await post('/shop/graph', JSON.stringify({ operationName: 'PlaceOrder', variables: { n: 1 } }))); };
+          document.getElementById('ok').onclick = async () => { await Promise.all([post('/shop/seen', 'one'), post('/shop/seen', 'two')]); say('kept'); };</script>`));
+    }
+    if (/^\/(shop\/(note|seen|graph)|checkout\/pay|api\/orders)$/.test(u.pathname) && req.method === 'POST') return body0().then(() => { res.writeHead(204); res.end(); });
     if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));
     if (u.pathname === '/press/search') return send(200, page('Results', `<h1>Results for ${esc(u.searchParams.get('q') || '')}</h1>`));
     if (u.pathname === '/transfer-do' && req.method === 'POST') return body0().then((b) => { transfers.push(b); res.writeHead(204); res.end(); });

@@ -2324,7 +2324,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await docShot('desk-1440-skip-confirm'); await docShot('phone-393-skip-confirm');
       is('Skip permissions, tapped with Use this computer on, asks first in a sheet: what goes through, that a script nobody can read runs, and what is still asked; the switch is still off under it',
          ['Let Steady Heron skip permissions?', [
-           "Steady Heron sends, submits, deletes and voids on the screen without asking you, and presses what can't be checked first.",
+           "Steady Heron sends, submits, deletes and voids without asking you, on the screen and in its own browser, where it also opens new sites. It presses what can't be checked first.",
            "A script Ghostfleet can't read also runs without asking, so nobody can promise what is inside it.",
            "It still asks before anything that pays, before it takes your mouse and keyboard, before it reaches the browsers' sign-ins, and for your own rules. Passwords and its own settings stay closed to it.",
            'Everything it would have asked about is recorded. Turn it off here at any time; it also goes off with Use this computer.'], ['Cancel', 'Turn on'], [true, false, false], false],

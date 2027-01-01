@@ -471,12 +471,19 @@ off with it: the next time that one is turned on, this one starts off.
 
 | With Skip permissions on | |
 |---|---|
-| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; a script the guard cannot read, handed to a script host |
-| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules; everything the ghost's own browser asks about |
+| Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; in the ghost's own browser, a new site, a press that submits, sends, deletes or issues, a control with no name, and a sign-in's first submit; a script the guard cannot read, handed to a script host |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
 permissions: …", with what it was and why it would have been asked.
+
+**In the ghost's own browser what pays is held while it is on, with Spends money off as well.** There it is
+not only a button that says so: "Continue" on a form that posts to `/checkout/pay` is paying, and so is a
+button with harmless words whose page then sends an order, which is stopped before it leaves. Opening an
+address with such a word in it (a link to `/orders`) pays for nothing and is not held for it. In doubt it asks.
+[The browser's page](ghosts/browser.md) has the exact words. A sign-in's first submit goes through too, and
+teaches no login page: with the switch off again, the owner is asked at the first one as before.
 
 **A script that cannot be read runs without asking while it is on, so nobody can promise what is inside
 it.** The sheet that turns it on says so. What the guard can read of such a script still decides first:
