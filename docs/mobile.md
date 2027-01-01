@@ -589,7 +589,7 @@ server to server, signed with a credential the two exchanged once, at pairing.
   is not known to be offline is waited for 0.8 s when there is something of it to show, and up to 2 s, once
   for each list since it was last heard from, when there is nothing. Its answer is still taken when it comes
   late: it is kept in memory for the client it was given to, 15 s at most (the projects and ghosts as above),
-  and dropped when something there is answered from here, when that client's record changes, and on unpairing.
+  and dropped when something there is answered from here, a finished sign-in too, when that client's record changes, and on unpairing.
   A tap and the push watch wait as long as they always did. Reviews says that a machine did not answer when it
   is offline, when it let the whole limit go by, or when it was quick the last time and now gives nothing. One
   that is merely late is not named there, and its runs come with the next read.

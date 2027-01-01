@@ -100,8 +100,8 @@ async function machine(key) {
     m.hits.push(p); m.times.push({ p, who, at: Date.now() });
     req.resume();
     if (m.hold(p)) return;                       // the connection stays open and nothing is said on it
-    const own = m.say(p, who, req.method);       // read when it is asked, and sent when it is ready
-    const wait = typeof m.delay === 'function' ? m.delay(req.method) : m.delay;
+    const own = m.say(p, who, req.url);       // read when it is asked, and sent when it is ready
+    const wait = typeof m.delay === 'function' ? m.delay(req.method, req.url) : m.delay;
     if (wait) await sleep(wait);
     const json = (j) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
     if (own) { res.writeHead(own.status || 200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(own.json)); }
@@ -431,6 +431,65 @@ if (HALF === 'asleep') {
   await crossing; await sleep(1500);
   slow.delay = 0; silent();
   is('a request answered in a tap is not shown again from before, and the ghosts are still there', '2 toolbox:1 billing-svc:1, 200 200, 0 toolbox:0 billing-svc:1', `${before}, ${taps.map(x => x.status).join(' ')}, ${await shown()}`);
+
+  // A sign-in finished there is a tap too, by any of the three verbs, and it is not a ghost's request. From here
+  // on the machine is late and not silent, so that no read is left to rest.
+  slow.hold = () => false;
+  const late = () => { slow.delay = (method) => (method === 'GET' ? 3000 : 0); };
+  const pending = async () => ((await timed('logins')).json.items || []).filter(i => i.host_key === 'slow').length;
+  const signIn = async (tool, crossing) => {
+    slow.delay = 0;
+    const open = await pending();
+    slow.delay = (method) => (method === 'GET' ? 1200 : 0);
+    const out = crossing ? pending() : null;
+    await sleep(300);
+    const t = await phone.verb(base, tool, { project: 'acme-web@slow', ...(tool.endsWith('_start') ? { session: 'w1' } : { id: 'l1' }) }, tool.endsWith('_finish') ? await phone.fresh(base, 'finish login') : null);
+    await out; await sleep(1500);                // what was asked before the tap is in
+    late();
+    const after = await pending();
+    await sleep(3200);
+    return `${open} ${t.status} ${after}`;
+  };
+  for (const tool of ['fleet_login_finish', 'fleet_account_login_start', 'fleet_account_login_finish']) {
+    is(`${tool} on the paired machine: the sign-in is not shown again from before`, '1 200 0', await signIn(tool, false));
+    is('...nor from a list asked for before the tap and answered after it', '1 200 0', await signIn(tool, true));
+  }
+  slow.delay = 0; await timed('ghosts');
+  await phone.verb(base, 'fleet_login_finish', { project: 'acme-web@slow', id: 'l1' }, await phone.fresh(base, 'finish login'));
+  late();
+  is('...and the ghosts of that machine still wait for what they waited for', 'toolbox:1 billing-svc:1', (await shown()).replace(/^\d+ /, ''));
+  await sleep(3200);
+
+  // The project list is asked for in two ways. What one of them was told is not to outlive what the other is told.
+  const WAYS = ['/api/projects?rollup=0&sessions=1', '/api/projects?rollup=0'];
+  const rowsOf = async (way) => ((await get(WAYS[way])).json?.projects || []).filter(x => x.host_key === 'slow').map(x => `${x.name.split('@')[0]}${x.session_list ? '+sessions' : ''}`).join(' ');
+  const answer = (who, url) => { const j = roster(who, phoneSees)['/api/projects']; return { json: url.includes('sessions=1') ? j : { projects: j.projects.map(({ session_list, ...x }) => x) } }; };
+  slow.say = (p, who, url) => (p === '/api/projects' ? answer(who, url) : null);
+  for (const [told, other] of [[0, 1], [1, 0]]) {
+    slow.delay = 0; phoneSees = true;
+    const wide = [await rowsOf(told), await rowsOf(other)].map(x => x.split(' ').length);
+    phoneSees = false; await rowsOf(told); late();
+    is(`a client shown less, told so by the list ${told ? 'without' : 'with'} sessions: the other way of asking shows no more, and with its sessions if it had them`, '2 2, toolbox+sessions', `${wide.join(' ')}, ${await rowsOf(0)}`);
+    is('...the one without them neither', 'toolbox', (await rowsOf(1)).replace('+sessions', ''));
+    await sleep(3500);
+  }
+  // The wide answer was asked for first and comes in last.
+  slow.delay = (method, url) => (method === 'GET' && !url.includes('sessions=1') ? 1500 : 0); phoneSees = true;
+  const wide = rowsOf(1);
+  await sleep(700); phoneSees = false; await rowsOf(0);
+  await wide; await sleep(1500); late();
+  is('...nor when the wider answer was asked for before the narrower one and came in after it', 'toolbox toolbox', `${await rowsOf(0)} ${await rowsOf(1)}`.replaceAll('+sessions', ''));
+  await sleep(3500);
+  // Refused, with a wide answer from before the refusal still on its way.
+  slow.delay = (method, url) => (method === 'GET' && !url.includes('sessions=1') ? 1500 : 0); phoneSees = true;
+  const last = rowsOf(1);
+  await sleep(700);
+  slow.say = (p) => (p === '/api/projects' ? { status: 403, json: { ok: false } } : null);
+  await rowsOf(0); await last; await sleep(1500); late();
+  is('...nor when it was refused meanwhile', '', `${await rowsOf(0)}${await rowsOf(1)}`);
+  await sleep(3500);
+  slow.delay = 0; phoneSees = true; slow.say = (p, who) => { const j = roster(who, true)[p]; return j ? { json: j } : null; };
+  await sees(phone); silent();
 
   // Unpaired and paired again under the same name is another machine as far as anything kept goes.
   slow.id = crypto.randomBytes(18).toString('base64url');

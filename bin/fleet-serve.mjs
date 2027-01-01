@@ -4187,9 +4187,10 @@ function noAnswer(peer, r) {
            text: `${peer.label} ${late ? 'did not answer this in time' : 'is offline'} (${r.error}) · last seen ${A.ago(seen)}` };
 }
 // A tap that can answer something waiting on that machine: a write to one of its sessions, a ghost's verb, a
-// verdict. (A secret's answer goes past callPeer, and says so itself.)
+// verdict. (A secret's answer goes past callPeer, and says so itself.) A verb that is not in TOOLS_ALLOWED counts:
+// the sign-in verbs cross and have handlers of their own, and a finished sign-in was drawn again as still open.
 const answersSomething = ({ method, pathq, body }) => method === 'POST'
-  && (pathq === '/api/verb' ? !!TOOLS_ALLOWED[body?.tool]?.write : pathq === '/api/shots/verdict' || pathq.startsWith('/api/ghosts/'));
+  && (pathq === '/api/verb' ? (!TOOLS_ALLOWED[body?.tool] || !!TOOLS_ALLOWED[body.tool].write) : pathq === '/api/shots/verdict' || pathq.startsWith('/api/ghosts/'));
 //   `fan`: a read nobody tapped for. `beside`: one that runs beside its answer (askBeside), so its limit holds
 // while it is still connecting too.
 async function callPeer(peer, opts, { fan = false, beside = false } = {}) {
@@ -4293,7 +4294,9 @@ function loginsDrop(sock) { signins.due(sock); loginFans.clear(); }
 //   WHAT IS KEPT IS KEPT FOR THE CLIENT IT WAS ASKED FOR, and under the pairing's id and not its name. Each machine
 //     narrows its answer to the client named in the request, so one client's rows are not another's to see. It
 //     goes when that client's record here changes in anything that could be its access, when the machine is
-//     unpaired, and when that machine answers the same question with anything but a list.
+//     unpaired, and when that machine answers the same question with anything but a list. What that machine shows
+//     a client less of is known only from its answers, so the one ASKED FOR last says which projects there are,
+//     whichever way it was asked (keptFor). By when they came in, a wide answer that was slow would undo it.
 //   ...AND NOT PAST A TAP (peerTapped): a request answered there would be drawn again, still open, from before.
 const PEER_WAIT_MS = 800, PEER_WAIT_FIRST_MS = 2000, PEER_KEEP_MS = 15000;
 // These two are good for longer, by rules of their own (mergeProjects, mergeGhosts).
@@ -4303,12 +4306,14 @@ const KEPT_LONGER = { '/api/projects': (j) => Array.isArray(j?.projects), '/api/
 // again shortly before it goes, for as long as the screen was read in the last minute.
 const READ_SELDOM = new Set(['/api/status', '/api/usage']);
 const SELDOM_MS = 60000;
-const peerKept = new Map();         // pairing id \0 client \0 path -> { id, who, access, pathq, at, r }
+const peerKept = new Map();         // pairing id \0 client \0 path -> { id, who, access, pathq, n, at, r }; `n` is the question's number
 const peerOut = new Map();          // the same -> the question that is out
 const peerLong = new Map();         // pairing id \0 route -> { heard, at }: the one long wait, and when it was given
 const peerTook = new Map();         // pairing id \0 route -> how long its last answer to it took, ms
 const peerRead = new Map();         // as peerKept -> when a READ_SELDOM list was last read
 const peerTaps = new Map();         // pairing id -> how many times something was answered there from here
+const peerNo = new Map();           // pairing id \0 client \0 route -> the last question it refused
+let peerAskNo = 0;                  // the questions so far. Counted: a clock can be set back, and two can share a moment
 const routeOf = (pathq) => pathq.split('?')[0];
 // What a client may see, as far as this machine has it written down: its whole record but what its own use of
 // the app changes. Named the other way round, a field added for its access would be one more to remember here.
@@ -4328,20 +4333,30 @@ function keptSweep() {
   }
   for (const [k, at] of peerRead) if (Date.now() - at >= SELDOM_MS) peerRead.delete(k);
 }
-// What there is of it to show to this client. The project list is asked for in more than one way, and another
-// way's rows are better than none.
+// What there is of it to show to this client. The project list is asked for in more than one way (with each row's
+// sessions, and without), and another way's rows are better than none. The newest question's answer says which
+// projects there are and what is so of each; an older one in the way asked for adds only what the newest left out.
 function keptFor(peer, who, pathq) {
   keptSweep();
-  const hit = peerKept.get([peer.id, who, pathq].join('\0'));
-  if (hit || !KEPT_LONGER[routeOf(pathq)]) return hit || null;
-  return [...peerKept.values()].filter(e => e.id === peer.id && e.who === who && routeOf(e.pathq) === routeOf(pathq)).sort((a, b) => b.at - a.at)[0] || null;
+  const hit = peerKept.get([peer.id, who, pathq].join('\0')) || null;
+  if (!KEPT_LONGER[routeOf(pathq)]) return hit;
+  const last = [...peerKept.values()].filter(e => e.id === peer.id && e.who === who && routeOf(e.pathq) === routeOf(pathq)).sort((a, b) => b.n - a.n)[0] || null;
+  if (!hit || hit === last || routeOf(pathq) !== '/api/projects') return last;
+  const idOf = (x) => [x?.profile, x?.sock, x?.name].join('\0'), was = new Map(hit.r.json.projects.map(x => [idOf(x), x]));
+  return { ...last, r: { ...last.r, json: { ...last.r.json, projects: last.r.json.projects.map(x => ({ ...was.get(idOf(x)), ...x })) } } };
 }
 function keep(k, e, answered) {
-  const longer = KEPT_LONGER[routeOf(e.pathq)];
+  const longer = KEPT_LONGER[routeOf(e.pathq)], route = [e.id, e.who, routeOf(e.pathq)].join('\0');
   if (e.r.status === 200 ? !longer || longer(e.r.json) : e.pathq === GHOSTS_ASK && answered) {
+    // Asked before one that was refused, or before the one that is kept: it is the older answer, come in late.
+    if (e.n < (peerNo.get(route) || 0) || e.n < (peerKept.get(k)?.n || 0)) return;
     peerKept.set(k, e);
     if (!longer) setTimeout(keptSweep, PEER_KEEP_MS + 1).unref?.();
-  } else for (const [x, o] of peerKept) if (o.id === e.id && o.who === e.who && routeOf(o.pathq) === routeOf(e.pathq) && (!longer || (o.r.status === 200 && [401, 403, 404].includes(e.r.status)))) peerKept.delete(x);
+  } else {
+    const refused = [401, 403, 404].includes(e.r.status);
+    if (refused) peerNo.set(route, Math.max(e.n, peerNo.get(route) || 0));
+    for (const [x, o] of peerKept) if (o.id === e.id && o.who === e.who && o.n < e.n && routeOf(o.pathq) === routeOf(e.pathq) && (!longer || (o.r.status === 200 && refused))) peerKept.delete(x);
+  }
 }
 // The question, or the one that is already out for the same thing. What it brings is kept here and not by
 // whoever asked, who may have answered long before.
@@ -4352,7 +4367,7 @@ function askBeside(peer, who, pathq, timeout, shape) {
   // Out for longer than it may be by the clock is this computer having slept itself, its timers with it: what
   // it was waiting for then is not coming.
   if (out && out.taps === taps && out.back === back && out.access === access && began >= out.began && began - out.began <= timeout) return { run: out.run, shared: true };
-  const q = { taps, back, access, began };
+  const q = { taps, back, access, began, n: ++peerAskNo };
   q.run = callPeer(peer, { pathq, onBehalf: who === LOCAL_WHO ? 'localhost' : who, timeout }, { fan: true, beside: true }).then((r) => {
     try { came(r); } catch (e) { log(`peer ${peer.label}: its answer to ${routeOf(pathq)} is not kept: ${e.message}`); }
     return r;
@@ -4361,7 +4376,7 @@ function askBeside(peer, who, pathq, timeout, shape) {
     if (peerOut.get(k) === q) peerOut.delete(k);
     if (r.status) peerTook.set(`${peer.id}\0${routeOf(pathq)}`, Date.now() - began);
     if (!r.status || peerTaps.get(peer.id) !== taps || access === null || accessOf(who) !== access || !peers().peers.some(x => x.id === peer.id)) return;
-    const e = { id: peer.id, who, access, pathq, at: Date.now(), r: { status: r.status, json: shape && r.status === 200 ? shape(r.json, peer) : r.json } };
+    const e = { id: peer.id, who, access, pathq, n: q.n, at: Date.now(), r: { status: r.status, json: shape && r.status === 200 ? shape(r.json, peer) : r.json } };
     keep(k, e, !peerAway(peer));
     const took = e.at - began;
     if (READ_SELDOM.has(pathq) && took > PEER_WAIT_FIRST_MS) setTimeout(() => {
@@ -4406,15 +4421,16 @@ async function askShortly(peer, who, pathq, timeout, shape) {
 // SOMETHING THAT WAITED ON THAT MACHINE MAY HAVE BEEN ANSWERED. Called before the call and after it, since a list
 // asked for in between can have either in it: what is kept of it goes, for every client, and what is out is not
 // shared or kept. The ghosts stay, without what the one named waited for (all of them when none is named), and
-// so do the projects, which carry no request.
+// so do the projects, which carry no request. A tap in one project answers no ghost that lives in another.
 function peerTapped(peer, body) {
   peerTaps.set(peer.id, (peerTaps.get(peer.id) || 0) + 1);
-  const named = body?.slug || body?.args?.session || '';
+  const named = body?.slug || body?.args?.session || '', project = body?.args?.project || '';
   for (const [k, e] of peerKept) {
     if (e.id !== peer.id || routeOf(e.pathq) === '/api/projects') continue;
     if (!KEPT_LONGER[routeOf(e.pathq)]) { peerKept.delete(k); continue; }
     if (!Array.isArray(e.r.json?.ghosts)) continue;
     const ghosts = e.r.json.ghosts.filter(g => g && typeof g === 'object').flatMap((g) => {
+      if (project && project !== (g.linked ? g.project : e.r.json.project || 'ghosts')) return [g];
       if (named && g.slug !== named && g.session !== named) return [g];
       if (g.setup && g.setup.step !== 'done') return [];       // its introduction is the question itself
       const { opening, signin, sms, ...rest } = g;
@@ -4428,7 +4444,7 @@ function peerTapped(peer, body) {
 function peerForgotten(peer) {
   peerLive.delete(peer.key); peerLooked.delete(peer.key);
   clearTimeout(peerLookNext.get(peer.key)); peerLookNext.delete(peer.key);
-  for (const m of [peerRests, peerLong, peerRead, peerTook]) for (const k of [...m.keys()]) if (k.startsWith(`${peer.key}\0`) || k.startsWith(`${peer.id}\0`)) m.delete(k);
+  for (const m of [peerRests, peerLong, peerRead, peerTook, peerNo]) for (const k of [...m.keys()]) if (k.startsWith(`${peer.key}\0`) || k.startsWith(`${peer.id}\0`)) m.delete(k);
   keptSweep();
 }
 // `patient`: the push watch. It waits for each machine's whole limit and is given nothing kept.
