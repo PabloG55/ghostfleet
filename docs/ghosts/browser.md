@@ -464,7 +464,14 @@ owner's rules and Always:
     renovar, reservar, propina, pujar, ofertar, reembolsar, cobrar; and their usual forms. Whole words only, and
     the word after can make one the name of another thing: "Transfer files", "Renew session", "Deposit history",
     "Recargar página" and "Retirar filtro" go through, and so do "Notebook" and "Reservations". "Recargar" alone
-    asks. This list (`LEAVES`) is read only with the switch on;
+    asks. So do sell, invest, trade, swap, stake, bet, rent, PayPal and remit; vender, invertir, contratar, abonar,
+    apostar, alquilar, "Girar dinero" and "Ordenar ahora"; and what says it in two words: "Change plan", "Start free
+    trial", "Get premium", "Become a member", "Boost post", "Publish ad", "Load card", "Send gift", "Prueba gratis".
+    "Invertir colores", "Swap languages", "Ordenar por precio" and "Plan de estudios" go through. A Spanish verb counts
+    with its endings too ("Pagarle", "Suscribirme", "Comprármelo"). These lists (`LEAVES`, `LEAVES_SAID`) are read
+    only with the switch on;
+  - its name has an amount in it, whatever the verb: "Confirm $20", "9,99 €", "USD 20", "S/ 20". Not on a link that
+    goes to an address, such as a product with its price, which only opens a page. A link to `#` is a button;
   - its form posts to an address that says money: in its host (`pay.`, `payments.`, `checkout.`, `billing.`),
     its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query, or by a word of that list (`/withdraw`), unless
     the word beside it says that it is of something else (`/session/renew`, `/files/transfer`);

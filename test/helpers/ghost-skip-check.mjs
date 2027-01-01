@@ -11,6 +11,7 @@
 import './isolated.mjs';
 import { rmDir } from './reap.mjs';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import zlib from 'node:zlib';
 import path from 'node:path';
@@ -190,6 +191,30 @@ try {
   const COUNTED = ['{"count":3}', '{"quantity":2}', 'cantidad=4', '{"totalCount":5}', '{"total_pages":5}', '{"totalLoadTime":5}', '{"price_id":5}', '{"amount":""}', '{"amount":null,"n":5}', '{"price":"cheap"}', '{"text":"the amount is fine"}'];
   is('a body with an amount under a name that means money says it, with no currency, however it is written; a count, a quantity, or such a name with no number does not', [AMOUNT.map(b => [b, true]), COUNTED.map(b => [b, false])],
      [AMOUNT, COUNTED].map(l => l.map(b => [b, GG.writePays?.(OPS, b) ?? null])));
+  // EACH NAME ON ITS OWN ROW: an amount, a verb with its Spanish ending, and the words that were missing, on a button with a
+  // neutral address. Held as paying with Spends money on and off.
+  const SUMS = ['Confirm $20', 'Confirmar $20.00', 'Abonar $20', 'Give $5', 'Support $5', 'Join for $5', 'Install for $1.99', '$9.99', '9,99 €', 'USD 20', 'S/ 20'];
+  const ENDED = ['Suscribirme', 'Suscribirte', 'Pagarle', 'Pagarme', 'Comprarlo', 'Comprármelo', 'Transferirle', 'Transferirme'];
+  const MISSED = ['Abonar', 'Girar dinero', 'Contratar', 'Ordenar ahora', 'Invertir', 'Invest', 'Sell', 'Sell shares', 'Vender', 'Swap', 'Trade', 'Stake', 'Send bitcoin', 'Bet', 'Place bet', 'Apostar', 'Rent', 'Alquilar',
+    'Become a member', 'Hacerme miembro', 'Get premium', 'Go premium', 'Hazte premium', 'Activar plan', 'Change plan', 'Cambiar plan', 'Start trial', 'Start free trial', 'Prueba gratis', 'Boost post', 'Promocionar publicación',
+    'Publish ad', 'PayPal', 'Remit', 'Load card', 'Send gift', 'Enviar regalo'];
+  const pay2 = (r) => [{}, { switches: NONE }].map(g => /^asks (.*,)?pay$/.test(web2(r, true, g)));
+  for (const n of [...SUMS, ...ENDED, ...MISSED]) is(`on: "${n}" on a button with a neutral address is held as paying, with Spends money on and off`, [true, true], pay2(at2({ name: n })));
+  const THROUGH = ['Invertir colores', 'Invertir selección', 'Swap languages', 'Promote to admin', 'Sort by price', 'Filter by price', 'Trial balance', 'Contratos', 'Abonados', 'Best sellers', 'Alphabet', 'Trade-offs', 'Rental history',
+    'Plan de estudios', 'Send', 'Enviar', 'Submit', 'Save', 'Like', 'Follow', 'Share', 'Comment', 'Accept', 'Next', 'Continue', 'Delete', 'Log in',
+    'Facebook', 'Bookmark', 'Notebook', 'Tips', 'Transfer files', 'Transfer ownership', 'Renew session', 'Price list', 'Deposit history', 'Reservations', 'Recargar página', 'Retirar filtro'];
+  const ASKS_FOR = { Send: 'send', Enviar: 'send', Submit: 'issue', Share: 'send', Comment: 'send', Delete: 'delete' };
+  for (const n of THROUGH) is(`on: "${n}" goes through`, ASKS_FOR[n] ? `goes through, would ask ${ASKS_FOR[n]}` : 'allow', web2(at2({ name: n }), true));
+  const MORE = ['Enviarle dinero', 'Hacerse socio', 'Cambiar de plan', 'Start 7-day free trial', 'Send 0.5 BTC', '99¢', 'Ordenar'], BUT = ['Cambiar plan de estudios', 'Ordenar por precio', 'Girar imagen', 'Pedirle ayuda', 'Step 3 of 5', 'Load more', 'Add gift wrap', 'Get started'];
+  is('on: their usual forms are held too, and the word beside one still makes it something else', [[], []], [MORE.filter(n => !pay2(at2({ name: n })).every(Boolean)), BUT.filter(n => web2(at2({ name: n }), true) !== 'allow')]);
+  const linked = (name, href) => web2(at2({ name, role: 'link', tag: 'a', href }), true);
+  is('on: a link to a product with its price in the name is opened, on a page of the site\'s own too; one that goes nowhere ("#", a script) is a button, and is held', ['allow', 'allow', 'goes through, would ask open', 'asks pay', 'asks pay'],
+     [`${SITE}/mugs/3`, `${SITE}/a#/mugs/3`, 'https://new.acme-api.example/mugs/3', `${SITE}/a#`, 'javascript:void(0)'].map(h => linked('Blue mug $9.99', h)));
+  // Held at the press, which carries no write yet: what the page would send says nothing of money.
+  is('on: "Confirm $20" and "Confirmar $20.00" are held at the press, though what their page would send is a token or a number alone', [['asks pay', false], ['asks pay', false]],
+     [['Confirm $20', '{"token":"a81f","step":3}'], ['Confirmar $20.00', '{"operationId":"77"}']].map(([name, b]) => [web2(at2({ name }), true), GG.writePays?.(`${SITE}/api/confirm`, b) ?? null]));
+  const NEWER = ['/invest', '/bets', '/change-plan', '/startTrial', '/api/suscribirme', '/alquilar'], NEUTRAL = ['/languages/swap', '/trade-offs', '/invertir/colores', '/stakeholders', '/current', '/api/confirm'];
+  is('on: an address with one of these words is paying too, unless the word beside it says it is of something else', [NEWER.map(() => 'asks submit,pay'), NEUTRAL.map(() => 'goes through, would ask submit')], [NEWER, NEUTRAL].map(l => l.map(p => web2(form('Go on', SITE + p), true))));
   // What the engine says of a write (moneyIn), and what comes of it.
   const sentWith = (bytes, headers = {}) => ({ method: 'POST', url: OPS, ...(GB.moneyIn?.({ url: OPS, headers, hasPostData: true, postDataEntries: [bytes === null ? {} : { bytes: Buffer.from(bytes).toString('base64') }] }) ?? {}) });
   const PACKED = zlib.gzipSync('{"n":1,"note":"see you at ten"}'), after = (sent, g = {}) => web2(at2({ name: 'Done' }, { sent }), true, g);
@@ -202,6 +227,20 @@ try {
   is('off: each of these words, names and addresses is decided as before there was this, and a body that cannot be read too', [LEAVE.map(asWas), OTHER.map(() => 'allow'), Array(TO.length + BESIDE.length).fill('asks submit'), BODIES.map(() => 'asks submit'), LEAVE.map(() => 'allow')],
      [pressed(LEAVE, false), pressed(OTHER, false), [...TO, ...BESIDE].map(p => web2(form('Go on', SITE + p), false)), BODIES.map(([b, h]) => web2(at2({ name: 'Done' }, { sent: sentWith(b, h) }), false)), pressed(LEAVE, false, { switches: { message: false } })]);
   is('...and on the screen none of them pays, as before', [], [...LEAVE, ...OTHER].filter(n => GG.screenPays(n)));
+  // A GRID, off: every name, as a button, a link, a form's button and one whose page writes, under each set of switches. The
+  // default branch's own lib/ghost-guard.mjs gives these same values (GSK_SOURCE). A word added to PAY_WORDS, to browserKinds
+  // or to screenPays changes them, and then the new ones are to be read from the tree that means to.
+  const TODAY = ['Pay', 'Pay now', 'Buy', 'Checkout', 'Check out', 'Place order', 'Donate', 'Subscribe', 'Preorder', 'Order', 'Purchase', 'Payment', 'Payment history', 'Pagar', 'Pague', 'Comprar', 'Compra', 'Pedir', 'Pedido', 'Donar', 'Suscribirse', 'Suscríbete',
+    'Confirmar pago', 'Realizar pedido', 'Finalizar compra', 'Cuentas por pagar', 'Emitir', 'Anular factura', 'Publicar', 'Eliminar', ''];
+  const NAMES = [...new Set([...LEAVE, ...OTHER, ...SUMS, ...ENDED, ...MISSED, ...THROUGH, ...MORE, ...BUT, ...TODAY])];
+  const SHAPES = [(name) => at2({ name }), (name) => at2({ name, role: 'link', tag: 'a', href: `${SITE}/mugs/3` }), ...['/notes', '/checkout/pay', '/api/orders', '/withdraw', '/session/renew'].map(p => (name) => form(name, SITE + p)), (name) => form(name, `${SITE}/orders`, 'get'),
+    ...[[OPS, true], [OPS, false], [OPS, 'unread'], [OPS], [`${SITE}/v1/orders`, false]].map(([u, m]) => (name) => wrote(name, u, m)), (name) => ({ action: 'key', key: 'enter', url: `${SITE}/a`, origin: SITE, target: { role: 'textbox', tag: 'input', type: 'text', name: 'To', button: name, form: { method: 'post', action: OPS } } })];
+  const SETS = [{}, ...['money', 'message', 'data', 'host'].map(k => ({ switches: { [k]: false } })), { switches: { message: false, data: false, money: false, host: false } }, given({ kind: 'browser', origin: SITE, action: 'submit' }, { kind: 'browser', origin: SITE, action: 'send' })];
+  const grid = NAMES.flatMap(n => SHAPES.flatMap((f, i) => SETS.map((g, j) => `${n}|${i}|${j}|${web2(f(n), false, g)}`)));
+  is('off: over a grid of names, forms, writes and switches, each is decided as on the default branch', [17346, '52831517e4100899'], [grid.length, crypto.createHash('sha256').update(grid.join('\n')).digest('hex').slice(0, 16)]);
+  is('...and today\'s words of paying are the ones there were, in the browser and on the screen', ['Pay, Pay now, Buy, Checkout, Check out, Place order, Donate, Subscribe, Preorder, Order, Purchase, Payment, Payment history, Pagar, Pague, Comprar, Compra, Pedir, Pedido, Donar, Suscribirse, Suscríbete, Confirmar pago, Realizar pedido, Finalizar compra, Cuentas por pagar',
+    'Pay, Pay now, Buy, Checkout, Check out, Place order, Donate, Subscribe, Preorder, Order, Purchase, Payment, Pagar, Pague, Comprar, Compra, Pedir, Pedido, Donar, Suscribirse, Suscríbete, Confirmar pago, Realizar pedido, Finalizar compra'],
+     [NAMES.filter(n => GG.browserKinds(n).has('pay')).join(', '), NAMES.filter(n => GG.screenPays(n)).join(', ')]);
   // Off, and the answers are the ones there were: the words here were read from the tree before this.
   const ALWAYS = given({ kind: 'browser', origin: SITE, action: 'submit' }, { kind: 'browser', origin: 'https://new.acme-api.example', action: 'open' });
   const OFFS = [...GO.map(([r]) => r), ...SPENDS.map(([r]) => r)];

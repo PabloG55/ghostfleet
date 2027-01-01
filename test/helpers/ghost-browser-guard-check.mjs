@@ -1261,7 +1261,7 @@ try {
       await settle();
       const skipping = (on) => fs.writeFileSync(path.join(GH, G.COMPUTER_FILE), JSON.stringify(on ? { [HERON]: { created: HERON_AT, at: 1, by: 'local', skip: { at: 1, by: 'local' } } } : {}));
       const wentBy = (from) => audit().slice(from).filter(r => r.verb === 'ghost_skip_ran' && r.subject === HERON).length;
-      const arrived = () => ['/shop/note', '/shop/seen', '/shop/graph', '/checkout/pay', '/v1/orders', '/v1/operations', '/withdraw', '/shop/blob'].map(posts);
+      const arrived = () => ['/shop/note', '/shop/seen', '/shop/graph', '/checkout/pay', '/v1/orders', '/v1/operations', '/withdraw', '/shop/blob', '/v1/confirm'].map(posts);
       const sentTo = (n = {}) => arrived().map((_, i) => n[i] || 0);
       const since = (a) => arrived().map((n, i) => n - a[i]);
       const pressShop = async (name) => {
@@ -1285,8 +1285,14 @@ try {
         is(`…with Spends money ${money ? 'on' : 'off'}: "Transferir" and "Enviar dinero" are held before the press, "Take out" by where its form goes, and "Done" that sends an amount to an address that says nothing is stopped before it leaves`,
            [[true, ['pay'], sentTo(), false], [true, ['send', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false]],
            [await pressShop('Transferir'), await pressShop('Enviar dinero'), await pressShop('Take out'), await pressShop('Done')]);
+        is(`…with Spends money ${money ? 'on' : 'off'}: "Confirm $20" and "Confirmar $20.00", whose page then sends a token or a number alone, are held at the press, and nothing is sent`, Array(2).fill([true, ['pay'], sentTo(), false]),
+           [await pressShop('Confirm \\$20'), await pressShop('Confirmar \\$20')]);
       }
       await post('guard', { slug: HERON, switches: { money: true } });
+      await tool('open', { url: `${BANK}/shop` });
+      const mug = await tool('click', { ref: await fresh(/link "Blue mug \$9\.99"/) });
+      is('…and a link to a product with its price in the name is opened', [false, null, true], [mug.error, (await waiting())?.acts?.[0]?.reasons ?? null, /heading "Blue mug"/.test((await tool('tree')).text)]);
+      await settle();
       const nZ = audit().length, zip = await pressShop('Pack'), zipRow = audit().slice(nZ).some(r => r.verb === 'ghost_skip_ran' && /what it sends could not be read/.test(JSON.stringify(r)));
       is('…a compressed body goes, and its row says that it could not be read; a stream, which the browser does not give, is stopped, and the question says so', [[false, null, sentTo({ 7: 1 }), true], true, [true, ['submit', 'pay', 'body'], sentTo(), false]], [zip, zipRow, await pressShop('Attach')]);
       await tool('open', { url: `${BANK}/shop` });

@@ -479,8 +479,9 @@ Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went t
 permissions: …", with what it was and why it would have been asked.
 
 **In the ghost's own browser what pays is held while it is on, with Spends money off as well.** There it is
-not only a button that says Pay. One that says money leaves waits too (Transfer, Withdraw, Renew, Book,
-"Enviar dinero", "Recargar"), and not one where such a word is of something else (Transfer files, Renew session).
+not only a button that says Pay. One that says money leaves waits too (Transfer, Withdraw, Renew, Book, Sell, Change
+plan, "Enviar dinero", "Recargar", "Pagarle"), and not one where such a word is of something else (Transfer files,
+Renew session). So does any button with an amount in its name ("Confirm $20"); a link to a product with its price is opened.
 "Continue" on a form that posts to `/checkout/pay` is paying, and so is a
 button with harmless words whose page then sends an order, or an amount under a
 name that means money, which is stopped before it leaves. What is sent in a form nobody can read, compressed or
