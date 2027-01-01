@@ -33,7 +33,8 @@
 //                  http://127.0.0.1:<port>/part-<its number>
 //   /denied        403, "Access Denied"; /denied?soft=1 says it with a 200; /busy-site is a 429; and
 //                  /human asks for "I'm not a robot" in a frame. /denied-story is an ordinary page that
-//                  talks about both. agents() is the User-Agent of every request for any of them
+//                  talks about both; /human?code=403 asks with that status. agents() is the User-Agent of every request for any of them
+//   /nobody?code=  that status and no body at all; with ?to= it sends the browser on there
 const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
 <style>body{font:16px sans-serif;margin:24px;background:#fff;color:#222} label{display:block;margin:8px 0} .row{position:relative;min-height:36px;margin:10px 0}</style></head><body>${body}</body></html>`;
 
@@ -157,7 +158,8 @@ export function forms() {
     if (['/denied', '/busy-site', '/human', '/denied-story'].includes(p)) agents.push(String(req.headers['user-agent'] || ''));
     if (p === '/denied') return send(u.searchParams.has('soft') ? 200 : 403, page('Access Denied', '<h1>Access Denied</h1><p>You don\'t have permission to access this page on this server.</p>'));
     if (p === '/busy-site') return send(429, page('Slow down', '<h1>Too many requests</h1>'));
-    if (p === '/human') return send(200, page('One more step', '<h1>One more step</h1><iframe title="reCAPTCHA" src="/human/box" width="320" height="90"></iframe>'));
+    if (p === '/nobody') { const to = u.searchParams.get('to'); res.writeHead(Number(u.searchParams.get('code')), { 'Cache-Control': 'no-store', ...(to ? { Location: to } : {}) }); res.end(); return true; }
+    if (p === '/human') return send(Number(u.searchParams.get('code')) || 200, page('One more step', '<h1>One more step</h1><iframe title="reCAPTCHA" src="/human/box" width="320" height="90"></iframe>'));
     if (p === '/human/box') return send(200, '<!doctype html><title>box</title><label><input type="checkbox"> I\'m not a robot</label>');
     if (p === '/denied-story') return send(200, page('Release notes', '<h1>Release notes</h1><p>The access denied page now says why, and the captcha on the contact form is gone.</p><a href="/other">Next</a>'));
     return false;

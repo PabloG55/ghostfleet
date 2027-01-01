@@ -318,6 +318,15 @@ owner to take over (§5). The browser says what it is: its user agent is its own
 and nothing here hides it or answers a captcha. So some sites will refuse it, and that is the end of
 that road.
 
+- **With an empty page too.** The browser calls a 403 or a 429 with no body an error and draws a page of
+  its own. `open` says the same words for it. Any other error keeps its technical name (a name that is not
+  found, a connection refused), and so does an address that never becomes a page (a 204, a download),
+  whatever the tab still shows from before.
+- **In a person's space on a Team server a refusal does not hand the browser over.** The owner's hands in it go
+  out from the same address and are turned away too. The ghost is told to say that this site does not let
+  this server in, and that it needs a ghost on their own computer.
+- **A captcha is still handed over, in a space too**, also when it comes with a 403.
+
 ### A form whose session ends
 
 A long form ends its session while a page of it waits, and the ghost waits for its owner. What it had

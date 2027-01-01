@@ -217,11 +217,36 @@ if (!found.ok) {
     is('… and a picture is taken or refused in words, never one with a frame it could not cover', true, r.picture !== r.error && (r.picture || /could not be covered/.test(r.text)));
 
     // ── 6. turned away ──────────────────────────────────────────────────────────────────────────
-    const said = async (p) => { const o = await go(p); return [o.text, page].map(x => (/turned the browser away/.test(x) ? 'away' : /proof of a person/.test(x) ? 'person' : '') + (/ask --browser/.test(x) ? ' ask' : '')); };
+    let opened = '';
+    const said = async (p) => { const o = await go(p); opened = o.text; return [o.text, page].map(x => (/turned the browser away/.test(x) ? 'away' : /proof of a person/.test(x) ? 'person' : '') + (/ask --browser/.test(x) ? ' ask' : '')); };
     is('a 403, "Access Denied" with a 200, and a 429: open and tree both say stop, and ask the owner', [['away ask', 'away ask'], ['away ask', 'away ask'], ['away ask', 'away ask']],
        [await said('/denied'), await said('/denied?soft=1'), await said('/busy-site')]);
     is('a captcha: the owner\'s to answer', ['person ask', 'person ask'], await said('/human'));
     is('an ordinary page that talks about both, and the form with its frames: nothing is said', [['', ''], ['', '']], [await said('/denied-story'), await said('/quote?frames=2')]);
+    // With no body the browser calls a refusal an error and draws a page of its own.
+    is('a 403 and a 429 with an empty page: open and tree say the same as with one, and no technical error', [['away ask', 'away ask', false], ['away ask', 'away ask', false]],
+       [[...await said('/nobody?code=403'), /net::/.test(opened)], [...await said('/nobody?code=429'), /net::/.test(opened)]]);
+    const inSpaceNow = async (fn) => { const was = process.env.GHOSTFLEET_SPACE; process.env.GHOSTFLEET_SPACE = '1'; try { return await fn(); } finally { if (was === undefined) delete process.env.GHOSTFLEET_SPACE; else process.env.GHOSTFLEET_SPACE = was; } };
+    const sent = (x) => [/turned the browser away/.test(x), /ask --browser/.test(x), /does not let this server in, and that it needs a ghost on their own computer/.test(x)];
+    for (const [what, paths] of [['a page', ['/denied', '/denied?soft=1', '/busy-site']], ['an empty page', ['/nobody?code=403', '/nobody?code=429']]]) {
+      const got = [];
+      await inSpaceNow(async () => { for (const p of paths) { const o = await go(p); got.push(sent(o.text), sent(page)); } });
+      is(`in a space, a refusal with ${what}: open and tree do not hand the browser over, and name a ghost on the owner's own computer`, got.map(() => [true, false, true]), got);
+    }
+    is('… and a captcha there is still the owner\'s to answer, in this browser', ['person ask', 'person ask'], await inSpaceNow(() => said('/human')));
+    is('… also one that comes with a 403', ['person ask', 'person ask'], await inSpaceNow(() => said('/human?code=403')));
+    // What is read is this answer's status: these leave the refused page in the tab.
+    const after = [];
+    for (const p of ['/nobody?code=204', '/download?name=a.bin']) for (const before of ['/denied', '/nobody?code=403']) { await go(before); const o = await call('open', { url: `${site.base}${p}` }); after.push([o.error, /turned the browser away/.test(o.text), /could not be opened: net::/.test(o.text)]); }
+    is('an address that never becomes a page (a 204, a download), after one that was refused: not that refusal again', after.map(() => [true, false, true]), after);
+    const shut = await portal({ username: 'u', password: 'p', code: '123456' });
+    await shut.close();
+    const none = [];
+    for (const url of [`${shut.base}/`, 'http://no-such-name.invalid/']) { await go('/nobody?code=403'); const o = await call('open', { url }); none.push([o.error, /turned the browser away/.test(o.text), /could not be opened: net::ERR_/.test(o.text)]); }
+    is('a connection refused and a name that is not found, after one that was refused: the technical error', [[true, false, true], [true, false, true]], none);
+    const own = [];
+    for (const url of ['http://127.0.0.1:1/', `${site.base}/nobody?code=302&to=${encodeURIComponent('http://127.0.0.1:1/')}`]) { await go('/nobody?code=403'); const o = await call('open', { url }); own.push([o.error, /turned the browser away|net::/.test(o.text), /this computer/.test(o.text)]); }
+    is('this computer\'s own address, and a redirect to it, after one that was refused: in their own words', [[true, false, true], [true, false, true]], own);
     const agent = (await gb.b.cdp.send('Browser.getVersion')).userAgent;
     is('and the browser says what it is: its own user agent, headless in it, and no argument that hides it', [[agent], true, []],
        [[...new Set(site.forms.agents())], /Headless/.test(agent), GB.browserArgs({ profile: '/p' }).filter(a => /user-agent|AutomationControlled/i.test(a))]);
@@ -348,7 +373,6 @@ if (!found.ok) {
       for (const p of processInfo) if (p.type === 'renderer') try { process.kill(p.id, 'SIGKILL'); } catch {}
       for (let i = 0; i < 100 && !gb.page()?.ended; i++) await sleep(20);
     };
-    const inSpaceNow = async (fn) => { const was = process.env.GHOSTFLEET_SPACE; process.env.GHOSTFLEET_SPACE = '1'; try { return await fn(); } finally { if (was === undefined) delete process.env.GHOSTFLEET_SPACE; else process.env.GHOSTFLEET_SPACE = was; } };
     await go('/fields'); await endPages();
     const gone = [await call('tree'), await call('look'), await type('Name', 'Acme')], tabs = await call('tabs');
     is('a page whose process ended: tree, look and type each say it is gone, and not that it is empty', [[true, true, false], [true, true, false], [true, true, false]],

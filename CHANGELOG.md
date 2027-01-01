@@ -16,6 +16,12 @@ read, the record says so. Your own rules still ask, and what was refused still i
 A first sign-in goes through without teaching the ghost which page is the login: turn the switch off and you are asked
 at the next one. A ghost that has both switches on restarts once after the update, on the same chat, to learn it.
 
+**A ghost says it plainly when a site turns its browser away.** Some sites refuse with an empty page, and the ghost
+then read a technical error and could not tell you what had happened. It now reads that the site turned the browser
+away and that it stops there, as it did when the site showed a page. And in your space on a Team server it no longer
+hands you the browser for it, since you would be turned away from there too: it tells you that the site does not let the
+server in, and that it needs a ghost on your own computer. A captcha still comes to you, in both.
+
 **An answer closes its question, also when you type it while Claude is working, or when the question is old.** What
 waits on you kept questions you had already answered, and grew by dozens a day. A message sent while a turn runs was
 never held against them, and neither were the first of several you sent in a row; an answer to anything but the newest
