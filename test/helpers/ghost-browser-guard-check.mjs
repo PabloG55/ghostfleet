@@ -1286,7 +1286,7 @@ try {
            [[true, ['pay'], sentTo(), false], [true, ['send', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false]],
            [await pressShop('Transferir'), await pressShop('Enviar dinero'), await pressShop('Take out'), await pressShop('Done')]);
         is(`…with Spends money ${money ? 'on' : 'off'}: "Confirm $20" and "Confirmar $20.00", whose page then sends a token or a number alone, are held at the press, and nothing is sent`, Array(2).fill([true, ['pay'], sentTo(), false]),
-           [await pressShop('Confirm \\$20'), await pressShop('Confirmar \\$20')]);
+           [await pressShop('Confirm \\$20'), await pressShop('Confirmar \\$20\\.00')]);
       }
       await post('guard', { slug: HERON, switches: { money: true } });
       await tool('open', { url: `${BANK}/shop` });

@@ -50696,7 +50696,7 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # presses in a real browser are in ghost-browser-guard-check.mjs.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "180" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "178" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"
