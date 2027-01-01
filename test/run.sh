@@ -50685,12 +50685,13 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # pay (3) or money (3) out of the once-only list, the server's reason (1) or the card's list (1) without it. The screen's own and the browser's are in
 # ghost-screen-check.mjs and ghost-browser-guard-check.mjs, one row each red with an Always read there.
 #   AND THE GHOST'S OWN BROWSER (browserDecide `skip`): what goes through there and what pays, by the button, by where
-# a form or a write goes and by what it carries; off, each answer as it was. 12 of its 16 rows are red on the tree
-# before it; the 4 that are not say what stays: asked when off, word for word as before, an Always, and every refusal. The
+# a form or a write goes and by what it carries; off, each answer as it was. 23 of its 29 rows are red on the tree
+# before it; the 6 that are not say what stays: asked when off, word for word as before (3), an Always, and every refusal.
+# WORDS THAT SAY MONEY LEAVES, amounts with no currency and bodies nobody can read: 11 rows are red with only those missing. The
 # presses in a real browser are in ghost-browser-guard-check.mjs.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "64" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "77" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

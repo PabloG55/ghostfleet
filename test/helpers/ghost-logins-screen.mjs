@@ -237,8 +237,8 @@ try {
   const askBody = await ev(() => [...document.querySelectorAll('.modal[role=dialog]')].at(-1).textContent);
   is('turning it on asks first, in a sheet over the form, with the switch still off under it', [2, false],
      [ask?.n, await ev(() => document.getElementById('ghost-sw-browser').checked)]);
-  is('...saying it is its own browser, never on your screen unless shown, asks before a submit, a send, a payment or a delete, and signs in only with the sign-ins kept here',
-     [true, true, true], [askBody.includes(fill(en['ghosts.browser.body'], { name: 'Steady Heron' })), askBody.includes(fill(en['ghosts.browser.holds'], { name: 'Steady Heron' })),
+  is('...saying it is its own browser, never on your screen unless shown, asks before a submit, a send, a payment or a delete, but for a payment with Spending money off, and signs in only with the sign-ins kept here',
+     [true, true, true, true], [askBody.includes('It asks you first before it pays, unless you turned Spending money off.'), askBody.includes(fill(en['ghosts.browser.body'], { name: 'Steady Heron' })), askBody.includes(fill(en['ghosts.browser.holds'], { name: 'Steady Heron' })),
                           askBody.includes(en['ghosts.browser.kept'])]);
   await shot('settings-confirm');
   await click('.modal footer .btn', en['ghosts.browser.yes']);

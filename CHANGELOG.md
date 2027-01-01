@@ -10,7 +10,9 @@ the detail, and every entry here names the PR that carries the argument.
 were still asked at every new site, and at every press that sends a form, messages someone or deletes something. Those
 now go through, each with its line in the record. What pays always waits for you, with Spends money off as well, and
 not only when the button says Pay: "Continue" on a form that goes to a checkout waits, and so does a harmless button
-whose page then sends an order, which is stopped before it leaves. Your own rules still ask, and what was refused still is.
+whose page then sends an order or an amount, which is stopped before it leaves. Transfer, Withdraw, Renew, Book, Tip and
+Place bid wait too, in English and in Spanish; Transfer files and Renew session do not. When what a page sends cannot be
+read, the record says so. Your own rules still ask, and what was refused still is.
 A first sign-in goes through without teaching the ghost which page is the login: turn the switch off and you are asked
 at the next one. A ghost that has both switches on restarts once after the update, on the same chat, to learn it.
 

@@ -12,6 +12,7 @@ import './isolated.mjs';
 import { rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -37,6 +38,7 @@ const GG = await mod('lib/ghost-guard.mjs');
 const G = await mod('lib/ghosts.mjs');
 const M = await mod('lib/ghosts-model.mjs');
 const S = await mod('lib/ghost-screen.mjs');
+const GB = await mod('lib/ghost-browser.mjs');
 
 try {
   // ── a script a script host is handed, and what of it can be read ──────────────────────────────
@@ -156,14 +158,50 @@ try {
      [{ money: false }, { message: false, data: false, money: false, host: false }].map(switches => SPENDS.map(([r]) => /^asks .*pay/.test(web2(r, true, { switches })))));
   is('...and no Always covers it, for the press or for the site: it is Once or No', [['asks submit,pay', 'asks submit,pay'], [true, 0]],
      [[{ kind: 'browser', origin: SITE, action: 'submit' }, { kind: 'call', fp: GG.browserDecide(SPENDS[2][0], {}, {}).fp }].map(x => web2(SPENDS[2][0], true, given(x))), keeps(GG.browserDecide(SPENDS[2][0], {}, {}, { skip: true }))]);
-  is('on: a write whose tool does not say whether it carries money, or could not read it, is asked about', ['asks submit,pay,unknown', 'asks submit,pay,unknown'], [web2(wrote('Done', `${SITE}/notes`), true), web2(wrote('Done', `${SITE}/notes`, 'unread'), true)]);
+  is('on: a write whose tool does not say whether it carries money is asked about, and so is one whose body the browser did not give, such as a file, which says that', ['asks submit,pay,unknown', 'asks submit,pay,body'], [web2(wrote('Done', `${SITE}/notes`), true), web2(wrote('Done', `${SITE}/notes`, 'unread'), true)]);
   is('on: an address with money in it that only opens a page is not held as paying: a link, one on another site, an open, a GET form', ['allow', 'goes through, would ask open', 'goes through, would ask open', 'allow'],
      [web2(at2({ name: 'See all', role: 'link', tag: 'a', href: `${SITE}/orders` }), true), web2(at2({ name: 'See all', role: 'link', tag: 'a', href: 'https://new.acme-api.example/orders' }), true), web2(NEW, true), web2(form('Search', `${SITE}/orders`, 'get'), true)]);
   is('what a write says of money: its address, a word of its body, a card, an amount with its currency; and not a note, a sorted list, a payload or a repayment run together',
      [...Array(10).fill(true), ...Array(5).fill(false)],
      [[`${SITE}/v1/orders`, ''], [`${SITE}/a?do=place_order`, ''], [`${SITE}/graph`, '{"operationName":"PlaceOrder"}'], [`${SITE}/graph`, 'action=buy%20it&bad=%zz'], [`${SITE}/graph`, '{"cardNumber":"4"}'], [`${SITE}/graph`, '{"amount":5,"currency":"USD"}'],
        [`${SITE}/a`, 'accion=pagar'], ['https://checkout.acme-api.example/x', ''], [`${SITE}/createOrder`, ''], [`${SITE}/graph`, '{"subscriptions":[1]}'],
-       [`${SITE}/notes`, '{"text":"see you at ten"}'], [`${SITE}/graph`, '{"orderBy":"name","sort_order":1,"order":"asc"}'], [`${SITE}/graph`, '{"payload":{"amount":5}}'], [`${SITE}/border/1`, ''], [`${SITE}/notes`, '']].map(([u, b]) => GG.writePays ? GG.writePays(u, b) : null));
+       [`${SITE}/notes`, '{"text":"see you at ten"}'], [`${SITE}/graph`, '{"orderBy":"name","sort_order":1,"order":"asc"}'], [`${SITE}/graph`, '{"payload":{"n":5}}'], [`${SITE}/border/1`, ''], [`${SITE}/notes`, '']].map(([u, b]) => GG.writePays ? GG.writePays(u, b) : null));
+  // ── words that say money leaves, and what carries an amount ───────────────────────────────────
+  const OPS = `${SITE}/api/operations`, pressed = (names, skip, g = {}) => names.map(name => web2(at2({ name }), skip, g)), NONE = { money: false };
+  const LEAVE = ['Transfer', 'Send money', 'Wire money', 'Send $20', 'Withdraw', 'Withdrawal', 'Deposit', 'Top up', 'Add funds', 'Renew', 'Upgrade', 'Book', 'Confirm booking', 'Reserve', 'Tip $5', 'Place bid', 'Refund', 'Charge',
+    'Transferir', 'Transfiere', 'Enviar dinero', 'Retirar', 'Depositar', 'Depósito', 'Recargar', 'Renovar', 'Reservar', 'Dejar propina', 'Pujar', 'Ofertar', 'Reembolsar', 'Cobrar'];
+  const SENDS = { 'Send money': 1, 'Send $20': 1, 'Enviar dinero': 1 };
+  is('on: each word that says money leaves is held on a button with a neutral address, in English and in Spanish, with Spends money off too', Array(2).fill(LEAVE.map(n => [n, SENDS[n] ? 'asks send,pay' : 'asks pay'])),
+     [{}, { switches: NONE }].map(g => pressed(LEAVE, true, g).map((x, i) => [LEAVE[i], x])));
+  is('...and by the button that Enter presses, by a form\'s button, and with no Always that covers it', ['asks submit,pay', 'asks submit,pay', 'asks pay'],
+     [web2({ action: 'key', key: 'enter', url: `${SITE}/a`, origin: SITE, target: { role: 'textbox', tag: 'input', type: 'text', name: 'To', button: 'Transferir', form: { method: 'post', action: OPS } } }, true), web2(form('Withdraw', OPS), true, given({ kind: 'browser', origin: SITE, action: 'submit' })),
+       web2(at2({ name: 'Renew' }), true, given({ kind: 'call', fp: GG.browserDecide(at2({ name: 'Renew' }), {}, {}).fp }))]);
+  const OTHER = ['Facebook', 'Bookmark', 'Notebook', 'Tips', 'Transfer files', 'Transfer 3 files', 'Transfer ownership', 'Renew session', 'Price list', 'Deposit history', 'Reservations', 'Recargar página', 'Recarga la página', 'Retirar filtro', 'Renovar sesión', 'Historial de retiro'];
+  is('on: a name that only has one of them in it, or is of something else, goes through; on a form it says it would have asked', [OTHER.map(n => [n, 'allow']), OTHER.map(() => 'goes through, would ask submit')],
+     [pressed(OTHER, true).map((x, i) => [OTHER[i], x]), OTHER.map(n => web2(form(n, OPS), true))]);
+  is('...but not with a price in it, and not for one of them beside it', ['asks pay', 'asks pay', 'asks pay'], pressed(['Transfer files ($2)', 'Transfer project funds', 'Transfer files and withdraw'], true));
+  const TO = ['/withdraw', '/api/bookings', '/send-money', '/topUp', '/placeBid', '/renovar', '/settings/withdraw', '/token/transfer', '/renew?session=7', '/a?do=withdraw', '/api/operations?amount=20'];
+  is('on: a form or a write that goes to an address with one of them is held, with Spends money off too', Array(2).fill(TO.map(() => ['asks submit,pay', true])), [{}, { switches: NONE }].map(g => TO.map(p => [web2(form('Go on', SITE + p), true, g), GG.writePays?.(SITE + p, '') ?? null])));
+  const BESIDE = ['/session/renew', '/session/7/renew', '/renew-session', '/token/renew', '/login/renew', '/files/transfer', '/transferFiles', '/deposit/history', '/books/3', '/facebook'];
+  is('on: where the word beside it in the address says that it is of something else, it goes through: a session, a token, a login, files', Array(2).fill(BESIDE.map(() => 'goes through, would ask submit')),
+     [BESIDE.map(p => web2(form('Go on', SITE + p), true)), BESIDE.map(p => web2(wrote('Go on', SITE + p, GG.writePays?.(SITE + p, '{"n":1}')), true))]);
+  const AMOUNT = ['{"to":"ana","amount":"20.00"}', '{"totalAmount":5}', 'to=ana&unit_price=20', 'order%5Btotal%5D=20', '{"amount":{"value":"20"}}', '{"price":"$20"}', '{"monto":"1.000,50"}', '{"importe":"20 EUR"}', '{"valor":3}', 'totalamount=5', '{"items_total":"20.00"}', '{"d":"{\\"amount\\":\\"20\\"}"}',
+    '<r><amount>20</amount></r>', '--b\r\ncontent-disposition: form-data; name="amount"\r\n\r\n20\r\n--b--', '{"query":"mutation { move(amount: 20, to: 3) }"}', '[{"name":"amount","value":"20"}]'];
+  const COUNTED = ['{"count":3}', '{"quantity":2}', 'cantidad=4', '{"totalCount":5}', '{"total_pages":5}', '{"totalLoadTime":5}', '{"price_id":5}', '{"amount":""}', '{"amount":null,"n":5}', '{"price":"cheap"}', '{"text":"the amount is fine"}'];
+  is('a body with an amount under a name that means money says it, with no currency, however it is written; a count, a quantity, or such a name with no number does not', [AMOUNT.map(b => [b, true]), COUNTED.map(b => [b, false])],
+     [AMOUNT, COUNTED].map(l => l.map(b => [b, GG.writePays?.(OPS, b) ?? null])));
+  // What the engine says of a write (moneyIn), and what comes of it.
+  const sentWith = (bytes, headers = {}) => ({ method: 'POST', url: OPS, ...(GB.moneyIn?.({ url: OPS, headers, hasPostData: true, postDataEntries: [bytes === null ? {} : { bytes: Buffer.from(bytes).toString('base64') }] }) ?? {}) });
+  const PACKED = zlib.gzipSync('{"n":1,"note":"see you at ten"}'), after = (sent, g = {}) => web2(at2({ name: 'Done' }, { sent }), true, g);
+  const BODIES = [[PACKED, { 'Content-Encoding': 'gzip' }], [PACKED], [[8, 1, 18, 3, 97, 110, 97]], ['{"n":1}'], ['{"amount":"20.00"}'], [[0, 1, ...Buffer.from(' PlaceOrder ')]], [null]];
+  is('on: a write whose body is compressed or binary goes through, saying it could not be read; one that can be read says nothing of it; one that says money is held, and so is one not given', ['goes through, would ask submit,body', 'goes through, would ask submit,body', 'goes through, would ask submit,body', 'goes through, would ask submit', 'asks submit,pay', 'asks submit,pay', 'asks submit,pay,body'],
+     BODIES.map(([b, h]) => after(sentWith(b, h))));
+  is('...with an Always for the site, and with every switch off, too', ['goes through, would ask submit,body', 'goes through, would ask body'], [given({ kind: 'browser', origin: SITE, action: 'submit' }), { switches: { message: false, data: false, money: false, host: false } }].map(g => after(sentWith(PACKED), g)));
+  // Off, and the answers are the default branch's: a button with one of these words asks only for what it sends.
+  const asWas = (n) => (SENDS[n] ? 'asks send' : 'allow');
+  is('off: each of these words, names and addresses is decided as before there was this, and a body that cannot be read too', [LEAVE.map(asWas), OTHER.map(() => 'allow'), Array(TO.length + BESIDE.length).fill('asks submit'), BODIES.map(() => 'asks submit'), LEAVE.map(() => 'allow')],
+     [pressed(LEAVE, false), pressed(OTHER, false), [...TO, ...BESIDE].map(p => web2(form('Go on', SITE + p), false)), BODIES.map(([b, h]) => web2(at2({ name: 'Done' }, { sent: sentWith(b, h) }), false)), pressed(LEAVE, false, { switches: { message: false } })]);
+  is('...and on the screen none of them pays, as before', [], [...LEAVE, ...OTHER].filter(n => GG.screenPays(n)));
   // Off, and the answers are the ones there were: the words here were read from the tree before this.
   const ALWAYS = given({ kind: 'browser', origin: SITE, action: 'submit' }, { kind: 'browser', origin: 'https://new.acme-api.example', action: 'open' });
   const OFFS = [...GO.map(([r]) => r), ...SPENDS.map(([r]) => r)];
@@ -185,6 +223,7 @@ try {
   const FK = 'k'.repeat(32), facts = { key: FK, passwords: 1, newPassword: false, typedPassword: false, typedAny: false };
   const signs = (action) => ({ ...form('Sign in', action), signin: 's1', filled: true, signinForm: facts });
   const first = (action, skip) => GG.browserDecide(signs(action), {}, { ...KEY, now: 100, filled: [{ signin: 's1', origin: SITE, what: 'password', at: 99, form: facts }] }, { skip });
+  is('...and a sign-in\'s password is not let through as one where the button says that money leaves', 'asks submit,pay', said(GG.browserDecide({ ...signs(`${SITE}/login`), target: { ...signs(`${SITE}/login`).target, name: 'Transferir' } }, {}, { ...KEY, logins: { s1: '/login' }, now: 100, filled: [{ signin: 's1', origin: SITE, what: 'password', at: 99, form: facts }] }, { skip: true })));
   is('a sign-in\'s first submit goes through with it on, saying whose fill it spends, asks with it off, and asks with it on where its form pays', [['goes through, would ask login', 's1'], ['asks login', null], ['asks login', null]],
      [[`${SITE}/login`, true], [`${SITE}/login`, false], [`${SITE}/checkout/login`, true]].map(([u, skip]) => { const d = first(u, skip); return [said(d), d.spent ?? null]; }));
 
@@ -300,6 +339,12 @@ try {
        [Array(4).fill(['allow', 'skip', true]), ['Open new.acme-api.example (a new site)', 'Click "save" on desk.acme-api.example (sends a form)', 'Click "delete" on desk.acme-api.example (deletes something)', 'Click a button with no name on desk.acme-api.example (can\'t be checked first)']
          .map(x => ['ghost_skip_ran', `went through under Skip permissions: ${x}`])],
        [went.map(r => [r.verdict, r.by, r.each]), audits.slice(n3).map(r => [r.verb, r.output])]);
+    const n5 = audits.length, done = (more) => ({ ...on('Done'), sent: { method: 'POST', url: `${AT}/api/operations`, ...more } });
+    await ask(done({ money: false, unread: true }));
+    const file = await ask(done({ money: 'unread' }));
+    is('on: the record says that a body could not be read, and so does the question about one the browser did not give', [['ghost_skip_ran', 'went through under Skip permissions: Click "done" on desk.acme-api.example, which sends a POST to desk.acme-api.example/api/operations (sends a form, what it sends could not be read)'], 'hold', true, [true, true]],
+       [[audits[n5].verb, audits[n5].output], file.verdict, /what it sends could not be read/.test(file.reason || ''), ['en', 'es'].map(l => /"ghosts\.why\.body": "[^"]+"/.test(fs.readFileSync(path.join(SRC, `web/ui/words/${l}.js`), 'utf8')))]);
+    await noToAll();
     await sv('guard', { slug: SG, switches: { money: false } });
     const offMoney = (await listed()).switches?.money, n4 = audits.length;
     const pays = [];

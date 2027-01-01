@@ -450,16 +450,26 @@ owner's rules and Always:
   before, and the owner's own rules still hold. **What pays is always held**, with the Spends money switch
   off too, and Once or No is the answer. It is paying when:
   - the control's words say it, or those of the button Enter presses, as with the switch off;
+  - those words say that money leaves: transfer, send or wire money, withdraw, deposit, top up, add funds, renew,
+    upgrade, book, reserve, tip, bid, refund, charge; transferir, enviar dinero, retirar, depositar, recargar,
+    renovar, reservar, propina, pujar, ofertar, reembolsar, cobrar; and their usual forms. Whole words only, and
+    the word after can make one the name of another thing: "Transfer files", "Renew session", "Deposit history",
+    "Recargar página" and "Retirar filtro" go through, and so do "Notebook" and "Reservations". "Recargar" alone
+    asks. This list (`LEAVES`) is read only with the switch on;
   - its form posts to an address that says money: in its host (`pay.`, `payments.`, `checkout.`, `billing.`),
-    its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query;
+    its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query, or by a word of that list (`/withdraw`), unless
+    the word beside it says that it is of something else (`/session/renew`, `/files/transfer`);
   - a write the page sends after the press says it, by its address or its body: a word for it (`placeOrder`,
-    `payment`, `subscribe`), a card's number, or an amount with a currency. The engine reads the body and tells
-    the server only whether it says money (`sent.money`), never what it says. A body the browser does not
-    give, and a tool from before this that says nothing of it, count as paying.
+    `payment`, `subscribe`), a card's number, or an amount: a number under a name that means money (`amount`,
+    `totalAmount`, `unit_price`, `monto`, `importe`, `valor`), with a currency or without. A count or a quantity
+    is none. The engine reads the body and tells the server only whether it says money (`sent.money`), never
+    what it says. A body the browser does not give, such as a file, is held, and the question says that what it
+    sends could not be read. So is one from a tool from before this, which says nothing of it.
   Words for sorting (`orderBy`) do not count. A GET pays for nothing, whether a link, an address opened or a
   form: a link to `/orders` is only a page. In doubt it asks, so a message that talks of an order is asked
-  about. **What it cannot see** is a payment whose button, address and body say nothing of it, or whose body
-  is compressed or in a binary form.
+  about. **What it cannot see** is a payment whose button, address and body say nothing of it. A body that is
+  compressed or binary goes through when nothing else says money, and its `ghost_skip_ran` row says that what it
+  sends could not be read (`sent.unread`).
   With it on, a yes is for one press or one write, never for all that the press sends (`each` in the
   answer): a page's analytics may leave first and the order second, so every write is asked about.
   With it off, nothing here is different.
@@ -655,7 +665,7 @@ owner's rules and Always:
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen. A press that pays gets none and reads none (`pay`, in `ONCE_ONLY`): it is asked about
-  every time, unless Spends money is off.
+  every time, unless Spends money is off; with Skip permissions on, then too.
 - **`password` / `code` into a frame whose origin is not the sign-in's own** is denied, not held.
   A password is never typed into another site.
 - **`password` goes only into a password field, and `code` only into a field that reads as one**:
