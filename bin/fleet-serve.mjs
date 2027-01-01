@@ -4347,8 +4347,11 @@ function keep(k, e, answered) {
 function askBeside(peer, who, pathq, timeout, shape) {
   const k = [peer.id, who, pathq].join('\0'), taps = peerTaps.get(peer.id), back = peerBack.get(peer.id), access = accessOf(who);
   const out = peerOut.get(k);
-  if (out && out.taps === taps && out.back === back && out.access === access) return { run: out.run, shared: true };
-  const q = { taps, back, access }, began = Date.now();
+  const began = Date.now();
+  // Out for longer than it may be by the clock is this computer having slept itself, its timers with it: what
+  // it was waiting for then is not coming.
+  if (out && out.taps === taps && out.back === back && out.access === access && began >= out.began && began - out.began <= timeout) return { run: out.run, shared: true };
+  const q = { taps, back, access, began };
   q.run = callPeer(peer, { pathq, onBehalf: who === LOCAL_WHO ? 'localhost' : who, timeout }, { fan: true, beside: true }).then((r) => {
     try { came(r); } catch (e) { log(`peer ${peer.label}: its answer to ${routeOf(pathq)} is not kept: ${e.message}`); }
     return r;

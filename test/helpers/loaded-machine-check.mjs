@@ -239,7 +239,8 @@ r = await get('/api/projects');
 is('three machines there, then one too slow for its list: it is still there, and so are its projects', 'true true true, true true', `${before}, ${online(r, 'slow')} ${has(r, 'acme-web@slow')}`);
 is('...and one that refuses the connection is gone in the same answer', false, online(r, 'off'));
 let hosts = r, goneAt = 0;
-for (let i = 0; i < 100 && !goneAt; i++) { hosts = await get('/api/pairs'); if (online(hosts, 'asleep') === false) goneAt = Date.now(); else await sleep(100); }
+// Looked for as long as the row below allows: the list is back long before its question runs out of time.
+while (!goneAt && Date.now() - heldAt < 14500) { hosts = await get('/api/pairs'); if (online(hosts, 'asleep') === false) goneAt = Date.now(); else await sleep(100); }
 is('one that answers nothing at all is gone a few seconds after the list ran out of time on it', 'yes', goneAt && goneAt - heldAt < 14500 ? 'yes' : `no: ${goneAt ? goneAt - heldAt : 'never'}`);
 is('...with the slow one, asked the same question by then, still there', true, online(hosts, 'slow'));
 is('...which was one cheap question, not its list again', '1 yes', `${slow.asked('/api/projects')} ${slow.asked('/healthz') >= 1 ? 'yes' : 'no'}`);
@@ -294,11 +295,12 @@ const KINDS = {
 const timed = async (kind, c = phone) => { const at = Date.now(), x = await c.api(base, 'GET', KINDS[kind][0]).catch(e => ({ status: 0, json: null, text: e.message })); return { kind, at, ms: Date.now() - at, status: x.status, json: x.json || {} }; };
 const each = (f) => Promise.all(Object.keys(KINDS).map(f));
 // For so long, every kind at once. A kind is asked again when its period is over, as usePoll does.
-async function poll(ms, kinds = Object.keys(KINDS)) {
+// `from`: the kinds whose first read is later than the rest, by so many ms.
+async function poll(ms, from = {}) {
   const end = Date.now() + ms, got = {};
-  await Promise.all(kinds.map(async (kind) => {
+  await Promise.all(Object.keys(KINDS).map(async (kind) => {
     got[kind] = [];
-    for (let next = Date.now(); next < end; next = Math.max(next + KINDS[kind][1], Date.now())) { await sleep(next - Date.now()); got[kind].push(await timed(kind)); }
+    for (let next = Date.now() + (from[kind] || 0); next < end; next = Math.max(next + KINDS[kind][1], Date.now())) { await sleep(next - Date.now()); got[kind].push(await timed(kind)); }
   }));
   return got;
 }
@@ -333,7 +335,9 @@ if (HALF === 'asleep') {
   const t0 = Date.now();
   asleep.hold = () => (Date.now() - t0) % 60000 >= 10000;
   pairs([asleep]);
-  const got = await poll(125000);
+  // The accounts are read every 45 s: from the start that is never just after it fell asleep, which is when a
+  // read can still be held up by it.
+  const got = await poll(125000, { usage: 12000 });
   // It is up at 0, 60 and 120 s: a comeback is two of those, and the first is the first read.
   for (const [kind, xs] of Object.entries(got)) {
     const by = [0, 1, 2].map(i => xs.filter(x => Math.floor((x.at - t0) / 60000) === i && over(x) >= 1000).length);
@@ -348,8 +352,11 @@ if (HALF === 'asleep') {
   const all = Object.values(got).flat();
   is('...no read is held up for it', 'none', all.filter(x => over(x) >= (x === got[x.kind][0] ? 2200 : 1000)).map(x => `${x.kind} ${over(x)} ms`).join() || 'none');
   is('...and none says it is offline or away', 'none', all.filter(x => offline(x, 'slow')).map(x => x.kind).join() || 'none');
-  const two = slow.times.filter(x => x.p === '/api/waiting').map(x => x.at);
-  is('...nor sends it a question while the same one is out', 'yes', two.slice(1).every((x, i) => x - two[i] >= 2900) ? 'yes' : 'no');
+  await sleep(4000);                             // whatever was out is in
+  const n = slow.asked('/api/waiting'), one = timed('waiting');
+  await sleep(1200);
+  await Promise.all([one, timed('waiting')]);
+  is('...nor is it sent a question while the same one is out', 1, slow.asked('/api/waiting') - n);
 
   // Nothing kept and never asked: the first list of all waits long enough for one that is merely not quick.
   off.delay = 1500;
@@ -390,6 +397,7 @@ if (HALF === 'asleep') {
 
   // The same name, let in again: its record here is another one.
   cli('revoke', 'tablet');
+  await sleep(2100);                             // a session from the second of the revoke, or before it, is not good
   tablet = await enroll('tablet', '--add');
   is('a client taken out and let in again is shown nothing from before', '200:neither 200:neither 200:neither', await sees(tablet));
   // Narrowed on the other machine, which says so with its next answer.
