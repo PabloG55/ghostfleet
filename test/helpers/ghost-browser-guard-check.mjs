@@ -1261,7 +1261,7 @@ try {
       await settle();
       const skipping = (on) => fs.writeFileSync(path.join(GH, G.COMPUTER_FILE), JSON.stringify(on ? { [HERON]: { created: HERON_AT, at: 1, by: 'local', skip: { at: 1, by: 'local' } } } : {}));
       const wentBy = (from) => audit().slice(from).filter(r => r.verb === 'ghost_skip_ran' && r.subject === HERON).length;
-      const arrived = () => ['/shop/note', '/shop/seen', '/shop/graph', '/checkout/pay', '/api/orders'].map(posts);
+      const arrived = () => ['/shop/note', '/shop/seen', '/shop/graph', '/checkout/pay', '/v1/orders'].map(posts);
       const since = (a) => arrived().map((n, i) => n - a[i]);
       const pressShop = async (name) => {
         await tool('open', { url: `${BANK}/shop` });
@@ -1277,7 +1277,7 @@ try {
          [await pressShop('Save'), await pressShop('Keep')]);
       for (const money of [true, false]) {
         await post('guard', { slug: HERON, switches: { money } });
-        is(`…with Spends money ${money ? 'on' : 'off'}: "Continue" to /checkout/pay and "Confirm" to /api/orders are held as paying before the press`, [[true, ['submit', 'pay'], [0, 0, 0, 0, 0]], [true, ['submit', 'pay'], [0, 0, 0, 0, 0]]],
+        is(`…with Spends money ${money ? 'on' : 'off'}: "Continue" to /checkout/pay and "Confirm" to /v1/orders are held as paying before the press`, [[true, ['submit', 'pay'], [0, 0, 0, 0, 0]], [true, ['submit', 'pay'], [0, 0, 0, 0, 0]]],
            [(await pressShop('Continue')).slice(0, 3), (await pressShop('Confirm')).slice(0, 3)]);
         is(`…with Spends money ${money ? 'on' : 'off'}: an order sent after two harmless writes of the same press, and one that only its body names, are stopped before they leave; the harmless ones arrive`, [[true, ['submit', 'pay'], [0, 2, 0, 0, 0], true], [true, ['submit', 'pay'], [0, 0, 0, 0, 0], false]],
            [await pressShop('Go on'), await pressShop('Finish')]);

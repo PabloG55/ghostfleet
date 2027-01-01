@@ -50007,7 +50007,10 @@ fi
 # Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
 # 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
 #   And a sign-in in a window that closes itself, from beginning to end.
-# 108 rows with no browser here (the engine's are one skip), 159 with.
+#   SKIP PERMISSIONS, on the stub's /shop: what is no payment goes and has its row; an order after two harmless writes of
+# the same press, and one only its body names, are stopped before they leave, with Spends money off too; and a first
+# sign-in teaches no login page. Every row of it is red on the tree before.
+# 108 rows with no browser here (the engine's are one skip), 166 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
@@ -50681,9 +50684,13 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # pay not looked for (3), money left out where a rule of the owner's holds it too (1), an Always there to keep (1),
 # pay (3) or money (3) out of the once-only list, the server's reason (1) or the card's list (1) without it. The screen's own and the browser's are in
 # ghost-screen-check.mjs and ghost-browser-guard-check.mjs, one row each red with an Always read there.
+#   AND THE GHOST'S OWN BROWSER (browserDecide `skip`): what goes through there and what pays, by the button, by where
+# a form or a write goes and by what it carries; off, each answer as it was. 13 of its 16 rows are red on the tree
+# before it; the 3 that are not say what stays: asked when off, word for word as before, and every refusal. The
+# presses in a real browser are in ghost-browser-guard-check.mjs.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "48" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "64" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"
