@@ -32448,7 +32448,7 @@ if command -v node >/dev/null 2>&1; then
   wait "${PWC_KIDS[@]}"
   is "the four parts ran"             "0 0 0 0" "$(cat "$PWC/asleep.rc" "$PWC/waking.rc" "$PWC/late.rc" "$PWC/kept.rc" | tr '\n' ' ' | sed 's/ $//')"
   is "...without complaining"         ""  "$(cat "$PWC"/*.err | head -2 | tr '\n' ' ' | sed 's/ *$//')"
-  is "...and produced their checks"   "20 8 13 8" "$(for part in asleep waking late kept; do grep -c "$US" "$PWC/$part" || true; done | tr '\n' ' ' | sed 's/ $//')"
+  is "...and produced their checks"   "20 8 14 8" "$(for part in asleep waking late kept; do grep -c "$US" "$PWC/$part" || true; done | tr '\n' ' ' | sed 's/ $//')"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

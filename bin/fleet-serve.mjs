@@ -4306,6 +4306,7 @@ const SELDOM_MS = 60000;
 const peerKept = new Map();         // pairing id \0 client \0 path -> { id, who, access, pathq, at, r }
 const peerOut = new Map();          // the same -> the question that is out
 const peerLong = new Map();         // pairing id \0 route -> { heard, at }: the one long wait, and when it was given
+const peerTook = new Map();         // pairing id \0 route -> how long its last answer to it took, ms
 const peerRead = new Map();         // as peerKept -> when a READ_SELDOM list was last read
 const peerTaps = new Map();         // pairing id -> how many times something was answered there from here
 const routeOf = (pathq) => pathq.split('?')[0];
@@ -4358,6 +4359,7 @@ function askBeside(peer, who, pathq, timeout, shape) {
   });
   const came = (r) => {
     if (peerOut.get(k) === q) peerOut.delete(k);
+    if (r.status) peerTook.set(`${peer.id}\0${routeOf(pathq)}`, Date.now() - began);
     if (!r.status || peerTaps.get(peer.id) !== taps || access === null || accessOf(who) !== access || !peers().peers.some(x => x.id === peer.id)) return;
     const e = { id: peer.id, who, access, pathq, at: Date.now(), r: { status: r.status, json: shape && r.status === 200 ? shape(r.json, peer) : r.json } };
     keep(k, e, !peerAway(peer));
@@ -4372,6 +4374,10 @@ function askBeside(peer, who, pathq, timeout, shape) {
 }
 // One machine's part of one read: { r, kept }. `r` is its answer, what is kept of it, or why there is neither:
 // then `kept` is what the two lists that are good for longer go by.
+//   `r.late`: the wait ran out and that says nothing yet, for a list that puts a silence into words (Reviews).
+// Within the wait, one that takes 3 s and one that fell asleep are the same silence. What tells them apart is
+// how long the machine took for this read the last time: one never timed, or that took half the wait or more,
+// is late. One that was quick and now is not did not answer, and neither did one that let its whole limit go by.
 async function askShortly(peer, who, pathq, timeout, shape) {
   const k = [peer.id, who, pathq].join('\0');
   if (READ_SELDOM.has(pathq)) peerRead.set(k, Date.now());
@@ -4393,7 +4399,8 @@ async function askShortly(peer, who, pathq, timeout, shape) {
     ms = Math.min(PEER_WAIT_FIRST_MS, Math.max(ms, (peerLong.get(kind)?.at ?? 0) + PEER_WAIT_FIRST_MS - began));
   }
   let t;
-  const late = new Promise((done) => { t = setTimeout(() => done({ status: 0, error: `no answer in ${ms}ms` }), ms); });
+  const took = peerTook.get(`${peer.id}\0${routeOf(pathq)}`) ?? Infinity;
+  const late = new Promise((done) => { t = setTimeout(() => done({ status: 0, error: `no answer in ${ms}ms`, late: !peerAway(peer) && took >= ms / 2 }), ms); });
   try { return say(await Promise.race([run, late])); } finally { clearTimeout(t); }
 }
 // SOMETHING THAT WAITED ON THAT MACHINE MAY HAVE BEEN ANSWERED. Called before the call and after it, since a list
@@ -4421,7 +4428,7 @@ function peerTapped(peer, body) {
 function peerForgotten(peer) {
   peerLive.delete(peer.key); peerLooked.delete(peer.key);
   clearTimeout(peerLookNext.get(peer.key)); peerLookNext.delete(peer.key);
-  for (const m of [peerRests, peerLong, peerRead]) for (const k of [...m.keys()]) if (k.startsWith(`${peer.key}\0`) || k.startsWith(`${peer.id}\0`)) m.delete(k);
+  for (const m of [peerRests, peerLong, peerRead, peerTook]) for (const k of [...m.keys()]) if (k.startsWith(`${peer.key}\0`) || k.startsWith(`${peer.id}\0`)) m.delete(k);
   keptSweep();
 }
 // `patient`: the push watch. It waits for each machine's whole limit and is given nothing kept.

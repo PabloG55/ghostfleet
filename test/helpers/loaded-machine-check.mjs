@@ -312,7 +312,8 @@ for (let i = 0; i < 3; i++) for (const x of await each(k => timed(k))) alone[x.k
 const over = (x) => x.ms - alone[x.kind];
 const long = (xs, ms) => xs.filter(x => x.status !== 200 || over(x) >= ms).map(x => `${x.status} ${over(x)} ms`).join(', ') || 'none';
 const list = (v) => (Array.isArray(v) ? v : []);
-const offline = (x, k) => list(x.json.hosts).some(h => h.key === k && h.online === false) || list(x.json.away).some(h => h.key === k) || list(x.json.machines).some(m => m.key === k && m.state === 'away');
+// `missing` is how Reviews says it: a line that the machine did not answer.
+const offline = (x, k) => list(x.json.missing).some(m => m.host_key === k) || list(x.json.hosts).some(h => h.key === k && h.online === false) || list(x.json.away).some(h => h.key === k) || list(x.json.machines).some(m => m.key === k && m.state === 'away');
 
 if (HALF === 'asleep') {
   asleep.hold = () => true;
@@ -322,7 +323,7 @@ if (HALF === 'asleep') {
     is(`${kind}, with a paired machine that takes connections and never answers: the first read is there in 2.2 s`, 'none', long(xs.slice(0, 1), 2200));
     is(`...and each after it in under 1 s, over a minute (${xs.length > 1 ? 'asked again' : 'NEVER asked again'})`, 'none', long(xs.slice(1), 1000));
   }
-  is('...it is shown as away, and named so in the queue and on the status page', 'true true true', ['projects', 'waiting', 'status'].map(k => offline(got[k].at(-1), 'asleep')).join(' '));
+  is('...it is shown as away, and named so in the queue, on the status page and in Reviews', 'true true true true', ['projects', 'waiting', 'status', 'reviews'].map(k => offline(got[k].at(-1), 'asleep')).join(' '));
   const looks = () => asleep.times.filter(x => x.p === '/healthz').map(x => x.at);
   const gaps = looks().slice(1).map((x, i) => x - looks()[i]);
   is('...it is looked at while it is away, and at most once in ten seconds', 'yes', gaps.length >= 3 && Math.min(...gaps) >= 9900 ? 'yes' : `no: ${gaps}`);
@@ -358,6 +359,11 @@ if (HALF === 'asleep') {
   await sleep(1200);
   await Promise.all([one, timed('waiting')]);
   is('...nor is it sent a question while the same one is out', 1, slow.asked('/api/waiting') - n);
+
+  // A tap takes away what was kept of its reviews, so the next read has nothing to show and does not wait 3 s.
+  const tap = await phone.verb(base, 'fleet_send', { project: 'acme-web@slow', session: 'master', prompt: 'yes' });
+  const after = await timed('reviews');
+  is('...and after a tap its reviews are late once more, and Reviews does not say it did not answer', '200 late not named', `${tap.status} ${KINDS.reviews[2](after.json, 'slow') ? 'there' : 'late'} ${offline(after, 'slow') ? 'named' : 'not named'}`);
 
   // Nothing kept and never asked: the first list of all waits long enough for one that is merely not quick.
   off.delay = 1500;
