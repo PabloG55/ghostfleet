@@ -97,8 +97,9 @@
 //                  "Confirm" one to /v1/orders; "Go on" sends two looks (/shop/seen) and then an order to
 //                  /v1/orders; "Finish" sends an order that only its body names (/shop/graph); "Keep" two looks
 //                  at once. "Transferir", "Enviar dinero" and "Done" send an amount to /v1/operations, whose address says
-//                  nothing; "Take out" posts a form to /withdraw; "Pack" sends a compressed body and "Attach" a file to
-//                  /shop/blob. Each is answered 204, and seen() says which arrived
+//                  nothing; "Take out" posts a form to /withdraw; "Pack" sends a compressed body and "Attach" a stream
+//                  to /shop/blob: Chrome gives none of its bytes, as of a file from the disk in a form, which no page can
+//                  pick by itself. Each is answered 204, and seen() says which arrived
 //   /gone?way=     "Put away" POSTs to /transfer-do, ?late= ms after, and what sent it is gone at once, or ?shut= ms
 //                  after: its own window ("Another window" opens the page again in one) closes itself (self); a frame
 //                  of the other site is taken out of the page (frame); a worker is ended (worker); the page goes to
@@ -418,7 +419,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
           document.getElementById('ok').onclick = async () => { await Promise.all([post('/shop/seen', 'one'), post('/shop/seen', 'two')]); say('kept'); };
           for (const b of document.querySelectorAll('.op')) b.onclick = async () => say('sent ' + await post('/v1/operations', JSON.stringify({ to: 'ana', amount: '20.00' })));
           document.getElementById('zip').onclick = async () => { const z = new Blob(['{"n":1}']).stream().pipeThrough(new CompressionStream('gzip')); say('sent ' + await post('/shop/blob', await new Response(z).arrayBuffer())); };
-          document.getElementById('file').onclick = async () => say('sent ' + await post('/shop/blob', new File(['{"n":1}'], 'n.json')));</script>`));
+          document.getElementById('file').onclick = async () => say('sent ' + await fetch('/shop/blob', { method: 'POST', duplex: 'half', body: new Blob(['{"n":1}']).stream() }).then(() => 1, () => 0));</script>`));
     }
     if (/^\/(shop\/(note|seen|graph|blob)|checkout\/pay|withdraw|v1\/(orders|operations))$/.test(u.pathname) && req.method === 'POST') return body0().then(() => { res.writeHead(204); res.end(); });
     if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));

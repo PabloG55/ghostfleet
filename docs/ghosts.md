@@ -484,7 +484,7 @@ not only a button that says Pay. One that says money leaves waits too (Transfer,
 "Continue" on a form that posts to `/checkout/pay` is paying, and so is a
 button with harmless words whose page then sends an order, or an amount under a
 name that means money, which is stopped before it leaves. What is sent in a form nobody can read, compressed or
-binary, goes through, and its row in the record says so; a file is held, and the question says so. Opening an
+binary, goes through, and its row in the record says so; a form with a file in it is held, and the question says so. Opening an
 address with such a word in it (a link to `/orders`) pays for nothing and is not held for it. In doubt it asks.
 [The browser's page](ghosts/browser.md) has the exact words. A sign-in's first submit goes through too, and
 teaches no login page: with the switch off again, the owner is asked at the first one as before.

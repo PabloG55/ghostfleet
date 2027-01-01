@@ -1288,7 +1288,7 @@ try {
       }
       await post('guard', { slug: HERON, switches: { money: true } });
       const nZ = audit().length, zip = await pressShop('Pack'), zipRow = audit().slice(nZ).some(r => r.verb === 'ghost_skip_ran' && /what it sends could not be read/.test(JSON.stringify(r)));
-      is('…a compressed body goes, and its row says that it could not be read; a file, which the browser does not give, is stopped, and the question says so', [[false, null, sentTo({ 7: 1 }), true], true, [true, ['submit', 'pay', 'body'], sentTo(), false]], [zip, zipRow, await pressShop('Attach')]);
+      is('…a compressed body goes, and its row says that it could not be read; a stream, which the browser does not give, is stopped, and the question says so', [[false, null, sentTo({ 7: 1 }), true], true, [true, ['submit', 'pay', 'body'], sentTo(), false]], [zip, zipRow, await pressShop('Attach')]);
       await tool('open', { url: `${BANK}/shop` });
       await tool('click', { ref: await fresh(/button "Go on"/) });
       await post('hold-answer', { slug: HERON, id: (await waiting())?.id, answer: 'once' });

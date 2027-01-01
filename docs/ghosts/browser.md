@@ -463,7 +463,7 @@ owner's rules and Always:
     `payment`, `subscribe`), a card's number, or an amount: a number under a name that means money (`amount`,
     `totalAmount`, `unit_price`, `monto`, `importe`, `valor`), with a currency or without. A count or a quantity
     is none. The engine reads the body and tells the server only whether it says money (`sent.money`), never
-    what it says. A body the browser does not give, such as a file, is held, and the question says that what it
+    what it says. A body the browser does not give whole, such as a form with a file in it or a stream, is held, and the question says that what it
     sends could not be read. So is one from a tool from before this, which says nothing of it.
   Words for sorting (`orderBy`) do not count. A GET pays for nothing, whether a link, an address opened or a
   form: a link to `/orders` is only a page. In doubt it asks, so a message that talks of an order is asked

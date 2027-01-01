@@ -50009,8 +50009,9 @@ fi
 #   And a sign-in in a window that closes itself, from beginning to end.
 #   SKIP PERMISSIONS, on the stub's /shop: what is no payment goes and has its row; an order after two harmless writes of
 # the same press, and one only its body names, are stopped before they leave, with Spends money off too; and a first
-# sign-in teaches no login page. 6 of its 7 rows are red on the tree before; the Once is not.
-# 108 rows with no browser here (the engine's are one skip), 166 with.
+# sign-in teaches no login page. 9 of its 10 rows are red on the tree before; the Once is not.
+# Words that say money leaves, an amount with no currency and a body nobody can read are 3 of them, red with only those missing.
+# 108 rows with no browser here (the engine's are one skip), 169 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
