@@ -101,7 +101,7 @@
 //                  (fetch, if not said), a beacon, or fetchLater (later)
 //   /window        a sign-in in a window: "Sign in with a window" opens /login in one of its own, and /inside, once
 //                  there, sends its analytics (POST /collect), tells this page, and closes itself
-//   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story
+//   /fields, /choices, /quote, /denied, /busy-site, /human, /denied-story, /nobody
 //                  the shapes of the forms people fill: test/helpers/stub-forms.mjs says what each is
 //   /apply/…, /hard
 //                  a long application whose session ends, and fields that do not take text the plain way:
