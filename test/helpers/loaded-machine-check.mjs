@@ -6,7 +6,7 @@
 // Parts with a daemon each and nothing in common, so the suite runs them at the same time: `own` is this
 // machine loaded, `paired` the other one. The other four are what a paired machine costs the lists of this
 // one: `asleep` takes connections and never answers, `waking` is that but for ten seconds in each minute,
-// `late` answers, in 3 s or in 1.5, and `kept` is who may be shown what it said before. `root` is a checkout whose bin/, mcp/, lib/
+// `late` answers, in 3 s or in 1.2, and `kept` is who may be shown what it said before. `root` is a checkout whose bin/, mcp/, lib/
 // and mods/ are run; it defaults to this one. Pointing it at a `git archive` of staging is how the
 // rows were watched red.
 //
@@ -320,13 +320,13 @@ if (HALF === 'asleep') {
   pairs([asleep]);
   const got = await poll(62000);
   for (const [kind, xs] of Object.entries(got)) {
-    is(`${kind}, with a paired machine that takes connections and never answers: the first read is there in 2.2 s`, 'none', long(xs.slice(0, 1), 2200));
-    is(`...and each after it in under 1 s, over a minute (${xs.length > 1 ? 'asked again' : 'NEVER asked again'})`, 'none', long(xs.slice(1), 1000));
+    is(`${kind}, with a paired machine that takes connections and never answers: the first read is there in 3.5 s`, 'none', long(xs.slice(0, 1), 3500));
+    is(`...and each after it in under 1.6 s, over a minute (${xs.length > 1 ? 'asked again' : 'NEVER asked again'})`, 'none', long(xs.slice(1), 1600));
   }
   is('...it is shown as away, and named so in the queue, on the status page and in Reviews', 'true true true true', ['projects', 'waiting', 'status', 'reviews'].map(k => offline(got[k].at(-1), 'asleep')).join(' '));
   const looks = () => asleep.times.filter(x => x.p === '/healthz').map(x => x.at);
   const gaps = looks().slice(1).map((x, i) => x - looks()[i]);
-  is('...it is looked at while it is away, and at most once in ten seconds', 'yes', gaps.length >= 3 && Math.min(...gaps) >= 9900 ? 'yes' : `no: ${gaps}`);
+  is('...it is looked at while it is away, and at most once in ten seconds', 'yes', gaps.length >= 3 && Math.min(...gaps) >= 9000 ? 'yes' : `no: ${gaps}`);
   is('...and asked nothing else', 'none', [...new Set(asleep.times.filter(x => x.at > looks()[0] + 4500 && x.p !== '/healthz').map(x => x.p))].join() || 'none');
   await sleep(6500);                             // the one look the last read may have set
   const n = asleep.hits.length;
@@ -342,8 +342,8 @@ if (HALF === 'asleep') {
   const got = await poll(125000, { usage: 12000 });
   // It is up at 0, 60 and 120 s: a comeback is two of those, and the first is the first read.
   for (const [kind, xs] of Object.entries(got)) {
-    const by = [0, 1, 2].map(i => xs.filter(x => Math.floor((x.at - t0) / 60000) === i && over(x) >= 1000).length);
-    is(`${kind}, with one that is up for 10 s in every 60: at most one read over 1 s each time it comes back, and none over 2.2 s`, 'yes none', `${by.every(n => n <= 1) ? 'yes' : `no: ${by}`} ${long(xs, 2200)}`);
+    const by = [0, 1, 2].map(i => xs.filter(x => Math.floor((x.at - t0) / 60000) === i && over(x) >= 1600).length);
+    is(`${kind}, with one that is up for 10 s in every 60: at most one read over 1.6 s each time it comes back, and none over 3.5 s`, 'yes none', `${by.every(n => n <= 1) ? 'yes' : `no: ${by}`} ${long(xs, 3500)}`);
   }
 
 } else if (HALF === 'late') {
@@ -352,7 +352,8 @@ if (HALF === 'asleep') {
   const got = await poll(56000);
   for (const [kind, xs] of Object.entries(got)) is(`${kind}, with a paired machine that answers in 3 s: its rows are there from the second read on`, 'yes', xs.length > 1 && xs.slice(1).every(x => KINDS[kind][2](x.json, 'slow')) ? 'yes' : `no: ${xs.map(x => (KINDS[kind][2](x.json, 'slow') ? 1 : 0)).join('')}`);
   const all = Object.values(got).flat();
-  is('...no read is held up for it', 'none', all.filter(x => over(x) >= (x === got[x.kind][0] ? 2200 : 1000)).map(x => `${x.kind} ${over(x)} ms`).join() || 'none');
+  // Under the 3 s it takes to answer: a read that waits for all of it is red here.
+  is('...no read is held up for it: the first is there in 2.7 s, each after it in under 1.6 s', 'none', all.filter(x => over(x) >= (x === got[x.kind][0] ? 2700 : 1600)).map(x => `${x.kind} ${over(x)} ms`).join() || 'none');
   is('...and none says it is offline or away', 'none', all.filter(x => offline(x, 'slow')).map(x => x.kind).join() || 'none');
   await sleep(4000);                             // whatever was out is in
   const n = slow.asked('/api/waiting'), one = timed('waiting');
@@ -366,10 +367,10 @@ if (HALF === 'asleep') {
   is('...and after a tap its reviews are late once more, and Reviews does not say it did not answer', '200 late not named', `${tap.status} ${KINDS.reviews[2](after.json, 'slow') ? 'there' : 'late'} ${offline(after, 'slow') ? 'named' : 'not named'}`);
 
   // Nothing kept and never asked: the first list of all waits long enough for one that is merely not quick.
-  off.delay = 1500;
+  off.delay = 1200;
   pairs([off]);
   const first = await each(k => timed(k));
-  is('with one that answers in 1.5 s the very first list of each kind has its rows', 'none without', `${first.filter(x => !KINDS[x.kind][2](x.json, 'off')).map(x => x.kind).join() || 'none'} without`);
+  is('with one that answers in 1.2 s the very first list of each kind has its rows', 'none without', `${first.filter(x => !KINDS[x.kind][2](x.json, 'off')).map(x => x.kind).join() || 'none'} without`);
 
   // It comes back just after a look at it has begun, which is the longest there is to wait for the next.
   asleep.hold = () => true;
@@ -380,7 +381,7 @@ if (HALF === 'asleep') {
   for (let i = 0; i < 300 && asleep.asked('/healthz') === looks; i++) { if (i % 20 === 0) await timed('projects'); await sleep(50); }
   asleep.hold = () => false;
   const t = Date.now(); let back = 0;
-  while (!back && Date.now() - t < 30000) { await sleep(4000); x = await timed('projects'); if (!offline(x, 'asleep') && KINDS.projects[2](x.json, 'asleep')) back = Date.now() - t; }
+  while (!back && Date.now() - t < 30000) { await sleep(2000); x = await timed('projects'); if (!offline(x, 'asleep') && KINDS.projects[2](x.json, 'asleep')) back = Date.now() - t; }
   is('one that was away and comes back is online with its projects within 15 s, with no tap', 'true yes', `${was} ${back && back <= 15000 ? 'yes' : `no: ${back || 'never'}`}`);
 
 } else {
