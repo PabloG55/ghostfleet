@@ -584,6 +584,13 @@ server to server, signed with a credential the two exchanged once, at pairing.
   offline only when that gets nothing in four seconds; a refused connection counts at once. One
   that is slow but there keeps its projects and ghosts from its last good answer, and the read it
   was too slow for is left alone for ten seconds while the others go on.
+  **No list waits long for another machine.** One that is offline is not asked: the list comes at once, and
+  the read starts a look at `/healthz`, at most one in ten seconds, which is how it is found back. One that
+  is not known to be offline is waited for 0.8 s when there is something of it to show, and up to 2 s, once
+  for each list since it was last heard from, when there is nothing. Its answer is still taken when it comes
+  late: it is kept in memory for the client it was given to, 15 s at most (the projects and ghosts as above),
+  and dropped when something there is answered from here, when that client's record changes, and on unpairing.
+  A tap and the push watch wait as long as they always did.
 - **What crosses:** the projects list, grids, a conversation (read and send), the pane, the
   queue, usage, and wake, park, resume and reopen. Search covers both machines, because it searches
   the merged list. One read exists for the hosts themselves rather than for the phone:
