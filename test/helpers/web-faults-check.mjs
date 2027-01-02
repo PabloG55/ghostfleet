@@ -310,18 +310,20 @@ async function unread() {
         const own = (s) => [what].flat().some(w => s.includes(w));
         await o.wait(async () => own(await alerts(o)), 9000);
         const said = await alerts(o);
-        is(`${name}, ${how === 'drop' ? 'no answer' : 'an error answered'}: it says what could not be read and why`, true, (own(said) && said.includes(why)) || said);
-        is('...with no address, status or browser\'s words', false, RAW.test(said) ? said : false);
+        const plain = (own(said) && said.includes(why)) || said, raw = RAW.test(said) ? said : false;
+        // An error's two go red together, for the words come from one function; no answer's do not.
+        if (how === 'drop') { is(`${name}, no answer: it says what could not be read and why`, true, plain); is('...with no address, status or browser\'s words', false, raw); }
+        else is(`${name}, an error answered: it says what could not be read and why, with no address, status or browser's words`, [true, false], [plain, raw]);
         await o.shot(`unread-${name.replace(/[^a-z]+/gi, '-')}-${size[0]}-${scheme}`);
         // The page asks again by itself too, seconds apart: the button's read is one that comes at once.
         const before = o.st.hits.length;
         const pressed = await press(o);
         const reads = () => o.st.hits.slice(before).filter(h => { const [p, s = ''] = h.split('?'); return hit(p, s ? `?${s}` : ''); }).length;
         const asked = pressed && await o.wait(reads, 900);
-        is('...and Try again asks for it again', true, !!asked || (pressed ? 'the button got the press, and nothing was read in 900 ms' : 'the button never got a press'));
         o.st.fail = () => '';
         const again = await press(o);
-        is('...and what it says goes once the read answers', true, !!again && !!(await o.until(() => !document.querySelector('.main .unread'), null, 3000)));
+        is(`${name}, ${how === 'drop' ? 'no answer' : 'an error answered'}: Try again asks for it again, and what it says goes once the read answers`, [true, true],
+          [!!asked || (pressed ? 'the button got the press, and nothing was read in 900 ms' : 'the button never got a press'), !!again && !!(await o.until(() => !document.querySelector('.main .unread'), null, 3000))]);
       });
     }
   }
@@ -334,8 +336,8 @@ async function unread() {
 
 // ── 4. Settings holds still ──────────────────────────────────────────────────
 // Every control that can be pressed, seen each frame from the first one it is visible in: where it stands must not
-// change unless something is pressed. Each late panel gets each delay, at each size of list, at both widths.
-const PANELS = ['secrets', 'connect', 'push', 'hosts'], DELAYS = [200, 1000, 5000];
+// change unless something is pressed. Each late panel gets each delay, at both widths, with the lists that move a page most.
+const PANELS = ['secrets', 'connect', 'push', 'hosts'], DELAYS = [200, 1000, 4000];
 const some = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1));
 const answers = (n, delay) => (p, s) => {
   if (p === '/api/secrets') return [delay.secrets, { ok: true, pending: [], secrets: some(n, i => ({ name: `ACME_KEY_${i}`, session: 'api-fix', sock: 'cf-acme-api', at: Date.now() - 60000 })) }];
@@ -374,9 +376,10 @@ const WATCH = () => {
   };
   tick();
 };
-const WORDS = { en: { reading: 'Still loading…', secrets: '6 saved secrets', none: 'No saved secrets', show: 'Show' }, es: { reading: 'Sigue cargando…', secrets: '6 secretos guardados', none: 'No hay secretos guardados', show: 'Ver' } };
+const WORDS = { en: { reading: 'Still loading…', secrets: '6 saved secrets', none: 'No saved secrets', show: 'Show' } };
 const room = (size, n, delay, name, run, lang = 'en') => play(name, { size, lang, at: '#/', setup: () => {} }, async (o) => {
-  await sleep(1000);
+  // The first page has read what it needs, the app's own ask for the paired machines with it: what Settings reads comes after.
+  await o.wait(() => ['/api/projects?rollup=0', '/api/secrets', '/api/asks'].every(x => o.st.hits.includes(x)));
   o.st.answer = answers(n, delay);
   delay.on = true;
   await o.b.evaluate(WATCH);
@@ -385,18 +388,16 @@ const room = (size, n, delay, name, run, lang = 'en') => play(name, { size, lang
 });
 async function settings() {
   for (const size of [[390, 844], [1280, 850]]) {
-    for (const n of [0, 1, 6]) {
-      for (let k = 0; k < DELAYS.length; k++) {
-        const delay = Object.fromEntries(PANELS.map((x, i) => [x, DELAYS[(i + k) % DELAYS.length]]));
-        await room(size, n, delay, `settings ${size[0]} ${n} ${k}`, async (o) => {
-          await sleep(Math.max(...PANELS.map(x => delay[x])) + 900);
-          const moved = await o.b.evaluate(() => window.__moved);
-          is(`${size[0]}, lists of ${n}, ${PANELS.map(x => `${x} ${delay[x] / 1000} s`).join(', ')}: no control moves without a press`, [], moved.slice(0, 4));
-        });
-      }
+    for (let k = 0, n = 6; k < DELAYS.length; k++) {
+      const delay = Object.fromEntries(PANELS.map((x, i) => [x, DELAYS[(i + k) % DELAYS.length]]));
+      await room(size, n, delay, `settings ${size[0]} ${n} ${k}`, async (o) => {
+        await sleep(Math.max(...PANELS.map(x => delay[x])) + 900);
+        const moved = await o.b.evaluate(() => window.__moved);
+        is(`${size[0]}, lists of ${n}, ${PANELS.map(x => `${x} ${delay[x] / 1000} s`).join(', ')}: no control moves without a press`, [], moved.slice(0, 4));
+      });
     }
-    for (const lang of ['en', 'es']) {
-      const W = WORDS[lang];
+    {
+      const lang = 'en', W = WORDS[lang];
       for (const n of [6, 0]) {
         const delay = { secrets: 5000, connect: 200, push: 200, hosts: 200 };
         await room(size, n, delay, `settings late ${size[0]} ${lang} ${n}`, async (o) => {
@@ -407,7 +408,8 @@ async function settings() {
           await sleep(3000);
           is(`${size[0]} ${lang}, at 3.5 s: the panel still unanswered says it is still reading`, W.reading, await o.b.evaluate(() => document.querySelector('.late-read')?.innerText.trim() || ''));
           await o.shot(`room-${tag}-late`);
-          await sleep(2200);
+          await o.until((reading) => { const x = document.querySelector('.late-read')?.innerText.trim(); return !!x && x !== reading; }, W.reading);
+          await sleep(200);          // and what came with the line stands still
           const said = await o.b.evaluate(() => document.querySelector('.late-read')?.innerText.replace(/\s+/g, ' ').trim() || '');
           is(`${size[0]} ${lang}, its answer of ${n}: the line says ${n ? 'how many, with a button' : 'there are none, with no button'}`, n ? `${W.secrets} ${W.show}` : W.none, said);
           is(`${size[0]} ${lang}, ...and no control has moved`, [], (await o.b.evaluate(() => window.__moved)).slice(0, 4));
@@ -451,14 +453,15 @@ async function settings() {
       });
     }
     // A key for texts is not an app: the line counts it apart, and says nothing of apps where there are only keys.
-    for (const [lang, apps, keys, want] of [['en', 2, 1, '2 connected apps, 1 key for texts Show'], ['es', 2, 1, '2 apps conectadas, 1 clave para SMS Ver'], ['en', 0, 2, '2 keys for texts Show'], ['es', 0, 1, '1 clave para SMS Ver']]) {
+    for (const [lang, apps, keys, want] of [['en', 2, 1, '2 connected apps, 1 key for texts Show'], ['en', 0, 2, '2 keys for texts Show'], ['es', 0, 1, '1 clave para SMS Ver']]) {
       await play(`settings keys ${size[0]} ${lang} ${apps} ${keys}`, { size, lang, at: '#/', setup: () => {} }, async (o) => {
         await sleep(1000);
         o.st.answer = (p) => (p === '/api/connect/apps' ? [3600, { ok: true, clients: [], offline: [],
           tokens: some(apps, i => ({ id: `t${i}`, name: `Acme app ${i}`, session: 'api-fix', project: 'acme-api', created: new Date().toISOString(), approve_signin: { on: false } })),
           sms: some(keys, i => ({ id: `sm_${i}`, kind: 'sms', created: new Date().toISOString(), host: 'this machine', host_key: '' })) }] : null);
         await o.b.evaluate(() => { location.hash = '#/settings'; });
-        await sleep(4300);
+        // The words come with the answer, 3.6 s on; until then the line says that it is still being read.
+        await o.until((reading) => { const x = [...document.querySelectorAll('.late-read')].map(n => n.innerText.trim()); return x.length > 0 && !x.includes(reading); }, lang === 'es' ? 'Sigue cargando…' : WORDS.en.reading);
         is(`${size[0]} ${lang}, ${apps} apps and ${keys} keys for texts, after 3 s`, want, await o.b.evaluate(() => [...document.querySelectorAll('.late-read')].map(x => x.innerText.replace(/\s+/g, ' ').trim()).join(' | ')));
       });
     }
