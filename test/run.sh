@@ -32432,6 +32432,32 @@ else
   skip "a loaded machine" "node missing"
 fi
 
+# ...AND DOES NOT HOLD UP THE LISTS OF THE ONE THAT IS AWAKE (the other four parts of the same helper, and the
+# same scripted machines). Every list that asks a paired machine too waited for it, up to 5 s and 8 s for the
+# projects, and again ten seconds later: a fifth to a quarter of a day's reads, for a laptop with its lid shut.
+# `asleep` and `waking` poll each list at the client's own pace for a minute and two, and time it against the
+# same read with nothing paired. `late` is the other side of not waiting: a machine that answers in 3 s is on
+# the screen and never called offline. `kept` is who may be shown what it said before. The parts share nothing
+# and spend their time waiting, so they run together.
+group "fleet-serve: a paired machine that is asleep or late does not hold up the lists of the one that is awake"
+if command -v node >/dev/null 2>&1; then
+  PWC_KIDS=(); PWC="$(mktemp -d "$TEST_RUNS.$$.pwait.XXXXXX")"
+  for part in asleep waking late kept; do
+    ( node "$ROOT/test/helpers/loaded-machine-check.mjs" "$part" > "$PWC/$part" 2> "$PWC/$part.err"; echo "$?" > "$PWC/$part.rc" ) & PWC_KIDS+=("$!")
+  done
+  wait "${PWC_KIDS[@]}"
+  is "the four parts ran"             "0 0 0 0" "$(cat "$PWC/asleep.rc" "$PWC/waking.rc" "$PWC/late.rc" "$PWC/kept.rc" | tr '\n' ' ' | sed 's/ $//')"
+  is "...without complaining"         ""  "$(cat "$PWC"/*.err | head -2 | tr '\n' ' ' | sed 's/ *$//')"
+  is "...and produced their checks"   "20 8 14 21" "$(for part in asleep waking late kept; do grep -c "$US" "$PWC/$part" || true; done | tr '\n' ' ' | sed 's/ $//')"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < <(cat "$PWC/asleep" "$PWC/waking" "$PWC/late" "$PWC/kept")
+  rm -rf "$PWC"
+else
+  skip "a paired machine that is asleep" "node missing"
+fi
+
 # A SESSION'S TOOLS ACROSS THE PAIRING (mcp/fleet-remote.mjs): the real stdio MCP server, run as
 # a lead on the laptop, addresses `toolbox@vm` and the vm's daemon decides. A read crosses with no
 # switch; a send, a spawn and an interrupt are refused, naming `fleet-serve pair --agents on`, until

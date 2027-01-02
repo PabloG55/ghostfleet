@@ -6,6 +6,13 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A paired computer that is asleep no longer slows the app down.** Your phone talks to one computer, and that one
+asked each paired computer before it answered. With a laptop's lid closed the lists waited for it, five seconds and
+eight for the projects, and did so again every ten seconds or so. Now they come at once, with that computer shown
+offline as before, and it is back with its projects within fifteen seconds of waking. One that is only slow is not
+called offline: what it said a moment ago stays on the screen, and its newer answer comes with the next read. What is
+kept that way is kept for the phone it was meant for, and a request you answered is not shown again from it.
+
 **A ghost says it plainly when a site turns its browser away.** Some sites refuse with an empty page, and the ghost
 then read a technical error and could not tell you what had happened. It now reads that the site turned the browser
 away and that it stops there, as it did when the site showed a page. And in your space on a Team server it no longer
