@@ -578,6 +578,9 @@ try {
     const teal = await introduce('Kelp Teal', 'Sorts the charts'), k = teal.slug, t0 = Date.now();
     const going = teal.last(); await until(() => on(k));
     const early = await seen(k); is('while its start still waits, nothing is written down yet and its row says it already', [null, 'need-you', 'asking', 'ghosts.intro.afterAnswer'], [meta(k)?.opening ?? null, early?.status, early?.opening?.state, introEnd(early)]);
+    // fleet-companion looks at the pane four times a second. Answered sooner than its next look, the
+    // question was never seen by it, only the blank pane before, and nobody is told who said No.
+    await sleep(1500);
     cmd('fleet-answer', '--human-approved', k, '1');
     const shut = await going;
     is('a No while the start still waits ends that wait, and says who stopped it', [true, false, 'no', true, true],
