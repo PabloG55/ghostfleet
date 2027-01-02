@@ -13285,6 +13285,64 @@ EOF
   is "a HEAD line at the current head records the pass"   "0" "$FRC"
   rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
   is "...and the merge at that head goes through"         "0" "$RRC"
+
+  # ── BY ITS SHORT NAME: what is on PATH is a link, in a folder with no ../lib beside it ──
+  # Every row above calls the file by its full path, and every one passed while an installed
+  # fleet-review could record nothing: it looked for lib/ beside the link, went on without its
+  # functions, and said "could not read PR" of a GitHub that had answered. So the same four calls,
+  # through a link and through a relative link to that link, each held to what the full path
+  # prints and writes, in a fleet dir of its own. Only the epoch is left out of the comparison.
+  mkdir -p "$RG/home/.local/bin" "$RG/second"
+  ln -s "$ROOT/bin/fleet-review" "$RG/home/.local/bin/fleet-review"
+  ln -s ../home/.local/bin/fleet-review "$RG/second/fleet-review"
+  # lrv <how> <path> <fleet-review args>: run as <path>, recording under $RG/by-<how>
+  lrv() { local how="$1" p="$2"; shift 2; mkdir -p "$RG/by-$how"
+    FOUT="$(cd "$RG/api-fix" && env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SOCK=cf-x CLAUDE_FLEET_DIR="$RG/by-$how" CLAUDE_FLEET_SLOT=api-fix \
+            PATH="$RG/stub:$PATH" STUB_SHA="$S1" bash "$p" "$@" 2>&1)"; FRC=$?; }
+  # the record of PR 12 without its first column, and how many rows it holds
+  lrec() { cut -f2- "$RG/by-$1/cf-x.reviews/acme~acme-api~12.tsv" 2>/dev/null; }
+  for how in path link link2; do
+    case "$how" in
+      path)  lp="$ROOT/bin/fleet-review" ;;
+      link)  lp="$RG/home/.local/bin/fleet-review" ;;
+      link2) lp="$RG/second/fleet-review" ;;
+    esac
+    for sub in round stuck pass status; do
+      case "$sub" in
+        round) lrv "$how" "$lp" round 12 --findings "$RG/t1" ;;
+        stuck) lrv "$how" "$lp" stuck 12 "needs a person" ;;
+        *)     lrv "$how" "$lp" "$sub" 12 ;;
+      esac
+      printf '%s\n%s\n' "$FRC" "$FOUT" > "$RG/by-$how.$sub.out"
+      lrec "$how" > "$RG/by-$how.$sub.rec"
+    done
+  done
+  # What the links are compared with is a real answer, not two equal failures.
+  is "by full path: round, stuck, pass, status exit as they should" "0 3 0 0" \
+     "$(for sub in round stuck pass status; do head -1 "$RG/by-path.$sub.out"; done | paste -sd' ' -)"
+  is "...and three verdicts are on record"                "continue stuck pass" "$(cut -f7 "$RG/by-path.status.rec" | paste -sd' ' -)"
+  for how in link link2; do
+    case "$how" in link) lw="a link in another folder" ;; *) lw="a link to a link" ;; esac
+    for sub in round stuck pass status; do
+      is "fleet-review $sub through $lw answers as the full path does" "$(cat "$RG/by-path.$sub.out")" "$(cat "$RG/by-$how.$sub.out")"
+      [ "$sub" = status ] || \
+        is "...and $sub wrote the same record in the same place"      "$(cat "$RG/by-path.$sub.rec")" "$(cat "$RG/by-$how.$sub.rec")"
+    done
+  done
+
+  # ── A LIB FILE THAT IS NOT THERE is named, before GitHub is asked anything ──
+  for miss in boundary.sh review-gate.sh; do
+    rm -rf "${RG:?}/part"; mkdir -p "$RG/part/bin" "$RG/part/lib"
+    cp "$ROOT/bin/fleet-review" "$RG/part/bin/"
+    cp "$ROOT/lib/boundary.sh" "$ROOT/lib/review-gate.sh" "$RG/part/lib/"; rm -f "$RG/part/lib/$miss"
+    : > "$STUB_LOG"
+    lrv "no-$miss" "$RG/part/bin/fleet-review" pass 12
+    is "no lib/$miss: fleet-review fails"                 "1" "$FRC"
+    is "...naming the file it could not read"             "1" "$([ "$(grep -c "^fleet-review: cannot read .*/lib/$miss " <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
+    is "...not blaming GitHub"                            "0" "$(grep -c 'could not read PR' <<< "$FOUT" || true)"
+    is "...which was asked nothing"                       "0" "$(grep -c . "$STUB_LOG" || true)"
+    is "...and nothing is recorded"                       "" "$(ls -A "$RG/by-no-$miss")"
+  done
   rm -rf "${RG:?}"
 else
   skip "the review gate" "git or jq missing"
@@ -14427,6 +14485,50 @@ if command -v node >/dev/null 2>&1; then
   out="$(sfp set acme-api account default 2>&1)"
   is "setting acme-api's account to default, from the same link, says what it did" "yes" \
      "$(grep -q "^fleet-project: 'acme-api'" <<< "$out" && echo yes || echo "no: $out")"
+
+  # THE GOVERNOR BY ITS SHORT NAME. The fleet starts it by its full path, so nothing failed; run
+  # through its link it found no lib/, and its ceiling fell back to the 98/90 it has when the
+  # accounts line cannot be read. No session and no server is needed to see that.
+  ln -s "$SG/bin/fleet-governor" "$SYM/home/.local/bin/fleet-governor"
+  mkdir -p "$SYM/second"; ln -s ../home/.local/bin/fleet-governor "$SYM/second/fleet-governor"
+  sgov() { sx "$1" -s cf-short-none --once --no-resource --dry-run 2>&1 | grep -o 'pause-all>=[0-9]*%, resume<[0-9]*%'; }
+  is "fleet-governor by its full path reads the accounts line"  "pause-all>=97%, resume<92%" "$(sgov "$SG/bin/fleet-governor")"
+  is "...and so it does from ~/.local/bin's link"               "pause-all>=97%, resume<92%" "$(sgov "$SYM/home/.local/bin/fleet-governor")"
+  is "...and through a link to that link"                       "pause-all>=97%, resume<92%" "$(sgov "$SYM/second/fleet-governor")"
+
+  # THE SWEEP, for the next one: no command install.sh links climbs out of its own folder from
+  # BASH_SOURCE or $0 before it has followed the link (test/helpers/link-sweep.mjs says how it
+  # reads). On the code before this it named two files, fleet-governor and fleet-review.
+  is "no linked command looks for ../lib beside its link" "" "$(node "$ROOT/test/helpers/link-sweep.mjs" "$ROOT" 2>&1)"
+  # ...and it can fail: each of the two with its loop taken out again is named, and it alone.
+  for c in fleet-review fleet-governor; do
+    rm -rf "${SYM:?}/probe"; mkdir -p "$SYM/probe"; cp -R "$ROOT/bin" "$SYM/probe/bin"; cp "$ROOT/install.sh" "$SYM/probe/"
+    grep -v '^while \[ -L "\$_src" \]' "$ROOT/bin/$c" > "$SYM/probe/bin/$c"
+    is "...with the loop taken out of $c, the sweep names it" "bin/$c" \
+       "$(node "$ROOT/test/helpers/link-sweep.mjs" "$SYM/probe" 2>&1 | cut -d: -f1 | sort -u)"
+  done
+  # The shapes, in a command each: the climb on the line itself, from $0, in two halves on two
+  # lines, and inside a function above the value. Then what is right as it is: a neighbour in the
+  # same folder, a link followed, and an awk program's own $0.
+  rm -rf "${SYM:?}/probe"; mkdir -p "$SYM/probe/bin"
+  printf 'CF_BINS=(one two three four near followed awk)\n' > "$SYM/probe/install.sh"
+  sw() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SYM/probe/bin/$1"; }
+  sw one      '. "$(dirname "${BASH_SOURCE[0]}")/../lib/x.sh"'
+  sw two      'node "$(cd "$(dirname "$0")/../hooks" && pwd)/x.mjs"'
+  sw three    'B="$(cd "$(dirname "$0")" && pwd)"
+R="$(cd "$B/.." && pwd)"
+. "$R/web/x.sh"'
+  sw four     'f() { . "$B/../mods/x.sh"; }
+B="$(dirname "$0")"; f'
+  sw near     '"$(dirname "$0")/fleet-tab" open'
+  sw followed 's="$0"
+while [ -L "$s" ]; do
+  s="$(readlink "$s")"
+done
+. "$(dirname "$s")/../lib/x.sh"'
+  sw awk      'd="$(awk '"'"'{ print $0 }'"'"' f)"; . "$d/../lib/x.sh"'
+  is "...and it names each shape of the fault, and none of what is right" "bin/one:2 bin/two:2 bin/three:3 bin/four:2" \
+     "$(node "$ROOT/test/helpers/link-sweep.mjs" "$SYM/probe" 2>&1 | cut -d: -f1,2 | paste -sd' ' -)"
 
   # SILENCE IS AN ERROR: a stand-in for a helper whose command block never runs.
   printf '%s\n' 'process.exit(0);' > "$SYM/real/libexec/ghostfleet/lib/accounts.mjs"
