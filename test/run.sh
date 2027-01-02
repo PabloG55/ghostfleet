@@ -24315,7 +24315,8 @@ say('brief', rows(written(brief, now - 2 * h)))
 const bare = L.addPrompt(held, { text: '1', at: now - 2 * h, source: 'fleet', whole: true, choiceTurn: 't1', asked: '1. tonight 2. tomorrow' })
 say('bare', rows(written(bare, now - 2 * h)))
 // the person names the request and answers nothing
-say('mention', rows(written(L.addPrompt(held, { text: 'what does the acme-api server restart change?', at: now - 2 * h, source: 'user' }), now - 2 * h)))
+const named = written(L.addPrompt(held, { text: 'what does the acme-api server restart change?', at: now - 2 * h, source: 'user' }), now - 2 * h)
+say('mention', `${rows(named)} ${rows(judge(named, '1', 'done', OTHER[0][1], now - h))} ${rows(written(L.clearOpen(named, now), now))}`)
 
 // done, by a verdict that says the answer is missing
 const MISSING = ['owner answer still needed', 'the owner\u0027s approval is still missing', 'Asked; approval still needed', 'asked the owner, no answer yet', 'pending approval', 'reported: waiting on approval', 'the person has not answered', 'needs your OK', 'falta la aprobación del dueño', 'esperando respuesta', 'approval given for staging, owner answer still needed', 'asked; waiting on approval for the restart', 'owner approval not yet given', 'waiting on a go-ahead from the owner']
@@ -24367,7 +24368,8 @@ NODE
   is "...nor one read after the other, hours apart" "1:waiting,2:open" "$(sqv later)"
   is "a message another agent sends about the request leaves both as they are" "1:waiting,2:open,3:open" "$(sqv brief)"
   is "...and so does its bare number" "1:waiting,2:open,3:open" "$(sqv bare)"
-  is "the person naming the request without answering leaves the question open" "1:waiting,2:open,3:open" "$(sqv mention)"
+  is "the person naming the request without answering leaves the question open, through a done and a clear of the agent's list" \
+     "1:open,2:open,3:open 1:waiting,2:open,3:open 1:open,2:open,3:done" "$(sqv mention)"
   is "a verdict of done that says their answer or approval is missing closes nothing" "none" "$(sqv missing)"
   is "...and what is missing is put to them" "1:waiting,2:open Your answer still needed" "$(sqv missing-step)"
   is "...and a promise it says that of stays open" "open" "$(sqv missing-promise)"

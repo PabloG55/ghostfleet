@@ -1652,9 +1652,10 @@ test('an item whose progress says it waits on the person is waiting: not open, n
   await settle(clock)
   expect(nags(w).map(n => n.text).join('\n')).not.toContain('assemble the release screenshots')
   expect(book(w).items[0].state).toBe('waiting')
-  // the person speaks to it: it is theirs to act on again
+  // the person speaks to it: it is theirs to act on again, and what it asked them waits for their answer
   await type($, 'took the release screenshots, go ahead')
   expect(book(w).items[0].state).toBe('open')
+  expect(asksOf(w).map((i: any) => i.state)).toEqual(['open'])
 })
 
 test('the reminders name the fleet-ledger command and nothing else, and the tools still answer', async ($, on) => {
@@ -1868,9 +1869,16 @@ test("a turn the person's own message started shows the judge their waiting item
   await $.turn.complete(done('t3', 'Nothing new.'))
   await settle(clock)
   expect(w.judged.join('\n')).not.toContain('pick the export format')
+  // a done that names no answer of theirs closes nothing: what they were asked is still open
+  w.judge = verdict(id => (id === '1' ? 'done' : 'open'))
+  await turnOf($, clock, 't3b', 'how is the weather', 'Sunny.')
+  expect(book(w).items.slice(0, 2).map((i: any) => i.state)).toEqual(['waiting', 'open'])
   // the person answers in a word no item shares: their turn's judge is shown it, and closes it
   w.judged = []
-  w.judge = verdict(id => (id === '1' ? 'done' : 'open'))
+  w.judge = (prompt: string) => {
+    const ids = [...prompt.matchAll(/^(\d+) \[/gm)].map(m => m[1])
+    return { isAnswered: true, text: JSON.stringify({ items: ids.map(id => ({ id, status: id === '1' ? 'done' : 'open', reason: '' })), promises: [], answered: [{ id: 'Q2', words: '2', option: '' }] }), usage: {} }
+  }
   await type($, '2')
   expect(book(w).items[0].state).toBe('waiting')
   await $.turn.start({ text: '2', turnId: 't4' })

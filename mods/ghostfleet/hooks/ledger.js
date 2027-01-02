@@ -373,7 +373,7 @@ export function addPrompt(ledger, { text, at, turnId, source, queued, whole = fa
     ids.push(next.items[next.items.length - 1].id)
     made.push(next.items[next.items.length - 1].id)
   }
-  return wakeWaiting(next, text, at) || next
+  return wakeWaiting(next, text, at, source) || next
 }
 
 // THE RESEND OF A STOPPED MESSAGE. The person sends, stops the turn (Esc), and sends the same
@@ -601,9 +601,9 @@ export function foldReply(ledger, text, { at, choiceTurn, source = '', asked = '
   const of = ledger.items.filter(i => i.turnId === choiceTurn && OWED.has(i.state))
   const it = of.filter(i => i.source !== 'promise' && i.source !== QUESTION).pop() || of.filter(i => i.source !== QUESTION).pop()
   // Another agent's "1" is no answer to what the person was asked: that request stays held.
-  if (!it || (source === 'fleet' && awaiting(it))) return null
+  if (!it || (source === 'fleet' && asksOn(it))) return null
   const reply = { at, text: excerpt(requestText(text), 40), ...(source ? { source } : {}), ...(asked ? { asked } : {}) }
-  const items = ledger.items.map(i => (i === it ? { ...reopened(i), replies: [...(i.replies || []).filter(r => r.at !== at), reply].slice(-3) } : i))
+  const items = ledger.items.map(i => (i === it ? { ...answeredBy(reopened(i)), replies: [...(i.replies || []).filter(r => r.at !== at), reply].slice(-3) } : i))
   return { id: it.id, ledger: { ...ledger, items } }
 }
 
@@ -616,12 +616,12 @@ function reopened(i) {
   return { ...(i.state === 'waiting' ? bare : rest), state: 'open' }
 }
 
-// The person speaks to a waiting item (their message mentions it): it is open again. Not one held on
-// a question of theirs still open (awaiting): two shared words are no answer to it, and the message may
-// be another agent's. The answer itself hands the request back (wakeAwaiting).
-export function wakeWaiting(ledger, text, at) {
+// The person speaks to a waiting item (their message mentions it): it is open again. Two
+// shared words are no answer, so a question it was held on stays open and still its own (`awaits`).
+// Another agent's message (`source`) does not wake a request held on a question of the person's.
+export function wakeWaiting(ledger, text, at, source = 'user') {
   const said = requestText(text)
-  const woke = ledger.items.filter(i => i.state === 'waiting' && !awaiting(i) && mentions(i.text, said, { loose: true }))
+  const woke = ledger.items.filter(i => i.state === 'waiting' && (source === 'user' || !awaiting(i)) && mentions(i.text, said, { loose: true }))
   if (!woke.length) return null
   return { ...ledger, items: ledger.items.map(i => (woke.includes(i) ? { ...reopened(i), woke: at } : i)) }
 }
@@ -1268,7 +1268,7 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, pr
     items: base.items.map(i => {
       const v = by.get(i.id)
       if (!v) return i
-      if (awaiting(i) && i.awaits.some(id => asked.has(String(id)))) return stillHeld(i, v, nowMs, turnId)
+      if ((i.state === 'waiting' || i.state === 'open') && asksOn(i) && i.awaits.some(id => asked.has(String(id)))) return stillHeld(i, v, nowMs, turnId)
       if (DORMANT.has(i.state)) return revisited(i, v, nowMs, turnId)
       if (i.state !== 'open') return i
       // Not a turn that ignored it: its count towards going stale starts again. Measured: a
@@ -1489,10 +1489,12 @@ function notAnswered(i, v, nowMs, turnId) {
 // back to open and its question was dropped six seconds later (settleSteps); "agent answered: go ahead"
 // was another agent's word about another restart, and closed the request. Only the person's answer hands
 // it back (wakeAwaiting, settled before this is asked), or a close or drop by hand. What the turn
-// reported is kept as its note; a close it does not get leaves none.
+// reported is kept as its note; a close it does not get leaves none. One the person spoke to without
+// answering (wakeWaiting) is held again once a turn has read it.
 function stillHeld(i, v, nowMs, turnId) {
-  if (v.status !== 'in-progress') return i
-  return { ...i, progress: { at: nowMs, ...(turnId ? { turnId } : {}), ...(v.reason ? { reason: v.reason } : {}) } }
+  if (v.status === 'open') return i
+  if (v.status !== 'in-progress') return { ...i, state: 'waiting' }
+  return { ...i, state: 'waiting', progress: { at: nowMs, ...(turnId ? { turnId } : {}), ...(v.reason ? { reason: v.reason } : {}) } }
 }
 
 // ── FOR YOU: what waits on the person, kept apart from what the agent owes ────────
@@ -1528,7 +1530,10 @@ export function forYou(i) {
 // Held for questions of the person's still open (awaitsHeld keeps only those): not counted for
 // them a second time, but still waiting on their answer, so neither the day's expiry nor the
 // trim may take it. Taking it left the question with nothing to hand back when it was answered.
-const awaiting = i => Boolean(i) && i.state === 'waiting' && Array.isArray(i.awaits) && i.awaits.length > 0
+const asksOn = i => Boolean(i) && Array.isArray(i.awaits) && i.awaits.length > 0
+const awaiting = i => asksOn(i) && i.state === 'waiting'
+// The person answered the request itself: it waits on nothing more, and its step goes (settleSteps).
+const answeredBy = ({ awaits, ...rest }) => rest
 // What the person holds up, whose day of waiting never runs out and whom the file's trim never
 // takes: a for-you item, a request held for one, and a request the judge held waiting on the
 // person before any step said what to do (a file from before, or one whose step closed some way
@@ -1601,7 +1606,8 @@ function personNote(reason) {
 // next write (the mod's applyLedger, fleet-ledger), and forYouItems never lists one meanwhile.
 const holdersOf = items => {
   const m = new Map()
-  for (const i of items) if (i.state === 'waiting' && Array.isArray(i.awaits)) for (const id of i.awaits) if (!m.has(String(id))) m.set(String(id), i)
+  // `open` too: the person spoke to the request and has not answered its question (wakeWaiting)
+  for (const i of items) if ((i.state === 'waiting' || i.state === 'open') && Array.isArray(i.awaits)) for (const id of i.awaits) if (!m.has(String(id))) m.set(String(id), i)
   return m
 }
 // ...and a step is the person's only while the request it unblocks is listed: not before that
@@ -2668,7 +2674,7 @@ export function answerItem(ledger, id, text, { nowMs, option = '' }) {
   const o = key ? optionText(it, key) : ''
   const next = it.source === QUESTION
     ? answered(it, { text: excerpt(o && !words.includes(o) ? `${words} (${o})` : words, 200), ...(o ? { option: key } : {}) }, nowMs)
-    : { ...reopened(it), woke: nowMs, replies: [...(it.replies || []), { at: nowMs, text: excerpt(words, 200), source: 'user', asked: excerpt(it.text, 400) }].slice(-3) }
+    : { ...answeredBy(reopened(it)), woke: nowMs, replies: [...(it.replies || []), { at: nowMs, text: excerpt(words, 200), source: 'user', asked: excerpt(it.text, 400) }].slice(-3) }
   const out = { ...ledger, items: ledger.items.map(i => (i === it ? next : i)) }
   return { ledger: it.source === QUESTION ? wakeAwaiting(out, [it.id], o && !words.includes(o) ? `${words} (${o})` : words, nowMs) : out, item: it, words, said: `ledger: ${it.id} answered` }
 }
@@ -3975,8 +3981,8 @@ export function dropCarried(ledger, from, reason, { nowMs }) {
 // `clear` closes every open item by hand; the history stays in the file.
 export const clearOpen = (ledger, nowMs) => ({
   ...ledger,
-  // what the agent owes, never a question to the person: clearing the agent's list answers nothing
-  items: ledger.items.map(i => (i.state === 'open' && i.source !== QUESTION ? { ...i, state: 'done', closedAt: nowMs, closedBy: 'person' } : i)),
+  // what the agent owes, never a question to the person, nor the request held on one: clearing the agent's list answers nothing
+  items: ledger.items.map(i => (i.state === 'open' && i.source !== QUESTION && !asksOn(i) ? { ...i, state: 'done', closedAt: nowMs, closedBy: 'person' } : i)),
 })
 
 const ago = ms => {
