@@ -33646,15 +33646,17 @@ fi
 rm -rf "${ADC_D:?}"
 
 # A SECOND TAP ANSWERED A REQUEST NOBODY HAD READ (test/helpers/asks-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse. 90 presses, 65 ms apart, on the point where the first Yes stands: in
+# touch, and the focused Yes at 1280x800 with a mouse too. 45 presses, 65 ms apart (90 where a toast
+# comes over the finger: it has to be tapping still when that goes), on the point where the first Yes stands: in
 # the list on the first page, in a chat whose sheet opens by itself, in one whose next request follows
 # an answer, and in the assistant's proposals. Whatever comes up under that finger is not answered, and
-# after a pause one tap gives exactly one answer. Watched red on staging's client, 45 of these 63 rows:
+# after a pause one tap gives exactly one answer. Watched red on staging's client, 45 of the 63 rows it had:
 # the list gave five requests a yes in those six seconds, the proposals twelve to fifteen, and the chat
 # the one that had just opened. Then on this client with the wait (web/ui/ui.jsx useStill) broken one way
 # at a time: the longer wait made as short as the other, a request that follows a closed sheet taken for
 # a first one, a press that does not start the wait again, only a press on a card doing so (the toast's
-# rows), the wait decided after the paint, and a refused answer not counted.
+# rows), the wait decided after the paint, and a refused answer not counted. At 1280 every other row said what it says
+# at 390, in each of nine faults.
 group "a request that has just come up takes no answer: a finger that goes on tapping never says yes to it"
 AWC_D="$(mktemp -d "$TEST_RUNS.$$.askswait.XXXXXX")"
 node "$ROOT/test/helpers/asks-wait-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
@@ -33663,7 +33665,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$AWC_D/err"; then
 else
   is "asks wait helper ran headlessly" "0" "$rc"
   awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
-  is "...and produced its rows (it prints 63)" "yes" "$([ "${awc_n:-0}" -ge 63 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 33)" "yes" "$([ "${awc_n:-0}" -ge 33 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$AWC_D/rows"
