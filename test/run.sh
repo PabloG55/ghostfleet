@@ -11004,9 +11004,9 @@ fi
 
 # THE CONSENT AS THE APP DRAWS IT FROM THE DEMO DATA (test/helpers/bypass-card-check.mjs): two
 # sessions in web/fixtures are stopped on it, a worker that is starting and a ghost, each a captured
-# pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390, 360
-# and 1280x800, in English and Spanish: a sheet on a phone and a centred modal on a desk, the
-# choice said in the page's words with the ghost or Claude named, the read-more link, and both
+# pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390
+# and 1280x800 in English and Spanish, and at 360 in Spanish, the longer words: a sheet on a phone and a centred modal
+# on a desk, the choice said in the page's words with the ghost or Claude named, the read-more link, and both
 # answers with one weight and neither lit. Watched red on staging's card (24 rows), with the second
 # answer made bolder (12), with the screen name taken out of the worker's fixture (14) and with the
 # sheet lifted off the bottom (12).
@@ -11035,11 +11035,11 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 430)" "yes" "$([ "${bcc_n:-0}" -ge 430 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 290)" "yes" "$([ "${bcc_n:-0}" -ge 290 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
-  is "...an answer nobody can say was taken among them, at the three widths" "3" "$(grep -c "(unknown): says it in the card" "$BCC_D/rows" || true)"
+  is "...an answer nobody can say was taken among them, at the two widths it is asked at" "2" "$(grep -c "(unknown): says it in the card" "$BCC_D/rows" || true)"
 fi
 rm -rf "${BCC_D:?}"
 

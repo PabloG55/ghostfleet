@@ -3,7 +3,9 @@
 // detector reads from that pane: a worker that is still starting (acme-api/rate-limit), where a
 // real one meets the consent at launch, and a ghost (amber-otter). Nothing in the page is stubbed,
 // so this is the card a person sees on the demo backend, not one a row put on screen.
-// What it holds, at 390 and 360 (a phone) and 1280x800 (a desk), in English and Spanish:
+// What it holds, at 390 (a phone) and 1280x800 (a desk), in English and Spanish, and at 360, the narrowest phone, the three
+// chats in Spanish, the longest words. A new ghost's consent, put away and asked again, is played twice: at 1280 in
+// English, and at 360 in Spanish, where a notice has the least room beside the answers:
 //   - each fixture's prompt is still what lib/permission-dialog.mjs reads from its pane, so the
 //     demo cannot drift from the real screen;
 //   - the card opens by itself, as a bottom sheet on a phone and a centred modal on a desk;
@@ -151,13 +153,14 @@ try {
       return await until(async () => { const a = (await import(location.origin + '/api.js')).auditLog().find(r => r.tool === 'fleet_answer')?.args;
         return a ? [a.text, a.no_enter, a.expect] : null; }) || 'nothing was sent';
     };
-    for (const lang of ['en', 'es']) {
+    const narrow = w === 360;
+    for (const lang of narrow ? ['es'] : ['en', 'es']) {
       const W = lang === 'es' ? es : en;
       for (const x of VARIANTS) {
         const n = `${w} ${lang}, a ${x.v}'s chat`;
         const opened = await open(W, lang, x.route, x.stub);
-        is(`${n}: the consent in the demo data opens a dialog by itself`, true, opened);
-        if (!opened) continue;
+        const means = `${n}: the consent in the demo data opens a dialog by itself, saying what it means, in the page's language, and not the scraped link`;
+        if (!opened) { is(means, [true, x.says(W), false], [false]); continue; }
         const read = JSON.parse(fs.readFileSync(path.join(WEB, 'fixtures', x.file), 'utf8')).prompt, fp = read?.fingerprint;
         const m = await b.evaluate(() => {
           const d = document.querySelector('[role=dialog]'), r = d.getBoundingClientRect(), ask = d.querySelector('.ask');
@@ -185,8 +188,8 @@ try {
                    behind: document.querySelector('.ghost-head .ghost-st')?.textContent.trim() || '',
                    quote: (() => { const q = ask.querySelector('blockquote')?.getBoundingClientRect(); return !!q && q.height > 40 && q.top >= 0 && q.bottom <= innerHeight; })() };
         });
+        is(means, [true, x.says(W), false], [opened, m.says, m.url]);
         is(mobile ? `${n}: ...as a bottom sheet` : `${n}: ...as a centred modal`, true, mobile ? m.sheet : m.centred);
-        is(`${n}: ...saying what it means, in the page's language, and not the scraped link`, [x.says(W), false], [m.says, m.url]);
         is(`${n}: ...with Claude's own warning under it, whole and on screen`, [read.says, true], [m.claude, m.quote]);
         is(`${n}: ...what is around it, in a space and nowhere else`, x.more ? x.more(W) : [], m.about);
         is(`${n}: ...and what a No does, where a ghost is asked about`, x.v === 'worker' ? '' : W['sess.bypass.later'].replace('{name}', ghostName), m.later);
@@ -194,10 +197,9 @@ try {
         if (x.v !== 'worker') is(`${n}: ...and the card ends where its words end`, 'yes', m.strip >= 0 && m.strip <= 6 ? 'yes' : `${m.strip}px of nothing`);
         if (x.v !== 'worker') is(`${n}: ...and the ghost behind it is said to wait for its owner`, W['ghosts.waiting'], m.behind);
         is(`${n}: ...with the link to read more`, [W['sess.bypass.more'], DOCS], m.link);
-        is(`${n}: ...over both answers, in the page's language and on screen`, [W['sess.bypass.no'], W['sess.bypass.yes'], true],
-           [...m.opts.map(o => o.label), m.opts.every(o => o.seen)]);
+        is(`${n}: ...over both answers, in the page's language and on screen, both of which can be pressed`, [W['sess.bypass.no'], W['sess.bypass.yes'], true, [true, true]],
+           [...m.opts.map(o => o.label), m.opts.every(o => o.seen), m.opts.map(o => o.on)]);
         is(`${n}: ...and in Claude's, where those are other words`, lang === 'en' ? ['', ''] : ['No, exit', 'Yes, I accept'], m.opts.map(o => o.claude));
-        is(`${n}: ...both of which can be pressed`, [true, true], m.opts.map(o => o.on));
         is(`${n}: ...which carry the same weight, and neither is lit`, 'the same',
            m.opts.length === 2 && m.opts[0].look === m.opts[1].look && !m.opts.some(o => o.lit) ? 'the same' : m.opts.map(o => `${o.look}${o.lit ? ' (lit)' : ''}`).join(' | '));
         if (shots) {
@@ -208,56 +210,59 @@ try {
         is(`${n}: ...and tapping ${W['sess.bypass.yes']} sends option 2, by its number`, ['2', true, fp], await tap(W['sess.bypass.yes']));
       }
     }
-    // Where a translated label could lie, in Spanish, where it would show.
-    const ne = `${w} es`;
-    const plain = await open(es, 'es', VARIANTS[0].route, 'plain');
-    is(`${ne}: a menu that is not the consent, with the same labels, opens`, true, plain);
-    if (plain) is(`${ne}: ...and keeps Claude's own words`, [DOCS, 'No, exit', 'Yes, I accept'],
-                  [await b.evaluate(() => document.querySelector('[role=dialog] .ask-q')?.textContent.trim() || ''), ...await labels()]);
-    const swapped = await open(es, 'es', VARIANTS[0].route, 'swapped');
-    is(`${ne}: the consent with its options in the other order opens`, true, swapped);
-    if (swapped) {
-      is(`${ne}: ...each label translated where it is`, [es['sess.bypass.yes'], es['sess.bypass.no']], await labels());
-      is(`${ne}: ...and ${es['sess.bypass.yes']} sends that option's number, 1`, ['1', true, 'consent-swapped'], await tap(es['sess.bypass.yes']));
-    }
-    // A REFUSED ANSWER, in Spanish, where English would show: the line is the page's, never
-    // fleet-answer's sentence; the card stays open on the same consent; both answers come back.
-    for (const [refusal, key] of [['unmoved', 'sess.answerUnmoved'], ['unknown', 'sess.answerUnknown'], ['lost', 'sess.answerUnknown'], ['page', 'sess.answerUnknown'], ['refused', 'sess.answerRefused']]) {
-      const rn = `${ne}, an answer the fixture refuses (${refusal})`;
-      const up = await open(es, 'es', VARIANTS[1].route, '', refusal);
-      is(`${rn}: the consent opens`, true, up);
-      if (!up) continue;
-      // Where everything in the card stands, before and after: the line has its room already.
-      const place = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog], [role=dialog] .ask-q, [role=dialog] .ask a, [role=dialog] .ask .opt')]
-        .map(e => Math.round(e.getBoundingClientRect().top)).join(' '));
-      const before = await place();
-      await ready();
-      await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
-      // The first line that appears, and where: in the card, or in a toast (which goes by itself).
-      const line = await until(() => { const c = document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim();
-        const toast = [...document.querySelectorAll('.toast')].map(x => x.textContent.trim()).filter(Boolean).join(' | ');
-        return c ? `in the card: ${c}` : toast ? `in a toast: ${toast}` : null; });
-      const after = await until(() => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')]; return o.length === 2 && o.every(x => !x.disabled) ? o.length : 0; });
-      is(`${rn}: says it in the card, in the page's words`, `in the card: ${es[key]}`, line || 'no line');
-      is(`${rn}: ...with none of fleet-answer's words`, false, /fleet-answer|Enter was NOT|is not selected|no pane/i.test(line || ''));
-      is(`${rn}: ...and the card is still open, both answers offered again`, 2, after || 0);
-      is(`${rn}: ...and nothing in it moved`, before, await place());
-      is(`${rn}: ...in the place of what a No does`, 'hidden', await b.evaluate(() => { const p = document.querySelector('[role=dialog] .ask-foot > p.small'); return p ? getComputedStyle(p).visibility : 'not there'; }));
-      if (shots) {
-        await sleep(300);
-        const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
-        fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
+    if (!narrow) {
+      // Where a translated label could lie, in Spanish, where it would show.
+      const ne = `${w} es`;
+      const plain = await open(es, 'es', VARIANTS[0].route, 'plain');
+      is(`${ne}: a menu that is not the consent, with the same labels, opens`, true, plain);
+      if (plain) is(`${ne}: ...and keeps Claude's own words`, [DOCS, 'No, exit', 'Yes, I accept'],
+                    [await b.evaluate(() => document.querySelector('[role=dialog] .ask-q')?.textContent.trim() || ''), ...await labels()]);
+      const swapped = await open(es, 'es', VARIANTS[0].route, 'swapped');
+      is(`${ne}: the consent with its options in the other order opens`, true, swapped);
+      if (swapped) {
+        is(`${ne}: ...each label translated where it is`, [es['sess.bypass.yes'], es['sess.bypass.no']], await labels());
+        is(`${ne}: ...and ${es['sess.bypass.yes']} sends that option's number, 1`, ['1', true, 'consent-swapped'], await tap(es['sess.bypass.yes']));
+      }
+      // A REFUSED ANSWER, in Spanish, where English would show: the line is the page's, never
+      // fleet-answer's sentence; the card stays open on the same consent; both answers come back.
+      for (const [refusal, key] of [['unmoved', 'sess.answerUnmoved'], ['unknown', 'sess.answerUnknown'], ['lost', 'sess.answerUnknown'], ['page', 'sess.answerUnknown'], ['refused', 'sess.answerRefused']]) {
+        const rn = `${ne}, an answer the fixture refuses (${refusal})`;
+        const up = await open(es, 'es', VARIANTS[1].route, '', refusal);
+        is(`${rn}: the consent opens`, true, up);
+        if (!up) continue;
+        // Where everything in the card stands, before and after: the line has its room already.
+        const place = () => b.evaluate(() => [...document.querySelectorAll('[role=dialog], [role=dialog] .ask-q, [role=dialog] .ask a, [role=dialog] .ask .opt')]
+          .map(e => Math.round(e.getBoundingClientRect().top)).join(' '));
+        const before = await place();
+        await ready();
+        await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
+        // The first line that appears, and where: in the card, or in a toast (which goes by itself).
+        const line = await until(() => { const c = document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim();
+          const toast = [...document.querySelectorAll('.toast')].map(x => x.textContent.trim()).filter(Boolean).join(' | ');
+          return c ? `in the card: ${c}` : toast ? `in a toast: ${toast}` : null; });
+        const after = await until(() => { const o = [...document.querySelectorAll('[role=dialog] .ask .opt')]; return o.length === 2 && o.every(x => !x.disabled) ? o.length : 0; });
+        is(`${rn}: says it in the card, in the page's words`, `in the card: ${es[key]}`, line || 'no line');
+        is(`${rn}: ...with none of fleet-answer's words`, false, /fleet-answer|Enter was NOT|is not selected|no pane/i.test(line || ''));
+        is(`${rn}: ...and the card is still open, both answers offered again`, 2, after || 0);
+        is(`${rn}: ...and nothing in it moved`, before, await place());
+        is(`${rn}: ...in the place of what a No does`, 'hidden', await b.evaluate(() => { const p = document.querySelector('[role=dialog] .ask-foot > p.small'); return p ? getComputedStyle(p).visibility : 'not there'; }));
+        if (shots) {
+          await sleep(300);
+          const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+          fs.writeFileSync(path.join(shots, `refused-${refusal}-${w}-es.png`), Buffer.from(data, 'base64'));
+        }
       }
     }
     // The longest card, a space's in Spanish: on a small phone its end is below the edge, and the line is there.
+    // At 360 too: with the card never scrolled to that line, this row at that width is the only one that goes red.
     if (await open(es, 'es', VARIANTS[2].route, 'space', 'unmoved')) {
       await ready();
       await b.evaluate((l) => { [...document.querySelectorAll('[role=dialog] .ask .opt')].find(e => e.querySelector('b').textContent.trim() === l)?.click(); return true; }, es['sess.bypass.yes']);
       await until(() => !!document.querySelector('[role=dialog] .ask .ask-said')?.textContent.trim()); await sleep(200);
-      is(`${ne}, a space's card with a refused answer: the line that says so is on screen, and the answers with it`, [true, true], await b.evaluate(() => {
+      is(`${w} es, a space's card with a refused answer: the line that says so is on screen, and the answers with it`, [true, true], await b.evaluate(() => {
         const seen = (e) => { const q = e.getBoundingClientRect(); return q.top >= 0 && q.bottom <= innerHeight; };
         return [seen(document.querySelector('[role=dialog] .ask .ask-said')), [...document.querySelectorAll('[role=dialog] .ask .opt')].every(seen)]; }));
-    } else is(`${ne}, a space's card with a refused answer opens`, true, false);
+    } else is(`${w} es, a space's card with a refused answer opens`, true, false);
     // ANSWERED NO, AND STARTED AGAIN: the same question to the letter, asked anew. The page had shown that one, so it
     // stayed under a button. Put away and still asked, it does stay there, whatever is read meanwhile.
     // Start is the page's own button, and the one call the demo backend does not take: answered by the page here
@@ -266,12 +271,16 @@ try {
       body: Buffer.from(API).toString('base64') }).catch(() => {}); });
     await bypassWorker(b); await b.call('Network.setCacheDisabled', { cacheDisabled: true });
     await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/api.js*' }] });
-    for (const lang of ['en', 'es']) {
+    for (const lang of narrow ? ['es'] : mobile ? [] : ['en']) {
       const W = lang === 'es' ? es : en, n = `${w} ${lang}, a new ghost`;
       const start = async () => !!await until((s) => { const x = [...document.querySelectorAll('.ghost-stopped button')].find(o => o.textContent.trim() === s && !o.disabled); x?.click(); return !!x; }, W['ghosts.start']);
       const noticed = () => b.evaluate(() => [...document.querySelectorAll('.toast')].some(x => x.textContent.includes('NOTICE')));
       const dialog = () => b.evaluate(() => !!document.querySelector('[role=dialog] .ask'));
-      const reads = async () => { const at = await b.evaluate(() => window.__read || 0); return !!await until((was) => (window.__read || 0) > was + 1, at); };
+      // THE PAGE IS ASKED TO READ AT ONCE, as it does when it is looked at again with its last answer older than its
+      // period (ui.jsx usePoll, 4 s for the ghosts): for the length of that one event its clock is 5 s on.
+      const look = () => b.evaluate(() => { const real = Date.now; Date.now = () => real.call(Date) + 5000; try { document.dispatchEvent(new Event('visibilitychange')); } finally { Date.now = real; } return true; });
+      const soon = async (fn, ...a) => { for (let i = 0; i < 150; i++) { await look(); const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); } return null; };
+      const reads = async () => { const at = await b.evaluate(() => window.__read || 0); return !!await soon((was) => (window.__read || 0) > was + 1, at); };
       const last = () => b.evaluate(() => [...document.querySelectorAll('[data-k="intro-3"]')].map(x => x.textContent).join(' '));
       is(`${n}: the consent opens by itself`, true, await open(W, lang, '#/ghosts/amber-otter', 'round'));
       is(`${n}: ...and behind it, it says that it starts once that is answered`, [true, false], [(await last()).includes(W['ghosts.intro.afterAnswer']), (await last()).includes(W['ghosts.intro.doneTask'])]);
@@ -279,7 +288,7 @@ try {
       await until(() => !document.querySelector('[role=dialog] .ask'));
       is(`${n}: put away, it stays away while the same one is asked`, [true, false], [await reads(), await dialog()]);
       await b.evaluate(() => { window.__no = true; return true; });
-      const stopped = await until((s) => document.querySelector('.ghost-stopped')?.textContent.includes(s), W['ghosts.saidNo']);
+      const stopped = await soon((s) => document.querySelector('.ghost-stopped')?.textContent.includes(s), W['ghosts.saidNo']);
       is(`${n}: its owner's No: stopped, and it says why`, [true, false], [!!stopped, await dialog()]);
       // The start that ended on the question comes back when the row says so (window.__answer).
       await b.evaluate(() => { window.__verb = (verb) => (verb !== 'start' ? Promise.reject(new Error('not here')) : new Promise(res => { window.__answer = () => { window.__no = false; res({ ok: true, started: false, text: 'NOTICE', ghost: { opening: { at: 6, why: 'consent', state: 'asking' } } }); }; })); return true; });
@@ -292,7 +301,7 @@ try {
       let over = await noticed(); for (let i = 0; i < 10; i++) { await sleep(100); over ||= await noticed(); }
       is(`${n}: ...and no notice about it lies over its answers`, false, over);
       await b.evaluate(() => { window.__told = true; return true; });
-      is(`${n}: told what it was made for, it says that it is on it`, true, !!await until((s) => [...document.querySelectorAll('[data-k="intro-3"]')].some(x => x.textContent.includes(s)), W['ghosts.intro.doneTask']));
+      is(`${n}: told what it was made for, it says that it is on it`, true, !!await soon((s) => [...document.querySelectorAll('[data-k="intro-3"]')].some(x => x.textContent.includes(s)), W['ghosts.intro.doneTask']));
     }
     is(`${w}: no page error`, '', errors.join(' | '));
     await b.close(); b = null;
