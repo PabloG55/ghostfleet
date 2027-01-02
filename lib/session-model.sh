@@ -1,4 +1,5 @@
-# lib/session-model.sh — which MODEL a Claude session starts on, and how a running one is moved.
+# lib/session-model.sh — which MODEL a Claude session starts on, and how a running one is moved;
+# and which THINKING LEVEL (--effort) it starts on, at the end of this header.
 # Sourced (by bin/agent-here, bin/fleet-model, bin/fleet-project). Needs lib/model-kind.sh's
 # model_name_valid, which it sources itself.
 #
@@ -44,6 +45,22 @@
 #   <sock>.<slot>.model-switch.log       the watcher's trail, appended
 #   <sock>.<slot>.settings-backup.json   the profile's settings.json as it was just before
 #                                        fleet-model put its `model` key back
+#
+# THE THINKING LEVEL is the same problem with the same answer. Claude Code reads it from the
+# profile's settings.json when a session starts, one value for every session: a master that
+# restarts drops to the calm level the workers run on, and no single worker can be given a higher
+# one. `/effort high` typed in a session saves high as the default of all of them. Measured on
+# Claude Code 2.1.354: started with `--effort high` it shows high and leaves the file as it was,
+# so the level goes on the command line (bin/claude-here), and never in CLAUDE_CODE_EFFORT_LEVEL,
+# which would beat a level the person picks in the session later. Resolved where the model is:
+#
+#   <fleet-dir>/<sock>.<slot>.effort     the session's own (fleet-spawn --effort)
+#   <fleet-dir>/<sock>.master-effort     the project's, for its master
+#   <fleet-dir>/<sock>.effort            the project's, for every other session; never master's
+#   <fleet-dir>/master-effort.default    the profile's, for a master (fleet-project set --profile)
+#   (nothing)                            no --effort: the level of the profile's settings.json
+#
+# The session's own is moved by fleet-rename and cleared by fleet-stop, as its model pin is.
 
 _sm_src="${BASH_SOURCE[0]}"
 while [ -L "$_sm_src" ]; do _sm_l="$(readlink "$_sm_src")"; case "$_sm_l" in /*) _sm_src="$_sm_l" ;; *) _sm_src="$(dirname "$_sm_src")/$_sm_l" ;; esac; done
@@ -51,17 +68,23 @@ SESSION_MODEL_LIB="$(cd "$(dirname "$_sm_src")" && pwd)"
 # shellcheck source=lib/model-kind.sh
 . "$SESSION_MODEL_LIB/model-kind.sh"
 
-# _sm_read <file> -> the model it holds, or nothing. A file that does not hold a model name is
-# ignored with a warning on stderr, as model_kind_resolve does: a typo must fall back to what the
-# person had before, never reach the CLI.
+# The levels a session can be given. `max` is left out on purpose.
+EFFORT_LEVELS="low medium high xhigh"
+effort_valid() {
+  case " $EFFORT_LEVELS " in *" ${1:-} "*) [ -n "${1:-}" ] ;; *) return 1 ;; esac
+}
+
+# _sm_read <file> [<validator> <what it holds>] -> the model (or level) it holds, or nothing. A
+# file that holds something else is ignored with a warning on stderr, as model_kind_resolve does: a
+# typo must fall back to what the person had before, never reach the CLI.
 _sm_read() {
-  local f="$1" raw
+  local f="$1" valid="${2:-model_name_valid}" what="${3:-model name}" raw
   [ -f "$f" ] || return 0
   # first line, whitespace stripped — read and a parameter expansion, not `head | tr`: this runs for
   # every asleep or lost row of fleet-list, and two exec'd processes per file add up.
   raw=""; IFS= read -r raw < "$f" 2>/dev/null; raw="${raw//[[:space:]]/}"
-  if model_name_valid "$raw"; then printf '%s' "$raw"; return 0; fi
-  printf 'ghostfleet: ignoring %s — "%s" is not a model name\n' "$f" "$raw" >&2
+  if "$valid" "$raw"; then printf '%s' "$raw"; return 0; fi
+  printf 'ghostfleet: ignoring %s — "%s" is not a %s\n' "$f" "$raw" "$what" >&2
 }
 
 session_model_pin()     { [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] && _sm_read "$1/$2.$3.model"; return 0; }
@@ -93,4 +116,31 @@ session_model_source_label() {
     profile) printf "the profile default (Claude Code's settings.json)" ;;
     *)       printf '%s' "$1" ;;
   esac
+}
+
+# session_effort_default <fleet-dir> <sock> <slot> -> `<level><TAB><source>`, source one of
+# project|profile|none (level empty for none): what a session with no level of its own starts on.
+session_effort_default() {
+  local dir="${1:-}" sock="${2:-}" e
+  if [ -n "$dir" ] && [ -n "$sock" ]; then
+    if [ "${3:-}" = master ]; then
+      e="$(_sm_read "$dir/$sock.master-effort" effort_valid 'thinking level')"
+      [ -n "$e" ] && { printf '%s\tproject\n' "$e"; return 0; }
+      e="$(_sm_read "$dir/master-effort.default" effort_valid 'thinking level')"
+      [ -n "$e" ] && { printf '%s\tprofile\n' "$e"; return 0; }
+    else
+      e="$(_sm_read "$dir/$sock.effort" effort_valid 'thinking level')"
+      [ -n "$e" ] && { printf '%s\tproject\n' "$e"; return 0; }
+    fi
+  fi
+  printf '\tnone\n'
+}
+
+# session_effort_resolve <fleet-dir> <sock> <slot> -> the same, with the session's own (pin) first.
+# Split it by expansion, as session_model_resolve's answer: the level can be empty.
+session_effort_resolve() {
+  local e=""
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] && e="$(_sm_read "$1/$2.$3.effort" effort_valid 'thinking level')"
+  [ -n "$e" ] && { printf '%s\tpin\n' "$e"; return 0; }
+  session_effort_default "$@"
 }

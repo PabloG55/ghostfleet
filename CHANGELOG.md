@@ -157,6 +157,14 @@ now, where it said it was not ready and to try again.
 **Saying no is not an error.** A session you told no, or stopped halfway, said "Interrupted" in red. It is
 "Unfinished" now, in grey, and goes on when you write to it.
 
+**One session can think harder than the others.** Claude Code has one thinking level for all your sessions, and
+`/effort high` typed in one changed it for every one of them. Now `fleet-spawn --effort high` starts just that worker on
+high, and it is still on high after a sleep, a restart or a rename. A lead can ask for it too. `fleet-project set
+<project> effort <level>` sets the level for a project's sessions and `master-effort` the one for its master, so a master
+no longer drops to the calm level when it restarts; `fleet-project set --profile <profile> master-effort <level>` does it
+for all masters of a profile at once. The levels are low, medium, high and xhigh, and `default` takes one back. Set none
+and everything starts as before. Your Claude settings are not changed by any of this.
+
 **One lost read no longer says your computer isn't answering.** A phone taken out of a pocket has dead connections, so
 its first question often failed and the next one, a second later, worked. The red bar called the computer asleep, off or
 offline in between. Now the app asks again at once when you come back, without waiting for what was still out, and the

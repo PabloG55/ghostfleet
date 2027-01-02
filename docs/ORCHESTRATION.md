@@ -48,6 +48,7 @@ which is what keeps a long-running or restarted lead from getting lost:
 | unblock a worker stuck on a dialog | `fleet-answer <session> "2"` |
 | park / resume a worker (cost) | `fleet-pause <session>` · `fleet-resume <session>` |
 | what a session **runs on**, and where that came from | `fleet-model <session>` |
+| start a worker on a higher **thinking level** | `fleet-spawn <name> --effort high` (MCP `effort`), never `/effort` in a session, which changes the default for all; [details](OPERATIONS.md#a-thinking-level-for-one-session) |
 | move a **running** session to another model, keeping its conversation | `fleet-model <session> sonnet` (MCP `fleet_model`) — say which model and why; [details](#moving-a-running-session-to-another-model) |
 | move a **running** session to another **agent** (claude ⇄ codex), with its thread | `fleet-model <session> codex[:<model>] [--message "…"]` (MCP `fleet_model`) — back with `claude`; [details](#moving-a-running-session-to-another-agent-with-its-thread) |
 | read what a handoff **left out** | `fleet-handoff read <session> [--agent a] --from N --to M` (MCP `fleet_history`) · `fleet-handoff list <session>` |
