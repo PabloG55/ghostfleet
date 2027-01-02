@@ -204,7 +204,7 @@ node test/helpers/affected.mjs explain   # ...and why each of them is in
 ```
 
 A pull request runs the groups its diff can reach and a smoke set that always runs; a push to
-`staging` or `main` runs the whole suite. The selection is read from the code, not kept by
+`staging` or `main` runs the whole suite, unless the same files have just passed it (below). The selection is read from the code, not kept by
 hand: a group reaches the files its body names, the helpers it runs and what they import or
 start, the functions it sed-lifts, and the groups it needs. A change it cannot trace (a
 workflow, the suite's preamble, a file half the groups reach, a file nothing reaches)
@@ -217,6 +217,23 @@ once every shard has passed and their records show each group ran exactly once. 
 needs nothing from you: it is charged the table's median until the table is refreshed
 (`node test/helpers/shard-plan.mjs times` over one platform's `groups-run-*` artifacts). If a group
 needs another one's setup, declare it with `# needs:` and the two will share a shard.
+
+**A push whose files have already passed runs the smoke set.** When a pull request was up to date
+with the branch, its merge makes exactly the files its own run tested. The push then runs only the smoke
+set, one shard per platform, and its log and summary say `the smoke set, because these files passed
+in run <number>`. In every other case they say `the whole suite, because …`. It has to be certain:
+
+- the commit came from a pull request of this repository into this branch, not from a fork;
+- that pull request's head has the same git tree as the push, and held the commit the branch was at before;
+- the newest `pull_request` run of the same workflow for that head ended with success, on all three platforms;
+- what that run tested, GitHub's merge of the head, has the same tree too; and
+- its plan was the whole suite, worked out again from the same diff with the same selector.
+
+Anything GitHub refuses, cuts short or answers too late is the whole suite. The plan job has no token, and
+GitHub refuses when many ask from one address, so a whole suite after such a merge is not a fault: its log
+gives the reason. The verdict (`test (<platform>)`) asks the same questions again by itself, and is
+red for a push with a smaller plan when it does not find that run. If GitHub was down just then,
+run the failed jobs again.
 
 Then three things that are unusual enough to state:
 

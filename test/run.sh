@@ -1196,13 +1196,14 @@ if command -v node >/dev/null 2>&1; then
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$1/groups-run-ubuntu-latest-1-of-1/groups-run.txt"; }
   shp() {   # <records> <event> <plan result> <plan>
-    env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
+    env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
       "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
   shrec "$SH/plan" "$shsmoke"
   is "the verdict: a pull request that ran its plan, the smoke set" "0" "$(shp "$SH/plan" pull_request success "$shsmoke")"
   is "...a plan job that failed is red, whatever the shards say" "1" "$(shp "$SH/plan" pull_request failure "$shsmoke")"
   is "...and so is one that was skipped"     "1" "$(shp "$SH/plan" pull_request skipped "$shsmoke")"
-  is "...a push given a plan is red: a push runs the whole suite" "1" "$(shp "$SH/plan" push success "$shsmoke")"
+  # No repository to ask about, on a runner too: what an answer changes is the next group's.
+  is "...a push given a plan is red when no earlier run is found" "1" "$(shp "$SH/plan" push success "$shsmoke")"
   # Its records are this smaller plan's own, so the smoke check is the only thing that can say no.
   shrec "$SH/plan2" "${shsmoke#* }"
   is "...a plan without the whole smoke set is red" "1" "$(shp "$SH/plan2" pull_request success "${shsmoke#* }")"
@@ -1229,6 +1230,76 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${SH:?}"
 else
   skip "the shards are the suite" "node missing"
+fi
+
+group "a push runs the smoke set only when these very files have passed the whole suite"
+# The push after a merge ran everything again on the files the pull request had just passed. The
+# plan and the verdict now each ask GitHub for that run, and a mistake there is a push called green
+# that nobody tested. So each row below is one thing GitHub can answer, changed alone in the real
+# answers about a real merge (test/helpers/pushed-files-check.mjs, which says how), and holds
+# the plan, the shards on Linux and macOS, the verdict on a push that was given the small plan
+# WHATEVER the plan job said, and the reason in the log. The first five are the smoke set.
+if command -v node >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  PF="$(mktemp -d "$TEST_RUNS.$$.pushed.XXXXXX")"
+  node "$ROOT/test/helpers/pushed-files-check.mjs" "$PF" > "$PF.out" 2> "$PF.err" || sed 's/^/     /' "$PF.err"
+  pfn=0
+  while IFS='|' read -r pfcase pfwant; do
+    pfn=$((pfn+1))
+    is "$pfcase" "$pfwant" "$(awk -F'\t' -v c="$pfcase" '$1 == c { print $2 "|" $3 "|" $4 }' "$PF.out" | sed -E 's/[0-9a-f]{40}/<sha>/g')"
+  done <<'ROWS'
+same files|smoke 1/1|green|these files passed in run 1497 (https://github.com/acme/acme-api/actions/runs/53217109293)
+run from an older base|smoke 1/1|green|these files passed in run 1497 (https://github.com/acme/acme-api/actions/runs/53217109293)
+token refused|smoke 1/1|green|these files passed in run 1497 (https://github.com/acme/acme-api/actions/runs/53217109293)
+one failure on the way|smoke 1/1|green|these files passed in run 1497 (https://github.com/acme/acme-api/actions/runs/53217109293)
+older red run|smoke 1/1|green|these files passed in run 1497 (https://github.com/acme/acme-api/actions/runs/53217109293)
+another tree|whole 4/4|red|the head of pull request 550 has other files than this push
+run tested another tree|whole 4/4|red|run 1497 tested other files than this push
+run tested another head|whole 4/4|red|what run 1497 tested is not a merge of the pull request's head
+run tested another pull request|whole 4/4|red|run 1497 does not say which merge of pull request 550 it tested
+run names no merge|whole 4/4|red|run 1497 does not say which merge of pull request 550 it tested
+head without the staging of before|whole 4/4|red|pull request 550 did not hold what the branch was before
+run was a part|whole 4/4|red|run 1497 ran only a part of the suite
+base not to be had|whole 4/4|red|the commit run 1497 started from could not be fetched
+run red|whole 4/4|red|run 1497, the newest of pull request 550, ended with failure
+run cancelled|whole 4/4|red|run 1497, the newest of pull request 550, ended with cancelled
+run still going|whole 4/4|red|run 1497, the newest of pull request 550, is still in_progress
+platform red|whole 4/4|red|in run 1497, test (macos-latest) is failure
+platform cancelled|whole 4/4|red|in run 1497, test (ubuntu-24.04) is cancelled
+platform skipped|whole 4/4|red|in run 1497, test (ubuntu-latest) is skipped
+platform still going|whole 4/4|red|in run 1497, test (macos-latest) is in_progress
+platform missing|whole 4/4|red|run 1497 has no whole record of ubuntu-24.04
+shard red|whole 4/4|red|in run 1497, shards (macos-latest) / shard 3 is failure
+newer red run|whole 4/4|red|run 9999, the newest of pull request 550, ended with failure
+older run started again|whole 4/4|red|an older run was started again after run 1497
+runs not all listed|whole 4/4|red|GitHub's list of workflow_runs did not come whole
+run of another event|whole 4/4|red|pull request 550 has no run of this workflow
+run of another workflow|whole 4/4|red|pull request 550 has no run of this workflow
+run of a fork|whole 4/4|red|pull request 550 has no run of this workflow
+fork|whole 4/4|red|pull request 550 came from a fork
+no pull request|whole 4/4|red|no pull request into this branch is known to have made this commit
+pull request not merged|whole 4/4|red|no pull request into this branch is known to have made this commit
+pull request into another branch|whole 4/4|red|no pull request into this branch is known to have made this commit
+pull request of another commit|whole 4/4|red|no pull request into this branch is known to have made this commit
+no staging of before|whole 4/4|red|the push does not say where the branch was before
+another checkout|whole 4/4|red|the checkout is not the pushed commit
+refused|whole 4/4|red|GitHub's answer about commits/<sha>/pulls was refused (403)
+empty|whole 4/4|red|GitHub's answer about git/commits/<sha> was empty
+cut off|whole 4/4|red|GitHub's answer about actions/runs/53217109293/jobs was cut off or never came
+no JSON|whole 4/4|red|GitHub's answer about compare/<sha>...<sha> was not JSON
+too late|whole 4/4|red|GitHub's answer about actions/workflows/test.yml/runs came too late
+another shape|whole 4/4|red|what GitHub answered could not be read (TypeError)
+plan without the smoke set|-|red|the plan leaves out smoke group(s) 2, which every run holds
+a pull request, whole|whole 4/4|green|in its own words, 0 questions
+a pull request, part|smoke 1/1|green|in its own words, 0 questions
+ROWS
+  is "every case has its row" "$pfn" "$(grep -c . "$PF.out")"
+  # The platforms a run is asked about are the ones the workflow gives a verdict for.
+  is "the platforms asked about are the workflow's" \
+     "$(sed -n 's/^    name: test (\(.*\))$/\1/p' "$ROOT/.github/workflows/test.yml" | sort | paste -sd' ' -)" \
+     "$(cd "$ROOT" && node --input-type=module -e 'import("./test/helpers/affected.mjs").then((m) => console.log([...m.LEGS].sort().join("\n")))' | sort | paste -sd' ' -)"
+  rm -rf "${PF:?}" "$PF.out" "$PF.err"
+else
+  skip "a push of files that have passed" "node or git missing"
 fi
 
 group "affected: a pull request runs what its diff can reach, and all of it when that cannot be said"

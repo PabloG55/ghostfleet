@@ -1,0 +1,206 @@
+{
+  "pulls": [
+    {
+      "number": 550,
+      "state": "closed",
+      "merged_at": "2027-01-02T01:36:26Z",
+      "merge_commit_sha": "<pushed>",
+      "head": {
+        "sha": "<head>",
+        "repo": {
+          "full_name": "acme/acme-api"
+        }
+      },
+      "base": {
+        "ref": "staging",
+        "sha": "<before>",
+        "repo": {
+          "full_name": "acme/acme-api"
+        }
+      }
+    }
+  ],
+  "runs": {
+    "total_count": 1,
+    "workflow_runs": [
+      {
+        "id": 53217109293,
+        "name": "test",
+        "path": ".github/workflows/test.yml",
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "run_number": 1497,
+        "created_at": "2027-01-01T23:35:09Z",
+        "run_started_at": "2027-01-02T00:39:51Z",
+        "head_sha": "<head>",
+        "head_commit": {
+          "id": "<head>",
+          "tree_id": "<tree>"
+        },
+        "head_repository": {
+          "full_name": "acme/acme-api"
+        },
+        "referenced_workflows": [
+          {
+            "path": "acme/acme-api/.github/workflows/suite-shard.yml@<merge>",
+            "sha": "<merge>",
+            "ref": "refs/pull/550/merge"
+          }
+        ],
+        "pull_requests": []
+      }
+    ]
+  },
+  "compare": {
+    "status": "ahead",
+    "ahead_by": 6,
+    "behind_by": 0,
+    "total_commits": 6,
+    "base_commit": {
+      "sha": "<before>"
+    },
+    "merge_base_commit": {
+      "sha": "<before>"
+    }
+  },
+  "merge": {
+    "sha": "<merge>",
+    "tree": {
+      "sha": "<tree>"
+    },
+    "parents": [
+      {
+        "sha": "<before>"
+      },
+      {
+        "sha": "<head>"
+      }
+    ]
+  },
+  "jobs": {
+    "total_count": 17,
+    "jobs": [
+      {
+        "name": "shards (ubuntu-24.04) / shard 1",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "plan",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-24.04) / shard 4",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-latest) / shard 3",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (macos-latest) / shard 1",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-latest) / shard 4",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-24.04) / shard 2",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (macos-latest) / shard 2",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-latest) / shard 2",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "test (ubuntu-latest)",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (macos-latest) / shard 4",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "test (macos-latest)",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-24.04) / shard 3",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (macos-latest) / shard 3",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "shards (ubuntu-latest) / shard 1",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "test (ubuntu-24.04)",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      },
+      {
+        "name": "sync-reminder",
+        "status": "completed",
+        "conclusion": "skipped",
+        "run_attempt": 2,
+        "head_sha": "<head>"
+      }
+    ]
+  }
+}
