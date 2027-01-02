@@ -229,11 +229,16 @@ in run <number>`. In every other case they say `the whole suite, because …`. I
 - what that run tested, GitHub's merge of the head, has the same tree too; and
 - its plan was the whole suite, worked out again from the same diff with the same selector.
 
-Anything GitHub refuses, cuts short or answers too late is the whole suite. The plan job has no token, and
-GitHub refuses when many ask from one address, so a whole suite after such a merge is not a fault: its log
-gives the reason. The verdict (`test (<platform>)`) asks the same questions again by itself, and is
+Anything GitHub refuses, cuts short or answers too late is the whole suite, so a whole suite after such a
+merge is not a fault: its log gives the reason. The verdict (`test (<platform>)`) asks the same questions again by itself, and is
 red for a push with a smaller plan when it does not find that run. If GitHub was down just then,
 run the failed jobs again.
+
+**On `staging` one run goes and only the newest waits.** When several pull requests land close together,
+the run already going ends, and of those after it GitHub keeps the newest and cancels the rest: its files hold
+theirs. A `cancelled` run on `staging` is therefore not a red. When the newest is red, look at every merge
+since the last green run, not only at the last one. Running an older `staging` run again takes the waiting
+place too, so do it when nothing waits. A pull request's run and a push to `main` are never cancelled by another.
 
 Then three things that are unusual enough to state:
 

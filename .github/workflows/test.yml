@@ -26,6 +26,18 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+# ON STAGING ONE RUN GOES AND ONE WAITS, THE NEWEST. Three pull requests merged in the same
+# minute started three whole suites: twelve Mac jobs in line for the five Macs there are, and a
+# pull request opened next waited behind all of them. The newest holds the files of the others,
+# so it alone is kept waiting, and GitHub cancels the one that waited before it. The run already
+# going ends: its answer is about to come. The price is that a red newest run does not say which of
+# the merges did it; each had passed in its own pull request, so that is where to look first.
+#   Everything else gets a line of its own, by the run's number. A pull request's run is what its
+# required checks are read from, and a push to main is a release: neither may be cancelled by another.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' && 'test-staging' || format('test-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   # ── what this run runs ──────────────────────────────────────────────────────
   # A PULL REQUEST RUNS WHAT ITS DIFF CAN REACH; A PUSH RUNS THE WHOLE SUITE, unless a pull
