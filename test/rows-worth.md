@@ -13,10 +13,15 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | # | Group | Min | Rows | Rows to take out | Rows to put together | Waits to shorten | Saves (min) |
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
+| 7 | a Telegram chat talks to a fleet session, end to end | 3.3 | 229 | 5 | 8 places (about 21 rows and 4 turns fewer) | the slow turn, 4 s | ~0.25 |
 | 8 | messages sent together from Telegram are one turn | 3.1 | 69 | 1 | 4 places (6 rows fewer) | the slow turns, the crash's window, the cap's 40 messages | ~0.6 (~1.0 with a shorter cap) |
+| 9 | fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none | 2.9 | 91 | 0 | 5 places (9 rows fewer) | none; the eleven scenarios three at a time | ~1.5 |
+| 10 | push after a gap: two real fleet-serves restarted, killed and put to sleep while things begin to wait | 2.4 | 49 | 0 | 2 places (2 rows fewer) | "nothing rings" 3.5 s to 2.5 s, one 3 s to 1.5 s | ~0.5 |
 | 11 | entering master creates it once, and only when it is absent | 0.02 (asked as 2.3) | 5 (asked as 952) | 0 | 0 | none | 0 |
+| 12 | Ghosts: a browser of its own fills real forms, and says what the page did with it | 2.3 | 83 | 0 | 2 places (5 rows fewer) | none | ~0.1 |
+| 13 | fleet-serve: push tells a phone about the two events, and shuts up otherwise | 2.2 | 63 | 0 | 3 places (3 rows fewer) | ten `sleep 6` to 4 s (3 s at the tightest) | ~0.35 |
 
-Together: about 5.6 of 51.2 minutes.
+Together: about 8.3 of 51.2 minutes.
 
 **Not done yet:**
 2. the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
@@ -24,11 +29,6 @@ Together: about 5.6 of 51.2 minutes.
 4. Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site
 5. Ghosts: one that dies comes back, and one the owner stopped does not
 6. Ghosts: a session's request, a link into a project and how many wait reach whoever has projects
-7. a Telegram chat talks to a fleet session, end to end
-9. fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none
-10. push after a gap: two real fleet-serves restarted, killed and put to sleep while things begin to wait
-12. Ghosts: a browser of its own fills real forms, and says what the page did with it
-13. fleet-serve: push tells a phone about the two events, and shuts up otherwise
 
 ## 1. the shards are the suite: every group in exactly one
 
@@ -83,6 +83,64 @@ file. They guard **the merge gate**, so all of them stay, with the breaks above 
 **Waits:** none. **Not asked (7 rows):** the two about the package cache, which read the workflow's text; "one
 shard is the whole suite"; "--shard refuses a slice past the end" and "...what is not i/N"; "a named group still runs"; "...and so does a shard".
 
+## 7. a Telegram chat talks to a fleet session, end to end
+
+229 rows, 215 s here. About 60 messages, each a real turn of 2 to 3.5 s in a stand-in session (1 s of that is the
+stand-in waiting for the end of a paste). All the other rows read what a turn left, at no cost: **only a turn less
+saves time.**
+
+| Break | Went red |
+|---|---|
+| a stranger's message is taken | "a stranger's message is dropped, and logged", and 10 rows after it, off by one turn |
+| a file over the cap is taken | "a file over the cap is refused..." and "...what to do instead" together; "a byte over the cap..."; "...and the turn is told" |
+| nothing is redacted | 11 rows, each of another way out |
+| the sender names the file | only the seven "...under a generated name" rows and those of the 300-character and the newline name |
+| no quote of what is replied to / quoted whole | the nine reply rows / "a quote is cut to 400 characters" and "...so it cannot forge a line of its own": together |
+| the quoted file is not fetched | the replied-to rows (8) |
+| a voice sent is not remembered | 13 rows of the spoken answers |
+| everything is spoken | the "never spoken" rows (7): a text, a file, an audio file, a question, a note, a video note |
+| no receipt for a voice note | its rows (6), three kinds of note |
+| links are not sent after the voice | "links follow the voice in one text reply", "...only the URLs", and the three of the stop before links |
+| a failed voice drops the answer | 12 rows: "the text still goes, and nothing else" and "...the full answer survives" in all six ways to fail, always together |
+| a failed voice is not logged | "...logged" in three of the six ways: the other three are logged elsewhere |
+| a failed voice is not marked as failed | **no row: "...and the answer is not sent again" (6) stays green** |
+| a busy session's message is not marked as held | "...the message ran as its own turn" alone |
+| a repeated tail is not cut | its two rows, together |
+| an image sent as a file stays a file; a caption is lost on a voice note | their own rows |
+| the tool guard's wiring is not asked | no row: "start refuses while the tool guard is not wired" and "a message while the guard is unwired is refused" stay green |
+
+The guard's wiring is asked in four places (at start, when the daemon runs, and twice at delivery) and one was broken:
+the others still refused. Those rows are **not answered** by it and stay: they guard an answer to a turn with no guard.
+
+**Not asked** (stayed green because nothing near them was broken): what a turn from Telegram may do (its shell call
+refused, the read let through), the long answer cut in several messages, a PDF and who may read it, `send` and the MCP
+tool, hearing a long note here (2 rows, 14 s), stop and the kept answer, the log's silence.
+
+**Rows to take out**
+- "...and the answer is not sent again" in five of the six ways a voice fails (kept once). Green on its own break, and
+  it looks once, at once, at an empty outbox: a second answer a moment later would pass. Guards a message told twice.
+
+**Rows to put together**
+- in each of the six ways a voice fails: "the text still goes, and nothing else" + "...the full answer survives,
+  including its links" + "...no voice reached the chat": one row, what reached the chat, whole. The first two are
+  always red together and the third never was. 12 rows fewer. Guards **a lost message**: the joined row holds it.
+- "a speak-cmd that writes nothing" + "...that writes something else": one turn with a file that is not a voice and
+  one with none end in the same place, but each is a check of its own in the code and they were not told apart by a
+  break: **left, not proposed.**
+- the five names a sender can give a file (`../../x.sh`, `a/b`, 300 characters, `.htaccess`, a newline): five turns
+  that ask the same four things. Sent together they are one turn with five file lines: about **-11 s**. Guards a file
+  written where its sender says; every name stays asked.
+- "...and it is there" of those five into "...stored in the session's store". 5 rows fewer.
+
+**Waits**
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| the "slow" turn, 4 s, that a message waits behind | 9 with its turn | yes: until the message is held, which the daemon's log says. About **-2.5** |
+| `sleep 1.5`: a desk task's answer does not go to Telegram | 1.5 | no, a NOT (guards an answer that leaks) |
+| a voice command that hangs, until its limit of 1 s | 1 | it is the row |
+| 1 s of silence that ends a paste, in every turn | 60 | the stand-in is shared with other groups: not touched |
+
 ## 8. messages sent together from Telegram are one turn
 
 69 rows, 177 s here. Ten exchanges with a daemon and a session; each exchange is a few seconds of waiting and
@@ -130,6 +188,108 @@ the test), the two "held to the phone's tools" of the running turns and "...its 
 guard what a turn from the phone may do, and a desk answer that leaks: **stay**), "...but is kept when its turn is the
 one running", and "a line that arrives as the second runs out", which is about the test's own stand-in.
 
+## 9. fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none
+
+91 rows, 121 s here. Eleven scenarios, each with a git origin, a checkout and a stand-in for `gh` of its own, one
+after the other. There is no fixed wait in it: all of it is `git`, `node` and the hook being started. Rows are read
+from what a scenario left, so a row less saves nothing.
+
+| Break | Went red |
+|---|---|
+| the merge guard always says yes | 20 rows, every refusal |
+| ...is not asked again at the step | "--admin lifts no check of ours", "a worker cannot step the lead's batch either", "a hold placed while the CI ran" (2) |
+| ...is not asked in the plan | 16 rows, the refusals of `--go` |
+| no guard to ask is read as a yes | "no guard to ask: refused, nothing pushed" and "...saying so": together |
+| a folder of its own is not told to the guard | the two other ways a worker is known, the sub-lead's refusal, the lead's start |
+| a merge GitHub made before the crash is not seen | "...step again: none merged twice, none forgotten" and "...the first is known for what it is" |
+| the draft PR is not looked for again | "...step finds that one, and opens no second" alone |
+| a re-run is not remembered | "...they are not re-run a second time" alone |
+| a stopped batch goes on | 8 to 12 rows of the two stopped scenarios |
+| ...a green half of it, by its own name | its row and "...saying it was given up": together |
+| a head that moved is merged | "a green batch whose head moved..." (3) and "a half tested again, whose PR moves meanwhile..." |
+| a PR's own failed check is not looked at before the first merge / between two | 5 rows / 3 rows, each set always together |
+| a PR GitHub would block is not looked for | "a PR GitHub would block stops the merge..." and "...naming it": together |
+| a refused merge goes on | "a merge refused halfway stops there", "...with GitHub's words", "...and step goes on", "...and the rest stay out" |
+| `--admin` does not reach the merge / what it went past is not said | its own row alone, each |
+| a lock held by a live run is taken / one of a dead run is kept | its own row alone, each |
+| a branch of somebody else's, or of any name, is deleted | "a branch somebody else pushed to is left..." (2) / "a name that is not batch/<id>..." alone |
+| the pre-push hook is skipped / commit hooks judge the throwaway merge | its three rows together / its own alone |
+| in front of the tool: the rule gone | its four rows (71 to 74); by path only: its own alone; `step` only: its own alone; any word with the name: "...and its dry run and status are not" |
+| Jarvis does not ask / a PASS is not said | its own row alone, each |
+| the check result of another head is read | "a head that moves between two merges: its checks are not those of what was tested" and "...and that is said": together |
+| `--admin` is let through with `--go` | "--admin is not for --go, which merges nothing" alone |
+
+**Stayed green on every break:** eight rows for what has to be let *through* ("the lead passes...", "a sub-lead
+passes...", ""workers can merge" lets a worker through", "...its children's PRs into its own branch are not", "...and
+once released the batch goes on" and the like): red only under a guard that always refuses, which was not tried. Also
+"...and not for the one whose checks all passed", "killed as the draft PR was opened" (says the crash was staged) and
+"...and nothing was merged".
+
+**Rows to take out:** none. Every one guards **the merge gate**, and every one costs next to nothing.
+
+**Rows to put together** (always red together above; no time to win, 9 rows fewer to read)
+- "a check of its own that failed since: --admin merges nothing" + "...naming the PR, the check and the way on" +
+  "...and without --admin it says that..." + "...by no word of it"
+- "a check of its own that fails between two merges stops at that PR" + "...saying which are in and which are not"
+- "a PR GitHub would block stops the merge before the first one" + "...naming it and the way on"
+- "no guard to ask: refused, nothing pushed" + "...saying so"; "the gate on and no PASS..." + "...saying so"
+- "...its pre-push hook does run, in the checkout" + "...and its no is a no" + "...in its words"
+
+**Where the minutes are:** the scenarios share nothing, so the helper could run them three at a time, as the
+push-after-a-gap check does with its halves. Tried here as three processes at once: all 89 rows, all green; the
+parts took 133, 180 and 63 s beside everything else that was running, so the whole would last as long as its longest
+third. About **-1.5 min**, and no row lost.
+
+**Waits:** none.
+
+## 10. push after a gap: two real fleet-serves restarted, killed and put to sleep while things begin to wait
+
+49 rows, two halves side by side: "gaps" lasts about 105 s here with little else running and "sends" about 80, so
+only what the first half loses is saved. Nearly all of it is waiting: 68 s of fixed waits in the first half, 45 in
+the second, the rest restarts.
+
+| Break | Went red |
+|---|---|
+| the file is never read after a restart | 9 rows of the second half; the first half stops at its first rows (22 not reached) |
+| only a change seen with one's own eyes is news | 8 rows: each that says a session, a lead or a dialog *began* meanwhile |
+| a wait that was known already is news again | 23 rows: every "none of them again", and each that counts exactly |
+| a long gap drops nothing | "after a night away..." and "a laptop that slept..." |
+| a push that could not be sent is not kept | "no network yet when it starts..." alone |
+| what the desk held is not kept | "what the desk held before the restart..." and "...and what the desk held of it..." (what a ghost learned): together |
+| the file is written at every look | "it is written when something changes, and once a minute" alone |
+| a paired machine that was silent is no gap | "a session that began on the paired machine..." and "a laptop that slept..." |
+| the file stays when no device is left | "with no device left nothing is kept..." alone |
+| the file is taken for everybody's | "it is for this account alone" alone |
+| a broken file is not said / an event is kept whole | "a file that is torn / from a newer version / not one of these" and "one that can be neither read nor written": the four together / no row (see below) |
+| a push already sent is tried again | "no network yet when it starts...", "...until it arrived", "killed while a push is on its way" |
+| what is asked is written to the log | no row: **"what is asked is in neither log" stays green** (below) |
+
+**Rows to take out:** none. They guard a lost message (a wait nobody is told of) and one told twice.
+
+**Rows to put together**
+- "...once, whichever of the two starts again" (its second half: the paired machine starts again and nothing rings,
+  12 s of waiting) into "...nor when the paired machine was away", which makes that same restart and waits the same
+  12 s: with what the ghosts learned put before it, one restart asks both. About **-17 s**. Guards a message told twice.
+- "...and what the desk held of it before a restart rings when he leaves" into "what the desk held before the restart
+  rings when he leaves, an answer too, ...": one stay at the desk instead of two, red together above. About **-11 s**.
+  Guards a lost message.
+
+**Waits**
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| `none()`: nothing rings, 3.5 s (7 in the first half, 17 in the second) | 84 | no, each proves a NOT. But a look is made every second and five other rows take 2.5 s for the same: **-1 each**, 7 s of the first half |
+| the paired machine is asked again only after 10 s: 12 s twice, 14 s once | 38 | no: it is the program's own rest. One of the three goes with the row above |
+| `settle` 1.5 s after a push, for a second one that must not come | 33 | no, a NOT; one look and a half, so not shorter |
+| 5 s while the paired machine is away and is asked every three | 5 | no: that it gave no answer is the row |
+| 3 s while it is away, in "...nor when the paired machine was away" | 3 | 1.5 s is past a look: **-1.5** |
+
+**Stayed green on every break:** the 7 control rows (they say the fixture stands; they cost nothing); "...and that is
+all"; "it has names and status words in it, and neither what anybody wrote nor a device", though an event was kept
+whole; "what is asked is in neither log" (2), though a line with it was added, which the test's events may not reach;
+"no connection was made off this machine" (2), not asked. The last five guard **a name or a text that leaks**: not
+proposed, and the two breaks that did not reach them have to be made sharper before anything is said of them.
+
 ## 11. entering master creates it once, and only when it is absent
 
 **This group is 5 rows and takes 1 to 2 seconds.** The 2.3 minutes and 952 rows asked about are the next group's
@@ -143,3 +303,83 @@ group was not asked about here; if it was meant, it is still to do.
 
 "...and the call reports success" stayed green on every break, also where no master is made: it reads
 the exit code, which those leave at 0. Nothing here is worth a change: no time to win.
+
+## 12. Ghosts: a browser of its own fills real forms and proves each field, and hands a sign-in over
+
+83 rows, 126 s here. Chromium and pages of the test's own; the fixed sleeps are three, 3.6 s together. The rest is
+pages opening, keys typed one by one and some twenty hand-backs of a window, each a browser started again. The 30 s
+in the helper are limits that nothing waits out.
+
+| Break | Went red |
+|---|---|
+| a field is said to hold what was typed, whatever it holds | "held as typed...", the date and amount typed by key (3), "a field that keeps five characters of ten", "a field that empties itself" |
+| what was there before is not told apart | "held as typed...", "type into a field that held something", "... and one that held something already" |
+| an amount a hundredth of the one typed is taken for it | "... and an amount a hundredth of the one typed is not it" alone |
+| keys go on after the page moved the focus | "a page that moves the focus halfway..." |
+| a masked field's content is told | "a password field that cuts what was typed..." and "a filled value the page copies into the field being typed into..." |
+| a control is not pressed by its label | the five radio and checkbox drawings, "... and pressed again", the form in a frame (2) |
+| a thing under another is pressed all the same | "under a label that is all a button...", "... and nothing else was pressed for them", "a link in a frame with a layer over it..." |
+| the state after a press is not said | the five drawings again, and four rows of states |
+| a captcha is not seen | its three rows, always together |
+| a refusal (403, 429) is not said | its two rows and the two "in a space" rows |
+| a space is told what a computer is told | the two "in a space" rows, always together |
+| a page that is gone is not said | "a page whose process ended...", "... and with the guard's own word...", "... but not for one of a minute ago" |
+| the cookies are not given back | 12 hand-back rows; read only at Hide: 8 of them; the last tab forgotten: 5 of them |
+| the tabs are not given back | the helper stopped there: 17 rows not reached |
+
+**Stayed green on every break: 31 rows.** Most are about things that were not broken (the words of a ghost's block, a
+form among 30 frames, date fields, the user agent, addresses after a refusal): **not asked**. Of the others:
+- "the owner signs in, **in the live view**, and gives it back...", "... and goes on from there", "... (that was the
+  owner's sign-in...)": green with the cookies not given back, with the last tab forgotten and with cookies read only
+  at Hide, since the browser is never ended there. Guards **a sign-in**: stays.
+- "... (that was the owner's sign-in: with its cookies gone, it is signed out)", twice: a control of the page.
+- "Plain radio / Plain box, as the browser draws it": the control for the five drawings.
+
+**Rows to take out:** none. Nearly every row guards **a sign-in**, **money** typed wrong, or **a password that leaks**.
+
+**Rows to put together**
+- the five drawings of a radio or checkbox pressed by its label, red together on all three breaks that reached them:
+  one row that names the drawing that failed. Guards a press that did nothing. No time to win, 4 rows fewer.
+- "the browser goes at a Hide with no tab left" + "with no tab left, a browser that would say it has no cookies":
+  red together on all three breaks; the second is the first with a worse answer, so it holds it. Guards **a sign-in**.
+  One hand-back less, about **-4 s**.
+
+**Waits:** 2.5, 0.6 and 0.5 s: each lets a page finish what must *not* change. Left as they are.
+
+## 13. fleet-serve: push tells a phone about the two events, and shuts up otherwise
+
+63 rows, about 130 s here. The group does not run alone ("this filter cannot be lifted out on its own"): it was asked
+in the block of 33 groups it belongs to, 1212 rows, and only its own rows are counted.
+
+| Break | Went red |
+|---|---|
+| a push goes although the app was read a moment ago | "a poll a second ago means silence" (and "a personal-profile session delivers", which then finds one too many) |
+| at the keyboard it goes all the same | 9 rows: "at the Mac, a need-you is held" (3), the tmux client (3), the paired host (3) |
+| no window for a burst | "a burst is ONE notification" alone |
+| a dead endpoint is kept | "...and dropped", "...while the 201 endpoint survived": together |
+| names are sent when he asked for none | "anonymous sends the count only", "...with no name anywhere in it": together |
+| a plain http address is taken | "a non-https endpoint is refused", and five rows that count devices |
+| workers off is not read | its two rows, and "a new subscription is told it has workers off" |
+| a release is not logged | "leaving the Mac sends what was held", "...as the one held push, saying why", "...logged as released" |
+
+**Not asked:** the encryption (rows "...encrypted the way iOS requires" to "...a record delimiter of 0x02"), the
+payload's keys, revoke, and the 401 and 400 answers. They are read from one push and cost 2 s together. "NO transcript
+path", "NO note text" and "...and no cwd either" cannot be red while "the payload says what happened" is green, which
+compares the payload whole; they guard **a name that leaks**, so they are only named here.
+
+**Rows to take out:** none.
+
+**Rows to put together**
+- "anonymous sends the count only" + "...with no name anywhere in it": the first compares the whole payload. Guards
+  **a name that leaks**; the first row holds it. No time.
+- "linux: a tmux client typing now holds the push" + "...and serve.log says tmux held it"; "a paired host reporting a
+  fresh reading holds it" + "...and serve.log names the peer": always together, no time.
+
+**Waits** (about 95 s of the 130)
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| `sleep 6` before each of ten cases: the last poll must be older than 5 s and the last push older than 4 s | 60 | no event says it, but both limits are the test's own. With 2 and 2 s in its config, `sleep 3`: about **-30**. "a poll a second ago means silence" then polls, and looks inside the 2 s, which is tight at one scan a second; with 3 and 2 s, `sleep 4`: **-20** and not tight |
+| `sleep 2` after it, for the scan to take a baseline (ten times) | 20 | yes, if the program said so: it does not. One scan is 1 s, so 2 stays |
+| `sleep 3` after "a poll a second ago", after the burst and after revoke; `sleep 2` in the three "holds" and in OFF | 17 | no: each proves a NOT. Left |
+| `sleep 4` after the poll, until it is old | 4 | follows the limit above: **-2** |
