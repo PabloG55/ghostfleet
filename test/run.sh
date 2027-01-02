@@ -49477,17 +49477,19 @@ fi
 # ── Ghosts: a button that only says Confirm, judged by what its window shows ──
 # test/helpers/ghost-window-check.mjs: the ghost's own tool (lib/ghost-screen.mjs readWindow) at a made-up window, answered by
 # the guard's real screenDecide. Confirm, Continue, OK and the like were pressed with nobody asked in a bank's window that
-# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 42 of the 58 rows are red on
-# the code before it. The other 16 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
-# window, a price with no word, a word with no price; Enter in a search, a message, a terminal; and Enter with the switch off.
-#   Those 16 were watched red one break at a time: with the page read in place of the dialog, with a sum alone or a word alone
-# enough, with Enter held in every field, with an unreadable window holding every Enter, and with Enter judged with the switch off.
+# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 48 of the 67 rows are red on
+# the code before it. The other 19 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
+# window, a price with no word, a word with no price; Enter in a search, a message, a terminal; and Enter with the switch off,
+# asked once though an amount in the window changes; a heading of another thing (Transfer files), and a button that opens a record.
+#   Those 19 were watched red one break at a time: with the page read in place of the dialog, with a sum alone or a word alone
+# enough, with Enter held in every field, with an unreadable window holding every Enter, with Enter judged with the switch off,
+# with every heading's word taken as money leaving, with a button's name read as a heading, and with the yes to an Enter forgotten.
 group "Ghosts: a button that only says Confirm asks first where its window shows that money is about to leave"
 if command -v node >/dev/null 2>&1; then
   GWN="$(mktemp -d "$TEST_RUNS.$$.gwn.XXXXXX")"
   node "$ROOT/test/helpers/ghost-window-check.mjs" > "$GWN/rows" 2> "$GWN/err"
   is "window helper exits cleanly" "0" "$?"
-  is "window helper emits every row" "58" "$(wc -l < "$GWN/rows" | tr -d ' ')"
+  is "window helper emits every row" "67" "$(wc -l < "$GWN/rows" | tr -d ' ')"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"

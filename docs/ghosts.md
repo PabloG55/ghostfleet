@@ -755,7 +755,8 @@ session, Exchange rate, Recargar página. Neither is a tab or a field, which spe
 sum, then Confirm. So Confirm, Continue, Accept, Approve, Authorize, Submit, Send, OK, Yes, Next, Confirmar, Aceptar, Aprobar,
 Autorizar, Sí, Siguiente and the like, alone or with a little word beside them ("Confirm now"), wait for you as Pay does, Once
 or No and whatever the switches, when two things are there together: an amount with its currency, and a word that says money
-leaves or is paid. The question names the button, the window and the amount, and your yes is for that amount in that window:
+leaves or is paid. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
+The question names the button, the window and the amount, and your yes is for that amount in that window:
 Confirm with $20.00 on it is not Confirm with $900.00.
 
 - **Where it looks** is the dialog the button is in, or a group around it with text of its own; with neither, the page. So

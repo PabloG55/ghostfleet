@@ -104,6 +104,10 @@ is('...and so is one with a little word beside it', Array(6).fill('held pay'), a
 is('each way a sum and the word can be written counts: the currency beside it in another text, by its name, a word of paying, sending with an amount, and the window\'s own title', Array(7).fill('held pay'),
    await Promise.all([[[text('Transferir'), text('$'), text('250.00')]], [[text('Transferir'), text('1 250,00'), text('EUR')]], [[text('Withdraw'), text('20 pesos')]], [[text('Total a pagar'), text('USD 20')]], [[text('Vas a enviar $20 a Ana')]], [[text('Mover dinero'), text('S/ 20')]], [[text('$20')], 'Transferir']]
      .map(([v, title]) => at([...v, button('Confirm')], { title }).press('Confirm'))));
+for (const head of ['Transfer details', 'Detalles de la transferencia', 'Withdrawal details', 'Booking details', 'Historial de retiro'])
+  is(`a heading that says "${head}" beside a sum is such a word: Confirm there is held, whatever the switches`, all('held pay'), await each([text(head), text('Ana Perez'), text('$250.00'), button('Confirm')], pressed('Confirm')));
+is('...and one of another thing beside a sum is none: Transfer files, Renew session, Refund policy', Array(3).fill('pressed'), await Promise.all(['Transfer files', 'Renew session', 'Refund policy'].map(h => at([text(h), text('$250.00'), button('Confirm')]).press('Confirm'))));
+is('...and a button of that name is the record of it, beside a sum too, as before', ['pressed', 'pressed'], await Promise.all(['Transfer details', 'Detalles de la transferencia'].map(n => at([text('$250.00'), button(n)]).press(n))));
 is('in a page it is the page that is read, in the browser of the owner too, and not its other tabs', ['held pay', 'pressed'],
    [await at([box('Document', 'Mi Banco'), text('Transferir', { depth: 2 }), text('$250.00', { depth: 2 }), button('Confirm', { depth: 2 })]).press('Confirm'),
     await at([box('TabItem', 'Transferir $250.00'), box('Document', 'Ajustes'), text('Idioma', { depth: 2 }), button('Confirm', { depth: 2 })]).press('Confirm')]);
@@ -163,6 +167,14 @@ is('...and when the button is gone from it', HELD, await unread([text('Hola'), b
   await P.press('Confirm'); P.yes(); got.push(await P.press('Confirm'), hands(P));
   P.yes(); P.state.sum = '$900.00'; got.push(await P.press('Confirm'), P.state.done.length);
   is('...nor does the yes to the person\'s mouse for it', ['held hands', 1, 'held pay', 0], got);
+  // ENTER WITH SKIP PERMISSIONS OFF, which only the person's mouse can press: its one yes stands whatever changes in the window.
+  const again = async (head, skip, sum = '$1.01', from = '$1.00') => {
+    const E = at((s) => [text(head), text(s.sum || from), field('q', 'Qty', '2', { ways: [] })], { skip }), out = [];
+    for (let i = 0; i < 4 && out.at(-1) !== 'pressed'; i++) { if (out.at(-1) === 'held hands') E.state.sum = sum; out.push(await E.keys('Qty', ['enter'])); E.yes(); }
+    return out;
+  };
+  is('off: an Enter that was answered is not asked about again when an amount in the window changes, beside "Transferir" too', Array(2).fill(['held unknown', 'held hands', 'pressed']), [await again('Price', false), await again('Transferir', false)]);
+  is('on: nor is it where no money leaves; where it does, the new amount is another question', [['held hands', 'pressed'], ['held pay', 'held hands', 'held pay', 'held hands']], [await again('Price', true), await again('Transferir', true)]);
   const two = at(view); await two.press('Confirm'); two.yes(); two.desk.wins[0].title = 'Otro Banco';
   is('...nor one in another window', 'held pay', await two.press('Confirm'));
 }
