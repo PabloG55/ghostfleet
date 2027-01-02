@@ -10,7 +10,7 @@
 //
 // $CF_PLAN NARROWS ALL OF IT TO ONE RUN'S PLAN: the group numbers a pull request runs
 // (test/helpers/affected.mjs), space- or newline-separated. Unset or empty is the whole suite,
-// which is what a push runs, so a lost plan widens a run and can never narrow one. pick, plan,
+// which is what a push runs unless its files have already passed it, so a lost plan widens a run and can never narrow one. pick, plan,
 // check and cover then answer for the plan's groups, not the file's: a shard is a slice of the
 // plan, and the verdict holds the records against the plan.
 //

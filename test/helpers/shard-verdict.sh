@@ -14,8 +14,10 @@
 # THE PLAN IS ITSELF ON TRIAL. A pull request runs only the groups its diff can reach
 # ($CF_PLAN, from test.yml's plan job; empty is the whole suite), and a narrow plan that went
 # green would look exactly like a whole suite that did. So, before the records: the plan job
-# must have succeeded ($PLAN_RESULT), a push must have run the whole suite, and a PR's plan
-# must hold every group of the smoke set, which is what makes an empty plan impossible.
+# must have succeeded ($PLAN_RESULT), and a plan must hold every group of the smoke set, which is
+# what makes an empty plan impossible. A push runs the whole suite, and one with a plan is red
+# unless a pull request's run has passed, whole, on exactly these files. What the plan job found
+# is not taken for it: this asks GitHub again (affected.mjs passed).
 #
 # Each shard's own conclusion is listed first, from the run's job list, so a red here names
 # the shard to open instead of asking the reader to find it.
@@ -55,10 +57,6 @@ if [ -n "${PLAN_RESULT:-}" ] && [ "$PLAN_RESULT" != success ]; then
 fi
 if [ -z "$plan" ]; then
   say "The plan: **the whole suite** ($(node "$ROOT/test/helpers/shard-plan.mjs" names | grep -c .) groups)."
-elif [ "${GITHUB_EVENT_NAME:-}" = push ]; then
-  printf '::error::a push runs the whole suite, and this one was given a plan of %s groups\n' "$(wc -w <<< "$plan" | tr -d ' ')"
-  say "A push was given a plan of $(wc -w <<< "$plan" | tr -d ' ') groups; a push runs the whole suite."
-  exit 1
 else
   smoke="$(node "$ROOT/test/helpers/affected.mjs" smoke)" || { printf '::error::the smoke set could not be read\n'; exit 1; }
   missing=""
@@ -70,7 +68,17 @@ else
     say "The plan leaves out smoke group(s)$missing."
     exit 1
   fi
-  say "The plan: **$(wc -w <<< "$plan" | tr -d ' ') of $(node "$ROOT/test/helpers/shard-plan.mjs" names | grep -c .) groups**, the ones this pull request's diff can reach plus the smoke set (the plan job's summary says why each)."
+  if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+    if passed="$(node "$ROOT/test/helpers/affected.mjs" passed)" && [ -n "$passed" ]; then
+      say "The plan: **the smoke set**, because these files passed in $passed."
+    else
+      printf '::error::a push runs the whole suite, and this one was given a plan of %s groups: %s\n' "$(wc -w <<< "$plan" | tr -d ' ')" "${passed:-the question about an earlier run failed}"
+      say "A push was given a plan of $(wc -w <<< "$plan" | tr -d ' ') groups, and it needed the whole suite, because ${passed:-the question about an earlier run failed}."
+      exit 1
+    fi
+  else
+    say "The plan: **$(wc -w <<< "$plan" | tr -d ' ') of $(node "$ROOT/test/helpers/shard-plan.mjs" names | grep -c .) groups**, the ones this pull request's diff can reach plus the smoke set (the plan job's summary says why each)."
+  fi
 fi
 say ""
 

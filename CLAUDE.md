@@ -112,8 +112,9 @@ ships`). `node test/helpers/affected.mjs explain` says why each group is in. Do 
 hand-pick "the groups I touched" instead: that is how a lifted function's group and a
 self-sweep went unrun. When the answer is the whole suite (a workflow, `run.sh`'s
 preamble, a file half the groups reach...) it refuses and says why: push, and CI
-runs it. A push to `staging` or `main` always runs the whole suite, and a red there is
-everyone's to fix forward.
+runs it. A push to `staging` or `main` runs the whole suite, unless a pull
+request's run has already passed all of it on exactly these files (CONTRIBUTING.md, "Pull
+requests"); then it runs the smoke set. A red there is everyone's to fix forward.
 
 The suite covers the
 things that have actually broken (wire-format parsing, the projects-file columns,

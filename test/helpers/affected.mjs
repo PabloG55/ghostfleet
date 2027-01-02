@@ -8,6 +8,8 @@
 //     affected.mjs fanin                   every file, and how many groups reach it
 //     affected.mjs check                   the map and the tables cover the suite
 //     affected.mjs ci                      the plan job: writes the plan to $GITHUB_OUTPUT
+//     affected.mjs passed                  on a push: the pull request's run that passed, whole, on
+//                                          these files; exit 1 and the reason when none is certain
 //     affected.mjs replay <base> <head>    the plan a commit got, read from git, not the tree
 //
 // <base> defaults to origin/staging, and the change is everything from where this branch left
@@ -16,8 +18,8 @@
 //
 // WHY A PR DOES NOT RUN THE WHOLE SUITE. Every round of CI was all 437 groups as eight shards,
 // 25 to 70 minutes of wall time with macOS runners queued five at a time, and most changes touch
-// a few files a few groups exercise. A push to staging or main still runs everything; this only
-// decides what a pull request runs before it merges.
+// a few files a few groups exercise. A push to staging or main runs everything, unless the very
+// files it holds have already passed everything in their pull request (passedRun, below).
 //
 // THE MAP IS READ FROM THE SUITE, NOT KEPT BESIDE IT. A table of "group → files" written by hand
 // is right on the day it is written and wrong the first time a group starts calling a new
@@ -125,7 +127,7 @@ const PROSE = /(^|\/)(LICENSE[^/]*|NOTICE[^/]*|CHANGELOG[^/]*)$|\.(md|txt|png|jp
 
 // ── the tree ─────────────────────────────────────────────────────────────────
 const git = (args, opts = {}) => {
-  const r = spawnSync('git', args, { cwd: ROOT, encoding: opts.encoding ?? 'utf8', maxBuffer: 1 << 30, input: opts.input == null ? undefined : Buffer.from(opts.input) });
+  const r = spawnSync('git', args, { cwd: ROOT, timeout: opts.timeout, encoding: opts.encoding ?? 'utf8', maxBuffer: 1 << 30, input: opts.input == null ? undefined : Buffer.from(opts.input) });
   if (r.status !== 0 && !opts.ok) die(`git ${args.join(' ')}: ${String(r.stderr || '').trim()}`);
   return r.status === 0 ? r.stdout : null;
 };
@@ -639,7 +641,7 @@ function describe({ a, ch, s }, out = console.log) {
   for (const n of s.notes) out(`  (${n})`);
 }
 
-function main([cmd, ...args]) {
+async function main([cmd, ...args]) {
   if (cmd === 'select' || cmd === 'explain') {
     const p = planFor(args[0] || 'origin/staging');
     if (cmd === 'explain') return describe(p);
@@ -708,16 +710,139 @@ function main([cmd, ...args]) {
     const blind = smoke.length - SMOKE.length;
     console.log(`${a.groups.length} groups; smoke set of ${smoke.length} (${SMOKE.length} named, ${blind} that reach nothing and so always run), ~${Math.round(w)}s on macOS`);
   } else if (cmd === 'ci') {
-    ci();
+    await ci();
+  } else if (cmd === 'passed') {
+    const p = await passedRun(analyse(readTree()));
+    console.log(p.run || p.why);
+    if (!p.run) process.exitCode = 1;
   } else {
-    die('usage: affected.mjs select|explain [<base>] | smoke | map [<group>] | fanin | check | ci | replay <base> <head> [--json]');
+    die('usage: affected.mjs select|explain [<base>] | smoke | map [<group>] | fanin | check | ci | passed | replay <base> <head> [--json]');
   }
+}
+
+// ── a push of files that have already passed ─────────────────────────────────
+// A push runs the whole suite because two pull requests can each be green and break the branch
+// together. When the pull request was up to date with the branch, though, the merge makes exactly
+// the files its own run tested, and the push run held four of the five macOS machines for an hour
+// to say the same again. So a push asks GitHub one question: has a pull request's run of this
+// workflow passed, whole, on exactly these files? The plan asks it, and the verdict asks it again
+// by itself (`passed`).
+//
+// ONLY CERTAINTY COUNTS. Every `no(...)` below is a way the answer could be wrong, and so is any
+// answer that does not come, or does not read: each of them is the whole suite, with the reason.
+//
+// WHAT THE RUN TESTED IS READ FROM THE RUN. A pull_request run checks out GitHub's merge of the
+// head into the base of that moment, and neither is in the run's head_sha: a pull request
+// opened against another branch and pointed at this one later keeps a green run over other files.
+// The run's `referenced_workflows` names that merge commit, and it gives both things that matter:
+// its tree, which has to be this push's, and its first parent, the base the run's plan was
+// worked out from. The same selector over the same diff then says if that plan was everything.
+export const LEGS = ['ubuntu-latest', 'macos-latest', 'ubuntu-24.04'];
+const ASK_MS = Number(process.env.CF_ASK_MS) || 15000;      // one answer
+const ASK_ALL_MS = 90000;                                   // all of them, inside the jobs' 5 minutes
+const SHA = /^[0-9a-f]{40}$/;
+class Unsure extends Error {}
+const no = (why) => { throw new Unsure(why); };
+
+// One answer of GitHub's API, as JSON. A token that may not read a thing is refused even where
+// everybody may (the verdict's reads runs, and not necessarily pull requests), so a refused token
+// is followed by the same question without one. A failure on the way is asked again; a refusal is not.
+async function ask(route, until) {
+  const url = `${process.env.GITHUB_API_URL || 'https://api.github.com'}/repos/${process.env.GITHUB_REPOSITORY}/${route}`;
+  const what = `GitHub's answer about ${route.split('?')[0]}`;
+  let token = process.env.GH_TOKEN || '', why = 'was not asked for in time';
+  for (let i = 0; i < 3 && Date.now() < until; i++) {
+    let status, text;
+    try {
+      const r = await fetch(url, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'suite-plan', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        signal: AbortSignal.timeout(Math.max(1, Math.min(ASK_MS, until - Date.now()))),
+      });
+      status = r.status;
+      text = await r.text();
+    } catch (e) { why = e.name === 'TimeoutError' ? 'came too late' : 'was cut off or never came'; continue; }
+    if (status >= 500) { why = `was an error (${status})`; continue; }
+    if (status !== 200 && token) { token = ''; continue; }
+    if (status !== 200) no(`${what} was refused (${status})`);
+    try { return JSON.parse(text); } catch { no(`${what} was ${text ? 'not JSON' : 'empty'}`); }
+  }
+  return no(`${what} ${why}`);
+}
+// A list GitHub pages: the whole of it in one page, or it is not known.
+async function askAll(route, key, until) {
+  const r = await ask(`${route}${route.includes('?') ? '&' : '?'}per_page=100`, until);
+  if (!Array.isArray(r?.[key]) || r.total_count !== r[key].length) no(`GitHub's list of ${key} did not come whole`);
+  return r[key];
+}
+
+// { run: 'run <number> (<url>)' }, or { why } when there is none or it is not certain.
+export async function passedRun(a) {
+  try { return { run: await findRun(a) }; } catch (e) {
+    return { why: e instanceof Unsure ? e.message : `what GitHub answered could not be read (${e.name})` };
+  }
+}
+async function findRun(a) {
+  const env = process.env, until = Date.now() + ASK_ALL_MS;
+  const repo = env.GITHUB_REPOSITORY, sha = env.GITHUB_SHA;
+  const branch = (/^refs\/heads\/(.+)$/.exec(env.GITHUB_REF || '') || [])[1];
+  const workflow = (/^[^/]+\/[^/]+\/(.+?)@/.exec(env.GITHUB_WORKFLOW_REF || '') || [])[1];
+  if (!repo || !branch || !workflow || !env.GITHUB_EVENT_PATH) no('this is not a push that GitHub describes');
+  const before = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
+  if (!SHA.test(before)) no('the push does not say where the branch was before');
+  if (git(['rev-parse', 'HEAD']).trim() !== sha) no('the checkout is not the pushed commit');
+  const tree = git(['rev-parse', 'HEAD^{tree}']).trim();
+
+  const pulls = (await ask(`commits/${sha}/pulls?per_page=100`, until))
+    .filter((p) => p.merged_at && p.merge_commit_sha === sha && p.base.ref === branch && p.base.repo.full_name === repo);
+  if (pulls.length !== 1) no('no pull request into this branch is known to have made this commit');
+  const pull = pulls[0], head = pull.head.sha;
+  if (pull.head.repo?.full_name !== repo) no(`pull request ${pull.number} came from a fork`);
+  if (!SHA.test(head)) no(`pull request ${pull.number} does not say what its head is`);
+
+  const runs = (await askAll(`actions/workflows/${path.posix.basename(workflow)}/runs?head_sha=${head}&event=pull_request`, 'workflow_runs', until))
+    .filter((r) => r.path === workflow && r.event === 'pull_request' && r.head_sha === head && r.head_repository?.full_name === repo)
+    .sort((x, y) => y.run_number - x.run_number);
+  const run = runs[0];
+  if (!run) no(`pull request ${pull.number} has no run of this workflow`);
+  if (![run.id, run.run_number].every(Number.isInteger)) no('the run has no number');
+  const name = `run ${run.run_number}`;
+  if (run.status !== 'completed' || run.conclusion !== 'success') no(`${name}, the newest of pull request ${pull.number}, ${run.conclusion ? `ended with ${run.conclusion}` : `is still ${run.status}`}`);
+  // An older run started again afterwards has the later word, and which of the two counts is a guess.
+  if (!runs.every((r) => Date.parse(r.run_started_at) <= Date.parse(run.run_started_at))) no(`an older run was started again after ${name}`);
+  if (run.head_commit.id !== head || run.head_commit.tree_id !== tree) no(`the head of pull request ${pull.number} has other files than this push`);
+
+  // page=2: the same comparison without its list of files, which can be megabytes.
+  const cmp = await ask(`compare/${before}...${head}?per_page=1&page=2`, until);
+  if (cmp.base_commit.sha !== before || cmp.merge_base_commit.sha !== before) no(`pull request ${pull.number} did not hold what the branch was before`);
+
+  const tested = new Set(run.referenced_workflows.map((w) => `${w.ref} ${w.sha}`));
+  const [ref, merge] = [...tested][0]?.split(' ') || [];
+  if (tested.size !== 1 || ref !== `refs/pull/${pull.number}/merge` || !SHA.test(merge)) no(`${name} does not say which merge of pull request ${pull.number} it tested`);
+  const made = await ask(`git/commits/${merge}`, until);
+  if (made.sha !== merge || made.tree.sha !== tree) no(`${name} tested other files than this push`);
+  const [base, from, ...more] = made.parents.map((p) => p.sha);
+  if (!SHA.test(base) || from !== head || more.length) no(`what ${name} tested is not a merge of the pull request's head`);
+
+  const jobs = await askAll(`actions/runs/${run.id}/jobs`, 'jobs', until);
+  for (const leg of LEGS) {
+    const own = [jobs.filter((j) => j.name === `test (${leg})`), jobs.filter((j) => j.name.startsWith(`shards (${leg}) / `))];
+    if (own[0].length !== 1 || !own[1].length) no(`${name} has no whole record of ${leg}`);
+    const bad = own.flat().find((j) => j.status !== 'completed' || j.conclusion !== 'success');
+    if (bad) no(`in ${name}, ${bad.name} is ${bad.conclusion || bad.status}`);
+  }
+
+  // The verdict's checkout is one commit deep, and the base may be older than this push's parent.
+  const held = () => git(['cat-file', '-e', `${base}^{commit}`], { ok: true }) !== null;
+  if (!held()) git(['fetch', '--quiet', '--no-tags', '--depth=1', 'origin', base], { ok: true, timeout: 60000 });
+  if (!held()) no(`the commit ${name} started from could not be fetched`);
+  if (!select(a, changes(base, 'HEAD')).full) no(`${name} ran only a part of the suite`);
+  return `${name} (${env.GITHUB_SERVER_URL || 'https://github.com'}/${repo}/actions/runs/${run.id})`;
 }
 
 // ── the plan job ─────────────────────────────────────────────────────────────
 // On a pull request the checkout is GitHub's merge commit, whose first parent is the base
-// branch as it is now, so HEAD^1..HEAD is exactly what the PR changes on top of it. Anything
-// else (a push) runs the whole suite. Outputs: `groups` (space-separated numbers, EMPTY for the
+// branch as it is now, so HEAD^1..HEAD is exactly what the PR changes on top of it. A push runs
+// the whole suite, or the smoke set when passedRun is certain. Outputs: `groups` (space-separated numbers, EMPTY for the
 // whole suite) and one shard list per platform, sized to the plan.
 //
 // THE SHARD COUNT FOLLOWS THE PLAN. A plan of a few minutes on four macOS runners holds four of
@@ -736,7 +861,7 @@ function shardsFor(table, seg, groups, keep) {
   while (n > 1 && packShards(n, seg, times, keepNs).shards.some((x) => !x.gs.length)) n--;
   return { n, longest: Math.round(Math.max(...packShards(n, seg, times, keepNs).shards.map((x) => x.w))) };
 }
-function ci() {
+async function ci() {
   const event = process.env.GITHUB_EVENT_NAME || '';
   const outFile = process.env.GITHUB_OUTPUT;
   const sum = process.env.GITHUB_STEP_SUMMARY;
@@ -750,6 +875,13 @@ function ci() {
     const s = select(a0, ch);
     describe({ a: a0, ch, s }, say);
     if (!s.full) { keep = s.keep; groups = [...keep].sort((x, y) => x - y).map((k) => a0.groups[k]); }
+  } else if (event === 'push') {
+    const p = await passedRun(a0);
+    if (p.run) {
+      keep = closeOver(a0, new Set(smokeOf(a0)));
+      groups = [...keep].sort((x, y) => x - y).map((k) => a0.groups[k]);
+      say(`the smoke set, because these files passed in ${p.run}: ${groups.length} of ${a0.groups.length} groups`);
+    } else say(`the whole suite, because ${p.why}: ${a0.groups.length} groups`);
   } else {
     say(`a ${event || 'local'} run: the whole suite (${a0.groups.length} groups)`);
   }
@@ -763,4 +895,4 @@ function ci() {
   if (sum) fs.appendFileSync(sum, '### the plan\n\n```\n' + lines.join('\n') + '\n```\n');
 }
 
-if (isMain(import.meta.url)) main(process.argv.slice(2));
+if (isMain(import.meta.url)) await main(process.argv.slice(2));
