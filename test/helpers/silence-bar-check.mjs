@@ -240,7 +240,8 @@ const RUN = [
     await o.until(() => window.__w.bars.length, null, 9000);
     let w = await o.w(); const bad = w.asks.find(r => r.bad)?.bad;
     o.is(`${lang}: no network and a failed read: it is said at once, as the device's`, [L['phone.noNetwork'].replace('{ago}', L['ago.now']), true], [w.bars[0]?.says, !!w.bars[0] && w.bars[0].from - bad < 500]);
-    await net(false); await o.until(() => window.__w.bars.at(-1)?.to, null, 9000);
+    // The bar goes when the network is back, a moment before the first answer: the failed read stands until that one.
+    await net(false); await o.until(() => window.__w.bars.at(-1)?.to && window.__w.asks.at(-1).ok > window.__w.bars.at(-1).from, null, 9000); await sleep(200);
     // The device says it has none, and the computer answers all the same: the client is on the computer itself.
     await o.b.evaluate(() => { window.__w.off = true; dispatchEvent(new Event('offline')); });
     const had = (await o.w()).bars.length, n = o.lists().length;
