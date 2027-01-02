@@ -979,6 +979,8 @@ export default {
   'dev.phone.enrolBtn': 'Configurar este teléfono',
   'phone.offline': 'Tu computadora no responde: puede estar dormida, apagada o sin internet. Última actualización: {ago}.',
   'phone.offlineNever': 'Tu computadora no responde: puede estar dormida, apagada o sin internet.',
+  'phone.noNetwork': 'Este dispositivo no tiene conexión. Última actualización: {ago}.',
+  'phone.noNetworkNever': 'Este dispositivo no tiene conexión.',
   'phone.notServed': 'Este servidor todavía no hace eso.',
   // What a reply sounds like (speakable.js): an address is named, never spelled.
   'say.code': 'Código omitido.',

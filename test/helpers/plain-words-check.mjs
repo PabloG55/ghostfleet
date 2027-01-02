@@ -38,7 +38,7 @@ const keysIn = (f) => [...fs.readFileSync(path.join(WEB, f), 'utf8').matchAll(/\
 
 // The screens of the first-run path, and the keys the other screens share with it.
 const SCREENS = ['src/lock.jsx', 'ui/mode.jsx', 'ui/phonepair.jsx', 'ui/claude-signin.jsx', 'ui/gate.jsx'];
-const NAMED = ['ghosts.signinSay', 'ghosts.signinHint', 'ghosts.needsSignin', 'phone.offline', 'phone.offlineNever', 'chat.offline',
+const NAMED = ['ghosts.signinSay', 'ghosts.signinHint', 'ghosts.needsSignin', 'phone.offline', 'phone.offlineNever', 'phone.noNetwork', 'phone.noNetworkNever', 'chat.offline',
   'sess.bypass.ghost', 'sess.bypass.agent', 'sess.bypass.more', 'sess.bypass.no', 'sess.bypass.yes', 'sess.checkCmd', 'sess.opt.yes', 'sess.opt.yesAlways', 'sess.opt.yesEdits', 'sess.opt.yesUse', 'sess.opt.yesRead', 'sess.opt.yesReadChat', 'sess.opt.yesFor', 'sess.opt.yesStarting', 'sess.opt.yesEditsIn', 'sess.opt.agents', 'sess.opt.script', 'sess.opt.summary', 'sess.opt.planFirst', 'sess.opt.yesAsk', 'sess.opt.planChange', 'sess.agentsSaved', 'sess.opt.yesAuto', 'sess.opt.no', 'sess.asksPermission',
   'lock.asking', 'lock.scan.again', 'lock.windowClosed', 'dev.mac.enrol', 'dev.phone.enrol', 'dev.mac.enrolBtn', 'dev.phone.enrolBtn',
   'pair.missing.name', 'pair.missing.tls', 'pair.missing.serve', 'pair.missing.down', 'pair.fixHow', 'pair.fix.title',
