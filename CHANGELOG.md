@@ -150,6 +150,10 @@ A yes that is about one folder, one site or one kind of command names it, on a l
 this kind of action" did not say which kind, and another left out that it covers a folder outside the project too.
 And the yes that lets Claude change files unasked says that it lets it delete them as well.
 
+**Over the relay, a lock tapped just as the connection is given up still locks.** The connect page stopped listening
+to the computer's page the moment it took it down. A lock on its way right then was lost, and Try again showed the
+computer with no Face ID. It comes with the next connect page and needs nothing on your computer.
+
 **Claude's question about auto mode says what you are agreeing to.** Its Yes reads "let Claude decide by itself in every
 new session from now on", and that it is written into your Claude settings. A ghost that waits at that question says so
 now, where it said it was not ready and to try again.
@@ -866,10 +870,6 @@ and it closed a computer whose page took longer than ten seconds to answer. Now 
 takes longer than usual, and that you can wait, or go back and open it again, and it gives the answer a minute. In
 Safari's engine the connect page stands still together with the computer's page, and can say nothing until that goes
 on. It comes with the next connect page and needs nothing on your computer.
-
-**Over the relay, a lock tapped just as the connection is given up still locks.** The connect page stopped listening
-to the computer's page the moment it took it down. A lock on its way right then was lost, and Try again showed the
-computer with no Face ID. It comes with the next connect page and needs nothing on your computer.
 
 **Many computers and phones can use the relay from one address.** The relay took 16 connections at once from one
 network address, computers and phones together. A server with a computer for each of seventeen people had the last
