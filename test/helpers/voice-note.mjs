@@ -15,7 +15,7 @@
 // that holds it finds no recording, no note, no lock and no tip, and More has no Voice mode.
 import { sleep } from '../../lib/browser.mjs';
 
-export async function voiceNote({ b, is }) {
+export async function voiceNote({ b, is, loads }) {
   const until = async (fn, a, ms = 8000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const v = await b.evaluate(fn, a).catch(() => null); if (v) return v; await sleep(40); }
@@ -80,10 +80,9 @@ export async function voiceNote({ b, is }) {
   const here = await b.evaluate(() => location.href.split('#')[0]);
   await b.call('Page.navigate', { url: 'about:blank' });
   await sleep(300);
-  await b.call('Page.navigate', { url: here + '#/p/acme-api/s/docs-pass' });
-  await until(() => [...document.querySelectorAll('.auth-card button')].some(x => /without it/i.test(x.textContent)), null, 15000);
-  await b.evaluate(() => [...document.querySelectorAll('.auth-card button')].find(x => /without it/i.test(x.textContent))?.click());
-  await until(() => !!document.querySelector('.composer .mic-btn, .composer .speak-btn') && !!document.querySelector('.chat > .thinking'), null, 15000);
+  loads.go(here + '#/p/acme-api/s/docs-pass');
+  await loads.past('a voice note, first touch', 'the mic and the ship\'s slot',
+    () => !!document.querySelector('.composer .mic-btn, .composer .speak-btn') && !!document.querySelector('.chat > .thinking'));
   await sleep(400);
   await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }).catch(() => {});
   is('a session no touch has reached yet', true, await b.evaluate(() => navigator.userActivation ? !navigator.userActivation.hasBeenActive : 'no userActivation'));

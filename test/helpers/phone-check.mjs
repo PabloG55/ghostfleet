@@ -6,6 +6,7 @@
 //     node test/helpers/phone-check.mjs --served <base>    the lock, against a running fleet-serve
 //     node test/helpers/phone-check.mjs --fit-only [web-dir]  a phone's screen holding still (phone-fit.mjs)
 //     node test/helpers/phone-check.mjs --send-only [web-dir] a send from up a conversation is seen (send-scroll.mjs)
+//     node test/helpers/phone-check.mjs --reloads-only [web-dir] a reload that does not open says so (reloads-check.mjs)
 //
 // One "name <US> want <US> got" row per check; test/run.sh does the comparing. `web-dir`
 // defaults to this checkout's web/; a copy with one thing broken in it is how each row was
@@ -43,6 +44,8 @@ import { sendScroll } from './send-scroll.mjs';
 import { chatSend } from './chat-send.mjs';
 import { chatAttach } from './chat-attach.mjs';
 import { voiceNote } from './voice-note.mjs';
+import { reloads } from './reloads.mjs';
+import { reloadsCheck } from './reloads-check.mjs';
 import en from '../../web/ui/words/en.js';
 import es from '../../web/ui/words/es.js';
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');   // the words table's own text, as a pattern
@@ -58,7 +61,8 @@ const fitOnly = argv[0] === '--fit-only';
 const sendOnly = argv[0] === '--send-only';
 const chatOnly = argv[0] === '--chat-only';
 const attachOnly = argv[0] === '--attach-only';
-const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
+const reloadsOnly = argv[0] === '--reloads-only';
+const WEB = path.resolve((arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly || reloadsOnly ? argv[1] : !served && argv[0]) || path.join(ROOT, 'web'));
 const US = '\x1f';
 const rows = [];
 const is = (name, want, got) => rows.push(name + US + JSON.stringify(want) + US + JSON.stringify(got));
@@ -106,7 +110,7 @@ const STUBS = `(() => {
 })();`;
 
 const errors = [];
-let b = null, srv = null;
+let b = null, srv = null, loads = null;
 async function open(w, h) {
   // A microphone the browser itself has (Chrome's fake device: a beep, granted without a prompt):
   // voice-note.mjs holds the mic as a page's first touch with it, the one path where getUserMedia
@@ -119,20 +123,38 @@ async function open(w, h) {
   // The words table's own text, for the checks that run inside the page (a regexp source / a label).
   await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__W = ${JSON.stringify({ bypass: esc(en['lock.bypass']), esBypass: es['lock.bypass'] })};` });
 }
-const until = async (fn, ...a) => {
-  for (let i = 0; i < 150; i++) { const v = await b.evaluate(fn, ...a).catch(() => null); if (v) return v; await sleep(100); }
-  return null;
+// `page()` is the tab asked, and `s` how long for: the run's own, and 15 s, but for the rows that
+// watch a wait run out (reloads-check.mjs).
+//   A PAGE THAT IS BEING FETCHED ANSWERS NOTHING: Chrome holds every evaluate until the new document
+// arrives, each for the call's whole minute, so a load that never came was 150 of those, over two
+// hours. One ask with no answer for as long as the whole wait is the end of the wait.
+const waits = (page, s = 15) => {
+  const until = async (fn, ...a) => {
+    for (let i = 0; i < s * 10; i++) {
+      let late;
+      const v = await Promise.race([page().evaluate(fn, ...a).catch(() => null), new Promise(r => { late = setTimeout(r, s * 1000, until); })]);
+      clearTimeout(late);
+      if (v === until) return null;
+      if (v) return v;
+      await sleep(100);
+    }
+    return null;
+  };
+  // A WAIT THAT MUST COME TRUE, SAYING WHAT IT WAITED FOR. `until` answers null on a timeout, and a
+  // caller that goes on reads the page as if the wait had been met: after a reload that drew no top
+  // bar in time, the row measuring the bar died on `null.querySelector` — a TypeError about an
+  // element, 418 of 590 rows in, that named neither the wait nor the reload. Where the next line
+  // needs what was waited for, wait with this.
+  const mustUntil = async (what, fn, ...a) => {
+    const v = await until(fn, ...a);
+    if (!v) throw new Error(`waited ${s} s for ${what}, and it never came`);
+    return v;
+  };
+  return { until, mustUntil };
 };
-// A WAIT THAT MUST COME TRUE, SAYING WHAT IT WAITED FOR. `until` answers null on a timeout, and a
-// caller that goes on reads the page as if the wait had been met: after a reload that drew no top
-// bar in time, the row measuring the bar died on `null.querySelector` — a TypeError about an
-// element, 418 of 590 rows in, that named neither the wait nor the reload. Where the next line
-// needs what was waited for, wait with this.
-const mustUntil = async (what, fn, ...a) => {
-  const v = await until(fn, ...a);
-  if (!v) throw new Error(`waited 15 s for ${what}, and it never came`);
-  return v;
-};
+const { until, mustUntil } = waits(() => b);
+// The lock's way past it, in either language, by the words table.
+const BYPASS = `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`;
 const texts = (sel) => b.evaluate((s) => [...document.querySelectorAll(s)].map(x => x.textContent.trim()), sel);
 const clickText = (sel, re) => b.evaluate((s, r) => {
   const x = [...document.querySelectorAll(s)].find(n => new RegExp(r, 'i').test(n.textContent));
@@ -163,9 +185,10 @@ try {
   } else {
     srv = await serveDir(WEB);
     await open(390, 844);
+    loads = reloads(b, { mustUntil, button: BYPASS });
     await b.call('Page.navigate', { url: srv.base + '/' });
 
-    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly) {
+    if (arrivalOnly || typingOnly || fitOnly || sendOnly || chatOnly || attachOnly || reloadsOnly) {
       await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
       await clickText('.auth-card button', esc(en['lock.bypass']));
       if (fitOnly) {
@@ -179,13 +202,14 @@ try {
       } else if (chatOnly) {
         await until(() => !!document.querySelector('.app'));
         await chatSend({ b, is });
-        await voiceNote({ b, is });
+        await voiceNote({ b, is, loads });
         is('no page error, anywhere on the way', '', errors.join(' | '));
       } else if (attachOnly) {
         await until(() => !!document.querySelector('.app'));
-        await chatAttach({ b, is });
+        await chatAttach({ b, is, loads });
         is('no page error, anywhere on the way', '', errors.join(' | '));
-      } else if (typingOnly) await requestTyping({ b, is, shots: process.env.REQUEST_TYPING_SHOTS || '' });
+      } else if (reloadsOnly) await reloadsCheck({ b, is, waits, button: BYPASS, base: srv.base });
+      else if (typingOnly) await requestTyping({ b, is, shots: process.env.REQUEST_TYPING_SHOTS || '' });
       else await requestArrivals({ b, is, shots: process.env.REQUEST_SHOTS || '', go: async () => {
         await b.evaluate(() => { location.hash = '#/p/acme-api/s/api-fix'; });
         await until(() => !!document.querySelector('.composer'));
@@ -446,13 +470,11 @@ try {
     is('each profile heading is a button that says whether it is open', 'true,true',
        [await profBtn('work'), await profBtn('personal')].join(','));
     // A load locks the app again; the demo way past it comes back each time.
-    const reenter = async () => {
+    const reenter = async (why) => {
       await b.call('Page.navigate', { url: 'about:blank' });
       await until(() => location.href === 'about:blank');
-      await b.call('Page.navigate', { url: srv.base + '/' });
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-      await clickText('.auth-card button', esc(en['lock.bypass']));
-      await until(() => !!document.querySelector('.topbar .icon-btn'));
+      loads.go(srv.base + '/');
+      await loads.past(why, 'the top bar', () => !!document.querySelector('.topbar .icon-btn'));
       await sleep(600);
     };
     const rowsNow = async () => (await texts('.side.open .side-list a.nav .grow')).sort().join(',');
@@ -470,7 +492,7 @@ try {
       const x = [...document.querySelectorAll('.side.open button.side-fold.side-prof')].find(e => e.textContent.includes('work'));
       return `${Number((x.querySelector('.badge,.n') || {}).textContent) || 0} ${!!x.querySelector('.led')}`; }));
     is('...kept in this browser for the next load', '1', await b.evaluate(() => { try { return String(Object.keys(JSON.parse(localStorage.getItem('ghostfleet.side.folded'))).length); } catch { return 'none'; } }));
-    await reenter();
+    await reenter('a folded profile');
     await b.evaluate(() => document.querySelector('.topbar .icon-btn')?.click());
     await until(() => !!document.querySelector('.side.open .side-prof'));
     is('...and still folded after a reload', 'scratch', await rowsNow());
@@ -488,7 +510,7 @@ try {
     // Storage that throws: the list still draws, every group open, and a tap still folds for the session.
     const denied = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const t = () => { throw new Error('denied'); };
       try { Object.defineProperty(window, 'localStorage', { get: t, configurable: true }); } catch {} })()` });
-    await reenter();
+    await reenter('storage that throws');
     await b.evaluate(() => document.querySelector('.topbar .icon-btn')?.click());
     // Nor can the choice of the whole app be read (whole-app.mjs): it opens in Ghosts, and is left by the row a person has.
     await until(() => !!document.querySelector('.side.open .to-fleet'));
@@ -515,22 +537,42 @@ try {
       const hung = await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         // The adapter asks for the list without its rollup (api.js getProjects), so the only read of
         // this grid on the way to the list is the adapter's own, for the sessions. It never answers.
-        const f = window.fetch.bind(window); window.__hung = 0;
+        const f = window.fetch.bind(window); window.__hung = [];
         window.fetch = (u, ...r) => { const s = String(u && u.url || u);
-          if (/fixtures\\/grid-acme-api\\.json/.test(s)) { window.__hung++; return new Promise(() => {}); }
+          if (/fixtures\\/grid-acme-api\\.json/.test(s)) {
+            const ask = { at: performance.now(), over: false }, read = new Promise(() => {});
+            read.finally(() => { ask.over = true; }); window.__hung.push(ask); return read;
+          }
           return f(u, ...r); };
       })()` });
       await b.viewport(1280, 900);
-      await reenter();
-      await sleep(11000);
-      is('a grid read that never answers leaves the list drawn, not on Loading...', 'acme-api,acme-web,billing-svc,scratch,toolbox false',
-         await b.evaluate(() => [[...document.querySelectorAll('.side-list a.nav .grow')].map(x => x.textContent.trim()).sort().join(','),
-                                  /Loading/.test(document.querySelector('.side-list')?.textContent || '')].join(' ')));
-      await sleep(4000);
-      is('...and a later poll asks for it again', true, (await b.evaluate(() => window.__hung)) >= 2);
+      await reenter('a grid read that never answers');
+      // EACH WAIT COUNTS FROM THE MOMENT THE PAGE ASKED FOR THAT GRID, in the page's own clock. A
+      // fixed sleep counted from the unlock, so a slow start took its time out of the 3 s to spare.
+      // And the read still has to be out when the list is there: a list drawn after an answer, or
+      // with that grid never asked for, says nothing about a read that hangs.
+      const sinceAsked = async (ms, fn) => {
+        await until(() => window.__hung.length > 0);
+        for (;;) {
+          const [v, gone] = await b.evaluate(`(ms) => [(${fn})(), !window.__hung.length || performance.now() - window.__hung[0].at > ms]`, ms);
+          if (v || gone) return v;
+          await sleep(100);
+        }
+      };
+      const ALL = 'acme-api,acme-web,billing-svc,scratch,toolbox';
+      const listNow = `() => {
+        const names = [...document.querySelectorAll('.side-list a.nav .grow')].map(x => x.textContent.trim()).sort().join(',');
+        const first = window.__hung[0];
+        window.__list = [names, /Loading/.test(document.querySelector('.side-list')?.textContent || ''), !first ? 'never asked' : first.over ? 'answered' : 'unanswered'].join(' ');
+        return names === '${ALL}' && window.__list;
+      }`;
+      // 8 s is the adapter's own limit on the read, and the rest is for a slow machine to draw in.
+      const list = await sinceAsked(15000, listNow);
+      is('a grid read that never answers leaves the list drawn, not on Loading...', `${ALL} false unanswered`, list || await b.evaluate(() => window.__list));
+      is('...and a later poll asks for it again', true, await sinceAsked(25000, '() => window.__hung.length >= 2'));
       await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: hung.identifier });
       await b.viewport(390, 844);
-      await reenter();
+      await reenter('back to a fleet that answers');
     }
 
     // ── the lead's actions, and the verbs this server refuses ─────────────────
@@ -766,9 +808,7 @@ try {
       localStorage.setItem('gfw.drafts', JSON.stringify(o));
       location.reload();
     });
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-    await clickText('.auth-card button', esc(en['lock.bypass']));
-    await until(() => !!document.querySelector('.app'));
+    await loads.past('a draft kept');
     is('...and after a reload', 'half a sentence', await boxOf('#/p/acme-api/s/master'));
     is('...saying how many of its files the reload dropped', '2 files attached to this draft did not survive the reload. Attach them again. OK',
        (await texts('.composer .att-lost')).join(' ').replace(/\s+/g, ' '));
@@ -785,9 +825,7 @@ try {
     await b.evaluate(() => { location.hash = '#/p/acme-web'; });
     await sleep(400);
     await b.evaluate(() => location.reload());
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-    await clickText('.auth-card button', esc(en['lock.bypass']));
-    await until(() => !!document.querySelector('.app'));
+    await loads.past('its place kept');
     await sleep(600);
     is('...and lands where it was', '#/p/acme-web', await b.evaluate(() => location.hash));
     await until(() => /acme-web/.test(document.querySelector('.main h1')?.textContent || ''));
@@ -800,17 +838,19 @@ try {
     // is one frame, so the change is made from inside the page, in the task that sees the app appear;
     // polled from here across a round trip, it lands after the listener and passes on broken code.
     await b.evaluate(() => { location.hash = '#/'; location.reload(); });
-    await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+    await loads.lock('an address changed as the app draws');
+    loads.pressedInPage();
     await b.evaluate(() => new Promise((ok) => {
       [...document.querySelectorAll('.auth-card button')].find(x => new RegExp(__W.bypass, 'i').test(x.textContent)).click();
       const t0 = Date.now();
       const tick = () => {
         if (document.querySelector('.app')) { location.hash = '#/queue'; ok(true); }
-        else if (Date.now() - t0 > 5000) ok(false);
+        else if (Date.now() - t0 > 15000) ok(false);
         else setTimeout(tick, 0);
       };
       tick();
     }));
+    await loads.app('an address changed as the app draws');
     await sleep(900);
     is('an address changed as the app first draws is the page it shows', 'Queue',
        await b.evaluate(() => document.querySelector('.main h1')?.textContent.trim() || ''));
@@ -818,12 +858,11 @@ try {
     // ── paired machines: a heading per machine, and one that is down says so ──
     // A red here once came with the page drawing neither the lock nor the app for over a minute after
     // the reload, on CI's Mac and in none of fifteen loops of this sequence locally, and the row said
-    // only "0". So a count that is not 2 carries which waits ran out and what the page held then.
+    // only "0". A load that does not open says so itself now (reloads.mjs), and a count that is not 2
+    // carries what the page held then.
     for (const mode of ['online', 'offline']) {
       await b.evaluate((m) => { localStorage.setItem('gf.fixture.paired', m); location.hash = '#/'; location.reload(); }, mode);
-      const locked = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-      await clickText('.auth-card button', esc(en['lock.bypass']));
-      const drawn = await until(() => !!document.querySelector('.app'));
+      await loads.past(`paired machines, ${mode}`);
       await b.evaluate(() => document.querySelector('.topbar .icon-btn')?.click());
       await until(() => document.querySelectorAll('.side.open .side-host').length > 1);
       const hosts = await b.evaluate(() => [...document.querySelectorAll('.side.open .side-host')].map(h => `${h.querySelector('.grow')?.textContent}:${h.querySelector('small')?.textContent || ''}`));
@@ -833,7 +872,7 @@ try {
         sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), hash: location.hash,
         scripts: performance.getEntriesByType('resource').filter(r => /\.js$/.test(r.name)).map(r => `${r.name.replace(location.origin, '')}:${Math.round(r.duration)}ms`).join(' '),
       })).catch(e => 'no answer: ' + e.message);
-      is(`${mode}: a heading per machine, this one first`, 2, page ? `${hosts.length}; lock ${locked ? 'came' : 'never came'}, app ${drawn ? 'drawn' : 'never drawn'}; ${page}` : hosts.length);
+      is(`${mode}: a heading per machine, this one first`, 2, page ? `${hosts.length}; ${page}` : hosts.length);
       is(`${mode}: ...this one says so`, true, /:this machine$/.test(hosts[0] || ''));
       if (mode === 'online') {
         is('online: the peer\'s projects are under it, without their @key', true,
@@ -860,12 +899,12 @@ try {
     await b.evaluate(() => { window.__warm = 1; });
     await b.call('Page.navigate', { url: 'about:blank' });
     await until(() => location.href === 'about:blank');
-    await b.call('Page.navigate', { url: srv.base + '/#/p/acme-api/s/api-fix' });
-    const coldLock = await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
+    loads.go(srv.base + '/#/p/acme-api/s/api-fix');
+    await loads.lock('a session opened cold');
     is('390 session, opened cold from its link: a page of its own, come up locked', 'yes yes',
-       `${await b.evaluate(() => (window.__warm ? 'no' : 'yes'))} ${coldLock ? 'yes' : 'no'}`);
-    await clickText('.auth-card button', esc(en['lock.bypass']));
-    await until(() => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.composer'));
+       await b.evaluate(() => `${window.__warm ? 'no' : 'yes'} ${document.querySelector('.auth-card') ? 'yes' : 'no'}`));
+    await loads.press();
+    await loads.app('a session opened cold', 'the conversation and its box', () => document.querySelectorAll('.chat .msg').length > 3 && !!document.querySelector('.composer'));
     await b.evaluate(() => document.fonts.ready.then(() => 0));
     await sleep(300);
     is('390 session, opened cold from its link: the chat is at its end', 'clear', await clear());
@@ -927,9 +966,7 @@ try {
       await b.evaluate(() => { sessionStorage.setItem('gf.test.hold', '2000'); location.hash = '#/'; });
       await sleep(200);
       await b.evaluate(() => location.reload());
-      await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-      await clickText('.auth-card button', esc(en['lock.bypass']));
-      await until(() => !!document.querySelector('.app .main .page'));
+      await loads.past(`data held back, ${w}`, 'a page of the app', () => !!document.querySelector('.app .main .page'));
       for (const [name, hash, dataSel, cold] of WAITS) {
         if (!cold) {
           await b.evaluate(() => { location.hash = '#/settings'; });
@@ -1000,9 +1037,7 @@ try {
           sessionStorage.setItem('gf.test.holdgrid', '1500'); location.hash = x; }, [`#/p/acme-api/s/${s}`, fx]);
         await sleep(200);
         await b.evaluate(() => location.reload());
-        await until(() => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-        await clickText('.auth-card button', esc(en['lock.bypass']));
-        await until(() => !!document.querySelector('.main .sess-head'));
+        await loads.past(`session ${s}, its card held, ${w}`, 'the session\'s header', () => !!document.querySelector('.main .sess-head'));
         await sleep(700);
         const headNow = () => b.evaluate(() => {
           const top = (q) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect().top) : null; };
@@ -1084,22 +1119,11 @@ try {
         await b.evaluate(([f, l]) => { localStorage.setItem('gf.fixture', f); localStorage.setItem('gfw.lang', l); location.hash = '#/'; }, [fx, lang]);
         await sleep(200);
         await b.evaluate(() => location.reload());
-        // The lock's way past it, BY THE WORDS TABLE, as the click below finds it. Spelled out as
+        // The lock's way past it, BY THE WORDS TABLE, in both languages (BYPASS). Spelled out as
         // "without a passkey|sin llave", this wait outlived the words it named: once the button
         // read "Continue without it" it never came true, each pass spent its whole 15 s on it, and
-        // the click landed late enough that nothing showed. And when the top bar does not come,
-        // what the page held instead is said: a lock still up, a busy screen and a question are
-        // three different failures, and "it never came" named none of them.
-        const bypass = `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`;
-        await mustUntil(`the lock's way past it after the reload (${lang}, ${fx})`,
-          (r) => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)), bypass);
-        await clickText('.auth-card button', bypass);
-        if (!(await until(() => !!document.querySelector('.topbar .brand')))) {
-          const held = await b.evaluate((r) => JSON.stringify({ hash: location.hash, lock: !!document.querySelector('.auth-card'),
-            bypass: [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)),
-            busy: !!document.querySelector('.auth[aria-busy="true"]'), text: document.body.innerText.replace(/\s+/g, ' ').trim().slice(0, 160) }), bypass).catch(e => `unreadable: ${e.message}`);
-          throw new Error(`waited 15 s for the top bar after the reload (${lang}, ${fx}), and it never came; the page held ${held}`);
-        }
+        // the click landed late enough that nothing showed.
+        await loads.past(`the top bar, ${lang}, ${fx}`, 'the top bar', () => !!document.querySelector('.topbar .brand'));
         await sleep(1200);
         seen.push(await b.evaluate(() => {
           const bar = document.querySelector('.topbar'), at = (e) => e ? Math.round(e.getBoundingClientRect().left * 10) / 10 : null;
@@ -1117,10 +1141,7 @@ try {
     await b.evaluate(() => { localStorage.removeItem('gf.fixture'); localStorage.removeItem('gfw.lang'); location.hash = '#/'; });
     await sleep(200);
     await b.evaluate(() => location.reload());
-    await mustUntil('the lock\'s way past it after the language rows\' reload',
-      (r) => [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(r, 'i').test(x.textContent)), `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
-    await clickText('.auth-card button', `${esc(en['lock.bypass'])}|${esc(es['lock.bypass'])}`);
-    await mustUntil('the top bar after the language rows\' reload', () => !!document.querySelector('.topbar .brand'));
+    await loads.past('the language put back', 'the top bar', () => !!document.querySelector('.topbar .brand'));
 
     // ── a page nobody is looking at asks nothing, and asks once when it is looked at again ──
     // REALLY hidden: a second tab is opened in front of this one, which is what the app switcher
@@ -1247,7 +1268,8 @@ try {
         return !!x;
       }));
       is('...turned on, it listens (the ear was opened)', true, !!(await until(() => window.__rec.starts >= 1)));
-      is('...and the sheet is gone', false, await b.evaluate(() => !!document.querySelector('.voice-setup')));
+      // Waited for: the sheet leaves by a path of its own, and the ear can be open before it has gone.
+      is('...and the sheet is gone', false, !(await until(() => !document.querySelector('.voice-setup'))));
       is('...and says so', 'Turn voice mode off', await micLabel());
       is('the transcript is sent to the session', true, !!(await until(async () => (await (await import('./api.js')).getAudit()).rows.some(r => r.verb === 'fleet_send' && r.args.session === 'types'))));
       is('...as it was heard, marked as spoken', '(spoken) run the tests', (await sends())[0]);
@@ -1328,10 +1350,8 @@ try {
     // any button on the card for a card ready to pass clicked nothing (macOS CI, by a race).
     const lat = Number(process.env.PHONE_NET_LATENCY) || 0;
     if (lat) await b.call('Network.enable').then(() => b.call('Network.emulateNetworkConditions', { offline: false, latency: lat, downloadThroughput: -1, uploadThroughput: -1 }));
-    await b.evaluate(() => { localStorage.setItem('gfw.follow', 'false'); window.__before = 1; location.reload(); }).catch(() => {});
-    await until(() => !window.__before && [...document.querySelectorAll('.auth-card button')].some(x => new RegExp(__W.bypass, 'i').test(x.textContent)));
-    await clickText('.auth-card button', esc(en['lock.bypass']));
-    await until(() => !!document.querySelector('.app') && !document.querySelector('.auth-card'));
+    await b.evaluate(() => { localStorage.setItem('gfw.follow', 'false'); location.reload(); }).catch(() => {});
+    await loads.past('the chat checks', 'the app with no lock over it', () => !!document.querySelector('.app') && !document.querySelector('.auth-card'));
     if (lat) await b.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     // What the chat checks stand on, said by name: on macOS CI they once found no box, no chat and
     // no slot on any session, which no late bubble explains, and a run that only says so in a
@@ -1340,10 +1360,12 @@ try {
       ? 'lock: ' + [...document.querySelectorAll('.auth-card button')].map(x => x.textContent.trim()).join(' / ')
       : document.querySelector('.app') ? 'app' : `nothing drawn at ${location.hash}`));
     await chatSend({ b, is });
-    await voiceNote({ b, is });
-    await chatAttach({ b, is });
+    await voiceNote({ b, is, loads });
+    await chatAttach({ b, is, loads });
     if (Number(process.env.PHONE_CPU_THROTTLE) > 1) await b.call('Emulation.setCPUThrottlingRate', { rate: 1 });
     is('no page error, anywhere on the way', '', errors.join(' | '));
+    // After the row above: one of these pages throws on purpose.
+    await reloadsCheck({ b, is, waits, button: BYPASS, base: srv.base });
     }
   }
 } catch (e) {
@@ -1353,9 +1375,11 @@ try {
   try { srv?.close(); } catch {}
 }
 // Not in --fit-only: that is its own group, and the stacks are the main run's to report.
-if (!served && !fitOnly && !sendOnly && !chatOnly && !attachOnly && !rows.some(r => r.includes('no chrome'))) {
+if (!served && !fitOnly && !sendOnly && !chatOnly && !attachOnly && !reloadsOnly && !rows.some(r => r.includes('no chrome'))) {
   try { rows.push(...await stackChecks(), ...await realStackChecks()); }
   catch (e) { is('stack checks ran to the end', '', String(e.stack || e).split('\n').slice(0, 2).join(' ')); }
 }
 console.log(rows.join('\n'));
+// Not a row (it has no separator): test/run.sh prints it as it is, green or not.
+if (loads && !arrivalOnly && !typingOnly && !fitOnly && !sendOnly && !chatOnly && !attachOnly && !reloadsOnly) console.log(loads.line());
 process.exit(0);
