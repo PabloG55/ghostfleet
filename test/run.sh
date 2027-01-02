@@ -1136,10 +1136,9 @@ if command -v node >/dev/null 2>&1; then
   is "a shard that never reached the summary is red" "1" "$(SHP cover 2 "$SH/noend" "$SH/r2" >/dev/null 2>&1; echo $?)"
   is "a shard with no record at all is red"   "1" "$(SHP cover 2 "$SH/r1" >/dev/null 2>&1; echo $?)"
   # The timing table's refresh reads the same records: the gap to the next group is the time.
-  is "the records time their groups"          "2	beta, which needs it" "$(SHP times "$SH/r1" "$SH/r2" | grep -m1 beta)"
   # Three runs of one group at 2, 3 and 40 seconds: its weight is 3, not the one slow runner's.
   printf '0\tepsilon\n3\t#end\n' > "$SH/m1"; printf '0\tepsilon\n40\t#end\n' > "$SH/m2"; printf '0\tepsilon\n2\t#end\n' > "$SH/m3"
-  is "...by the median of several runs"       "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
+  is "the records time their groups, by the median of several runs" "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
 
   # The real file: every group in exactly one of CI's shards, each extract parsing.
   is "this suite's 4-shard plan is a partition that runs" "0" \
@@ -1157,20 +1156,37 @@ if command -v node >/dev/null 2>&1; then
   is "Linux package downloads have a time limit" "yes" \
      "$(grep -qE 'timeout .* [1-9][0-9]*[ms] ' <<< "$shinstall" && echo yes || echo no)"
   # The required check itself: test.yml's `test (<os>)` jobs run shard-verdict.sh, so it is
-  # what turns a red shard into a red PR. Fed records built from the real plan — what four
-  # shards that ran their slices would have written — and every result GitHub can hand it.
-  SHV="$SH/ran"; shnames="$(node "$ROOT/test/helpers/shard-plan.mjs" names)"
+  # what turns a red shard into a red PR. Fed records built from a plan — what four shards
+  # that ran their slices would have written — and every result GitHub can hand it.
+  #   ASKED OF THE SIX GROUPS, NOT OF THIS FILE. Every question to the planner parses each group
+  # of its suite, and the thirty questions below asked that of several hundred: five minutes that
+  # said nothing the six do not. What runs is the real verdict and the real planner, through
+  # links: the verdict takes its root from the path it was called by, and the two switches make
+  # node do the same, so each platform's own timing table is found in here too. Only the smoke set
+  # is a stand-in (groups 1 and 6); every other question goes on to the real affected.mjs.
+  SHR="$SH/small"; mkdir -p "$SHR/test/helpers" "$SHR/lib"
+  cp "$SH/run.sh" "$SHR/test/run.sh"
+  cp "$SH/times.tsv" "$SHR/test/shard-times.tsv"
+  # alpha is the longest here, so each of the four shards but the last holds other groups than on Linux.
+  sed 's/^100\(.alpha\)$/300\1/' "$SH/times.tsv" > "$SHR/test/shard-times.macos.tsv"
+  ln -s "$ROOT/test/helpers/shard-verdict.sh" "$ROOT/test/helpers/shard-plan.mjs" "$SHR/test/helpers/"
+  ln -s "$ROOT/lib/is-main.mjs" "$SHR/lib/"
+  printf '%s\n' 'import { spawnSync } from "node:child_process";' 'const a = process.argv.slice(2);' \
+    "if (a[0] === 'smoke') console.log('1\\n6'); else process.exit(spawnSync(process.execPath, ['$ROOT/test/helpers/affected.mjs', ...a], { stdio: 'inherit' }).status ?? 1);" \
+    > "$SHR/test/helpers/affected.mjs"
+  shsmall() { env NODE_OPTIONS="--preserve-symlinks --preserve-symlinks-main" "$@"; }
+  SHV="$SH/ran"; shnames="$(shsmall node "$SHR/test/helpers/shard-plan.mjs" names)"
   for os in ubuntu-latest macos-latest; do for i in 1 2 3 4; do
     mkdir -p "$SHV/groups-run-$os-$i-of-4"
-    { CF_OS="$os" node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
+    { CF_OS="$os" shsmall node "$SHR/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$SHV/groups-run-$os-$i-of-4/groups-run.txt"
   done; done
-  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u CF_PLAN -u PLAN_RESULT -u GITHUB_EVENT_NAME "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
-  is "the verdict: four shards that passed and ran their slices" "0" "$(shv success)"
+  shv() { shsmall env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u CF_PLAN -u PLAN_RESULT -u GITHUB_EVENT_NAME "$SHR/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
   # One of these two is not this machine's platform, so it is red unless the verdict plans by
   # the platform it was asked about.
-  is "...on both platforms, each held to its own plan" "0|0" "$(shv success)|$(shv success macos-latest)"
+  is "the verdict: four shards that passed and ran their slices, on both platforms, each held to its own plan" \
+     "linux 0, macos 0" "linux $(shv success), macos $(shv success macos-latest)"
   # The job clock, held against the table it has to outlast: half as long again as the
   # slowest macOS shard's estimate and the ~80 s of setup before it.
   shest="$(CF_OS=macos-latest node "$ROOT/test/helpers/shard-plan.mjs" check 4 2>/dev/null)"
@@ -1189,15 +1205,15 @@ if command -v node >/dev/null 2>&1; then
 
   # A PULL REQUEST'S PLAN, held to the same verdict: a one-shard run of the smoke set alone,
   # its record built from the real pick. Green, and then each way the plan itself is wrong.
-  shsmoke="$(node "$ROOT/test/helpers/affected.mjs" smoke | paste -sd' ' -)"
+  shsmoke="$(shsmall node "$SHR/test/helpers/affected.mjs" smoke | paste -sd' ' -)"
   shrec() {   # <dir> <plan>: the record one shard running <plan> would leave
     mkdir -p "$1/groups-run-ubuntu-latest-1-of-1"
-    { CF_OS=ubuntu-latest CF_PLAN="$2" node "$ROOT/test/helpers/shard-plan.mjs" pick 1 1 | while read -r gn; do
+    { CF_OS=ubuntu-latest CF_PLAN="$2" shsmall node "$SHR/test/helpers/shard-plan.mjs" pick 1 1 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$1/groups-run-ubuntu-latest-1-of-1/groups-run.txt"; }
   shp() {   # <records> <event> <plan result> <plan>
-    env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
-      "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
+    shsmall env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
+      "$SHR/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
   shrec "$SH/plan" "$shsmoke"
   is "the verdict: a pull request that ran its plan, the smoke set" "0" "$(shp "$SH/plan" pull_request success "$shsmoke")"
   is "...a plan job that failed is red, whatever the shards say" "1" "$(shp "$SH/plan" pull_request failure "$shsmoke")"
@@ -1219,9 +1235,9 @@ if command -v node >/dev/null 2>&1; then
   shv() { env -u CF_ONLY -u CF_F -u CF_RAN -u CF_PLAN -u CF_IDX SUITE_NESTED=1 "$@" 2>&1; }
   shone="a mod record on another tmux server is not this session's mod"
   shref="$(shv env CF_IDX=12 "$ROOT/test/run.sh" "$shone")"; shrc=$?
-  is "CF_IDX from the caller is refused"      "2" "$shrc"
-  is "...in one line"                         "1" "$(grep -c . <<< "$shref")"
-  is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
+  is "CF_IDX from the caller is refused, in one line, that says how to select groups" \
+     "exit 2, lines: 1, of them saying how: 1" \
+     "exit $shrc, lines: $(grep -c . <<< "$shref"), of them saying how: $(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
   # ...and the two selections that go through the extract, which inherits it, still run.
   shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
   is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnamed")"
