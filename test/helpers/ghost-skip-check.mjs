@@ -10,6 +10,7 @@
 // Prints one row per line, name \x1f want \x1f got.
 import './isolated.mjs';
 import { rmDir } from './reap.mjs';
+import { Desk, el } from './screen-desk.mjs';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -115,8 +116,10 @@ try {
 
   // ── a press on the screen ─────────────────────────────────────────────────────────────────────
   const W = { title: 'Stand-in invoices', process: 'powershell' };
-  const click = (name) => ({ action: 'click', target: { name, type: 'Button' }, window: W });
-  const enter = { action: 'type', target: { name: 'Monto', type: 'Edit', editable: true }, window: W, keys: ['enter'], text: '' };
+  // `shows`: its tool read the window and found no money about to leave there (test/helpers/ghost-window-check.mjs).
+  const shows = { read: true, amounts: [], word: '' };
+  const click = (name) => ({ action: 'click', target: { name, type: 'Button' }, window: W, shows });
+  const enter = { action: 'type', target: { name: 'Monto', type: 'Edit', editable: true }, window: W, keys: ['enter'], text: '', shows };
   const press = (req, skip, g = {}) => { const d = GG.screenDecide(req, g, { skip }); return d.verdict === 'hold' ? `asks ${d.acts[0].reasons.join(',')}` : d.ran ? `goes through, would ask ${d.ran[0].reasons.join(',')}` : d.verdict; };
   const PRESSES = [click('Emitir'), click('Enviar'), click('Eliminar'), click('Anular factura'), click(''), enter];
   is('on: a send, a submit, a delete, a void and what cannot be checked go through, each with why it would have asked',
@@ -247,7 +250,7 @@ try {
   // Each name on a row of its own, in every place and under every switch that may not matter: on the screen with this switch
   // off, on, and with every other switch off; in the browser with it on, and with it off and Spends money on, with the
   // switches for data and messages on and off, on a button and on a form, where the reason says money and no data.
-  const SIX = ['Actualizar plan', 'Hire', 'Try free for 30 days', 'Exchange', 'Adquirir', 'Yapear', 'Actualiza tu plan', 'Hire now', 'Try it free for 7 days', 'Prueba gratis por 30 días', 'Adquirirlo', 'Adquiere ahora', 'Yapearle'],
+  const SIX = ['Actualizar plan', 'Hire', 'Try free for 30 days', 'Exchange', 'Adquirir', 'Yapear', 'Actualiza tu plan', 'Hire now', 'Try it free for 7 days', 'Prueba gratis por 30 días', 'Adquirirlo', 'Adquiere ahora', 'Yapearle', 'Mover dinero', 'Mueve dinero', 'Mueva dinero'],
     SUM = ['Confirm 1,200.00', 'Confirmar 20,00', 'Continue 5.00', 'Aceptar 1.200,50'];
   const QUIET = { screen: { issue: false, void: false, unknown: false }, switches: { message: false, data: false, money: false, host: false } }, DATA_OFF = { switches: { data: false, message: false } };
   const isPay = (x) => /^asks (.*,)?pay(,|$)/.test(x), why = (x) => (!isPay(x) ? x : /submit|issue/.test(x) ? `${x}, and says data` : 'money');
@@ -368,7 +371,7 @@ try {
       if (op === 'state') return { ok: true, front: { pid: 5 }, foreground: 5 };
       if (op === 'windows') return { ok: true, foreground: 5, windows: [{ handle: 5, title: 'Notes', process: 'Notes', pid: 5 }, ...(did.opened.length ? [mine] : [])] };
       if (op === 'page') return { ok: true, window: mine, page: at() };
-      if (op === 'tree') return { ok: true, window: mine, page: at(), elements: [] };
+      if (op === 'tree') return { ok: true, window: mine, page: at(), elements: [{ depth: 0, type: 'Window', name: mine.title }, { depth: 1, type: 'Text', name: 'Your message' }, { depth: 1, type: 'Button', name: 'Enviar', runtimeId: 'r1' }] };
       if (op === 'resolve') return { ok: true, window: mine, page: at(), point: [1, 1], target: { name: 'Enviar', type: 'Button', runtimeId: 'r1', automationId: '' } };
       if (op === 'bg') return { ok: true, result: 'none', why: 'not offered' };
       if (op === 'click') did.mouse++;
@@ -484,6 +487,20 @@ try {
     w.close();
   }
   {
+    // CONFIRM IN A WINDOW WHERE MONEY IS ABOUT TO LEAVE (test/helpers/ghost-window-check.mjs has the rest), through the ghost's own tool and the route above.
+    const WIFI = 'La clave del wifi es garza', sent = [], n3 = audits.length, app = { title: 'Mi Banco', process: 'acme-bank', start: { done: 0 }, press: (_, s) => { s.done++; },
+      view: () => [el('h', 'Text', 'Transferir'), el('sum', 'Text', '$250.00'), el('w', 'Text', WIFI), el('b', 'Button', 'Confirm')] };
+    const desk = new Desk({ wins: [{ app }], sleep: async () => {} }), s = new S.Screen({ helper: desk, check: async (q) => { sent.push(q); return check(q); }, sleep: async () => {}, apps: async (pids) => new Map(pids.map(p => [p, { id: 'example.acme.bank', path: '' }])) });
+    const go = async () => (await s.call('click', { handle: 4242, name: 'Confirm' })).isError === true, a = await go(), h = (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state).at(-1);
+    const always = await sv('hold-answer', { slug: SG, id: h?.id, answer: 'always' }), once = await sv('hold-answer', { slug: SG, id: h?.id, answer: 'once' }), b = await go(), done = desk.wins[0].state.done, c = await go();
+    is('on: Confirm beside a sum and "Transferir" waits for the owner, who cannot say Always; a Once presses it, once', [true, ['pay'], ['$250.00'], 409, 200, false, 1, true], [a, h?.acts?.[0].reasons, h?.acts?.[0].sums, always.status, once.status, b, done, c]);
+    const own = audits.slice(n3).map(r => r.output).filter(o => /Confirm/.test(o || ''));
+    is('...the audit names the button, the window and the amount, each time', [true, true], [own.length >= 4, own.every(o => /"Confirm" in "Mi Banco", with \$250\.00 on it/.test(o))]);
+    is('...and what else that window shows is in neither the request, the audit nor the record', [true, [false, false, false]], [/\$250\.00/.test(JSON.stringify(sent)), [JSON.stringify(sent), JSON.stringify(audits.slice(n3)), fs.readFileSync(path.join(sdir, '.ghost.json'), 'utf8')].map(x => /garza/.test(x))]);
+    for (const x of (json(path.join(sdir, '.ghost.json'))?.holds || []).filter(x => !x.state && x.acts?.[0]?.window === 'Mi Banco')) await sv('hold-answer', { slug: SG, id: x.id, answer: 'no' });
+    s.close();
+  }
+  {
     // The owner's own rule about a site, as they confirm one: it names what open shows them.
     const f = path.join(sdir, '.ghost.json'), g0 = json(f);
     fs.writeFileSync(f, JSON.stringify({ ...g0, guard: { ...g0.guard, rules: [...(g0.guard?.rules || []), rule('eeeeee', { click: 'open https://acme.example/payroll*' })] } }));
@@ -526,6 +543,9 @@ try {
      [/a press that sends or deletes, on the screen or in your own\s+browser, a new site there, and a script/.test(both), /The owner turned on Skip permissions, so a new\s+site and a press that sends a form[^.]*are not asked first[^.]*\. What pays is always held/.test(part(both)),
        /Skip permissions/.test(part(md({ computer: true, browser: true }))), /may be held for the owner/.test(part(md({ computer: true, browser: true }))), ...[both, md({ computer: true, skip: true })].map(t => M.oldSkips?.(t) ?? null),
        M.oldSkips?.(`${M.BLOCK_OPEN}\nThey also turned on Skip permissions: a press on the screen that sends or deletes, and a script\n\n## The browser\n${M.BLOCK_CLOSE}`) ?? null]);
+  is('a ghost that uses the screen is told that Confirm waits beside a sum, and a block from before that is known; one without the screen is not', [true, true, [false, false, false], true],
+     [...[{ computer: true, skip: true }, { computer: true }].map(x => /Confirm, Continue or OK,?[^.]*shows a sum and a\s+word of money leaving/.test(md(x))), [md({ computer: true, skip: true }), md({ computer: true }), md({ screen: false })].map(t => M.oldSums?.(t) ?? null),
+       M.oldSums?.(md({ computer: true }).replace('Confirm, Continue or OK', '')) ?? null]);
   // What a block said before: a session that has it is given the new one (lib/ghosts.mjs decide), and it is done once.
   const WAS = ['They also turned on Skip permissions: a press on the screen that sends or deletes, and a script\nGhostfleet cannot read, go through too. Still asked: their mouse and keyboard, anything that reaches\nthe browsers\' sign-ins, and their own rules.',
     'Still asked: a press on the screen that sends or deletes, a script Ghostfleet cannot read, anything\nthat reaches the browsers\' sign-ins, and their own rules.'];

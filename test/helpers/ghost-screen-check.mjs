@@ -44,7 +44,9 @@ const ops = (dir) => read(path.join(dir, 'ops.jsonl')).split('\n').filter(Boolea
 
 // ── the guard: what a press is held for ───────────────────────────────────────────────────────
 const W = { title: 'Stand-in invoices', process: 'powershell' };
-const click = (name, extra = {}) => ({ action: 'click', target: { name, type: 'Button', ...extra }, window: W });
+// `shows`: its tool read the window and found no money about to leave there (THE WINDOW, in ghost-window-check.mjs).
+const shows = { read: true, amounts: [], word: '' };
+const click = (name, extra = {}) => ({ action: 'click', target: { name, type: 'Button', ...extra }, window: W, shows });
 const verdict = (req, guard = {}) => { const d = G.screenDecide(req, guard); return d.verdict === 'hold' ? `hold ${d.acts[0].reasons.join(',')}` : d.verdict; };
 
 is('a click on "Emitir" is held as one that issues', 'hold issue', verdict(click('Emitir')));

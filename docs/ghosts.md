@@ -472,7 +472,7 @@ off with it: the next time that one is turned on, this one starts off.
 | With Skip permissions on | |
 |---|---|
 | Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; in the ghost's own browser, a new site, a press that submits, sends, deletes or issues, a control with no name, and a sign-in's first submit; a script the guard cannot read, handed to a script host |
-| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, one that only says Confirm where its window shows a sum and a word of money leaving, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
@@ -749,8 +749,30 @@ currency). On a link an amount is held only beside a word that finishes somethin
 is a page to open. The words are the ones the ghost's own browser holds paying by, in one list both read
 (`lib/ghost-guard.mjs`, `PAY_WORDS` and `LEAVES`), over the whole name, however long. A name that only has those letters, or only names a thing, is not
 held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar, Transfer files, Renew
-session, Exchange rate, Recargar página. Neither is a tab or a field, which spend nothing. What it cannot see is a button
-that pays and does not say so: Confirm, Continue.
+session, Exchange rate, Recargar página. Neither is a tab or a field, which spend nothing.
+
+**A button that only finishes something is judged by what its window shows.** A bank's flow is often Continue, a page with the
+sum, then Confirm. So Confirm, Continue, Accept, Approve, Authorize, Submit, Send, OK, Yes, Next, Confirmar, Aceptar, Aprobar,
+Autorizar, Sí, Siguiente and the like, alone or with a little word beside them ("Confirm now"), wait for you as Pay does, Once
+or No and whatever the switches, when two things are there together: an amount with its currency, and a word that says money
+leaves or is paid. The question names the button, the window and the amount, and your yes is for that amount in that window:
+Confirm with $20.00 on it is not Confirm with $900.00.
+
+- **Where it looks** is the dialog the button is in, or a group around it with text of its own; with neither, the page. So
+  Accept on a cookie notice is not judged by the prices of the shop behind it, and goes through. So do Continue in an
+  installer, OK beside a price with no such word, and Confirm beside such a word with no amount.
+- **When the window cannot be read**, or the button is no longer in it, the press waits and the question says so. That is
+  the case of an app that draws its own text: its buttons have names, and the sum beside them has none. A very long window is
+  read up to a limit, further when the button was not in the first part, and what was read decides.
+- **Enter in a field is the same press with Skip permissions on**: 500 in an amount field, then Enter. It goes through in
+  a search or an address, in a message or a text of several lines, and in a terminal or a code editor. Where the window
+  cannot be read it waits only in a field called Amount, Monto, Importe or Valor. With Skip permissions off Enter asks as
+  any key that cannot be checked first.
+- **What the window says stays there.** The ghost's tool reads it on this computer, for these names and for Enter only, and
+  passes on the amounts and the one word it found. The record keeps the amounts.
+
+What it cannot see is a group that has a text and the sum of its own, with the word that money leaves only outside it, and a
+sum that is only a picture.
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
 Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so

@@ -49474,6 +49474,29 @@ else
   skip "Ghosts: Use the screen" "node missing"
 fi
 
+# ── Ghosts: a button that only says Confirm, judged by what its window shows ──
+# test/helpers/ghost-window-check.mjs: the ghost's own tool (lib/ghost-screen.mjs readWindow) at a made-up window, answered by
+# the guard's real screenDecide. Confirm, Continue, OK and the like were pressed with nobody asked in a bank's window that
+# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 42 of the 58 rows are red on
+# the code before it. The other 16 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
+# window, a price with no word, a word with no price; Enter in a search, a message, a terminal; and Enter with the switch off.
+#   Those 16 were watched red one break at a time: with the page read in place of the dialog, with a sum alone or a word alone
+# enough, with Enter held in every field, with an unreadable window holding every Enter, and with Enter judged with the switch off.
+group "Ghosts: a button that only says Confirm asks first where its window shows that money is about to leave"
+if command -v node >/dev/null 2>&1; then
+  GWN="$(mktemp -d "$TEST_RUNS.$$.gwn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-window-check.mjs" > "$GWN/rows" 2> "$GWN/err"
+  is "window helper exits cleanly" "0" "$?"
+  is "window helper emits every row" "58" "$(wc -l < "$GWN/rows" | tr -d ' ')"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GWN/rows"
+  rm -rf "$GWN"
+else
+  skip "Ghosts: what the window shows" "node missing"
+fi
+
 # ── Ghosts: Use the screen on a Mac, without a grant ──
 # test/helpers/mac-screen-check.mjs: lib/screen/GhostScreenMac.swift made from its source the way the
 # owner's button makes it (signed as dev.ghostfleet.screen, its own responsible process, so the two
@@ -50954,9 +50977,11 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # something else, two grids with the default branch's own sums (with the switch on, whole; with it off, all but the names on the
 # list), a link that opens a page, a long name with no such word, and a sign-in with the switch off. A word added to the screen
 # alone, or to the browser alone, is red in the row that asks every word of the guard's source of both.
+#   CONFIRM BESIDE A SUM, through the route: the audit and the record have the amount and nothing else of the window. 7 rows more with
+# "Mover dinero", "Mueve dinero" and "Mueva dinero", all red on the tree before.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "339" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "346" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

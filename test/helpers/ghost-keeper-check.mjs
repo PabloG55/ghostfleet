@@ -1043,6 +1043,14 @@ try {
     await craneRestarted('computer');
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
+  {
+    // And one whose screen tool is from before it read the window around a Confirm: the same way.
+    fs.writeFileSync(MD, newMd.replace(MD2.BLOCK_CLOSE, `## The screen\n\nA press that pays is asked of the owner first.\n${MD2.BLOCK_CLOSE}`));
+    is('a ghost whose block says nothing of a Confirm beside a sum is given the new one, and asked to restart, which loads the tool that reads it',
+       [[{ slug: 'sage-crane', sums: true }], false, ['screen']], [ofCrane(await keep3(5)), MD2.oldSums?.(fs.readFileSync(MD, 'utf8')) ?? null, meta('sage-crane')?.reload?.why]);
+    await craneRestarted('screen');
+    is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
+  }
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
   // the ghost speak asks for the owner's language, and the others ask it for nothing to say.
   // After a screen hold resumes its turn, the latest input is the note below, in English. The

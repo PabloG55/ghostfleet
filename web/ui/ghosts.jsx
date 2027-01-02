@@ -1216,7 +1216,14 @@ const where = (a) => `${a.host || ''}${a.path || ''}`;
 // A press on the screen (lib/ghost-guard.mjs screenAct), by the name the app shows for it.
 const KEY_NAMES = { enter: 'Enter', space: 'Space', delete: 'Delete', escape: 'Esc', tab: 'Tab', backspace: 'Backspace' };
 const keyName = (k) => String(k || '').split('+').map(x => KEY_NAMES[x] || (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join('+');
+//   With what its window shows, when that is why it waits (`sums`, `unread`): the amounts there, or that it could not be read.
 function screenWords(a, ghost = '') {
+  const said = pressWords(a, ghost);
+  if (a.action === 'hands' || !(a.unread || a.sums?.length)) return said;
+  const at = a.window || a.process, what = a.action === 'type' && at ? t('ghosts.hold.screen.in', { what: said, where: at }) : said;
+  return a.unread ? t('ghosts.hold.screen.unread', { what }) : t('ghosts.hold.screen.sum', { what, sum: `${a.sums.slice(0, 3).join(', ')}${a.sums.length > 3 ? '…' : ''}` });
+}
+function pressWords(a, ghost) {
   const n = a.name || a.help;
   const what = n ? `“${n}”` : t('ghosts.hold.screen.noName');
   const where = a.window || a.process || '';
