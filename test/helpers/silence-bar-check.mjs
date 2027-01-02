@@ -176,7 +176,8 @@ const RUN = [
     let lost = 0;
     if (when === 'before') {
       o.st.fate = () => 'hang';
-      if (!await o.wait(() => o.lists().some(r => r.fate === 'hang'), 9000)) throw new Error('no read was out');
+      // Out by the page's own account: the other reads may hold every connection, and then the server never sees this one.
+      if (!await o.until(() => window.__w.asks.some(r => !r.ok && !r.bad), null, 9000)) throw new Error('no read was out');
       await sleep(1500);
     }
     await o.hide(); await sleep(when === 'before' ? 700 : 6000);
