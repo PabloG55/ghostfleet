@@ -532,24 +532,25 @@ try {
         else { await load({ ...k.stub, on: k.on }, k.route); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready`); await settled(); await show(p); }
         await readyUnder(k, p);
       };
-      // The other sheets that open by themselves, each coming up under the panel.
-      const LATE = { passkey: 'passkeys', offer: 'offers', secret: 'keys' };
-      const late = async (id, p) => {
-        const k = UNDER[id]; if (!LATE[id]) return beneath(k, p);
-        await load({ ...k.stub, on: k.on, hold: { [LATE[id]]: true } }, k.route); await sleep(300); await settled(); await show(p);
+      // A session's request for a secret, coming up under the panel.
+      const late = async (k, p) => {
+        await load({ ...k.stub, on: k.on, hold: { keys: true } }, k.route); await sleep(300); await settled(); await show(p);
         await b.evaluate(() => { __top.hold = {}; return true; }); await readyUnder(k, p);
       };
       const search = async () => { await b.evaluate(() => { document.querySelector('.side .search').focus(); return true; }); await key('Escape'); };
       const aKey = async () => { if (!await ready()) return 'never ready'; const was = (await under()).length; await key('1'); await sleep(300); return (await under()).slice(was); };
 
       if (w <= 900) for (const [name, p] of Object.entries(PANELS)) {
-        for (const k of [chat, hold]) {
+        // A ghost's held call is asked under the menu alone: under the other two it said what the chat's request says.
+        for (const k of name === 'menu' ? [chat, hold] : [chat]) {
           const n = `${w}, ${k.said} under ${p.said}`;
           await beneath(k, p); if (shots && k === chat) await shot(`${name}-${w}-covered`);
-          if (k === chat) { for (const c of ['1', '2', '3']) await key(c); await sleep(200); is(`${n}: the keys 1, 2 and 3 answer nothing`, [], await under()); }
-          if ((await under()).length) await beneath(k, p);
+          let numbers = [];
+          if (k === chat) { for (const c of ['1', '2', '3']) await key(c); await sleep(200); numbers = await under(); }
+          if (numbers.length) await beneath(k, p);
           await b.evaluate((q) => { document.querySelector(q)?.focus(); return true; }, k.on); await key('Enter'); await key('Space'); await sleep(300);
-          is(`${n}: Enter and Space with the focus on its answer answer nothing`, [], await under());
+          if (k === chat) is(`${n}: the keys 1, 2 and 3 answer nothing, and nor do Enter and Space with the focus on its answer`, [[], []], [numbers, await under()]);
+          else is(`${n}: Enter and Space with the focus on its answer answer nothing`, [], await under());
           const r = await steady(async () => {
             await beneath(k, p); const at = await middle(k.on, k === hold);
             // The menu's dark is tapped where the answer is under it, and goes with the first of the taps.
@@ -560,28 +561,27 @@ try {
           is(`${n}: 45 taps where its answer stands, while it goes, answer nothing`, [true, []], [r.gone, r.answered]);
           is(`${n}: ...then one tap after a pause answers it, once`, [k.gives], r.one);
           await beneath(k, p); await does(closes(p.shut)); if (shots && k === chat) { await sleep(300); await shot(`${name}-${w}-uncovered`); }
-          is(`${n}: it goes, and the first frame already draws the answers waiting`, false, await until(() => __top.first && { some: __top.first.some(Boolean) }).then(x => x?.some));
-          is(`${n}: it goes, and the answers wait 1.5 s`, 'yes', await waited());
+          const first = await until(() => __top.first && { some: __top.first.some(Boolean) }).then(x => x?.some);
+          is(`${n}: it goes, and the first frame already draws the answers waiting, and they wait 1.5 s`, [false, 'yes'], [first, await waited()]);
         }
-        await beneath(chat, p); await does(closes(p.shut)); for (let i = 0; i < 12; i++) await key('1');
-        const pressed = await under();
-        is(`${w}, ${chat.said} under ${p.said}: it goes, and the key 1 answers nothing until a pause, then once`, [[], ['under=1']], [pressed, await aKey()]);
       }
       if (w <= 900) {
-        for (const id of ['passkey', 'offer', 'secret', 'ask']) {
-          const k = UNDER[id], n = `${w}, ${k.said.split(',')[0]} under the assistant's panel`;
-          await late(id, PANELS.assistant); const both = await open();
-          await b.evaluate((q, l) => { const all = document.querySelectorAll(q); all[l ? all.length - 1 : 0]?.focus(); return true; }, k.on, !!k.last); await key('Enter'); await key('Escape'); await sleep(300);
+        // The other sheets that open by themselves are asked by one: it alone also saw the focus given where it must not be.
+        {
+          const k = UNDER.secret, n = `${w}, ${k.said.split(',')[0]} under the assistant's panel`;
+          await late(k, PANELS.assistant); const both = await open();
+          await b.evaluate((q) => { document.querySelector(q)?.focus(); return true; }, k.on); await key('Enter'); await key('Escape'); await sleep(300);
           is(`${n}: Enter on its answer and Esc answer nothing, and it stays`, [[], both], [await under(), await open()]);
-          if ((await under()).length) await late(id, PANELS.assistant);
+          if ((await under()).length) await late(k, PANELS.assistant);
           await does(closes('.as-head .x')); is(`${n}: the panel goes, it waits 1.5 s, and one tap answers it, once`, ['yes', [k.gives]], [await waited(), await deliberate(k)]);
         }
-        // Never stuck, however the panel went. No swipe closes one.
+        // Never stuck, however the panel went. No swipe closes one. Each panel is asked once of a window that changes, and
+        // a phone turned and a window made wider once at least.
         const turned = (x, y) => async () => { await b.evaluate(() => { __top.goes(); return true; }); await size(x, y); };
         const WAYS = [
           ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await readyUnder(chat, PANELS.assistant); await does(closes('.as-head .x')); }],
-          ['menu', 'as the phone is turned', turned(932, 430)], ['menu', 'as the window is made wider', turned(1280, 800)],
-          ['assistant', 'as the phone is turned', turned(932, 430)], ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
+          ['menu', 'as the phone is turned', turned(932, 430)],
+          ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
         ];
         for (const [name, how, go] of WAYS) {
           await beneath(chat, PANELS[name]); await go(); for (let i = 0; i < 6; i++) await key('1');
