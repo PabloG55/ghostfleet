@@ -168,6 +168,11 @@ them as the same "Yes". One was yes to this command. The other also let Claude s
 session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does
 not know is shown as Claude wrote it, and two answers of one question never read the same.
 
+**`fleet-review` records a review when you call it by its name.** `fleet-review round`, `pass`, `stuck` and `status`
+worked only when called by the full path of the file. Called the way everybody calls it, it said that it could not read
+the pull request from GitHub and recorded nothing, so a project with its review gate on could not get a review on
+record. It records now. And when a file of the install is missing it names that file and stops, where it blamed GitHub.
+
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the

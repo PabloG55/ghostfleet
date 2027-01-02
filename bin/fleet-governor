@@ -85,7 +85,10 @@ done
 [ -n "$SOCK" ] || { echo "fleet-governor: no socket (run inside a fleet session, or pass -s <socket>)" >&2; exit 1; }
 
 FLEET_DIR="${CLAUDE_FLEET_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/fleet}"
-BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"      # sibling fleet-pause / fleet-resume
+# The link install.sh puts on PATH is followed first: ../lib is beside the file, not the link.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
+BIN_DIR="$(cd "$(dirname "$_src")" && pwd)"      # sibling fleet-pause / fleet-resume
 LIB_DIR="$(cd "$BIN_DIR/../lib" 2>/dev/null && pwd)"
 
 # ── ONE LINE FOR "SPENT" (lib/accounts.mjs, ONE LINE) ─────────────────────────
