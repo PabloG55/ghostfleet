@@ -24279,6 +24279,122 @@ else
   skip "the ledger: an answer in the person's own words closes what it answers, and nothing else does" "node missing"
 fi
 
+# ── the ledger: a question put to the person stays until the person answers it ───────────────
+# "May I reboot the server?" was put to the person as the step of a request, and closed with "what it
+# waited for moved on" when nobody had answered. The judge had read the request again as "proposes the
+# restart and waits for approval", which does not say WHOSE approval, so the request went back to open,
+# and a step whose request is not held is dropped at the next write. Hours later the judge closed the
+# request too, on the go-ahead another agent gave about another restart. Every write here goes the way
+# the mod makes it: the change, then settleSteps, then the file read back.
+group "the ledger: a question put to the person stays until they answer it, whatever is read of its request since"
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  sq="$(node --no-warnings --input-type=module - "$ROOT" <<'NODE' 2>&1
+const L = await import(process.argv[2] + '/mods/ghostfleet/hooks/ledger.js')
+const now = 20 * 86400000, h = 3600000, out = []
+const say = (k, v) => out.push(k + ' ' + v)
+const written = (l, at) => L.parseLedger(JSON.stringify(L.settleSteps(l, at)))
+const rows = l => l.items.map(i => `${i.id}:${i.state}`).join(',')
+const judge = (l, id, status, reason, at, extra = {}) => written(L.applyVerdict(l, { items: [{ id, status, reason }], promises: [], forPerson: [], relisted: [], answered: [], ...extra }, { nowMs: at, turnId: 't' + at, promises: 'show' }), at)
+const asked = (text, source = 'user') => L.addItem(L.emptyLedger(), { text, at: now - 20 * h, source, turnId: 't1', asIs: true })
+// 1 the request, 2 the question its step asks
+const held = judge(asked('update the acme-api server and restart it'), '1', 'in-progress', 'waits on the person: may I reboot the server?', now - 19 * h)
+say('shape', `${rows(held)} ${held.items[1].via} ${held.items[1].text}`)
+
+// the request read again, in the words that were on it when its question was lost, and in others
+const AGAIN = ['Agent proposes restart tomorrow at 9 and waits for approval', 'waits for approval', 'the build is running in a worker', 'waits on the person: the reboot']
+say('again', AGAIN.map(r => judge(held, '1', 'in-progress', r, now - 18 * h)).map(l => `${rows(l)}/${L.forYouItems(l, now).map(r => r.id).join()}`).join(' '))
+// a go-ahead another agent gave about something else, read as the end of the request, either way
+const OTHER = [['done', 'Agent answered: go ahead with the restart, with conditions'], ['not-done', 'restart put off by acme-web']]
+say('other', OTHER.map(([s, r]) => rows(judge(held, '1', s, r, now - 3 * h))).join(' '))
+// ...and the same after the question was read again first, as it happened
+say('later', rows(judge(judge(held, '1', 'in-progress', AGAIN[0], now - 18 * h), '1', 'done', OTHER[0][1], now - 3 * h)))
+// a message from another agent that names the request
+const brief = L.addPrompt(held, { text: 'go ahead: update the acme-api server and restart it tonight', at: now - 2 * h, source: 'fleet', whole: true })
+say('brief', rows(written(brief, now - 2 * h)))
+// ...and its bare number, sent after that turn
+const bare = L.addPrompt(held, { text: '1', at: now - 2 * h, source: 'fleet', whole: true, choiceTurn: 't1', asked: '1. tonight 2. tomorrow' })
+say('bare', rows(written(bare, now - 2 * h)))
+// the person names the request and answers nothing
+say('mention', rows(written(L.addPrompt(held, { text: 'what does the acme-api server restart change?', at: now - 2 * h, source: 'user' }), now - 2 * h)))
+
+// done, by a verdict that says the answer is missing
+const MISSING = ['owner answer still needed', 'the owner\u0027s approval is still missing', 'Asked; approval still needed', 'asked the owner, no answer yet', 'pending approval', 'reported: waiting on approval', 'the person has not answered', 'needs your OK', 'falta la aprobación del dueño', 'esperando respuesta', 'approval given for staging, owner answer still needed', 'asked; waiting on approval for the restart', 'owner approval not yet given', 'waiting on a go-ahead from the owner']
+const verdict = (reason, source) => judge(asked('tell me when the acme-api restart is agreed', source), '1', 'done', reason, now - h)
+say('missing', MISSING.filter(r => ['done', 'dropped'].includes(verdict(r).items[0].state)).join(' ; ') || 'none')
+say('missing-step', [verdict(MISSING[0])].map(l => `${rows(l)} ${L.forYouItems(l, now).map(r => r.text).join()}`).join())
+say('missing-promise', verdict(MISSING[0], 'promise').items[0].state)
+// ...and one that says the work is over still closes, somebody else to approve or nobody
+const OVER = ['answered', 'owner approved; merged', 'no approval needed', 'no owner answer needed', 'approval no longer needed', 'does not need approval', 'reported: waiting on App Store approval', 'reported: waiting on approval from the registry', 'reported: waiting on a review by acme-web', 'approval given, deployed', 'the reviewer approval is pending', 'fixed: delete now requires confirmation', 'added the pending approval badge', 'no longer waits for approval']
+say('over', OVER.filter(r => verdict(r).items[0].state !== 'done').join(' ; ') || 'none')
+
+// the person answers: the question closes, and the turn that does the work closes the request
+const go = written(L.settleQuestions(held, 'go ahead', { at: now - h, choiceTurn: held.items[1].turnId }).ledger, now - h)
+say('go', `${rows(go)} ${go.items[1].closedBy} ${go.items[1].answer.text} ${rows(judge(go, '1', 'done', 'restarted', now - h / 2))}`)
+// ...read by the judge in the turn that did it, both in one verdict
+const view = L.personView(held, { said: 'go ahead with the reboot of the server', turnId: 't9', startedAt: now, nowMs: now })
+const one = L.applyVerdict(held, { items: [{ id: '1', status: 'done', reason: 'restarted' }], promises: [], forPerson: [], relisted: [], answered: [{ id: '2', words: 'go ahead with the reboot', option: '' }] }, { nowMs: now, turnId: 't9', promises: 'show', person: view })
+say('go-judge', rows(written(one, now)))
+// ...and an answer given to the request itself, as `fleet-ledger answer 1` gives it
+say('by-request', rows(written(L.answerItem(held, '1', 'yes, tonight', { nowMs: now }).ledger, now)))
+
+// a year of nothing
+const year = now + 365 * 24 * h
+say('age', `${rows(written(L.expireDormant(held, year) || held, year))} ${L.forYouItems(held, year).map(r => r.id).join()}`)
+// the session goes on under another profile, where the ids are others
+const there = L.addItem(L.addItem(L.emptyLedger(), { text: 'tag the release', at: now - 30 * h, source: 'user', asIs: true }), { text: 'Pick a colour', at: now - 30 * h, source: 'question', asIs: true })
+const went = written(L.adoptLedger(there, held, { from: '/a', to: '/b', nowMs: now }).here, now)
+say('moved', `${rows(went)} ${went.items.find(i => i.id === '3').awaits}`)
+
+// two turns that each numbered their questions: one number, one item
+const turn = (l, text, id, at) => L.captureForYou(l, L.turnForYou(text), { at, turnId: id }).ledger
+let two = turn(L.emptyLedger(), 'Two calls:\n\n1. Should billing-svc use sqlite?\n2. Should toolbox drop node 18?', 'a', now - 3 * h)
+two = turn(two, 'Two more:\n\n1. Should acme-web keep the v1 export?\n2. Should scratch be deleted?', 'b', now - 2 * h)
+const shown = l => L.listing(l, now).split('\n').map(x => /^ *(\d+) +question +(#\d+)?/.exec(x)).filter(Boolean).map(m => m[1] + (m[2] || '')).join(' ')
+say('numbers', shown(two))
+say('number-answers', L.settleQuestions(two, '1. yes', { at: now, choiceTurn: L.numberedTurn ? L.numberedTurn(two) : 'b' }).ids.join())
+// the first list put again, one of its lines left out: its numbers are the ones in front of them
+const back = turn(two, 'Still open:\n\n1. Should toolbox drop node 18?', 'c', now - h)
+say('numbers-again', `${shown(back)} ${L.numberedTurn ? L.numberedTurn(back) : '-'}`)
+console.log(out.join('\n'))
+NODE
+)"
+  sqv() { grep "^$1 " <<< "$sq" | head -1 | cut -d' ' -f2-; }
+  is "a request held on the person has a question of its own for them" "1:waiting,2:open step May I reboot the server?" "$(sqv shape)"
+  is "the request read again as in progress, whatever it says it waits for, keeps its question open and listed" \
+     "1:waiting,2:open/2 1:waiting,2:open/2 1:waiting,2:open/2 1:waiting,2:open/2" "$(sqv again)"
+  is "another agent's go-ahead closes neither the request nor its question, and neither does a not-done" \
+     "1:waiting,2:open 1:waiting,2:open" "$(sqv other)"
+  is "...nor one read after the other, hours apart" "1:waiting,2:open" "$(sqv later)"
+  is "a message another agent sends about the request leaves both as they are" "1:waiting,2:open,3:open" "$(sqv brief)"
+  is "...and so does its bare number" "1:waiting,2:open,3:open" "$(sqv bare)"
+  is "the person naming the request without answering leaves the question open" "1:waiting,2:open,3:open" "$(sqv mention)"
+  is "a verdict of done that says their answer or approval is missing closes nothing" "none" "$(sqv missing)"
+  is "...and what is missing is put to them" "1:waiting,2:open Your answer still needed" "$(sqv missing-step)"
+  is "...and a promise it says that of stays open" "open" "$(sqv missing-promise)"
+  is "a verdict of done that waits on nobody, or on somebody else, still closes" "none" "$(sqv over)"
+  is "the person's go-ahead closes the question, and the work done on it the request" "1:open,2:done person go ahead 1:done,2:done" "$(sqv go)"
+  is "...read in the turn that did the work, both close in one verdict" "1:done,2:done" "$(sqv go-judge)"
+  is "...and an answer to the request itself takes its question off their list" "1:open,2:dropped" "$(sqv by-request)"
+  is "no open question is closed for its age" "1:waiting,2:open 2" "$(sqv age)"
+  is "a question moves with its session to another profile, and still holds its request there" \
+     "1:open,2:open,3:waiting,4:open 4" "$(sqv moved)"
+  is "a number in the list is on one item only, the newest turn's" "1 2 3#1 4#2" "$(sqv numbers)"
+  is "...and it is the one that number answers" "3" "$(sqv number-answers)"
+  is "...the newest turn being the one that listed last, an old question put again included" "1 3 4 2#1 c" "$(sqv numbers-again)"
+
+  # the lead's own hand, through the command
+  SQD="$(cd "$(mktemp -d)" && pwd -P)"; mkdir -p "$SQD/fleet"
+  sqf() { printf '%s' '{"v":1,"seq":2,"forYouV":2,"items":[{"id":"1","text":"restart the acme-api server","at":1765000000000,"state":"waiting","source":"user","awaits":["2"],"progress":{"at":1765000000000,"reason":"waits on the person: the reboot"}},{"id":"2","text":"May I reboot the server?","at":1765000000000,"state":"open","source":"question","via":"step"}]}' > "$SQD/fleet/sq-1.ledger"; }
+  sql() { sqf; CLAUDE_FLEET_DIR="$SQD/fleet" CLAUDE_FLEET_NOW_MS=1765003600000 "$ROOT/bin/fleet-ledger" --session sq-1 "$@" >/dev/null 2>&1; jq -r '[.items[]|"\(.id):\(.state)"]|join(",")' "$SQD/fleet/sq-1.ledger"; }
+  is "the lead closes the question by hand, with its proof" "1:waiting,2:done" "$(sql close 2 "rebooted by the person")"
+  is "...drops it with a reason" "1:waiting,2:dropped" "$(sql drop 2 "the server is gone")"
+  is "...and a drop without one changes nothing" "1:waiting,2:open" "$(sql drop 2)"
+  is "the lead closes the request by hand, and its step goes with it" "1:done,2:dropped" "$(sql close 1 "PR #41")"
+  rm -rf "${SQD:?}"
+else
+  skip "the ledger: a question put to the person stays until they answer it, whatever is read of its request since" "node or jq missing"
+fi
+
 # ── the ledger: a number says which question, never that it was answered ────────────────────
 # A turn ended on questions 1, 2 and 3, and the person typed a list of NEW work, "1. make the header
 # smaller 2. add a dark theme". Matched by number alone, questions 1 and 2 closed, and the fleet's

@@ -51,9 +51,9 @@ import {
   judgeBatches, JUDGE_TOKENS, CONTEXT_TOKENS, contextWanted, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, raiseTargets, markRaised, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
-  deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
+  deliverySource, isAppTurn, ledgerChanges, ownNumbers, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
-  turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
+  turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, numberedTurn, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
   claimCards, answerItem, replyFor, excerpt, personView, personBatches, ackOnly, requestText, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
 import { reviewNote, markReviewTold } from './ledger.js'
@@ -2030,8 +2030,7 @@ function noteTurnKind(turnId, kind, reply, text) {
 // since the turn ended (askTurn); after a reload, the newest open question's.
 function askTurnOf(l) {
   if (askTurn !== null) return askTurn
-  const q = l.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId)
-  return q.length ? q[q.length - 1].turnId : ''
+  return numberedTurn(l)      // the one whose numbers the list shows
 }
 
 // What a "yes" and nothing else may answer (ledger.js settleQuestions `yes`): every question of that

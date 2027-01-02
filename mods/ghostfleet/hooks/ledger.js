@@ -600,7 +600,8 @@ export function foldReply(ledger, text, { at, choiceTurn, source = '', asked = '
   if (!choiceTurn || !isBareChoice(text)) return null
   const of = ledger.items.filter(i => i.turnId === choiceTurn && OWED.has(i.state))
   const it = of.filter(i => i.source !== 'promise' && i.source !== QUESTION).pop() || of.filter(i => i.source !== QUESTION).pop()
-  if (!it) return null
+  // Another agent's "1" is no answer to what the person was asked: that request stays held.
+  if (!it || (source === 'fleet' && awaiting(it))) return null
   const reply = { at, text: excerpt(requestText(text), 40), ...(source ? { source } : {}), ...(asked ? { asked } : {}) }
   const items = ledger.items.map(i => (i === it ? { ...reopened(i), replies: [...(i.replies || []).filter(r => r.at !== at), reply].slice(-3) } : i))
   return { id: it.id, ledger: { ...ledger, items } }
@@ -615,10 +616,12 @@ function reopened(i) {
   return { ...(i.state === 'waiting' ? bare : rest), state: 'open' }
 }
 
-// The person speaks to a waiting item (their message mentions it): it is open again.
+// The person speaks to a waiting item (their message mentions it): it is open again. Not one held on
+// a question of theirs still open (awaiting): two shared words are no answer to it, and the message may
+// be another agent's. The answer itself hands the request back (wakeAwaiting).
 export function wakeWaiting(ledger, text, at) {
   const said = requestText(text)
-  const woke = ledger.items.filter(i => i.state === 'waiting' && mentions(i.text, said, { loose: true }))
+  const woke = ledger.items.filter(i => i.state === 'waiting' && !awaiting(i) && mentions(i.text, said, { loose: true }))
   if (!woke.length) return null
   return { ...ledger, items: ledger.items.map(i => (woke.includes(i) ? { ...reopened(i), woke: at } : i)) }
 }
@@ -1259,11 +1262,13 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, pr
   const answers = (person && verdict.answered) || []
   const messages = !answers.length ? [] : person.messages || [{ said: person.said, ids: person.items.map(i => i.id) }]
   const base = [...messages].reverse().reduce((l, m) => settleByPerson(l, answers, { nowMs, said: m.said, shown: m.ids, projects: person.projects }).ledger, ledger)
+  const asked = new Set(base.items.filter(forYou).map(i => i.id))
   let next = {
     ...base,
     items: base.items.map(i => {
       const v = by.get(i.id)
       if (!v) return i
+      if (awaiting(i) && i.awaits.some(id => asked.has(String(id)))) return stillHeld(i, v, nowMs, turnId)
       if (DORMANT.has(i.state)) return revisited(i, v, nowMs, turnId)
       if (i.state !== 'open') return i
       // Not a turn that ignored it: its count towards going stale starts again. Measured: a
@@ -1281,6 +1286,7 @@ export function applyVerdict(ledger, verdict, { nowMs, turnId, startedAt = 0, pr
           : { ...i, keptOpen: kept, state: 'stale', closedAt: nowMs, closedBy: 'judge', reason: `no turn addressed it in ${kept} judged turns` }
       }
       if (v.status === 'done' && waitsOnPersonNote(v.reason)) return heldForPerson(i, v, nowMs, turnId)
+      if (v.status === 'done' && answerMissing(v.reason)) return notAnswered(i, v, nowMs, turnId)
       if (v.status === 'done' && needsProof(i)) return answeredOnly(i, v, nowMs, turnId)
       return { ...i, state: v.status, closedAt: nowMs, closedBy: 'judge', ...(v.reason ? { reason: v.reason } : {}) }
     }),
@@ -1374,6 +1380,35 @@ const WAITS_NOTE = [
 ]
 export const waitsOnPersonNote = reason => WAITS_NOTE.some(re => re.test(String(reason || '')))
 
+// A "DONE" THAT SAYS THE ANSWER IS STILL MISSING. "Owner answer still needed" closed, twelve seconds
+// after it was asked, the item that said what the owner had been asked: WAITS_NOTE knows "waits on the
+// person" and not that. Here the thing missing is named (an answer, an approval, an OK) as theirs, or
+// as nobody's in particular. Somebody else's ("App Store approval", "approval from the registry") is
+// what a done may still wait on, and "no approval needed" is missing nothing.
+//   Asked of a "done" only. An open item in progress that "waits for approval" closes on nothing.
+const GIVEN = String.raw`(?:answers?|approvals?|ok(?:ay)?|go-?ahead|sign-?off|decisions?|confirmation|permission|reply|response)`
+const PERSONS = String.raw`(?:your|their|you|them|(?:the\s+)?(?:user|person|owner|human)(?:['’]s)?)`
+const WHOSE = String.raw`(?:(?:the|an?|any|final|explicit|${PERSONS})\s+)*`
+// what may follow it: the end of the clause, what it is for, or the person it is to come from
+const REST = String.raw`(?=\s*(?:$|[;:,.()]|(?:before|to|and|but|or|on|for|of|still|yet|now)\b|(?:from|by)\s+${PERSONS}\b))`
+const CLAUSE = String.raw`(?:^|[;:,.]\s*|\b(?:but|and|with|only)\s+)`
+const DADO = String.raw`(?:respuesta|aprobaci[oó]n|visto bueno|ok|decisi[oó]n|confirmaci[oó]n|permiso)(?!\s+del?\s+(?!(?:dueñ|usuari|la persona|ti\b)))(?![\wáéíóúñ])`
+const MISSING = [
+  // "owner answer still needed", "asked; approval is pending", "approval not yet given"
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}\s+(?:(?:is|are)\s+)?(?:(?:still\s+)?(?:needed|missing|required|pending|outstanding|awaited|owed)|not\s+yet\s+(?:given|received))${REST}`,
+  // "waiting on approval", "pending approval"
+  String.raw`(?<!\b(?:not|never|no longer)\s+)\b(?:(?:waits?|waiting|pending|blocked)\s+(?:(?:on|for|upon)\s+)?|await(?:s|ing)\s+)${WHOSE}${GIVEN}${REST}`,
+  // "needs the owner's OK", "still needs approval"; not "delete now requires confirmation", which is what was built
+  String.raw`(?:${CLAUSE}(?:still\s+)?|\bstill\s+)(?:needs?|requires?|lacks?|missing)\s+${WHOSE}${GIVEN}${REST}`,
+  // "no answer yet", "no answer from the owner"
+  String.raw`\bno\s+${WHOSE}${GIVEN}\s+(?:yet|so far|(?:given|received)|from\s+${PERSONS})(?![\w-])`,
+  // "the person has not answered"
+  String.raw`\b(?:user|person|owner|human)\s+(?:(?:has|have|had|did|is)\s*(?:not|n['’]t)|(?:has\s+|have\s+)?yet\s+to|still\s+has\s+to)\s+(?:yet\s+)?(?:answer|approv|repl|confirm|decid|respond)\w*`,
+  // "falta la aprobación", "esperando respuesta"
+  String.raw`(?<![\wáéíóúñ])(?:falta|(?:espera(?:ndo)?|pendiente)(?:\s+(?:de|por))?)\s+(?:(?:la|el|tu|su|una?)\s+)?${DADO}`,
+].map(re => new RegExp(re, 'i'))
+export const answerMissing = reason => MISSING.some(re => re.test(oneLine(reason)))
+
 // Does `text` speak to the item? Content words, with plural and tense set aside ("merged" is
 // "merge"). Loose (the person's own message): two shared words. Strict (a whole turn, which
 // shares two words with nearly anything): a shared number such as a PR's, or half the item.
@@ -1426,6 +1461,7 @@ export function expireDormant(ledger, nowMs) {
 // waiting when what it waits on is still the person; "open" leaves it where it was.
 function revisited(i, v, nowMs, turnId) {
   if (v.status === 'done' && waitsOnPersonNote(v.reason)) return heldForPerson(i, v, nowMs, turnId)
+  if (v.status === 'done' && answerMissing(v.reason)) return notAnswered(i, v, nowMs, turnId)
   if (v.status === 'done' && needsProof(i)) return answeredOnly(reopened(i), v, nowMs, turnId)
   if (v.status === 'done' || v.status === 'not-done') return { ...i, state: v.status, closedAt: nowMs, closedBy: 'judge', ...(v.reason ? { reason: v.reason } : {}) }
   if (v.status !== 'in-progress') return i
@@ -1439,6 +1475,24 @@ function revisited(i, v, nowMs, turnId) {
 function heldForPerson(i, v, nowMs, turnId) {
   const { closedAt, closedBy, reason, keptOpen, answered, ...rest } = i
   return { ...rest, state: 'waiting', progress: { at: nowMs, ...(turnId ? { turnId } : {}), reason: v.reason } }
+}
+
+// The same, in words that name what is missing (answerMissing). The person's request is held for them,
+// and what is missing becomes its step (linkSteps). A brief or a promise is not held on them, and one
+// left `waiting` is retired in a day: it stays open, in progress.
+function notAnswered(i, v, nowMs, turnId) {
+  if (owes(i)) return heldForPerson(i, v, nowMs, turnId)
+  return { ...reopened(i), progress: { at: nowMs, ...(turnId ? { turnId } : {}), reason: v.reason } }
+}
+// A REQUEST HELD ON A QUESTION STILL OPEN STAYS HELD, whatever the turn says of it. The judge reads the
+// agent's prose: "proposes the restart and waits for approval" did not say whose, so the request went
+// back to open and its question was dropped six seconds later (settleSteps); "agent answered: go ahead"
+// was another agent's word about another restart, and closed the request. Only the person's answer hands
+// it back (wakeAwaiting, settled before this is asked), or a close or drop by hand. What the turn
+// reported is kept as its note; a close it does not get leaves none.
+function stillHeld(i, v, nowMs, turnId) {
+  if (v.status !== 'in-progress') return i
+  return { ...i, progress: { at: nowMs, ...(turnId ? { turnId } : {}), ...(v.reason ? { reason: v.reason } : {}) } }
 }
 
 // ── FOR YOU: what waits on the person, kept apart from what the agent owes ────────
@@ -1537,10 +1591,12 @@ function personNote(reason) {
     .replace(/^(?:reported:\s*)?(?:it\s+|still\s+)*(?:waits?|waiting|awaits?|awaiting|blocked|depends?|depending|pending)\s+(?:on|for|upon)\s+(?:you|the\s+(?:user|person|owner|human)|(?:user|person|owner|human))(?:'s)?\s*[:,;—–-]?\s*/i, '')
     .replace(/^(?:the\s+)?(?:user|person|owner)\s+(?:must|has to|needs to)\s+/i, '')
     .replace(/^to\s+/i, '')
+    .replace(/^(?:the\s+)?(?:user|person|owner)(?=\s+(?:answer|approval|ok|decision|go-?ahead|reply|response)\b)/i, 'your')
   t = t.replace(/\btheir\b/gi, 'your').replace(/\bthe (?:user|person|owner)'s\b/gi, 'your').replace(/\bthey\b/gi, 'you')
   return t ? t[0].toUpperCase() + t.slice(1) : ''
 }
-// A step whose request moved on (closed, woken by the person's own message, answered by hand)
+// A step whose request moved on (closed or answered by hand, answered by the person's bare number:
+// never by a verdict, stillHeld, nor by a message that only names it, wakeWaiting)
 // asks for nothing any more, and left open it would be the person's to clear. It closes at the
 // next write (the mod's applyLedger, fleet-ledger), and forYouItems never lists one meanwhile.
 const holdersOf = items => {
@@ -2069,13 +2125,14 @@ const wordings = (i, text, more) => {
   const said = [...new Set([...(i.said || []), i.text, ...more])].filter(t => normAsk(t) !== normAsk(text)).slice(-SAID_KEPT)
   return said.length ? { said } : {}
 }
+//   `listedAt`: when it was last on a numbered list (numberedTurn).
 function relisted(i, a, { at, turnId }) {
   if (i.via === 'ask') return { ...i, ...wordings(i, i.text, [a.text]), askedAgain: at }
   const { n: _n, options, said: _s, ...rest } = i
   const text = asksLess(a, i) ? i.text : a.text
   return {
     ...rest, text, ...wordings(i, text, [a.text]), ...(turnId ? { turnId } : {}), ...(a.n ? { n: a.n } : {}), ...(a.options || options ? { options: a.options || options } : {}),
-    ...(!i.via || (a.via === 'section' && FROM_LIST.has(i.via)) ? { via: a.via } : {}), ...(betters(a.plain, i) ? { plain: a.plain } : {}), askedAgain: at,
+    ...(!i.via || (a.via === 'section' && FROM_LIST.has(i.via)) ? { via: a.via } : {}), ...(betters(a.plain, i) ? { plain: a.plain } : {}), askedAgain: at, ...(turnId ? { listedAt: at } : {}),
   }
 }
 // Asked again in words only the judge read (personAsks): its number and its turn stay, since "2"
@@ -3086,8 +3143,22 @@ export function settleByPerson(ledger, picks, { nowMs, said, shown = [], via = '
 // What the person sees as theirs, one row per for-you item, oldest first and a turn's questions
 // in their order: the phone's list (fleet-serve /api/waiting, the team app's), the band's count
 // (ledgerSummary) and the briefing (through ledgerChanges). No age limit: see FOR YOU.
+//   A NUMBER NAMES ONE ITEM. Each turn numbers its questions from 1, and "1" typed in the chat answers
+// the newest turn's (settleQuestions), so with two turns' questions open the list said "#1" twice and
+// "answer by number" over both. `n` is given on the one that number answers, and on no other.
+export function numberedTurn(ledger) {
+  let turn = '', at = -1
+  for (const i of ledger.items) {
+    if (!forYou(i) || !i.turnId) continue
+    const t = Number(i.listedAt) || Number(i.at) || 0
+    if (t >= at) { turn = i.turnId; at = t }
+  }
+  return turn
+}
 export function forYouItems(ledger, nowMs) {
-  const rows = []
+  const rows = [], order = new Map(), numbered = new Map()
+  const last = numberedTurn(ledger)
+  for (const i of ledger.items) if (forYou(i) && i.n && i.turnId === last && !numbered.has(Number(i.n))) numbered.set(Number(i.n), i.id)
   const held = holdersOf(ledger.items)
   for (const i of ledger.items) {
     // Theirs once the turn that made it is over, as everything owed is (owed).
@@ -3098,15 +3169,16 @@ export function forYouItems(ledger, nowMs) {
     const h = held.get(i.id), since = Number(i.at) || 0
     // Made before items said what they are about: worked out here, from what the file still holds.
     const plain = saysAbout(i) ? i.plain : i.via === 'step' ? (saysAbout(h) && h.plain) || stepPlain(ledger, h, since) : turnPlain(ledger, i, { at: since, turnId: i.turnId })
+    order.set(i.id, Number(i.n) || 0)
     rows.push({
       id: i.id, text: excerpt(i.text), source: i.source, at: Number(i.at) || 0, state: 'question',
       reason: i.via === 'step' ? excerpt(`unblocks: ${oneLine(h.text)}`, 160) : '',
       since: Number(i.askedAgain) || Number(i.at) || 0,
-      ...(i.n ? { n: Number(i.n) } : {}), ...(i.options ? { options: i.options } : {}), ...(i.explain ? { explain: i.explain } : {}),
+      ...(i.n && numbered.get(Number(i.n)) === i.id ? { n: Number(i.n) } : {}), ...(i.options ? { options: i.options } : {}), ...(i.explain ? { explain: i.explain } : {}),
       ...(plain ? { plain } : {}), ...(i.recommended ? { recommended: i.recommended } : {}),
     })
   }
-  return rows.sort((a, b) => a.since - b.since || (a.n || 0) - (b.n || 0) || Number(a.id) - Number(b.id))
+  return rows.sort((a, b) => a.since - b.since || order.get(a.id) - order.get(b.id) || Number(a.id) - Number(b.id))
 }
 
 // ── EXPLÍCAME: one for-you item, explained by the session that raised it ──────────
@@ -3746,6 +3818,7 @@ export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
   let next = here
   const moved = new Map()
   const came = []
+  const brought = new Set()      // added here, or back: an item that was here all along keeps its own
   let added = 0
   let back = 0
   for (const i of owed) {
@@ -3755,6 +3828,7 @@ export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
         const { closedAt, closedBy, reason, movedTo, ...rest } = h
         next = { ...next, items: next.items.map(x => (x === h ? { ...rest, state: i.state, ...(i.progress ? { progress: i.progress } : {}) } : x)) }
         back++
+        brought.add(h.id)
       }
       moved.set(i.id, h.id)
       continue
@@ -3768,7 +3842,20 @@ export function adoptLedger(here, old, { from, to, nowMs, copied = false }) {
     moved.set(i.id, it.id)
     if (copied) mine.set(keyOf(i), it)          // the same words twice over there are one here too
     came.push(it.id)
+    brought.add(it.id)
     added++
+  }
+  // What a request waits on is named by id, and the ids here are others: unmapped, a request came held
+  // on whatever had its question's old number here, and its own question was dropped as nobody's.
+  const live = new Set(next.items.filter(forYou).map(i => i.id))
+  for (const i of owed) {
+    if (!Array.isArray(i.awaits)) continue
+    const awaits = [...new Set(i.awaits.map(x => moved.get(String(x))).filter(x => live.has(x)))]
+    next = { ...next, items: next.items.map(x => {
+      if (x.id !== moved.get(i.id) || !brought.has(x.id)) return x
+      const { awaits: _a, ...rest } = x
+      return awaits.length ? { ...rest, awaits } : rest
+    }) }
   }
   if (copied && added) next = { ...next, review: { at: nowMs, ids: [...(next.review && !next.review.toldAt ? next.review.ids : []), ...came] } }
   const left = {
@@ -3929,7 +4016,7 @@ export function listing(ledger, nowMs, { all = false } = {}) {
   const card = r => (r.plain && r.recommended ? [...paragraph(excerpt(r.plain.text, 900), 64).map(l => `       ${l}`), ...r.options.map(o => `       ${o.key === r.recommended ? '★' : ' '} ${o.key}) ${excerpt(o.text, 100)}${o.key === r.recommended ? '  (recommended)' : ''}`)] : [])
   const waits = [
     ...(inTurn ? [`+${inTurn} in the turn answering ${inTurn === 1 ? 'it' : 'them'}, owed only if not done there (all lists them)`] : []),
-    ...(yours.length ? [`for you (${yours.length}): answer by number in the chat, or ${yours.some(r => r.options) ? `${PANE_ANSWER} (it tells the session too), or ` : ''}${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
+    ...(yours.length ? [`for you (${yours.length}): answer ${yours.some(r => r.n) ? 'by its #number ' : ''}in the chat, or ${yours.some(r => r.options) ? `${PANE_ANSWER} (it tells the session too), or ` : ''}${CLI_ANSWER}; ${CLI_EXPLAIN} asks the session to explain one`,
       ...yours.flatMap(r => [`${r.id.padStart(3)}  ${r.state.padEnd(8)} ${(r.n ? `#${r.n}` : '').padEnd(7)} ${ago(nowMs - r.since).padStart(4)}  ${excerpt(r.text, 100)}${r.recommended ? '' : opts(r)}${r.reason ? `  (${excerpt(r.reason, 60)})` : ''}${r.explain && r.explain.text ? '  [explained]' : r.explain && r.explain.failed ? '  [explain failed]' : r.explain ? '  [explain asked]' : ''}`, ...card(r)])] : []),
   ]
   const j = ledger.judge
