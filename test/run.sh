@@ -44980,6 +44980,42 @@ fi
 #   WATCHED GOING RED: without --title the dead run's daemon survives the sweep below, and
 # with the three "$ROOT/bin" starts reverted the tag sweep above names their lines.
 group "a run leaves no fleet-serve it did not find"
+# THE QUESTION: which fleet-serves did THIS run start that are still here? One line for each.
+#   NOT BY THE CHECKOUT. It counted any new server whose command named this checkout's bin, and
+# several shards run side by side from one checkout: the row went red for the server of a shard
+# that was still using it, and green when the group ran again alone.
+#   BY $GF_TEST_RUN IN THE SERVER'S ENVIRONMENT. Every child of a run inherits it, no other run
+# has its value, and no helper overrides it, which $TMUX_TMPDIR cannot say. It stays when the
+# parent is gone, which a parent chain does not. Linux has it in /proc; macOS in `ps -E`, which
+# shows it for node, and shows only the command for a program that hides it. The run's directory
+# in the command (the tag) still says it too: on macOS a title is written over the arguments, so
+# a tagged server is known by that before its environment is asked for.
+#   WHEN NEITHER SAYS, a server that names this checkout is counted, and the line says why. A
+# row that read "cannot tell" as "not ours" would be green without having asked.
+serve_env() {                      # $1 = a pid; its environment, a variable a line, or nothing
+  if [ -d /proc/self ]; then tr '\0' '\n' < "/proc/$1/environ"
+  else ps -E -ww -o command= -p "$1" | tr ' ' '\n'; fi 2>/dev/null
+}
+serves_left() {                    # $1 = this run's checkout
+  local p cmd run table
+  table="$(ps -A -ww -o pid= -o command= 2>/dev/null)"
+  [ -n "$table" ] || { echo "the process table could not be read"; return 0; }
+  while read -r p cmd; do
+    case "$cmd" in (*/fleet-serve*|*fleet-serve.mjs*) ;; (*) continue ;; esac
+    case "$SV_BEFORE " in (*" $p "*) continue ;; esac
+    case "$cmd" in (*"$TMUX_TMPDIR"*) echo "$p"; continue ;; esac
+    run="$(serve_env "$p" | sed -n 's/^GF_TEST_RUN=//p' | tail -1)"
+    if [ -n "$run" ]; then
+      [ "$run" = "$GF_TEST_RUN" ] && echo "$p"
+      continue
+    fi
+    case "$cmd" in
+      (*--title=ghostfleet-test:*) ;;                  # the tag of another run
+      (*"$1/bin/fleet-serve"*) kill -0 "$p" 2>/dev/null && echo "$p (whose it is cannot be told)" ;;
+    esac
+  done <<< "$table"
+  return 0
+}
 if command -v node >/dev/null 2>&1; then
   LK="$(cd "$(mktemp -d "$TEST_RUNS.$$.leak.XXXXXX")" && pwd -P)"
   mkdir -p "$LK/checkout/bin"
@@ -45002,20 +45038,32 @@ if command -v node >/dev/null 2>&1; then
   sweep_dead_runs "$LK/run"
   is "leak: the next run's sweep reaps the tagged one"     "0"   "$(lkalive "$LKT")"
   is "leak: ...and the untagged one is exactly what leaked" "1"  "$(lkalive "$LKB")"
-  reap "$LKB"
+  # BOTH DIRECTIONS OF THE QUESTION THE LAST ROW ASKS. $LKB is the leak it is for: started by
+  # this run from a checkout's bin, no tag, its parent gone. The other one differs only in the
+  # run its environment names, which is what a shard beside this one starts. A scratch checkout,
+  # because the orphan sweep of a shard that is just starting takes an orphan naming the real one.
+  ( TMUX_TMPDIR="$LK/shard" GF_TEST_RUN="$LK/shard" node "$LK/checkout/bin/fleet-serve.mjs" & echo $! > "$LK/shard.pid" )
+  lkserves() { case "$(ps -o command= -p "${1:-0}" 2>/dev/null)" in (*"$LK/checkout/bin/fleet-serve.mjs"*) return 0 ;; esac; return 1; }
+  li=0; while [ "$li" -lt 50 ] && ! { LKS="$(cat "$LK/shard.pid" 2>/dev/null)"; [ -n "$LKS" ] && lkserves "$LKS" && lkserves "$LKB"; }; do li=$((li+1)); sleep 0.1; done
+  lksaid() { grep "^$1\( \|\$\)" <<< "$2" || true; }        # the line about one pid, if there is one
+  LKQ="$(serves_left "$LK/checkout")"
+  is "leak: a server this run started and left, untagged, is counted by its pid" "$LKB" "$(lksaid "$LKB" "$LKQ")"
+  is "leak: another shard's server from that checkout is up, and is new" "1 new" \
+     "$(lkalive "$LKS") $(case "$SV_BEFORE " in (*" $LKS "*) echo old ;; (*) echo new ;; esac)"
+  is "leak: ...and is not counted"                         ""    "$(lksaid "$LKS" "$LKQ")"
+  # ...and where no environment can be read, both could be anybody's: red, and it says why.
+  LKQ="$(serve_env() { :; }; serves_left "$LK/checkout")"
+  is "leak: where whose it is cannot be told, one that names this checkout is counted, and says so" \
+     "$LKB (whose it is cannot be told) $LKS (whose it is cannot be told)" "$(lksaid "$LKB" "$LKQ") $(lksaid "$LKS" "$LKQ")"
+  is "leak: a process table that cannot be read is not an empty one" "the process table could not be read" \
+     "$(ps() { return 1; }; serves_left "$LK/checkout")"
+  reap "$LKB" "$LKS"
   rm -rf "$LK"
 
-  # THE WHOLE RUN: everything registered is reaped, and nothing new that names this run or
-  # this checkout's bin is still alive.
+  # THE WHOLE RUN: everything registered is reaped, and nothing new that this run started is
+  # still alive.
   reap ${SERVE_PIDS:-} $(sv_all); kill_serves_in "$TMUX_TMPDIR"
-  lkleft=""
-  for lp in $(pgrep -f 'fleet-serve' 2>/dev/null); do
-    case "$SV_BEFORE " in *" $lp "*) continue ;; esac
-    case "$(ps -o command= -p "$lp" 2>/dev/null)" in
-      *"$TMUX_TMPDIR"*|*"$ROOT/bin/fleet-serve"*) lkleft="$lkleft $lp" ;;
-    esac
-  done
-  is "leak: this run leaves no fleet-serve it did not find" "" "${lkleft# }"
+  is "leak: this run leaves no fleet-serve it did not find" "" "$(serves_left "$ROOT")"
 else
   skip "a run leaves no fleet-serve" "node missing"
 fi
