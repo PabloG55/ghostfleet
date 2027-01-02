@@ -144,7 +144,7 @@ export function usePoll(fn, ms, deps, opt) {
     try {
       const d = await fn();
       const now = Date.now();
-      if (key && !me.gone && me.n > drawn.current) store.set(key, { data: d, at: now });
+      if (key && !me.gone && (id !== live.current || me.n > drawn.current)) store.set(key, { data: d, at: now });
       if (counts()) {
         drawn.current = me.n; last.current = now; failed.current = false;
         if (now - me.at < GIVE_UP_MS) slow.current = 0;
