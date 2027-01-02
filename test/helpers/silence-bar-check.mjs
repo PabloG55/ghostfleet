@@ -34,7 +34,7 @@ async function server() {
     sched: null, limit_at: null, lead: name === 'master', exited: false, parent: null, workers: null, sub_head: false, ...over });
   const st = {
     names: ['acme-api', 'acme-web'],
-    fate: () => 'ok',                    // (path, nth read of it) → ok | drop | hang | refuse
+    fate: () => 'ok',                    // (path, nth read of it, query) → ok | drop | hang | refuse
     nth: {}, reads: [], posts: [], items: [], hold: false, limited: 0, most: 0,
   };
   const json = (res, code, j, more = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close', ...more }); res.end(JSON.stringify(j)); };
@@ -58,7 +58,7 @@ async function server() {
         json(res, 200, { ok: true, text: 'ok' });
       });
     }
-    const at = Date.now(), n = st.nth[p] = (st.nth[p] || 0) + 1, fate = st.fate(p, n);
+    const at = Date.now(), n = st.nth[p] = (st.nth[p] || 0) + 1, fate = st.fate(p, n, u.search);
     st.reads.push({ at, p, fate });
     const minute = st.reads.filter(r => at - r.at < 60000).length;
     st.most = Math.max(st.most, minute);
@@ -138,13 +138,27 @@ async function play(name, { at = '#/', size = [1280, 800], lang = 'en', setup = 
   return rows;
 }
 
-const says = (bar, words, key) => !!bar && bar.says.startsWith(words[key].split('{')[0].trim());
 // From the first question without an answer, by the page's own clock, to the bar.
 const silence = (w) => { const last = Math.max(0, ...w.asks.map(r => (r.ok && r.ok <= w.bars[0]?.from ? r.ok : 0))); const q = w.asks.find(r => r.at >= last && !(r.ok && r.ok <= w.bars[0]?.from)); return q && w.bars[0] ? w.bars[0].from - q.at : -1; };
 const inSix = (ms) => (ms >= 5900 && ms <= 10000 ? '6 to 10 s' : ms < 0 ? 'no bar' : `${ms} ms`);
 const reading = (p) => p === '/api/projects';
 
 const RUN = [
+  // First, since it takes its minute whatever runs beside it.
+  ['minute', 'minute', {}, async (o) => {
+    await o.settled();
+    const t0 = Date.now(); let asked = 0;
+    for (let i = 0; i < 10; i++) {
+      const n = o.lists().length;
+      await o.hide(); await sleep(1500);
+      await o.show();
+      if (await o.wait(() => o.lists().length > n, 1000)) asked++;
+      await sleep(Math.max(0, t0 + (i + 1) * 5800 - Date.now()));
+    }
+    const over = Date.now() - t0 <= 62000;
+    o.is('hidden and shown ten times in a minute: the list is asked for at each return, and no read is refused (429), with room to spare', [10, 0, true, true],
+      [asked, o.st.limited, over, o.st.most <= READS_A_MINUTE * 0.75 ? true : o.st.most]);
+  }],
   // The list is older than its period when the page comes back, so the client before asks too, and its one read is the lost one.
   ['back', 'back', {}, async (o) => {
     await o.settled(); await sleep(500);
@@ -174,21 +188,6 @@ const RUN = [
     const w = await o.w(), took = w.named - w.shown;
     o.is(`coming back, ${title}: the new list is there within 2 s, and no bar`, [true, []], [w.named > 0 && took <= 2000 ? true : w.named ? `${took} ms` : 'never', w.bars.map(x => x.says)]);
   }]),
-  // A list never answered while it is hidden, so that each return has one to let go of and one to ask.
-  ['minute', 'minute', {}, async (o) => {
-    await o.settled();
-    const t0 = Date.now(); let asked = 0;
-    for (let i = 0; i < 10; i++) {
-      const n = o.lists().length;
-      await o.hide(); await sleep(1500);
-      await o.show();
-      if (await o.wait(() => o.lists().length > n, 1000)) asked++;
-      await sleep(Math.max(0, t0 + (i + 1) * 5800 - Date.now()));
-    }
-    const over = Date.now() - t0 <= 62000;
-    o.is('hidden and shown ten times in a minute: the list is asked for at each return, and no read is refused (429)', [10, 0, true], [asked, o.st.limited, over]);
-    o.is('...with room to spare under the limit', true, o.st.most > 20 && o.st.most <= READS_A_MINUTE * 0.75 ? true : o.st.most);
-  }],
   ...[
     ['a message', '#/p/acme-api/s/docs-pass', 'fleet_send', async (o) => {
       await o.until(() => document.querySelectorAll('.chat .msg').length > 1);
@@ -227,12 +226,12 @@ const RUN = [
     await o.until(() => window.__w.bars.length, null, 20000);
     await sleep(500);
     const w = await o.w(), name = how === 'refused' ? 'gone, the connection refused' : 'gone, no answer at all';
-    o.is(`${name}: the bar comes 6 to 10 s after the first question without an answer`, ['6 to 10 s', true], [inSix(silence(w)), says(w.bars[0], en, 'phone.offline')]);
-    o.is('...says how old the page is, and the list stays', [true, true], [w.bars[0]?.says.endsWith(en['phone.offline'].split('{ago}')[0].trim().split('. ').pop() + ' ' + en['ago.now'] + '.') || w.bars[0]?.says, await o.b.evaluate(() => document.querySelector('.app').textContent.includes('acme-web'))]);
+    o.is(`${name}: the bar comes 6 to 10 s after the first question without an answer, says how old the page is, and the list stays`, ['6 to 10 s', en['phone.offline'].replace('{ago}', en['ago.now']), true],
+      [inSix(silence(w)), w.bars[0]?.says, await o.b.evaluate(() => document.querySelector('.app').textContent.includes('acme-web'))]);
     if (how === 'refused') await o.d.up(); else o.st.fate = () => 'ok';
     await o.until(() => window.__w.bars.length && window.__w.bars.at(-1).to, null, 40000);
     const v = await o.w(), ok = v.asks.find(r => r.ok > (v.bars[0]?.from || Infinity))?.ok, gone = v.bars[0]?.to;
-    o.is('...and goes with the first answer, once and for all', [1, true], [v.bars.length, !!ok && !!gone && gone - ok < 500 ? true : `answer ${ok}, gone ${gone}`]);
+    o.is(`${name}: ...and that bar goes with the first answer, once and for all`, ['6 to 10 s', 1, true], [inSix(silence(w)), v.bars.length, !!ok && !!gone && gone - ok < 500 ? true : `answer ${ok}, gone ${gone}`]);
   }]),
   ...[['en', en], ['es', es]].map(([lang, L]) => ['network', `network ${lang}`, { lang }, async (o) => {
     await o.settled(); await sleep(300);
@@ -246,9 +245,10 @@ const RUN = [
     await o.b.evaluate(() => { window.__w.off = true; dispatchEvent(new Event('offline')); });
     const had = (await o.w()).bars.length, n = o.lists().length;
     await o.wait(() => o.lists().length > n + 1, 15000); await sleep(300);
-    o.is(`${lang}: ...no network and reads that are answered: no bar`, [1, 1, true], [had, (await o.w()).bars.length, o.lists().length > n + 1]);
+    o.is(`${lang}: ...the bar of the failed read goes, and with no network and reads that are answered there is none`, [L['phone.noNetwork'].replace('{ago}', L['ago.now']), 1, 1, true], [w.bars[0]?.says, had, (await o.w()).bars.length, o.lists().length > n + 1]);
   }]),
-  ...[['en', en], ['es', es]].map(([lang, L]) => ['network', `never read ${lang}`, { lang, setup: (st) => { st.fate = (p) => (reading(p) ? 'drop' : 'ok'); } }, async (o) => {
+  // The sign-in is proved by a read of the same address without the sessions: that one is answered, or there is no app.
+  ...[['en', en], ['es', es]].map(([lang, L]) => ['network', `never read ${lang}`, { lang, setup: (st) => { st.fate = (p, n, q) => (reading(p) && q.includes('sessions=1') ? 'drop' : 'ok'); } }, async (o) => {
     await o.b.evaluate(() => { window.__w.off = true; dispatchEvent(new Event('offline')); });
     await o.until(() => window.__w.bars.length, null, 9000); await sleep(300);
     o.is(`${lang}: no network, and nothing was ever read: the sentence has no second half`, L['phone.noNetworkNever'] || 'its words', await o.b.evaluate(() => document.querySelector('.demo-bar.off')?.textContent || ''));
@@ -268,8 +268,8 @@ try {
   if (!mine.length) throw new Error(`--only ${ONLY.join(',')} names no scenario`);
   const rows = mine.map(() => []);
   let next = 0;
-  // Three at a time: most of this is waiting for the app's own clocks.
-  await Promise.all(Array.from({ length: Math.min(3, mine.length) }, async () => { while (next < mine.length) { const i = next++, [, name, how, run] = mine[i]; rows[i] = await play(name, how, run); } }));
+  // Four at a time: most of this is waiting for the app's own clocks.
+  await Promise.all(Array.from({ length: Math.min(4, mine.length) }, async () => { while (next < mine.length) { const i = next++, [, name, how, run] = mine[i]; rows[i] = await play(name, how, run); } }));
   for (const r of rows.flat()) console.log(r);
 } catch (e) {
   if (/no chrome/i.test(String(e && e.message))) { console.log('#SKIP' + US + 'the bar that says the computer is away' + US + 'no chrome to look in'); process.exit(0); }
