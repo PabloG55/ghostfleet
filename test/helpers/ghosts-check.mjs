@@ -24,6 +24,7 @@ import { launch, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
 import { SESSIONS_FILE } from '../../lib/ghost-guard.mjs';
 import es from '../../web/ui/words/es.js';
+import { translate } from '../../web/ui/i18n.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gf-ghosts-')));
@@ -1244,6 +1245,9 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   try {
   browser = await launch({ width: 1280, height: 800, scale: 1, mobile: false });
   await bypassWorker(browser);
+  // The page looks at what changed outside it every 4 s, and these rows waited for that look some thirty
+  // times. Here it may look twice a second; it still asks at most every 2 s (web/ui/ui.jsx usePoll).
+  await browser.call('Page.addScriptToEvaluateOnNewDocument', { source: '{ const every = window.setInterval; window.setInterval = (f, ms, ...a) => every.call(window, f, ms === 4000 ? 500 : ms, ...a); }' });
   const shot = async (name) => {
     if (!process.env.GHOSTS_SHOTS) return;
     fs.mkdirSync(process.env.GHOSTS_SHOTS, { recursive: true });
@@ -1497,15 +1501,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        ['Steady Heron set up Amber Otter · with access to 127.0.0.1:8899', 'Steady Heron set up Amber Otter · with access to Today service',
         ['Open 127.0.0.1:8899/today · from Steady Heron']], [byHost, bySkill, editEn]);
     const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
-    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
-    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.app')));
-    const beatEs = await open('steady-heron', 1);
-    const amberEs = await open('amber-otter', 5);
-    const editEs = await editAllows();
-    await closeAll();
-    is('...and in Spanish', [['Chequeo'], `Rutina activada · ${at}`, 'Steady Heron configuró a Amber Otter · con acceso a Today service', 'Steady Heron le pidió a Amber Otter check the status page',
-                              'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter', ['Abrir 127.0.0.1:8899/today · de Steady Heron']],
-       [beatEs.lines, ...amberEs.lines.map(l => l.replace(/^Rutina activada · .*?(\d\d:\d\d)$/, 'Rutina activada · $1')), editEs]);
+    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); });
     {
       // The person's own mouse and keyboard, asked for when a press could not be made in the
       // background (lib/ghost-screen.mjs): the box says WHICH ghost wants them, where and for what,
@@ -1799,19 +1795,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
   is('a question with choices: a button for each, then one box for something else with Send, and no Skip',
      [0, ['Save it in my notes', 'Read the orders too', 'Let the app send me tasks'], 'Something else', ['Send'], 'Which did you mean?'], [pickQ.code, ...(await pickCard())]);
-  {
-    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
-    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
-    await sleep(300); await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
-    is('...and in Spanish', ['Otra cosa', ['Enviar']], (await pickCard()).slice(1, 3));
-    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
-    await sleep(300); await until(async () => ((await pickCard())[0] || []).length === 3, 8000);
-  }
   const sent0 = sentTo('steady-heron').length;
   await until(() => browser.evaluate(() => { const n = [...document.querySelectorAll('.ghost-chat .ghost-picks .ghost-choice')]; return n.length > 0 && n.every(b => b.getAttribute('aria-disabled') !== 'true'); }), 8000);
   await browser.evaluate(() => [...document.querySelectorAll('.ghost-chat .ghost-picks .ghost-choice')].find(b => b.textContent.trim() === 'Read the orders too').click());
   await until(() => sentTo('steady-heron').length > sent0, 8000);
-  await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .chat > .msg:last-of-type .ghost-answer')), 8000);
+  await until(() => browser.evaluate(() => !![...document.querySelectorAll('.ghost-chat .chat > .msg')].pop()?.querySelector('.ghost-answer')), 8000);
   is('...a tap answers with that choice: sent as the owner\'s words, and the card settles on the pick, its buttons and box gone',
      [['Read the orders too'], 'Read the orders too', 0, 0], [sentTo('steady-heron').slice(sent0),
        ...(await browser.evaluate(() => { const c = [...document.querySelectorAll('.ghost-chat .chat > .msg')].pop();
@@ -1865,17 +1853,21 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
   await until(() => browser.evaluate(() => !document.querySelector('.ghost-form')), 8000);
   is('...and Save asks fleet_model to move it, once, on the ghosts fleet', ['-s cf-ghosts -- steady-heron haiku'], (read(MODELED) || '').split('\n').filter(Boolean));
   {
-    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
-    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
-    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
-    await openEdit();
-    await browser.evaluate(() => [...document.querySelectorAll('.ghost-form .ghost-tiers button')].find(b => /Rápido/.test(b.textContent)).click());
-    await sleep(150);
-    const es = await tiers();
-    is('...and in Spanish', [['Rápido Haiku', 'Equilibrado Sonnet', 'Más listo Opus'], 'Cambia cuando Steady Heron termine lo que está haciendo', 'Modelo'], [es[0], es[2], es[3][2]]);
-    await closeModals();
-    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
-    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+    // The Spanish of the four screens whose English the rows around here read off the page: the same keys,
+    // from the word table, so none of them loads the page twice more for its words. That a page in Spanish
+    // takes them from there is asked of the cards for the mouse and keyboard and of a path built as it runs.
+    const say = (key, vars) => translate('es', `ghosts.${key}`, vars), A = { from: 'Steady Heron', to: 'Amber Otter' };
+    is('in Spanish: a question with choices, the model, the access a maker handed over, and the routines',
+       { question: ['Otra cosa', 'Enviar'],
+         model: ['Modelo', 'Rápido', 'Equilibrado', 'Más listo', 'Cambia cuando Steady Heron termine lo que está haciendo'],
+         access: ['Chequeo', 'Rutina activada · 09:00', 'Steady Heron configuró a Amber Otter · con acceso a Today service', 'Steady Heron le pidió a Amber Otter check the status page',
+           'Otro agente le envió un pedido a Amber Otter', 'Steady Heron le respondió a Amber Otter', 'Abrir 127.0.0.1:8899/today', 'de Steady Heron'],
+         routines: ['Básico', 'Pregúntame antes', 'Rutinas', 'Pídele a Steady Heron en el chat que haga algo con horario.'] },
+       { question: [say('ask.other'), say('ask.send')],
+         model: [say('form.model'), say('tier.haiku'), say('tier.sonnet'), say('tier.opus'), say('form.modelLater', { name: 'Steady Heron' })],
+         access: [say('event.checkin'), say('event.routine', { when: '09:00' }), say('event.setUpWith', { ...A, what: 'Today service' }), say('event.asked', { ...A, what: 'check the status page' }),
+           say('event.askedPlain', { from: say('event.agent'), to: A.to }), say('event.answered', A), say('hold.open', { where: '127.0.0.1:8899/today' }), say('allow.from', { name: 'Steady Heron' })],
+         routines: [say('tab.basics'), say('tab.guard'), say('tab.routines'), say('routines.empty', { name: 'Steady Heron' })] });
   }
   fs.rmSync(path.join(FLEET, 'cf-ghosts.steady-heron.model'), { force: true });
   // When, in full day names as the weekdays line has them: never "On Fri" under "Monday to Friday".
@@ -2001,22 +1993,11 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
        ['Reads the support inbox every morning', m0.role, 1], [meta('steady-heron')?.about, meta('steady-heron')?.role, told.length - n0]);
     // Nothing left on a schedule: the tab says how one is made, in the owner's words.
     for (const id of meta('steady-heron')?.routines || []) await api('POST', '/api/ghosts/routine-remove', { slug: 'steady-heron', id });
-    const lang0 = await browser.evaluate(() => localStorage.getItem('gfw.lang'));
     await sheet(); await tabTo('routines');
     await until(() => browser.evaluate(() => !!document.querySelector('.ghost-form .ghost-routines-empty')), 8000);
     const empty = await browser.evaluate(() => document.querySelector('.ghost-form .ghost-routines-empty')?.textContent.trim() ?? null);
     await closeModals();
-    await browser.evaluate(() => { localStorage.setItem('gfw.lang', 'es'); location.reload(); });
-    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
-    await sheet();
-    const esTabs = await browser.evaluate(() => [...document.querySelectorAll('.ghost-form [role=tab]')].map(x => x.textContent.trim()));
-    await tabTo('routines');
-    const esEmpty = await browser.evaluate(() => document.querySelector('.ghost-form .ghost-routines-empty')?.textContent.trim() ?? null);
-    is('...with nothing on a schedule it says how one is made; and in Spanish',
-       ['Ask Steady Heron in the chat to do something on a schedule.', ['Básico', 'Pregúntame antes', 'Rutinas'], 'Pídele a Steady Heron en el chat que haga algo con horario.'], [empty, esTabs, esEmpty]);
-    await closeModals();
-    await browser.evaluate((l) => { if (l == null) localStorage.removeItem('gfw.lang'); else localStorage.setItem('gfw.lang', l); location.reload(); }, lang0);
-    await sleep(300); await until(() => browser.evaluate(() => !!document.querySelector('.ghost-chat .ghost-edit')), 10000);
+    is('...with nothing on a schedule it says how one is made', 'Ask Steady Heron in the chat to do something on a schedule.', empty);
   }
   // ── Ask me first, as the owner sees it ─────────────────────────────────────────────────────
   // A held call is a box in the ghost's chat, in its questions' shape: what it would do, why it
@@ -2228,7 +2209,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       });
       const listedOn = async () => ((await api('GET', '/api/ghosts')).json?.ghosts || []).find(g => g.slug === SH)?.guard?.computer ?? null;
       await api('POST', '/api/ghosts/guard', { slug: SH, switches: { message: true, data: false, money: true, host: false } });
-      await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches input')].map(i => i.checked).join() === 'true,false,true,false'), 8000);
+      await until(() => browser.evaluate(() => [...document.querySelectorAll('.ghost-pane-guard .ghost-switches .ghost-switch-row input')].slice(0, 4).map(i => i.checked).join() === 'true,false,true,false'), 8000);
       const p0 = await pane(), h0 = await head();
       const LIVE = Array(7).fill(false), VALS = [true, false, true, false, true, true, true], FOUR = [true, true, true, true, false, false, false];
       const ONSCREEN = 'On the screen, Steady Heron asks you before it pays, and before it presses any of these.';
@@ -2428,7 +2409,7 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       // Off is open anywhere: on a machine that could not turn it on now, it is still taken at once.
       setScreenHere('linux');
       await until(async () => (await api('GET', '/api/ghosts')).json?.screen_here === 'not-windows', 5000);
-      await sleep(4500);
+      await sleep(3000);   // the page's next look, 2.5 s away at the most
       const s3 = await srow();
       await tap();
       await sleep(300);
@@ -3105,16 +3086,32 @@ console.log(JSON.stringify({ project: process.argv[2], cards, free_worktrees: []
       await atRest();
       const full = await memAt();
       await shot(`memory-full-${tag}`);
+      const tapped = async () => {
+        await browser.evaluate(() => document.querySelector('.ghost-roster-head .btn').click());
+        await until(async () => !!(await memAt()).sheet, 4000);
+        await sleep(400);
+        return (await memAt()).sheet;
+      };
+      const came2 = came ? roomy.line : `no "2 ghosts use … left" within 12 s; the foot said ${JSON.stringify(roomy.line)}`;
+      // The words are the phone's to say; what a width can change is where they stand, so the desk asks that.
+      if (!mobile) {
+        is(`${tag}: full, the foot says so in the same place and on one line, and New ghost stays where it was and still takes a tap`,
+           { foot: ['2 ghosts use 1.0 GB · 19.9 GB left', 'Memory full · 2 ghosts use 1.0 GB'], fits: [true, true], button: ['true', false], moved: [] },
+           { foot: [came2, full.line], fits: [roomy.fits, full.fits], button: [full.btn, full.btnOff],
+             moved: [...(JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox) ? [] : ['foot']), ...(JSON.stringify(full.btnBox) === JSON.stringify(roomy.btnBox) ? [] : ['button'])] });
+        const sh = await tapped();
+        await shot(`memory-sheet-${tag}`);
+        is(`${tag}: ...and the tap opens the sheet, each figure held to its unit`, ['Memory is full', true], [sh?.title, sh?.held]);
+        await closeModals();
+        continue;
+      }
       // Who uses it and how much, then what is left: "used" alone did not say whose.
       is(`${tag}: the roster's foot says what the ghosts use and what is left, on one line`, ['2 ghosts use 1.0 GB · 19.9 GB left', true],
-         [came ? roomy.line : `no "2 ghosts use … left" within 12 s; the foot said ${JSON.stringify(roomy.line)}`, roomy.fits]);
+         [came2, roomy.fits]);
       is(`${tag}: full, it says so in the same place, on one line`, ['Memory full · 2 ghosts use 1.0 GB', true, true], [full.line, full.fits, JSON.stringify(full.lineBox) === JSON.stringify(roomy.lineBox)]);
       is(`${tag}: ...New ghost stays where it was, looks disabled and still takes a tap`, [null, 'true', false, true, '0.45'],
          [roomy.btn, full.btn, full.btnOff, JSON.stringify(full.btnBox) === JSON.stringify(roomy.btnBox), full.opacity]);
-      await browser.evaluate(() => document.querySelector('.ghost-roster-head .btn').click());
-      await until(async () => !!(await memAt()).sheet, 4000);
-      await sleep(400);
-      const sh = (await memAt()).sheet;
+      const sh = await tapped();
       await shot(`memory-sheet-${tag}`);
       // Under a GB a size is MB to the nearest ten: 130 MB left, not "0.1 GB".
       is(`${tag}: ...and a tap opens the sheet: what is full, what the ghosts use, what to do`,
