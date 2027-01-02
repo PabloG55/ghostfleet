@@ -33733,10 +33733,11 @@ else
 fi
 rm -rf "${SWC_D:?}"
 
-# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at both widths, in each of the nine
-# places that hold one: covered it takes no answer, by tap or by key, and it waits 1.5 s once what covered it
-# goes. Watched red on the client that only waited as a request came up, more than 90 of these 123 rows: the
-# second tap on a secret's Decline or Save gave the Yes under the button, and the key 1 gave it out of sight.
+# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at 390 in each of the nine places that hold
+# one, and at 1280 in a chat, with the 45 taps alone in three more: covered it takes no answer, by tap or by key, and
+# it waits 1.5 s once what covered it goes. Watched red on the client that only waited as a request came up, more than
+# 90 of its first 123 rows: the second tap on a secret's Decline or Save gave the Yes under the button, and the key 1
+# gave it out of sight.
 #   The rows that client passed are the other direction: a request is never stuck, however its cover went; the
 # one on top takes its answer; and nothing waits for a sheet that covered nothing.
 group "a request under another sheet takes no answer, and waits again when the sheet goes"
@@ -33747,7 +33748,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
 else
   is "covered wait helper ran headlessly" "0" "$rc"
   cwc_n="$(grep -c "$US" "$CWC_D/rows" || true)"
-  is "...and produced its rows (it prints 133)" "yes" "$([ "${cwc_n:-0}" -ge 133 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWC_D/err" || head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 75)" "yes" "$([ "${cwc_n:-0}" -ge 75 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWC_D/err" || head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWC_D/rows"

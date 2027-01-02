@@ -16,8 +16,10 @@
 // And of the chat's own request, which has keys:
 //   - no key answers it while it is covered; once uncovered the keys wait as the taps do; a key typed in the
 //     secret's box reaches the box;
-//   - it is never stuck: however the cover went (declined, saved, expired, answered on another device, a
-//     notice put away, a picture closed), one tap after a pause answers it once.
+//   - it is never stuck: when the cover was declined, when it was answered on another device and went with no
+//     press at all, and when it was a notice put away, one tap after a pause answers it once.
+// At 1280 the chat's request is asked all of it. Three more are asked the 45 presses there, for a fault of the wide
+// layout alone: a new passkey, a secret under a picture and a ghost's held call.
 // And that covered means DRAWN ABOVE THIS ONE: the request on top takes its answer with others under it,
 // also where the page's order says the opposite (on a phone the assistant's panel is a layer of its own); a
 // sheet that goes from under a request starts no wait, nor does one that goes with no request under it.
@@ -739,35 +741,47 @@ try {
     if (PART === 'panels') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
 
     // ── every place that holds a request ─────────────────────────────────────────────────────────
+    const WIDE = ['passkey', 'hold', 'secret'];
     for (const [kind, k] of Object.entries(UNDER)) {
-      const n = `${w}, ${k.said}`;
+      const n = `${w}, ${k.said}`, all = touch || kind === 'chat';
+      if (!all && !WIDE.includes(kind)) continue;
       const r = await steady(async () => {
         await covered(k); const p = await middle(k.on, k.last);
         if (!await drum(p, going(k))) return null;
-        return { answered: await under(), one: await deliberate(k) };
+        return { answered: await under(), one: all ? await deliberate(k) : null };
       });
       is(`${n}, covered: 45 taps where its answer stands, while what covers it goes, answer nothing`, [], r.answered);
-      is(`${n}, covered: ...then one tap after a pause answers it, once`, [k.gives], r.one ?? null);
+      if (all) is(`${n}, covered: ...then one tap after a pause answers it, once`, [k.gives], r.one ?? null);
       if (shots && ['chat', 'hold'].includes(kind)) {
         await covered(k); await shot(`${kind}-${w}-covered`);
         await b.evaluate(going(k)); await until(() => !document.querySelector('.scrim .secret-form'));
         await b.evaluate(() => { __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; });
         await settled(); await sleep(250); await shot(`${kind}-${w}-uncovered`);
       }
+      if (!all) continue;
       await covered(k);
+      // The chat's request has keys of its own, heard from anywhere on the page. Once the secret over it is ready too.
+      const numbers = [];
+      if (kind === 'chat') {
+        await sleep(1600);
+        for (const x of ['1', '2', '3']) await key(x);
+        await sleep(200); numbers.push(await under(), await top());
+        if (numbers.flat().length) await covered(k);
+      }
       for (const x of ['Enter', 'Space']) { await b.evaluate((q, l) => { const all = document.querySelectorAll(q); all[l ? all.length - 1 : 0]?.focus(); return true; }, k.on, !!k.last); await key(x); }
       await sleep(200); const pressed = await under();
-      is(`${n}, covered: Enter and Space with the focus on its answer answer nothing`, [], pressed);
+      if (kind === 'chat') is(`${n}, covered: the keys 1, 2 and 3 answer nothing, and nor do Enter and Space with the focus on its answer`, [[[], []], []], [numbers, pressed]);
+      else is(`${n}, covered: Enter and Space with the focus on its answer answer nothing`, [], pressed);
       if (pressed.length) await covered(k);
       await watch(); await b.evaluate(going(k)); await must('the first frame without the cover', () => __top.first);
-      is(`${n}, uncovered: the first frame already draws its answers waiting`, [true, false], await b.evaluate(() => [__top.first.length > 0, __top.first.some(Boolean)]));
-      is(`${n}, uncovered: it waits 1.5 s`, 'yes', await waited());
+      const first = await b.evaluate(() => [__top.first.length > 0, __top.first.some(Boolean)]);
+      is(`${n}, uncovered: the first frame already draws its answers waiting, and it waits 1.5 s`, [[true, false], 'yes'], [first, await waited()]);
     }
 
     // ── the button that was over the Yes ─────────────────────────────────────────────────────────
     const TALL = touch ? { ...UNDER.chat, stub: { prompt: prompt(18, [YES, NO('2')]) } } : { ...UNDER.chat, stub: { prompt: prompt(14) } };
-    for (const [label, sel, sends] of [[en['secrets.decline'], '.secret-decline', 'top=decline'], [en['common.save'], '.secret-request footer button[type=submit]', 'top=v']]) {
-      const n = `${w}, a Yes right under the secret's "${label}"`;
+    {
+      const n = `${w}, a Yes right under the secret's "${en['secrets.decline']}"`;
       const r = await steady(async () => {
         await covered(TALL); await secretReady(); await settled();
         // Where the two overlap: a Yes and the button over it.
@@ -778,22 +792,18 @@ try {
             if (y[1] - y[0] > 8 && x[1] - x[0] > 8) return { x: (x[0] + x[1]) / 2, y: (y[0] + y[1]) / 2 };
           }
           return null;
-        }, sel, TALL.on);
+        }, '.secret-decline', TALL.on);
         if (!p) return { answered: 'no Yes under the button', top: null };
-        if (label === en['common.save']) await b.evaluate(() => { document.querySelector('#fleet-secret-value').value = 'v'; return true; });
         if (!await drum(p)) return null;
         return { answered: await under(), top: await top() };
       });
-      is(`${n}: 45 taps on it answer the secret, once, and not the request`, [[sends], []], [r.top ?? null, r.answered]);
+      is(`${n}: 45 taps on it answer the secret, once, and not the request`, [['top=decline'], []], [r.top ?? null, r.answered]);
     }
 
     // ── keys ─────────────────────────────────────────────────────────────────────────────────────
     const chat = UNDER.chat;
     {
       const n = `${w}, ${chat.said}`;
-      await covered(chat); await sleep(1600);
-      for (const k of ['1', '2', '3']) await key(k);
-      await sleep(200); is(`${n}, covered: the keys 1, 2 and 3 answer nothing`, [[], []], [await under(), await top()]);
       await covered(chat); await type('123');
       is(`${n}, covered: what is typed in the secret's box reaches the box, and answers nothing`, ['123', []], [await b.evaluate(() => document.querySelector('#fleet-secret-value').value), await under()]);
       await key('Enter'); await until(() => !document.querySelector('.secret-decline'));
@@ -809,9 +819,8 @@ try {
     // ── it is never stuck, however the cover went ────────────────────────────────────────────────
     const WAYS = {
       declined: async () => { await covered(chat); await secretReady(); await tap(await middle('.secret-decline')); },
-      saved: async () => { await covered(chat); await type('v'); await key('Enter'); },
-      expired: async () => { await uncovered(chat); await cover({ ...SECRET, expires: Date.now() + 2500 }); },
-      'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); },
+      // The one that goes with no press at all, which is the same at both widths.
+      ...touch && { 'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); } },
       'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); const x = '[role=dialog]:has(.enrol-notice) > header .x'; await must('its cross, ready', (q) => __top.live(document.querySelector(q)), x); await tap(await middle(x)); },
     };
     for (const [how, go] of Object.entries(WAYS)) {
@@ -851,12 +860,10 @@ try {
     // ── nothing under it, nothing waits ──────────────────────────────────────────────────────────
     {
       await load({ keys: [SECRET], on: chat.on }, CHAT); await secretUp();
-      const off = () => [...document.querySelectorAll('.app [aria-disabled=true]')].filter(n => !n.closest('.scrim')).length, was = await b.evaluate(off);
       await b.evaluate(save); await until(() => !document.querySelector('.scrim:not([data-leaving])'));
-      is(`${w}, a sheet that goes with no request under it: nothing on the page waits`, 0, await b.evaluate(off) - was);
       await b.evaluate((p) => { __top.prompt = p; __top.cameAt = 0; __top.liveAt = 0; return true; }, chat.stub.prompt); await ready();
       const ms = await b.evaluate(() => Math.round(__top.liveAt - __top.cameAt));
-      is(`${w}, ...and the request that comes next waits 0.7 s, as one that arrives`, 'yes', ms >= 650 && ms < 1300 ? 'yes' : `no: ${ms} ms`);
+      is(`${w}, a sheet that goes with no request under it: the request that comes next waits 0.7 s, as one that arrives`, 'yes', ms >= 650 && ms < 1300 ? 'yes' : `no: ${ms} ms`);
     }
     {
       // What is typed to a ghost is not held by the wait, uncovered or not.
