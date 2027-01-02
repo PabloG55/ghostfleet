@@ -225,7 +225,7 @@ try {
     is('an Always for paying on that site is not read, nor one for each kind of a press that sends as it pays, nor one for the very press; one for Send still counts there, and Spends money off is still the owner\'s word',
        ['hold pay', 'hold pay,send,submit', 'hold pay', 'hold pay,send,submit', 'allow', 'allow'],
        [dec(pay, given), dec(both, given), dec(pay, itself(pay)), dec(both, itself(both)), dec(send, given), dec(pay, with_('money', false))].map(d => (d.verdict === 'hold' ? `hold ${[...d.acts[0].reasons].sort().join(',')}` : d.verdict)));
-    const confirm = btn('Confirm transfer', { type: 'button' }), sent = { method: 'POST', url: `${O}/transfer-do` };
+    const confirm = btn('Confirm move', { type: 'button' }), sent = { method: 'POST', url: `${O}/transfer-do` };
     is('a press the page sent a write after is a submit (data), whatever made it; not with data off, and a read is no write', ['allow', 'hold submit', 'allow', 'allow'],
        [v(dec(click(confirm))), v(dec(click(confirm, { sent }))), v(dec(click(confirm, { sent }), with_('data', false))),
         v(dec(click(confirm, { sent: { method: 'GET', url: `${O}/rates` } })))]);
@@ -991,17 +991,17 @@ try {
       await settle();
       const o = await tool('open', { url: `${BANK}/press` });
       is('the stub\'s /press is open in the real engine', false, o.error);
-      const p1 = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      const p1 = await tool('click', { ref: await fresh(/button "Confirm move"/) });
       const h1 = await waiting();
       await quiet(0);
       await pause(300);
       const stoppedRow = audit().some(r => r.verb === 'ghost_browser_did' && r.subject === HERON && /held before it left: POST .*\/transfer-do/.test(r.output));
-      is('a type=button "Confirm transfer" that POSTs by fetch: the press says what it sent was stopped, a hold waits for the owner as a submit, the audit says so, and the stub received nothing',
+      is('a type=button "Confirm move" that POSTs by fetch: the press says what it sent was stopped, a hold waits for the owner as a submit, the audit says so, and the stub received nothing',
          [true, true, ['submit'], true, 0], [p1.error, /stopped before it left/.test(p1.text), h1?.acts?.[0]?.reasons, stoppedRow, got()]);
       await post('hold-answer', { slug: HERON, id: h1?.id, answer: 'once' });
-      const p1b = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      const p1b = await tool('click', { ref: await fresh(/button "Confirm move"/) });
       await quiet(0);
-      const p1c = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      const p1c = await tool('click', { ref: await fresh(/button "Confirm move"/) });
       await quiet(1);
       is('…the owner\'s Once lets the ghost press it again, and the stub receives that one POST; the press after it is held again', [false, true, ['button']],
          [p1b.error, p1c.error, esite.transfers()]);
@@ -1240,7 +1240,7 @@ try {
       await post('guard', { slug: HERON, switches: { data: false } });
       await tool('open', { url: `${BANK}/press` });
       const n8 = got();
-      const p8 = await tool('click', { ref: await fresh(/button "Confirm transfer"/) });
+      const p8 = await tool('click', { ref: await fresh(/button "Confirm move"/) });
       await quiet(n8);
       await post('guard', { slug: HERON, switches: { data: true } });
       is('with the owner\'s data switch off, the same press passes, and the stub receives it', [false, n8 + 1], [p8.error, got()]);
@@ -1293,6 +1293,24 @@ try {
       const mug = await tool('click', { ref: await fresh(/link "Blue mug \$9\.99"/) });
       is('…and a link to a product with its price in the name is opened', [false, null, true], [mug.error, (await waiting())?.acts?.[0]?.reasons ?? null, /heading "Blue mug"/.test((await tool('tree')).text)]);
       await settle();
+      // A name read to its end, a link that goes nowhere, and the words with the switch off, in the real browser.
+      const pressName = async (re) => {
+        await tool('open', { url: `${BANK}/shop` });
+        const r = await tool('click', { ref: await fresh(re) }), h = await waiting();
+        await settle();
+        return [r.error, h?.acts?.[0]?.reasons ?? null];
+      };
+      for (const on of [true, false]) {
+        skipping(on);
+        if (!on) await post('guard', { slug: HERON, switches: { data: false, message: false } });
+        is(`Skip permissions ${on ? 'on' : 'off, with Spends money alone on'}: "Pay $20" at the end of a name of 397 characters is held as paying, and the same name without it is not; "Confirm $20" is held on a link to an empty address and to "#", and opens the page on a link to one`,
+           [[true, ['pay']], [false, null], [true, ['pay']], [true, ['pay']], [false, null]],
+           [await pressName(/button "Long one/), await pressName(/button "Plain one/), await pressName(/link "Confirm \$21"/), await pressName(/link "Confirm \$22"/), await pressName(/link "Confirm \$23"/)]);
+        if (!on) is('…and so are "Transferir" and "Enviar dinero", for the money and not for data or the message, and "Done" goes', [[true, ['pay'], sentTo()], [true, ['pay'], sentTo()], false],
+           [(await pressShop('Transferir')).slice(0, 3), (await pressShop('Enviar dinero')).slice(0, 3), (await pressShop('Done'))[0]]);
+      }
+      await post('guard', { slug: HERON, switches: { data: true, message: true } });
+      skipping(true);
       const nZ = audit().length, zip = await pressShop('Pack'), zipRow = audit().slice(nZ).some(r => r.verb === 'ghost_skip_ran' && /what it sends could not be read/.test(JSON.stringify(r)));
       is('…a compressed body goes, and its row says that it could not be read; a stream, which the browser does not give, is stopped, and the question says so', [[false, null, sentTo({ 7: 1 }), true], true, [true, ['submit', 'pay', 'body'], sentTo(), false]], [zip, zipRow, await pressShop('Attach')]);
       await tool('open', { url: `${BANK}/shop` });

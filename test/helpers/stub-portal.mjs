@@ -76,7 +76,7 @@
 //                  page stays as it was and the same form can be pressed a second time
 //                  Each of these four records its POST in seen() and changes nothing
 //   /press         presses whose element says nothing of sending, each of which then POSTs to
-//                  /transfer-do (transfers() keeps each body): a type=button "Confirm transfer" by
+//                  /transfer-do (transfers() keeps each body): a type=button "Confirm move" by
 //                  fetch, a form's "Confirm" whose onsubmit sends by fetch and stays, Enter in the one
 //                  field of a form with no button ("Quick amount"), a beacon ("Done"), a POST to the
 //                  other site ("Finish"), a worker's ("Close"), and a type=button "Continue" that submits
@@ -99,7 +99,9 @@
 //                  at once. "Transferir", "Enviar dinero" and "Done" send an amount to /v1/operations, whose address says
 //                  nothing; "Take out" posts a form to /withdraw; "Pack" sends a compressed body and "Attach" a stream
 //                  to /shop/blob; "Confirm $20" and "Confirmar $20.00" send a token or a number to /v1/confirm and nothing of
-//                  money, and "Blue mug $9.99" is a link to /shop/mug. Chrome gives none of the bytes of what "Attach"
+//                  money, and "Blue mug $9.99" is a link to /shop/mug. "Confirm $21" is a link to an empty address, "Confirm $22"
+//                  to # and "Confirm $23" to /shop/mug; "Long one" is a name of 397 characters with "Pay $20" at its end, "Plain one" without.
+//                  Chrome gives none of the bytes of what "Attach"
 //                  sends, as of a file from the disk in a form, which no page can pick by itself. Each is answered 204, and seen() says which arrived
 //   /gone?way=     "Put away" POSTs to /transfer-do, ?late= ms after, and what sent it is gone at once, or ?shut= ms
 //                  after: its own window ("Another window" opens the page again in one) closes itself (self); a frame
@@ -342,7 +344,7 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       const alt = `http://localhost:${server.address().port}`;
       const ms = (k, d) => Math.max(0, Math.min(Number(u.searchParams.get(k) ?? d) || 0, 20000)), late = ms('late', 2000), alive = ms('alive', 0);
       return send(200, page('Bank', `<h1>Transfer</h1><p id="out">Ready</p>
-        <button type="button" id="ct">Confirm transfer</button>
+        <button type="button" id="ct">Confirm move</button>
         <form id="sf"><label>Reference <input name="ref" value="rent"></label><button>Confirm</button></form>
         <form id="lf"><label>Quick amount <input name="amount" value="10"></label></form>
         <button type="button" id="bc">Done</button> <button type="button" id="xo">Finish</button> <button type="button" id="wk">Close</button>
@@ -414,7 +416,9 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
         <form method="post" action="/withdraw"><input type="hidden" name="n" value="1"><button>Take out</button></form>
         <button type="button" class="op">Transferir</button> <button type="button" class="op">Enviar dinero</button> <button type="button" class="op">Done</button>
         <button type="button" id="zip">Pack</button> <button type="button" id="file">Attach</button>
-        <button type="button" id="c1">Confirm $20</button> <button type="button" id="c2">Confirmar $20.00</button> <a href="/shop/mug">Blue mug $9.99</a> <p id="out">Nothing yet</p>
+        <button type="button" id="c1">Confirm $20</button> <button type="button" id="c2">Confirmar $20.00</button> <a href="/shop/mug">Blue mug $9.99</a>
+        <a href="">Confirm $21</a> <a href="#">Confirm $22</a> <a href="/shop/mug">Confirm $23</a>
+        <button type="button" class="long">Long one, ${'every item in the basket, '.repeat(14)}total with tax: Pay $20</button> <button type="button" class="long">Plain one, ${'every item in the basket, '.repeat(14)}total with tax</button> <p id="out">Nothing yet</p>
         <script>const post = (to, body) => fetch(to, { method: 'POST', body }).then(() => 1, () => 0), say = (x) => { document.getElementById('out').textContent = x; };
           document.getElementById('go').onclick = async () => { await post('/shop/seen', 'a look'); await post('/shop/seen', 'another'); say('order ' + await post('/v1/orders', 'n=1')); };
           document.getElementById('op').onclick = async () => { say('sent ' + await post('/shop/graph', JSON.stringify({ operationName: 'PlaceOrder', variables: { n: 1 } }))); };

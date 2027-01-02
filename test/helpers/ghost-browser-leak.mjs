@@ -432,10 +432,10 @@ try {
   const got = () => totpSite.transfers().length;
   const quiet = async (n0) => { for (let n = 0; n < 15 && got() === n0; n++) await pause(100); };
   await call('open', { url: `${totpSite.base}/press` });
-  const w1 = await call('click', { ref: await fresh(/button "Confirm transfer"/) });
+  const w1 = await call('click', { ref: await fresh(/button "Confirm move"/) });
   const wh = await openHold();
   await quiet(0);
-  is('a type=button "Confirm transfer" that POSTs by fetch is held: the press says so, a hold waits for the owner as a submit, and the stub received nothing',
+  is('a type=button "Confirm move" that POSTs by fetch is held: the press says so, a hold waits for the owner as a submit, and the stub received nothing',
      [true, true, ['submit'], 0], [w1.error, /stopped before it left/.test(w1.text), wh?.acts?.[0]?.reasons, got()]);
   await noAll();
   const w2 = await call('click', { ref: await fresh(/button "Confirm"/) });
@@ -454,7 +454,7 @@ try {
   const dataOff = await post('guard', { slug: HERON, switches: { data: false } });
   note(`  (owner) the data switch is turned off (HTTP ${dataOff.status})`);
   await call('open', { url: `${totpSite.base}/press` });
-  const w6 = await call('click', { ref: await fresh(/button "Confirm transfer"/) });
+  const w6 = await call('click', { ref: await fresh(/button "Confirm move"/) });
   await quiet(0);
   const dataOn = await post('guard', { slug: HERON, switches: { data: true } });
   note(`  (owner) the data switch is turned on again (HTTP ${dataOn.status})`);
