@@ -14,7 +14,7 @@ import { press } from './press.mjs';
 
 const DIR = '/home/you/.claude/fleet/attach/demo';
 
-export async function chatAttach({ b, is }) {
+export async function chatAttach({ b, is, loads }) {
   const until = async (fn, a, ms = 8000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const v = await b.evaluate(fn, a).catch(() => null); if (v) return v; await sleep(40); }
@@ -386,11 +386,9 @@ export async function chatAttach({ b, is }) {
     await until(() => !document.querySelector('.page.settings'), null, 4000);
     // A FIRST VISIT, which is the one that grows: what Settings read is kept while the app is open and shown at once on
     // the way back, so only a fresh load of the app has nothing to show in Connected apps' place.
-    await b.evaluate(() => { window.__before = 1; location.reload(); });
+    await b.evaluate(() => location.reload());
     // In demo data a fresh load stands at the lock again, and is let in as the run was at its start.
-    await until(() => { if (window.__before) return false;
-      [...document.querySelectorAll('.auth-card button')].find(x => /continue without|continuar sin/i.test(x.textContent))?.click();
-      return !!document.querySelector('.app .main') && !document.querySelector('.auth-card'); }, null, 15000);
+    await loads.past(`Settings, ${w}`, 'the app with no lock over it', () => !!document.querySelector('.app .main') && !document.querySelector('.auth-card'));
     if (process.env.SETTINGS_LATE_FRAME) await b.evaluate((ms) => {
       const start = Document.prototype.startViewTransition;
       document.startViewTransition = (update) => start.call(document, async () => { await update(); await new Promise(r => setTimeout(r, ms)); });

@@ -35911,6 +35911,10 @@ if [ -d "$ROOT/web" ]; then
   #     mode's Stop ("under as-launch") until the dock stepped aside and measured the pill; and a
   #     recorder made to wait for a touch before it listened turned the first-touch rows red ("null
   #     bytes"): a session opened from a notification is held before it is ever tapped.
+  #   - a reload that does not open (reloads.mjs, reloads-check.mjs): its two waits gave up in silence,
+  #     and two rows about the list were red for a page still on the lock. Now the run stops there and
+  #     its last row names the reload, the wait and what the page held. "reloads:" is how long each
+  #     one took, printed green or not, so a slide towards the 15 s is seen before it is a red.
   PHC="$(mktemp -d "$TEST_RUNS.$$.phone.XXXXXX")"
   node "$ROOT/test/helpers/phone-check.mjs" > "$PHC/out" 2> "$PHC/err"
   phcrc=$?
@@ -35924,8 +35928,10 @@ if [ -d "$ROOT/web" ]; then
     # 278 rows when the rebuilt features above were added, 283 with the empty pages, 286 with
     # the session's tab row, 296 with the chat's end and the project's header, 297 with the
     # row that says the cold open is a load of its own.
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PHC/out")" -ge 624 ] && echo yes || echo "no: $(wc -l < "$PHC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PHC/out")" -ge 631 ] && echo yes || echo "no: $(wc -l < "$PHC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
+      # The one line that is not a row: how long each reload took.
+      if [[ "$name" == 'reloads: '* ]]; then printf '  %s%s%s\n' "$D" "$name" "$N"; continue; fi
       is "$name" "$want" "$got"
     done < "$PHC/out"
   fi
