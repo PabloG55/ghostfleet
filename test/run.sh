@@ -29424,13 +29424,13 @@ else
     tail -1 "$1" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);const v=process.argv[1].split(".").reduce((o,k)=>o==null?o:o[k],j);console.log(typeof v==="object"?JSON.stringify(v):String(v))}catch{console.log("")}})' "$2"; }
 
   pu init --bind 127.0.0.1 --port "$PUPORT" >/dev/null 2>&1
-  # debounce 4s, quiet 5s. THE DEBOUNCE HAS TO OUTLAST THE GAP the burst case leaves
+  # debounce 4s, quiet 4s. THE DEBOUNCE HAS TO OUTLAST THE GAP the burst case leaves
   # between its two halves (2s) or two pushes is the CORRECT answer there — and it has to
-  # be shorter than the 6s each case waits before it starts, or one case's push suppresses
+  # be shorter than the 6s (4, and 2 for the baseline) between one case's push and the next's event, or one case's push suppresses
   # the next case's and every later assertion passes for the wrong reason. Both directions
   # were measured: at debounce=1 the burst case was red on correct code, and the mutation
   # that deletes the debounce was red for that same reason rather than its own.
-  pu_cfg 4 5
+  pu_cfg 4 4
   : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"
   # Two fake push services: one that accepts, one that answers 410 Gone. Both directions of
   # pruning in one event — the dead endpoint has to go and the live one has to stay, and a
@@ -29484,7 +29484,7 @@ else
     # the sender reads as "he is looking at it" — so the first delivery case has to wait
     # out the quiet window, or it measures the suppression it is not testing yet. Found by
     # this assertion going red for the right reason.
-    sleep 6
+    sleep 4
     : > "$PU/ok.jsonl"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2                                    # let the scan take a baseline
@@ -29532,7 +29532,7 @@ else
     # debounce window, and this case's silence would prove the cooldown works rather than
     # the suppression. Two mechanisms that produce the same zero have to be separated in
     # time or the assertion cannot say which one it caught.
-    sleep 6
+    sleep 4
     : > "$PU/ok.jsonl"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
@@ -29542,7 +29542,7 @@ else
     is "a poll a second ago means silence"     "0" "$(pu_lines "$PU/ok.jsonl")"
     # ...and the other direction on the same transition, or a sender that had simply
     # stopped working would look exactly like this.
-    sleep 4                                    # older than quiet_after_poll (5s)
+    sleep 2                                    # 7s with the baseline: older than quiet_after_poll (4s)
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
@@ -29554,7 +29554,7 @@ else
     # would be silent here with no error anywhere; and the master's turns are exactly what
     # the inbox block in hooks/fleet-event.sh deliberately skips, which is why this reads
     # the status transition instead of that feed.
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude-personal/fleet" m1 cf-personal-pers master working
     sleep 2
     pu_status "$PU/home/.claude-personal/fleet" m1 cf-personal-pers master ready
@@ -29571,7 +29571,7 @@ else
     # debounce and watching it stay green, which is the "a test that can only pass proves
     # nothing" case CLAUDE.md is about. Three, then a scan, then two more: the second
     # group is a separate tick and only the leading-edge cooldown can swallow it.
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     for n in 1 2 3 4 5; do pu_status "$PU/home/.claude/fleet" b$n cf-demo bulk-$n working; done
     sleep 2
     for n in 1 2 3; do pu_status "$PU/home/.claude/fleet" b$n cf-demo bulk-$n ready; done
@@ -29590,7 +29590,7 @@ else
     # ...the second one subscribed without saying: a browser that replaced its endpoint (an OS
     # update) keeps the device's answer rather than quietly turning workers off again.
     is "...and a new endpoint on the same client keeps its workers switch" '[true,true]' "$(pu_rec)"
-    : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 ready
@@ -29609,16 +29609,15 @@ else
     is "the CLI reports the granularity"       "1" "$(pu push 2>&1 | grep -c '^detail     named' || true)"
     is "...and switches it"                    "1" "$(pu push --detail anonymous 2>&1 | grep -c "now 'anonymous'" || true)"
     is "...and refuses a third value"          "1" "$(pu push --detail loud 2>&1 | grep -c "takes 'named'" || true)"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     if pu_wait "$PU/ok.jsonl" 1; then
-      is "anonymous sends the count only"      '{"v":1,"kind":"needs-you","n":1,"at":AT}' \
-         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/')"
-      is "...with no name anywhere in it"      "0" "$(pu_field "$PU/ok.jsonl" payload_text | grep -c 'demo\|api-2' || true)"
+      is "anonymous sends the count only, with no name anywhere in it" '{"v":1,"kind":"needs-you","n":1,"at":AT}; lines with a name: 0' \
+         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/'); lines with a name: $(pu_field "$PU/ok.jsonl" payload_text | grep -c 'demo\|api-2' || true)"
     else
-      bad "anonymous sends the count only" "1 push" "0"
+      bad "anonymous sends the count only, with no name anywhere in it" "1 push" "0"
     fi
     pu push --detail named >/dev/null 2>&1
 
@@ -29642,14 +29641,14 @@ else
     tmux -L cf-demo -f /dev/null new-session -d -s api-2 -x 80 -y 24 'sleep 600'
     tmux -L pu-desk -f /dev/null new-session -d -s desk -x 100 -y 30 "exec env -u TMUX TMUX_TMPDIR='$TMUX_TMPDIR' tmux -L cf-demo attach -t api-2"
     pu_until 5 sh -c '[ -n "$(tmux -L cf-demo list-clients -F x 2>/dev/null)" ]' || true
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     tmux -L pu-desk send-keys -t desk x
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     sleep 2
-    is "linux: a tmux client typing now holds the push"   "0" "$(pu_lines "$PU/ok.jsonl")"
-    is "...and serve.log says tmux held it"                "1" "$(pu_logged 'push: held 1 — at the keyboard (tmux, idle [0-9]*s)' && echo 1 || echo 0)"
+    is "linux: a tmux client typing now holds the push, and serve.log says tmux held it" "sent: 0; said: 1" \
+       "sent: $(pu_lines "$PU/ok.jsonl"); said: $(pu_logged 'push: held 1 — at the keyboard (tmux, idle [0-9]*s)' && echo 1 || echo 0)"
     # Nobody types again: the client's last keystroke ages past the threshold, and it goes.
     pu_until 15 pu_pushed 1 || true
     is "linux: an old client_activity releases it"         "1" "$(pu_lines "$PU/ok.jsonl")"
@@ -29668,13 +29667,13 @@ else
       --answer "$PU/peer-answer.json" --log "$PU/peer.log" > /dev/null 2>&1 &
     PPPID=$!; SERVE_PIDS="$SERVE_PIDS $PPPID"; sv_reg "$PPPID"
     pu_until 5 grep -q '^listening' "$PU/peer.log" || true
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     sleep 2
-    is "a paired host reporting a fresh reading holds it"  "0" "$(pu_lines "$PU/ok.jsonl")"
-    is "...and serve.log names the peer"                   "1" "$(pu_logged 'push: held 1 — at the keyboard (peer vm, idle 3s)' && echo 1 || echo 0)"
+    is "a paired host reporting a fresh reading holds it, and serve.log names the peer" "sent: 0; named: 1" \
+       "sent: $(pu_lines "$PU/ok.jsonl"); named: $(pu_logged 'push: held 1 — at the keyboard (peer vm, idle 3s)' && echo 1 || echo 0)"
     is "...asked over the pairing's signed request"        "1" "$([ "$(grep -c '^GET /api/presence verified$' "$PU/peer.log")" -ge 1 ] && echo 1 || echo 0)"
     # THE PEER GOES AWAY: killed by its captured pid. An unreachable peer is a reading that
     # could not be taken, so what it was holding goes, and the next event is not held at all.
@@ -29683,7 +29682,7 @@ else
     is "an unreachable peer stops holding: the push goes"  "1" "$(pu_lines "$PU/ok.jsonl")"
     is "...logged as released, with no reading named"      "1" "$(pu_logged 'push: released 1 held — left the keyboard$' && echo 1 || echo 0)"
     held_before="$(grep -c 'push: held ' "$PU/serve.log")"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
@@ -29701,7 +29700,7 @@ else
     curl -s -o /dev/null -m2 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
       --data "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));j.workers=false;console.log(JSON.stringify(j))' "$PU/sub-ok.json")" "$PUBASE/api/push/subscribe"
     is "workers off is stored on the record (no field: off is the absence)" '["none"]' "$(pu_rec)"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     printf 'api-lead\n' > "$PU/home/.claude/fleet/cf-demo.api-7.parent"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     pu_status "$PU/home/.claude/fleet" l1 cf-demo api-lead working
