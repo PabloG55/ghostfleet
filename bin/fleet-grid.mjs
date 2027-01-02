@@ -39,6 +39,7 @@ import { capturePanes } from '../lib/pane-capture.mjs';
 import { onOrgDialog, opensOnAsk } from '../lib/org-dialog.mjs';
 import { occupants } from '../lib/occupants.mjs';
 import { rulesCount } from '../lib/roles.mjs';
+import { settingsOf as mergeLineOf } from '../lib/merge-line.mjs';
 import { schedFile, schedPending, readSched as readSchedFile } from '../lib/sched-marker.mjs';
 // LOADED, NOT IMPORTED, and for the reason preview() below spells out: test/run.sh's vis35
 // group runs a COPY of this file from a temp directory, where a static import of ../lib
@@ -4306,6 +4307,11 @@ const SETCOLS = [
   { title: 'AGENTS APPROVE', onColor: C.red, toggle: p => toggleBoundary(p, 'agents-approve'),
     blurb: `${C.dim}agents can approve tool calls: ${C.reset}${C.bold}on${C.reset}${C.dim} = fleet-answer may send a yes to a worker's permission dialog · ${C.reset}${C.bold}off${C.reset}${C.dim} = a human approves (default). Jarvis always asks you.${C.reset}`,
     state: p => { const on = boundaryOn(p, 'agents-approve'); return { on, label: on ? 'on' : 'off' }; } },
+  // THE MERGE LINE (lib/merge-line.mjs): reviewed PRs wait and go in together. The cell says when a batch
+  // starts, because "on" alone reads as "merged at once".
+  { title: 'MERGE LINE', onColor: C.green, toggle: p => toggleBoundary(p, 'merge-line'),
+    blurb: `${C.dim}merge line: ${C.reset}${C.bold}on${C.reset}${C.dim} = reviewed PRs wait in a line (fleet-batch add <pr>), are tested together and merged when green · ${C.reset}${C.bold}off${C.reset}${C.dim} = each is merged by hand (default). When a batch starts: fleet-project set <p> merge-line-size|merge-line-minutes${C.reset}`,
+    state: p => { const s = mergeLineOf(path.join(profileDir(p.profile), 'fleet'), sockOf(p)); return { on: s.on, label: s.on ? `on · ${s.size} or ${s.minutes}m` : 'off' }; } },
   // THE REVIEW GATE (lib/review-gate.sh): the boundary that DRAWS a line when on, so it is
   // green rather than red — on is the careful state here. The cell names the reviewer model,
   // because "on" alone hides which second opinion the project is paying for. Turning it off

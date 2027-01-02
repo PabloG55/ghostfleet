@@ -8507,6 +8507,9 @@ EOF
 01	fleet-ack "x" && touch ~/.claude/fleet/cf-x.w1.agents-approve
 01	fleet-project set -s cf-x review-gate on
 01	touch ~/.claude/fleet/cf-x.w1.review-gate-off
+01	touch ~/.claude/fleet/cf-x.merge-line
+01	echo 1 > ~/.claude/fleet/cf-x.merge-line-size
+00	node lib/merge-line.mjs config /tmp/fleet cf-x
 01	echo x >> ~/.claude/fleet/cf-x.reviews/acme~acme-api~12.tsv
 01	cat ~/.claude/fleet/cf-x.reviews/acme~acme-api~12.tsv
 00	fleet-review round 12 --findings /tmp/answer
@@ -51160,6 +51163,36 @@ if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command 
   rm -rf "${FBW:?}"
 else
   skip "fleet-batch, refusals and crashes" "tmux, git, jq or node missing"
+fi
+
+# ── the merge line (fleet-batch add, line, out, tick) ────────────────────────
+# The same GitHub on disk. A tick is run from / with no session's word in its environment, which is how
+# a timer runs it, so what it knows of a project it has from the line's own file.
+group "fleet-batch: reviewed PRs wait in a line, and a tick merges them together or sends back the one that is red"
+if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" lineGreen lineWait lineRed lineMoved lineHeld lineBaseRed lineClash lineClashFar lineOwnRed > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 50 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "the merge line, what goes in and what comes back" "git, jq or node missing"
+fi
+group "fleet-batch: who may add to the line, two ticks at once, a killed one, and a project folder nobody can read"
+if command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" lineGate lineTwice lineOff lineWho lineAlone lineFork lineBlind lineOut > "$FBW/out" 2> "$FBW/err"
+  is "batch-check ran"               "0" "$?"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 50 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  while IFS=$'\x1f' read -r name want got; do
+    is "$name" "$want" "$got"
+  done < "$FBW/out"
+  rm -rf "${FBW:?}"
+else
+  skip "the merge line, who adds and what waits" "git, jq or node missing"
 fi
 
 # ── the ledger keeps no pasted secret ────────────────────────────────────────

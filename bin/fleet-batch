@@ -9,6 +9,13 @@
 #   fleet-batch stop <id>                give it up for good: no later step merges any of it. Closes
 #                                        its draft PRs and deletes its branches
 #
+#   THE MERGE LINE (a project setting, off by default: fleet-project set <name> merge-line on)
+#   fleet-batch add <pr> [<pr> …]        put reviewed PRs in the line of their base, at their head now
+#   fleet-batch line                     what waits, what is being tested, what was sent back and why
+#   fleet-batch out <pr> [<pr> …]        take one out
+#   fleet-batch tick                     the next move of every line of this computer, and no waiting
+#                                        for a CI. One line of JSON on stdout for each PR that left
+#
 # WHY. Every PR waited for a round of its own and was then merged alone, so two PRs that were green
 # apart could still break the base together, and nothing had run the two of them. Here the base's
 # tip and every PR are merged on a throwaway branch, the project's own CI runs once on that, and
@@ -31,6 +38,13 @@
 # account: `step <id>-a` puts that half through the green path above.
 #
 # --admin goes to `gh pr merge` only when the caller types it, on `step`, and lifts no check here.
+#
+# THE LINE does the same with nobody there. `add` asks what the dry run asks, and with the review
+# gate on a worker may add its own PR: nothing is merged by adding. `tick` starts a batch when a line
+# holds 4 or its oldest has waited 30 minutes (merge-line-size, merge-line-minutes), or makes the next
+# step of the one that runs; whatever calls it may call it as often as it likes. Each merge is asked
+# of the guard as the lead of the line's project. It works in a clone of its own under
+# ~/.local/share/ghostfleet/lines and never in the project's folder. docs/ORCHESTRATION.md has the rules.
 #
 # A launcher, like bin/fleet-hold: the work is node, and this puts it on PATH.
 set -uo pipefail

@@ -10,7 +10,7 @@ import './isolated.mjs';
 import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
@@ -84,7 +84,318 @@ const SPOTLESS = '1|0||staging';
 const nothing = (m) => `${m.landed() || 'none'} / ${m.merged() || 'none'}`;
 const NOTHING = 'none / none';
 
+// ── the merge line ──────────────────────────────────────────────────────────
+// A world with the setting on. `tick` is run the way a timer would: from /, with no word of any
+// session in its environment, so what it knows of the project it has from the line's own file.
+function lined(prs, extra = {}, { on = true } = {}) {
+  const m = world(prs, extra), set = (k, v = '') => write(`${m.fleet}/cf-acme-api.${k}`, v);
+  if (on) set('merge-line');
+  const env = { ...m.env }; for (const k of ['CLAUDE_FLEET_DIR', 'CLAUDE_FLEET_SOCK', 'CLAUDE_FLEET_SLOT', 'CLAUDECODE']) delete env[k];
+  const root_ = `${m.w}/home/.local/share/ghostfleet/lines`;
+  const dirs = () => { try { return fs.readdirSync(root_).filter(d => fs.existsSync(`${root_}/${d}/line.json`)).map(d => `${root_}/${d}`); } catch { return []; } };
+  const parse = (r) => ({ ...r, recs: r.out.split('\n').filter(Boolean).map(l => JSON.parse(l)) });
+  const one = (o = {}) => parse(exec('bash', [`${root}/bin/fleet-batch`, 'tick'], { cwd: '/', env: { ...env, ...o } }));
+  return Object.assign(m, {
+    set_: set, unset: (k) => fs.rmSync(`${m.fleet}/cf-acme-api.${k}`, { force: true }), dirs, tick: one, tickEnv: env, parse,
+    L: () => JSON.parse(fs.readFileSync(`${dirs()[0]}/line.json`, 'utf8')),
+    waiting: () => m.L().entries.map(e => e.n).join(' '),
+    add: (...n) => m.run(['add', ...n]),
+    // The clock, moved by making what waits older: only those of `nums`, or all.
+    age: (min, ...nums) => { const f = `${dirs()[0]}/line.json`, L = m.L(); for (const e of L.entries) if (!nums.length || nums.includes(e.n)) e.added = new Date(Date.parse(e.added) - min * 60_000).toISOString(); fs.writeFileSync(f, JSON.stringify(L)); },
+    // Ticks until the batch that runs has ended. -> every record of them
+    over: (n = 14) => { const recs = []; for (let i = 0; i < n; i++) { recs.push(...one().recs); if (!m.L().batch) break; } return recs; },
+    // Its own CI, which has answered: the same answer after a re-run, and for a red one.
+    own: (n, says_, name = 'test') => m.set(x => { const id = 8000 + Number(n); x.prs[n].own = [{ name, run: id, says: says_ }]; x.runs[x.prs[n].last] = { id, attempt: 1 }; }),
+    hold: (n) => (n ? write(`${m.w}/holds.json`, JSON.stringify({ holds: [{ repo: REPO, pr: n, words: 'after the demo' }] })) : fs.rmSync(`${m.w}/holds.json`)),
+    pass: (n, sha = m.gh().prs[n].last, verdict = 'pass') => fs.appendFileSync((fs.mkdirSync(`${m.fleet}/cf-acme-api.reviews`, { recursive: true }), `${m.fleet}/cf-acme-api.reviews/acme~acme-api~${n}.tsv`), ['1', 'api-fix', '1', sha, '0', '-', '0', verdict, 'sonnet', 'medium', '-'].join('\t') + '\n'),
+  });
+}
+const what = (recs) => recs.map(r => `${r.what} ${r.pr ?? '-'}`).sort().join(', ');
+const FOUR = { 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' } };
+const DONE = { gh: { phase: 'done' } };
+
 const scenarios = {
+  async lineGreen() {
+    const m = lined(FOUR), heads = Object.values(m.gh().prs).map(p => p.last);
+    const a = m.add(11, '#12', 13, 14);
+    row('line: four are added', '0|11 12 13 14', `${a.rc}|${m.waiting()}`);
+    says('...and each is told its place', a.all, '✓ #11 Change 11', 'number 1', '✓ #14 Change 14', 'number 4');
+    row('...adding pushes and merges nothing', `|${NOTHING}`, `${m.branches()}|${nothing(m)}`);
+    row('...and adding one again at the same head keeps its place', '11 12 13 14', (m.add(11), m.waiting()));
+    const t = m.tick();
+    row('four start one batch at once', '0|1||0', `${t.rc}|${m.drafts().length}|${what(t.recs)}|${t.out.length}`);
+    const d = m.drafts()[0] || { head: '' };
+    row('...that holds all four, each at the head that was added', 'yes', heads.every(h => exec('git', ['-C', m.bare, 'merge-base', '--is-ancestor', h, d.head]).rc === 0) ? 'yes' : 'no');
+    says('...line says what is being tested', m.run(['line']).all, 'being tested', '#11 #12 #13 #14', `/pull/${d.number}`);
+    row('...a tick while its CI runs does nothing', `1|${NOTHING}`, (m.tick(), `${m.drafts().length}|${nothing(m)}`));
+    m.phase('done');
+    const e = m.tick();
+    row('green: all four are merged, in the order of the line', '11 12 13 14', m.landed());
+    row('...a record each, with its commit', 'merged 11, merged 12, merged 13, merged 14|yes', `${what(e.recs)}|${e.recs.every(r => r.commit === m.gh().prs[r.pr].merged && r.repo === REPO && r.base === 'staging' && r.by === 'master') ? 'yes' : JSON.stringify(e.recs)}`);
+    row('...each at the head that was added, and never --admin', 'yes', m.calls('pr', 'merge').every((c, i) => c.args[c.args.indexOf('--match-head-commit') + 1] === heads[i] && !c.args.includes('--admin')) ? 'yes' : 'no');
+    row('...the draft PR is closed, its branch gone, and the line empty', 'CLOSED||', `${m.drafts()[0].state}|${m.branches()}|${m.waiting()}`);
+    row('...a record is said once', '', m.tick().out);
+    row("...the checkout was not touched, and the line's own worktrees are gone", `${SPOTLESS}|0`, `${spotless(m)}|${fs.readdirSync(`${m.dirs()[0]}/trees`).length}`);
+  },
+  lineWait() {
+    const m = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, DONE);
+    m.add(11, 12, 13); m.age(29);
+    row('three wait: nothing starts before the 30 minutes are over', '0|11 12 13', (m.tick(), `${m.drafts().length}|${m.waiting()}`));
+    says('...line says since when', m.run(['line']).all, 'waiting:', '#11 Change 11', '29 min ago');
+    m.age(1); m.tick();
+    row('...and then the three start', '1', m.drafts().length);
+    m.over();
+    row('...and merge', '11 12 13', m.landed());
+    const s = lined({ 11: { a: '1' }, 12: { b: '1' } });
+    s.set_('merge-line-size', '2\n'); s.add(11, 12); s.tick();
+    row("how many start a batch is the project's to set", '1', s.drafts().length);
+    const t = lined({ 11: { a: '1' }, 12: { b: '1' } });
+    t.set_('merge-line-minutes', '5\n'); t.add(11, 12); t.age(5); t.tick();
+    row('...and so is how long the oldest waits', '1', t.drafts().length);
+  },
+  lineRed() {
+    const m = lined({ ...FOUR, 13: { 'bad-13': '1' } }, DONE);
+    m.add(11, 12, 13, 14);
+    const recs = m.over();
+    row('line, red: the one that breaks it is returned by name, and nobody else', 'returned 13', what(recs));
+    row('...with the names of the failed checks and the link to the run', 'test|yes', `${(recs[0]?.checks || []).join()}|${/^https:\/\/github.com\/acme\/acme-api\/actions\/runs\/\d+$/.test(recs[0]?.runs?.[0]) ? 'yes' : JSON.stringify(recs[0])}`);
+    row('...nothing is merged yet, and the others are in front again', `${NOTHING}|11 12 14`, `${nothing(m)}|${m.waiting()}`);
+    says('...line says what was sent back and why', m.run(['line']).all, 'sent back:', '#13 Change 13', 'is red with nothing else in the batch: test', '/actions/runs/');
+    row('...nothing of it is left on the remote', '0|', `${m.drafts().filter(d => d.state === 'OPEN').length}|${m.branches()}`);
+    m.age(30);
+    row('...the other three merge in the next batch', 'merged 11, merged 12, merged 14|11 12 14', `${what(m.over())}|${m.landed()}`);
+    // The second red of one PR.
+    m.add(13); m.age(30); m.own(13, 'FAILURE');
+    row('returned twice for a red check: it waits for a person', 'person 13', what([m.tick(), m.tick()].flatMap(t => t.recs)));
+    says('...line says so', m.run(['line']).all, 'waiting for a person:', 'twice for a red check');
+    const again = m.add(13);
+    row('...and no session adds it again', '1||yes', `${again.rc}|${m.waiting()}|${again.all.includes('waits for a person') ? 'yes' : again.all}`);
+  },
+  lineMoved() {
+    const m = lined(FOUR, DONE);
+    m.add(11, 12, 13, 14);
+    const was = m.L().entries[1].head;
+    m.git('fetch', '-q', 'origin'); m.push('feat/12', 'more');
+    const t = m.tick();
+    row('line: a head that moved after the add is returned', 'returned 12|yes', `${what(t.recs)}|${t.recs[0]?.why.includes(`#12 moved from ${was.slice(0, 7)}`) ? 'yes' : JSON.stringify(t.recs)}`);
+    m.age(30); m.over();
+    row('...and never merged, while the others are', '11 13 14', m.landed());
+    const g = lined(FOUR);
+    g.add(11, 12, 13, 14); g.tick(); g.git('fetch', '-q', 'origin'); g.push('feat/12', 'more'); g.phase('done');
+    row('...one that moves while it is tested, too', 'returned 12', what(g.tick().recs));
+    row('...and the others were not tested without it, so nothing is merged on that run', `${NOTHING}|`, `${nothing(g)}|${g.branches()}`);
+    g.age(30); g.over();
+    row('...they go in with the next', '11 13 14', g.landed());
+    const back = g.add(12);
+    row('...and it can be added again at its new head', '0|12', `${back.rc}|${g.waiting()}`);
+  },
+  lineHeld() {
+    const m = lined(FOUR, DONE);
+    m.add(11, 12, 13, 14); m.hold(12);
+    m.over();
+    row('line: a held one stays, and the others go in', '11 13 14|12', `${m.landed()}|${m.waiting()}`);
+    says("...line says why, in the owner's words", m.run(['line']).all, '#12 Change 12', 'after the demo');
+    m.hold(0); m.age(30); m.own(12, 'SUCCESS'); m.tick();
+    row('...and once released it goes in', '11 13 14 12', m.landed());
+    const g = lined(FOUR);
+    g.add(11, 12, 13, 14); g.tick(); g.hold(12); g.phase('done');
+    g.tick();
+    row('a hold placed while it is tested: nothing is merged on that run', NOTHING, nothing(g));
+    g.over();
+    row('...the others are tested without it and go in, and it stays', '11 13 14|12', `${g.landed()}|${g.waiting()}`);
+    const h = lined({ ...FOUR, 15: { e: '1' } }, DONE);
+    h.add(11, 12, 13, 14); h.hold(12); h.over(); h.age(60); h.add(15); h.tick();
+    row('one that is held for long does not make every later one go at once', '11 13 14|12 15', `${h.landed()}|${h.waiting()}`);
+  },
+  lineBaseRed() {
+    const m = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' } }, { ...DONE, base: ['broken.txt'] });
+    m.add(11, 12, 13, 14);
+    const recs = m.over();
+    row('line: a base that is red returns nobody, and says so once', 'base-red -|11 12 13 14', `${what(recs)}|${m.waiting()}`);
+    const n = m.drafts().length, later = [m.tick(), m.tick()];
+    row('...while it is red no other batch starts, and nothing more is said', `${n}||`, `${m.drafts().length}|${later.map(t => t.out).join('')}|${m.branches()}`);
+    says('...line says that it waits, and for what', m.run(['line']).all, 'the line waits: staging itself is red on test');
+    m.git('fetch', '-q', 'origin'); m.git('checkout', '-q', '-B', 'tmp', 'origin/staging'); m.git('rm', '-q', 'broken.txt'); m.git('commit', '-qm', 'mend'); m.git('push', '-q', 'origin', 'tmp:staging'); m.git('checkout', '-q', 'staging');
+    m.over();
+    row('...and when it is mended they go in', '11 12 13 14', m.landed());
+  },
+  lineGate() {
+    const m = lined(FOUR, DONE);
+    m.set_('review-gate');
+    const r = m.add(11);
+    row('line, the gate on: one without a PASS is refused by add', '1|0', `${r.rc}|${m.dirs().length}`);
+    says("...in the guard's words", r.all, 'No review is recorded for this PR');
+    m.pass(11, m.hub('rev-parse', 'staging'));
+    row('...and one whose PASS is at an older head', '1|0', `${m.add(11).rc}|${m.dirs().length}`);
+    for (const n of [11, 12, 13, 14]) m.pass(n);
+    row('...with a PASS at its head it is added', '0|11 12 13 14', `${m.add(11, 12, 13, 14).rc}|${m.waiting()}`);
+    m.pass(12, undefined, 'continue');
+    m.over();
+    row('...one that lost it after the add is not merged, and the others are', '11 13 14|12', `${m.landed()}|${m.waiting()}`);
+    says('...line says why it waits', m.run(['line']).all, '#12', 'no passing review at its head');
+    // Lost it while the batch ran: asked again before the merge.
+    const g = lined(FOUR); g.set_('review-gate'); for (const n of [11, 12, 13, 14]) g.pass(n);
+    g.add(11, 12, 13, 14); g.tick(); g.pass(13, undefined, 'continue'); g.phase('done'); g.tick();
+    row('...nor one that lost it while it was tested', `${NOTHING}|11 12 13 14`, `${nothing(g)}|${g.waiting()}`);
+  },
+  async lineTwice() {
+    const m = lined(FOUR, DONE);
+    m.add(11, 12, 13, 14); m.phase('half');
+    const go = () => new Promise(done => { const c = spawn('bash', [`${root}/bin/fleet-batch`, 'tick'], { cwd: '/', env: m.tickEnv, stdio: 'ignore' }); c.on('exit', done); });
+    await Promise.all([go(), go(), go()]);
+    row('ticks at the same moment start one batch', '1|1', `${m.drafts().length}|${m.branches().split(' ').filter(Boolean).length}`);
+    const Line = await import(pathToFileURL(`${root}/lib/merge-line.mjs`));
+    m.phase('done');
+    const free = Line.take(m.dirs()[0], 'tick');
+    const t = m.tick();
+    row('a tick that finds another at the line leaves it alone, and ends well', `0|${NOTHING}`, `${t.rc}|${nothing(m)}`);
+    row('...an add does not wait for that tick', '0', m.add(11).rc);
+    free();
+    m.set(x => { x.kill = 'merge 11'; });
+    row('a tick killed between two merges', 'SIGKILL|11', `${m.tick().sig}|${m.landed()}`);
+    const e = m.tick();
+    row('...is finished by the next, with nothing merged twice', '11 12 13 14|11 12 13 14', `${m.merged()}|${m.landed()}`);
+    row('...and the one nobody wrote down has its record', 'merged 11, merged 12, merged 13, merged 14', what(e.recs));
+    row("...a lock whose number went to another program is not that program's", 'free', (() => {
+      const f = fs.readdirSync(m.dirs()[0]).find(x => x.startsWith('tick.lock.'));
+      fs.writeFileSync(`${m.dirs()[0]}/${f}`, JSON.stringify({ pid: process.pid, born: 'Thu Jan  1 00:00:00 2015' }));
+      const g = Line.take(m.dirs()[0], 'tick'); if (!g) return 'held'; g(); return 'free';
+    })());
+    const k = lined(FOUR, { gh: { phase: 'done', kill: 'create' } });
+    k.add(11, 12, 13, 14);
+    row('a tick killed as it opened the draft PR', 'SIGKILL', k.tick().sig);
+    k.over();
+    row('...and the next goes on with that one, and opens no second', '1|11 12 13 14', `${k.drafts().length}|${k.landed()}`);
+  },
+  lineOff() {
+    const m = lined(FOUR, DONE, { on: false });
+    const r = m.add(11, 12, 13, 14);
+    row('line, the setting off: add adds nothing', '1|0', `${r.rc}|${m.dirs().length}`);
+    says('...and says how to turn it on', r.all, 'fleet-project set -s cf-acme-api merge-line on');
+    m.set_('merge-line'); m.add(11, 12, 13, 14); m.unset('merge-line');
+    const n = m.calls('pr', 'view').length, t = m.tick();
+    row('...and tick does nothing, and asks nothing', `0||0|0|${NOTHING}`, `${t.rc}|${t.out}|${m.drafts().length}|${m.calls('pr', 'view').length - n}|${nothing(m)}`);
+    says('...line says that it is off', m.run(['line']).all, 'the merge line is off');
+    // Who may turn it on.
+    write(`${m.w}/home/.config/ghostfleet/projects`, `acme-api\t${m.repo}\twork\n`);
+    const wt = `${m.w}/api-fix`; m.git('worktree', 'add', '-q', '-b', 'api-fix', wt);
+    const fp = (cwd, ...a) => exec('bash', [`${root}/bin/fleet-project`, ...a], { cwd, env: m.env });
+    const no = fp(wt, 'set', 'acme-api', 'merge-line', 'on');
+    row('a session in a linked worktree does not turn it on', '2|no', `${no.rc}|${fs.existsSync(`${m.fleet}/cf-acme-api.merge-line`) ? 'yes' : 'no'}`);
+    const yes = fp(m.repo, 'set', 'acme-api', 'merge-line', 'on');
+    row('...the lead does', '0|yes', `${yes.rc}|${fs.existsSync(`${m.fleet}/cf-acme-api.merge-line`) ? 'yes' : 'no'}`);
+    fp(m.repo, 'set', 'acme-api', 'merge-line-size', '3');
+    row('...a number that is none is refused, and what was set stays', '1|3', `${fp(m.repo, 'set', 'acme-api', 'merge-line-size', 'many').rc}|${fs.readFileSync(`${m.fleet}/cf-acme-api.merge-line-size`, 'utf8').trim()}`);
+    says('...get shows it', fp(m.repo, 'get', 'acme-api').all, 'merge-line      on ', 'starts at 3, or after 30 minutes');
+  },
+  lineWho() {
+    const m = lined({ 11: { a: '1' }, 12: { b: '1' } }, DONE), wt = `${m.w}/api-fix`;
+    m.git('fetch', '-q', 'origin'); m.git('worktree', 'add', '-q', '-B', 'feat/11', wt, 'origin/feat/11');
+    const worker = { cwd: wt, env: { CLAUDE_FLEET_SLOT: 'api-fix' } };
+    const r = m.run(['add', 11], worker);
+    row('line, the gate off: a worker is refused', '1|0', `${r.rc}|${m.dirs().length}`);
+    says('...and told to hand it to the lead', r.all, 'this session is a worker', 'Hand it to the lead');
+    row('...also from the main checkout, by its project folder', '1|0', `${m.run(['add', 11], { env: { CLAUDE_FLEET_SLOT: 'api-fix', CLAUDE_PROJECT_DIR: wt } }).rc}|${m.dirs().length}`);
+    row('...and the lead is not', '0|12', `${m.add(12).rc}|${m.waiting()}`);
+    m.set_('review-gate'); m.pass(11); m.pass(12);
+    row('the gate on: a worker adds its own', '0|12 11', `${m.run(['add', 11], worker).rc}|${m.waiting()}`);
+    row("...and not another's, nor takes it out", '1 1|12 11', `${m.run(['add', 12], worker).rc} ${m.run(['out', 12], worker).rc}|${m.waiting()}`);
+    m.age(30); m.over();
+    row('...and what it added is merged, as the lead', '12 11', m.landed());
+  },
+  lineAlone() {
+    const own = (says_) => [{ name: 'test', run: 8001, says: says_ }];
+    const m = lined({ 11: { a: '1' } }, { pr: { 11: { own: own('') } } });
+    m.add(11); m.age(29); m.tick();
+    row('alone, before its time: it waits', NOTHING, nothing(m));
+    m.age(1); m.tick();
+    row('alone, its time up and a check still going: it waits', `${NOTHING}|11`, `${nothing(m)}|${m.waiting()}`);
+    m.set(x => { x.prs[11].own = own('SUCCESS'); });
+    const t = m.tick();
+    row('...green: merged at the head that was added, with no batch', 'merged 11|11|0', `${what(t.recs)}|${m.landed()}|${m.drafts().length}`);
+    const c = lined({ 11: { a: '1' } }, { gh: { required: [] } });
+    c.add(11); c.age(30); const r = c.tick();
+    row('one with no check at all waits', `0|${NOTHING}|11`, `${r.rc}|${nothing(c)}|${c.waiting()}`);
+    says('...and line says why', c.run(['line']).all, 'it has no check at all');
+    c.set(x => { x.prs[11].own = [{ name: 'lint', run: 8002, says: 'SUCCESS' }, { name: 'e2e', run: 8003, says: '' }]; }); c.tick();
+    row('...nothing required and one of its checks still going: it waits', NOTHING, nothing(c));
+    c.set(x => { x.prs[11].own[1].says = 'SUCCESS'; }); c.tick();
+    row('...all of them passed: merged', '11', c.landed());
+    const b = lined({ 11: { 'shared.txt': 'eleven\n' } }, { pr: { 11: { own: own('SUCCESS') } } });
+    b.add(11); b.git('checkout', '-q', '-B', 'tmp', 'origin/staging'); write(`${b.repo}/shared.txt`, 'two\n'); b.git('commit', '-qam', 'shared'); b.git('push', '-q', 'origin', 'tmp:staging'); b.git('checkout', '-q', 'staging');
+    b.age(30);
+    row('one that conflicts is returned', `returned 11|${NOTHING}`, `${what(b.tick().recs)}|${nothing(b)}`);
+    const f = lined({ 11: { a: '1' } }, { pr: { 11: { own: own('SUCCESS'), status: 'BLOCKED' } } });
+    f.add(11); f.age(30); f.tick();
+    row('one GitHub would block waits, and --admin is not reached for', `${NOTHING}|11`, `${nothing(f)}|${f.waiting()}`);
+  },
+  // Its own red, in a batch and alone: re-run once, then held against the base, as a batch's is.
+  lineOwnRed() {
+    const m = lined(FOUR, DONE);
+    m.add(11, 12, 13, 14);
+    m.own(12, 'FAILURE', 'pr-text');
+    const t = m.tick();
+    row("a check of its own that fails after the add: its failed jobs are re-run, and it is not in the batch", '|1|no', `${what(t.recs)}|${m.calls('run', 'rerun').length}|${(m.drafts()[0] || { body: '#12 at' }).body.includes('#12 at') ? 'yes' : 'no'}`);
+    const recs = m.over();
+    row('...still red after that, it is returned, and the others go in', 'merged 11, merged 13, merged 14, returned 12|11 13 14', `${what([...recs, ...m.tick().recs])}|${m.landed()}`);
+    const a = lined({ 11: { a: '1' } }, { ...DONE, base: ['broken.txt'] });
+    a.add(11); a.own(11, 'FAILURE'); a.age(30);
+    row('alone and red on what the base is red on: not returned', 'base-red -|11', `${what([a.tick(), a.tick(), a.tick()].flatMap(t => t.recs))}|${a.waiting()}`);
+  },
+  lineFork() {
+    const m = lined(FOUR, { ...DONE, pr: { 12: { fork: true } } });
+    says('line: one from a fork is told that it waits for a person', m.add(11, 12, 13, 14).all, '#12', 'comes from a fork', 'waits for a person');
+    const t = m.tick();
+    row('...it leaves the line for a person, and nothing of it is run', 'person 12|no', `${what(t.recs)}|${m.drafts().some(d => d.body.includes('#12 at')) ? 'yes' : 'no'}`);
+    m.age(30); m.over(); m.tick();
+    row('...nor fetched, nor merged, while the others go in', '11 13 14|0', `${m.landed()}|${exec('git', ['-C', `${m.dirs()[0]}/clone`, 'cat-file', '-e', m.gh().prs[12].last]).rc === 0 ? 1 : 0}`);
+    says('...line lists it', m.run(['line']).all, 'waiting for a person:', '#12 comes from a fork');
+  },
+  lineClash() {
+    const m = lined({ 11: { 'left.txt': '1' }, 12: { 'right.txt': '1' } }, DONE);
+    m.add(11, 12); m.age(30);
+    const recs = m.over();
+    row('line: two that fail only together are both returned', `returned 11, returned 12|${NOTHING}`, `${what(recs)}|${nothing(m)}`);
+    row('...each told about the other', '12 11', recs.map(r => r.with?.join()).join(' '));
+    m.git('fetch', '-q', 'origin'); m.push('feat/12', 'bad-12');
+    m.add(11, 12); m.age(30);
+    row('...a later red of one of them is its first', 'returned 12', what(m.over()));
+  },
+  lineClashFar() {
+    const m = lined({ 11: { a: '1' }, 12: { 'left.txt': '1' }, 13: { 'right.txt': '1' }, 14: { d: '1' } }, DONE);
+    m.add(11, 12, 13, 14);
+    const recs = m.over(20);
+    row('line: two that clash from different halves are found, and no other is returned', 'returned 12, returned 13', what(recs));
+    m.age(30); m.over();
+    row('...and the others go in', '11 14', m.landed());
+  },
+  lineBlind() {
+    const m = lined(FOUR);
+    m.add(11, 12, 13, 14);
+    const H = `${m.w}/hooks`; write(`${H}/pre-push`, `#!/bin/sh\necho ran >> "${m.w}/pushed"\n`, 0o755); m.git('config', 'core.hooksPath', H);
+    fs.chmodSync(m.repo, 0o000);
+    try {
+      const shut = exec('ls', [m.repo]).rc !== 0;
+      m.tick(); m.phase('done'); m.over();
+      row("line, the project's folder unreadable: four still end merged", 'yes|11 12 13 14', `${shut || process.getuid() === 0 ? 'yes' : 'no'}|${m.landed()}`);
+    } finally { fs.chmodSync(m.repo, 0o755); }
+    row('...and no hook of the checkout ran', 'no', fs.existsSync(`${m.w}/pushed`) ? 'yes' : 'no');
+  },
+  lineOut() {
+    const m = lined(FOUR);
+    m.add(11, 12, 13, 14); m.tick();
+    const o = m.run(['out', 12]);
+    row('out takes one out', '0|11 13 14', `${o.rc}|${m.waiting()}`);
+    m.phase('done'); m.tick();
+    row('...while it is tested: nothing is merged on that run', NOTHING, nothing(m));
+    m.age(30); m.over();
+    row('...and the others go in without it', '11 13 14', m.landed());
+    row('...one that is not there is said', '1', m.run(['out', 12]).rc);
+    const s = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' } }, { gh: { phase: 'done', stranger: 11 } });
+    s.add(11, 12, 13, 14); s.over();
+    row("line: somebody else's commit between two merges: the rest is tested again, then merged", '11 12 13 14|2', `${s.landed()}|${Object.keys(s.gh().runs).length}`);
+  },
+
   // ── the dry run ───────────────────────────────────────────────────────────
   plan() {
     const m = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' }, 15: { e: '1' }, 16: { 'shared.txt': 'sixteen\n' }, 17: { a: 'seventeen' }, 18: { f: '1' } },
@@ -561,6 +872,7 @@ const scenarios = {
     const J = await import(pathToFileURL(`${root}/lib/jarvis.mjs`));
     const j = (c) => J.bashSpec(c, null).action;
     row("Jarvis asks the owner before a batch, as before a merge", 'confirm confirm ok', `${j('fleet-batch 11 12 --go')} ${j('fleet-batch step 20260101-ab12')} ${j('fleet-batch 11 12')}`);
+    row('...and before the merge line, which asks nobody again', 'confirm confirm ok', `${j('fleet-batch add 11')} ${j('fleet-batch tick')} ${j('fleet-batch line')}`);
   },
 
   // ── it cleans up only what it made ────────────────────────────────────────

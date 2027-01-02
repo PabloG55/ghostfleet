@@ -415,6 +415,7 @@ changes_a_boundary() {                 # the Bash command on stdin writes a boun
     -e '(^|[[:space:];&|(])(rm|mv|cp|tee|touch|ln|truncate|unlink|sed|perl)[[:space:]][^|;&]*cf-[[:alnum:]._-]*\.(rules|role|role-[[:alnum:]]+)([^[:alnum:]_-]|$)' \
     -e '>[[:space:]]*[^[:space:]|;&]*cf-[[:alnum:]._-]*\.(rules|role|role-[[:alnum:]]+)([^[:alnum:]_-]|$)' \
     -e '\.(workers-merge|agents-approve|review-gate)(-off)?([^[:alnum:]_-]|$)' \
+    -e '\.merge-line(-size|-minutes)?([^[:alnum:]_.-]|$)' \
     -e '\.reviews(/|[^[:alnum:]_-]|$)'
 }
 # THE REVIEW GATE IS LIFTED by nobody in a session — the lead included, since it binds the
@@ -618,7 +619,7 @@ if [ "$MERGE" = 1 ]; then
     { echo "ghostfleet: a worker does not change its own boundaries."
       echo "  \"workers can merge\", \"agents can approve tool calls\" and \"review gate\" are set by the lead"
       echo "  (from the main checkout) or a human (the grid's , page) — never by a session in a linked"
-      echo "  worktree, which is the session they bound. So are the project's standing rules and role"
+      echo "  worktree, which is the session they bound. So are the merge line, the standing rules and role"
       echo "  texts (fleet-project rules / role) and the role a session was spawned in: read them freely,"
       echo "  change them never. Ask the lead if your task needs one."; } >&2
     exit 2

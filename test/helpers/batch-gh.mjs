@@ -72,7 +72,7 @@ const ownRows = (p) => (p.own || []).map(o => ({ __typename: 'CheckRun', name: o
   detailsUrl: `https://github.com/${W.repo}/actions/runs/${o.run}/job/1`, startedAt: o.says ? at(o.run % 50) : '0001-01-01T00:00:00Z', completedAt: o.says ? at(o.run % 50 + 1) : '0001-01-01T00:00:00Z' }));
 function runsOf(sha) {
   const p = Object.values(W.prs).find(x => x.last === sha && !x.draft);
-  return p ? (p.own || []).map(o => ({ databaseId: o.run, attempt: 1, event: 'pull_request', headSha: sha, name: o.name, workflowName: o.name, status: o.says ? 'completed' : 'queued', conclusion: o.says.toLowerCase() })) : W.phase === 'queued' ? [] : [runRow(sha)];
+  return p ? (p.own || []).map(o => ({ databaseId: o.run, attempt: Object.values(W.runs).find(r => r.id === o.run)?.attempt || 1, event: 'pull_request', headSha: sha, name: o.name, workflowName: o.name, status: o.says ? 'completed' : 'queued', conclusion: o.says.toLowerCase() })) : W.phase === 'queued' ? [] : [runRow(sha)];
 }
 function runRow(sha) {
   const r = runOf(sha);
@@ -87,7 +87,7 @@ function view(p) {
   if (head !== p.last) { p.last = head; git(['update-ref', `refs/pull/${p.number}/head`, head]); save(); }
   const can = p.state === 'OPEN' ? squashed(p, head).ok : null;
   return { number: p.number, url: `https://github.com/${W.repo}/pull/${p.number}`, state: p.state, isDraft: !!p.draft, title: p.title, body: p.body,
-    baseRefName: p.base, headRefName: p.head, headRefOid: head, isCrossRepository: false,
+    baseRefName: p.base, headRefName: p.head, headRefOid: head, isCrossRepository: !!p.fork,
     mergeable: can === null ? 'UNKNOWN' : can ? 'MERGEABLE' : 'CONFLICTING',
     mergeStateStatus: can === null ? 'UNKNOWN' : !can ? 'DIRTY' : p.status || 'CLEAN',
     mergeCommit: p.merged ? { oid: p.merged } : null, statusCheckRollup: p.draft ? rollup(head) : ownRows(p) };

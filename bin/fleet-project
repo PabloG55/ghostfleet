@@ -9,6 +9,8 @@
 # fleet-project set <name | -s SOCK> context-window <300k|off|default>
 # fleet-project set <name | -s SOCK> rotate-at <20c,7d,100mb|off|default>
 # fleet-project set <name | -s SOCK> rotate-auto <on|off>
+# fleet-project set <name | -s SOCK> merge-line <on|off>
+# fleet-project set <name | -s SOCK> merge-line-<size|minutes> <number|default>
 # fleet-project set <name | -s SOCK> model-<verify|ci|docs|video|build> <model|default>
 # fleet-project set <name | -s SOCK> model <model|default>
 # fleet-project set <name | -s SOCK> pair <share|hide|default>
@@ -57,6 +59,10 @@
 #           set <name> rotate-auto <on|off> — rotate without asking once the line is crossed,
 #           still only between turns. Off by default: a rotation ends the conversation the
 #           person is in, and when is theirs to say.
+#           set <name> merge-line <on|off> — reviewed PRs wait in a line and go in together
+#           (fleet-batch add, line, tick; docs/ORCHESTRATION.md). Off by default. merge-line-size
+#           is how many start a batch (4), merge-line-minutes how long the oldest waits for
+#           company (30). A lead or a person sets these, never a session in a linked worktree.
 #           set <name> model-<kind> <model|default> — the model `fleet-spawn --kind <kind>`
 #           starts a worker on (lib/model-kind.sh). Unset, a kind gets the account default,
 #           exactly as a spawn without --kind does; an explicit --model always wins.
@@ -514,6 +520,8 @@ case "$cmd" in
       IFS=$'\t' read -r rot rotmode < <(node "$BIN_DIR/../lib/rotate.mjs" config --dir "$DIR" --sock "$SOCK" 2>/dev/null)
       printf '%-15s %s\n' rotate-at "${rot:-?} — a rotation is offered to master past it (fleet-rotate)"
       printf '%-15s %s\n' rotate-auto "$([ "${rotmode:-}" = auto ] && echo on || echo off)"
+      IFS=$'\x1f' read -r ml mls mlm < <(node "$BIN_DIR/../lib/merge-line.mjs" config "$DIR" "$SOCK" 2>/dev/null)
+      printf '%-15s %-4s  (%s)\n' merge-line "${ml:-?}" "reviewed PRs wait in a line: a batch starts at ${mls:-?}, or after ${mlm:-?} minutes; fleet-batch line"
       printf '%-15s %s\n' know "$(know_label)"
       . "$BIN_DIR/../lib/roles.sh"
       _rn="$(rules_count "$DIR" "$SOCK")"; _ro=""
@@ -641,6 +649,33 @@ case "$cmd" in
       echo "fleet-project: '$NAME' master rotation: past ${rot:-?}, $([ "${rotmode:-}" = auto ] && echo 'rotated by itself between turns' || echo 'offered, never done without a yes') — read at its next Stop"
       exit 0
     fi
+    # THE MERGE LINE (lib/merge-line.mjs): whether reviewed PRs wait in a line and go in together,
+    # and when a batch of them starts. Project-wide: a line belongs to a repository and its base.
+    # A worker's PRs are what goes through it, so a worker does not set it. hooks/fleet-guard.sh says
+    # so in front of the tool; asked here too, for a session whose CLI has no such hook.
+    case "$B" in merge-line|merge-line-size|merge-line-minutes)
+      [ -z "$SESS" ] || { echo "fleet-project: $B is set for the whole project, not --session" >&2; exit 1; }
+      if [ -n "${CLAUDECODE:-}${CLAUDE_FLEET_SLOT:-}" ] && { is_linked "$PWD" || is_linked "${CLAUDE_PROJECT_DIR:-}"; }; then
+        echo "fleet-project: a lead or a person sets $B, never a session in a linked worktree. Ask the lead" >&2; exit 2
+      fi
+      mkdir -p "$DIR" 2>/dev/null
+      if [ "$B" = merge-line ]; then
+        case "$V" in
+          on)          : > "$DIR/$SOCK.merge-line" ;;
+          off|default) rm -f "$DIR/$SOCK.merge-line" ;;
+          *) echo "fleet-project: merge-line takes on or off" >&2; exit 1 ;;
+        esac
+      elif [ "$V" = default ]; then
+        rm -f "$DIR/$SOCK.$B"
+      elif node "$BIN_DIR/../lib/merge-line.mjs" valid "${B#merge-line-}" "$V" 2>/dev/null; then
+        printf '%s\n' "$V" > "$DIR/$SOCK.$B"
+      else
+        echo "fleet-project: $B takes a whole number ($([ "$B" = merge-line-size ] && echo '1 to 99 pull requests' || echo '0 to 1440 minutes')), or default" >&2; exit 1
+      fi
+      IFS=$'\x1f' read -r ml mls mlm < <(node "$BIN_DIR/../lib/merge-line.mjs" config "$DIR" "$SOCK" 2>/dev/null)
+      echo "fleet-project: '$NAME' merge line: ${ml:-?}, a batch starts at ${mls:-?} or after ${mlm:-?} minutes, from the next fleet-batch tick"
+      exit 0 ;;
+    esac
     # THE MODEL FOR A KIND OF TASK (lib/model-kind.sh): what `fleet-spawn --kind <kind>` starts
     # a worker on. Project-wide, like the ceiling, and it changes no running session — a worker
     # takes its model when it is spawned. `default` drops the entry, so that kind goes back to
@@ -705,7 +740,7 @@ case "$cmd" in
       exit 0 ;;
     esac
     case " $BOUNDARY_SETTINGS " in *" $B "*) ;; *)
-      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  set <name|-s sock> rotate-auto <on|off>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
+      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  set <name|-s sock> rotate-auto <on|off>  |  set <name|-s sock> merge-line <on|off>  |  set <name|-s sock> merge-line-<size|minutes> <number|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
     mkdir -p "$DIR" 2>/dev/null
     if [ -n "$SESS" ]; then
       m="$DIR/$SOCK.$SESS.$B"
@@ -869,6 +904,7 @@ case "$cmd" in
     echo "  fleet-project set <name|-s sock> review-<model|level|stalled|rounds> <value|default>" >&2
     echo "  fleet-project set <name|-s sock> context-window <300k|off|default>" >&2
     echo "  fleet-project set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  rotate-auto <on|off>" >&2
+    echo "  fleet-project set <name|-s sock> merge-line <on|off>  |  merge-line-<size|minutes> <number|default>" >&2
     echo "  fleet-project set <name|-s sock> model-<verify|ci|docs|video|build> <model|default>" >&2
     echo "  fleet-project set <name|-s sock> model <model|default>" >&2
     echo "  fleet-project set <name|-s sock> know <include|private|sealed|exclude|default>" >&2
