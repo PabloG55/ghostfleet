@@ -123,7 +123,7 @@ const quote = (u, alt) => {
     <label>Phone <input name="phone" id="phone" type="tel"></label><label>Start date <input name="start" id="date" placeholder="mm/dd/yyyy"></label>
     <fieldset><legend>Do you own the building?</legend>
       <div class="row"><label style="${OVER}"><input type="radio" name="own" value="yes" style="position:absolute;left:100px;top:6px;margin:0"><span style="${OVER}">Yes, I own it</span></label></div>
-      <div class="row"><label style="${FACE};position:relative"><input type="radio" name="own" value="no" style="${HIDE.zero}">No, I rent</label></div></fieldset>
+      <div class="row"><label style="${FACE};position:relative"><input type="radio" name="own" value="no" style="${HIDE.zero}">No, a landlord does</label></div></fieldset>
     <button>Get my quote</button></form><div id="after">${all.slice(half).join('')}</div>
     <script>${MASK}
       keysOnly(document.getElementById('date'), 8, asDate);

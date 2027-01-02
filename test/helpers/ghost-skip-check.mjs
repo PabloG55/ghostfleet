@@ -265,8 +265,8 @@ try {
     'Purchase orders', 'Pay period', 'Net pay', 'Checkout date', 'Pedir ayuda'].filter(n => press(click(n), false) !== 'allow' || press(click(n), true) !== 'allow'));
   // IN BOTH PLACES OR IN NEITHER. Every word written in the guard's own source is asked of each, so one that is added to what the
   // screen reads alone, or the browser alone, is found here with nobody having to name it. What may differ is said by name.
-  const WORDS = [...new Set(fs.readFileSync(path.join(SRC, 'lib/ghost-guard.mjs'), 'utf8').match(/[a-z]{2,}/g))];
-  const TWO = { scr: (n) => press(click(n), true) === 'asks pay' || isPay(press(click(n), true)), off: (n) => isPay(web2(at2({ name: n }), false)), on: (n) => isPay(web2(at2({ name: n }), true)) };
+  const WORDS = [...new Set(fs.readFileSync(path.join(SRC, 'lib/ghost-guard.mjs'), 'utf8').replace(/\\[bBsSdDwW]/g, ' ').match(/[a-z]{2,}/g))];
+  const TWO = { scr: (n) => press(click(n), true) === 'asks pay' || isPay(press(click(n), true)), read: (n) => GG.screenPays(n), off: (n) => isPay(web2(at2({ name: n }), false)), on: (n) => isPay(web2(at2({ name: n }), true)) };
   is('no word is held as paying in one of the two places only: not one in the guard\'s source, alone or before "now"', [true, []], [WORDS.length > 2000,
     WORDS.flatMap(w => [w, `${w} now`]).filter(n => new Set(Object.values(TWO).map(f => f(n))).size > 1)]);
   is('...and neither is a whole name of the list', [], [...ALL, ...TODAY.filter(n => !/history|por pagar/.test(n))].filter(n => new Set(Object.values(TWO).map(f => f(n))).size > 1));
