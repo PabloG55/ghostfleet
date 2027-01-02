@@ -68,6 +68,9 @@ try {
   // What rang since the last look, once `n` are there and it has been quiet.
   const rang = async (n = 1, settle = 1500, ms = 9000) => { await until(() => desktop.got().length >= seen + n, ms); await sleep(settle); const g = desktop.got().slice(seen); seen += g.length; return g.map(say); };
   const none = (ms = 3500) => rang(0, ms);
+  // Long enough for what this machine finds at its first look after a restart, and shown red at that length. NOT
+  // for what a paired machine has to be asked for again: it is asked every three seconds.
+  const LOOKED = 2500;
   const restart = async (h, between = () => {}) => { await h.stop(); await between(); await h.start(); };
   const tune = (more) => { const c = JSON.parse(read(A.config)); Object.assign(c.push, more); put(A.config, JSON.stringify(c)); };
   is('control: nothing rings for what was there before', [], await none(2500));
@@ -85,23 +88,28 @@ try {
   const login = 'ab'.repeat(16); put(path.join(A.fleet, 'logins', `${login}.json`), JSON.stringify({ id: login, sock: 'cf-acme-api', session: 'api-3', kind: 'loopback', server: 'acme-mcp', provider: 'example.com', created: Date.now(), expires: Date.now() + 30 * DAY * 1000, port: 9, path: '/cb', state: 'x' }));
   await until(() => desktop.got().slice(seen).reduce((n, p) => n + p.n, 0) >= 9, 20000);
   is('control: two sign-ins on panes, one to a server, two secrets, two held acts, a crashed ghost and one signed out ring', 9, desktop.got().slice(seen).reduce((n, p) => n + p.n, 0));
-  await none(2500); await restart(A); const r1 = await none(); await restart(A);
-  is('...and none of them again after a restart, nor after another', [[], []], [r1, await none()]);
-  await restart(B, () => sleep(3000));
-  is('...nor when the paired machine was away', [], await none(12000));
+  await none(2500); await restart(A); const r1 = await none(LOOKED); await restart(A);
+  is('...and none of them again after a restart, nor after another', [[], []], [r1, await none(LOOKED)]);
+  // What a ghost learned is put in here, so that one restart of the paired machine, which is asked again only
+  // after ten seconds, says of it and of all the rest that nothing rings twice.
+  await restart(A, () => { learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); });
+  is('what a ghost here learned and what one there did, told while fleet-serve was away', ['2 answer: amber-otter swift-wren'], await rang());
+  await restart(A); const l1 = await none(LOOKED); await restart(B, () => sleep(1500));
+  is('...once, whichever of the two starts again, and none of the others again when the paired machine was away', { 'after a restart here': [], 'after the paired machine was away': [] }, { 'after a restart here': l1, 'after the paired machine was away': await none(12000) });
   await later(50); rec(A, 'acme-api', 'api-2', 'need-you'); rec(B, 'toolbox', 'w-1', 'need-you'); await sleep(2500); await restart(A);
-  is('...nor a session whose record was written again while it waited', [], await none());
-  await restart(A, () => { remind(); }); is("...nor for Claude's reminder a minute into the same dialog, here or on the paired machine", [], await none());
+  is('...nor a session whose record was written again while it waited', [], await none(LOOKED));
+  await restart(A, () => { remind(); }); is("...nor for Claude's reminder a minute into the same dialog, here or on the paired machine", [], await none(LOOKED));
 
   // ── an install, with him at the desk ──────────────────────────────────────
   desk(true); await later(6);
-  await restart(A, () => rec(A, 'acme-api', 'api-4', 'need-you')); const at = await none();
+  await restart(A, () => rec(A, 'acme-api', 'api-4', 'need-you')); const at = await none(LOOKED);
   desk(false); await later(6);
   is('three sessions wait that he was told about, a fourth begins to while fleet-serve is away and he is at the desk: when he leaves that one rings', [[], ['1 needs-you: api-4']], [at, await rang()]);
   await later(60); is('...once', [], await none());
-  desk(true); await later(6); for (const k of [5, 6]) rec(A, 'acme-api', `api-${k}`, 'need-you'); rec(A, 'acme-api', 'api-10', 'ready'); rec(B, 'toolbox', 'w-2', 'need-you'); const held = await none();
+  desk(true); await later(6); for (const k of [5, 6]) rec(A, 'acme-api', `api-${k}`, 'need-you'); rec(A, 'acme-api', 'api-10', 'ready'); rec(B, 'toolbox', 'w-2', 'need-you'); learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); const held = await none();
   await restart(A, () => rec(A, 'acme-api', 'api-6', 'working')); await sleep(2500); desk(false); await later(6);
-  is('what the desk held before the restart rings when he leaves, an answer too, and what he answered there meanwhile does not', [[], ['3 mixed: api-10 api-5 w-2']], [held, await rang()]);
+  //   A push names four of them. The fifth, what the other machine's ghost learned, is in the number.
+  is('what the desk held before the restart rings when he leaves, an answer and what a ghost learned too, and what he answered there meanwhile does not', { 'at the desk': [], 'when he leaves': ['5 mixed: api-10 api-5 swift-wren w-2'] }, { 'at the desk': held, 'when he leaves': await rang() });
 
   // ── what the last look had not seen ───────────────────────────────────────
   await later(120);
@@ -117,15 +125,6 @@ try {
   //   This one runs on, and asks every three seconds: that the other gave no answer is all that makes it a gap.
   await later(20); await restart(B, async () => { for (const n of ['new-3', 'w-1']) rec(B, 'toolbox', n, 'need-you'); await sleep(5000); });
   is('a session that began on the paired machine while that one was away, and one there that was answered and waits for another thing', ['2 needs-you: new-3 w-1'], await rang(1, 1500, 16000));
-
-  // ── what a ghost learned ──────────────────────────────────────────────────
-  await restart(A, () => { learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); });
-  is('what a ghost here learned and what one there did, told while fleet-serve was away', ['2 answer: amber-otter swift-wren'], await rang());
-  await restart(A); const l1 = await none(); await restart(B);
-  is('...once, whichever of the two starts again', [[], []], [l1, await none(12000)]);
-  desk(true); await later(6); learned(A, 'swift-wren', SECRET); learned(B, 'amber-otter', SECRET); const l2 = await none();
-  await restart(A); await sleep(2500); desk(false); await later(6);
-  is('...and what the desk held of it before a restart rings when he leaves', [[], ['2 answer: amber-otter swift-wren']], [l2, await rang()]);
 
   // ── a short gap and a long one ────────────────────────────────────────────
   await restart(A, () => { rec(A, 'acme-api', 'api-7', 'ready'); rec(B, 'toolbox', 'w-7', 'ready'); fs.appendFileSync(lost, 'x\n'); fs.appendFileSync(notice, `${JSON.stringify({ event: 'switched', profile: 'work', from: 'a', to: 'b' })}\n`); });

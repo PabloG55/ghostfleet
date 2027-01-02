@@ -33120,7 +33120,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   PZ="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/push-restart-live-check.mjs" > "$PZ/out" 2> "$PZ/err"
   is "push-restart-live-check ran"    "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PZ/out")" -ge 47 ] && echo yes || echo "no: $(wc -l < "$PZ/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PZ/err") $(tail -3 "$PZ/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PZ/out")" -ge 45 ] && echo yes || echo "no: $(wc -l < "$PZ/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PZ/err") $(tail -3 "$PZ/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PZ/out"
