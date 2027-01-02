@@ -180,6 +180,9 @@ AGENT_MIN_RUN="${CLAUDE_FLEET_MIN_RUN:-5}"
 # record a session restarted onto sonnet would read as still on opus until it next answered.
 # The epoch is what tells the two apart (bin/fleet-model's current_model).
 #   No socket or no slot: not a fleet session, nothing to resolve and nowhere to record it.
+#   THE THINKING LEVEL is resolved beside it, from the files beside the model's, and handed over as
+# CLAUDE_FLEET_EFFORT, which claude-here turns into `--effort`. Only ever from the files: no launch
+# passes one, so a level already in the environment is somebody else's and is dropped.
 _ah_lib=""
 claude_model() {
   [ -n "${CLAUDE_FLEET_SOCK:-}" ] && [ -n "$SLOT" ] || return 0
@@ -189,13 +192,16 @@ claude_model() {
     _ah_lib="$(cd "$(dirname "$_ah_lib")/../lib" 2>/dev/null && pwd)"
   fi
   [ -f "$_ah_lib/session-model.sh" ] || return 0
-  local res m src
+  local res m src e
   res="$( . "$_ah_lib/session-model.sh"; session_model_resolve "$MARK_DIR" "$CLAUDE_FLEET_SOCK" "$SLOT" "${CLAUDE_FLEET_MODEL:-}" )"
   # Split by expansion, never `IFS=$'\t' read`: a tab is IFS-whitespace, so the EMPTY model
   # of a profile default collapsed and the source word landed in the model field — measured,
   # a session with nothing set launched as `claude --model profile`.
   m="${res%%$'\t'*}"; src="${res#*$'\t'}"
   if [ -n "$m" ]; then export CLAUDE_FLEET_MODEL="$m"; else unset CLAUDE_FLEET_MODEL; fi
+  e="$( . "$_ah_lib/session-model.sh"; session_effort_resolve "$MARK_DIR" "$CLAUDE_FLEET_SOCK" "$SLOT" )"
+  e="${e%%$'\t'*}"
+  if [ -n "$e" ]; then export CLAUDE_FLEET_EFFORT="$e"; else unset CLAUDE_FLEET_EFFORT; fi
   # The server this pane is IN ($TMUX), not -L: a stale CLAUDE_FLEET_SOCK would name another
   # fleet's server, where the same %N is somebody else's pane.
   [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] && tmux set-environment -t "$TMUX_PANE" \

@@ -499,6 +499,8 @@ the screen lives. `fleet-shots verdict <run>` still reads the verdict in a termi
   build` for the code. Say which in every spawn. A running session moves with `fleet-model`:
   down for lists, lookups and formatting, up for graded, sworn or high-stakes reasoning, and
   you say which model and why.
+- **Start a worker on the normal thinking level.** Give `--effort high` (MCP: `effort`) for money, sign-in, security, a bug nobody can explain or the design of something big, and `xhigh` only when high was not enough.
+- **Never send `/effort` to a session**, because it changes the default for all of them.
 - **Waiting on CI is one background watch, then end the turn.** Never a sleep or `until`
   loop, and never a new watch armed on each wake: every wake re-reads the whole context. On
   one fleet, workers ran 2,785 polling commands, and 25% of the spend was in turns woken by

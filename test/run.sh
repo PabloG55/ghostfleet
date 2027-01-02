@@ -20449,6 +20449,195 @@ fi
 _smr="${TMPDIR:-/tmp}"; _smr="${_smr%/}"; [ -n "$_smr" ] || _smr=/tmp
 case "$SMD" in "$_smr"/?*|/tmp/?*) rm -rf "${SMD:?}" ;; esac
 
+# ── 4c4c. a session's own THINKING LEVEL (--effort; lib/session-model.sh) ──────
+# Claude Code reads its level from the profile's settings.json, one value for every session, and
+# `/effort` in a session rewrites that value for all of them. So the fleet passes `--effort` itself.
+# Asserted on the ARGUMENTS CLAUDE RECEIVED, from a stub claude on PATH, through the real spawn,
+# reopen and project start. And after every start: the settings file byte for byte as it was, and no
+# CLAUDE_CODE_EFFORT_LEVEL, which would beat a level the person picks in the session.
+group "a session starts at its own thinking level (--effort)"
+EF="$(mktemp -d)" && EF="$(cd "${EF:?}" && pwd -P)"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  EFC="$EF/home/.claude"; EFF="$EFC/fleet"
+  mkdir -p "$EF/bin" "$EF/out" "$EF/home/.config/ghostfleet" "$EFF" "$EF/p/acme-api"
+  printf 'acme-api\t%s\twork\n' "$EF/p" > "$EF/home/.config/ghostfleet/projects"
+  printf '{\n\t"effortLevel": "low",\n\t"theme": "dark"\n}\n' > "$EFC/settings.json"
+  cp "$EFC/settings.json" "$EF/settings.before"
+  git init -q -b main "$EF/p/acme-api" 2>/dev/null
+  git -C "$EF/p/acme-api" config user.email t@t; git -C "$EF/p/acme-api" config user.name t
+  : > "$EF/p/acme-api/f"; git -C "$EF/p/acme-api" add f; git -C "$EF/p/acme-api" commit -qm init 2>/dev/null
+  cat > "$EF/bin/claude" <<'STUB'
+#!/bin/sh
+# claude-here asks `claude agents --json` before a resume; that is a probe, not the launch
+[ "${1:-}" = agents ] && { echo '[]'; exit 0; }
+o="$EF_OUT/$CLAUDE_FLEET_SLOT"
+printf '%s' "${CLAUDE_CODE_EFFORT_LEVEL-unset}" > "$o.env"
+for a in "$@"; do printf '%s\n' "$a"; done > "$o.tmp"
+mv "$o.tmp" "$o"
+echo "  ctx:3%  auto mode on"
+exec sleep 60
+STUB
+  chmod +x "$EF/bin/claude"
+  efenv() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_MODEL -u CLAUDE_FLEET_AGENT -u CLAUDE_FLEET_SLOT \
+      -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_SCOPE -u CLAUDE_FLEET_ROOT -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH \
+      -u CLAUDE_FLEET_EFFORT -u CLAUDE_CODE_EFFORT_LEVEL -u CLAUDE_FLEET_SOCK_FORCE -u CLAUDE_FLEET_WORKTREE_DIR \
+      HOME="$EF/home" EF_OUT="$EF/out" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_DIR="$EFF" CLAUDE_CONFIG_DIR="$EFC" \
+      CLAUDE_FLEET_EXPERIMENTAL_DIR="$EF/xdir" CLAUDE_FLEET_SLOTS="$EF/slots" PATH="$EF/bin:$ROOT/bin:$PATH" "$@"; }
+  # every level the last start of <slot> was handed, in either spelling: "high", "high high", "none"
+  eflv() {
+    local i
+    for i in $(seq 1 100); do [ -f "$EF/out/$1" ] && break; sleep 0.1; done
+    [ -f "$EF/out/$1" ] || { echo "no launch"; return; }
+    awk 'p == "--effort" { l = l " " $0 } /^--effort=/ { l = l " " substr($0, 10) } { p = $0 }
+         END { sub(/^ /, "", l); print (l == "" ? "none" : l) }' "$EF/out/$1"
+  }
+  # efrow <name> <wanted level> <slot>: the level, then what a start must leave alone
+  efrow() {
+    is "$1" "$2" "$(eflv "$3")"
+    is "...and no variable, and the settings as they were" "unset same" \
+       "$(cat "$EF/out/$3.env" 2>/dev/null) $(cmp -s "$EFC/settings.json" "$EF/settings.before" && echo same || echo CHANGED)"
+  }
+  efspawn() { ( cd "$EF/p/acme-api" && efenv "$ROOT/bin/fleet-spawn" "$1" --new "${@:2}" ) > "$EF/spawn.out" 2>&1; EFRC=$?; }
+  # efkill <slot>: gone without a fleet-stop, its markers left where they were
+  efkill() { tmux -L cf-acme-api kill-session -t "=$1" 2>/dev/null; rm -f "${EF:?}/out/${1:?}"; }
+  # efstart <slot> [args for claude]: a NEW tmux session running agent-here, as a wake builds one
+  efstart() {
+    local slot="$1"; shift
+    efkill "$slot"
+    efenv tmux -L cf-acme-api new-session -d -s "$slot" -c "$EF/p/acme-api" \
+      -e CLAUDE_FLEET_SOCK=cf-acme-api -e CLAUDE_FLEET_DIR="$EFF" -e CLAUDE_CONFIG_DIR="$EFC" -e CLAUDE_FLEET_FRESH=1 \
+      "exec agent-here \"$slot\"${*:+ -- $*}" 2>/dev/null
+  }
+  efmaster() { efkill master; efenv "$ROOT/bin/fleet-project" start acme-api >/dev/null 2>&1; }
+  effp() { efenv "$ROOT/bin/fleet-project" "$@" 2>&1; }
+  efpin() { cat "$EFF/cf-acme-api.$1.effort" 2>/dev/null || echo none; }
+  # what a refused spawn of <name> left behind: a worktree, a branch, a session, a marker
+  efleft() {
+    printf '%s %s %s %s' "$([ -e "$EF/p/$1" ] && echo worktree || echo -)" \
+      "$(git -C "$EF/p/acme-api" show-ref -q --verify "refs/heads/$1" && echo branch || echo -)" \
+      "$(tmux -L cf-acme-api has-session -t "=$1" 2>/dev/null && echo session || echo -)" \
+      "$([ -e "$EFF/cf-acme-api.$1.effort" ] && echo marker || echo -)"
+  }
+
+  # ── the session's own ──
+  efspawn plain
+  efrow "a worker with nothing set gets no --effort"            "none" plain
+  efspawn hard --effort high
+  efrow "a worker spawned with --effort high gets it, once"     "high" hard
+  # Its conversation on disk and its record, then the pane gone: what a crash leaves a --reopen.
+  EFID=44444444-3333-4444-5555-666666666666
+  EFPD="$EFC/projects/$(printf '%s' "$EF/p/hard" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$EFPD"
+  printf '{"type":"user","message":{"role":"user","content":"hi"}}\n' > "$EFPD/$EFID.jsonl"
+  jq -nc --arg id "$EFID" --arg d "$EF/p/hard" --arg t "$EFPD/$EFID.jsonl" --argjson ts "$(date +%s)" \
+    '{session_id:$id,slot:"hard",sock:"cf-acme-api",cwd:$d,ts:$ts,status:"ready",transcript:$t}' > "$EFF/$EFID.json"
+  efkill hard
+  efenv "$ROOT/bin/fleet-restart" -s cf-acme-api --reopen hard > "$EF/reopen.out" 2>&1
+  efrow "...and again when it is reopened"                      "high" hard
+  is "...which resumed its own conversation"                    "1" "$(grep -cx -- "$EFID" "$EF/out/hard" 2>/dev/null || true)"
+
+  # ── a caller's own --effort: once, and ours not beside it ──
+  efstart hard --effort low
+  efrow "a caller's own --effort wins over the session's"       "low" hard
+  efstart hard --effort=low
+  efrow "...in the other spelling too"                          "low" hard
+
+  # ── the project's and the profile's ──
+  effp set acme-api effort medium >/dev/null
+  efspawn mid
+  efrow "a project's effort reaches a worker"                   "medium" mid
+  efstart hard
+  efrow "...and a worker's own beats it"                        "high" hard
+  efmaster
+  efrow "a master does not take the project's effort"           "none" master
+  effp set --profile work master-effort low >/dev/null
+  efmaster
+  efrow "a master gets the profile's master-effort"             "low" master
+  is "...and get says it is the profile's"                      "1" "$(grep -cE '^master-effort +low +\(from profile' <<< "$(effp get acme-api)" || true)"
+  effp set acme-api master-effort xhigh >/dev/null
+  efmaster
+  efrow "a project's master-effort wins over the profile's"     "xhigh" master
+  is "...and get shows both, each from the project"             "2" "$(grep -cE '^(effort +medium|master-effort +xhigh) +\(from project' <<< "$(effp get acme-api)" || true)"
+
+  # ── a file that holds no level: passed over with a warning, never handed to claude ──
+  printf 'hgih\n' > "$EFF/cf-acme-api.master-effort"
+  efmaster
+  efrow "a level that is a typo falls back to the next one"     "low" master
+  is "...and says so" "1" \
+     "$( ( . "$ROOT/lib/session-model.sh"; session_effort_resolve "$EFF" cf-acme-api master ) 2>&1 >/dev/null | grep -c '"hgih" is not a thinking level' || true)"
+
+  # ── default takes one away, and the one below counts ──
+  effp set acme-api master-effort xhigh >/dev/null
+  effp set acme-api master-effort default >/dev/null
+  efmaster
+  efrow "default on a project gives a master the profile's back" "low" master
+  effp set acme-api effort default >/dev/null
+  efkill mid; efstart mid
+  efrow "...and a worker nothing"                               "none" mid
+  effp set --profile work master-effort default >/dev/null
+  is "...and the profile's drops the same way"                  "no" "$([ -f "$EFF/master-effort.default" ] && echo yes || echo no)"
+  is "...get then shows neither as set"                         "2" "$(grep -cE '^(master-)?effort +- +\(unset' <<< "$(effp get acme-api)" || true)"
+
+  # ── the pin's life: a rename moves it, a stop clears it, a new worker never inherits one ──
+  efspawn moving --effort xhigh
+  efrow "a second worker on a level of its own"                 "xhigh" moving
+  wait_for 5 "the worker's pane to enter its worktree" \
+    '[ "$(tmux -L cf-acme-api display-message -p -t moving "#{pane_current_path}" 2>/dev/null)" = "$EF/p/moving" ]'
+  efenv "$ROOT/bin/fleet-rename" -s cf-acme-api moving moved > "$EF/rename.out" 2>&1
+  is "a rename takes the level along"                           "none xhigh" "$(efpin moving) $(efpin moved)"
+  efstart moved
+  efrow "...so it starts on it under the new name"              "xhigh" moved
+  before="$(efpin moved)"
+  efenv "$ROOT/bin/fleet-stop" -s cf-acme-api moved > "$EF/stop.out" 2>&1
+  is "a stop clears it"                                         "xhigh gone none" "$before $(tmux -L cf-acme-api has-session -t '=moved' 2>/dev/null && echo up || echo gone) $(efpin moved)"
+  # The marker of a session that ended WITHOUT a clean stop is the one a new worker could take.
+  printf 'high\n' > "$EFF/cf-acme-api.reborn.effort"
+  efspawn reborn
+  efrow "a new worker does not take over what one of its name left" "none" reborn
+  is "...and the leftover is gone, so its restart does not either" "none" "$(efpin reborn)"
+
+  # ── refusals ──
+  efspawn typo --effort hgih
+  is "fleet-spawn refuses a wrong word, naming the levels, and leaves nothing" "1 1 - - - -" \
+     "$EFRC $(grep -c "unknown --effort 'hgih' (known: low medium high xhigh)" "$EF/spawn.out" || true) $(efleft typo)"
+  # Two levels that stand side by side in the list of known ones, as one value.
+  efspawn pair --effort 'high xhigh'
+  is "...and two levels in one value, the same way"             "1 1 - - - -" \
+     "$EFRC $(grep -c "unknown --effort 'high xhigh'" "$EF/spawn.out" || true) $(efleft pair)"
+  efspawn other --agent codex --effort high
+  is "...and a level for another agent, the same way"           "1 1 - - - -" \
+     "$EFRC $(grep -c 'effort is for claude workers, and this one runs codex' "$EF/spawn.out" || true) $(efleft other)"
+  efmcp() {
+    { printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n'
+      printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fleet_spawn","arguments":%s}}\n' "$1"
+      sleep 3
+    } | ( cd "$EF/p/acme-api" && efenv node "$ROOT/mcp/fleet-mcp.mjs" 2>/dev/null ) \
+      | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{d.split("\n").filter(Boolean).forEach(l=>{try{const o=JSON.parse(l);if(o.id===2)process.stdout.write(JSON.stringify(o.result))}catch{}})})'
+  }
+  out="$(efmcp '{"name":"mcp-typo","effort":"hgih","force_new":true}')"
+  is "fleet_spawn refuses a wrong word too, and leaves nothing" "1 - - - -" \
+     "$(grep -c "unknown --effort 'hgih'" <<< "$out" || true) $(efleft mcp-typo)"
+  out="$(efmcp '{"name":"mcp-pair","effort":"high xhigh","force_new":true}')"
+  is "...and two levels in one value"                           "1 - - - -" \
+     "$(grep -c "unknown --effort 'high xhigh'" <<< "$out" || true) $(efleft mcp-pair)"
+  efmcp '{"name":"mcp-hard","effort":"high","force_new":true}' >/dev/null
+  efrow "...and hands a right one on"                           "high" mcp-hard
+  effp set acme-api effort hgih >/dev/null; rc1=$?
+  effp set acme-api master-effort max >/dev/null; rc2=$?
+  effp set --profile work master-effort hgih >/dev/null; rc3=$?
+  effp set --profile work effort high >/dev/null; rc4=$?
+  effp set acme-api effort high --session hard >/dev/null; rc5=$?
+  is "fleet-project refuses a wrong word, a profile's effort and one session's, and writes none" "1 1 1 1 1 0" \
+     "$rc1 $rc2 $rc3 $rc4 $rc5 $(ls "$EFF" | grep -cE '^(cf-acme-api\.(master-)?effort|master-effort\.default)$' || true)"
+  effp set acme-api effort medium >/dev/null
+  effp set acme-api effort 'low medium' >/dev/null; rc1=$?
+  is "...and two levels in one value, keeping the level that was set" "1 medium" \
+     "$rc1 $(cat "$EFF/cf-acme-api.effort" 2>/dev/null || echo none)"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+else
+  skip "a session's own thinking level" "git, tmux, jq or node missing"
+fi
+rm -rf "${EF:?}"
+
 # ── 4c5. fleet-meter --context: did the ceiling move the spend? ───────────────
 # The report the ceiling is judged by. Its corpus is built by hand (test/helpers/
 # context-corpus.mjs) so every number below can be worked out on paper: five priced calls
