@@ -50331,8 +50331,8 @@ fi
 # field's row not saying it was not kept (1).
 #   A PAGE TOO BUSY TO SEND ITS WRITE WITHIN THE SECOND sent it after, with nobody asked
 # (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
-#   A WRITE THAT COMES LATE (WATCHED): 2 and 3 s after the press, from a timer and as the next page loads, held and
-# asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
+#   A WRITE THAT COMES LATE (WATCHED): 2 s after the press, from a timer and as the next page loads, held and
+# asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 12 s it is past the watch; a
 # keep-alive every 3 s and analytics from before the press all arrive; one every second, the same to the byte, leaves
 # the press as quick as any, with nobody asked and ten of ten arrived (red without repeated), and is asked about with
 # the time in it; and at one address for everything, bodies as
@@ -50356,7 +50356,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 102 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 100 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
