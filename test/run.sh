@@ -1297,6 +1297,20 @@ ROWS
   is "the platforms asked about are the workflow's" \
      "$(sed -n 's/^    name: test (\(.*\))$/\1/p' "$ROOT/.github/workflows/test.yml" | sort | paste -sd' ' -)" \
      "$(cd "$ROOT" && node --input-type=module -e 'import("./test/helpers/affected.mjs").then((m) => console.log([...m.LEGS].sort().join("\n")))' | sort | paste -sd' ' -)"
+  # Each job that puts the question (the plan, and a verdict per platform) has a token that may read
+  # the answer. Without it the same question goes out unsigned, where GitHub soon refuses a shared
+  # runner: a plan widened to an hour of Macs, or a red verdict on a commit with nothing wrong in it.
+  is "every job that asks GitHub may read the answer" \
+     "plan:yes test-macos:yes test-ubuntu-2404:yes test-ubuntu:yes" \
+     "$(awk '
+        function out() { if (asks) print job ":" (token && runs && code && pulls ? "yes" : "no") }
+        /^  [a-z0-9-]+:$/ { out(); job = $1; sub(/:$/, "", job); asks = token = runs = code = pulls = 0 }
+        /^        run: .*(affected\.mjs ci|shard-verdict\.sh)/ { asks = 1 }
+        /^          GH_TOKEN: \$\{\{ github\.token \}\}$/ { token = 1 }
+        /^      actions: read$/ { runs = 1 }
+        /^      contents: read$/ { code = 1 }
+        /^      pull-requests: read$/ { pulls = 1 }
+        END { out() }' "$ROOT/.github/workflows/test.yml" | LC_ALL=C sort | paste -sd' ' -)"
   rm -rf "${PF:?}" "$PF.out" "$PF.err"
 else
   skip "a push of files that have passed" "node or git missing"
