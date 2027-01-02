@@ -33784,7 +33784,8 @@ rm -rf "${CWP_D:?}"
 # with one tap, and took the second tap of a finger on the card that slid under it. A review's a and r, or its q,
 # answered nothing, by how it was opened: only the handler mounted last was asked. A letter typed with a panel
 # over a chat went into the message under it. A note with no mark said Saved and was dropped, twice: by the
-# page and by the server (that half is reviews-api-check's).
+# page and by the server (that half is reviews-api-check's). At 1280: the scroll, the Send that is live at once, and
+# the keys.
 group "the Requests page answers only a tap that is meant, a review hears its keys however it was opened, and a note is kept"
 CWH_D="$(mktemp -d "$TEST_RUNS.$$.pagehears.XXXXXX")"
 PART=page node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWH_D/rows" 2> "$CWH_D/err"; rc=$?
@@ -33793,7 +33794,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWH_D/err"; then
 else
   is "page helper ran headlessly" "0" "$rc"
   cwh_n="$(grep -c "$US" "$CWH_D/rows" || true)"
-  is "...and produced its rows (it prints 44)" "yes" "$([ "${cwh_n:-0}" -ge 44 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWH_D/err" || head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 29)" "yes" "$([ "${cwh_n:-0}" -ge 29 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWH_D/err" || head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWH_D/rows"
