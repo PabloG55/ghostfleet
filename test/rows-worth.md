@@ -14,7 +14,7 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
 | 4 | Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site | 4.8 | 215 | 0 | 3 places (2 rows and 7 pages fewer) | 15 s to 12 s; three of the six late writes | ~0.45 |
-| 5 | Ghosts: one that dies comes back, and one the owner stopped does not | 4.7 | 246 | 0 | 3 places (7 rows fewer) | a start limit of 3 s where 30 s is waited out; one ghost restarted for a language instead of all | ~1.5 |
+| 5 | Ghosts: one that dies comes back, and one the owner stopped does not | 4.7 | 246 | 0 | 4 places (11 rows fewer) | a start limit of 3 s where 30 s is waited out; one ghost restarted for a language instead of all | ~1.5 |
 | 6 | Ghosts: a session's request, a link into a project and how many wait reach whoever has projects | 4.5 | 104 | 0 (52 if one diagonal is enough) | 2 places (4 to 12 rows fewer) | none needed: the four combinations side by side | ~2.3 |
 | 7 | a Telegram chat talks to a fleet session, end to end | 3.3 | 229 | 5 | 8 places (about 21 rows and 4 turns fewer) | the slow turn, 4 s | ~0.25 |
 | 8 | messages sent together from Telegram are one turn | 3.1 | 69 | 1 | 4 places (6 rows fewer) | the slow turns, the crash's window, the cap's 40 messages | ~0.6 (~1.0 with a shorter cap) |
@@ -157,6 +157,9 @@ hand, so the backoffs (5 s, 30 s, 2 minutes) are *not* waited for. Most rows rea
 | one idle look is enough to restart | "its turn over, one idle look is not enough..." and "...the next one restarts it" |
 | a guess of the language moves a choice, or another guess | its two rows, and "the same language chosen after it was guessed..." |
 | a ghost on old words about paying is not rewritten | "a ghost whose block leaves out that what pays is asked...", "...once it is idle" |
+| ...nor one on old words about its language, or about taking a question back | the two "on the old rule" scenes and "told nothing of taking a question back": two rows each, "...given the new one, asked to restart" and "...once it is idle", always together; "...and once only" stays green |
+| a change of language asks nobody to restart | nine rows: "...asked to restart" and "...once it is idle" of each of the four changes, together, and the audit's |
+| a restart that is asked for is never made | 46 rows; **all fourteen "...once it is idle" rows together** |
 **Stayed green on its own break:** "the crashed card keeps the agent's lines and drops the shell's job notice" for Linux
 SIGTERM and SIGKILL and macOS SIGTERM and SIGKILL. Their lines also hold the start
 command, and a second rule drops every line with that.
@@ -170,6 +173,9 @@ started that its owner stopped, and **a sign-in**.
 - in the first-run picker's scene and in the ready prompt's: "...the roster says it needs a sign-in" + "...and
   fleet-serve says so once". Red together in both, and with the same two of the sign-in screen's scene, which stay
   apart. 2 rows fewer. Guards **a sign-in** (the owner is told); the joined row holds both.
+- each of the four scenes of old words (two old language rules, taking a question back, what pays): "given the new one
+  and asked to restart" + "...once it is idle" into one row: red together in each, on its own break and on the restart
+  that is never made. "...and once only" stays. 4 rows fewer.
 - "...no strike, no crash" / "...still no strike" / "...it is up, and not counted" into the first row of their scene:
   red together on the strike break. 3 rows fewer.
 
