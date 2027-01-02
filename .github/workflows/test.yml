@@ -28,18 +28,27 @@ on:
 
 jobs:
   # ── what this run runs ──────────────────────────────────────────────────────
-  # A PUSH RUNS THE WHOLE SUITE; A PULL REQUEST RUNS WHAT ITS DIFF CAN REACH. Every PR used to
+  # A PULL REQUEST RUNS WHAT ITS DIFF CAN REACH; A PUSH RUNS THE WHOLE SUITE, unless a pull
+  # request's run has already passed, whole, on exactly these files. Every PR used to
   # run all of it as eight shards, four of them on the five macOS runners this plan has, so a
   # round took 25-70 minutes and most of that was waiting for a Mac. test/helpers/affected.mjs
   # reads the diff against the base (this checkout is GitHub's merge commit, so HEAD^1..HEAD
   # is exactly the PR) and maps it to the groups that exercise what changed, plus a smoke set
-  # that always runs; when it cannot say, it answers "the whole suite". The push run on
-  # staging and main is still the whole suite, and is where a miss would surface.
+  # that always runs; when it cannot say, it answers "the whole suite". A miss surfaces in the
+  # push run on staging and main: only files that passed everything in their pull request get
+  # the smoke set there, and a pull request that ran less than everything never counts.
+  #   THE TOKEN IS FOR THAT QUESTION, which is put to GitHub's API: the pull request behind the
+  # push, its run and the run's jobs. Without one GitHub answers a shared runner's address only
+  # so many times an hour, and a refusal is read as "the whole suite": an hour of four Macs.
   #   `groups` is empty for the whole suite, so a plan that went missing widens a run rather
   # than narrowing it. The shard count per platform follows the plan's size.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
       shards-ubuntu: ${{ steps.plan.outputs.shards-ubuntu }}
@@ -54,6 +63,8 @@ jobs:
           node-version: 20
       - name: The groups this change can reach
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node test/helpers/affected.mjs ci
 
   # ── the suite, as shards ────────────────────────────────────────────────────
@@ -108,11 +119,13 @@ jobs:
   # needs it, and GitHub counts a skipped required check as passed — a red shard would merge.
   # With it the job always runs and test/helpers/shard-verdict.sh decides: red unless the plan
   # job and the shards both report `success` (so failure, cancelled and skipped are all red),
-  # a push ran the whole suite, a PR's plan holds the smoke set, and every shard's record shows
+  # a push ran the whole suite or the verdict finds for itself the pull request's run that
+  # passed these files, a plan holds the smoke set, and every shard's record shows
   # the groups the plan gave it, each run exactly once. It lists each shard's own conclusion
   # first, so a red here names the shard to open.
-  #   actions: read is for that listing only (the run's own jobs); the verdict does not
-  # depend on it.
+  #   actions: read is for that listing (the run's own jobs), which the verdict does not depend
+  # on, and with pull-requests: read for the question about the earlier run, which it does: on a
+  # push that was given the smoke set, no answer is a red, on a commit with nothing wrong in it.
   test-ubuntu:
     name: test (ubuntu-latest)
     needs: [plan, shards-ubuntu]
@@ -122,6 +135,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -153,6 +167,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -182,6 +197,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
