@@ -20,7 +20,8 @@
 #                      as ledger_add: an ask the ledger missed, in the latest prompt. The context
 #                      is what it is about, for the person who may read it later on its own: the
 #                      work it comes from, what is being decided, what each answer causes
-#   clear              close every open item by hand; the history stays in the file
+#   clear              close every open item by hand, but not one held on a question still open;
+#                      the history stays in the file
 #   drop-carried <worker> <reason>
 #                      drop, with one reason, every item still owed that fleet-stop carried
 #                      here from <worker>: for the person or the lead clearing what one
@@ -76,7 +77,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -s) SOCK="${2:-}"; _SOCK_SET=1; shift 2 ;;
     --session) SESSION="${2:-}"; [ -n "$SESSION" ] || { echo "fleet-ledger: --session needs a session id" >&2; exit 1; }; shift 2 ;;
-    -h|--help) sed -n '2,69p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,70p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "fleet-ledger: unknown option $1" >&2; exit 1 ;;
     list|all|clear) [ -z "$VERB" ] || { echo "fleet-ledger: unexpected arg $1" >&2; exit 1; }; VERB="$1"; shift ;;
     close|drop)
@@ -314,7 +315,7 @@ ledger_node() { node --no-warnings --input-type=module -e '
     drop: l => L.dropByAgent(l, arg, why, ctx),
     "drop-carried": l => L.dropCarried(l, arg, why, ctx),
     add: l => L.addByAgent(l, why, { ...ctx, context }),
-    clear: l => { const n = L.openItems(l, now).length; return { ledger: L.clearOpen(l, now), said: `closed ${n} open item${n === 1 ? "" : "s"}` } },
+    clear: l => { const ledger = L.clearOpen(l, now); return { ledger, said: L.clearedSaid(l, ledger) } },
     answer: l => L.answerItem(l, arg, why, { nowMs: now, option }),
     ask: l => { let q; try { q = JSON.parse(why) } catch (e) { return { ledger: null, said: `fleet-ledger: ask: the questions are not JSON (${e.message})` } } return L.askOwner(l, q, ctx) },
     // prints the prompt itself: the shell sends it

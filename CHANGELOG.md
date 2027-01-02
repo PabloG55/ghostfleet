@@ -10,7 +10,8 @@ the detail, and every entry here names the PR that carries the argument.
 answered: it was enough that the session spoke of that work again in other words, that another agent sent a go-ahead
 about something else, or that you mentioned it in passing. Now it goes when you answer it, or when the session closes it
 by hand and says why, and the work that waits for it stays open with it. Work is not marked done either while the reason
-says your answer or approval is still missing. Nothing goes for its age, and a question keeps its place when its session
+says your answer or approval is still missing. `fleet-ledger clear` and `/ledger clear` leave such work open too, and say
+how many they closed and which they left. Nothing goes for its age, and a question keeps its place when its session
 goes on under another profile. And in the list of `fleet-ledger` and on the phone a question number is now on one item
 only, the one that number answers in the chat: with the questions of two turns open, several said "#1".
 

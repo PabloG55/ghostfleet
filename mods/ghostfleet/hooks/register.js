@@ -47,7 +47,7 @@ import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWa
 import {
   ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
-  markGated, closeByHand, clearOpen, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
+  markGated, closeByHand, clearOpen, clearedSaid, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
   judgeBatches, JUDGE_TOKENS, CONTEXT_TOKENS, contextWanted, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, raiseTargets, markRaised, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
@@ -2529,8 +2529,9 @@ async function onLedgerCommand($, e) {
     return { text: item ? say(`ledger: closed ${id}`, item) : say(`ledger: no open item ${id}`) }
   }
   if (verb === 'clear') {
-    await changeLedger($, l => clearOpen(l, nowMs))
-    return { text: 'ledger: every open item closed (the history stays in the file)' }
+    let said = ''
+    const done = await changeLedger($, l => { const n = clearOpen(l, nowMs); said = clearedSaid(l, n); return n })
+    return { text: done ? `ledger: ${said} (the history stays in the file)` : 'ledger: nothing closed: the file could not be changed just now' }
   }
   if (verb === 'explain' && arg) {
     const { id, say } = await ledgerRow($, arg)

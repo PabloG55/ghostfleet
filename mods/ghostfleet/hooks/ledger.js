@@ -1388,7 +1388,10 @@ export const waitsOnPersonNote = reason => WAITS_NOTE.some(re => re.test(String(
 //   Asked of a "done" only. An open item in progress that "waits for approval" closes on nothing.
 const GIVEN = String.raw`(?:answers?|approvals?|ok(?:ay)?|go[-\s]?ahead|sign-?off|decisions?|confirmation|permission|reply|response)`
 const PERSONS = String.raw`(?:your|their|you|them|(?:the\s+)?(?:user|person|owner|human)(?:['’]s)?)`
-const WHOSE = String.raw`(?:(?:the|an?|any|final|explicit|${PERSONS})\s+)*`
+// "the person's written approval": a word or two after the possessive, which has already said whose it is
+const OWN = String.raw`(?:(?:user|person|owner|human)['’]s|your)\s+(?!(?:no|not)\b)[\w-]+(?:\s+[\w-]+)?`
+// "the" is a word of its own here, not PERSONS' "the owner": read both ways, each one doubles the work
+const WHOSE = String.raw`(?:(?:the|an?|any|final|explicit|written|your|their|you|them|(?:user|person|owner|human)(?:['’]s)?)\s+){0,6}(?:${OWN}\s+)??`
 // what may follow it: the end of the clause, what it is for, or the person it is to come from
 const REST = String.raw`(?=\s*(?:$|[;:,.()]|(?:before|to|and|but|or|on|for|of|still|yet|now)\b|(?:from|by)\s+${PERSONS}\b))`
 // whose it is or what it is about, said after it: "from the owner", "for the restart"; never "from the
@@ -1398,11 +1401,22 @@ const ABOUT = String.raw`(?:to|for|on|about)(?:\s+(?!(?:from|of|by|is|are|was|we
 const SAID = String.raw`(?:\s+(?:${FROM}|${ABOUT})){0,2}`
 const CLAUSE = String.raw`(?:^|[;:,.]\s*|\b(?:but|and|with|only)\s+)`
 const DADO = String.raw`(?:respuesta|aprobaci[oó]n|visto bueno|ok|decisi[oó]n|confirmaci[oó]n|permiso)(?!\s+del?\s+(?!(?:dueñ|usuari|la persona|ti\b)))(?![\wáéíóúñ])`
+// "not", "was never", "still hasn't"
+const AUX = String.raw`(?:is|are|was|were|has|have|had|did)`
+const UNDONE = String.raw`(?:still\s+)?(?:(?:${AUX}\s+)?(?:still\s+)?(?:not|never)|${AUX}n['’]t)(?:\s+(?:yet|still))?`
+const CAME = String.raw`(?:(?:come|came|arrived?)(?:\s+(?:in|back))?|(?:been\s+)?(?:given|received|granted|obtained))`
+const WHO = String.raw`(?<!\b(?:when|whenever|if|while|unless)\s+(?:the\s+)?)\b(?:you|user|person|owner|human)`
+// what they have not done; "cards the user never approved are hidden" is what was built
+const ANSWERS = String.raw`(?:(?:(?:answer|approv|repl[iy]|confirm|decid|respond)\w*|signed\s+off)|(?:giv(?:e|en)|gave)\s+${WHOSE}${GIVEN})(?![\w-])(?!\s+(?:is|are|was|were|now|stays?)\b)`
 const SETTLED = String.raw`(?:approved|answered|confirmed|decided)`
 const MISSING = [
   // "owner answer still needed", "asked; approval is pending", "approval from the owner is still missing",
   // "approval not yet given", "the answer has not come"
-  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+(?:(?:is|are)\s+)?(?:(?:still\s+)?(?:needed|missing|required|pending|outstanding|awaited|owed)|not\s+yet\s+(?:given|received)|not\s+(?:given|received)\s+yet|(?:has|have)(?:\s+(?:still\s+)?not|n['’]t)\s+(?:yet\s+)?(?:come|arrived|been\s+(?:given|received)))${REST}`,
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+(?:(?:is|are)\s+)?(?:(?:still\s+)?(?:needed|missing|required|pending|outstanding|awaited|owed))${REST}`,
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+remains\s+(?:needed|missing|required|pending|outstanding)${REST}`,
+  // "owner answer not received", "approval was never given", "the answer has not come", "is not there yet", "is yet to come"
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+(?:${UNDONE}\s+${CAME}|(?:${AUX}\s+)?(?:yet|still)\s+to\s+(?:come|arrive|be\s+(?:given|received)))${REST}`,
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+(?=(?:\S+\s+){0,4}(?:yet|still)\b)${UNDONE}\s+(?:in|there|here)${REST}`,
   // "not approved yet by the owner", "not yet answered"; not "not yet approved by the registry"
   String.raw`\b(?:not\s+yet\s+${SETTLED}|(?:not|n['’]t)\s+(?:been\s+)?${SETTLED}\s+yet|still\s+(?:not\s+${SETTLED}|unanswered|unapproved))(?=\s*(?:$|[;:,.()]|(?:and|but|so)\b|by\s+${PERSONS}(?![\w-])))`,
   String.raw`\bnot\s+(?:been\s+)?${SETTLED}\s+by\s+${PERSONS}(?![\w-])`,
@@ -1412,11 +1426,16 @@ const MISSING = [
   String.raw`(?:${CLAUSE}(?:still\s+)?|\bstill\s+)(?:needs?|requires?|lacks?|missing):?\s+${WHOSE}${GIVEN}${REST}`,
   // "still no approval"; "no answer yet", "no answer from the owner"
   String.raw`\bstill\s+no\s+${WHOSE}${GIVEN}${REST}`,
-  String.raw`\bno\s+${WHOSE}${GIVEN}\s+(?:yet|so far|(?:given|received)|from\s+${PERSONS})(?![\w-])`,
-  // "the person has not answered"
-  String.raw`\b(?:user|person|owner|human)\s+(?:(?:has|have|had|did|is)\s*(?:still\s+not|not|n['’]t)|(?:has\s+|have\s+)?yet\s+to|still\s+has\s+to)\s+(?:yet\s+)?(?:(?:answer|approv|repl|confirm|decid|respond)\w*|giv(?:e|en)\s+${WHOSE}${GIVEN}(?![\w-]))`,
+  String.raw`\bno\s+${WHOSE}${GIVEN}\s+(?:yet|so far|(?:(?:was|has\s+been)\s+)?(?:given|received)|(?:has\s+)?(?:came|come|arrived)|from\s+${PERSONS})(?![\w-])`,
+  // "the person has not answered", "never answered", "has yet to answer"
+  String.raw`${WHO}\s+(?:${UNDONE}|(?:${AUX}\s+)?yet\s+to)\s+${ANSWERS}`,
+  String.raw`${WHO}\s+(?:gave|has\s+given)\s+no\s+${GIVEN}(?![\w-])`,
+  // "the owner still needs to approve", whatever it is they still have to do, as WAITS_NOTE reads "needs to"
+  String.raw`${WHO}\s+(?:still\s+(?:must|(?:has|have|needs?)\s+to)|must\s+still|(?:has|have|needs?)\s+(?:still\s+to|to\s+still))(?![\w-])`,
   // "falta la aprobación", "esperando respuesta"
   String.raw`(?<![\wáéíóúñ])(?:falta|(?:espera(?:ndo)?|pendiente)(?:\s+(?:de|por))?)\s+(?:(?:la|el|tu|su|una?)\s+)?${DADO}`,
+  // "el dueño no ha respondido", "la persona todavía tiene que aprobar"
+  String.raw`(?<![\wáéíóúñ])(?:dueñ[oa]|usuari[oa]|persona)\s+(?:(?:a[uú]n|todav[ií]a)\s+)?(?:(?:no|nunca)\s+(?:(?:ha|dio)\s+)?|tiene\s+que\s+|debe\s+)(?:(?:respond|contest|aprob|aprueb|confirm|decid)|(?:dado\s+)?(?:la|el|su)\s+${DADO})`,
 ].map(re => new RegExp(re, 'i'))
 export const answerMissing = reason => MISSING.some(re => re.test(oneLine(reason)))
 
@@ -3995,6 +4014,14 @@ export const clearOpen = (ledger, nowMs) => ({
   // what the agent owes, never a question to the person, nor the request held on one: clearing the agent's list answers nothing
   items: ledger.items.map(i => (i.state === 'open' && i.source !== QUESTION && !asksOn(i) ? { ...i, state: 'done', closedAt: nowMs, closedBy: 'person' } : i)),
 })
+// What a clear did, counted on its result: an open request held on a question is open still, and
+// said so, since "closed 2" beside a list that shows one of the two is a count nobody can trust.
+export function clearedSaid(before, after) {
+  const was = new Set(before.items.filter(i => i.state === 'open').map(i => i.id))
+  const n = after.items.filter(i => was.has(i.id) && i.state === 'done').length
+  const left = after.items.filter(i => i.state === 'open' && asksOn(i)).map(i => i.id)
+  return `closed ${n} open item${n === 1 ? '' : 's'}${left.length ? `; left open until its question is answered: ${left.join(', ')}` : ''}`
+}
 
 const ago = ms => {
   const s = Math.max(0, Math.round(ms / 1000))
