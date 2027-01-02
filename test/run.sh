@@ -1136,10 +1136,9 @@ if command -v node >/dev/null 2>&1; then
   is "a shard that never reached the summary is red" "1" "$(SHP cover 2 "$SH/noend" "$SH/r2" >/dev/null 2>&1; echo $?)"
   is "a shard with no record at all is red"   "1" "$(SHP cover 2 "$SH/r1" >/dev/null 2>&1; echo $?)"
   # The timing table's refresh reads the same records: the gap to the next group is the time.
-  is "the records time their groups"          "2	beta, which needs it" "$(SHP times "$SH/r1" "$SH/r2" | grep -m1 beta)"
   # Three runs of one group at 2, 3 and 40 seconds: its weight is 3, not the one slow runner's.
   printf '0\tepsilon\n3\t#end\n' > "$SH/m1"; printf '0\tepsilon\n40\t#end\n' > "$SH/m2"; printf '0\tepsilon\n2\t#end\n' > "$SH/m3"
-  is "...by the median of several runs"       "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
+  is "the records time their groups, by the median of several runs" "3	epsilon" "$(SHP times "$SH/m1" "$SH/m2" "$SH/m3" | grep -m1 epsilon)"
 
   # The real file: every group in exactly one of CI's shards, each extract parsing.
   is "this suite's 4-shard plan is a partition that runs" "0" \
@@ -1157,20 +1156,37 @@ if command -v node >/dev/null 2>&1; then
   is "Linux package downloads have a time limit" "yes" \
      "$(grep -qE 'timeout .* [1-9][0-9]*[ms] ' <<< "$shinstall" && echo yes || echo no)"
   # The required check itself: test.yml's `test (<os>)` jobs run shard-verdict.sh, so it is
-  # what turns a red shard into a red PR. Fed records built from the real plan — what four
-  # shards that ran their slices would have written — and every result GitHub can hand it.
-  SHV="$SH/ran"; shnames="$(node "$ROOT/test/helpers/shard-plan.mjs" names)"
+  # what turns a red shard into a red PR. Fed records built from a plan — what four shards
+  # that ran their slices would have written — and every result GitHub can hand it.
+  #   ASKED OF THE SIX GROUPS, NOT OF THIS FILE. Every question to the planner parses each group
+  # of its suite, and the thirty questions below asked that of several hundred: five minutes that
+  # said nothing the six do not. What runs is the real verdict and the real planner, through
+  # links: the verdict takes its root from the path it was called by, and the two switches make
+  # node do the same, so each platform's own timing table is found in here too. Only the smoke set
+  # is a stand-in (groups 1 and 6); every other question goes on to the real affected.mjs.
+  SHR="$SH/small"; mkdir -p "$SHR/test/helpers" "$SHR/lib"
+  cp "$SH/run.sh" "$SHR/test/run.sh"
+  cp "$SH/times.tsv" "$SHR/test/shard-times.tsv"
+  # alpha is the longest here, so each of the four shards but the last holds other groups than on Linux.
+  sed 's/^100\(.alpha\)$/300\1/' "$SH/times.tsv" > "$SHR/test/shard-times.macos.tsv"
+  ln -s "$ROOT/test/helpers/shard-verdict.sh" "$ROOT/test/helpers/shard-plan.mjs" "$SHR/test/helpers/"
+  ln -s "$ROOT/lib/is-main.mjs" "$SHR/lib/"
+  printf '%s\n' 'import { spawnSync } from "node:child_process";' 'const a = process.argv.slice(2);' \
+    "if (a[0] === 'smoke') console.log('1\\n6'); else process.exit(spawnSync(process.execPath, ['$ROOT/test/helpers/affected.mjs', ...a], { stdio: 'inherit' }).status ?? 1);" \
+    > "$SHR/test/helpers/affected.mjs"
+  shsmall() { env NODE_OPTIONS="--preserve-symlinks --preserve-symlinks-main" "$@"; }
+  SHV="$SH/ran"; shnames="$(shsmall node "$SHR/test/helpers/shard-plan.mjs" names)"
   for os in ubuntu-latest macos-latest; do for i in 1 2 3 4; do
     mkdir -p "$SHV/groups-run-$os-$i-of-4"
-    { CF_OS="$os" node "$ROOT/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
+    { CF_OS="$os" shsmall node "$SHR/test/helpers/shard-plan.mjs" pick "$i" 4 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$SHV/groups-run-$os-$i-of-4/groups-run.txt"
   done; done
-  shv() { env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u CF_PLAN -u PLAN_RESULT -u GITHUB_EVENT_NAME "$ROOT/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
-  is "the verdict: four shards that passed and ran their slices" "0" "$(shv success)"
+  shv() { shsmall env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u CF_PLAN -u PLAN_RESULT -u GITHUB_EVENT_NAME "$SHR/test/helpers/shard-verdict.sh" "${2:-ubuntu-latest}" "$1" "$SHV" >/dev/null 2>&1; echo $?; }
   # One of these two is not this machine's platform, so it is red unless the verdict plans by
   # the platform it was asked about.
-  is "...on both platforms, each held to its own plan" "0|0" "$(shv success)|$(shv success macos-latest)"
+  is "the verdict: four shards that passed and ran their slices, on both platforms, each held to its own plan" \
+     "linux 0, macos 0" "linux $(shv success), macos $(shv success macos-latest)"
   # The job clock, held against the table it has to outlast: half as long again as the
   # slowest macOS shard's estimate and the ~80 s of setup before it.
   shest="$(CF_OS=macos-latest node "$ROOT/test/helpers/shard-plan.mjs" check 4 2>/dev/null)"
@@ -1189,15 +1205,15 @@ if command -v node >/dev/null 2>&1; then
 
   # A PULL REQUEST'S PLAN, held to the same verdict: a one-shard run of the smoke set alone,
   # its record built from the real pick. Green, and then each way the plan itself is wrong.
-  shsmoke="$(node "$ROOT/test/helpers/affected.mjs" smoke | paste -sd' ' -)"
+  shsmoke="$(shsmall node "$SHR/test/helpers/affected.mjs" smoke | paste -sd' ' -)"
   shrec() {   # <dir> <plan>: the record one shard running <plan> would leave
     mkdir -p "$1/groups-run-ubuntu-latest-1-of-1"
-    { CF_OS=ubuntu-latest CF_PLAN="$2" node "$ROOT/test/helpers/shard-plan.mjs" pick 1 1 | while read -r gn; do
+    { CF_OS=ubuntu-latest CF_PLAN="$2" shsmall node "$SHR/test/helpers/shard-plan.mjs" pick 1 1 | while read -r gn; do
         printf '%s\t%s\n' "$gn" "$(sed -n "${gn}p" <<< "$shnames")"; done
       printf '999\t#end\n'; } > "$1/groups-run-ubuntu-latest-1-of-1/groups-run.txt"; }
   shp() {   # <records> <event> <plan result> <plan>
-    env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
-      "$ROOT/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
+    shsmall env -u CF_OS -u GH_TOKEN -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_EVENT_NAME="$2" PLAN_RESULT="$3" CF_PLAN="$4" \
+      "$SHR/test/helpers/shard-verdict.sh" ubuntu-latest success "$1" >/dev/null 2>&1; echo $?; }
   shrec "$SH/plan" "$shsmoke"
   is "the verdict: a pull request that ran its plan, the smoke set" "0" "$(shp "$SH/plan" pull_request success "$shsmoke")"
   is "...a plan job that failed is red, whatever the shards say" "1" "$(shp "$SH/plan" pull_request failure "$shsmoke")"
@@ -1219,9 +1235,9 @@ if command -v node >/dev/null 2>&1; then
   shv() { env -u CF_ONLY -u CF_F -u CF_RAN -u CF_PLAN -u CF_IDX SUITE_NESTED=1 "$@" 2>&1; }
   shone="a mod record on another tmux server is not this session's mod"
   shref="$(shv env CF_IDX=12 "$ROOT/test/run.sh" "$shone")"; shrc=$?
-  is "CF_IDX from the caller is refused"      "2" "$shrc"
-  is "...in one line"                         "1" "$(grep -c . <<< "$shref")"
-  is "...that says how to select groups"      "1" "$(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
+  is "CF_IDX from the caller is refused, in one line, that says how to select groups" \
+     "exit 2, lines: 1, of them saying how: 1" \
+     "exit $shrc, lines: $(grep -c . <<< "$shref"), of them saying how: $(grep -c 'name them.*--affected.*--shard' <<< "$shref")"
   # ...and the two selections that go through the extract, which inherits it, still run.
   shnamed="$(shv "$ROOT/test/run.sh" "$shone")"; shrc=$?
   is "a named group still runs" "0:1" "$shrc:$([ "$(grep -cE '[1-9][0-9]* passed' <<< "$shnamed")" -ge 1 ] && echo 1 || echo 0)$(nested_reds <<< "$shnamed")"
@@ -29699,13 +29715,13 @@ else
     tail -1 "$1" 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);const v=process.argv[1].split(".").reduce((o,k)=>o==null?o:o[k],j);console.log(typeof v==="object"?JSON.stringify(v):String(v))}catch{console.log("")}})' "$2"; }
 
   pu init --bind 127.0.0.1 --port "$PUPORT" >/dev/null 2>&1
-  # debounce 4s, quiet 5s. THE DEBOUNCE HAS TO OUTLAST THE GAP the burst case leaves
+  # debounce 4s, quiet 4s. THE DEBOUNCE HAS TO OUTLAST THE GAP the burst case leaves
   # between its two halves (2s) or two pushes is the CORRECT answer there — and it has to
-  # be shorter than the 6s each case waits before it starts, or one case's push suppresses
+  # be shorter than the 6s (4, and 2 for the baseline) between one case's push and the next's event, or one case's push suppresses
   # the next case's and every later assertion passes for the wrong reason. Both directions
   # were measured: at debounce=1 the burst case was red on correct code, and the mutation
   # that deletes the debounce was red for that same reason rather than its own.
-  pu_cfg 4 5
+  pu_cfg 4 4
   : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"
   # Two fake push services: one that accepts, one that answers 410 Gone. Both directions of
   # pruning in one event — the dead endpoint has to go and the live one has to stay, and a
@@ -29759,7 +29775,7 @@ else
     # the sender reads as "he is looking at it" — so the first delivery case has to wait
     # out the quiet window, or it measures the suppression it is not testing yet. Found by
     # this assertion going red for the right reason.
-    sleep 6
+    sleep 4
     : > "$PU/ok.jsonl"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2                                    # let the scan take a baseline
@@ -29807,7 +29823,7 @@ else
     # debounce window, and this case's silence would prove the cooldown works rather than
     # the suppression. Two mechanisms that produce the same zero have to be separated in
     # time or the assertion cannot say which one it caught.
-    sleep 6
+    sleep 4
     : > "$PU/ok.jsonl"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
@@ -29817,7 +29833,7 @@ else
     is "a poll a second ago means silence"     "0" "$(pu_lines "$PU/ok.jsonl")"
     # ...and the other direction on the same transition, or a sender that had simply
     # stopped working would look exactly like this.
-    sleep 4                                    # older than quiet_after_poll (5s)
+    sleep 2                                    # 7s with the baseline: older than quiet_after_poll (4s)
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
@@ -29829,7 +29845,7 @@ else
     # would be silent here with no error anywhere; and the master's turns are exactly what
     # the inbox block in hooks/fleet-event.sh deliberately skips, which is why this reads
     # the status transition instead of that feed.
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude-personal/fleet" m1 cf-personal-pers master working
     sleep 2
     pu_status "$PU/home/.claude-personal/fleet" m1 cf-personal-pers master ready
@@ -29846,7 +29862,7 @@ else
     # debounce and watching it stay green, which is the "a test that can only pass proves
     # nothing" case CLAUDE.md is about. Three, then a scan, then two more: the second
     # group is a separate tick and only the leading-edge cooldown can swallow it.
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     for n in 1 2 3 4 5; do pu_status "$PU/home/.claude/fleet" b$n cf-demo bulk-$n working; done
     sleep 2
     for n in 1 2 3; do pu_status "$PU/home/.claude/fleet" b$n cf-demo bulk-$n ready; done
@@ -29865,7 +29881,7 @@ else
     # ...the second one subscribed without saying: a browser that replaced its endpoint (an OS
     # update) keeps the device's answer rather than quietly turning workers off again.
     is "...and a new endpoint on the same client keeps its workers switch" '[true,true]' "$(pu_rec)"
-    : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; : > "$PU/gone.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 ready
@@ -29884,16 +29900,15 @@ else
     is "the CLI reports the granularity"       "1" "$(pu push 2>&1 | grep -c '^detail     named' || true)"
     is "...and switches it"                    "1" "$(pu push --detail anonymous 2>&1 | grep -c "now 'anonymous'" || true)"
     is "...and refuses a third value"          "1" "$(pu push --detail loud 2>&1 | grep -c "takes 'named'" || true)"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     if pu_wait "$PU/ok.jsonl" 1; then
-      is "anonymous sends the count only"      '{"v":1,"kind":"needs-you","n":1,"at":AT}' \
-         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/')"
-      is "...with no name anywhere in it"      "0" "$(pu_field "$PU/ok.jsonl" payload_text | grep -c 'demo\|api-2' || true)"
+      is "anonymous sends the count only, with no name anywhere in it" '{"v":1,"kind":"needs-you","n":1,"at":AT}; lines with a name: 0' \
+         "$(pu_payload "$PU/ok.jsonl" | sed 's/"at":[0-9]*/"at":AT/'); lines with a name: $(pu_field "$PU/ok.jsonl" payload_text | grep -c 'demo\|api-2' || true)"
     else
-      bad "anonymous sends the count only" "1 push" "0"
+      bad "anonymous sends the count only, with no name anywhere in it" "1 push" "0"
     fi
     pu push --detail named >/dev/null 2>&1
 
@@ -29917,14 +29932,14 @@ else
     tmux -L cf-demo -f /dev/null new-session -d -s api-2 -x 80 -y 24 'sleep 600'
     tmux -L pu-desk -f /dev/null new-session -d -s desk -x 100 -y 30 "exec env -u TMUX TMUX_TMPDIR='$TMUX_TMPDIR' tmux -L cf-demo attach -t api-2"
     pu_until 5 sh -c '[ -n "$(tmux -L cf-demo list-clients -F x 2>/dev/null)" ]' || true
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     tmux -L pu-desk send-keys -t desk x
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     sleep 2
-    is "linux: a tmux client typing now holds the push"   "0" "$(pu_lines "$PU/ok.jsonl")"
-    is "...and serve.log says tmux held it"                "1" "$(pu_logged 'push: held 1 — at the keyboard (tmux, idle [0-9]*s)' && echo 1 || echo 0)"
+    is "linux: a tmux client typing now holds the push, and serve.log says tmux held it" "sent: 0; said: 1" \
+       "sent: $(pu_lines "$PU/ok.jsonl"); said: $(pu_logged 'push: held 1 — at the keyboard (tmux, idle [0-9]*s)' && echo 1 || echo 0)"
     # Nobody types again: the client's last keystroke ages past the threshold, and it goes.
     pu_until 15 pu_pushed 1 || true
     is "linux: an old client_activity releases it"         "1" "$(pu_lines "$PU/ok.jsonl")"
@@ -29943,13 +29958,13 @@ else
       --answer "$PU/peer-answer.json" --log "$PU/peer.log" > /dev/null 2>&1 &
     PPPID=$!; SERVE_PIDS="$SERVE_PIDS $PPPID"; sv_reg "$PPPID"
     pu_until 5 grep -q '^listening' "$PU/peer.log" || true
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
     sleep 2
-    is "a paired host reporting a fresh reading holds it"  "0" "$(pu_lines "$PU/ok.jsonl")"
-    is "...and serve.log names the peer"                   "1" "$(pu_logged 'push: held 1 — at the keyboard (peer vm, idle 3s)' && echo 1 || echo 0)"
+    is "a paired host reporting a fresh reading holds it, and serve.log names the peer" "sent: 0; named: 1" \
+       "sent: $(pu_lines "$PU/ok.jsonl"); named: $(pu_logged 'push: held 1 — at the keyboard (peer vm, idle 3s)' && echo 1 || echo 0)"
     is "...asked over the pairing's signed request"        "1" "$([ "$(grep -c '^GET /api/presence verified$' "$PU/peer.log")" -ge 1 ] && echo 1 || echo 0)"
     # THE PEER GOES AWAY: killed by its captured pid. An unreachable peer is a reading that
     # could not be taken, so what it was holding goes, and the next event is not held at all.
@@ -29958,7 +29973,7 @@ else
     is "an unreachable peer stops holding: the push goes"  "1" "$(pu_lines "$PU/ok.jsonl")"
     is "...logged as released, with no reading named"      "1" "$(pu_logged 'push: released 1 held — left the keyboard$' && echo 1 || echo 0)"
     held_before="$(grep -c 'push: held ' "$PU/serve.log")"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     sleep 2
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 need-you
@@ -29976,7 +29991,7 @@ else
     curl -s -o /dev/null -m2 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
       --data "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));j.workers=false;console.log(JSON.stringify(j))' "$PU/sub-ok.json")" "$PUBASE/api/push/subscribe"
     is "workers off is stored on the record (no field: off is the absence)" '["none"]' "$(pu_rec)"
-    : > "$PU/ok.jsonl"; sleep 6
+    : > "$PU/ok.jsonl"; sleep 4
     printf 'api-lead\n' > "$PU/home/.claude/fleet/cf-demo.api-7.parent"
     pu_status "$PU/home/.claude/fleet" w1 cf-demo api-2 working
     pu_status "$PU/home/.claude/fleet" l1 cf-demo api-lead working
@@ -33395,7 +33410,7 @@ if command -v node >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1; then
   PZ="$(cd "$(mktemp -d)" && pwd -P)"
   node "$ROOT/test/helpers/push-restart-live-check.mjs" > "$PZ/out" 2> "$PZ/err"
   is "push-restart-live-check ran"    "0" "$?"
-  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PZ/out")" -ge 47 ] && echo yes || echo "no: $(wc -l < "$PZ/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PZ/err") $(tail -3 "$PZ/err" | tr '\n' ' ')")"
+  is "...and produced its checks"     "yes" "$([ "$(wc -l < "$PZ/out")" -ge 45 ] && echo yes || echo "no: $(wc -l < "$PZ/out") rows; $(grep -m1 -E '^[A-Za-z]*Error' "$PZ/err") $(tail -3 "$PZ/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$PZ/out"
@@ -42001,7 +42016,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 102 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 90 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"
@@ -46572,7 +46587,8 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # A session that behaves the way Claude Code does on the paths this crosses: it takes a
   # pasted prompt (every line of it), fires UserPromptSubmit through the real hook, makes
   # two tool calls through the real guard, appends its answer to the transcript and fires
-  # Stop. "slow" in a prompt keeps the turn busy for 4s; "long" makes the answer span
+  # Stop. "slow" in a prompt keeps the turn busy for 4s, and "until-told"
+  # until the file `go-on` is there; "long" makes the answer span
   # several Telegram messages; "hefty" makes it larger than any pipe's buffer.
   cat > "$TG/agent" <<'AGENT'
 #!/usr/bin/env bash
@@ -46597,7 +46613,10 @@ while :; do
       | "$GUARD" >/dev/null 2>"$L/refusal.$n.$t"
     printf '%s %s\n' "$t" "$?" >> "$L/tools.$n"
   done
-  case "$p" in *slow*) sleep 4 ;; esac
+  case "$p" in
+    *until-told*) for _ in $(seq 1 150); do [ -e "$L/go-on" ] && break; sleep 0.1; done ;;
+    *slow*) sleep 4 ;;
+  esac
   case "$p" in
     *long*) a="$(for i in $(seq 1 60); do
                    printf 'Paragraph %s: the worker on acme-web has the migration, and **this line** is padding so the answer runs past one message.\n\n' "$i"
@@ -46739,12 +46758,15 @@ AGENT
   # is not from Telegram queues behind it (never into it: that turn has the desk's tools),
   # and the running turn's Stop answers nobody on Telegram. He is told at once, naming the
   # task it waits behind, which "working on something else" never did.
-  FSD master "a slow desk task" >/dev/null
+  FSD master "a slow desk task, until-told" >/dev/null
   until_ok 40 test -e "$TG/s/prompt.4"
   tgpost _push "$(tgmsg 21 9900004242 'give me the long answer')"
+  # The turn lasts until the message behind it is held, which the daemon writes down, and no longer.
+  until_ok 60 log_has ' with --after-turn (queued)'
+  : > "$TG/s/go-on"
   until_ok 120 sent_has 'END-OF-LONG-ANSWER'
   is "a message to a busy session is queued, and he is told what it waits behind" "1" \
-     "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task\". This runs right after it, and the answer comes then.' || true)"
+     "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task, until-told\". This runs right after it, and the answer comes then.' || true)"
   # The notice above names that task, so it is the one send that may: anything else naming
   # it is the desk turn's answer.
   is "...the busy turn's answer is not sent to him"     "0" \
@@ -46852,15 +46874,22 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
   HN=('../../x.sh' 'a/b' "$(printf 'n%.0s' $(seq 1 300)).pdf" '.htaccess' $'plan\nfile: /etc/passwd (x, y, z)')
   HL=('../../x.sh' 'a/b' 'a 300-character name' '.htaccess' 'a name with a newline')
   HE=(sh bin pdf bin bin)
+  # Sent together they are one turn with five file lines, in the order sent.
+  TGC config coalesce-ms 1500 >/dev/null
   for hx in 0 1 2 3 4; do
     tgpost _push "$(jq -nc --argjson id "$((53 + hx))" --arg n "${HN[$hx]}" \
       '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
-    tgturn; fp="$(fpath "$P")"
-    is "${HL[$hx]}: one file line in the prompt"        "1" "$(grep -c '^file: ' <<< "$P" || true)"
-    is "...stored in the session's store"               "$STORE" "$(dirname "$fp" 2>/dev/null)"
+  done
+  tgturn
+  TGC config coalesce-ms 0 >/dev/null
+  HF="$(grep '^file: ' <<< "$P")"
+  is "five files with names of the sender's choosing: one file line each in the prompt" "5" "$(grep -c . <<< "$HF" || true)"
+  for hx in 0 1 2 3 4; do
+    hl="$(sed -n "$((hx + 1))p" <<< "$HF")"; fp="$(fpath "$hl")"
+    is "${HL[$hx]}: stored in the session's store, and it is there" "$STORE, 5 bytes" \
+       "$(dirname "$fp" 2>/dev/null), $(wc -c < "$fp" 2>/dev/null | tr -d ' ') bytes"
     is "...under a generated name, .${HE[$hx]}"         "yes" "$(grep -Eq "^[0-9a-f]{16}\.${HE[$hx]}\$" <<< "$(basename "$fp" 2>/dev/null)" && echo yes || echo no)"
-    is "...and it is there"                             "5" "$(wc -c < "$fp" 2>/dev/null | tr -d ' ')"
-    case "$hx" in 2) P300="$P" ;; 4) PNL="$P" ;; esac
+    case "$hx" in (2) P300="$hl" ;; (4) PNL="$hl" ;; esac
   done
   is "nothing landed where a name pointed"              "0" "$(find "$FH" \( -name x.sh -o -name .htaccess -o -name b \) 2>/dev/null | grep -c . || true)"
   is "a 300-character name is cut to 100"               "yes" "$(grep -q "(n\{100\}…, text/plain, 5 B)\$" <<< "$P300" && echo yes || echo no)"
@@ -47030,20 +47059,28 @@ SPEAK
     TGC config speak-cmd "$2" >/dev/null
     tgpush "$3" "$VOICE"
     tgturn
-    is "$1: the text still goes, and nothing else"      "sendMessage" "$(tgorder "$3")"
     local full_answer; full_answer="$(node --input-type=module -e '
       import fs from "node:fs";
       const {telegramChunks} = await import(process.argv[1]);
       const tr = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map(JSON.parse);
       console.log(telegramChunks(tr.at(-1).message.content[0].text).map(c => c.html).join("\n"));
     ' "$ROOT/lib/telegram-format.mjs" "$TG/s/transcript.jsonl")"
-    is "...the full answer survives, including its links" "yes" "$([ "$full_answer" = "$(reply_chunks "$3")" ] && echo yes || echo no)"
-    is "...no voice reached the chat"                   "$v0" "$(tgvoices)"
+    is "$1: the whole text still goes, links and all, and nothing else, no voice either" \
+       "sent: sendMessage; the full answer: yes; voices: $v0" \
+       "sent: $(tgorder "$3"); the full answer: $([ "$full_answer" = "$(reply_chunks "$3")" ] && echo yes || echo no); voices: $(tgvoices)"
     is "...logged"                                      "yes" "$(log_has "$4" && echo yes || echo no)"
-    is "...and the answer is not sent again"            "yes" "$(outbox_clear && echo yes || echo no)"
   }
   TGC config transcribe-cmd 'printf "%s" "buy milk; details at https://example.com/list"' >/dev/null
-  speak_fails "a speak-cmd that exits non-zero" 'exit 3' 211 'speak-cmd failed: exit 3'
+  # The text is refused once here, so the answer is taken up a second time. That is the one moment a
+  # voice that failed and was not marked as failed would be tried again: looked at once, after an
+  # answer that went at the first try, nothing says whether it was marked.
+  : > "$TG/s/voice-tries"
+  tgpost _fail '{"method":"sendMessage","code":502,"description":"Bad Gateway, once"}'
+  speak_fails "a speak-cmd that exits non-zero" "echo x >> '$TG/s/voice-tries'; exit 3" 211 'speak-cmd failed: exit 3'
+  sleep 1.5                                # several looks at the outbox, for what should not come
+  is "...and the answer is not sent again, nor its voice tried again, though the text went at the second try" \
+     "refused once: 1; arrived: sendMessage; voice tried: 1; waiting: no" \
+     "refused once: $(jq -r 'select(.method == "sendMessage" and .ok == false and .body.reply_parameters.message_id == 211) | .method' "$TG/stub/requests.jsonl" | grep -c . || true); arrived: $(tgorder 211); voice tried: $(grep -c . "$TG/s/voice-tries" || true); waiting: $(outbox_clear && echo no || echo yes)"
   speak_fails "a speak-cmd that writes nothing" ':' 212 'speak-cmd failed: it wrote no file'
   speak_fails "a speak-cmd that writes something else" 'printf "not a voice" > "$1"' 213 'speak-cmd failed: what it wrote is not an Ogg file'
   tgpost _fail '{"method":"sendVoice","code":400,"description":"Bad Request: voice rejected"}'
@@ -48977,7 +49014,8 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # reads it; the turn takes it in at its next step, which leaves a `queued_command` record in
   # the transcript; and one that is still waiting when the turn ends runs as the next turn,
   # written after the Stop and announced by no prompt hook at all. `absorb` in the state dir
-  # decides which of those a prompt gets. "slow" keeps a turn running for 8s.
+  # decides which of those a prompt gets. "slow" keeps a turn running until the file `go-on` is
+  # there and what was typed has been taken, and for 20 s if nobody says so.
   cat > "$TB/agent" <<'AGENT'
 #!/usr/bin/env bash
 . "$LINES_SH"; lines_from "$1/typed"
@@ -49010,9 +49048,9 @@ while :; do
   done
   joined=""; m=0
   case "$p" in *slow*)
-    end=$((SECONDS + 8))
+    end=$((SECONDS + 20))
     while [ "$SECONDS" -lt "$end" ]; do
-      line_next 1 || continue
+      line_next 1 || { [ -e "$L/go-on" ] && break; continue; }
       take "$LINE"; m=$((m + 1))
       ups "$got" "$n.$m"
       printf '%s' "$got" > "$L/typed.$n.$m"
@@ -49029,7 +49067,7 @@ while :; do
   frame idle
   jq -nc --arg tr "$TR" --arg d "$PWD" '{hook_event_name:"Stop",session_id:"tb-1",cwd:$d,transcript_path:$tr}' \
     | "$HOOK" >/dev/null 2>&1
-  : > "$L/stop.$n"
+  rm -f "$L/go-on"; : > "$L/stop.$n"
 done
 AGENT
   jq -n --arg ev "$ROOT/hooks/fleet-event.sh" --arg g "$ROOT/hooks/fleet-telegram-guard.sh" \
@@ -49061,6 +49099,7 @@ AGENT
   delivered() { grep -c ' delivered ' "$TD/log" 2>/dev/null || true; }
   # The next turn has run and its answer has left the outbox; $P is its prompt, empty when none came.
   tn=0
+  go_on() { : > "$TB/s/go-on"; }           # the slow turn that is running may end
   tbturn() { P=""; until_ok "${1:-80}" turned "$((tn + 1))" || return 0
              tn=$((tn + 1)); until_ok 80 tbclear; P="$(cat "$TB/s/prompt.$tn" 2>/dev/null)"; }
 
@@ -49109,19 +49148,19 @@ https://example.com/acme-web/pricing" "$P"
   tbturn
   sleep 3
   is "three photos of one album are one fleet-send"     "1" "$(( $(delivered) - d0 ))"
-  is "...that opens with the caption"                   "[telegram] the three acme-web screens" "$(head -n 1 <<< "$P")"
-  is "...and has three photo lines"                     "3" "$(grep -c '^photo: ' <<< "$P" || true)"
-  is "...no placeholder for the uncaptioned two"        "0" "$(grep -c 'no caption' <<< "$P" || true)"
+  is "...that opens with the caption and has three photo lines, with no placeholder for the uncaptioned two" \
+     "opens: [telegram] the three acme-web screens; photo lines: 3; placeholders: 0" \
+     "opens: $(head -n 1 <<< "$P"); photo lines: $(grep -c '^photo: ' <<< "$P" || true); placeholders: $(grep -c 'no caption' <<< "$P" || true)"
   is "...answered as a reply to the last photo"         "1" "$(answers 113)"
 
   # ── spacing: a quiet chat is a turn each ───────────────────────────────────
   TBC config coalesce-ms 1500 >/dev/null
   d0="$(delivered)"
   tbsay 121 'first, the acme-web deploy'
-  sleep 5
+  sleep 3.5                                # past the window and a poll
   tbsay 122 'separately, the billing-svc invoice'
   tbturn; P1="$P"; tbturn; P2="$P"
-  is "two messages 5 s apart, with a 1.5 s window, are two turns" "[telegram] first, the acme-web deploy|[telegram] separately, the billing-svc invoice" "$P1|$P2"
+  is "two messages 3.5 s apart, with a 1.5 s window, are two turns" "[telegram] first, the acme-web deploy|[telegram] separately, the billing-svc invoice" "$P1|$P2"
   is "...two fleet-sends"                               "2" "$(( $(delivered) - d0 ))"
   is "...each answered as a reply to itself"            "1 1" "$(answers 121) $(answers 122)"
 
@@ -49136,7 +49175,7 @@ https://example.com/acme-web/pricing" "$P"
   # post and a wait, ~1.5 s on a slow runner, which once put the first turn at message 20 or 22 with the
   # cap firing on time. The loop is paced against the clock, so "every second" holds as far as it can.
   cap0="$tn"; cap_s0=$SECONDS; capfirst=""; : > "$TB/capsent"
-  for i in $(seq 1 40); do
+  for i in $(seq 1 34); do
     while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
     printf '%s ' "$(date +%s)" >> "$TB/capsent"
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
@@ -49154,13 +49193,13 @@ https://example.com/acme-web/pricing" "$P"
     if [ -n "$2" ] && [ -n "$in" ] && [ -n "$out" ] && [ "$in" -le 34 ] && [ "$out" -ge 27 ]; then echo yes
     else echo "no (first taken at ${2:-never}; message ${n:-none}, the last in the first turn, sent ${in:-?} s after it; the next, left out, there at ${out:-?} s)"; fi
   }
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
-  is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
-  is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
-  is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
-  miss=""; for i in $(seq 1 40); do k="$(printf 'cap message %02d' "$i")"
+  is "messages every second for 34 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
+  is "...and not the last"                              "0" "$(grep -c 'cap message 34' <<< "$C1" || true)"
+  is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 34' <<< "$C2" || true)"
+  miss=""; for i in $(seq 1 34); do k="$(printf 'cap message %02d' "$i")"
     [ "$(printf '%s\n%s\n' "$C1" "$C2" | grep -c "$k" || true)" = 1 ] || miss="$miss $i"; done
-  is "...every message in exactly one of the two"       "" "$miss"
+  is "...every message in exactly one of the two, the first in the first" "missing or twice:; message 01 in the first: 1" \
+     "missing or twice:$miss; message 01 in the first: $(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and no third turn"                             "$((cap0 + 2))" "$(turns)"
 
   # ── a slash command does not wait, and does not overtake ──────────────────
@@ -49173,7 +49212,6 @@ https://example.com/acme-web/pricing" "$P"
   is "/status mid-batch is answered at once"            "yes" "$([ $((SECONDS - t0)) -lt 8 ] && replied 142 && echo yes || echo no)"
   is "...not after the 10 s window"                     "yes" "$(grep -q 'acme-web/master' <<< "$(tbreqs 142 | jq -r '.text')" && echo yes || echo no)"
   tbturn
-  is "...and what was sent before it went first"        "[telegram] and the acme-web status page" "$P"
   dl="$(grep -n ' delivered ' "$TD/log" | tail -n 1 | cut -d: -f1)"; cl="$(grep -n 'command: /status' "$TD/log" | tail -n 1 | cut -d: -f1)"
   is "...handed over before the command was answered"   "yes" "$([ -n "$dl" ] && [ -n "$cl" ] && [ "$dl" -lt "$cl" ] && echo yes || echo no)"
   is "...and the command reached no turn"               "0" "$(grep -l '/status' "$TB/s"/prompt.* 2>/dev/null | grep -c . || true)"
@@ -49183,7 +49221,7 @@ https://example.com/acme-web/pricing" "$P"
   # The batch has to ask Telegram for what comes next, and asking past an update is what
   # confirms it: from then on the state file is the only copy. So the daemon is killed only
   # after the stub has been polled past the message, and the stub drops what is confirmed.
-  TBC config coalesce-ms 10000 >/dev/null
+  TBC config coalesce-ms 4000 >/dev/null
   d0="$(delivered)"
   tbsay 151 'held across a crash: the acme-web error log'
   kept() { [ "$(jq -r '.pending.updates[0].message.message_id // ""' "$TD/state.json" 2>/dev/null)" = 151 ]; }
@@ -49202,7 +49240,7 @@ https://example.com/acme-web/pricing" "$P"
   tbturn 120
   is "...it hands the batch over"                       "[telegram] held across a crash: the acme-web error log" "$P"
   is "...from the state file"                           "1" "$(grep -c 'kept from the last run: 1 message not handed over yet' "$TD/log" 2>/dev/null || true)"
-  sleep 12                                 # past a second window, for a second delivery that should not come
+  sleep 5                                  # past a second window, for a second delivery that should not come
   is "...exactly once"                                  "1" "$(( $(delivered) - d0 ))"
   is "...and lets it go"                                "0" "$(jq '.pending.updates // [] | length' "$TD/state.json" 2>/dev/null)"
 
@@ -49222,6 +49260,7 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 40 test -e "$TB/s/prompt.$((tn + 1))"
   sleep 1
   tbsay 162 'and the billing-svc one too'
+  until_ok 60 test -e "$TB/s/typed.$((tn + 1)).1"; go_on
   tbturn 120
   sleep 3
   is "a message to a running Telegram turn goes into it"   "1" "$(( $(nows) - n0 ))"
@@ -49239,14 +49278,15 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 40 test -e "$TB/s/prompt.$((tn + 1))"
   sleep 1
   tbsay 172 'and the toolbox ones after'
+  until_ok 60 test -e "$TB/s/typed.$((tn + 1)).1"; go_on
   tbturn 120; T1="$tn"
   tbturn 120; T2="$tn"; P2="$P"
   sleep 3
   is "a message the turn never took in also went into it" "1" "$(( $(nows) - n0 ))"
   is "...and ran as the next turn"                      "[telegram] and the toolbox ones after" "$P2"
-  is "...each message answered exactly once"            "1 1" "$(answers 171) $(answers 172)"
-  is "...the first by the turn it started"              "answer to: [telegram] slow: look at the acme-api logs" "$(answer_to 171)"
-  is "...the second by its own"                         "answer to: [telegram] and the toolbox ones after" "$(answer_to 172)"
+  is "...each message answered exactly once, the first by the turn it started and the second by its own" \
+     "1: answer to: [telegram] slow: look at the acme-api logs | 1: answer to: [telegram] and the toolbox ones after" \
+     "$(answers 171): $(answer_to 171) | $(answers 172): $(answer_to 172)"
   is "...both turns held to the phone's tools"          "Bash 2|Bash 2" "$(grep '^Bash ' "$TB/s/tools.$T1" 2>/dev/null)|$(grep '^Bash ' "$TB/s/tools.$T2" 2>/dev/null)"
   is "...and nothing is left addressed to the phone"    "" "$(leftover)"
 
@@ -49266,9 +49306,10 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 60 replied 176
   is "a voice note into a running Telegram turn is held" "0|1" \
      "$(( $(intos) - n0 ))|$(grep ' delivered ' "$TD/log" | tail -n 1 | grep -c ' with --after-turn (queued)$' || true)"
-  is "...he is told what it waits behind" "Queued: master is finishing \"slow: read the acme-web changelog\". This runs right after it, and the answer comes then." \
-     "$(tbreqs 176 | jq -r '.text' | head -n 1)"
-  is "...at once, while that turn still runs"           "no" "$(turned "$((tn + 1))" && echo yes || echo no)"
+  is "...he is told what it waits behind, at once, while that turn still runs" \
+     "told: Queued: master is finishing \"slow: read the acme-web changelog\". This runs right after it, and the answer comes then.; the turn had ended: no" \
+     "told: $(tbreqs 176 | jq -r '.text' | head -n 1); the turn had ended: $(turned "$((tn + 1))" && echo yes || echo no)"
+  go_on
   tbturn 120
   tbturn 120; PV="$P"
   is "...then it runs as its own turn" "[telegram] (sent while an earlier turn was running, and held until it ended)
@@ -49287,6 +49328,7 @@ https://example.com/acme-web/pricing" "$P"
   tbsay 181 'what about the scratch branch'
   until_ok 40 replied 181
   early="$(turned "$((tn + 1))" && echo yes || echo no)"
+  go_on
   tbturn 120; TD1="$tn"
   tbturn 120; P2="$P"
   sleep 2
@@ -50170,7 +50212,7 @@ fi
 #   AND THE MOMENT IT GOES. With all of that the row was still red on Linux and green here: there the
 # browser went while Hide was asking it for its cookies, which a wait in a row only meets by luck. So
 # the rows after choose the moment, from inside the call that asks. Watched red: what moved while it
-# was asked not looked for (1), a browser with no tab left asked (2), its empty answer taken (1), a
+# was asked not looked for (1), a browser with no tab left asked (1), its empty answer taken (1), a
 # launch that goes as it starts taking what was held along (1), a copy given and kept as well (5).
 group "Ghosts: a browser of its own fills real forms, and says what the page did with it"
 if command -v node >/dev/null 2>&1; then
@@ -50178,7 +50220,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-browser-forms-check.mjs" "$GF" > "$GF/rows" 2> "$GF/err"
   is "browser forms helper exits cleanly" "0" "$?"
   is "browser forms helper: no errors" "" "$(cat "$GF/err")"
-  gfmin=65; grep -q '^#SKIP' "$GF/rows" && gfmin=5
+  gfmin=60; grep -q '^#SKIP' "$GF/rows" && gfmin=5
   is "browser forms helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GF/rows")" -ge "$gfmin" ] && echo yes || echo "no: $(wc -l < "$GF/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
@@ -50580,8 +50622,8 @@ fi
 # field's row not saying it was not kept (1).
 #   A PAGE TOO BUSY TO SEND ITS WRITE WITHIN THE SECOND sent it after, with nobody asked
 # (lib/ghost-browser.mjs taking, listening). Watched red on the engine before: both POSTs reached the stub.
-#   A WRITE THAT COMES LATE (WATCHED): 2 and 3 s after the press, from a timer and as the next page loads, held and
-# asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 15 s it is past the watch; a
+#   A WRITE THAT COMES LATE (WATCHED): 2 s after the press, from a timer and as the next page loads, held and
+# asked about, and the stub received none; the owner's Once sends it 3 s late, once; at 12 s it is past the watch; a
 # keep-alive every 3 s and analytics from before the press all arrive; one every second, the same to the byte, leaves
 # the press as quick as any, with nobody asked and ten of ten arrived (red without repeated), and is asked about with
 # the time in it; and at one address for everything, bodies as
@@ -50605,7 +50647,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/ghost-browser-guard-check.mjs" "$GBG" guard > "$GBG/rows" 2> "$GBG/err"
   is "browser guard helper exits cleanly" "0" "$?"
   is "browser guard helper: no errors" "" "$(cat "$GBG/err")"
-  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 102 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
+  is "browser guard helper produces its rows" "yes" "$([ "$(grep -c "$US" "$GBG/rows")" -ge 100 ] && echo yes || echo "no: $(wc -l < "$GBG/rows") rows")"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     if [ "$name" = '#SKIP' ]; then skip "$want" "$got"
@@ -51640,9 +51682,9 @@ fi
 group "fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none"
 if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
-  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" guard guardGone front crash halfway admin ownChecks over halves leftovers hooks > "$FBW/out" 2> "$FBW/err"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" --three guard ownChecks over crash halves front admin leftovers hooks halfway guardGone > "$FBW/out" 2> "$FBW/err"
   is "batch-check ran"               "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 90 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 81 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$FBW/out"

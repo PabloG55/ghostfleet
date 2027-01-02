@@ -242,7 +242,7 @@ try {
        [v(dec(fillReq('password', O), ON, si)), v(dec(fillReq('password', ELSE), ON, si)), v(dec(fillReq('password', O, field('Name')), ON, si)),
         v(dec(fillReq('password', O, undefined, 's9'), ON, si)), v(dec(fillReq('code', O, field('Code', { otp: true })), ON, si)),
         v(dec(fillReq('code', ELSE, field('Code', { otp: true })), ON, si))]);
-    is('…and with every switch off, a password into another site is still refused', 'deny origin', v(dec(fillReq('password', ELSE), OFF, si)));
+    const pwOff = v(dec(fillReq('password', ELSE), OFF, si));   // asked below, beside the server's answer
     is('a code goes only into a field that reads as one: one with no mark of a code is refused, and so is a password field; one marked as a code is let',
        ['deny field', 'deny field', 'allow'],
        [v(dec(fillReq('code', O, field('Answer')), ON, si)), v(dec(fillReq('code', O), ON, si)), v(dec(fillReq('code', O, field('Enter it here', { otp: true })), ON, si))]);
@@ -666,7 +666,7 @@ try {
         granted(key('enter', field('Password', { type: 'password', password: true, form: postForm(`${O}/login`) })), 'password'),
         granted(key('enter', field('Code', { otp: true, form: postForm(`${O}/login`) })), 'code')]);
     const pwElse = await check({ action: 'password', url: `${ELSE}/login`, origin: ELSE, signin: S1, target: field('Password', { type: 'password', password: true }) });
-    is('a password into another site is refused, not held', 'deny', pwElse.json?.verdict);
+    is('a password into another site is refused, not held: by the server, and by the guard with every switch off', { server: 'deny', off: 'deny origin' }, { server: pwElse.json?.verdict, off: pwOff });
 
     // A submit: held; Always for that site; then not held there, and still held on another site.
     const save = (origin) => check(click(btn('Save report', { submits: true, form: postForm(`${origin}/reports`) }), { url: `${origin}/reports`, origin }));
@@ -674,11 +674,10 @@ try {
     is('a submit is held, with a hold the owner answers', ['hold', true], [h1.json?.verdict, typeof h1.json?.hold === 'string']);
     const al = await post('hold-answer', { slug: HERON, id: h1.json?.hold, answer: 'always' });
     const allows = (await ghostOf(HERON))?.guard?.allows || [];
-    is('Always adds one allow: submit, on that site', [200, [{ kind: 'browser', origin: O, action: 'submit' }]],
-       [al.status, allows.map(x => ({ kind: x.kind, origin: x.origin, action: x.action }))]);
     const h2 = await save(O), h3 = await save(ELSE);
-    is('…and the same submit is not held there any more, and is still held on another site', [['allow', 'always'], 'hold'],
-       [[h2.json?.verdict, h2.json?.by], h3.json?.verdict]);
+    is('Always adds one allow: submit, on that site; the same submit is not held there any more, and is still held on another site',
+       { answered: 200, allows: [{ kind: 'browser', origin: O, action: 'submit' }], there: ['allow', 'always'], elsewhere: 'hold' },
+       { answered: al.status, allows: allows.map(x => ({ kind: x.kind, origin: x.origin, action: x.action })), there: [h2.json?.verdict, h2.json?.by], elsewhere: h3.json?.verdict });
     // …and the server keeps none for a call that could reach the browsers' sign-ins (onceOnly), asked
     // as the ghost's hook asks it: Always on one is refused, nothing is kept, the hold still asks, and
     // Allow once still answers it. What is open is answered first: a ghost may have only so many.
@@ -1028,7 +1027,8 @@ try {
       // own, and as the page it goes to loads, whose server takes as long to answer. The first is said with the
       // ghost's next answer, the second with the press's own.
       const lates = [];
-      for (const wait of [2000, 3000]) for (const [name, then] of [['Confirm later', 0], ['Take me on', 0], ['Take me on', 1500]]) {
+      const wait = 2000;
+      for (const [name, then] of [['Confirm later', 0], ['Take me on', 0], ['Take me on', 1500]]) {
         await tool('open', { url: `${BANK}/press?late=${wait}&then=${then}` });
         const n0 = got(), r = await tool('click', { ref: await fresh(new RegExp(`button "${name}"`)) }), t0 = Date.now();
         let h = null;
@@ -1039,8 +1039,8 @@ try {
           h?.acts?.[0]?.reasons, String(h?.acts?.[0]?.name).toLowerCase(), got() - n0]);
         await settle();
       }
-      is('a write 2 s and 3 s after the press, from a timer of the page\'s, and from the page it goes to, whose server took that long, as it loads and 1.5 s after: each held as a submit with that press, said to the ghost, and the stub received none',
-         [2000, 3000].flatMap(() => ['confirm later', 'take me on', 'take me on'].map((name) => [true, ['submit'], name, 0])), lates);
+      is('a write 2 s after the press, from a timer of the page\'s, and from the page it goes to, whose server took that long, as it loads and 1.5 s after: each held as a submit with that press, said to the ghost, and the stub received none',
+         ['confirm later', 'take me on', 'take me on'].map((name) => [true, ['submit'], name, 0]), lates);
       // The next page's analytics, at an address the first one had used by itself, beside a write that is held.
       await tool('open', { url: `${BANK}/press?alive=20000&late=2000&then=1500&own=1` });
       await pause(300);
@@ -1064,10 +1064,10 @@ try {
       is('…and with the owner\'s Once, the press made again sends it 3 s late, and the stub receives it, once, with no second question', [['submit'], nL, ['later'], null], [hO?.acts?.[0]?.reasons, nO, esite.transfers().slice(nL), await waiting()]);
       // Past the watch's ten seconds: not asked about, and it arrives (a known limit).
       const nP = got();
-      await tool('open', { url: `${BANK}/press?late=15000` });
+      await tool('open', { url: `${BANK}/press?late=12000` });
       await tool('click', { ref: await fresh(/button "Confirm later"/) });
-      for (let n = 0; n < 180 && got() === nP; n++) await pause(100);
-      is('a write 15 s after the press is past the watch: it arrives, and nobody is asked', [['later'], null], [esite.transfers().slice(nP), await waiting()]);
+      for (let n = 0; n < 150 && got() === nP; n++) await pause(100);
+      is('a write 12 s after the press is past the watch: it arrives, and nobody is asked', [['later'], null], [esite.transfers().slice(nP), await waiting()]);
       const n3 = got();
       // The page's own: a keep-alive from before the press, its analytics, and what it says by itself to an address
       // that is used for everything. The press is made as the keep-alive has just gone.

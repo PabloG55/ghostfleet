@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // test/helpers/fleet-from-ghosts-check.mjs — what of the fleet reaches somebody who is in Ghosts, and has projects: a
 // session's request for their OK, an address into the fleet, and how many wait. The client on its fixtures, in a real
-// browser, at 390 and at 1280, in English and in Spanish.
+// browser, at 390 and at 1280, in English and in Spanish. The four share nothing, so each is a process of its own with
+// a browser of its own, all four at once, and they are told in one order.
 //
 //     node test/helpers/fleet-from-ghosts-check.mjs                  # one "name <US> want <US> got" row per check
 //     node test/helpers/fleet-from-ghosts-check.mjs --source <dir>   # another checkout's client (how each row was seen red)
@@ -15,6 +16,7 @@
 import './isolated.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { launch, serveDir, sleep, bypassWorker } from '../../lib/browser.mjs';
 import en from '../../web/ui/words/en.js';
@@ -24,6 +26,22 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const opt = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : ''; };
 const SOURCE = path.resolve(opt('--source') || ROOT), SHOTS = opt('--shots'), ONLY = opt('--only'), US = '\x1f', rows = [];
 const is = (n, want, got) => rows.push(n + US + JSON.stringify(want ?? null) + US + JSON.stringify(got ?? null));
+if (!ONLY) {
+  const COMBOS = ['390-en', '390-es', '1280-en', '1280-es'];
+  const ran = await Promise.all(COMBOS.map((c) => new Promise((done) => {
+    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2), '--only', c], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = ''; p.stdout.setEncoding('utf8').on('data', (d) => { out += d; }); p.on('close', (code, sig) => done({ c, out: out.split('\n').filter(Boolean), code: sig || code }));
+  })));
+  if (ran.some(r => r.out[0] === '#SKIP')) { process.stdout.write('#SKIP\n'); process.exit(0); }
+  // What is said once of a whole run, by this check and by the browser's library, is one row for the four and says
+  // whose it is; one that did not end well has nothing of its own to say.
+  const ONCE = ['the run had no Content-Security-Policy violation', 'no page error'], once = (l) => ONCE.includes(l.split(US)[0]);
+  const all = (name) => { const had = ran.map(r => [r.c, r.out.find(l => l.startsWith(name + US))?.split(US)]);
+    const told = (k, none) => JSON.stringify(Object.fromEntries(had.map(([c, v]) => [c, v ? v[k] : none])));
+    return [name, told(1, 'a row'), told(2, 'no row: it did not run to its end')].join(US); };
+  process.stdout.write([...ran.flatMap(r => r.out.filter(l => !once(l))), ...ONCE.map(all)].join('\n') + '\n', () => process.exit(ran.some(r => r.code !== 0) ? 1 : 0));
+  await new Promise(() => {});
+}
 const fixture = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'web/fixtures', f), 'utf8'));
 
 // One of the demo's projects is made the ghosts' own, and one of its sessions asks too: a ghost's request is in the list
@@ -135,9 +153,9 @@ try {
       const before = [n > 0, await here(), await dialog()]; await answer(file, say);
       return [...before, (await up())?.requests, await here()]; };
     const stay = [true, '#/ghosts/steady-heron', null, 3, '#/ghosts/steady-heron'], whole = { ok: true, mode: 'ghostfleet', chosen: true };
-    is(`${at}...before the projects have been read: the chat stays, and the request opens over it when they are`, stay, await early('projects.json', withGhosts));
-    is(`${at}...and before the server has said which app it is`, stay, await early('ui-mode.json', { ...whole, mode: 'ghosts' }));
-    is(`${at}...which is the whole app after all: its Home, where the requests are`, [...stay.slice(0, 4), '#/'], await early('ui-mode.json', whole));
+    is(`${at}...before the projects have been read, and before the server has said which app it is: the chat stays, and the request opens over it when they are; when it is the whole app after all, over its Home`,
+      { projects: stay, 'which app': stay, 'the whole app': [...stay.slice(0, 4), '#/'] },
+      { projects: await early('projects.json', withGhosts), 'which app': await early('ui-mode.json', { ...whole, mode: 'ghosts' }), 'the whole app': await early('ui-mode.json', whole) });
 
     // ── how many wait ──
     await open('#/ghosts/steady-heron'); await menu();
@@ -207,12 +225,14 @@ try {
     await press('.asks-item:last-child .asks-who a'); await until(() => location.hash === '#/ghosts/steady-heron', 5000); await sleep(300);
     is(`${at}...and a ghost's own is its chat, with no dialog`, ['#/ghosts/steady-heron', null], [await here(), await dialog()]);
 
-    for (const [push, to] of [['#waiting', '#/queue'], ['#jarvis', '#/']]) {
+    const pushed = {};
+    for (const [push, what] of [['#waiting', 'the queue'], ['#jarvis', 'the first page']]) {
       await open(push);
       const p = await up(3000); await press('button', GO);
       await until(() => !document.querySelector('.app.ghosts-only'), 5000); await sleep(300);
-      is(`${at}a push that opens ${push === '#waiting' ? 'the queue' : 'the first page'}: the same, and there`, [T, 'fleet', to], [p?.name, await app(), await here()]);
+      pushed[what] = [p?.name, await app(), await here()];
     }
+    is(`${at}a push that opens the queue, and one that opens the first page: the same, and there`, { 'the queue': [T, 'fleet', '#/queue'], 'the first page': [T, 'fleet', '#/'] }, pushed);
 
     // The page they are on is not left for it, a chat in the middle of being read least of all.
     await open('#/ghosts/steady-heron'); await until(() => !!document.querySelector('.ghost-chat, .ghost-head'));
