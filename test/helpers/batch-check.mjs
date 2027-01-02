@@ -97,11 +97,12 @@ function lined(prs, extra = {}, { on = true } = {}) {
   const one = (o = {}) => parse(exec('bash', [`${root}/bin/fleet-batch`, 'tick'], { cwd: '/', env: { ...env, ...o } }));
   return Object.assign(m, {
     set_: set, unset: (k) => fs.rmSync(`${m.fleet}/cf-acme-api.${k}`, { force: true }), dirs, tick: one, tickEnv: env, parse,
-    L: () => JSON.parse(fs.readFileSync(`${dirs()[0]}/line.json`, 'utf8')),
+    // No line at all reads as an empty one, so a program that has none is red row by row.
+    L: () => (dirs()[0] ? JSON.parse(fs.readFileSync(`${dirs()[0]}/line.json`, 'utf8')) : { entries: [] }),
     waiting: () => m.L().entries.map(e => e.n).join(' '),
     add: (...n) => m.run(['add', ...n]),
     // The clock, moved by making what waits older: only those of `nums`, or all.
-    age: (min, ...nums) => { const f = `${dirs()[0]}/line.json`, L = m.L(); for (const e of L.entries) if (!nums.length || nums.includes(e.n)) e.added = new Date(Date.parse(e.added) - min * 60_000).toISOString(); fs.writeFileSync(f, JSON.stringify(L)); },
+    age: (min, ...nums) => { const f = `${dirs()[0]}/line.json`, L = m.L(); if (!dirs()[0]) return; for (const e of L.entries) if (!nums.length || nums.includes(e.n)) e.added = new Date(Date.parse(e.added) - min * 60_000).toISOString(); fs.writeFileSync(f, JSON.stringify(L)); },
     // Ticks until the batch that runs has ended. -> every record of them
     over: (n = 14) => { const recs = []; for (let i = 0; i < n; i++) { recs.push(...one().recs); if (!m.L().batch) break; } return recs; },
     // Its own CI, which has answered: the same answer after a re-run, and for a red one.
@@ -135,7 +136,7 @@ const scenarios = {
     row('...each at the head that was added, and never --admin', 'yes', m.calls('pr', 'merge').every((c, i) => c.args[c.args.indexOf('--match-head-commit') + 1] === heads[i] && !c.args.includes('--admin')) ? 'yes' : 'no');
     row('...the draft PR is closed, its branch gone, and the line empty', 'CLOSED||', `${m.drafts()[0].state}|${m.branches()}|${m.waiting()}`);
     row('...a record is said once', '', m.tick().out);
-    row("...the checkout was not touched, and the line's own worktrees are gone", `${SPOTLESS}|0`, `${spotless(m)}|${fs.readdirSync(`${m.dirs()[0]}/trees`).length}`);
+    row("...the checkout was not touched, and the line's own worktrees are gone", `${SPOTLESS}|0`, `${spotless(m)}|${(m.dirs()[0] ? fs.readdirSync(`${m.dirs()[0]}/trees`) : ['no line']).length}`);
   },
   lineWait() {
     const m = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, DONE);
@@ -174,7 +175,7 @@ const scenarios = {
   lineMoved() {
     const m = lined(FOUR, DONE);
     m.add(11, 12, 13, 14);
-    const was = m.L().entries[1].head;
+    const was = m.gh().prs[12].last;
     m.git('fetch', '-q', 'origin'); m.push('feat/12', 'more');
     const t = m.tick();
     row('line: a head that moved after the add is returned', 'returned 12|yes', `${what(t.recs)}|${t.recs[0]?.why.includes(`#12 moved from ${was.slice(0, 7)}`) ? 'yes' : JSON.stringify(t.recs)}`);
@@ -203,9 +204,9 @@ const scenarios = {
     row('a hold placed while it is tested: nothing is merged on that run', NOTHING, nothing(g));
     g.over();
     row('...the others are tested without it and go in, and it stays', '11 13 14|12', `${g.landed()}|${g.waiting()}`);
-    const h = lined({ ...FOUR, 15: { e: '1' } }, DONE);
-    h.add(11, 12, 13, 14); h.hold(12); h.over(); h.age(60); h.add(15); h.tick();
-    row('one that is held for long does not make every later one go at once', '11 13 14|12 15', `${h.landed()}|${h.waiting()}`);
+    const h = lined({ ...FOUR, 15: { e: '1' }, 16: { f: '1' } }, DONE);
+    h.add(11, 12, 13, 14); h.hold(12); h.over(); h.age(60); h.tick(); h.add(15, 16); h.tick();
+    row('one that is held for long does not make every later one go at once', '11 13 14|12 15 16|', `${h.landed()}|${h.waiting()}|${h.L().batch}`);
   },
   lineBaseRed() {
     const m = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' } }, { ...DONE, base: ['broken.txt'] });
@@ -215,6 +216,10 @@ const scenarios = {
     const n = m.drafts().length, later = [m.tick(), m.tick()];
     row('...while it is red no other batch starts, and nothing more is said', `${n}||`, `${m.drafts().length}|${later.map(t => t.out).join('')}|${m.branches()}`);
     says('...line says that it waits, and for what', m.run(['line']).all, 'the line waits: staging itself is red on test');
+    // A newer tip whose CI has not answered may be tried. Red on the same check once more is no news.
+    m.git('fetch', '-q', 'origin'); m.push('staging', 'later'); m.set(x => { x.baseRuns = false; }); m.tick();
+    const tried = Boolean(m.L().batch) || (m.tick(), Boolean(m.L().batch)); m.set(x => { x.baseRuns = true; });
+    row('...a newer base with no answer yet is tried, and the same red is not said twice', 'true||11 12 13 14', `${tried}|${what(m.over())}|${m.waiting()}`);
     m.git('fetch', '-q', 'origin'); m.git('checkout', '-q', '-B', 'tmp', 'origin/staging'); m.git('rm', '-q', 'broken.txt'); m.git('commit', '-qm', 'mend'); m.git('push', '-q', 'origin', 'tmp:staging'); m.git('checkout', '-q', 'staging');
     m.over();
     row('...and when it is mended they go in', '11 12 13 14', m.landed());
@@ -244,9 +249,9 @@ const scenarios = {
     const go = () => new Promise(done => { const c = spawn('bash', [`${root}/bin/fleet-batch`, 'tick'], { cwd: '/', env: m.tickEnv, stdio: 'ignore' }); c.on('exit', done); });
     await Promise.all([go(), go(), go()]);
     row('ticks at the same moment start one batch', '1|1', `${m.drafts().length}|${m.branches().split(' ').filter(Boolean).length}`);
-    const Line = await import(pathToFileURL(`${root}/lib/merge-line.mjs`));
+    const Line = await import(pathToFileURL(`${root}/lib/merge-line.mjs`)).catch(() => null), take = () => (Line ? Line.take(m.dirs()[0], 'tick') : null);
     m.phase('done');
-    const free = Line.take(m.dirs()[0], 'tick');
+    const free = take() || (() => {});
     const t = m.tick();
     row('a tick that finds another at the line leaves it alone, and ends well', `0|${NOTHING}`, `${t.rc}|${nothing(m)}`);
     row('...an add does not wait for that tick', '0', m.add(11).rc);
@@ -257,9 +262,10 @@ const scenarios = {
     row('...is finished by the next, with nothing merged twice', '11 12 13 14|11 12 13 14', `${m.merged()}|${m.landed()}`);
     row('...and the one nobody wrote down has its record', 'merged 11, merged 12, merged 13, merged 14', what(e.recs));
     row("...a lock whose number went to another program is not that program's", 'free', (() => {
+      if (!Line) return 'no lock';
       const f = fs.readdirSync(m.dirs()[0]).find(x => x.startsWith('tick.lock.'));
       fs.writeFileSync(`${m.dirs()[0]}/${f}`, JSON.stringify({ pid: process.pid, born: 'Thu Jan  1 00:00:00 2015' }));
-      const g = Line.take(m.dirs()[0], 'tick'); if (!g) return 'held'; g(); return 'free';
+      const g = take(); if (!g) return 'held'; g(); return 'free';
     })());
     const k = lined(FOUR, { gh: { phase: 'done', kill: 'create' } });
     k.add(11, 12, 13, 14);
@@ -285,7 +291,7 @@ const scenarios = {
     const yes = fp(m.repo, 'set', 'acme-api', 'merge-line', 'on');
     row('...the lead does', '0|yes', `${yes.rc}|${fs.existsSync(`${m.fleet}/cf-acme-api.merge-line`) ? 'yes' : 'no'}`);
     fp(m.repo, 'set', 'acme-api', 'merge-line-size', '3');
-    row('...a number that is none is refused, and what was set stays', '1|3', `${fp(m.repo, 'set', 'acme-api', 'merge-line-size', 'many').rc}|${fs.readFileSync(`${m.fleet}/cf-acme-api.merge-line-size`, 'utf8').trim()}`);
+    row('...a number that is none is refused, and what was set stays', '1|3', `${fp(m.repo, 'set', 'acme-api', 'merge-line-size', 'many').rc}|${exec('cat', [`${m.fleet}/cf-acme-api.merge-line-size`]).out.trim()}`);
     says('...get shows it', fp(m.repo, 'get', 'acme-api').all, 'merge-line      on ', 'starts at 3, or after 30 minutes');
   },
   lineWho() {
@@ -313,6 +319,9 @@ const scenarios = {
     m.set(x => { x.prs[11].own = own('SUCCESS'); });
     const t = m.tick();
     row('...green: merged at the head that was added, with no batch', 'merged 11|11|0', `${what(t.recs)}|${m.landed()}|${m.drafts().length}`);
+    const k = lined({ 11: { a: '1' } }, { gh: { kill: 'merge 11' }, pr: { 11: { own: own('SUCCESS') } } });
+    k.add(11); k.age(30); k.tick();
+    row('...and a tick killed right after that merge leaves its record to the next', 'merged 11|11', `${what(k.tick().recs)}|${k.merged()}`);
     const c = lined({ 11: { a: '1' } }, { gh: { required: [] } });
     c.add(11); c.age(30); const r = c.tick();
     row('one with no check at all waits', `0|${NOTHING}|11`, `${r.rc}|${nothing(c)}|${c.waiting()}`);
@@ -372,11 +381,14 @@ const scenarios = {
   lineBlind() {
     const m = lined(FOUR);
     m.add(11, 12, 13, 14);
+    // The checkout's hooks, and those a person has set for every repository of theirs.
     const H = `${m.w}/hooks`; write(`${H}/pre-push`, `#!/bin/sh\necho ran >> "${m.w}/pushed"\n`, 0o755); m.git('config', 'core.hooksPath', H);
+    write(`${m.w}/gitconfig`, `${fs.readFileSync(`${dir}/gitconfig`, 'utf8')}[core]\n hooksPath = ${H}\n`);
+    const mine = { GIT_CONFIG_GLOBAL: `${m.w}/gitconfig` };
     fs.chmodSync(m.repo, 0o000);
     try {
       const shut = exec('ls', [m.repo]).rc !== 0;
-      m.tick(); m.phase('done'); m.over();
+      m.tick(mine); m.phase('done'); for (let i = 0; i < 4; i++) m.tick(mine);
       row("line, the project's folder unreadable: four still end merged", 'yes|11 12 13 14', `${shut || process.getuid() === 0 ? 'yes' : 'no'}|${m.landed()}`);
     } finally { fs.chmodSync(m.repo, 0o755); }
     row('...and no hook of the checkout ran', 'no', fs.existsSync(`${m.w}/pushed`) ? 'yes' : 'no');
@@ -391,6 +403,14 @@ const scenarios = {
     m.age(30); m.over();
     row('...and the others go in without it', '11 13 14', m.landed());
     row('...one that is not there is said', '1', m.run(['out', 12]).rc);
+    // What changes between two merges is asked again before each.
+    const v = lined({ ...FOUR, 15: { e: '1' } }, { gh: { phase: 'done', moves: { 11: ['refs/heads/feat/12', 'refs/heads/feat/15'] } } });
+    v.add(11, 12, 13, 14); const mv = [v.tick(), v.tick()].flatMap(t => t.recs);
+    row('a head that moves between two merges: what is in stays in, and the rest is not merged on that run', 'merged 11, returned 12|11|13 14', `${what(mv)}|${v.landed()}|${v.waiting()}`);
+    const q = lined(FOUR); q.add(11, 12, 13, 14); q.tick(); q.set(x => { x.prs[13].status = 'BLOCKED'; }); q.phase('done'); q.tick();
+    row('one GitHub would block by the time it is green stops before the first merge', NOTHING, nothing(q));
+    q.over();
+    row('...and the others go in without it, with no --admin', '11 12 14|13|0', `${q.landed()}|${q.waiting()}|${q.calls('pr', 'merge').filter(c => c.args.includes('--admin')).length}`);
     const s = lined({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' }, 14: { d: '1' } }, { gh: { phase: 'done', stranger: 11 } });
     s.add(11, 12, 13, 14); s.over();
     row("line: somebody else's commit between two merges: the rest is tested again, then merged", '11 12 13 14|2', `${s.landed()}|${Object.keys(s.gh().runs).length}`);
