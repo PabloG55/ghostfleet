@@ -13,6 +13,7 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | # | Group | Min | Rows | Rows to take out | Rows to put together | Waits to shorten | Saves (min) |
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
+| 3 | Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say | 5.2 | 349 | 0 | 3 places (8 rows and 5 rounds fewer) | the page looks every 2 s instead of 4; two waits of 8 s for what never comes | ~1.3 |
 | 4 | Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site | 4.8 | 215 | 0 | 3 places (2 rows and 7 pages fewer) | 15 s to 12 s; three of the six late writes | ~0.45 |
 | 5 | Ghosts: one that dies comes back, and one the owner stopped does not | 4.7 | 246 | 0 | 4 places (11 rows fewer) | a start limit of 3 s where 30 s is waited out; one ghost restarted for a language instead of all | ~1.5 |
 | 6 | Ghosts: a session's request, a link into a project and how many wait reach whoever has projects | 4.5 | 104 | 0 (52 if one diagonal is enough) | 2 places (4 to 12 rows fewer) | none needed: the four combinations side by side | ~2.3 |
@@ -24,11 +25,10 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | 12 | Ghosts: a browser of its own fills real forms, and says what the page did with it | 2.3 | 83 | 0 | 2 places (5 rows fewer) | none | ~0.1 |
 | 13 | fleet-serve: push tells a phone about the two events, and shuts up otherwise | 2.2 | 63 | 0 | 3 places (3 rows fewer) | ten `sleep 6` to 4 s (3 s at the tightest) | ~0.35 |
 
-Together: about 12.5 of 51.2 minutes.
+Together: about 13.8 of 51.2 minutes.
 
 **Not done yet:**
 2. the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
-3. Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say
 
 ## 1. the shards are the suite: every group in exactly one
 
@@ -82,6 +82,62 @@ file. They guard **the merge gate**, so all of them stay, with the breaks above 
 
 **Waits:** none. **Not asked (7 rows):** the two about the package cache, which read the workflow's text; "one
 shard is the whole suite"; "--shard refuses a slice past the end" and "...what is not i/N"; "a named group still runs"; "...and so does a shard".
+
+## 3. Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say
+
+349 rows, 280 s here. The first 160 rows ask the server, the command and the tool with no page and take
+**30 s together**. The rest drives one page, and there the time is: a page is loaded again 22 times, and every change
+made from outside it is seen only at the page's next look at the list, **every 4 s**.
+
+| Break | Went red |
+|---|---|
+| a removed ghost's folder is not kept | "...the folder is kept aside and the session stopped" |
+| a question is taken back by anyone | "a question is taken back by the ghost that asked it and nobody else..." |
+| a second question while one waits | "...a second while the first waits is refused..." and "a question the owner answered in the chat does not hold the next one..." |
+| an Always is taken for what is asked each time | "...and the server refuses an Always for each of the six..." alone |
+| Remove leaves the skill's folder | "...Remove deletes its folder and nothing else..." alone |
+| a ghost asks about another's screen | "screen-check: a ghost asks about its own screen only..." and "... another ghost cannot report one for it" |
+| full memory is not asked about | "full: fleet-ghost new is refused...", "full: New ghost on the screen is a 409...", "full: Start on a stopped ghost..." and the owner's cap: together |
+| a ghost answers its own question | its own row, "an answer in the box...", "a key: saved under its name...", "Don't..." (the answer is given already) |
+| Allow once lasts | "Allow once...", "Always...", "...and taken back...", "screen-check: allowed once, it runs once...", "...who allowed it" |
+| the owner wrote first and is told still | "the owner wrote first: nothing more is sent..." alone |
+| the screen with Use this computer off | "screen-check: with Use this computer off every call is refused..." alone |
+| a relayed message, a check-in, a plugin's prompt drawn as the owner's | their four rows |
+| a key is typed in the open | "a key box: masked, with Show..." alone |
+| a question taken back is not said | "a question it took back: one quiet line..." alone |
+| a hold does not say why | "a held call in the chat...", the six cards "a walk over the home folder..." to "...what spends money...", and four more: together |
+| a choice has a Skip too | "a question with choices..." and "...and in Spanish": together |
+| the answer is told wrong after a tap | "...Don't, tapped..." alone |
+| an entry of another ghost of that name counts | "Use the screen: off needs no passkey..." and "...an entry for a ghost of that name..." |
+| Enter in a question's box does not send | **no row.** "a name typed in its box and sent with Enter..." stays green: the introduction's box is another one |
+
+**Stayed green on every break: 301 rows**, by far the most because nothing near them was broken: what a ghost's
+CLAUDE.md says, the two trust files, the guard's readings of a shell command, the macOS and Windows sheets, the
+introduction. **Not asked.** They guard **a sign-in**, **money** and a computer used without a yes, or are free.
+
+**Rows to take out:** none.
+
+**Rows to put together**
+- "a question with choices..." + "...and in Spanish": red together; the second loads the page again for two words. With
+  the other three "...and in Spanish" rows (the model, the access handed over, the routines) it is four page loads for
+  strings that one row could read from the word table without a page: about **-8 s**. Guards a tap by accident at most.
+- the six rows "phone-393: ..." about full memory and their six of "desk-1440: ...": the same sentences read twice;
+  "...each figure held to its unit" is the only one the width can change. Not asked by a break of the page (the three
+  server rows "full: ..." went red together, these take a figure of their own). Four rows fewer if the desk keeps the
+  sheet's place and the phone the words. No time worth naming.
+- the six cards "a walk over the home folder..." to "...what spends money...": they stay six rows, each its own words,
+  but are six rounds of ask, wait for the page, answer, wait for the page: **51 s**. Asked for together they are one
+  round: about **-35 s**, or -20 when the page looks more often (not tried). Guards **a sign-in** and **money**.
+
+**Waits**
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| the page's next look at the list, every 4 s: 31 waits of 2.5 s or more | 125 | nearly: the page has no other word of a change, but the test can let it look twice a second (it asks at most every 2 s then). Tried in a copy, by one line put into the page, together with the two waits below: 280 s became 226, all rows green. About **-38** |
+| after "a tap answers with that choice": a wait for `.msg:last-of-type .ghost-answer`, **which never comes**: it waits out its 8 s and the row reads what was there all along | 8 | yes, with the last message's answer: **-8** |
+| before "Use this computer is a switch of its own over the four": a wait for exactly four switches, where the page has more: waits out its 8 s | 8 | yes, with the four it means: **-8** |
+| `sleep 4500` before "...on, on a machine with no Windows screen, it is still live" | 4.5 | the page's next look again: with the line above, 2.5: **-2** |
+| 1.1 s: "a whole second later" | 1 | no |
 
 ## 4. Ghosts: the browser's guard holds what submits, sends, pays or deletes
 
