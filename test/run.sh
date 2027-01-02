@@ -20469,8 +20469,9 @@ STUB
   is "a rename takes the level along"                           "none xhigh" "$(efpin moving) $(efpin moved)"
   efstart moved
   efrow "...so it starts on it under the new name"              "xhigh" moved
+  before="$(efpin moved)"
   efenv "$ROOT/bin/fleet-stop" -s cf-acme-api moved > "$EF/stop.out" 2>&1
-  is "a stop clears it"                                         "gone none" "$(tmux -L cf-acme-api has-session -t '=moved' 2>/dev/null && echo up || echo gone) $(efpin moved)"
+  is "a stop clears it"                                         "xhigh gone none" "$before $(tmux -L cf-acme-api has-session -t '=moved' 2>/dev/null && echo up || echo gone) $(efpin moved)"
   # The marker of a session that ended WITHOUT a clean stop is the one a new worker could take.
   printf 'high\n' > "$EFF/cf-acme-api.reborn.effort"
   efspawn reborn
