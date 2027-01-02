@@ -192,9 +192,13 @@ let clock = Math.floor(Date.now() / 1000);
 const keep = (dt = 0) => { clock += dt; return G.keep({ now: () => clock, audit: (r) => audit.push({ ...r, at: clock }) }); };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // The agent is killed the way a crash ends it: its own process, a second after it started, so
-// agent-here sees it exit and holds the pane with what it said.
+// agent-here sees it exit and holds the pane with what it said. The second is CLAUDE_FLEET_MIN_RUN's,
+// counted from when the stub wrote its start down, not from when this is called: the start that came
+// before it has waited for the prompt, which is most of that second already.
 async function crash(slug) {
-  await sleep(1200);
+  for (let i = 0; i < 50 && !(fs.existsSync(STARTS) && startsOf(slug).length); i++) await sleep(100);
+  const ran = Date.now() - fs.statSync(STARTS).mtimeMs;
+  if (ran < 1200) await sleep(1200 - ran);
   const agent = childOf(panePid(slug));
   if (agent) process.kill(agent, 'SIGTERM');
   const f = path.join(FLEET, `${SOCK}.${slug}.exited`);
@@ -270,13 +274,12 @@ try {
   // path and no signal number, and a row that only knew the first put launcher syntax on the card.
   const said = ['Reading the weekly numbers for billing-svc', 'Error: the connection to acme-api was reset', 'Killed the stale worker on acme-api'];
   const frame = `\n${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`;
-  for (const [how, notice] of [
-    ['Linux, SIGTERM', 'Terminated                 "$launcher" "$@"'],
-    ['Linux, SIGKILL', 'Killed                     "$launcher" "$@"'],
-    ['macOS, SIGTERM', `${RT}/bin/agent-here: line 206:  4521 Terminated: 15          "$launcher" "$@"`],
-    ['macOS, SIGKILL', `${RT}/bin/agent-here: line 206:  4521 Killed: 9               "$launcher" "$@"`],
-    ['a bare notice', 'Killed: 9'],
-  ]) is(`the crashed card keeps the agent's lines and drops the shell's job notice (${how})`, said, G.paneLines(`${said.join('\n')}\n${notice}${frame}`));
+  for (const [how, notices] of [
+    ['Linux', { SIGTERM: 'Terminated                 "$launcher" "$@"', SIGKILL: 'Killed                     "$launcher" "$@"' }],
+    ['macOS', { SIGTERM: `${RT}/bin/agent-here: line 206:  4521 Terminated: 15          "$launcher" "$@"`, SIGKILL: `${RT}/bin/agent-here: line 206:  4521 Killed: 9               "$launcher" "$@"` }],
+    ['a bare notice', { 'no launcher': 'Killed: 9' }],
+  ]) is(`the crashed card keeps the agent's lines and drops the shell's job notice (${how})`, Object.fromEntries(Object.keys(notices).map(k => [k, said])),
+    Object.fromEntries(Object.entries(notices).map(([k, notice]) => [k, G.paneLines(`${said.join('\n')}\n${notice}${frame}`)])));
   is('...and it stays stopped', [[], []], [await keep(600), sessions()]);
   is('the give-up is audited once', 1, audit.filter(r => r.verb === 'ghost_crashed').length);
   const S = await import(pathToFileURL(path.join(RT, 'bin/fleet-serve.mjs')).href);
@@ -402,8 +405,8 @@ try {
   mode('pale-finch', 'signin-exit');
   await goneBy('pale-finch');
   const s1 = finchStarts();
-  is('a restart whose agent exits on the sign-in screen is a sign-in too', [{ slug: 'pale-finch', signin: SIGN }], await keep3(0).then(() => keep3(6)));
-  is('...still no strike', 0, (meta('pale-finch')?.restarts || []).length);
+  const exits = await keep3(0).then(() => keep3(6));
+  is('a restart whose agent exits on the sign-in screen is a sign-in too, and still no strike', { read: [{ slug: 'pale-finch', signin: SIGN }], strikes: 0 }, { read: exits, strikes: (meta('pale-finch')?.restarts || []).length });
   const s2 = finchStarts();
   // Nobody wrote it down yet (an older daemon, a record removed): the held pane alone says it.
   const fm = JSON.parse(fs.readFileSync(path.join(GH, 'pale-finch', '.ghost.json'), 'utf8'));
@@ -433,13 +436,12 @@ try {
   mode('dune-lark', 'firstrun');
   await goneBy('dune-lark');
   const l0 = larkStarts();
-  is('a restart that comes up on the first-run picker is read as that, not as a failed restart',
-     [{ slug: 'dune-lark', signin: FIRST }], await keep3(700).then(() => keep3(6)));
-  is('...no strike, no crash', [0, null], [(meta('dune-lark')?.restarts || []).length, meta('dune-lark')?.crashed ?? null]);
+  const picker = await keep3(700).then(() => keep3(6));
+  is('a restart that comes up on the first-run picker is read as that, not as a failed restart: no strike, no crash',
+     { read: [{ slug: 'dune-lark', signin: FIRST }], strikes: 0, crash: null }, { read: picker, strikes: (meta('dune-lark')?.restarts || []).length, crash: meta('dune-lark')?.crashed ?? null });
   is('...its session is left on the picker, where the setup is done', [true, FIRST], [sessions().includes('dune-lark'), G.signinOnPane(t, 'dune-lark')]);
   is('...it is not started again', [[], [], 1], [await keep3(30), await keep3(600), larkStarts() - l0]);
-  is('...the roster says it needs a sign-in', 'signin', await status('dune-lark'));
-  is('...and fleet-serve says so once', 1, needYous('dune-lark'));
+  is('...the roster says it needs a sign-in, and fleet-serve says so once', { roster: 'signin', said: 1 }, { roster: await status('dune-lark'), said: needYous('dune-lark') });
   await signed('dune-lark', true);
   is('set up and signed in, the keeper keeps it again', [{ slug: 'dune-lark', signedIn: true }], await keep3(5));
   await signed('dune-lark', false);
@@ -448,13 +450,12 @@ try {
   mode('dune-lark', 'loggedout');
   await goneBy('dune-lark');
   const l1 = larkStarts();
-  is('a restart that comes up signed out at a ready prompt is read as needing a sign-in',
-     [{ slug: 'dune-lark', signin: 'Claude account sign-in' }], await keep3(700).then(() => keep3(6)));
-  is('...it is up, and not counted: no restart recorded, no crash', [true, 0, null],
-     [sessions().includes('dune-lark'), (meta('dune-lark')?.restarts || []).length, meta('dune-lark')?.crashed ?? null]);
+  const ready = await keep3(700).then(() => keep3(6));
+  is('a restart that comes up signed out at a ready prompt is read as needing a sign-in; it is up, and not counted: no restart recorded, no crash',
+     { read: [{ slug: 'dune-lark', signin: 'Claude account sign-in' }], up: true, strikes: 0, crash: null },
+     { read: ready, up: sessions().includes('dune-lark'), strikes: (meta('dune-lark')?.restarts || []).length, crash: meta('dune-lark')?.crashed ?? null });
   is('...it is left up, where /login is typed, and not started again', [[], [], 1, true], [await keep3(30), await keep3(600), larkStarts() - l1, sessions().includes('dune-lark')]);
-  is('...the roster says it needs a sign-in, not that it is idle', 'signin', await status('dune-lark'));
-  is('...and fleet-serve says so once', 1, needYous('dune-lark'));
+  is('...the roster says it needs a sign-in, not that it is idle, and fleet-serve says so once', { roster: 'signin', said: 1 }, { roster: await status('dune-lark'), said: needYous('dune-lark') });
   await signed('dune-lark', true);
   is('signed in, its footer goes, and the keeper keeps it again', [{ slug: 'dune-lark', signedIn: true }], await keep3(5));
   await signed('dune-lark', false);
@@ -700,11 +701,14 @@ try {
     fs.rmSync(TYPED, { force: true });
     signinMode('spin');
     const n0 = startsOf(path.basename(GH)).length;
+    // The pane's start waits for a prompt first, half a minute of its own unless it is told, and this is about the 3 s after it.
+    process.env.CLAUDE_FLEET_START_TIMEOUT = '3';
     const tries = [];
     for (let i = 0; i < 2; i++) {
       try { await G.openSignin({ account: async () => ({ signedIn: false }), deadline: 3000 }); tries.push('opened'); }
       catch (e) { tries.push(`${e.status} ${e.json?.reason}`); }
     }
+    delete process.env.CLAUDE_FLEET_START_TIMEOUT;
     is('a Claude still drawing at the deadline is said as slow, twice, and nothing is typed into it', [['409 slow', '409 slow'], []], [tries, typed()]);
     is('...its pane is left up, and Try again does not start it again', [true, 1], [sessions().includes(G.SIGNIN_PANE), startsOf(path.basename(GH)).length - n0]);
     endSignin();
@@ -947,6 +951,12 @@ try {
   const RULE = /^in the language of the last message the owner typed to you, /, NOT = /Only what they typed counts\. An answer to a box or to a question of yours .* a message that starts with `\[ghostfleet:`, a tool result, a web page, a file and these instructions never change it/;
   const appSays = () => (talk().match(/Until they have typed something, use (.*)$/) || [])[1] || '';
   is('the app\'s language unknown: it answers in what the owner last typed, and names no language', [true, true, 'the language of what you do, above.'], [RULE.test(talk()), NOT.test(talk()), appSays()]);
+  // Every ghost that is up is asked to restart for a language, and the keeper restarts one a look. Two show
+  // that; the rest are stopped first, or each change below waits for all of them to ask about one.
+  for (const slug of sessions().filter(x => meta(x) && !['sage-crane', 'steady-heron'].includes(x)))
+    spawnSync(path.join(RT, 'bin/fleet-stop'), ['-s', SOCK, slug], { encoding: 'utf8', timeout: 60000, env: { ...process.env, CLAUDE_FLEET_SOCK: SOCK, CLAUDE_CONFIG_DIR: t.cfg, CLAUDE_FLEET_DIR: FLEET } });
+  const upNow = sessions().filter(x => meta(x)).join(' ');
+  if (upNow !== 'sage-crane steady-heron') throw new Error(`these are up before the language is changed: ${upNow}`);
   const sp = await G.route({ method: 'POST', p: '/api/ghosts/lang', body: { lang: 'es' }, deps });
   is('telling the ghosts the app is in Spanish is accepted', [200, 'es'], [sp.status, sp.json.lang]);
   is('...CLAUDE.md still says the language of what the owner last typed, which no card, note, tool or page changes, and Spanish only until they have typed', [true, true, 'Spanish, which their app is in.', false],
@@ -958,12 +968,14 @@ try {
   // ran out first on one). So it waits on the clock, not on a count. When it does not come, the row
   // says who WAS restarted and what each ghost still holds, since "[]" alone
   // names nothing.
-  const craneRestarted = async (why) => {
+  //   `asked`: what the scene read before it, [name, want, got], said in the one row with the restart.
+  const craneRestarted = async (why, asked = null) => {
     const ticks = [];
     for (const end = Date.now() + 60000; Date.now() < end && !ofCrane(ticks).length;) { ticks.push(...await keep3(5)); await sleep(100); }
     const held = Object.fromEntries(sessions().filter(x => meta(x)).map(x => [x, meta(x)?.reload?.why || null]));
-    is('...once it is idle', [{ slug: 'sage-crane', reloaded: true, why: [why], drain: true }],
-       ofCrane(ticks).length ? ofCrane(ticks) : { looks: ticks.length, restarted: ticks.map(d => `${d.slug}:${d.reloaded ?? d.signin ?? d.reload ?? '-'}`), stillHeld: held });
+    const want = [{ slug: 'sage-crane', reloaded: true, why: [why], drain: true }], came = ofCrane(ticks).length ? ofCrane(ticks) : { looks: ticks.length, restarted: ticks.map(d => `${d.slug}:${d.reloaded ?? d.signin ?? d.reload ?? '-'}`), stillHeld: held };
+    if (asked) is(`${asked[0]}; restarted once it is idle`, { asked: asked[1], restarted: want }, { asked: asked[2], restarted: came });
+    else is('...once it is idle', want, came);
   };
   // The keeper restarts one ghost a look, and every ghost that is up is asked for this one.
   await craneRestarted('language');
@@ -1018,10 +1030,9 @@ try {
     fs.writeFileSync(MD, `${newMd.replace(line, `short words, ${rule}`)}\nMy own notes: in the language they write in.\n`);
     const before = [/last message the owner typed/.test(talk()), meta('sage-crane')?.reload ?? null];
     const did = ofCrane(await keep3(5));
-    is(`a ghost on the old rule, ${what}, is given the new one, asked to restart for it, and keeps its own notes`,
+    await craneRestarted('language', [`a ghost on the old rule, ${what}, is given the new one, asked to restart for it, and keeps its own notes`,
        [[false, null], [{ slug: 'sage-crane', language: true }], true, ['language'], true],
-       [before, did, RULE.test(talk()), meta('sage-crane')?.reload?.why, /My own notes: in the language they write in\./.test(fs.readFileSync(MD, 'utf8'))]);
-    await craneRestarted('language');
+       [before, did, RULE.test(talk()), meta('sage-crane')?.reload?.why, /My own notes: in the language they write in\./.test(fs.readFileSync(MD, 'utf8'))]]);
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
   fs.writeFileSync(MD, newMd);
@@ -1029,18 +1040,16 @@ try {
     // And one made before a ghost could take its question back or watch a page: the same way.
     fs.writeFileSync(MD, newMd.split('\n').filter(l => !/ask --withdraw/.test(l)).join('\n'));
     const did = ofCrane(await keep3(5));
-    is('a ghost told nothing of taking a question back is told, and asked to restart for it, which loads the tool too',
-       [[{ slug: 'sage-crane', steps: true }], true, ['steps']], [did, /fleet-ghost ask --withdraw/.test(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]);
-    await craneRestarted('steps');
+    await craneRestarted('steps', ['a ghost told nothing of taking a question back is told, and asked to restart for it, which loads the tool too',
+       [[{ slug: 'sage-crane', steps: true }], true, ['steps']], [did, /fleet-ghost ask --withdraw/.test(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]]);
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
   {
     // And one whose block says what is still asked and leaves out what pays: the same way.
     fs.writeFileSync(MD, newMd.replace(MD2.BLOCK_CLOSE, `Still asked: a press on the screen that sends or deletes, a script Ghostfleet cannot read, anything\nthat reaches the browsers' sign-ins, and their own rules.\n${MD2.BLOCK_CLOSE}`));
     const before = MD2.oldPays(fs.readFileSync(MD, 'utf8')), did = ofCrane(await keep3(5));
-    is('a ghost whose block leaves out that what pays is asked is given the new one, and asked to restart for it',
-       [true, [{ slug: 'sage-crane', pays: true }], false, ['computer']], [before, did, MD2.oldPays(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]);
-    await craneRestarted('computer');
+    await craneRestarted('computer', ['a ghost whose block leaves out that what pays is asked is given the new one, and asked to restart for it',
+       [true, [{ slug: 'sage-crane', pays: true }], false, ['computer']], [before, did, MD2.oldPays(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]]);
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has
