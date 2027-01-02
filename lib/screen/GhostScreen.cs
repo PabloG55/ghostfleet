@@ -117,6 +117,7 @@ namespace GhostScreen
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr hWnd, int index);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT p);
         [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] public static extern int DwmGetWindowAttributeI(IntPtr hwnd, int attr, out int value, int size);
@@ -732,6 +733,15 @@ namespace GhostScreen
             }
             return t == ControlType.Edit || t == ControlType.Document;
         }
+        // A box of several lines, where Enter is a new line and not the window's default button: by the style of
+        // a field that is a window of its own. One that an app or a page draws says nothing of it here.
+        static bool Multiline(AutomationElement e)
+        {
+            AutomationElement.AutomationElementInformation c = e.Current;
+            if (c.ControlType != ControlType.Edit || c.NativeWindowHandle == 0) return false;
+            IntPtr h = new IntPtr(c.NativeWindowHandle);
+            return ClassOf(h).IndexOf("EDIT", StringComparison.OrdinalIgnoreCase) >= 0 && (Native.GetWindowLong(h, -16 /* GWL_STYLE */) & 0x4 /* ES_MULTILINE */) != 0;
+        }
         // A NAME THE BUTTON DOES NOT HAVE. Windows' accessibility proxy gives a Win32 control with no
         // text of its own the text of a label near it: measured on the windows-latest stand-in, a
         // button with no text read as "Clave", the password field's label. The guard would take that
@@ -1149,6 +1159,7 @@ namespace GhostScreen
             Dictionary<string, object> d = new Dictionary<string, object>();
             Dictionary<string, object> t = Element(el, false);
             t["editable"] = Editable(el);
+            t["multiline"] = Multiline(el);
             d["target"] = t;
             d["point"] = new object[] { x, y };
             IntPtr top = TopWindowOf(el);
@@ -1191,6 +1202,7 @@ namespace GhostScreen
             Dictionary<string, object> d = new Dictionary<string, object>();
             Dictionary<string, object> t = Element(el, false);
             t["editable"] = Editable(el);
+            t["multiline"] = Multiline(el);
             d["target"] = t;
             IntPtr w = TopWindowOf(el);
             if (w != IntPtr.Zero) d["window"] = WindowInfo(w);

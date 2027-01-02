@@ -151,7 +151,7 @@ with the next call after you make it a ghost and ends when you turn it back.
 
 - **What is read as paying:** a request that takes money (a POST to an address of orders, payments or checkout,
   also behind another command or in a line of AppleScript), an app's tool that spends, and a browser tool told
-  in words to press a button that pays, such as "Pay now".
+  in words to press a button that pays, such as "Pay now", "Transfer" or "Confirm $20".
 - **What is not:** a press given by its place or its number on the page, and a payment inside a script. A
   session that never asked about a script does not start asking about every one.
 - **Only Claude Code can ask it.** If you switch the session to another agent after making it a ghost, it is no
@@ -472,23 +472,29 @@ off with it: the next time that one is turned on, this one starts off.
 | With Skip permissions on | |
 |---|---|
 | Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; in the ghost's own browser, a new site, a press that submits, sends, deletes or issues, a control with no name, and a sign-in's first submit; a script the guard cannot read, handed to a script host |
-| Still asks | anything that pays: a button that does, on the screen or in a browser, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, one that only says Confirm where its window shows a sum, or Continue where it also has a word of money leaving, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
 permissions: …", with what it was and why it would have been asked.
 
 **In the ghost's own browser what pays is held while it is on, with Spends money off as well.** There it is
-not only a button that says Pay. One that says money leaves waits too (Transfer, Withdraw, Renew, Book, Sell, Change
-plan, "Enviar dinero", "Recargar", "Pagarle"), and not one where such a word is of something else (Transfer files,
-Renew session). So does any button with an amount in its name ("Confirm $20"); a link to a product with its price is opened.
+not only a button that says Pay. One that says money leaves waits too (Transfer, Withdraw, Renew, Book, Sell, Hire, Change
+plan, "Enviar dinero", "Recargar", "Pagarle"), and so does any button with an amount in its name ("Confirm $20"). One where
+such a word is of something else (Transfer files, Renew session) does not wait, and a link to a product with its price is opened.
 "Continue" on a form that posts to `/checkout/pay` is paying, and so is a
 button with harmless words whose page then sends an order, or an amount under a
 name that means money, which is stopped before it leaves. What is sent in a form nobody can read, compressed or
 binary, goes through, and its row in the record says so; a form with a file in it is held, and the question says so. Opening an
 address with such a word in it (a link to `/orders`) pays for nothing and is not held for it. In doubt it asks.
 [The browser's page](ghosts/browser.md) has the exact words. A sign-in's first submit goes through too, and
-teaches no login page: with the switch off again, the owner is asked at the first one as before.
+teaches no login page: with the switch off again, the owner is asked at the first one as before. The submit of a
+sign-in's code is held when its form goes to an address that says money (`/transfer/confirm`); a password's at the login
+page the owner named is not, whatever that address says.
+
+**With Skip permissions off those same words are held in the ghost's own browser while Spends money is on**, as paying and
+with Once or No, whatever the switches for messages and data say. Only the words on the control: where a form goes and
+what a page sends are judged by the other switches, as ever. With Spends money off too, such a press is judged by them alone.
 
 **A script that cannot be read runs without asking while it is on, so nobody can promise what is inside
 it.** The sheet that turns it on says so. What the guard can read of such a script still decides first:
@@ -737,11 +743,51 @@ none. Skip permissions covers all three while it is on, and they come back as th
 **A button that spends money is held too, always**: Pay, Pay now, Pay $20, Buy now, Place order,
 Checkout, Donate, Subscribe, Pagar, Comprar, Realizar pedido and the like. It has no switch of its own,
 and neither Skip permissions nor an Always covers it: with nobody there to answer, it waits.
-The words are the ones the ghost's own browser already holds paying by, in one list both read
-(`lib/ghost-guard.mjs`, `PAY_WORDS`). A name that only has those letters, or only names a thing, is not
-held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar. Neither
-is a tab or a field, which spend nothing. What it cannot see is a button that pays and does not say
-so: Confirm, Continue, Place bid, Transfer, Renew, a bare PayPal.
+So is one that says money leaves: Transfer, Withdraw, Renew, Book, Sell, Hire, Exchange, Change plan, Transferir, Enviar
+dinero, Recargar, Confirmar reserva, and any with an amount in its name (Confirm $20, $9.99; "Confirmar 20,00" too, with no
+currency). On a link an amount is held only beside a word that finishes something: "Confirm $20" is, and "Headphones $25"
+is a page to open. The words are the ones the ghost's own browser holds paying by, in one list both read
+(`lib/ghost-guard.mjs`, `PAY_WORDS` and `LEAVES`), over the whole name, however long. A name that only has those letters, or only names a thing, is not
+held: Payment history, Payee, a Buyers tab, Order #1234, Historial de pagos, Cuentas por pagar, Transfer files, Renew
+session, Exchange rate, Recargar página. Neither is a tab or a field, which spend nothing.
+
+**A button that only finishes something is judged by what its window shows.** A bank's flow is often Continue, a page with the
+sum, then Confirm. So Confirm, Continue, Accept, Approve, Authorize, Submit, Send, OK, Yes, Next, Confirmar, Aceptar, Aprobar,
+Autorizar, Sí, Siguiente, Agree, Proceed, Process, Sign, Verify, Acepto, De acuerdo, Procesar, Firmar, "Slide to confirm" and the
+like, alone or with a little word beside them ("Confirm now", "Agree & Continue"), wait for you as Pay does, Once or No and
+whatever the switches, when two things are there together: an amount with its currency, and a word that says money leaves or is
+paid. **For Confirm, Approve, Authorize and Submit, and Confirmar, Aprobar and Autorizar, the amount is enough**, since a page
+can say "From: Checking", "To: Ana Perez" and $250.00 and no such word. Confirm, Approve and Authorize, and the Spanish for them,
+count with any words after them too ("Confirmar operación", "Yes, approve transaction"), and the others only with what they are
+done to ("Procesar operación", "Submit request"), so "Submit application" goes through. Done, Listo, Apply, Save and Go ahead
+never wait for it. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
+So is what a page says where money leaves and no button is held for: "You send", "Review and send", Recipient, "Your card will
+be charged", "Cuenta destino", "Se debitará", Comisión, or Send or Enviar as a heading by itself, and Amount,
+Monto, Importe or Valor as a label. "We send you a code" is none.
+The question names the button, the window and the amount, and your yes is for that amount in that window:
+Confirm with $20.00 on it is not Confirm with $900.00.
+
+- **Where it looks** is the dialog the button is in; with none, the whole page; with no page, the window. A footer or a card
+  around the button changes nothing, and neither does a line beside it such as "By continuing you accept our Privacy Policy".
+- **What another button or link is called** ("Buy" beside each price) is such a word too, but not for Next, Siguiente and
+  Continue, so Next on a page of results goes through. Nor is it for Accept, Aceptar, Agree, OK, Yes, Sí or Continue in a
+  box that speaks of cookies and shows no amount, so Accept on a cookie notice in a shop goes through. What the page itself
+  says counts for these too. Confirm, and Accept and OK outside such a notice, wait on a page of prices with Buy.
+- **What goes through as before**: Continue in an installer, OK beside a price with no such word, and Confirm where no
+  amount is shown.
+- **What asks once too often, and is meant to**: Submit on a contact or review form beside a price, Enviar in a chat that
+  talks of a payment with an amount, and Accept on a cookie notice where the page's own text speaks of paying.
+- **When the window cannot be read**, or the button is no longer in it, the press waits and the question says so. That is
+  the case of an app that draws its own text: its buttons have names, and the sum beside them has none. A very long window is
+  read up to a limit, further when the button was not in the first part, and what was read decides.
+- **Enter in a field is the same press with Skip permissions on**: 500 in an amount field, then Enter. It goes through in
+  a search or an address, in a message or a text of several lines, and in a terminal or a code editor. Where the window
+  cannot be read it waits only in a field called Amount, Monto, Importe, Valor or Cantidad. With Skip permissions off Enter asks as
+  any key that cannot be checked first.
+- **What the window says stays there.** The ghost's tool reads it on this computer, for these names and for Enter only, and
+  passes on the amounts and the one word it found. The record keeps the amounts.
+
+What it cannot see is a sum that is only a picture.
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
 Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so

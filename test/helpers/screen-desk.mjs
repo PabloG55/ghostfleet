@@ -31,6 +31,9 @@ export const field = (id, name, value, o = {}) => el(id, 'Edit', name, { editabl
 // that wants more: `picture(s, t)`, what `look` shows; `adds(id, a, s)`, what else a press's answer says; an
 // element's `ways`, those it offers in the background ([] for none). A window with a `url` shows that page, and one
 // that is `minimized` is opened behind the others by the next look, which says so (`restored`) that once.
+//   For a check of what is read AROUND a press: an element's `depth` is where it hangs in the tree (1 when it says none), one
+// that is `gone` can be found by its name and is in no tree, and no tree of an `unread` app is given. A tree is cut at the
+// `max` asked for, as the helpers cut theirs.
 export const APPS = {
   // Four fields and Next; the next page comes in two steps and shows a reference.
   form: {
@@ -137,7 +140,11 @@ export class Desk {
     if (restored) w.minimized = false;
     if (op === 'look' && w.app.picture) return { ok: true, restored, png: Buffer.from(String(w.app.picture(w.state, this.now() - this.t0))).toString('base64'), width: 8, height: 6, origin: [0, 0], scale: 1, window: this.info(w), ...this.page(w) };
     if (op === 'look') return { ok: false, error: 'no-picture', text: 'this window has no picture: read it with tree' };
-    if (op === 'tree') return { ok: true, window: this.info(w), elements: [{ depth: 0, type: 'Window', name: w.title, enabled: true }, ...this.view(w).map(e => ({ ...e, depth: 1 }))], truncated: false, ...this.page(w) };
+    if (op === 'tree') {
+      if (w.app.unread) return { ok: false, error: 'error', text: 'the window could not be read' };
+      const all = [{ depth: 0, type: 'Window', name: w.title, enabled: true }, ...this.view(w).filter(e => !e.gone).map(e => ({ ...e, depth: e.depth || 1 }))], max = a.max || 300;
+      return { ok: true, window: this.info(w), elements: all.slice(0, max), truncated: all.length >= max, ...this.page(w) };
+    }
     if (op === 'resolve') {
       const all = this.view(w), hits = all.filter(e => (a.automationId ? e.automationId === a.automationId : e.name && e.name.toLowerCase() === String(a.name || '').toLowerCase()));
       const things = hits.length > 1 ? hits.filter(e => e.type !== 'Text') : hits, e = (things.length ? things : hits)[a.index || 0];

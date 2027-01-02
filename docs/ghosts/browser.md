@@ -445,8 +445,11 @@ owner's rules and Always:
   - `send` is the message switch, `pay` the money switch, and `delete`, `issue` and `submit` the
     data switch.
   - Every control is judged by its words, whatever it is: a `type=button`, a `role=button`, a
-    link, an `input type=button` or `type=image`, a menu item. "Confirm transfer" says nothing of
+    link, an `input type=button` or `type=image`, a menu item. "Confirm" alone says nothing of
     paying, and is judged on what it sends (the press's writes, below).
+  - Words that say money leaves ("Confirm transfer", "Withdraw", "Confirm $20": the list under Skip permissions, below)
+    are paying while Spends money is on, with the switches for messages and data on or off, and the reason shown is the
+    money. Once or No is the answer. That is the control's words alone: no address and no body is read for money here.
   - Enter in a form field submits, and so does Space or Enter on a focused button: each is judged
     as the press it is. Enter in a field is also judged by the words of the button it presses, the
     form's first submit button (`button`), so Enter in "Card" under "Pay now" is held as money.
@@ -464,14 +467,17 @@ owner's rules and Always:
     renovar, reservar, propina, pujar, ofertar, reembolsar, cobrar; and their usual forms. Whole words only, and
     the word after can make one the name of another thing: "Transfer files", "Renew session", "Deposit history",
     "Recargar página" and "Retirar filtro" go through, and so do "Notebook" and "Reservations". "Recargar" alone
-    asks. So do sell, invest, trade, swap, stake, bet, rent, PayPal and remit; vender, invertir, contratar, abonar,
-    apostar, alquilar, "Girar dinero" and "Ordenar ahora"; and what says it in two words: "Change plan", "Start free
-    trial", "Get premium", "Become a member", "Boost post", "Publish ad", "Load card", "Send gift", "Prueba gratis".
-    "Invertir colores", "Swap languages", "Ordenar por precio" and "Plan de estudios" go through. A Spanish verb counts
-    with its endings too ("Pagarle", "Suscribirme", "Comprármelo"). These lists (`LEAVES`, `LEAVES_SAID`) are read
-    only with the switch on;
+    asks. So do sell, hire, exchange, invest, trade, swap, stake, bet, rent, PayPal and remit; vender, invertir, contratar, abonar,
+    adquirir, yapear, apostar, alquilar, "Girar dinero" and "Ordenar ahora"; and what says it in two words: "Change plan", "Start free
+    trial", "Try free for 30 days", "Actualizar plan", "Get premium", "Become a member", "Boost post", "Publish ad", "Load card", "Send gift", "Prueba gratis".
+    "Exchange rate", "Invertir colores", "Swap languages", "Ordenar por precio" and "Plan de estudios" go through. A Spanish verb counts
+    with its endings too ("Pagarle", "Suscribirme", "Comprármelo"). These lists (`LEAVES`, `LEAVES_SAID`) are the
+    ones the screen reads. They are read over the whole name: the engine hands over what its 200 characters leave out
+    (`whole`; of one past 4000, its beginning and its end), and the record shows 120;
   - its name has an amount in it, whatever the verb: "Confirm $20", "9,99 €", "USD 20", "S/ 20". Not on a link that
-    goes to an address, such as a product with its price, which only opens a page. A link to `#` is a button;
+    goes to an address, such as a product with its price, which only opens a page. A link to `#`, to an empty address or to
+    a script is a button. A number with no currency is none ("Version 2.0"), but for one with two decimals right after a
+    word that finishes something, and nothing else: "Confirmar 20,00";
   - its form posts to an address that says money: in its host (`pay.`, `payments.`, `checkout.`, `billing.`),
     its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query, or by a word of that list (`/withdraw`), unless
     the word beside it says that it is of something else (`/session/renew`, `/files/transfer`);
@@ -481,6 +487,8 @@ owner's rules and Always:
     is none. The engine reads the body and tells the server only whether it says money (`sent.money`), never
     what it says. A body the browser does not give whole, such as a form with a file in it or a stream, is held, and the question says that what it
     sends could not be read. So is one from a tool from before this, which says nothing of it.
+  A sign-in's code is no way round it: its submit is held when its form goes to such an address (`/transfer/confirm`). A
+  password's, at the login page the owner named, goes through, though that address may read as money (`/checkout/login`).
   Words for sorting (`orderBy`) do not count. A GET pays for nothing, whether a link, an address opened or a
   form: a link to `/orders` is only a page. In doubt it asks, so a message that talks of an order is asked
   about. **What it cannot see** is a payment whose button, address and body say nothing of it. A body that is
@@ -488,7 +496,7 @@ owner's rules and Always:
   sends could not be read (`sent.unread`).
   With it on, a yes is for one press or one write, never for all that the press sends (`each` in the
   answer): a page's analytics may leave first and the order second, so every write is asked about.
-  With it off, nothing here is different.
+  With it off, only the control's words count, and only while Spends money is on (above).
 - **The press's writes.** What a press is cannot be read off the element alone: a `type=button`
   whose click handler calls `fetch('/transfer', {method: 'POST'})` submits nothing a form would
   show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another

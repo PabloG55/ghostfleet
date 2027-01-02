@@ -197,7 +197,7 @@ if (!found.ok) {
     for (let i = 0; i < 60 && tried() < 36; i++) await sleep(50);
     is('… so what each of them asks of the fleet\'s port is refused, all 36', 36, tried());
     await type('Business name', 'Acme Bakery'); await type('Phone', '5550104477'); await type('Start date', '12/31/2026');
-    r = await click('No, I rent', 'radio');
+    r = await click('No, a landlord does', 'radio');
     is('… and filled: its masked fields, and a radio drawn on its label', [false, true], [r.error, /by its label\. It is now checked\./.test(r.text)]);
     r = await click('Get my quote', 'button');
     is('… and sending it is asked of the owner first, as ever: nothing is sent', [true, true, 0], [r.error, /^HELD .*submit/.test(r.text), site.forms.quotes().length]);

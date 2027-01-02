@@ -19,13 +19,32 @@ away and that it stops there, as it did when the site showed a page. And in your
 hands you the browser for it, since you would be turned away from there too: it tells you that the site does not let the
 server in, and that it needs a ghost on your own computer. A captcha still comes to you, in both.
 
+**A button that moves money asks you first, also when it says Transfer or Withdraw.** A ghost that uses your screen
+stopped before Pay, Buy and Order, and pressed "Transferir", "Withdraw", "Recargar", "Renew" and "Confirmar reserva"
+without a word. Now it asks before each of those, in English and in Spanish, and before any button with an amount in
+its name, with Skip permissions on or off: you say Once or No. A link there asks when it finishes something, such as
+"Confirm $20", and "Headphones $25" just opens. In the ghost's own browser the same words now wait for you with
+Skip permissions off as well, while Spends money is on, whatever you chose for changing data. New on the list, in both:
+"Actualizar plan", Hire, "Try free for 30 days", Exchange, Adquirir, Yapear, and "Confirmar 20,00" with no currency. A
+button with a very long name is read to its end, where the "Pay $20" often is. And with Skip permissions on, a sign-in
+code sent to a page that moves money waits for you too, as the bank meant it to.
+And a button on your screen that says Confirm, Approve or Authorize, alone or with more words after it ("Confirmar
+operación"), or Submit, waits for you when its window shows a sum. So does one that says Continue, Accept, OK, Send,
+Agree or Proceed when its window also says that money is about to leave, such as "Transferir", "You send", "Cuenta
+destino", "Valor" or "Your card will be charged" beside $250.00. It looks at the whole dialog or page, whatever stands
+right beside the button, a line about privacy too. The question names that amount, and your yes is for that amount in
+that window. Enter in a field there waits too with Skip permissions on, and so does such a button when what its window
+shows cannot be read, which the question says. Continue in an installer, Next on a page of products, Accept on a
+cookie notice and Enter in a chat go through as before. "Mover dinero" is on the list now too. A ghost that uses your
+screen restarts once after the update, on the same chat, to learn it.
+
 **With Skip permissions on, a ghost stops asking in its own browser too, except before it pays.** You turned it on and
 were still asked at every new site, and at every press that sends a form, messages someone or deletes something. Those
 now go through, each with its line in the record. What pays always waits for you, with Spends money off as well, and
 not only when the button says Pay: "Continue" on a form that goes to a checkout waits, and so does a harmless button
 whose page then sends an order or an amount, which is stopped before it leaves. Transfer, Withdraw, Renew, Book, Sell,
-Change plan and Start free trial wait too, in English and in Spanish; Transfer files and Renew session do not. So does
-any button with an amount in its name, such as "Confirm $20"; a link to a product with its price just opens. When what a page sends cannot be
+Change plan and Start free trial wait too, in English and in Spanish; and so does
+any button with an amount in its name, such as "Confirm $20". Transfer files and Renew session do not, and a link to a product with its price just opens. When what a page sends cannot be
 read, the record says so. Your own rules still ask, and what was refused still is.
 A first sign-in goes through without teaching the ghost which page is the login: turn the switch off and you are asked
 at the next one. A ghost that has both switches on restarts once after the update, on the same chat, to learn it.

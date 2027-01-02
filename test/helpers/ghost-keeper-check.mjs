@@ -578,6 +578,9 @@ try {
     const teal = await introduce('Kelp Teal', 'Sorts the charts'), k = teal.slug, t0 = Date.now();
     const going = teal.last(); await until(() => on(k));
     const early = await seen(k); is('while its start still waits, nothing is written down yet and its row says it already', [null, 'need-you', 'asking', 'ghosts.intro.afterAnswer'], [meta(k)?.opening ?? null, early?.status, early?.opening?.state, introEnd(early)]);
+    // fleet-companion looks at the pane four times a second. Answered sooner than its next look, the
+    // question was never seen by it, only the blank pane before, and nobody is told who said No.
+    await sleep(1500);
     cmd('fleet-answer', '--human-approved', k, '1');
     const shut = await going;
     is('a No while the start still waits ends that wait, and says who stopped it', [true, false, 'no', true, true],
@@ -1041,6 +1044,14 @@ try {
     is('a ghost whose block leaves out that what pays is asked is given the new one, and asked to restart for it',
        [true, [{ slug: 'sage-crane', pays: true }], false, ['computer']], [before, did, MD2.oldPays(fs.readFileSync(MD, 'utf8')), meta('sage-crane')?.reload?.why]);
     await craneRestarted('computer');
+    is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
+  }
+  {
+    // And one whose screen tool is from before it read the window around a Confirm: the same way.
+    fs.writeFileSync(MD, newMd.replace(MD2.BLOCK_CLOSE, `## The screen\n\nA press that pays is asked of the owner first.\n${MD2.BLOCK_CLOSE}`));
+    is('a ghost whose block says nothing of a Confirm beside a sum is given the new one, and asked to restart, which loads the tool that reads it',
+       [[{ slug: 'sage-crane', sums: true }], false, ['screen']], [ofCrane(await keep3(5)), MD2.oldSums?.(fs.readFileSync(MD, 'utf8')) ?? null, meta('sage-crane')?.reload?.why]);
+    await craneRestarted('screen');
     is('...and once only', [[], null], [ofCrane(await keep3(5)), meta('sage-crane')?.reload ?? null]);
   }
   // THE NOTES THE SERVER FEEDS A TURN ON A HOLD ANSWER are English by themselves; the one that has

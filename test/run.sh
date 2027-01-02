@@ -49788,6 +49788,7 @@ fi
 # A button that spends money is held as Send is, with no switch, by the list the ghost's own browser holds
 # by (screenPays); a name that only has those letters is not, and only a yes presses it. Red on the code
 # before it, where Pay, Pagar and Buy went through.
+# The words that say money leaves, by a click, a key, a tooltip and a link: 3 rows, red with Transferir and Withdraw pressed.
 # Text typed at a list is answered with the click that needs nobody, once, before the owner is asked for their
 # mouse. Red on the code before it (4 rows), with it said again in place of asking (2), and with a field to
 # type into told to pick (3).
@@ -49805,6 +49806,41 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "$GS"
 else
   skip "Ghosts: Use the screen" "node missing"
+fi
+
+# ── Ghosts: a button that only says Confirm, judged by what its window shows ──
+# test/helpers/ghost-window-check.mjs: the ghost's own tool (lib/ghost-screen.mjs readWindow) at a made-up window, answered by
+# the guard's real screenDecide. Confirm, Continue, OK and the like were pressed with nobody asked in a bank's window that
+# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 144 of the 183 rows are red on
+# the code before it. The other 39 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
+# window, a price with no word, a word with no price; Enter in a search, a message, a terminal; and Enter with the switch off,
+# asked once though an amount in the window changes; a heading of another thing (Transfer files), and a button that opens a record.
+#   WHERE IT LOOKS AND WHAT A PAGE SAYS: a footer or a card with a text of its own hid the sum from Confirm, and "You send" or "Cuenta
+# destino" beside one was no word of money leaving. 28 rows are red with only that missing. What a cookie notice, Next on a page of
+# products and "We send you a code" keep was seen red with each part of the rule taken out: the answer to a cookie notice and Next
+# judged by the Buy beside each price, and a page's words read in the names of controls too.
+#   A BANK'S LAST BUTTON ON FOUR KINDS OF PAGE: a line about privacy in one group with Continue, Confirm beside a sum with no word, a
+# button on no list (Proceed), and a page whose only word is the label of its sum (Valor). 46 rows are red with only that missing.
+# What must go through there was seen red with a sum alone enough for every name, with no sum needed, with Done on the list, with a
+# label read in any sentence, and with "Sign in" read as Sign.
+#   A SECOND WORD: "Confirmar operación" and "Approve transaction" beside a sum, and "Procesar operación" beside a sum and a word.
+# 19 rows are red with only that missing. The other two were seen red with Submit read as a first word, and with no sum needed.
+#   Those that were there before were watched red one break at a time: with the page read in place of the dialog, with a sum alone or a word alone
+# enough, with Enter held in every field, with an unreadable window holding every Enter, with Enter judged with the switch off,
+# with every heading's word taken as money leaving, with a button's name read as a heading, and with the yes to an Enter forgotten.
+group "Ghosts: a button that only says Confirm asks first where its window shows that money is about to leave"
+if command -v node >/dev/null 2>&1; then
+  GWN="$(mktemp -d "$TEST_RUNS.$$.gwn.XXXXXX")"
+  node "$ROOT/test/helpers/ghost-window-check.mjs" > "$GWN/rows" 2> "$GWN/err"
+  is "window helper exits cleanly" "0" "$?"
+  is "window helper emits every row" "183" "$(wc -l < "$GWN/rows" | tr -d ' ')"
+  while IFS=$'\x1f' read -r name want got; do
+    [ -n "$name" ] || continue
+    is "$name" "$want" "$got"
+  done < "$GWN/rows"
+  rm -rf "$GWN"
+else
+  skip "Ghosts: what the window shows" "node missing"
 fi
 
 # ── Ghosts: Use the screen on a Mac, without a grant ──
@@ -50598,7 +50634,8 @@ fi
 # sign-in teaches no login page. 9 of its 10 rows are red on the tree before; the Once is not.
 # Words that say money leaves, an amount with no currency and a body nobody can read are 3 of them, red with only those missing.
 # A press on "Confirm $20" whose page sends a token alone is 2 more, red with that missing; a priced link opened is not.
-# 108 rows with no browser here (the engine's are one skip), 172 with.
+# A name read to its end, and a link to an empty address, in the real browser: 2 rows, one with the switch off, and the words there 1 more.
+# 108 rows with no browser here (the engine's are one skip), 175 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
@@ -51280,9 +51317,17 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # ones are red with only those missing, with 4 rows more (usual forms, a priced link, "Confirm $20" over a token, addresses).
 # The 39 that go through and the grid with the switch off are green on both, and the grid on the default branch too. The
 # presses in a real browser are in ghost-browser-guard-check.mjs.
+#   ONE LIST FOR THE SCREEN AND THE BROWSER ("Transferir", "Withdraw" and "Renew" were pressed on the screen, and in the browser with
+# the switch off and Spends money on). Each name of the list has one row for both places, under every switch that may not matter.
+# 127 of these 163 rows are red on the tree before; the 36 that are not say what goes through and stays: each name that is of
+# something else, two grids with the default branch's own sums (with the switch on, whole; with it off, all but the names on the
+# list), a link that opens a page, a long name with no such word, and a sign-in with the switch off. A word added to the screen
+# alone, or to the browser alone, is red in the row that asks every word of the guard's source of both.
+#   CONFIRM BESIDE A SUM, through the route: the audit and the record have the amount and nothing else of the window. 7 rows more with
+# "Mover dinero", "Mueve dinero" and "Mueva dinero", all red on the tree before.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "178" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "346" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"

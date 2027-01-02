@@ -44,7 +44,9 @@ const ops = (dir) => read(path.join(dir, 'ops.jsonl')).split('\n').filter(Boolea
 
 // ── the guard: what a press is held for ───────────────────────────────────────────────────────
 const W = { title: 'Stand-in invoices', process: 'powershell' };
-const click = (name, extra = {}) => ({ action: 'click', target: { name, type: 'Button', ...extra }, window: W });
+// `shows`: its tool read the window and found no money about to leave there (THE WINDOW, in ghost-window-check.mjs).
+const shows = { read: true, amounts: [], word: '' };
+const click = (name, extra = {}) => ({ action: 'click', target: { name, type: 'Button', ...extra }, window: W, shows });
 const verdict = (req, guard = {}) => { const d = G.screenDecide(req, guard); return d.verdict === 'hold' ? `hold ${d.acts[0].reasons.join(',')}` : d.verdict; };
 
 is('a click on "Emitir" is held as one that issues', 'hold issue', verdict(click('Emitir')));
@@ -75,6 +77,13 @@ is('… but a tab, a field to write in and an address that is opened spend nothi
 is('… whatever the switches say, since none is its own: the three off, and Spends money off, which is covered while the screen is in use', ['hold pay', 'hold pay'],
    [verdict(click('Pay'), { screen: { issue: false, void: false, unknown: false } }), verdict(click('Pay'), { switches: { money: false } })]);
 is('… and one that sends as it pays is held for both', 'hold issue,pay', verdict(click('Submit payment')));
+// The words that say money leaves (moneyLeaves), the list of the ghost's own browser: each has its row in ghost-skip-check.mjs.
+is('Transfer, Transferir, Withdraw, Recargar, Renew, Confirmar reserva and Confirm $20 are held as paying too, and Enviar dinero and Send money for both', [...Array(7).fill('hold pay'), 'hold issue,pay', 'hold issue,pay'],
+   ['Transfer', 'Transferir', 'Withdraw', 'Recargar', 'Renew', 'Confirmar reserva', 'Confirm $20', 'Enviar dinero', 'Send money'].map(n => verdict(click(n))));
+is('… by a key on it, by its tooltip when it has no name, and by its kind a link, a menu item or a line of text all the same', Array(6).fill('hold pay'),
+   [...['enter', 'space'].map(k => verdict({ action: 'type', target: { name: 'Withdraw', type: 'Button' }, window: W, keys: [k] })), verdict(click('', { help: 'Transferir' })), ...['Hyperlink', 'MenuItem', 'Text'].map(type => verdict(click('Renew', { type })))]);
+is('… and a tab, a field and an address with such a word or an amount spend nothing, as with Payment', Array(6).fill('allow'), ['TabItem', 'Edit', 'Address'].flatMap(type => ['Transfer', 'Confirm $20'].map(n => verdict(click(n, { type })))));
+is('… and a no to the person\'s mouse for one of them is a no to the thing itself', ['strict', 'mouse'], ['Transferir', 'Guardar'].map(n => (G.mouseOnly([{ kind: 'screen', action: 'hands', does: 'click', name: n, type: 'Button' }]) ? 'mouse' : 'strict')));
 {
   // Allow once or No, every time: an Always kept from before, by its name or for the very press, covers none.
   const paid = G.screenDecide(click('Pay'), {}), act = paid.acts?.[0] || {}, one = (name) => ({ kind: 'screen', process: 'powershell', name, type: 'Button' });
