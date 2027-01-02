@@ -180,6 +180,15 @@ next card moved up into its place with its options live after 0.4 seconds. Now a
 seconds and one that moved 1.5, dimmed while it does, and so do the options in the Explain sheet, again when the
 explanation arrives over them.
 
+**A question put to you stays until you answer it.** "May I reboot the server?" could leave your list though nobody had
+answered: it was enough that the session spoke of that work again in other words, that another agent sent a go-ahead
+about something else, or that you mentioned it in passing. Now it goes when you answer it, or when the session closes it
+by hand and says why, and the work that waits for it stays open with it. Work is not marked done either while the reason
+says your answer or approval is still missing. `fleet-ledger clear` and `/ledger clear` leave such work open too, and say
+how many they closed and which they left. Nothing goes for its age, and a question keeps its place when its session
+goes on under another profile. And in the list of `fleet-ledger` and on the phone a question number is now on one item
+only, the one that number answers in the chat: with the questions of two turns open, several said "#1".
+
 **Nobody but you answers Claude's "Make auto mode your default permission mode?".** Claude Code can ask that when
 a session starts, if your own settings name another mode. Yes is already highlighted, and it changes your settings
 for every session from then on. A lead that sent `1` or Enter to that session said yes for you. And a session

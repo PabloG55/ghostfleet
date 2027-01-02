@@ -2431,7 +2431,7 @@ what the agent left open; and **the gate** re-prompts once, only about the lates
   the judge picked the words. The judge is asked about the rest, in batches, and what it proposes is
   a **maybe**, printed with their words and never closed by `--apply`. A dry run: it writes only its
   plan; `sweep --apply` closes exactly that plan, less any `--skip <id>,...`, and leaves an item
-  asked again or reworded since. Read the plan first. `clear` closes every open item and keeps the history; `all` shows
+  asked again or reworded since. Read the plan first. `clear` closes every open item, but not one held on a question to you, and keeps the history; `all` shows
   who closed each and the proof or reason. Items the agent owes drop off the band and the gate
   after 7 days; what is for the person stays until they answer it. Past 200 items the
   file drops what is over: the oldest finished first (`done`, `dropped`, `expired`, and what

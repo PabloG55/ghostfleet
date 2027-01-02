@@ -47,13 +47,13 @@ import { teamOf, latestBySlot, summarize, prSummary, bandRuns, heldKinds, heldWa
 import {
   ledgerFile, parseLedger, scrubLedger, ledgerConfig, sourceOf, openItems, ledgerSummary,
   soundsLikeAPromise, judgePrompt, parseVerdict, applyVerdict, gateTargets, gatePrompt,
-  markGated, closeByHand, clearOpen, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
+  markGated, closeByHand, clearOpen, clearedSaid, listing, ledgerRuns, stampTurn, withdrawn, dropItems, turnBlocks,
   judgeBatches, JUDGE_TOKENS, CONTEXT_TOKENS, contextWanted, gateHold, lastGateAt, isGateTurn, countJudge, adoptLedger,
   markInterrupted, addPrompt, closeByAgent, dropByAgent, addByAgent, contextNote, promptNotes, raiseTargets, markRaised, TOOL,
   revisitTurn, expireDormant, endsOnChoice, askedIn, proofTargets, proofPrompt, markProofAsked, settleTurn, closedInTurn,
-  deliverySource, isAppTurn, ledgerChanges, ownNumbers, QUESTION, explainOf,
+  deliverySource, isAppTurn, ledgerChanges, ownNumbers, explainOf,
   explainPrompt, markExplainAsked, setExplanation, personLang,
-  turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
+  turnForYou, captureForYou, resolveRelist, relistLines, askedBefore, settleSteps, numberedTurn, upgradeForYou, lastTurnText, forYou, FOR_YOU_V,
   claimCards, answerItem, replyFor, excerpt, personView, personBatches, ackOnly, requestText, personLedger, settlePerson, VIEW_WIDTH,
 } from './ledger.js'
 import { reviewNote, markReviewTold } from './ledger.js'
@@ -2030,8 +2030,7 @@ function noteTurnKind(turnId, kind, reply, text) {
 // since the turn ended (askTurn); after a reload, the newest open question's.
 function askTurnOf(l) {
   if (askTurn !== null) return askTurn
-  const q = l.items.filter(i => i.source === QUESTION && i.state === 'open' && i.turnId)
-  return q.length ? q[q.length - 1].turnId : ''
+  return numberedTurn(l)      // the one whose numbers the list shows
 }
 
 // What a "yes" and nothing else may answer (ledger.js settleQuestions `yes`): every question of that
@@ -2530,8 +2529,9 @@ async function onLedgerCommand($, e) {
     return { text: item ? say(`ledger: closed ${id}`, item) : say(`ledger: no open item ${id}`) }
   }
   if (verb === 'clear') {
-    await changeLedger($, l => clearOpen(l, nowMs))
-    return { text: 'ledger: every open item closed (the history stays in the file)' }
+    let said = ''
+    const done = await changeLedger($, l => { const n = clearOpen(l, nowMs); said = clearedSaid(l, n); return n })
+    return { text: done ? `ledger: ${said} (the history stays in the file)` : 'ledger: nothing closed: the file could not be changed just now' }
   }
   if (verb === 'explain' && arg) {
     const { id, say } = await ledgerRow($, arg)
