@@ -13,8 +13,10 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | # | Group | Min | Rows | Rows to take out | Rows to put together | Waits to shorten | Saves (min) |
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
+| 8 | messages sent together from Telegram are one turn | 3.1 | 69 | 1 | 4 places (6 rows fewer) | the slow turns, the crash's window, the cap's 40 messages | ~0.6 (~1.0 with a shorter cap) |
+| 11 | entering master creates it once, and only when it is absent | 0.02 (asked as 2.3) | 5 (asked as 952) | 0 | 0 | none | 0 |
 
-Together: about 5.0 of 51.2 minutes.
+Together: about 5.6 of 51.2 minutes.
 
 **Not done yet:**
 2. the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
@@ -23,10 +25,8 @@ Together: about 5.0 of 51.2 minutes.
 5. Ghosts: one that dies comes back, and one the owner stopped does not
 6. Ghosts: a session's request, a link into a project and how many wait reach whoever has projects
 7. a Telegram chat talks to a fleet session, end to end
-8. messages sent together from Telegram are one turn
 9. fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none
 10. push after a gap: two real fleet-serves restarted, killed and put to sleep while things begin to wait
-11. entering master creates it once, and only when it is absent
 12. Ghosts: a browser of its own fills real forms, and says what the page did with it
 13. fleet-serve: push tells a phone about the two events, and shuts up otherwise
 
@@ -82,3 +82,64 @@ file. They guard **the merge gate**, so all of them stay, with the breaks above 
 
 **Waits:** none. **Not asked (7 rows):** the two about the package cache, which read the workflow's text; "one
 shard is the whole suite"; "--shard refuses a slice past the end" and "...what is not i/N"; "a named group still runs"; "...and so does a shard".
+
+## 8. messages sent together from Telegram are one turn
+
+69 rows, 177 s here. Ten exchanges with a daemon and a session; each exchange is a few seconds of waiting and
+then four to nine rows read from it at once, so a row less saves nothing and a wait less does.
+
+| Break | Went red |
+|---|---|
+| every message is handed over at once | 42 rows: each exchange that sends two messages |
+| no rule for an album / the cap is 60 s / nothing goes into a running turn | 32 rows: the album's, "...and so is one past the cap", the cap's, both running-turn exchanges |
+| anything goes into a running turn, the desk's too | "...it is held with --after-turn" and "...the owner's message ran next, saying it was held". **"a message to a desk turn is never put into it" stays green**: `fleet-send` holds it too |
+| a voice note goes into a running turn | its first four rows, always together |
+| a command overtakes what was sent before it | "...handed over before the command was answered" alone. **"...and what was sent before it went first" stays green** |
+| a batch is not written down as it arrives | nothing: another write of the same file follows within the second. "a held message is in the state file inside the window" cannot tell when it was written |
+| a batch kept over a crash is dropped at the start | "...it hands the batch over", "...from the state file", "...exactly once": together |
+| a batch is never let go of | 49 rows: everything after is off by a turn |
+| the hold notice does not name the task | the two "told what it waits behind", together (one for a voice note, one for the desk) |
+| a folded message's address is not given | the first three of the four races by hand |
+
+**Rows to take out**
+- "...and what was sent before it went first" (a command): green on its own break; the row after it asks the log for
+  the order and goes red. Guards an order of messages, not a lost one: what was sent still goes.
+
+**Rows to put together** (read from one exchange, red together in every run above that reached them)
+- "...that opens with the caption" + "...and has three photo lines" + "...no placeholder for the uncaptioned two":
+  the album's prompt, whole. The third was never red.
+- "...the first turn holds the first message" + "...every message in exactly one of the two". Guards a lost message:
+  the second row holds the first.
+- "...he is told what it waits behind" + "...at once, while that turn still runs" (the voice note); the same two for
+  the desk stay, as the other kind.
+- "...each message answered exactly once" + "...the first by the turn it started" + "...the second by its own".
+
+**Waits**
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| a message a second for 40 s, past the 30 s cap | 44 | 34 messages would do (the cut comes at 30 and a message has to be left out): **-6**. With the cap read from the environment and set to 6 s: **-34**, which is a change to the program |
+| four "slow" turns that last 8 s each | 32 | yes: the turn has to last until the second message is in, which the test can say with a file. About **-12** |
+| after the crash: the 10 s window again, then `sleep 12` for a second delivery that must not come | 25 | a window of 4 s is long enough to be killed in; the second wait proves a NOT and follows the window: 5 s. About **-12** |
+| `sleep 4`, `sleep 3` (x3), `sleep 2` after an exchange: no second turn came | 15 | no: each proves a NOT, against a window of 3, 0 and 1 s. The two `sleep 3` after a 1 s window could be 2: **-2** |
+| `sleep 5` between two messages of a 1.5 s window | 5 | 3.5 s is past the window and a poll: **-1.5** |
+
+**Never red, and no break made for them (11 rows):** the setting's two first rows, "...as a reply to the link" and
+"...and the command reached no turn" (zeros), "...after Telegram was told it arrived" and "...started again" (steps of
+the test), the two "held to the phone's tools" of the running turns and "...its answer did not go to the phone" (they
+guard what a turn from the phone may do, and a desk answer that leaks: **stay**), "...but is kept when its turn is the
+one running", and "a line that arrives as the second runs out", which is about the test's own stand-in.
+
+## 11. entering master creates it once, and only when it is absent
+
+**This group is 5 rows and takes 1 to 2 seconds.** The 2.3 minutes and 952 rows asked about are the next group's
+in the file, "the fleet's memory (fleet-know): every writer, the graph, ..." (117 s, and a floor of 600 rows). That
+group was not asked about here; if it was meant, it is still to do.
+
+| Break | Went red |
+|---|---|
+| master is made again when it is there | "master present: nothing is printed" and "...and new-session is never invoked": together |
+| it says it is there and makes nothing | "master absent: it is created" and "...and still exactly one master": together |
+
+"...and the call reports success" stayed green on every break, also where no master is made: it reads
+the exit code, which those leave at 0. Nothing here is worth a change: no time to win.
