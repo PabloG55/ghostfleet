@@ -615,6 +615,45 @@ is('every 401 branch refuses the token it sent', '', on401.filter(l => !/refused
 is('...and there are 401 branches to check', true, on401.length >= 4);
 is('...which is cleared only if the page still holds it', true,
    /function refused\(sent\) \{\s*if \(sent\) \{ if \(sent === token\) clearToken\(\); return; \}/.test(API));
+// A READ ENDS ONLY READS SENT WITH ITS OWN TOKEN (get()). One of the session before, still out when the
+// new session asks the same address long after and is answered, is not ended by either, and its caller
+// gets the refusal that was its own, not the new session's answer. The second row is the other direction:
+// one with the same token is ended, and its caller is given the newer answer.
+{
+  const was = { fetch: globalThis.fetch, now: Date.now };
+  const out = [], answer = (status, j) => new Response(JSON.stringify(j), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = (url, { headers, signal } = {}) => new Promise((ok, no) => {
+    const r = { bearer: (headers || {}).Authorization || '', ok, ended: false }; out.push(r);
+    signal?.addEventListener('abort', () => { r.ended = true; no(new Error('ended')); });
+  });
+  const told = (p) => p.then((j) => `given ${j.whose}`, (e) => (e instanceof api.AuthError ? 'refused' : `failed: ${e.message}`));
+  const beat = () => new Promise((r) => setTimeout(r, 0));
+  const got = [];
+  try {
+    for (const before of ['session-before', null]) {
+      Date.now = was.now; api.setToken(before, was.now() / 1000 + 3600);
+      const old = told(api.getUpdate()), n = out.length - 1;
+      Date.now = () => was.now() + 60000; api.setToken('session-after', was.now() / 1000 + 3600);
+      const fresh = told(api.getUpdate()), sent = out[n].ended;
+      out[n + 1].ok(answer(200, { whose: 'the new one' })); const first = await fresh; await beat();
+      const answered = out[n].ended;
+      out[n].ok(answer(401, {}));
+      got.push([out[n].bearer !== out[n + 1].bearer, sent, answered, await old, first, api.haveToken()]);
+    }
+    is('a read sent with the old token, or with none, is not ended by one with the new: its caller gets its own refusal', Array(2).fill([true, false, false, 'refused', 'given the new one', true]), got);
+    const ends = async (later) => {
+      Date.now = was.now;
+      const old = told(api.getUpdate()), n = out.length - 1;
+      Date.now = () => was.now() + later;
+      const fresh = told(api.getUpdate()), sent = out[n].ended;
+      out[n + 1].ok(answer(200, { whose: 'the newer one' })); await fresh; await beat();
+      const r = [sent, out[n].ended]; out[n].ok(answer(401, {}));
+      return [...r, await old];
+    };
+    is('...and one with the same token is, by a read long after as it goes out, by any newer one as it is answered', [[true, true, 'given the newer one'], [false, true, 'given the newer one']], [await ends(60000), await ends(100)]);
+  } catch (e) { is('the reads of two sessions ran', 'yes', String(e)); }
+  finally { globalThis.fetch = was.fetch; Date.now = was.now; api.setToken(null); }
+}
 // One road to clearToken() on a response, so the next 401 branch cannot pick the wrong token.
 is('...and nothing else clears it on a response', '',
    API.split('\n').filter(l => /clearToken\(\)/.test(l) && !/export function clearToken\(\)|function refused\(sent\)|if \(sent === token\) clearToken\(\)/.test(l)).join(' | '));
