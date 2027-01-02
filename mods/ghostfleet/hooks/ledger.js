@@ -1386,24 +1386,35 @@ export const waitsOnPersonNote = reason => WAITS_NOTE.some(re => re.test(String(
 // as nobody's in particular. Somebody else's ("App Store approval", "approval from the registry") is
 // what a done may still wait on, and "no approval needed" is missing nothing.
 //   Asked of a "done" only. An open item in progress that "waits for approval" closes on nothing.
-const GIVEN = String.raw`(?:answers?|approvals?|ok(?:ay)?|go-?ahead|sign-?off|decisions?|confirmation|permission|reply|response)`
+const GIVEN = String.raw`(?:answers?|approvals?|ok(?:ay)?|go[-\s]?ahead|sign-?off|decisions?|confirmation|permission|reply|response)`
 const PERSONS = String.raw`(?:your|their|you|them|(?:the\s+)?(?:user|person|owner|human)(?:['’]s)?)`
 const WHOSE = String.raw`(?:(?:the|an?|any|final|explicit|${PERSONS})\s+)*`
 // what may follow it: the end of the clause, what it is for, or the person it is to come from
 const REST = String.raw`(?=\s*(?:$|[;:,.()]|(?:before|to|and|but|or|on|for|of|still|yet|now)\b|(?:from|by)\s+${PERSONS}\b))`
+// whose it is or what it is about, said after it: "from the owner", "for the restart"; never "from the
+// registry", which makes it somebody else's
+const FROM = String.raw`(?:from|of|by)\s+${PERSONS}(?![\w-])`
+const ABOUT = String.raw`(?:to|for|on|about)(?:\s+(?!(?:from|of|by|is|are|was|were|has|have|not|no|still)\b)[\w#/'’-]+){1,6}?`
+const SAID = String.raw`(?:\s+(?:${FROM}|${ABOUT})){0,2}`
 const CLAUSE = String.raw`(?:^|[;:,.]\s*|\b(?:but|and|with|only)\s+)`
 const DADO = String.raw`(?:respuesta|aprobaci[oó]n|visto bueno|ok|decisi[oó]n|confirmaci[oó]n|permiso)(?!\s+del?\s+(?!(?:dueñ|usuari|la persona|ti\b)))(?![\wáéíóúñ])`
+const SETTLED = String.raw`(?:approved|answered|confirmed|decided)`
 const MISSING = [
-  // "owner answer still needed", "asked; approval is pending", "approval not yet given"
-  String.raw`${CLAUSE}${WHOSE}${GIVEN}\s+(?:(?:is|are)\s+)?(?:(?:still\s+)?(?:needed|missing|required|pending|outstanding|awaited|owed)|not\s+yet\s+(?:given|received))${REST}`,
+  // "owner answer still needed", "asked; approval is pending", "approval from the owner is still missing",
+  // "approval not yet given", "the answer has not come"
+  String.raw`${CLAUSE}${WHOSE}${GIVEN}${SAID}\s+(?:(?:is|are)\s+)?(?:(?:still\s+)?(?:needed|missing|required|pending|outstanding|awaited|owed)|not\s+yet\s+(?:given|received)|not\s+(?:given|received)\s+yet|(?:has|have)(?:\s+(?:still\s+)?not|n['’]t)\s+(?:yet\s+)?(?:come|arrived|been\s+(?:given|received)))${REST}`,
+  // "not approved yet by the owner", "not yet answered"; not "not yet approved by the registry"
+  String.raw`\b(?:not\s+yet\s+${SETTLED}|(?:not|n['’]t)\s+(?:been\s+)?${SETTLED}\s+yet|still\s+(?:not\s+${SETTLED}|unanswered|unapproved))(?=\s*(?:$|[;:,.()]|(?:and|but|so)\b|by\s+${PERSONS}(?![\w-])))`,
+  String.raw`\bnot\s+(?:been\s+)?${SETTLED}\s+by\s+${PERSONS}(?![\w-])`,
   // "waiting on approval", "pending approval"
   String.raw`(?<!\b(?:not|never|no longer)\s+)\b(?:(?:waits?|waiting|pending|blocked)\s+(?:(?:on|for|upon)\s+)?|await(?:s|ing)\s+)${WHOSE}${GIVEN}${REST}`,
   // "needs the owner's OK", "still needs approval"; not "delete now requires confirmation", which is what was built
-  String.raw`(?:${CLAUSE}(?:still\s+)?|\bstill\s+)(?:needs?|requires?|lacks?|missing)\s+${WHOSE}${GIVEN}${REST}`,
-  // "no answer yet", "no answer from the owner"
+  String.raw`(?:${CLAUSE}(?:still\s+)?|\bstill\s+)(?:needs?|requires?|lacks?|missing):?\s+${WHOSE}${GIVEN}${REST}`,
+  // "still no approval"; "no answer yet", "no answer from the owner"
+  String.raw`\bstill\s+no\s+${WHOSE}${GIVEN}${REST}`,
   String.raw`\bno\s+${WHOSE}${GIVEN}\s+(?:yet|so far|(?:given|received)|from\s+${PERSONS})(?![\w-])`,
   // "the person has not answered"
-  String.raw`\b(?:user|person|owner|human)\s+(?:(?:has|have|had|did|is)\s*(?:not|n['’]t)|(?:has\s+|have\s+)?yet\s+to|still\s+has\s+to)\s+(?:yet\s+)?(?:answer|approv|repl|confirm|decid|respond)\w*`,
+  String.raw`\b(?:user|person|owner|human)\s+(?:(?:has|have|had|did|is)\s*(?:still\s+not|not|n['’]t)|(?:has\s+|have\s+)?yet\s+to|still\s+has\s+to)\s+(?:yet\s+)?(?:(?:answer|approv|repl|confirm|decid|respond)\w*|giv(?:e|en)\s+${WHOSE}${GIVEN}(?![\w-]))`,
   // "falta la aprobación", "esperando respuesta"
   String.raw`(?<![\wáéíóúñ])(?:falta|(?:espera(?:ndo)?|pendiente)(?:\s+(?:de|por))?)\s+(?:(?:la|el|tu|su|una?)\s+)?${DADO}`,
 ].map(re => new RegExp(re, 'i'))
