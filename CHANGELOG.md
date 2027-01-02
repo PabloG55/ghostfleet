@@ -6,6 +6,16 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**A button that moves money asks you first, also when it says Transfer or Withdraw.** A ghost that uses your screen
+stopped before Pay, Buy and Order, and pressed "Transferir", "Withdraw", "Recargar", "Renew" and "Confirmar reserva"
+without a word. Now it asks before each of those, in English and in Spanish, and before any button with an amount in
+its name, with Skip permissions on or off: you say Once or No. A link there asks when it finishes something, such as
+"Confirm $20", and "Headphones $25" just opens. In the ghost's own browser the same words now wait for you with
+Skip permissions off as well, while Spends money is on, whatever you chose for changing data. New on the list, in both:
+"Actualizar plan", Hire, "Try free for 30 days", Exchange, Adquirir, Yapear, and "Confirmar 20,00" with no currency. A
+button with a very long name is read to its end, where the "Pay $20" often is. And with Skip permissions on, a sign-in
+code sent to a page that moves money waits for you too, as the bank meant it to.
+
 **A paired computer that is asleep no longer slows the app down.** Your phone talks to one computer, and that one
 asked each paired computer before it answered. With a laptop's lid closed the lists waited for it, five seconds and
 eight for the projects, and did so again every ten seconds or so. Now they come at once, with that computer shown
@@ -24,8 +34,8 @@ were still asked at every new site, and at every press that sends a form, messag
 now go through, each with its line in the record. What pays always waits for you, with Spends money off as well, and
 not only when the button says Pay: "Continue" on a form that goes to a checkout waits, and so does a harmless button
 whose page then sends an order or an amount, which is stopped before it leaves. Transfer, Withdraw, Renew, Book, Sell,
-Change plan and Start free trial wait too, in English and in Spanish; Transfer files and Renew session do not. So does
-any button with an amount in its name, such as "Confirm $20"; a link to a product with its price just opens. When what a page sends cannot be
+Change plan and Start free trial wait too, in English and in Spanish; and so does
+any button with an amount in its name, such as "Confirm $20". Transfer files and Renew session do not, and a link to a product with its price just opens. When what a page sends cannot be
 read, the record says so. Your own rules still ask, and what was refused still is.
 A first sign-in goes through without teaching the ghost which page is the login: turn the switch off and you are asked
 at the next one. A ghost that has both switches on restarts once after the update, on the same chat, to learn it.
