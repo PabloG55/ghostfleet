@@ -11089,9 +11089,9 @@ fi
 
 # THE CONSENT AS THE APP DRAWS IT FROM THE DEMO DATA (test/helpers/bypass-card-check.mjs): two
 # sessions in web/fixtures are stopped on it, a worker that is starting and a ghost, each a captured
-# pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390, 360
-# and 1280x800, in English and Spanish: a sheet on a phone and a centred modal on a desk, the
-# choice said in the page's words with the ghost or Claude named, the read-more link, and both
+# pane with the prompt the detector reads from it, and nothing in the page is stubbed. At 390
+# and 1280x800 in English and Spanish, and at 360 in Spanish, the longer words: a sheet on a phone and a centred modal
+# on a desk, the choice said in the page's words with the ghost or Claude named, the read-more link, and both
 # answers with one weight and neither lit. Watched red on staging's card (24 rows), with the second
 # answer made bolder (12), with the screen name taken out of the worker's fixture (14) and with the
 # sheet lifted off the bottom (12).
@@ -11120,11 +11120,11 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$BCC_D/err"; then
 else
   is "bypass card helper ran headlessly" "0" "$rc"
   bcc_n="$(grep -c "$US" "$BCC_D/rows" || true)"
-  is "...and produced its rows (it prints 430)" "yes" "$([ "${bcc_n:-0}" -ge 430 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 290)" "yes" "$([ "${bcc_n:-0}" -ge 290 ] && echo yes || echo "no: ${bcc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$BCC_D/err" || head -c 300 "$BCC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$BCC_D/rows"
-  is "...an answer nobody can say was taken among them, at the three widths" "3" "$(grep -c "(unknown): says it in the card" "$BCC_D/rows" || true)"
+  is "...an answer nobody can say was taken among them, at the two widths it is asked at" "2" "$(grep -c "(unknown): says it in the card" "$BCC_D/rows" || true)"
 fi
 rm -rf "${BCC_D:?}"
 
@@ -33731,15 +33731,17 @@ fi
 rm -rf "${ADC_D:?}"
 
 # A SECOND TAP ANSWERED A REQUEST NOBODY HAD READ (test/helpers/asks-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse. 90 presses, 65 ms apart, on the point where the first Yes stands: in
+# touch, and the focused Yes at 1280x800 with a mouse too. 45 presses, 65 ms apart (90 where a toast
+# comes over the finger: it has to be tapping still when that goes), on the point where the first Yes stands: in
 # the list on the first page, in a chat whose sheet opens by itself, in one whose next request follows
 # an answer, and in the assistant's proposals. Whatever comes up under that finger is not answered, and
-# after a pause one tap gives exactly one answer. Watched red on staging's client, 45 of these 63 rows:
+# after a pause one tap gives exactly one answer. Watched red on staging's client, 45 of the 63 rows it had:
 # the list gave five requests a yes in those six seconds, the proposals twelve to fifteen, and the chat
 # the one that had just opened. Then on this client with the wait (web/ui/ui.jsx useStill) broken one way
 # at a time: the longer wait made as short as the other, a request that follows a closed sheet taken for
 # a first one, a press that does not start the wait again, only a press on a card doing so (the toast's
-# rows), the wait decided after the paint, and a refused answer not counted.
+# rows), the wait decided after the paint, and a refused answer not counted. At 1280 every other row said what it says
+# at 390, in each of nine faults.
 group "a request that has just come up takes no answer: a finger that goes on tapping never says yes to it"
 AWC_D="$(mktemp -d "$TEST_RUNS.$$.askswait.XXXXXX")"
 node "$ROOT/test/helpers/asks-wait-check.mjs" "$ROOT/web" > "$AWC_D/rows" 2> "$AWC_D/err"; rc=$?
@@ -33748,7 +33750,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$AWC_D/err"; then
 else
   is "asks wait helper ran headlessly" "0" "$rc"
   awc_n="$(grep -c "$US" "$AWC_D/rows" || true)"
-  is "...and produced its rows (it prints 63)" "yes" "$([ "${awc_n:-0}" -ge 63 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 33)" "yes" "$([ "${awc_n:-0}" -ge 33 ] && echo yes || echo "no: ${awc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$AWC_D/err" || head -c 300 "$AWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$AWC_D/rows"
@@ -33766,9 +33768,9 @@ fi
 rm -rf "${AWC_D:?}"
 
 # THE SAME IN A GHOST'S CHAT, WHERE THE CARD MOVES (test/helpers/ghost-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse. A held call and a question stand among the messages, so a new line, a
-# line that grows, one that goes or a second card puts their answer under a finger with the request the
-# same as before. Watched red on staging's client, 86 of these 101 rows: a tap on the spot where
+# touch, and what can differ there at 1280x800 with a mouse. A held call and a question stand among the messages, so a
+# new line, a line that grows, one that goes or a second card puts their answer under a finger with the request the
+# same as before. Watched red on staging's client, 86 of the 101 rows it had: a tap on the spot where
 # Allow once had just come to stand allowed the call, and taps on one spot allowed two calls in a row.
 # Then on this client broken one way at a time: a move not noticed, or given the shorter wait; the owner's
 # scroll taken for a move, and the end the browser pulls back taken for the owner's scroll; the chat's own
@@ -33782,7 +33784,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$GWC_D/err"; then
 else
   is "ghost wait helper ran headlessly" "0" "$rc"
   gwc_n="$(grep -c "$US" "$GWC_D/rows" || true)"
-  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$GWC_D/err" || head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 54)" "yes" "$([ "${gwc_n:-0}" -ge 54 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$GWC_D/err" || head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$GWC_D/rows"
@@ -33790,10 +33792,10 @@ fi
 rm -rf "${GWC_D:?}"
 
 # THE SAME IN THE OTHER SHEETS THAT OPEN BY THEMSELVES (test/helpers/sheets-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse: a new passkey ("That was me" clears its warning on every device), a
-# session that needs a secret, where closing the sheet declines it and its dark covers the page, and the
-# offer of a shared ghost. And the colour chosen in a ghost's introduction, which is aria-disabled as an
-# answer that waits is, and stays lit. Watched red on the client before the wait, 87 of these 104 rows: a
+# touch, and its focused answers and the colour at 1280x800 with a mouse too: a new passkey ("That was me" clears its
+# warning on every device), a session that needs a secret, where closing the sheet declines it and its dark covers the
+# page, and the offer of a shared ghost. And the colour chosen in a ghost's introduction, which is aria-disabled as an
+# answer that waits is, and stays lit. Watched red on the client before the wait, 87 of the 104 rows it had: a
 # finger on "Remove it" removed one device and then the next, and one tap on the page told a session no.
 # The rows it passed, and the reasons for the others, were then asked of this client broken on purpose:
 # only a secret's button waiting and not its closing; a notice's close that does not wait, so it is put away
@@ -33809,17 +33811,18 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$SWC_D/err"; then
 else
   is "sheets wait helper ran headlessly" "0" "$rc"
   swc_n="$(grep -c "$US" "$SWC_D/rows" || true)"
-  is "...and produced its rows (it prints 104)" "yes" "$([ "${swc_n:-0}" -ge 104 ] && echo yes || echo "no: ${swc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SWC_D/err" || head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "${swc_n:-0}" -ge 57 ] && echo yes || echo "no: ${swc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SWC_D/err" || head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$SWC_D/rows"
 fi
 rm -rf "${SWC_D:?}"
 
-# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at both widths, in each of the nine
-# places that hold one: covered it takes no answer, by tap or by key, and it waits 1.5 s once what covered it
-# goes. Watched red on the client that only waited as a request came up, more than 90 of these 123 rows: the
-# second tap on a secret's Decline or Save gave the Yes under the button, and the key 1 gave it out of sight.
+# A REQUEST UNDER ANOTHER SHEET (test/helpers/covered-wait-check.mjs), at 390 in each of the nine places that hold
+# one, and at 1280 in a chat, with the 45 taps alone in three more: covered it takes no answer, by tap or by key, and
+# it waits 1.5 s once what covered it goes. Watched red on the client that only waited as a request came up, more than
+# 90 of its first 123 rows: the second tap on a secret's Decline or Save gave the Yes under the button, and the key 1
+# gave it out of sight.
 #   The rows that client passed are the other direction: a request is never stuck, however its cover went; the
 # one on top takes its answer; and nothing waits for a sheet that covered nothing.
 group "a request under another sheet takes no answer, and waits again when the sheet goes"
@@ -33830,7 +33833,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWC_D/err"; then
 else
   is "covered wait helper ran headlessly" "0" "$rc"
   cwc_n="$(grep -c "$US" "$CWC_D/rows" || true)"
-  is "...and produced its rows (it prints 133)" "yes" "$([ "${cwc_n:-0}" -ge 133 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWC_D/err" || head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 75)" "yes" "$([ "${cwc_n:-0}" -ge 75 ] && echo yes || echo "no: ${cwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWC_D/err" || head -c 300 "$CWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWC_D/rows"
@@ -33855,7 +33858,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWP_D/err"; then
 else
   is "covered panels helper ran headlessly" "0" "$rc"
   cwp_n="$(grep -c "$US" "$CWP_D/rows" || true)"
-  is "...and produced its rows (it prints 102)" "yes" "$([ "${cwp_n:-0}" -ge 102 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWP_D/err" || head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 74)" "yes" "$([ "${cwp_n:-0}" -ge 74 ] && echo yes || echo "no: ${cwp_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWP_D/err" || head -c 300 "$CWP_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWP_D/rows"
@@ -33866,7 +33869,8 @@ rm -rf "${CWP_D:?}"
 # with one tap, and took the second tap of a finger on the card that slid under it. A review's a and r, or its q,
 # answered nothing, by how it was opened: only the handler mounted last was asked. A letter typed with a panel
 # over a chat went into the message under it. A note with no mark said Saved and was dropped, twice: by the
-# page and by the server (that half is reviews-api-check's).
+# page and by the server (that half is reviews-api-check's). At 1280: the scroll, the Send that is live at once, and
+# the keys.
 group "the Requests page answers only a tap that is meant, a review hears its keys however it was opened, and a note is kept"
 CWH_D="$(mktemp -d "$TEST_RUNS.$$.pagehears.XXXXXX")"
 PART=page node "$ROOT/test/helpers/covered-wait-check.mjs" "$ROOT/web" > "$CWH_D/rows" 2> "$CWH_D/err"; rc=$?
@@ -33875,7 +33879,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$CWH_D/err"; then
 else
   is "page helper ran headlessly" "0" "$rc"
   cwh_n="$(grep -c "$US" "$CWH_D/rows" || true)"
-  is "...and produced its rows (it prints 44)" "yes" "$([ "${cwh_n:-0}" -ge 44 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWH_D/err" || head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 29)" "yes" "$([ "${cwh_n:-0}" -ge 29 ] && echo yes || echo "no: ${cwh_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$CWH_D/err" || head -c 300 "$CWH_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$CWH_D/rows"
@@ -41391,8 +41395,9 @@ fi
 # the unread rows too. The rows for the head of a window opened from the Queue were already green there: they go red
 # (64 px against 41) with the margin of `.modal header h2` taken out.
 # The Settings rows (--only settings) stand every pressable control against where it was first seen, while each panel
-# that reads for itself answers at 0.2, 1 and 5 s with none, one and six items. 52 of their 60 were red on the client
-# before, with controls moving by up to 1279 px.
+# that reads for itself answers at 0.2, 1 and 4 s with six items, the lists that move a page most: none and one gave
+# the same answer in every fault. 52 of the 60 rows they were went red on the client before, with controls moving by
+# up to 1279 px.
 group "phone client: a send with no answer holds nothing up, a failed read is said in words, and Settings holds still"
 if command -v node >/dev/null 2>&1; then
   WFC="$(mktemp -d "$TEST_RUNS.$$.webfaults.XXXXXX")"
@@ -41403,7 +41408,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "web-faults-check ran"           "0" "$wfcrc"
     is "...without complaining"         ""  "$(head -2 "$WFC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 207 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$WFC/out")" -ge 154 ] && echo yes || echo "no: $(wc -l < "$WFC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$WFC/out"

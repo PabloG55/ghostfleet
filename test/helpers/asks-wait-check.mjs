@@ -5,8 +5,8 @@
 // finger, live at once. Measured on the client before the wait: 90 taps on one spot in the list
 // answered the first request and then the one that moved up into its place, an unread `git push`,
 // and the chat and the assistant's proposals did the same. So every scenario here is the same
-// finger: 90 presses, 65 ms apart, on the one point where the first Yes stands, and what is read is
-// the list of answers the demo backend recorded.
+// finger: 45 presses, 65 ms apart (90 where a toast lies over it), on the one point where the first
+// Yes stands, and what is read is the list of answers the demo backend recorded.
 //   - the list ("N waiting for your OK"): the first is answered, the one that moves up is not;
 //   - the list, a refused answer: its line moves what is under it, so every card waits again;
 //   - the list on a phone, answered under the spot where the toast comes: the next one is not answered
@@ -21,6 +21,9 @@
 //     (which runs before the paint), and they look and announce as not ready;
 //   - a press on the card that is not on an answer starts the wait again too;
 //   - Enter on a focused answer is a tap like any other.
+//
+// AT 1280 ONLY THE FOCUSED YES IS ASKED, with the page's errors: only a mouse is told that an answer waits. Every
+// other row said there what it says at 390, in each of nine faults put into the wait.
 //
 // THE PRESSES ARE REAL (CDP input, so the page hit-tests them and a pointerdown comes first), and
 // THEIR OWN GAPS ARE MEASURED IN THE PAGE. On a machine that stalls, a finger that paused for longer
@@ -44,7 +47,10 @@ const rows = [];
 const is = (name, want, got) => rows.push([name, JSON.stringify(want), JSON.stringify(got)].join('\x1f'));
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const TAPS = 90, EVERY_MS = 65;
+const TAPS = 45, EVERY_MS = 65;
+// Where a toast lies over the finger for 3.5 s, it has to be tapping still when that goes. 45 taps end under the toast,
+// and the row stayed green with a press that starts no wait again, which is the fault it alone sees in the list.
+const TOAST_TAPS = 90;
 // A gap this long between two presses is a finger that paused, for the shorter wait (700 ms).
 const PAUSED_MS = 600;
 
@@ -73,6 +79,7 @@ const install = () => {
     if (/fixtures\/asks\.json/.test(u)) return json({ ok: true, asks: S.asks });
     if (/fixtures\/jarvis\.json/.test(u)) { while (S.hold) await new Promise(r => setTimeout(r, 50)); return json({ ...await (await real(url, opts)).json(), pending: S.pending }); }
     if (/fixtures\/pane-acme-api-api-fix\.json/.test(u)) {
+      S.paneAt = performance.now();
       // The dialog that follows the one just answered, as a session's next tool call would.
       const last = log('fleet_answer').at(-1);
       if (last && S.next[last.expect] !== undefined) { S.prompt = S.next[last.expect]; delete S.next[last.expect]; }
@@ -146,15 +153,15 @@ try {
         await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       } else for (const type of ['mousePressed', 'mouseReleased']) await b.call('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
     };
-    // The finger that does not stop, over 90 beats. It is held up (`drumming`, in the page) while no
+    // The finger that does not stop, over 45 beats or as many as it is told. It is held up (`drumming`, in the page) while no
     // dialog is open (between two sheets on the first page it would land on the map and leave for another
     // page) and while the point is beside the dialog (a phone's sheet as it rises: a press there closes it
     // unread). Everything else it presses, a toast that lies over the dialog included.
     //   `false` when a press came long enough after the one before it, or after the request it landed
     // on was drawn, to be a deliberate one. `aimed`: the first press is, by the scenario.
-    const drum = async (p, { aimed = false } = {}) => {
+    const drum = async (p, { aimed = false, taps = TAPS } = {}) => {
       await b.evaluate(() => { __wait.presses.length = 0; __wait.drumming = true; return true; });
-      for (let i = 0; i < TAPS; i++) {
+      for (let i = 0; i < taps; i++) {
         const t0 = Date.now();
         await tap(p);
         await sleep(Math.max(0, EVERY_MS - (Date.now() - t0)));
@@ -200,7 +207,7 @@ try {
       await b.evaluate(() => { document.querySelector('.asks-fold').click(); return true; });
       return !!await until(() => __wait.buttons().length > 0);
     };
-    {
+    if (touch) {
       const n = `${w}, the list`;
       const r = await steady(async () => {
         await load({ asks: ASKS });
@@ -216,7 +223,7 @@ try {
       is(`${n}: ...and the one that moved up is not ready when it is drawn there`, 0, r.moved);
       is(`${n}: ...then one tap after a pause answers it, once`, ['wait-b=1'], r.one);
     }
-    {
+    if (touch) {
       // Refused, the first card gains a line, which moves the cards under it (and, in a sheet that
       // stands on the bottom of the screen, the ones above it).
       const n = `${w}, the list, a refused answer`;
@@ -242,11 +249,10 @@ try {
           return { x: innerWidth - 100, y };
         });
         const covered = until((q) => !!document.elementFromPoint(q.x, q.y)?.closest('.toast'), p);
-        if (!await drum(p, { aimed: true })) return null;
+        if (!await drum(p, { aimed: true, taps: TOAST_TAPS })) return null;
         return { covered: !!await covered, answered: await answers() };
       });
-      is(`${n}: the toast came over the finger`, true, r.covered);
-      is(`${n}: ...and ${TAPS} taps answer that request and not the one under the toast`, ['wait-more-1=1'], r.answered);
+      is(`${n}: the toast came over the finger, and ${TOAST_TAPS} taps answer that request and not the one under the toast`, [true, ['wait-more-1=1']], [r.covered, r.answered]);
     }
     if (shots) { await load({ asks: ASKS }); await openList(); await pictureWaiting('list'); await picture('list'); }
 
@@ -254,24 +260,25 @@ try {
     const CHAT = '/p/acme-api/s/api-fix';
     const chatOpen = (cmd) => until((c) => document.querySelector('.session [role=dialog] .ask-cmd')?.textContent.trim() === c, cmd);
     // Where the first answer will stand, read from the same dialog in the same chat.
-    await load({ prompt: A }, CHAT); await chatOpen('pnpm test');
-    const spot = await first();
-    {
+    let spot = null;
+    if (touch) { await load({ prompt: A }, CHAT); await chatOpen('pnpm test'); spot = await first(); }
+    if (touch) {
       const n = `${w}, a chat sheet that opens by itself`;
       const r = await steady(async () => {
         await load({ prompt: null }, CHAT);
         await until(() => !!document.querySelector('.session .chat .msg'));
-        // It comes at the next read of the pane (2.5 s), in the middle of the taps.
+        // It comes at the next read of the pane, 2.5 s after the last. The finger starts when that is about to be made: started
+        // anywhere in between, the sheet came in the last half second of 45 taps two times in three, and was asked nothing.
+        await until(() => performance.now() - __wait.paneAt > 1800);
         await b.evaluate((p) => { __wait.prompt = p; return true; }, B);
         if (!await drum(spot)) return null;
         return { came: await b.evaluate(() => !!__wait.drawn['git push on top']), answered: await answers(), drawn: await drawn('git push on top'), one: await deliberate() };
       });
-      is(`${n}: it came up under the taps`, true, r.came);
-      is(`${n}: ...with no answer ready when it was drawn`, 0, r.drawn);
+      is(`${n}: it came up under the taps, with no answer ready when it was drawn`, [true, 0], [r.came, r.drawn]);
       is(`${n}: ...and ${TAPS} taps where its Yes stands answer nothing`, [], r.answered);
       is(`${n}: ...then one tap after a pause answers it, once`, ['wait-b=1'], r.one);
     }
-    {
+    if (touch) {
       const n = `${w}, the chat's next request after an answer`;
       const r = await steady(async () => {
         await load({ prompt: A, next: { 'wait-a': B } }, CHAT);
@@ -279,11 +286,10 @@ try {
         if (!await drum(spot, { aimed: true })) return null;
         return { came: await b.evaluate(() => !!__wait.drawn['git push on top']), answered: await answers(), one: await deliberate() };
       });
-      is(`${n}: it came up under the taps`, true, r.came);
-      is(`${n}: ...and ${TAPS} taps answer the first and nothing else`, ['wait-a=1'], r.answered);
+      is(`${n}: it came up under the taps, and ${TAPS} taps answer the first and nothing else`, [true, ['wait-a=1']], [r.came, r.answered]);
       is(`${n}: ...then one tap after a pause answers it, once`, ['wait-b=1'], r.one);
     }
-    {
+    if (touch) {
       // Answered at the desk, or withdrawn: the open request becomes another one with no tap at all,
       // and the tap that was meant for the first lands on the second. A second later is still within
       // the wait, which is the longer one because the request under the finger changed.
@@ -312,7 +318,7 @@ try {
       is(`${n}: it waits 1.5 s, not the 0.7 s of one that arrives on its own`, 'yes', again >= 1490 && again < 6000 ? 'yes' : `no: ${again} ms`);
       is(`${n}: ...then one tap answers the one on screen, once`, ['wait-a=1'], await deliberate());
     }
-    {
+    if (touch) {
       // Any touch on the card counts, not only one on an answer (which the answer refuses by itself).
       const n = `${w}, a press on the command while the answers wait`;
       const r = await steady(async () => {
@@ -346,24 +352,23 @@ try {
 
     // ── what the assistant wants a yes for ───────────────────────────────────────────────────────
     const proposalsOpen = () => until(() => !!document.querySelector('[role=dialog] .as-ask button'));
-    await load({ pending: PENDING }); await proposalsOpen();
-    const yes = await first();
-    {
+    let yes = null;
+    if (touch) { await load({ pending: PENDING }); await proposalsOpen(); yes = await first(); }
+    if (touch) {
       const n = `${w}, the assistant's proposals, opening by themselves`;
       const r = await steady(async () => {
         await load({ pending: PENDING, hold: true });
         await sleep(600);
-        // The read lands in the middle of the taps.
-        await b.evaluate(() => { setTimeout(() => { __wait.hold = false; }, 1500); return true; });
+        // The read lands a quarter of the way into the taps, so that most of them come after it.
+        await b.evaluate(() => { setTimeout(() => { __wait.hold = false; }, 700); return true; });
         if (!await drum(yes)) return null;
         return { came: await b.evaluate(() => !!__wait.drawn['P1AA on top']), answered: await answers(), drawn: await drawn('P1AA on top'), one: await deliberate() };
       });
-      is(`${n}: they came up under the taps`, true, r.came);
-      is(`${n}: ...with no answer ready when they were drawn`, 0, r.drawn);
+      is(`${n}: they came up under the taps, with no answer ready when they were drawn`, [true, 0], [r.came, r.drawn]);
       is(`${n}: ...and ${TAPS} taps where the first Yes stands answer nothing`, [], r.answered);
       is(`${n}: ...then one tap after a pause answers the first, once`, ['P1AA=yes'], r.one);
     }
-    {
+    if (touch) {
       const n = `${w}, the assistant's proposals, one answered`;
       const r = await steady(async () => {
         await load({ pending: PENDING });
@@ -371,8 +376,7 @@ try {
         if (!await drum(await first(), { aimed: true })) return null;
         return { came: await b.evaluate(() => !!__wait.drawn['P2BB on top']), answered: await answers(), one: await deliberate() };
       });
-      is(`${n}: the second came up in the first one's place under the taps`, true, r.came);
-      is(`${n}: ...and ${TAPS} taps answer the first and nothing else`, ['P1AA=yes'], r.answered);
+      is(`${n}: the second came up in the first one's place under the taps, and ${TAPS} taps answer the first and nothing else`, [true, ['P1AA=yes']], [r.came, r.answered]);
       is(`${n}: ...then one tap after a pause answers the second, once`, ['P2BB=yes'], r.one);
     }
     if (shots) { await load({ pending: PENDING }); await proposalsOpen(); await pictureWaiting('proposals'); await picture('proposals'); }

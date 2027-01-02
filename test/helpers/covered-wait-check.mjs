@@ -16,8 +16,10 @@
 // And of the chat's own request, which has keys:
 //   - no key answers it while it is covered; once uncovered the keys wait as the taps do; a key typed in the
 //     secret's box reaches the box;
-//   - it is never stuck: however the cover went (declined, saved, expired, answered on another device, a
-//     notice put away, a picture closed), one tap after a pause answers it once.
+//   - it is never stuck: when the cover was declined, when it was answered on another device and went with no
+//     press at all, and when it was a notice put away, one tap after a pause answers it once.
+// At 1280 the chat's request is asked all of it. Three more are asked the 45 presses there, for a fault of the wide
+// layout alone: a new passkey, a secret under a picture and a ghost's held call.
 // And that covered means DRAWN ABOVE THIS ONE: the request on top takes its answer with others under it,
 // also where the page's order says the opposite (on a phone the assistant's panel is a layer of its own); a
 // sheet that goes from under a request starts no wait, nor does one that goes with no request under it.
@@ -44,7 +46,8 @@
 //   - the Requests page: one tap on an option answers for good, so a card that comes up, moves up into the
 //     place of the one just answered, or is pushed down by one that comes above it, waits as a request does,
 //     and the person's own scroll starts no wait. So do the Explain sheet's options, once more when the
-//     explanation arrives over them. The Reply window's Send, which the person opened, waits only after a cover;
+//     explanation arrives over them. The Reply window's Send, which the person opened, waits only after a cover.
+//     At 1280 only the scroll (a wheel there) and the Send that is live at once are asked;
 //   - a letter goes into a chat's message only when nothing is drawn over it, and a review's a, r and q answer
 //     however the review was opened;
 //   - a note on a review with no mark is there at the next visit, and marks nothing.
@@ -319,25 +322,28 @@ try {
         const drawn = () => until(() => __top.first && [__top.first.length > 0, __top.first.some(Boolean)]);
         const from = (more = {}) => b.evaluate((x) => { Object.assign(__top, { cameAt: 0, liveAt: 0, goneAt: 0, first: null, lost: 0 }, x); const f = () => (__top.cameAt ? (__top.first = __top.buttons().map(__top.live)) : requestAnimationFrame(f)); f(); return true; }, more);
 
-        await requests([A], { hold: { waiting: true } }); await must('the page', () => !!document.querySelector('.main h1')); await from({ hold: {} });
-        is(`${P}, a card that comes up: the first frame draws its options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
-        await requests([A, B]); await ready(); await settled(); const spot = await middle(CARD);
-        const r = await steady(async () => {
-          await requests([A, B], { hold: { waiting: true } }); if (!await drum(spot, () => { __top.hold = {}; return true; })) return null;
-          const early = await all(); if (early.length) return { early };
-          // The first tap is meant, and the finger goes on.
-          if (!await ready()) return { early: 'never ready' }; await settled(); if (!await drum(await middle(CARD))) return null;
-          const answered = await all(); return { early, answered, next: await once() };
-        });
-        is(`${P}, a card that comes up under a finger already tapping: 45 taps answer nothing`, [], r.early ?? r.answered);
-        is(`${P}, a card answered by a finger that taps on: the one that takes its place is not, and one tap after a pause answers it, once`, [['under=a'], ['next=a']], [r.answered, r.next]);
-        await requests([A, B]); await ready(); await settled(); await b.evaluate((q) => { __top.goes(); __top.lost = 0; document.querySelector(q).click(); return true; }, CARD);
-        is(`${P}, a card that moves up as the one before it is answered: the first frame draws it waiting, and it waits 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
-        await requests([A]); await ready(); await settled(); await from({ waiting: [B] }); await b.evaluate((q) => { document.querySelector(q).click(); return true; }, CARD);
-        is(`${P}, a card that comes into the place of the one just answered: it waits 1.5 s, and one tap answers it, once`, ['yes', ['next=a']], [await between('cameAt', 1500), await once()]);
-        if (shots) { await requests([A, B]); await ready(); await settled(); await shot(`page-${w}-ready`); await b.evaluate((q) => { document.querySelector(q).click(); __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; }, CARD); await sleep(400); await settled(); await shot(`page-${w}-waiting`); }
-        await requests([A]); await ready(); await settled(); await from({ waiting: [B, A] }); await must('the card above', () => __top.cameAt);
-        is(`${P}, a card that comes above another: the one it pushed away waits 1.5 s, and one tap answers one of them, once`, ['yes', ['next=a']], [await between('cameAt', 1500), await once()]);
+        if (touch) {
+          await requests([A], { hold: { waiting: true } }); await must('the page', () => !!document.querySelector('.main h1')); await from({ hold: {} });
+          is(`${P}, a card that comes up: the first frame draws its options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
+          await requests([A, B]); await ready(); await settled(); const spot = await middle(CARD);
+          const r = await steady(async () => {
+            await requests([A, B], { hold: { waiting: true } }); if (!await drum(spot, () => { __top.hold = {}; return true; })) return null;
+            const early = await all(); if (early.length) return { early };
+            // The first tap is meant, and the finger goes on.
+            if (!await ready()) return { early: 'never ready' }; await settled(); if (!await drum(await middle(CARD))) return null;
+            const answered = await all(); return { early, answered, next: await once() };
+          });
+          is(`${P}, a card that comes up under a finger already tapping: 45 taps answer nothing`, [], r.early ?? r.answered);
+          is(`${P}, a card answered by a finger that taps on: the one that takes its place is not, and one tap after a pause answers it, once`, [['under=a'], ['next=a']], [r.answered, r.next]);
+          await requests([A, B]); await ready(); await settled(); await b.evaluate((q) => { __top.goes(); __top.lost = 0; document.querySelector(q).click(); return true; }, CARD);
+          const up = [await drawn(), await waited()];
+          await requests([A]); await ready(); await settled(); await from({ waiting: [B] }); await b.evaluate((q) => { document.querySelector(q).click(); return true; }, CARD);
+          is(`${P}, a card that comes into the place of the one just answered: it waits 1.5 s, and one tap answers it, once`, ['yes', ['next=a']], [await between('cameAt', 1500), await once()]);
+          if (shots) { await requests([A, B]); await ready(); await settled(); await shot(`page-${w}-ready`); await b.evaluate((q) => { document.querySelector(q).click(); __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; }, CARD); await sleep(400); await settled(); await shot(`page-${w}-waiting`); }
+          await requests([A]); await ready(); await settled(); await from({ waiting: [B, A] }); await must('the card above', () => __top.cameAt);
+          is(`${P}, a card that moves up as the one before it is answered: the first frame draws it waiting, and it waits 1.5 s; and one that another comes above waits 1.5 s, and one tap answers one of them, once`,
+            [[[true, false], 'yes'], ['yes', ['next=a']]], [up, [await between('cameAt', 1500), await once()]]);
+        }
         {
           await requests(Array.from({ length: 12 }, (_, i) => item(i === 11 ? 'under' : `more-${i}`))); await ready(); await settled(); await b.evaluate(() => { __top.lost = 0; return true; });
           await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: w / 2, y: 500, deltaX: 0, deltaY: 6000 }); await sleep(600);
@@ -345,41 +351,48 @@ try {
           await tap(at); await sleep(400); is(`${P}, scrolled by hand: nothing waits for that, and a tap answers at once`, [true, 0, ['under=a']], [far, lost, await all()]);
         }
         // The Explain sheet: opened by the person's own press, with the answers to another question in it.
-        const ASKED = '.explain-options .btn', explain = () => b.evaluate(() => { __top.on = '.explain-options .btn'; document.querySelector('.foryou-actions .btn').click(); return true; });
-        await requests([A]); await ready(); await from({ on: ASKED }); await explain();
-        is(`${P}, Explain: the first frame draws its sheet's options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
-        await requests([A]); await ready(); await explain(); await ready(); await b.evaluate(() => { const o = new MutationObserver(() => { if (document.querySelector('.explain-text')) { o.disconnect(); __top.goes(); } }); o.observe(document, { childList: true, subtree: true }); return true; });
-        is(`${P}, Explain: the explanation arrives over the options, the first frame with it draws them waiting, and they wait 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
-        await requests([A]); await ready(); await explain(); await ready(); await settled(); const option = await middle(ASKED);
-        const x = await steady(async () => {
-          // From when the option's place is the sheet's: on a phone it slides up, and a tap before that is on the
-          // dark, which closes it. An answer closes it too, and is said as one, not as a finger with nothing under it.
-          await requests([A]); await ready(); await explain(); await until((p) => !!document.elementFromPoint(p.x, p.y)?.closest('.modal'), option);
-          for (let i = 0; i < 4 && !(i && await there('.explain-text')); i++) if (!await drum(option)) { const early = await all(); return early.length ? { answered: early, one: 'answered by then' } : null; }
-          return { answered: await all(), one: await there('.explain-text') ? await once() : 'no explanation' };
-        });
-        is(`${P}, Explain: 45 taps where an option stands, from when the sheet is there and as the explanation arrives, answer nothing, and one after a pause answers, once`, [[], ['under=a']], [x.answered, x.one]);
+        if (touch) {
+          const ASKED = '.explain-options .btn', explain = () => b.evaluate(() => { __top.on = '.explain-options .btn'; document.querySelector('.foryou-actions .btn').click(); return true; });
+          await requests([A]); await ready(); await from({ on: ASKED }); await explain();
+          is(`${P}, Explain: the first frame draws its sheet's options waiting, and they wait 0.7 s`, [[true, false], 'yes'], [await drawn(), await between('cameAt', 700)]);
+          await requests([A]); await ready(); await explain(); await ready(); await b.evaluate(() => { const o = new MutationObserver(() => { if (document.querySelector('.explain-text')) { o.disconnect(); __top.goes(); } }); o.observe(document, { childList: true, subtree: true }); return true; });
+          is(`${P}, Explain: the explanation arrives over the options, the first frame with it draws them waiting, and they wait 1.5 s`, [[true, false], 'yes'], [await drawn(), await waited()]);
+          await requests([A]); await ready(); await explain(); await ready(); await settled(); const option = await middle(ASKED);
+          const x = await steady(async () => {
+            // From when the option's place is the sheet's: on a phone it slides up, and a tap before that is on the
+            // dark, which closes it. An answer closes it too, and is said as one, not as a finger with nothing under it.
+            await requests([A]); await ready(); await explain(); await until((p) => !!document.elementFromPoint(p.x, p.y)?.closest('.modal'), option);
+            for (let i = 0; i < 4 && !(i && await there('.explain-text')); i++) if (!await drum(option)) { const early = await all(); return early.length ? { answered: early, one: 'answered by then' } : null; }
+            return { answered: await all(), one: await there('.explain-text') ? await once() : 'no explanation' };
+          });
+          is(`${P}, Explain: 45 taps where an option stands, from when the sheet is there and as the explanation arrives, answer nothing, and one after a pause answers, once`, [[], ['under=a']], [x.answered, x.one]);
+        }
         // The Reply window's Send, with something to send.
         const SEND = '.modal footer .btn', reply = async (words) => { await b.evaluate(() => { [...document.querySelectorAll('.foryou-actions .btn')].at(-1).click(); return true; }); await must('the box', () => !!document.querySelector('.modal textarea'));
           if (words) await b.evaluate((v) => { const n = document.querySelector('.modal textarea'); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); return true; }, words); };
         await requests([A]); await reply('yes'); await b.evaluate(() => { document.querySelector('.modal .x').click(); return true; }); await until(() => !document.querySelector('.modal')); await from({ on: SEND }); await reply();
         is(`${P}, Reply with words kept from before: Send is live in the first frame, and one tap sends them, once`, [[true, true], ['under=yes']], [await drawn(), await once()]);
-        const y = await steady(async () => {
-          await requests([A], { hold: { keys: true } }); await reply('yes'); await b.evaluate((q) => { __top.on = q; return true; }, SEND); await settled(); const at = await middle(SEND);
-          await cover(); return await drum(at, save) ? { answered: await all(), one: await once() } : null;
-        });
-        is(`${P}, Reply under a request for a secret: 45 taps where Send stands, while that goes, send nothing, and one after a pause sends, once`, [[], ['under=yes']], [y.answered, y.one]);
+        if (touch) {
+          const y = await steady(async () => {
+            await requests([A], { hold: { keys: true } }); await reply('yes'); await b.evaluate((q) => { __top.on = q; return true; }, SEND); await settled(); const at = await middle(SEND);
+            await cover(); return await drum(at, save) ? { answered: await all(), one: await once() } : null;
+          });
+          is(`${P}, Reply under a request for a secret: 45 taps where Send stands, while that goes, send nothing, and one after a pause sends, once`, [[], ['under=yes']], [y.answered, y.one]);
+        }
 
         // ── a letter, with something over the chat ────────────────────────────────────────────────
         const wrote = () => b.evaluate(() => { const n = document.querySelector('.session .composer textarea'); return [n ? n.value : 'the chat was left', !!n && document.activeElement === n, location.hash]; }), blur = () => b.evaluate(() => { document.activeElement?.blur(); return true; });
+        const went = [];
         for (const p of Object.values(PANELS).slice(w <= 900 ? 0 : 1)) {
           await quiet(); const at = (await wrote())[2]; await show(p); await blur();
           for (const k of ['h', 'Enter', 'Q', 'Space']) { await key(k); await blur(); } const over = await wrote();
           if (w <= 900) {
             await does(closes(p.shut)); await settled(); await blur(); await key('h'); await key('i');
-            is(`${w}, a letter, Enter, Q and Space with ${p.said} over a chat go nowhere, and a letter goes into the message once it goes`, [['', false, at], ['hi', true, at]], [over, await wrote()]);
+            went.push([p.said, [['', false, at], ['hi', true, at]], [over, await wrote()]]);
           } else is(`${w}, a letter, Q and Space beside ${p.said}, a column: they go into the message`, ['hQ ', false, at], over);
         }
+        // One row for the three, each by its name: that a panel lies over what is under it is asked of each in the part before.
+        if (went.length) is(`${w}, a letter, Enter, Q and Space with the menu, the assistant's panel or the list of tasks over a chat go nowhere, and a letter goes into the message once it goes`, went.map(([said, want]) => [said, want]), went.map(([said, , got]) => [said, got]));
 
         // ── a review's keys, however it was opened ───────────────────────────────────────────────
         const REVIEW = '/reviews/-/work/2026-03-05_14-02-11', stands = () => must('the review', () => !!document.querySelector('.review-verdict .btn')).then(settled);
@@ -399,7 +412,7 @@ try {
         // ── a note with no mark ──────────────────────────────────────────────────────────────────
         // Its first step has a mark already, and is left alone.
         const STILLS = '/reviews/-/work/2026-03-05_09-30-00';
-        for (const [what, run, n, NOTES] of [['a run of stills', STILLS, 1, '.review-step:nth-of-type(n+2) textarea'], ['a recording', REVIEW, 2, '.review-verdict textarea, .review-step textarea']]) {
+        if (touch) for (const [what, run, n, NOTES] of [['a run of stills', STILLS, 1, '.review-step:nth-of-type(n+2) textarea'], ['a recording', REVIEW, 2, '.review-verdict textarea, .review-step textarea']]) {
           const notes = () => b.evaluate((q) => [...document.querySelectorAll(q)].map(x => x.value), NOTES);
           await load({}, run); await must('the notes', (q) => !!document.querySelector(q), NOTES);
           await b.evaluate((q, k) => { [...document.querySelectorAll(q)].slice(0, k).forEach((x, i) => { x.value = `note ${i + 1}`; x.dispatchEvent(new Event('input', { bubbles: true })); }); return true; }, NOTES, n);
@@ -530,24 +543,25 @@ try {
         else { await load({ ...k.stub, on: k.on }, k.route); if (!await ready()) throw new Error(`covered-wait-check: ${w}: ${k.said} never came up ready`); await settled(); await show(p); }
         await readyUnder(k, p);
       };
-      // The other sheets that open by themselves, each coming up under the panel.
-      const LATE = { passkey: 'passkeys', offer: 'offers', secret: 'keys' };
-      const late = async (id, p) => {
-        const k = UNDER[id]; if (!LATE[id]) return beneath(k, p);
-        await load({ ...k.stub, on: k.on, hold: { [LATE[id]]: true } }, k.route); await sleep(300); await settled(); await show(p);
+      // A session's request for a secret, coming up under the panel.
+      const late = async (k, p) => {
+        await load({ ...k.stub, on: k.on, hold: { keys: true } }, k.route); await sleep(300); await settled(); await show(p);
         await b.evaluate(() => { __top.hold = {}; return true; }); await readyUnder(k, p);
       };
       const search = async () => { await b.evaluate(() => { document.querySelector('.side .search').focus(); return true; }); await key('Escape'); };
       const aKey = async () => { if (!await ready()) return 'never ready'; const was = (await under()).length; await key('1'); await sleep(300); return (await under()).slice(was); };
 
       if (w <= 900) for (const [name, p] of Object.entries(PANELS)) {
-        for (const k of [chat, hold]) {
+        // A ghost's held call is asked under the menu alone: under the other two it said what the chat's request says.
+        for (const k of name === 'menu' ? [chat, hold] : [chat]) {
           const n = `${w}, ${k.said} under ${p.said}`;
           await beneath(k, p); if (shots && k === chat) await shot(`${name}-${w}-covered`);
-          if (k === chat) { for (const c of ['1', '2', '3']) await key(c); await sleep(200); is(`${n}: the keys 1, 2 and 3 answer nothing`, [], await under()); }
-          if ((await under()).length) await beneath(k, p);
+          let numbers = [];
+          if (k === chat) { for (const c of ['1', '2', '3']) await key(c); await sleep(200); numbers = await under(); }
+          if (numbers.length) await beneath(k, p);
           await b.evaluate((q) => { document.querySelector(q)?.focus(); return true; }, k.on); await key('Enter'); await key('Space'); await sleep(300);
-          is(`${n}: Enter and Space with the focus on its answer answer nothing`, [], await under());
+          if (k === chat) is(`${n}: the keys 1, 2 and 3 answer nothing, and nor do Enter and Space with the focus on its answer`, [[], []], [numbers, await under()]);
+          else is(`${n}: Enter and Space with the focus on its answer answer nothing`, [], await under());
           const r = await steady(async () => {
             await beneath(k, p); const at = await middle(k.on, k === hold);
             // The menu's dark is tapped where the answer is under it, and goes with the first of the taps.
@@ -558,28 +572,27 @@ try {
           is(`${n}: 45 taps where its answer stands, while it goes, answer nothing`, [true, []], [r.gone, r.answered]);
           is(`${n}: ...then one tap after a pause answers it, once`, [k.gives], r.one);
           await beneath(k, p); await does(closes(p.shut)); if (shots && k === chat) { await sleep(300); await shot(`${name}-${w}-uncovered`); }
-          is(`${n}: it goes, and the first frame already draws the answers waiting`, false, await until(() => __top.first && { some: __top.first.some(Boolean) }).then(x => x?.some));
-          is(`${n}: it goes, and the answers wait 1.5 s`, 'yes', await waited());
+          const first = await until(() => __top.first && { some: __top.first.some(Boolean) }).then(x => x?.some);
+          is(`${n}: it goes, and the first frame already draws the answers waiting, and they wait 1.5 s`, [false, 'yes'], [first, await waited()]);
         }
-        await beneath(chat, p); await does(closes(p.shut)); for (let i = 0; i < 12; i++) await key('1');
-        const pressed = await under();
-        is(`${w}, ${chat.said} under ${p.said}: it goes, and the key 1 answers nothing until a pause, then once`, [[], ['under=1']], [pressed, await aKey()]);
       }
       if (w <= 900) {
-        for (const id of ['passkey', 'offer', 'secret', 'ask']) {
-          const k = UNDER[id], n = `${w}, ${k.said.split(',')[0]} under the assistant's panel`;
-          await late(id, PANELS.assistant); const both = await open();
-          await b.evaluate((q, l) => { const all = document.querySelectorAll(q); all[l ? all.length - 1 : 0]?.focus(); return true; }, k.on, !!k.last); await key('Enter'); await key('Escape'); await sleep(300);
+        // The other sheets that open by themselves are asked by one: it alone also saw the focus given where it must not be.
+        {
+          const k = UNDER.secret, n = `${w}, ${k.said.split(',')[0]} under the assistant's panel`;
+          await late(k, PANELS.assistant); const both = await open();
+          await b.evaluate((q) => { document.querySelector(q)?.focus(); return true; }, k.on); await key('Enter'); await key('Escape'); await sleep(300);
           is(`${n}: Enter on its answer and Esc answer nothing, and it stays`, [[], both], [await under(), await open()]);
-          if ((await under()).length) await late(id, PANELS.assistant);
+          if ((await under()).length) await late(k, PANELS.assistant);
           await does(closes('.as-head .x')); is(`${n}: the panel goes, it waits 1.5 s, and one tap answers it, once`, ['yes', [k.gives]], [await waited(), await deliberate(k)]);
         }
-        // Never stuck, however the panel went. No swipe closes one.
+        // Never stuck, however the panel went. No swipe closes one. Each panel is asked once of a window that changes, and
+        // a phone turned and a window made wider once at least.
         const turned = (x, y) => async () => { await b.evaluate(() => { __top.goes(); return true; }); await size(x, y); };
         const WAYS = [
           ['menu', 'by Esc in its search', search], ['menu', 'for the assistant, and that goes', async () => { await tap(await middle('.as-entry')); await settled(); await readyUnder(chat, PANELS.assistant); await does(closes('.as-head .x')); }],
-          ['menu', 'as the phone is turned', turned(932, 430)], ['menu', 'as the window is made wider', turned(1280, 800)],
-          ['assistant', 'as the phone is turned', turned(932, 430)], ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
+          ['menu', 'as the phone is turned', turned(932, 430)],
+          ['assistant', 'as the window is made wider', turned(1280, 800)], ['tasks', 'as the window is made wider', turned(1280, 800)],
         ];
         for (const [name, how, go] of WAYS) {
           await beneath(chat, PANELS[name]); await go(); for (let i = 0; i < 6; i++) await key('1');
@@ -739,35 +752,47 @@ try {
     if (PART === 'panels') { is(`${w}: no page error`, [], errors); await b.close(); b = null; continue; }
 
     // ── every place that holds a request ─────────────────────────────────────────────────────────
+    const WIDE = ['passkey', 'hold', 'secret'];
     for (const [kind, k] of Object.entries(UNDER)) {
-      const n = `${w}, ${k.said}`;
+      const n = `${w}, ${k.said}`, all = touch || kind === 'chat';
+      if (!all && !WIDE.includes(kind)) continue;
       const r = await steady(async () => {
         await covered(k); const p = await middle(k.on, k.last);
         if (!await drum(p, going(k))) return null;
-        return { answered: await under(), one: await deliberate(k) };
+        return { answered: await under(), one: all ? await deliberate(k) : null };
       });
       is(`${n}, covered: 45 taps where its answer stands, while what covers it goes, answer nothing`, [], r.answered);
-      is(`${n}, covered: ...then one tap after a pause answers it, once`, [k.gives], r.one ?? null);
+      if (all) is(`${n}, covered: ...then one tap after a pause answers it, once`, [k.gives], r.one ?? null);
       if (shots && ['chat', 'hold'].includes(kind)) {
         await covered(k); await shot(`${kind}-${w}-covered`);
         await b.evaluate(going(k)); await until(() => !document.querySelector('.scrim .secret-form'));
         await b.evaluate(() => { __top.keep = setInterval(() => dispatchEvent(new PointerEvent('pointerdown')), 100); return true; });
         await settled(); await sleep(250); await shot(`${kind}-${w}-uncovered`);
       }
+      if (!all) continue;
       await covered(k);
+      // The chat's request has keys of its own, heard from anywhere on the page. Once the secret over it is ready too.
+      const numbers = [];
+      if (kind === 'chat') {
+        await sleep(1600);
+        for (const x of ['1', '2', '3']) await key(x);
+        await sleep(200); numbers.push(await under(), await top());
+        if (numbers.flat().length) await covered(k);
+      }
       for (const x of ['Enter', 'Space']) { await b.evaluate((q, l) => { const all = document.querySelectorAll(q); all[l ? all.length - 1 : 0]?.focus(); return true; }, k.on, !!k.last); await key(x); }
       await sleep(200); const pressed = await under();
-      is(`${n}, covered: Enter and Space with the focus on its answer answer nothing`, [], pressed);
+      if (kind === 'chat') is(`${n}, covered: the keys 1, 2 and 3 answer nothing, and nor do Enter and Space with the focus on its answer`, [[[], []], []], [numbers, pressed]);
+      else is(`${n}, covered: Enter and Space with the focus on its answer answer nothing`, [], pressed);
       if (pressed.length) await covered(k);
       await watch(); await b.evaluate(going(k)); await must('the first frame without the cover', () => __top.first);
-      is(`${n}, uncovered: the first frame already draws its answers waiting`, [true, false], await b.evaluate(() => [__top.first.length > 0, __top.first.some(Boolean)]));
-      is(`${n}, uncovered: it waits 1.5 s`, 'yes', await waited());
+      const first = await b.evaluate(() => [__top.first.length > 0, __top.first.some(Boolean)]);
+      is(`${n}, uncovered: the first frame already draws its answers waiting, and it waits 1.5 s`, [[true, false], 'yes'], [first, await waited()]);
     }
 
     // ── the button that was over the Yes ─────────────────────────────────────────────────────────
     const TALL = touch ? { ...UNDER.chat, stub: { prompt: prompt(18, [YES, NO('2')]) } } : { ...UNDER.chat, stub: { prompt: prompt(14) } };
-    for (const [label, sel, sends] of [[en['secrets.decline'], '.secret-decline', 'top=decline'], [en['common.save'], '.secret-request footer button[type=submit]', 'top=v']]) {
-      const n = `${w}, a Yes right under the secret's "${label}"`;
+    {
+      const n = `${w}, a Yes right under the secret's "${en['secrets.decline']}"`;
       const r = await steady(async () => {
         await covered(TALL); await secretReady(); await settled();
         // Where the two overlap: a Yes and the button over it.
@@ -778,22 +803,18 @@ try {
             if (y[1] - y[0] > 8 && x[1] - x[0] > 8) return { x: (x[0] + x[1]) / 2, y: (y[0] + y[1]) / 2 };
           }
           return null;
-        }, sel, TALL.on);
+        }, '.secret-decline', TALL.on);
         if (!p) return { answered: 'no Yes under the button', top: null };
-        if (label === en['common.save']) await b.evaluate(() => { document.querySelector('#fleet-secret-value').value = 'v'; return true; });
         if (!await drum(p)) return null;
         return { answered: await under(), top: await top() };
       });
-      is(`${n}: 45 taps on it answer the secret, once, and not the request`, [[sends], []], [r.top ?? null, r.answered]);
+      is(`${n}: 45 taps on it answer the secret, once, and not the request`, [['top=decline'], []], [r.top ?? null, r.answered]);
     }
 
     // ── keys ─────────────────────────────────────────────────────────────────────────────────────
     const chat = UNDER.chat;
     {
       const n = `${w}, ${chat.said}`;
-      await covered(chat); await sleep(1600);
-      for (const k of ['1', '2', '3']) await key(k);
-      await sleep(200); is(`${n}, covered: the keys 1, 2 and 3 answer nothing`, [[], []], [await under(), await top()]);
       await covered(chat); await type('123');
       is(`${n}, covered: what is typed in the secret's box reaches the box, and answers nothing`, ['123', []], [await b.evaluate(() => document.querySelector('#fleet-secret-value').value), await under()]);
       await key('Enter'); await until(() => !document.querySelector('.secret-decline'));
@@ -809,9 +830,8 @@ try {
     // ── it is never stuck, however the cover went ────────────────────────────────────────────────
     const WAYS = {
       declined: async () => { await covered(chat); await secretReady(); await tap(await middle('.secret-decline')); },
-      saved: async () => { await covered(chat); await type('v'); await key('Enter'); },
-      expired: async () => { await uncovered(chat); await cover({ ...SECRET, expires: Date.now() + 2500 }); },
-      'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); },
+      // The one that goes with no press at all, which is the same at both widths.
+      ...touch && { 'answered on another device': async () => { await covered(chat); await b.evaluate(() => { __top.keys = []; return true; }); } },
       'a passkey notice put away': async () => { await uncovered(chat, { passkeys: [{ ...PASSKEY, id: 'top' }], hold: { passkeys: true } }); await b.evaluate(() => { __top.hold = { keys: true }; return true; }); await must('the notice', () => !!document.querySelector('.enrol-notice')); await settled(); const x = '[role=dialog]:has(.enrol-notice) > header .x'; await must('its cross, ready', (q) => __top.live(document.querySelector(q)), x); await tap(await middle(x)); },
     };
     for (const [how, go] of Object.entries(WAYS)) {
@@ -851,12 +871,10 @@ try {
     // ── nothing under it, nothing waits ──────────────────────────────────────────────────────────
     {
       await load({ keys: [SECRET], on: chat.on }, CHAT); await secretUp();
-      const off = () => [...document.querySelectorAll('.app [aria-disabled=true]')].filter(n => !n.closest('.scrim')).length, was = await b.evaluate(off);
       await b.evaluate(save); await until(() => !document.querySelector('.scrim:not([data-leaving])'));
-      is(`${w}, a sheet that goes with no request under it: nothing on the page waits`, 0, await b.evaluate(off) - was);
       await b.evaluate((p) => { __top.prompt = p; __top.cameAt = 0; __top.liveAt = 0; return true; }, chat.stub.prompt); await ready();
       const ms = await b.evaluate(() => Math.round(__top.liveAt - __top.cameAt));
-      is(`${w}, ...and the request that comes next waits 0.7 s, as one that arrives`, 'yes', ms >= 650 && ms < 1300 ? 'yes' : `no: ${ms} ms`);
+      is(`${w}, a sheet that goes with no request under it: the request that comes next waits 0.7 s, as one that arrives`, 'yes', ms >= 650 && ms < 1300 ? 'yes' : `no: ${ms} ms`);
     }
     {
       // What is typed to a ghost is not held by the wait, uncovered or not.

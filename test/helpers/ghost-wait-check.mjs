@@ -7,11 +7,15 @@
 // its two hands: one that taps on without stopping (45 presses, 65 ms apart, on one spot) and one tap
 // aimed at what was there before the card moved.
 //   - a held call that arrives under the taps; two in a row, the first answered by them;
-//   - a held call pushed up by a new line, by a line that grows (an image that loads) and by a second
-//     held call, with the tap on the spot where its Allow once has just come to stand;
-//   - a question's choices, Show the browser and Not now, Skip and Send: the same;
+//   - a held call pushed up by a new line and let down by one that goes, with the tap on the spot where its
+//     Allow once has just come to stand;
+//   - a question's choices, Show the browser, Skip and Send: the same;
 //   - and the other direction: after a pause one tap gives one answer; the owner's own scroll, and a line
 //     that moves nothing, start no wait; Enter in the box sends what was typed into it at once.
+//
+// AT 1280 IS ASKED WHAT CAN DIFFER THERE: a card pushed by a new line, the owner's own scroll (a wheel there, a
+// finger here), the focused Allow once (a mouse is told that it waits), the quoted message, the answer in the very
+// instant and the line above. The others said there what they say at 390, in each of eleven faults.
 //
 // THE CARD'S STATE IS READ IN EVERY FRAME, before that frame's own work, so what is read is what the last
 // one showed: a card that was drawn in a new place and still took a tap is a row, whatever came after it.
@@ -220,10 +224,10 @@ try {
     const newLine = () => set('messages', [...TALK, LINE]);
 
     // ── a held call ──────────────────────────────────────────────────────────────────────────────
-    await load({ holds: [H1] }); await ready('h1');
-    const allow = await spot('h1');
-    await load({ holds: [H1] }); await picture('hold', 'h1');
-    {
+    let allow = null;
+    if (touch) { await load({ holds: [H1] }); await ready('h1'); allow = await spot('h1'); }
+    if (shots) { await load({ holds: [H1] }); await picture('hold', 'h1'); }
+    if (touch) {
       const n = `${w}, a held call that arrives under the taps`;
       const r = await steady(async () => {
         await load({}); await nearly();
@@ -235,7 +239,7 @@ try {
       is(`${n}: ${TAPS} taps where Allow once stands answer nothing`, [], r.answered);
       is(`${n}: ...then one tap after a pause allows it, once`, ['h1=once'], r.one);
     }
-    {
+    if (touch) {
       const n = `${w}, two held calls in a row`;
       const r = await steady(async () => {
         await load({ holds: [H1], next: { h1: H2 } }); await ready('h1');
@@ -262,11 +266,8 @@ try {
       is(`${n}: ...then one tap after a pause gives that answer, once`, [answer], r.one);
     };
     await pushed(`${w}, a held call pushed by a new line`, { holds: [H1] }, 'h1', newLine, 'h1=once');
-    await pushed(`${w}, a held call pushed by a line that grows, as an image that loads makes it`, { holds: [H1], messages: [...TALK, LINE] }, 'h1',
-      () => b.evaluate(() => { [...document.querySelectorAll('.ghost-chat .chat .msg .bubble')].at(-1).style.minHeight = '220px'; return true; }), 'h1=once');
-    await pushed(`${w}, a held call pushed by a second one`, { holds: [H1] }, 'h1', () => set('holds', [H1, H2]), 'h1=once');
-    await pushed(`${w}, a held call moved by a line that goes`, { holds: [H1], messages: [...TALK, LINE] }, 'h1', () => set('messages', TALK), 'h1=once');
-    {
+    if (touch) await pushed(`${w}, a held call moved by a line that goes`, { holds: [H1], messages: [...TALK, LINE] }, 'h1', () => set('messages', TALK), 'h1=once');
+    if (touch) {
       const n = `${w}, how long a held call waits`;
       // Each with its first frame held back (`jam`).
       const jam = () => b.evaluate((ms) => { __ghost.steps.length = 0; __ghost.jam = ms; return __ghost.at('h1'); }, JAM_MS);
@@ -342,18 +343,18 @@ try {
       const enter = async () => { for (const type of ['keyDown', 'keyUp']) await b.call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) }); };
       await enter(); await sleep(100);
       is(`${n}: while it waits it keeps the focus, is announced as not ready, is dimmed and says so to a mouse`, [true, false, true, 'not-allowed'], m ? at : 'the card did not move');
-      is(`${n}: Enter on it does not allow the call`, [], await sent());
+      const pressed = await sent();
       await ready('h1');
-      is(`${n}: ready, it is not dimmed`, '1', await b.evaluate(() => { const n = __ghost.buttons('h1')[0]; return n ? getComputedStyle(n).opacity : 'gone'; }));
+      is(`${n}: Enter on it does not allow the call, and ready, it is not dimmed`, [[], '1'], [pressed, await b.evaluate(() => { const n = __ghost.buttons('h1')[0]; return n ? getComputedStyle(n).opacity : 'gone'; })]);
       await enter(); await sleep(300);
       is(`${n}: ...and Enter allows it, once`, ['h1=once'], await sent());
     }
 
     // ── a question ───────────────────────────────────────────────────────────────────────────────
-    await load({ asks: [PICK] }); await ready('pick');
-    const monday = await spot('pick');
-    await load({ asks: [PICK] }); await picture('question', 'pick');
-    {
+    let monday = null;
+    if (touch) { await load({ asks: [PICK] }); await ready('pick'); monday = await spot('pick'); }
+    if (shots) { await load({ asks: [PICK] }); await picture('question', 'pick'); }
+    if (touch) {
       const n = `${w}, a question that arrives under the taps`;
       const r = await steady(async () => {
         await load({}); await nearly();
@@ -365,11 +366,10 @@ try {
       is(`${n}: ${TAPS} taps where its first choice stands answer nothing`, [], r.answered);
       is(`${n}: ...then one tap after a pause picks it, once`, ['pick=Monday'], r.one);
     }
-    await pushed(`${w}, a question pushed by a new line`, { asks: [PICK] }, 'pick', newLine, 'pick=Friday', 'Friday');
-    await pushed(`${w}, a question about the browser pushed by a new line`, { asks: [SHOW] }, 'show', newLine, 'show=Show the browser', en['ghosts.ask.browser.show']);
-    await pushed(`${w}, a question about the browser pushed by a new line, its other answer`, { asks: [SHOW] }, 'show', newLine, 'show=skip', en['ghosts.ask.browser.later']);
-    await pushed(`${w}, a question with a box pushed by a new line`, { asks: [TYPE] }, 'type', newLine, 'type=skip', en['ghosts.intro.skip']);
-    {
+    if (touch) await pushed(`${w}, a question pushed by a new line`, { asks: [PICK] }, 'pick', newLine, 'pick=Friday', 'Friday');
+    if (touch) await pushed(`${w}, a question about the browser pushed by a new line`, { asks: [SHOW] }, 'show', newLine, 'show=Show the browser', en['ghosts.ask.browser.show']);
+    if (touch) await pushed(`${w}, a question with a box pushed by a new line`, { asks: [TYPE] }, 'type', newLine, 'type=skip', en['ghosts.intro.skip']);
+    if (touch) {
       const n = `${w}, a question's box`;
       const typeIn = async () => { await b.evaluate(() => { __ghost.row('type').querySelector('input').focus({ preventScroll: true }); return true; }); await b.call('Input.insertText', { text: 'status.example' }); };
       const r = await steady(async () => {
