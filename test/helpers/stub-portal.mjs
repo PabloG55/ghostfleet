@@ -93,6 +93,14 @@
 //                  Beside them, what is only a read: a
 //                  "Next" link (/press/next), a GET search (/press/search), and a "Card" field whose
 //                  form's button is "Pay now" and sends nothing. #out says what each one heard back
+//   /shop          for Skip permissions: "Save" posts a note, "Continue" posts a form to /checkout/pay and
+//                  "Confirm" one to /v1/orders; "Go on" sends two looks (/shop/seen) and then an order to
+//                  /v1/orders; "Finish" sends an order that only its body names (/shop/graph); "Keep" two looks
+//                  at once. "Transferir", "Enviar dinero" and "Done" send an amount to /v1/operations, whose address says
+//                  nothing; "Take out" posts a form to /withdraw; "Pack" sends a compressed body and "Attach" a stream
+//                  to /shop/blob; "Confirm $20" and "Confirmar $20.00" send a token or a number to /v1/confirm and nothing of
+//                  money, and "Blue mug $9.99" is a link to /shop/mug. Chrome gives none of the bytes of what "Attach"
+//                  sends, as of a file from the disk in a form, which no page can pick by itself. Each is answered 204, and seen() says which arrived
 //   /gone?way=     "Put away" POSTs to /transfer-do, ?late= ms after, and what sent it is gone at once, or ?shut= ms
 //                  after: its own window ("Another window" opens the page again in one) closes itself (self); a frame
 //                  of the other site is taken out of the page (frame); a worker is ended (worker); the page goes to
@@ -398,6 +406,27 @@ export async function start({ username = 'steady-heron', password = 'pw-not-this
       return setTimeout(() => { if (!req.socket.destroyed) send(200, page('Payment', `<h1>Taking your payment</h1><script>${then ? `setTimeout(() => { ${go} }, ${then});` : go}${own}</script>`)); }, hold);
     }
     if (['/one', '/alive', '/collect'].includes(u.pathname) && req.method === 'POST') return body0().then((b) => { if (u.pathname === '/one') ones.push(b); if (u.pathname === '/alive') beats.push(b); res.writeHead(204); res.end(); });
+    if (u.pathname === '/shop') {
+      return send(200, page('Basket', `<h1>Your basket</h1><form method="post" action="/shop/note"><input name="n" aria-label="Note" value="x"><button>Save</button></form>
+        <form method="post" action="/checkout/pay"><input type="hidden" name="n" value="1"><button>Continue</button></form>
+        <form method="post" action="/v1/orders"><input type="hidden" name="n" value="1"><button>Confirm</button></form>
+        <button type="button" id="go">Go on</button> <button type="button" id="op">Finish</button> <button type="button" id="ok">Keep</button>
+        <form method="post" action="/withdraw"><input type="hidden" name="n" value="1"><button>Take out</button></form>
+        <button type="button" class="op">Transferir</button> <button type="button" class="op">Enviar dinero</button> <button type="button" class="op">Done</button>
+        <button type="button" id="zip">Pack</button> <button type="button" id="file">Attach</button>
+        <button type="button" id="c1">Confirm $20</button> <button type="button" id="c2">Confirmar $20.00</button> <a href="/shop/mug">Blue mug $9.99</a> <p id="out">Nothing yet</p>
+        <script>const post = (to, body) => fetch(to, { method: 'POST', body }).then(() => 1, () => 0), say = (x) => { document.getElementById('out').textContent = x; };
+          document.getElementById('go').onclick = async () => { await post('/shop/seen', 'a look'); await post('/shop/seen', 'another'); say('order ' + await post('/v1/orders', 'n=1')); };
+          document.getElementById('op').onclick = async () => { say('sent ' + await post('/shop/graph', JSON.stringify({ operationName: 'PlaceOrder', variables: { n: 1 } }))); };
+          document.getElementById('ok').onclick = async () => { await Promise.all([post('/shop/seen', 'one'), post('/shop/seen', 'two')]); say('kept'); };
+          for (const b of document.querySelectorAll('.op')) b.onclick = async () => say('sent ' + await post('/v1/operations', JSON.stringify({ to: 'ana', amount: '20.00' })));
+          document.getElementById('c1').onclick = async () => say('sent ' + await post('/v1/confirm', JSON.stringify({ token: 'a81f', step: 3 })));
+          document.getElementById('c2').onclick = async () => say('sent ' + await post('/v1/confirm', JSON.stringify({ operationId: '77' })));
+          document.getElementById('zip').onclick = async () => { const z = new Blob(['{"n":1}']).stream().pipeThrough(new CompressionStream('gzip')); say('sent ' + await post('/shop/blob', await new Response(z).arrayBuffer())); };
+          document.getElementById('file').onclick = async () => say('sent ' + await fetch('/shop/blob', { method: 'POST', duplex: 'half', body: new Blob(['{"n":1}']).stream() }).then(() => 1, () => 0));</script>`));
+    }
+    if (u.pathname === '/shop/mug') return send(200, page('Blue mug', '<h1>Blue mug</h1>'));
+    if (/^\/(shop\/(note|seen|graph|blob)|checkout\/pay|withdraw|v1\/(orders|operations|confirm))$/.test(u.pathname) && req.method === 'POST') return body0().then(() => { res.writeHead(204); res.end(); });
     if (u.pathname === '/press/next') return send(200, page('Page 2', '<h1>Page 2 of the transfers</h1>'));
     if (u.pathname === '/press/search') return send(200, page('Results', `<h1>Results for ${esc(u.searchParams.get('q') || '')}</h1>`));
     if (u.pathname === '/transfer-do' && req.method === 'POST') return body0().then((b) => { transfers.push(b); res.writeHead(204); res.end(); });

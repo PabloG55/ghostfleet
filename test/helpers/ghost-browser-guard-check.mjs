@@ -1255,6 +1255,74 @@ try {
       const q2 = await tool('click', { ref: sendRef });
       is('a submit held before it is pressed, then the owner\'s Once: the press goes, and the POST it sends is not held again, so the stub receives it once',
          [true, false, 1], [q1.error, q2.error, esite.posted() - r0]);
+      // SKIP PERMISSIONS IN ITS OWN BROWSER, through the same engine and server: kept by hand in Use this computer's
+      // file, as the owner's route writes it. What pays is stopped before it leaves, and what the page sent
+      // first is let go: a yes to that is no yes to the order after it.
+      await settle();
+      const skipping = (on) => fs.writeFileSync(path.join(GH, G.COMPUTER_FILE), JSON.stringify(on ? { [HERON]: { created: HERON_AT, at: 1, by: 'local', skip: { at: 1, by: 'local' } } } : {}));
+      const wentBy = (from) => audit().slice(from).filter(r => r.verb === 'ghost_skip_ran' && r.subject === HERON).length;
+      const arrived = () => ['/shop/note', '/shop/seen', '/shop/graph', '/checkout/pay', '/v1/orders', '/v1/operations', '/withdraw', '/shop/blob', '/v1/confirm'].map(posts);
+      const sentTo = (n = {}) => arrived().map((_, i) => n[i] || 0);
+      const since = (a) => arrived().map((n, i) => n - a[i]);
+      const pressShop = async (name) => {
+        await tool('open', { url: `${BANK}/shop` });
+        const a = arrived(), n = audit().length, r = await tool('click', { ref: await fresh(new RegExp(`button "${name}"`)) });
+        await pause(400);
+        const h = await waiting();
+        const out = [r.error, h?.acts?.[0]?.reasons ?? null, since(a), wentBy(n) > 0];
+        await settle();
+        return out;
+      };
+      skipping(true);
+      is('Skip permissions on: a form that posts a note, and two writes at once of one press, go through in the real browser, asked of nobody, with their rows', [[false, null, sentTo({ 0: 1 }), true], [false, null, sentTo({ 1: 2 }), true]],
+         [await pressShop('Save'), await pressShop('Keep')]);
+      for (const money of [true, false]) {
+        await post('guard', { slug: HERON, switches: { money } });
+        is(`…with Spends money ${money ? 'on' : 'off'}: "Continue" to /checkout/pay and "Confirm" to /v1/orders are held as paying before the press`, Array(2).fill([true, ['submit', 'pay'], sentTo()]),
+           [(await pressShop('Continue')).slice(0, 3), (await pressShop('Confirm')).slice(0, 3)]);
+        is(`…with Spends money ${money ? 'on' : 'off'}: an order sent after two harmless writes of the same press, and one that only its body names, are stopped before they leave; the harmless ones arrive`, [[true, ['submit', 'pay'], sentTo({ 1: 2 }), true], [true, ['submit', 'pay'], sentTo(), false]],
+           [await pressShop('Go on'), await pressShop('Finish')]);
+        is(`…with Spends money ${money ? 'on' : 'off'}: "Transferir" and "Enviar dinero" are held before the press, "Take out" by where its form goes, and "Done" that sends an amount to an address that says nothing is stopped before it leaves`,
+           [[true, ['pay'], sentTo(), false], [true, ['send', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false], [true, ['submit', 'pay'], sentTo(), false]],
+           [await pressShop('Transferir'), await pressShop('Enviar dinero'), await pressShop('Take out'), await pressShop('Done')]);
+        is(`…with Spends money ${money ? 'on' : 'off'}: "Confirm $20" and "Confirmar $20.00", whose page then sends a token or a number alone, are held at the press, and nothing is sent`, Array(2).fill([true, ['pay'], sentTo(), false]),
+           [await pressShop('Confirm \\$20'), await pressShop('Confirmar \\$20\\.00')]);
+      }
+      await post('guard', { slug: HERON, switches: { money: true } });
+      await tool('open', { url: `${BANK}/shop` });
+      const mug = await tool('click', { ref: await fresh(/link "Blue mug \$9\.99"/) });
+      is('…and a link to a product with its price in the name is opened', [false, null, true], [mug.error, (await waiting())?.acts?.[0]?.reasons ?? null, /heading "Blue mug"/.test((await tool('tree')).text)]);
+      await settle();
+      const nZ = audit().length, zip = await pressShop('Pack'), zipRow = audit().slice(nZ).some(r => r.verb === 'ghost_skip_ran' && /what it sends could not be read/.test(JSON.stringify(r)));
+      is('…a compressed body goes, and its row says that it could not be read; a stream, which the browser does not give, is stopped, and the question says so', [[false, null, sentTo({ 7: 1 }), true], true, [true, ['submit', 'pay', 'body'], sentTo(), false]], [zip, zipRow, await pressShop('Attach')]);
+      await tool('open', { url: `${BANK}/shop` });
+      await tool('click', { ref: await fresh(/button "Go on"/) });
+      await post('hold-answer', { slug: HERON, id: (await waiting())?.id, answer: 'once' });
+      const aO = arrived();
+      const onceGo = await tool('click', { ref: await fresh(/button "Go on"/) });
+      await pause(400);
+      is('…and the owner\'s Once sends that order, once', [false, sentTo({ 1: 2, 4: 1 })], [onceGo.error, since(aO)]);
+      await settle();
+      // A sign-in with no login page learned: let through, its fill spent, and the page not learned by it. The
+      // password goes in before the switch is on, since none is filled while Use this computer is.
+      skipping(false);
+      await post('signin-forget', { slug: HERON, id: SE });
+      const fillPair = async () => { const t = await page('/pair', 'Sign in'); await gbx.call('password', { signin: SE, ref: refOf(t, /textbox "Password"/), username_ref: refOf(t, /textbox "Username"/) }); return refOf(t, /button "Sign in"/); };
+      let sref = await fillPair();
+      const pl0 = posts('/pair/login'), nS = audit().length;
+      skipping(true);
+      const sk = await tool('click', { ref: sref }), learned = await loginOf(SE) ?? null, by1 = last('Sign in').by, rowS = wentBy(nS) > 0;
+      await pause(300);
+      skipping(false);
+      const spentNow = await tool('click', { ref: sref }), why2 = (await waiting())?.acts?.[0]?.reasons;
+      await settle();
+      const pl1 = posts('/pair/login');
+      sref = await fillPair();
+      const next1 = await tool('click', { ref: sref }), why3 = (await waiting())?.acts?.[0]?.reasons;
+      is('a sign-in\'s first submit goes through with it on and leaves no login page behind; off again, its fill is spent, and the next sign-in is asked as the first', [false, 'skip', true, null, 1, [true, ['submit']], [true, ['login']]],
+         [sk.error, by1, rowS, learned, pl1 - pl0, [spentNow.error, why2], [next1.error, why3]]);
+      await settle();
+      fs.rmSync(path.join(GH, G.COMPUTER_FILE), { force: true });
       ectl.close?.(); ectl = null;
       await gbx.stop(); gbx = null;
     }

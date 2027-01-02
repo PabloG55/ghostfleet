@@ -453,6 +453,42 @@ owner's rules and Always:
   - A control with no readable name is `unknown` and is held while any switch is on.
   - A submit is also an HTTP request, so the owner's method, host and path rules match it, and
     their `{click}` rules match the control's name.
+- **Skip permissions** (`skip`, docs/ghosts.md), on: what the switches would hold here goes through (a new
+  site, a submit, a send, a delete, an issue, a control with no name, a sign-in's first submit), each with a
+  `ghost_skip_ran` row that says what it was and why it would have been asked. What is refused is refused as
+  before, and the owner's own rules still hold. **What pays is always held**, with the Spends money switch
+  off too, and Once or No is the answer. It is paying when:
+  - the control's words say it, or those of the button Enter presses, as with the switch off;
+  - those words say that money leaves: transfer, send or wire money, withdraw, deposit, top up, add funds, renew,
+    upgrade, book, reserve, tip, bid, refund, charge; transferir, enviar dinero, retirar, depositar, recargar,
+    renovar, reservar, propina, pujar, ofertar, reembolsar, cobrar; and their usual forms. Whole words only, and
+    the word after can make one the name of another thing: "Transfer files", "Renew session", "Deposit history",
+    "Recargar página" and "Retirar filtro" go through, and so do "Notebook" and "Reservations". "Recargar" alone
+    asks. So do sell, invest, trade, swap, stake, bet, rent, PayPal and remit; vender, invertir, contratar, abonar,
+    apostar, alquilar, "Girar dinero" and "Ordenar ahora"; and what says it in two words: "Change plan", "Start free
+    trial", "Get premium", "Become a member", "Boost post", "Publish ad", "Load card", "Send gift", "Prueba gratis".
+    "Invertir colores", "Swap languages", "Ordenar por precio" and "Plan de estudios" go through. A Spanish verb counts
+    with its endings too ("Pagarle", "Suscribirme", "Comprármelo"). These lists (`LEAVES`, `LEAVES_SAID`) are read
+    only with the switch on;
+  - its name has an amount in it, whatever the verb: "Confirm $20", "9,99 €", "USD 20", "S/ 20". Not on a link that
+    goes to an address, such as a product with its price, which only opens a page. A link to `#` is a button;
+  - its form posts to an address that says money: in its host (`pay.`, `payments.`, `checkout.`, `billing.`),
+    its path (`/orders`, `/checkout/pay`, `/cart/add`, `/placeorder`, `/pedidos`) or its query, or by a word of that list (`/withdraw`), unless
+    the word beside it says that it is of something else (`/session/renew`, `/files/transfer`);
+  - a write the page sends after the press says it, by its address or its body: a word for it (`placeOrder`,
+    `payment`, `subscribe`), a card's number, or an amount: a number under a name that means money (`amount`,
+    `totalAmount`, `unit_price`, `monto`, `importe`, `valor`), with a currency or without. A count or a quantity
+    is none. The engine reads the body and tells the server only whether it says money (`sent.money`), never
+    what it says. A body the browser does not give whole, such as a form with a file in it or a stream, is held, and the question says that what it
+    sends could not be read. So is one from a tool from before this, which says nothing of it.
+  Words for sorting (`orderBy`) do not count. A GET pays for nothing, whether a link, an address opened or a
+  form: a link to `/orders` is only a page. In doubt it asks, so a message that talks of an order is asked
+  about. **What it cannot see** is a payment whose button, address and body say nothing of it. A body that is
+  compressed or binary goes through when nothing else says money, and its `ghost_skip_ran` row says that what it
+  sends could not be read (`sent.unread`).
+  With it on, a yes is for one press or one write, never for all that the press sends (`each` in the
+  answer): a page's analytics may leave first and the order second, so every write is asked about.
+  With it off, nothing here is different.
 - **The press's writes.** What a press is cannot be read off the element alone: a `type=button`
   whose click handler calls `fetch('/transfer', {method: 'POST'})` submits nothing a form would
   show, and neither does an `onsubmit` that sends by script and stays, a beacon, a POST to another
@@ -514,7 +550,7 @@ owner's rules and Always:
     when none is learned. So a write can spend a grant: the password's only, and only at that page.
   - Every other allowed press is asked again at its first write, with `sent` (the method, and the
     address with no query) and with `submit` added to its kinds. That one answer covers every other
-    write the press sends in its window. Allow: they leave. Hold: none leaves, the press answers
+    write the press sends in its window (with Skip permissions on, a yes covers that write alone). Allow: they leave. Hold: none leaves, the press answers
     that what it sent was stopped before it left, and a hold waits for the owner. Their Once lets
     the ghost press it again, and that press is let through whole. Deny: none leaves either, with
     nothing to ask.
@@ -598,7 +634,8 @@ owner's rules and Always:
     password change and a new account: an email change beside the current password is held and
     says it typed (`typed`), and so is a login whose username the ghost typed.
     With the data switch off, nothing is held as a submit, this included: a first sign-in goes,
-    and nothing is learned.
+    and nothing is learned. With Skip permissions on a first sign-in goes too: its fill is spent by it,
+    and nothing is learned, so the owner is asked at the first one after the switch goes off.
     One endpoint for everything (a site that logs in and changes settings at the same path, such
     as GraphQL) is not told apart by (e): a script's write there carrying the password goes as the
     sign-in's. A field typed into its form is still caught by the typed rule, so an email change
@@ -644,7 +681,7 @@ owner's rules and Always:
 - **Always** for a browser press adds `{ kind: 'browser', origin, action }`, which is per site and
   per action. A press with no name gets an Always for that exact press only (`{kind:'call', fp}`),
   as on the screen. A press that pays gets none and reads none (`pay`, in `ONCE_ONLY`): it is asked about
-  every time, unless Spends money is off.
+  every time, unless Spends money is off; with Skip permissions on, then too.
 - **`password` / `code` into a frame whose origin is not the sign-in's own** is denied, not held.
   A password is never typed into another site.
 - **`password` goes only into a password field, and `code` only into a field that reads as one**:

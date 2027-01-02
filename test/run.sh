@@ -50033,7 +50033,12 @@ fi
 # Watched red on the engine before (6 rows): 13 of 13 of the first kind, the frame's and the closed window's arrived,
 # 10 of them with nobody asked; the worker's, and the page's that went on, were held there too.
 #   And a sign-in in a window that closes itself, from beginning to end.
-# 108 rows with no browser here (the engine's are one skip), 159 with.
+#   SKIP PERMISSIONS, on the stub's /shop: what is no payment goes and has its row; an order after two harmless writes of
+# the same press, and one only its body names, are stopped before they leave, with Spends money off too; and a first
+# sign-in teaches no login page. 9 of its 10 rows are red on the tree before; the Once is not.
+# Words that say money leaves, an amount with no currency and a body nobody can read are 3 of them, red with only those missing.
+# A press on "Confirm $20" whose page sends a token alone is 2 more, red with that missing; a priced link opened is not.
+# 108 rows with no browser here (the engine's are one skip), 172 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
@@ -50707,9 +50712,17 @@ group "Ghosts: Skip permissions stops the asking Use this computer leaves, and n
 # pay not looked for (3), money left out where a rule of the owner's holds it too (1), an Always there to keep (1),
 # pay (3) or money (3) out of the once-only list, the server's reason (1) or the card's list (1) without it. The screen's own and the browser's are in
 # ghost-screen-check.mjs and ghost-browser-guard-check.mjs, one row each red with an Always read there.
+#   AND THE GHOST'S OWN BROWSER (browserDecide `skip`): what goes through there and what pays, by the button, by where
+# a form or a write goes and by what it carries; off, each answer as it was. 23 of its 29 rows are red on the tree
+# before it; the 6 that are not say what stays: asked when off, word for word as before (3), an Always, and every refusal.
+# WORDS THAT SAY MONEY LEAVES, amounts with no currency and bodies nobody can read: 11 rows are red with only those missing.
+# AN AMOUNT IN THE NAME, A SPANISH ENDING AND THE WORDS THAT WERE MISSING: each name has a row of its own, and all 56 held
+# ones are red with only those missing, with 4 rows more (usual forms, a priced link, "Confirm $20" over a token, addresses).
+# The 39 that go through and the grid with the switch off are green on both, and the grid on the default branch too. The
+# presses in a real browser are in ghost-browser-guard-check.mjs.
 GSK="$(mktemp -d "$TEST_RUNS.$$.skip.XXXXXX")"
 node "$ROOT/test/helpers/ghost-skip-check.mjs" > "$GSK/rows" 2> "$GSK/err"
-is "skip helper emits every row" "48" "$(wc -l < "$GSK/rows" | tr -d ' ')"
+is "skip helper emits every row" "178" "$(wc -l < "$GSK/rows" | tr -d ' ')"
 while IFS=$'\x1f' read -r name want got; do
   is "$name" "$want" "$got"
 done < "$GSK/rows"
