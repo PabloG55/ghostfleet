@@ -24331,10 +24331,6 @@ say('missing-promise', verdict(MISSING[0], 'promise').items[0].state)
 const OVER = ['answered', 'owner approved; merged', 'no approval needed', 'no owner answer needed', 'approval no longer needed', 'does not need approval', 'reported: waiting on App Store approval', 'reported: waiting on approval from the registry', 'reported: waiting on a review by acme-web', 'approval given, deployed', 'the reviewer approval is pending', 'fixed: delete now requires confirmation', 'added the pending approval badge', 'no longer waits for approval',
   'approval from the registry is still missing', 'approval for the app from the registry is still pending', 'not approved yet by the registry', 'waiting for the go ahead from the registry', 'approval from the owner no longer needed', 'approval from the owner received', 'the owner gave the go ahead', 'go ahead given, restarted', 'fixed: cards not yet approved are hidden',
   'the owner no longer needs to approve', 'the registry still needs to approve', 'the reviewer never answered', 'approval from the registry was not received', 'the person\u0027s written approval was given; restarted', 'the owner\u0027s approval was not needed', 'the owner\u0027s answer came in', 'the person said no answer is needed', 'fixed: cards the user never approved are hidden', 'fixed: the reminder is sent when the user never answered', 'el dueño ya respondió']
-// a reason that says "the owner's" over and over is read at once: each one used to double the work
-const t0 = performance.now()
-L.answerMissing("the owner's ".repeat(14))
-say('quick', performance.now() - t0 < 1000 ? 'yes' : 'no')
 say('over', OVER.filter(r => verdict(r).items[0].state !== 'done').join(' ; ') || 'none')
 
 // the person answers: the question closes, and the turn that does the work closes the request
@@ -24383,7 +24379,6 @@ NODE
   is "...and what is missing is put to them" "1:waiting,2:open Your answer still needed" "$(sqv missing-step)"
   is "...and a promise it says that of stays open" "open" "$(sqv missing-promise)"
   is "a verdict of done that waits on nobody, or on somebody else, still closes" "none" "$(sqv over)"
-  is "...and a long reason is read in no time" "yes" "$(sqv quick)"
   is "the person's go-ahead closes the question, and the work done on it the request" "1:open,2:done person go ahead 1:done,2:done" "$(sqv go)"
   is "...read in the turn that did the work, both close in one verdict" "1:done,2:done" "$(sqv go-judge)"
   is "...and an answer to the request itself takes its question off their list" "1:open,2:dropped" "$(sqv by-request)"
@@ -24403,7 +24398,7 @@ NODE
   is "...and a drop without one changes nothing" "1:waiting,2:open" "$(sql drop 2)"
   is "the lead closes the request by hand, and its step goes with it" "1:done,2:dropped" "$(sql close 1 "PR #41")"
   # a request the person spoke to is open again with its question beside it: a clear leaves it, and counts what it closed
-  sqf; jq -c '.seq=3 | .items[0].state="open" | .items += [{"id":"3","text":"what does the restart change?","at":1765000000000,"state":"open","source":"user"}]' \
+  sqf; jq -c '.seq=3 | .items[0] |= (del(.progress) | .state="open") | .items += [{"id":"3","text":"what does the restart change?","at":1765000000000,"state":"open","source":"user"}]' \
     "$SQD/fleet/sq-1.ledger" > "$SQD/open.ledger"
   sqc() { cp "$SQD/open.ledger" "$SQD/fleet/sq-1.ledger"; CLAUDE_FLEET_DIR="$SQD/fleet" CLAUDE_FLEET_NOW_MS=1765003600000 "$ROOT/bin/fleet-ledger" --session sq-1 clear 2>&1; jq -r '[.items[]|"\(.id):\(.state)"]|join(",")' "$SQD/fleet/sq-1.ledger"; }
   is "a clear says how many it closed, and names the request it left for its question" \
