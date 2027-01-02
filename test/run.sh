@@ -45011,7 +45011,12 @@ serves_left() {                    # $1 = this run's checkout
     fi
     case "$cmd" in
       (*--title=ghostfleet-test:*) ;;                  # the tag of another run
-      (*"$1/bin/fleet-serve"*) kill -0 "$p" 2>/dev/null && echo "$p (whose it is cannot be told)" ;;
+      (*"$1/bin/fleet-serve"*)
+        # Asked again, because one that ended since the table was read has no environment either.
+        # By its command and not `kill -0`, which says yes to a dead one nobody has reaped yet.
+        case "$(ps -ww -o command= -p "$p" 2>/dev/null)" in
+          (*"$1/bin/fleet-serve"*) echo "$p (whose it is cannot be told)" ;;
+        esac ;;
     esac
   done <<< "$table"
   return 0
