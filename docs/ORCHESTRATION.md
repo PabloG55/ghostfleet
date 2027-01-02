@@ -62,6 +62,7 @@ which is what keeps a long-running or restarted lead from getting lost:
 | run a **heavy job** (a suite, a gate, a dev server) without overloading the machine | `fleet-lease suite -- ./test/run.sh` · kinds `suite` (or `gate`), `dev`, `port`, `db` — waits its turn and says why on stderr; [details](#leases--a-heavy-job-waits-its-turn) |
 | who **holds** a lease, who **waits**, and the machine's load | `fleet-lease list` |
 | test **several reviewed PRs in one CI run** and merge them when it is green | `fleet-batch <pr> <pr> …` (a dry run) · `--go` · `fleet-batch step <id>`; [details](#batched-prs--several-reviewed-prs-through-one-ci-run) |
+| put reviewed PRs **in a line** that tests and merges them together | `fleet-batch add <pr>` · `fleet-batch line` · `fleet-batch out <pr>` · `fleet-batch tick`; [details](#the-merge-line--reviewed-prs-wait-and-go-in-together) |
 
 ### Nested leads — a worker can run its own workers
 
@@ -378,6 +379,59 @@ that has to go in now: a red batch takes several rounds to name who broke it.
   `step` says that too.
 - It does not review, and it does not tell you that nobody did where the gate is off, beyond one line.
 - It does not see a clash the CI has no test for.
+
+### The merge line — reviewed PRs wait, and go in together
+
+A batch is named and stepped by somebody, and for an agent each step and each wait is a turn that reads
+its whole conversation again. The moves need no judgment. So reviewed PRs can wait in a line instead, one
+for each repository and base branch, and one command makes the line's next move.
+
+```
+fleet-project set <project> merge-line on     a setting of the project, OFF by default (or the grid's , page)
+fleet-batch add 11 12                         into the line of their base branch, each at its head now
+fleet-batch line                              what waits and since when, what is being tested, what was sent back and why
+fleet-batch out 12                            take one out
+fleet-batch tick                              one move for every line of this computer
+```
+
+**Nothing calls `tick` by itself yet.** It waits for no CI, so a timer may call it every minute. Two at
+once make one move, and one that is killed is finished by the next.
+
+- **The setting.** `merge-line on|off`, `merge-line-size` (4) and `merge-line-minutes` (30). A lead or a
+  person sets them, never a session in a linked worktree. Off, `add` says how to turn it on and `tick`
+  does nothing, also with a batch that was running.
+- **Who adds.** `add` asks what the dry run of a batch asks and refuses in the same words. With the
+  review gate on, a worker may add its own PR: a PASS at that head is asked for, and adding merges
+  nothing. With the gate off, only the lead or a person adds.
+- **When a batch starts.** When the line holds 4, or its oldest has waited 30 minutes. One batch at a
+  time. A PR that is held, has lost its PASS, or that GitHub would block stays where it is and the
+  others go without it. It counts for one start and then no more until that is settled.
+- **Alone when its time is up**, a PR goes in by its own checks: merged at the head that was added, when
+  every check the base requires is green there and it merges cleanly. Where nothing is required, every
+  check it has must have passed and every run ended. With no check at all it waits, and `line` says so.
+- **Merged** is asked of the same guard as any merge, as the lead of the project the line belongs to,
+  before the first merge and again before each. What stops one PR stops that one. The others were not
+  tested without it, so they go back to the front and are tested again. So do those of a batch in which
+  a head moved. `--admin` is never used.
+- **Sent back**, with the failed checks and the link to the run: the PR a red batch names, one that
+  conflicts, one whose head moved after it was added, one that was closed, made a draft or pointed at
+  another base. The others of a red batch keep their place in front, and the time they have waited.
+  **Two that fail only together are both sent back**, each told about the other, and the line looks for
+  them across the halves of a batch.
+- **Waits for a person**: one that came back twice for a red check (a clash does not count), one that
+  GitHub refused to merge twice, and any PR from a fork, which the line never fetches, tests or merges.
+  No session adds the first of these again; a person does, from their own terminal.
+- **The base is red on the same check**: nobody is sent back, the line waits until the base is mended, and
+  says so once.
+- **What comes out of `tick`** is one line of JSON on stdout for each PR that left: `what` is `merged`
+  (with `commit`), `returned` or `person`, with `why`, `checks`, `runs`, `with` (the other of a clash) and
+  `by` (who added it). A base that turned red is one more line, `base-red`, with no `pr`. What it says of
+  its own work goes to stderr. A tick killed before it printed a record leaves it to the next.
+- **It stands in a clone of its own**, `~/.local/share/ghostfleet/lines/<line>/clone`, made from the remote,
+  with its worktrees beside it. `tick` never reads or writes the project's folder, which a background
+  program may not be allowed to open (macOS, `~/Documents`). `add` runs in the checkout and takes the
+  remote's address, the git identity and the credential helper from there. The push of the throwaway
+  branch runs no hook: every head in it was already pushed by its owner.
 
 ### Dev-stack slots — one integer per checkout
 

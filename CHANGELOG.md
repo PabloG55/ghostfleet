@@ -167,6 +167,16 @@ request, a second tap on Decline or Save landed on the Yes underneath, and so di
 out of sight: a command was approved that nobody could see. Now a covered request takes nothing, and once the
 sheet over it goes, however it goes, it waits 1.5 seconds like one that has just come up.
 
+**Reviewed pull requests can wait in a line and go in together.** Until now an agent named the pull requests of a
+batch and typed every step of it, and each step and each wait read its whole conversation again. Turn on `merge-line`
+for a project (`fleet-project set <name> merge-line on`, or the settings page) and `fleet-batch add <pr>` puts a pull
+request in the line of its base branch. `fleet-batch tick` makes the line's next move: it starts a batch when four wait
+or the oldest has waited 30 minutes, merges what came out green, and sends back by name the one that is red, with the
+failed checks and the link to the run, while the others go in the next batch. Two that fail only together both come
+back. A hold or a missing review stops that one pull request and not the others, and one from a fork always waits for
+you. `fleet-batch line` says what waits and why. The line works in a clone of its own, never in your checkout. It is off
+by default, and nothing calls `tick` by itself yet.
+
 **Nor does one under the menu, the assistant or the list of tasks.** On a phone those three are drawn over the
 page, and a permission request can come up under them: the tap that shut the menu and one more on the same spot
 said yes to it, and so did the key 1. Now it takes nothing until the panel goes, and then waits 1.5 seconds. It
