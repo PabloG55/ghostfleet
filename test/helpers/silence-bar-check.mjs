@@ -3,7 +3,7 @@
 // top may be there, what is asked again, and what is not. The real client in a real browser, its own server.
 //
 //     node test/helpers/silence-bar-check.mjs                   # one "name <US> want <US> got" row per check
-//     node test/helpers/silence-bar-check.mjs --only back,hung  # some of: back, hung, minute, sent, refused, silent, network, signin
+//     node test/helpers/silence-bar-check.mjs --only back,hung  # some of: back, hung, seven, minute, sent, refused, silent, network, signin
 //     node test/helpers/silence-bar-check.mjs --web <dir>       # another built client (how each row was seen red)
 //
 // THE BAR IS WATCHED, NOT LOOKED AT: an observer in the page asks at every change of it whether the bar is there, and
@@ -59,7 +59,7 @@ async function server() {
       });
     }
     const at = Date.now(), n = st.nth[p] = (st.nth[p] || 0) + 1, fate = st.fate(p, n, u.search);
-    st.reads.push({ at, p, fate });
+    st.reads.push({ at, p, fate, q: u.search });
     const minute = st.reads.filter(r => at - r.at < 60000).length;
     st.most = Math.max(st.most, minute);
     if (minute > READS_A_MINUTE) { st.limited++; return json(res, 429, { ok: false, text: 'rate limited' }, { 'retry-after': '5' }); }
@@ -187,7 +187,33 @@ const RUN = [
     await o.until(() => window.__w.named, null, 5000);
     const w = await o.w(), took = w.named - w.shown;
     o.is(`coming back, ${title}: the new list is there within 2 s, and no bar`, [true, []], [w.named > 0 && took <= 2000 ? true : w.named ? `${took} ms` : 'never', w.bars.map(x => x.says)]);
+    if (when === 'before') return;
+    // The next one comes with the list's period, 5 s and at most half of one more. A poll that waits for the read that
+    // hangs is silent until that one is 10 s old, 9 s after the answer.
+    const ok = o.lists().filter(r => r.fate === 'ok').at(-1).at;
+    const next = await o.wait(() => o.lists().find(r => r.at > ok), 15000);
+    o.is('...and the list goes on at its period behind the read that hangs', true, next && next.at - ok < 8300 ? true : next ? `${next.at - ok} ms` : 'never');
   }]),
+  // A read that hangs at each return, and the one after it answered: each must give its connection back, or six returns
+  // take all a browser gives a server and the seventh asks nothing.
+  ['seven', 'seven', {}, async (o) => {
+    await o.settled(); await sleep(300);
+    let answered = 0;
+    for (let i = 1; i <= 8; i++) {
+      await o.hide(); await sleep(300);
+      let first = true;
+      o.st.fate = (p) => (reading(p) && first ? (first = false, 'hang') : 'ok');
+      if (i === 8) { o.st.names.push('billing-svc'); await o.b.evaluate(() => { window.__w.name = 'billing-svc'; }); }
+      const n = o.lists().length;
+      await o.show();
+      if (i < 8 && await o.wait(() => { const since = o.lists().slice(n); return since[0]?.fate === 'hang' && since.some(r => r.fate === 'ok'); }, 4000)) answered++;
+      await sleep(200);
+    }
+    await o.until(() => window.__w.named, null, 6000);
+    const w = await o.w(), took = w.named - w.shown;
+    o.is('eight returns, the first read hanging and the second answered at each: the new list is there within 2 s at the last, and no bar', [7, true, []],
+      [answered, w.named > 0 && took <= 2000 ? true : w.named ? `${took} ms` : 'never', w.bars.map(x => x.says)]);
+  }],
   ...[
     ['a message', '#/p/acme-api/s/docs-pass', 'fleet_send', async (o) => {
       await o.until(() => document.querySelectorAll('.chat .msg').length > 1);
@@ -258,9 +284,13 @@ const RUN = [
     await o.settled(); await sleep(300);
     await o.hide(); await sleep(1000);
     o.st.fate = (p) => (p === '/api/health' ? 'ok' : 'refuse');
+    const n = o.lists().length;
     await o.show();
     const lock = await o.until(() => !document.querySelector('.app .main') && !!document.querySelector('.auth-card') && Date.now() - window.__w.shown, null, 9000);
     o.is('a sign-in that ran out while the page was away: the lock screen at once, and no bar', [true, []], [!!lock && lock < 1500 ? true : lock, (await o.w()).bars.map(x => x.says)]);
+    // The list as the app asks for it: proving a sign-in reads the same address without the sessions.
+    await sleep(2000);
+    o.is('...and the list is not asked for again after the refusal', ['refuse'], o.lists().slice(n).filter(r => r.q.includes('sessions=1')).map(r => r.fate));
   }],
 ];
 

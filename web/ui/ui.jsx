@@ -110,18 +110,20 @@ export const clock = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day:
 // put away, and a read on a dead one can stay out for minutes, with every tick after it skipping. So
 // coming back lets it go, its answer and its failure with it, and asks anew. One that is out too long
 // on a page still looked at is let go too, each time after a longer wait, so that a server that is only
-// slow gets to answer. The client under the adapter ends the request itself (web/api.js get), or six
+// slow gets to answer. And one that is answered lets the older ones go: the list stood still for ten
+// seconds behind a read that hung, with the server answering. The client under the adapter ends the request itself (web/api.js get), or six
 // dead ones would hold every connection the browser gives a server.
 //   `opt.again`: FOR THE READ THE PAGE SAYS "NO ANSWER" BY (web/src/phone.jsx). It is asked at every
 // return, whatever the age of the last answer; once more at once after a first failure; and once more
-// a second after either if there is still no answer. Then it is back to its period. Only a read with no
-// answer is asked again: one that was refused (a 429 above all) was answered.
+// a second after either if there is still no answer. Then it is back to its period. ONLY A READ WITH NO
+// ANSWER IS ASKED AGAIN, and `again(e)` says whether an error is that: a refusal is an answer, a 429 as
+// much as a sign-in that ran out, and this file cannot tell, since each client has errors of its own.
 const GIVE_UP_MS = 10000, AGAIN_MS = 1000;
 const retries = new Set();
 export function pollsRetry() { for (const f of retries) f(); }
 export function usePoll(fn, ms, deps, opt) {
   const key = (opt && opt.key) || '';
-  const again = !!(opt && opt.again);
+  const again = (opt && opt.again) || null;
   const store = useKeptReads();
   const first = key ? store.get(key) : null;
   const [data, setData] = useState(first ? first.data : null);
@@ -138,7 +140,7 @@ export function usePoll(fn, ms, deps, opt) {
   const slow = useRef(0);              // how many in a row were out too long
   const soon = useRef(null);
   const run = useCallback(async () => {
-    const id = live.current, me = { n: ++seq.current, at: Date.now(), gone: false };
+    const id = live.current, me = { id, n: ++seq.current, at: Date.now(), gone: false };
     const counts = () => id === live.current && !me.gone && me.n > drawn.current;
     out.current.add(me);
     try {
@@ -147,6 +149,8 @@ export function usePoll(fn, ms, deps, opt) {
       if (key && !me.gone && (id !== live.current || me.n > drawn.current)) store.set(key, { data: d, at: now });
       if (counts()) {
         drawn.current = me.n; last.current = now; failed.current = false;
+        // Not those of the page just left: their answer is still kept for going back to it.
+        letGo(r => r.n < me.n && r.id === id);
         if (now - me.at < GIVE_UP_MS) slow.current = 0;
         setData(d); setError(null); setAt(now); setStale(false);
       }
@@ -155,7 +159,8 @@ export function usePoll(fn, ms, deps, opt) {
       if (counts()) {
         const once = !failed.current;
         failed.current = true; setError(e);
-        if (again && once && !e?.status && !document.hidden) { askSoon(); run(); }
+        if (again && !again(e)) clearTimeout(soon.current);
+        else if (again && once && !document.hidden) { askSoon(); run(); }
       }
     }
     finally { out.current.delete(me); if (id === live.current && !me.gone) setLoading(false); }
