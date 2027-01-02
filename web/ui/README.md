@@ -234,7 +234,10 @@ data replaces it in place. There is one component for it (`skeleton.jsx`); no sc
 - `usePoll(fn, ms, deps, { key })` keeps the last answer for `key` in memory, per adapter. A
   screen gone back to paints it at once instead of a skeleton, with `stale` true and `at` its
   time until the fresh read lands; `<AsOf at stale />` is the line that says how old it is.
-- `usePoll` reads nothing while the page is hidden and reads once when it is shown again.
+- `usePoll` reads nothing while the page is hidden and reads once when it is shown again. A read
+  still out from before it was hidden is let go: its answer is dropped and a new one is asked.
+- `{ again: true }` is for the one read a page says "no answer" by: asked at every return, and again
+  at once after a first failure.
 
 ## CSS and words
 

@@ -645,7 +645,28 @@ function held(pathAndQuery, local = false) {
 
 // `etag` makes it a conditional read: a 304 comes back as { notModified: true } and the
 // caller keeps what it has. `signal` lets a poller drop a read it no longer wants.
-async function get(pathAndQuery, { etag = '', signal } = {}) {
+//   ASKED AGAIN, A READ ENDS THE DEAD ONE BEFORE IT. A browser gives a server six connections, and a
+// read on one that died while the phone was put away can hold it for minutes: six of those, and what
+// is asked on coming back never leaves the page. So a read of the same address ends one that went out
+// before the page was last hidden, or long ago. Whoever still waits for the ended one gets the answer
+// of the one that took its place. A caller with a `signal` ends its own (web/ui/transcript.js).
+//   ONLY READS COME THROUGH HERE. Nothing that was sent is ended, or asked again.
+const DEAD_MS = 9000;                  // under the polls' own patience (web/ui/ui.jsx GIVE_UP_MS)
+const reading = new Map();             // address -> the newest read of it that is out
+let hiddenAt = 0;
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); });
+async function get(pathAndQuery, opts = {}) {
+  if (opts.etag || opts.signal || heldFor() > 0) return getOnce(pathAndQuery, opts);
+  const url = baseUrl() + pathAndQuery, was = reading.get(url);
+  const me = { at: Date.now(), ctl: new AbortController(), next: null, answer: null };
+  reading.set(url, me);
+  if (was && (was.at <= hiddenAt || me.at - was.at >= DEAD_MS)) { was.next = me; was.ctl.abort(); }
+  me.answer = getOnce(pathAndQuery, { signal: me.ctl.signal })
+    .catch((e) => { if (me.next) return me.next.answer; throw e; })
+    .finally(() => { if (reading.get(url) === me) reading.delete(url); });
+  return me.answer;
+}
+async function getOnce(pathAndQuery, { etag = '', signal } = {}) {
   if (heldFor() > 0) throw held(pathAndQuery, true);
   const url = baseUrl() + pathAndQuery;
   const sent = token;

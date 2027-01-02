@@ -6,6 +6,12 @@ the detail, and every entry here names the PR that carries the argument.
 
 ## Unreleased
 
+**One lost read no longer says your computer isn't answering.** A phone taken out of a pocket has dead connections, so
+its first question often failed and the next one, a second later, worked. The red bar called the computer asleep, off or
+offline in between. Now the app asks again at once when you come back, without waiting for what was still out, and the
+bar comes only after six seconds with no answer. When it is the phone that has no network, it says that instead, at
+once: "This device has no connection." Nothing you sent is ever sent twice by this.
+
 **A paired computer that is asleep no longer slows the app down.** Your phone talks to one computer, and that one
 asked each paired computer before it answered. With a laptop's lid closed the lists waited for it, five seconds and
 eight for the projects, and did so again every ten seconds or so. Now they come at once, with that computer shown
