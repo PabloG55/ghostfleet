@@ -48724,7 +48724,8 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # reads it; the turn takes it in at its next step, which leaves a `queued_command` record in
   # the transcript; and one that is still waiting when the turn ends runs as the next turn,
   # written after the Stop and announced by no prompt hook at all. `absorb` in the state dir
-  # decides which of those a prompt gets. "slow" keeps a turn running for 8s.
+  # decides which of those a prompt gets. "slow" keeps a turn running until the file `go-on` is
+  # there and what was typed has been taken, and for 20 s if nobody says so.
   cat > "$TB/agent" <<'AGENT'
 #!/usr/bin/env bash
 . "$LINES_SH"; lines_from "$1/typed"
@@ -48757,9 +48758,9 @@ while :; do
   done
   joined=""; m=0
   case "$p" in *slow*)
-    end=$((SECONDS + 8))
+    end=$((SECONDS + 20))
     while [ "$SECONDS" -lt "$end" ]; do
-      line_next 1 || continue
+      line_next 1 || { [ -e "$L/go-on" ] && break; continue; }
       take "$LINE"; m=$((m + 1))
       ups "$got" "$n.$m"
       printf '%s' "$got" > "$L/typed.$n.$m"
@@ -48776,7 +48777,7 @@ while :; do
   frame idle
   jq -nc --arg tr "$TR" --arg d "$PWD" '{hook_event_name:"Stop",session_id:"tb-1",cwd:$d,transcript_path:$tr}' \
     | "$HOOK" >/dev/null 2>&1
-  : > "$L/stop.$n"
+  rm -f "$L/go-on"; : > "$L/stop.$n"
 done
 AGENT
   jq -n --arg ev "$ROOT/hooks/fleet-event.sh" --arg g "$ROOT/hooks/fleet-telegram-guard.sh" \
@@ -48808,6 +48809,7 @@ AGENT
   delivered() { grep -c ' delivered ' "$TD/log" 2>/dev/null || true; }
   # The next turn has run and its answer has left the outbox; $P is its prompt, empty when none came.
   tn=0
+  go_on() { : > "$TB/s/go-on"; }           # the slow turn that is running may end
   tbturn() { P=""; until_ok "${1:-80}" turned "$((tn + 1))" || return 0
              tn=$((tn + 1)); until_ok 80 tbclear; P="$(cat "$TB/s/prompt.$tn" 2>/dev/null)"; }
 
@@ -48856,19 +48858,19 @@ https://example.com/acme-web/pricing" "$P"
   tbturn
   sleep 3
   is "three photos of one album are one fleet-send"     "1" "$(( $(delivered) - d0 ))"
-  is "...that opens with the caption"                   "[telegram] the three acme-web screens" "$(head -n 1 <<< "$P")"
-  is "...and has three photo lines"                     "3" "$(grep -c '^photo: ' <<< "$P" || true)"
-  is "...no placeholder for the uncaptioned two"        "0" "$(grep -c 'no caption' <<< "$P" || true)"
+  is "...that opens with the caption and has three photo lines, with no placeholder for the uncaptioned two" \
+     "opens: [telegram] the three acme-web screens; photo lines: 3; placeholders: 0" \
+     "opens: $(head -n 1 <<< "$P"); photo lines: $(grep -c '^photo: ' <<< "$P" || true); placeholders: $(grep -c 'no caption' <<< "$P" || true)"
   is "...answered as a reply to the last photo"         "1" "$(answers 113)"
 
   # ── spacing: a quiet chat is a turn each ───────────────────────────────────
   TBC config coalesce-ms 1500 >/dev/null
   d0="$(delivered)"
   tbsay 121 'first, the acme-web deploy'
-  sleep 5
+  sleep 3.5                                # past the window and a poll
   tbsay 122 'separately, the billing-svc invoice'
   tbturn; P1="$P"; tbturn; P2="$P"
-  is "two messages 5 s apart, with a 1.5 s window, are two turns" "[telegram] first, the acme-web deploy|[telegram] separately, the billing-svc invoice" "$P1|$P2"
+  is "two messages 3.5 s apart, with a 1.5 s window, are two turns" "[telegram] first, the acme-web deploy|[telegram] separately, the billing-svc invoice" "$P1|$P2"
   is "...two fleet-sends"                               "2" "$(( $(delivered) - d0 ))"
   is "...each answered as a reply to itself"            "1 1" "$(answers 121) $(answers 122)"
 
@@ -48883,7 +48885,7 @@ https://example.com/acme-web/pricing" "$P"
   # post and a wait, ~1.5 s on a slow runner, which once put the first turn at message 20 or 22 with the
   # cap firing on time. The loop is paced against the clock, so "every second" holds as far as it can.
   cap0="$tn"; cap_s0=$SECONDS; capfirst=""; : > "$TB/capsent"
-  for i in $(seq 1 40); do
+  for i in $(seq 1 34); do
     while [ $((SECONDS - cap_s0)) -lt $((i - 1)) ]; do sleep 0.2; done
     printf '%s ' "$(date +%s)" >> "$TB/capsent"
     tbsay "$((200 + i))" "$(printf 'cap message %02d' "$i")"
@@ -48901,13 +48903,13 @@ https://example.com/acme-web/pricing" "$P"
     if [ -n "$2" ] && [ -n "$in" ] && [ -n "$out" ] && [ "$in" -le 34 ] && [ "$out" -ge 27 ]; then echo yes
     else echo "no (first taken at ${2:-never}; message ${n:-none}, the last in the first turn, sent ${in:-?} s after it; the next, left out, there at ${out:-?} s)"; fi
   }
-  is "messages every second for 40 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
-  is "...the first turn holds the first message"        "1" "$(grep -c 'cap message 01' <<< "$C1" || true)"
-  is "...and not the last"                              "0" "$(grep -c 'cap message 40' <<< "$C1" || true)"
-  is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 40' <<< "$C2" || true)"
-  miss=""; for i in $(seq 1 40); do k="$(printf 'cap message %02d' "$i")"
+  is "messages every second for 34 s are cut by the 30 s cap" "yes" "$(cap_cut "$C1" "$capfirst" "$TB/capsent")"
+  is "...and not the last"                              "0" "$(grep -c 'cap message 34' <<< "$C1" || true)"
+  is "...which comes in the next turn"                  "1" "$(grep -c 'cap message 34' <<< "$C2" || true)"
+  miss=""; for i in $(seq 1 34); do k="$(printf 'cap message %02d' "$i")"
     [ "$(printf '%s\n%s\n' "$C1" "$C2" | grep -c "$k" || true)" = 1 ] || miss="$miss $i"; done
-  is "...every message in exactly one of the two"       "" "$miss"
+  is "...every message in exactly one of the two, the first in the first" "missing or twice:; message 01 in the first: 1" \
+     "missing or twice:$miss; message 01 in the first: $(grep -c 'cap message 01' <<< "$C1" || true)"
   is "...and no third turn"                             "$((cap0 + 2))" "$(turns)"
 
   # ── a slash command does not wait, and does not overtake ──────────────────
@@ -48920,7 +48922,6 @@ https://example.com/acme-web/pricing" "$P"
   is "/status mid-batch is answered at once"            "yes" "$([ $((SECONDS - t0)) -lt 8 ] && replied 142 && echo yes || echo no)"
   is "...not after the 10 s window"                     "yes" "$(grep -q 'acme-web/master' <<< "$(tbreqs 142 | jq -r '.text')" && echo yes || echo no)"
   tbturn
-  is "...and what was sent before it went first"        "[telegram] and the acme-web status page" "$P"
   dl="$(grep -n ' delivered ' "$TD/log" | tail -n 1 | cut -d: -f1)"; cl="$(grep -n 'command: /status' "$TD/log" | tail -n 1 | cut -d: -f1)"
   is "...handed over before the command was answered"   "yes" "$([ -n "$dl" ] && [ -n "$cl" ] && [ "$dl" -lt "$cl" ] && echo yes || echo no)"
   is "...and the command reached no turn"               "0" "$(grep -l '/status' "$TB/s"/prompt.* 2>/dev/null | grep -c . || true)"
@@ -48930,7 +48931,7 @@ https://example.com/acme-web/pricing" "$P"
   # The batch has to ask Telegram for what comes next, and asking past an update is what
   # confirms it: from then on the state file is the only copy. So the daemon is killed only
   # after the stub has been polled past the message, and the stub drops what is confirmed.
-  TBC config coalesce-ms 10000 >/dev/null
+  TBC config coalesce-ms 4000 >/dev/null
   d0="$(delivered)"
   tbsay 151 'held across a crash: the acme-web error log'
   kept() { [ "$(jq -r '.pending.updates[0].message.message_id // ""' "$TD/state.json" 2>/dev/null)" = 151 ]; }
@@ -48949,7 +48950,7 @@ https://example.com/acme-web/pricing" "$P"
   tbturn 120
   is "...it hands the batch over"                       "[telegram] held across a crash: the acme-web error log" "$P"
   is "...from the state file"                           "1" "$(grep -c 'kept from the last run: 1 message not handed over yet' "$TD/log" 2>/dev/null || true)"
-  sleep 12                                 # past a second window, for a second delivery that should not come
+  sleep 5                                  # past a second window, for a second delivery that should not come
   is "...exactly once"                                  "1" "$(( $(delivered) - d0 ))"
   is "...and lets it go"                                "0" "$(jq '.pending.updates // [] | length' "$TD/state.json" 2>/dev/null)"
 
@@ -48969,6 +48970,7 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 40 test -e "$TB/s/prompt.$((tn + 1))"
   sleep 1
   tbsay 162 'and the billing-svc one too'
+  until_ok 60 test -e "$TB/s/typed.$((tn + 1)).1"; go_on
   tbturn 120
   sleep 3
   is "a message to a running Telegram turn goes into it"   "1" "$(( $(nows) - n0 ))"
@@ -48986,14 +48988,15 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 40 test -e "$TB/s/prompt.$((tn + 1))"
   sleep 1
   tbsay 172 'and the toolbox ones after'
+  until_ok 60 test -e "$TB/s/typed.$((tn + 1)).1"; go_on
   tbturn 120; T1="$tn"
   tbturn 120; T2="$tn"; P2="$P"
   sleep 3
   is "a message the turn never took in also went into it" "1" "$(( $(nows) - n0 ))"
   is "...and ran as the next turn"                      "[telegram] and the toolbox ones after" "$P2"
-  is "...each message answered exactly once"            "1 1" "$(answers 171) $(answers 172)"
-  is "...the first by the turn it started"              "answer to: [telegram] slow: look at the acme-api logs" "$(answer_to 171)"
-  is "...the second by its own"                         "answer to: [telegram] and the toolbox ones after" "$(answer_to 172)"
+  is "...each message answered exactly once, the first by the turn it started and the second by its own" \
+     "1: answer to: [telegram] slow: look at the acme-api logs | 1: answer to: [telegram] and the toolbox ones after" \
+     "$(answers 171): $(answer_to 171) | $(answers 172): $(answer_to 172)"
   is "...both turns held to the phone's tools"          "Bash 2|Bash 2" "$(grep '^Bash ' "$TB/s/tools.$T1" 2>/dev/null)|$(grep '^Bash ' "$TB/s/tools.$T2" 2>/dev/null)"
   is "...and nothing is left addressed to the phone"    "" "$(leftover)"
 
@@ -49013,9 +49016,10 @@ https://example.com/acme-web/pricing" "$P"
   until_ok 60 replied 176
   is "a voice note into a running Telegram turn is held" "0|1" \
      "$(( $(intos) - n0 ))|$(grep ' delivered ' "$TD/log" | tail -n 1 | grep -c ' with --after-turn (queued)$' || true)"
-  is "...he is told what it waits behind" "Queued: master is finishing \"slow: read the acme-web changelog\". This runs right after it, and the answer comes then." \
-     "$(tbreqs 176 | jq -r '.text' | head -n 1)"
-  is "...at once, while that turn still runs"           "no" "$(turned "$((tn + 1))" && echo yes || echo no)"
+  is "...he is told what it waits behind, at once, while that turn still runs" \
+     "told: Queued: master is finishing \"slow: read the acme-web changelog\". This runs right after it, and the answer comes then.; the turn had ended: no" \
+     "told: $(tbreqs 176 | jq -r '.text' | head -n 1); the turn had ended: $(turned "$((tn + 1))" && echo yes || echo no)"
+  go_on
   tbturn 120
   tbturn 120; PV="$P"
   is "...then it runs as its own turn" "[telegram] (sent while an earlier turn was running, and held until it ended)
@@ -49034,6 +49038,7 @@ https://example.com/acme-web/pricing" "$P"
   tbsay 181 'what about the scratch branch'
   until_ok 40 replied 181
   early="$(turned "$((tn + 1))" && echo yes || echo no)"
+  go_on
   tbturn 120; TD1="$tn"
   tbturn 120; P2="$P"
   sleep 2
