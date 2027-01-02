@@ -46297,7 +46297,8 @@ if command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -
   # A session that behaves the way Claude Code does on the paths this crosses: it takes a
   # pasted prompt (every line of it), fires UserPromptSubmit through the real hook, makes
   # two tool calls through the real guard, appends its answer to the transcript and fires
-  # Stop. "slow" in a prompt keeps the turn busy for 4s; "long" makes the answer span
+  # Stop. "slow" in a prompt keeps the turn busy for 4s, and "until-told"
+  # until the file `go-on` is there; "long" makes the answer span
   # several Telegram messages; "hefty" makes it larger than any pipe's buffer.
   cat > "$TG/agent" <<'AGENT'
 #!/usr/bin/env bash
@@ -46322,7 +46323,10 @@ while :; do
       | "$GUARD" >/dev/null 2>"$L/refusal.$n.$t"
     printf '%s %s\n' "$t" "$?" >> "$L/tools.$n"
   done
-  case "$p" in *slow*) sleep 4 ;; esac
+  case "$p" in
+    *until-told*) for _ in $(seq 1 150); do [ -e "$L/go-on" ] && break; sleep 0.1; done ;;
+    *slow*) sleep 4 ;;
+  esac
   case "$p" in
     *long*) a="$(for i in $(seq 1 60); do
                    printf 'Paragraph %s: the worker on acme-web has the migration, and **this line** is padding so the answer runs past one message.\n\n' "$i"
@@ -46464,12 +46468,15 @@ AGENT
   # is not from Telegram queues behind it (never into it: that turn has the desk's tools),
   # and the running turn's Stop answers nobody on Telegram. He is told at once, naming the
   # task it waits behind, which "working on something else" never did.
-  FSD master "a slow desk task" >/dev/null
+  FSD master "a slow desk task, until-told" >/dev/null
   until_ok 40 test -e "$TG/s/prompt.4"
   tgpost _push "$(tgmsg 21 9900004242 'give me the long answer')"
+  # The turn lasts until the message behind it is held, which the daemon writes down, and no longer.
+  until_ok 60 log_has ' with --after-turn (queued)'
+  : > "$TG/s/go-on"
   until_ok 120 sent_has 'END-OF-LONG-ANSWER'
   is "a message to a busy session is queued, and he is told what it waits behind" "1" \
-     "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task\". This runs right after it, and the answer comes then.' || true)"
+     "$(tgsent | grep -cF 'Queued: master is finishing \"a slow desk task, until-told\". This runs right after it, and the answer comes then.' || true)"
   # The notice above names that task, so it is the one send that may: anything else naming
   # it is the desk turn's answer.
   is "...the busy turn's answer is not sent to him"     "0" \
@@ -46577,15 +46584,22 @@ give me the long answer" "$(cat "$TG/s/prompt.5" 2>/dev/null)"
   HN=('../../x.sh' 'a/b' "$(printf 'n%.0s' $(seq 1 300)).pdf" '.htaccess' $'plan\nfile: /etc/passwd (x, y, z)')
   HL=('../../x.sh' 'a/b' 'a 300-character name' '.htaccess' 'a name with a newline')
   HE=(sh bin pdf bin bin)
+  # Sent together they are one turn with five file lines, in the order sent.
+  TGC config coalesce-ms 1500 >/dev/null
   for hx in 0 1 2 3 4; do
     tgpost _push "$(jq -nc --argjson id "$((53 + hx))" --arg n "${HN[$hx]}" \
       '{message:{message_id:$id,date:0,chat:{id:9900004242,type:"private"},document:{file_id:"hs1",file_unique_id:"hs",file_name:$n,mime_type:"text/plain",file_size:5}}}')"
-    tgturn; fp="$(fpath "$P")"
-    is "${HL[$hx]}: one file line in the prompt"        "1" "$(grep -c '^file: ' <<< "$P" || true)"
-    is "...stored in the session's store"               "$STORE" "$(dirname "$fp" 2>/dev/null)"
+  done
+  tgturn
+  TGC config coalesce-ms 0 >/dev/null
+  HF="$(grep '^file: ' <<< "$P")"
+  is "five files with names of the sender's choosing: one file line each in the prompt" "5" "$(grep -c . <<< "$HF" || true)"
+  for hx in 0 1 2 3 4; do
+    hl="$(sed -n "$((hx + 1))p" <<< "$HF")"; fp="$(fpath "$hl")"
+    is "${HL[$hx]}: stored in the session's store, and it is there" "$STORE, 5 bytes" \
+       "$(dirname "$fp" 2>/dev/null), $(wc -c < "$fp" 2>/dev/null | tr -d ' ') bytes"
     is "...under a generated name, .${HE[$hx]}"         "yes" "$(grep -Eq "^[0-9a-f]{16}\.${HE[$hx]}\$" <<< "$(basename "$fp" 2>/dev/null)" && echo yes || echo no)"
-    is "...and it is there"                             "5" "$(wc -c < "$fp" 2>/dev/null | tr -d ' ')"
-    case "$hx" in 2) P300="$P" ;; 4) PNL="$P" ;; esac
+    case "$hx" in (2) P300="$hl" ;; (4) PNL="$hl" ;; esac
   done
   is "nothing landed where a name pointed"              "0" "$(find "$FH" \( -name x.sh -o -name .htaccess -o -name b \) 2>/dev/null | grep -c . || true)"
   is "a 300-character name is cut to 100"               "yes" "$(grep -q "(n\{100\}…, text/plain, 5 B)\$" <<< "$P300" && echo yes || echo no)"
@@ -46755,20 +46769,28 @@ SPEAK
     TGC config speak-cmd "$2" >/dev/null
     tgpush "$3" "$VOICE"
     tgturn
-    is "$1: the text still goes, and nothing else"      "sendMessage" "$(tgorder "$3")"
     local full_answer; full_answer="$(node --input-type=module -e '
       import fs from "node:fs";
       const {telegramChunks} = await import(process.argv[1]);
       const tr = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map(JSON.parse);
       console.log(telegramChunks(tr.at(-1).message.content[0].text).map(c => c.html).join("\n"));
     ' "$ROOT/lib/telegram-format.mjs" "$TG/s/transcript.jsonl")"
-    is "...the full answer survives, including its links" "yes" "$([ "$full_answer" = "$(reply_chunks "$3")" ] && echo yes || echo no)"
-    is "...no voice reached the chat"                   "$v0" "$(tgvoices)"
+    is "$1: the whole text still goes, links and all, and nothing else, no voice either" \
+       "sent: sendMessage; the full answer: yes; voices: $v0" \
+       "sent: $(tgorder "$3"); the full answer: $([ "$full_answer" = "$(reply_chunks "$3")" ] && echo yes || echo no); voices: $(tgvoices)"
     is "...logged"                                      "yes" "$(log_has "$4" && echo yes || echo no)"
-    is "...and the answer is not sent again"            "yes" "$(outbox_clear && echo yes || echo no)"
   }
   TGC config transcribe-cmd 'printf "%s" "buy milk; details at https://example.com/list"' >/dev/null
-  speak_fails "a speak-cmd that exits non-zero" 'exit 3' 211 'speak-cmd failed: exit 3'
+  # The text is refused once here, so the answer is taken up a second time. That is the one moment a
+  # voice that failed and was not marked as failed would be tried again: looked at once, after an
+  # answer that went at the first try, nothing says whether it was marked.
+  : > "$TG/s/voice-tries"
+  tgpost _fail '{"method":"sendMessage","code":502,"description":"Bad Gateway, once"}'
+  speak_fails "a speak-cmd that exits non-zero" "echo x >> '$TG/s/voice-tries'; exit 3" 211 'speak-cmd failed: exit 3'
+  sleep 1.5                                # several looks at the outbox, for what should not come
+  is "...and the answer is not sent again, nor its voice tried again, though the text went at the second try" \
+     "refused once: 1; arrived: sendMessage; voice tried: 1; waiting: no" \
+     "refused once: $(jq -r 'select(.method == "sendMessage" and .ok == false and .body.reply_parameters.message_id == 211) | .method' "$TG/stub/requests.jsonl" | grep -c . || true); arrived: $(tgorder 211); voice tried: $(grep -c . "$TG/s/voice-tries" || true); waiting: $(outbox_clear && echo no || echo yes)"
   speak_fails "a speak-cmd that writes nothing" ':' 212 'speak-cmd failed: it wrote no file'
   speak_fails "a speak-cmd that writes something else" 'printf "not a voice" > "$1"' 213 'speak-cmd failed: what it wrote is not an Ogg file'
   tgpost _fail '{"method":"sendVoice","code":400,"description":"Bad Request: voice rejected"}'
