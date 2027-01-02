@@ -19,6 +19,9 @@
 //   - the next one waits 1.5 s and not the 0.7 s of one that arrives on its own: the count is kept by what
 //     draws the sheets, since each sheet is a new one.
 //
+// AT 1280 ONLY WHAT A MOUSE CAN SEE IS ASKED, a focused answer of each sheet and the colour, with the page's errors:
+// every other row said there what it says at 390, in each of nine faults put into the wait.
+//
 // THE OTHER MEANING OF aria-disabled IS HERE TOO: the colour chosen in a ghost's introduction carries it, as
 // a choice already made, and is the one that stays lit while the others are set back.
 //
@@ -225,8 +228,7 @@ try {
     for (const [kind, k] of Object.entries(KINDS)) {
       const [one, two] = k.two, nameOf = (x) => x.name || x.ghost.name;
       const open = async (list, more = {}) => { await load({ [k.list]: list, ...more }, k.route); if (!more.hold) await up(nameOf(list[0])); };
-      await open([one]); await picture(kind); await ready();
-      const at = await spot(k.arrive);
+      if (shots) { await open([one]); await picture(kind); }
       {
         // Focused while it waits, it keeps the focus, says it is not ready and looks it.
         await open([one]); await settled();
@@ -237,13 +239,17 @@ try {
         const waiting = [await look(labels[1]), await look(labels[0])];
         is(`${w}, ${k.said}: while its answers wait they keep the focus, are announced as not ready, are dimmed and say so to a mouse`, [[true, false, true, 'not-allowed'], [true, false, true, 'not-allowed']], waiting);
         await key('Enter', 13, '\r'); await sleep(100);
-        is(`${w}, ${k.said}: Enter on a focused one does not answer`, [], await sent());
+        const pressed = await sent();
         await b.evaluate(() => { clearInterval(__sheets.keep); return true; });
         await ready(); await settled();
-        is(`${w}, ${k.said}: ready, none is dimmed`, ['1', '1'], await b.evaluate((ls) => ls.map(l => { const n = [...document.querySelectorAll('[role=dialog] button')].find(x => x.textContent.trim() === l || x.getAttribute('aria-label') === l); return n ? getComputedStyle(n).opacity : 'gone'; }), labels));
+        is(`${w}, ${k.said}: Enter on a focused one does not answer, and ready, none is dimmed`, [[], ['1', '1']], [pressed, await b.evaluate((ls) => ls.map(l => { const n = [...document.querySelectorAll('[role=dialog] button')].find(x => x.textContent.trim() === l || x.getAttribute('aria-label') === l); return n ? getComputedStyle(n).opacity : 'gone'; }), labels)]);
         await key('Enter', 13, '\r'); await sleep(300);
         is(`${w}, ${k.said}: ...and Enter answers it, once`, [`${one.id}=${k.arriveSends}`], await sent());
       }
+      if (!touch) continue;
+      await open([one]); await ready();
+      const at = await spot(k.arrive);
+      let underTaps;
       {
         const n = `${w}, ${k.said}, coming up under the taps`;
         const r = await steady(async () => {
@@ -251,7 +257,7 @@ try {
           if (!await drum(at, { during: release })) return null;
           return { drawn: await drawn(nameOf(one)), answered: await sent(), one: await deliberate(k.arrive) };
         });
-        is(`${n}: no answer is ready when it is drawn`, 0, r.drawn);
+        underTaps = r.drawn;
         is(`${n}: ${TAPS} taps where "${k.arrive}" stands answer nothing`, [], r.answered);
         is(`${n}: ...then one tap after a pause answers it, once`, [`${one.id}=${k.arriveSends}`], r.one);
       }
@@ -282,7 +288,7 @@ try {
         await open([one, two], { jam: JAM_MS }); await ready();
         const waited = (id) => b.evaluate((i) => Math.round(__sheets.liveAt - Object.entries(__sheets.drawn).find(([x]) => x.includes(i))?.[1].at), id);
         const first = await waited(nameOf(one));
-        is(`${n}: arriving on its own it waits 0.7 s`, 'yes', first >= 690 && first < 1400 ? 'yes' : `no: ${first} ms`);
+        is(`${n}: no answer is ready when it is drawn under the taps, and arriving on its own it waits 0.7 s`, [0, 'yes'], [underTaps ?? null, first >= 690 && first < 1400 ? 'yes' : `no: ${first} ms`]);
         await b.evaluate((ms) => { __sheets.jam = ms; return true; }, JAM_MS);
         await tap(await spot(k.follow));
         if (kind === 'passkey') { await until((l) => [...document.querySelectorAll('[role=dialog] button')].some(x => x.textContent.trim() === l), en['notice.next']); await tap(await spot(en['notice.next'])); }
@@ -304,12 +310,12 @@ try {
       }
 
       if (kind === 'secret') {
-        // Closing the sheet declines, so a tap beside it, its ✕ and Esc are answers like the button.
-        const beside = touch ? { x: w / 2, y: 90 } : { x: 90, y: h / 2 };
-        for (const [where, p] of [['the page beside it', beside], ['its ✕', null]]) {
-          const n = `${w}, ${k.said}, taps on ${where}`;
+        // Closing the sheet declines, so its ✕, a tap beside it and Esc are answers like the button. The page beside it
+        // calls what the ✕ calls, and only the ✕ is asked.
+        {
+          const n = `${w}, ${k.said}, taps on its ✕`;
           await open([one]); await ready();
-          const q = p || await spot(en['common.close']);
+          const q = await spot(en['common.close']);
           const r = await steady(async () => {
             await open([one], { hold: true }); await sleep(300);
             if (!await drum(q, { during: release })) return null;

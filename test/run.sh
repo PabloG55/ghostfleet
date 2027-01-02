@@ -33707,10 +33707,10 @@ fi
 rm -rf "${GWC_D:?}"
 
 # THE SAME IN THE OTHER SHEETS THAT OPEN BY THEMSELVES (test/helpers/sheets-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse: a new passkey ("That was me" clears its warning on every device), a
-# session that needs a secret, where closing the sheet declines it and its dark covers the page, and the
-# offer of a shared ghost. And the colour chosen in a ghost's introduction, which is aria-disabled as an
-# answer that waits is, and stays lit. Watched red on the client before the wait, 87 of these 104 rows: a
+# touch, and its focused answers and the colour at 1280x800 with a mouse too: a new passkey ("That was me" clears its
+# warning on every device), a session that needs a secret, where closing the sheet declines it and its dark covers the
+# page, and the offer of a shared ghost. And the colour chosen in a ghost's introduction, which is aria-disabled as an
+# answer that waits is, and stays lit. Watched red on the client before the wait, 87 of the 104 rows it had: a
 # finger on "Remove it" removed one device and then the next, and one tap on the page told a session no.
 # The rows it passed, and the reasons for the others, were then asked of this client broken on purpose:
 # only a secret's button waiting and not its closing; a notice's close that does not wait, so it is put away
@@ -33726,7 +33726,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$SWC_D/err"; then
 else
   is "sheets wait helper ran headlessly" "0" "$rc"
   swc_n="$(grep -c "$US" "$SWC_D/rows" || true)"
-  is "...and produced its rows (it prints 104)" "yes" "$([ "${swc_n:-0}" -ge 104 ] && echo yes || echo "no: ${swc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SWC_D/err" || head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 57)" "yes" "$([ "${swc_n:-0}" -ge 57 ] && echo yes || echo "no: ${swc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$SWC_D/err" || head -c 300 "$SWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$SWC_D/rows"
