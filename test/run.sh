@@ -33683,9 +33683,9 @@ fi
 rm -rf "${AWC_D:?}"
 
 # THE SAME IN A GHOST'S CHAT, WHERE THE CARD MOVES (test/helpers/ghost-wait-check.mjs), at 390x844 with
-# touch and 1280x800 with a mouse. A held call and a question stand among the messages, so a new line, a
-# line that grows, one that goes or a second card puts their answer under a finger with the request the
-# same as before. Watched red on staging's client, 86 of these 101 rows: a tap on the spot where
+# touch, and what can differ there at 1280x800 with a mouse. A held call and a question stand among the messages, so a
+# new line, a line that grows, one that goes or a second card puts their answer under a finger with the request the
+# same as before. Watched red on staging's client, 86 of the 101 rows it had: a tap on the spot where
 # Allow once had just come to stand allowed the call, and taps on one spot allowed two calls in a row.
 # Then on this client broken one way at a time: a move not noticed, or given the shorter wait; the owner's
 # scroll taken for a move, and the end the browser pulls back taken for the owner's scroll; the chat's own
@@ -33699,7 +33699,7 @@ if [ "$rc" != 0 ] && grep -q 'no chrome' "$GWC_D/err"; then
 else
   is "ghost wait helper ran headlessly" "0" "$rc"
   gwc_n="$(grep -c "$US" "$GWC_D/rows" || true)"
-  is "...and produced its rows (it prints 101)" "yes" "$([ "${gwc_n:-0}" -ge 101 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$GWC_D/err" || head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
+  is "...and produced its rows (it prints 54)" "yes" "$([ "${gwc_n:-0}" -ge 54 ] && echo yes || echo "no: ${gwc_n:-0} rows; $(grep -m1 -E '^[A-Za-z]*Error' "$GWC_D/err" || head -c 300 "$GWC_D/err" | tr '\n' ' ')")"
   while IFS=$'\x1f' read -r label want got; do
     [ -z "$label" ] || is "$label" "$want" "$got"
   done < "$GWC_D/rows"
