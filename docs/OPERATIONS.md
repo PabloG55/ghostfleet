@@ -1429,6 +1429,39 @@ the manifest's seventh column, and `fleet-worktrees` puts it in front of ASKED, 
 per file, and a worker reads it when it is spawned. Workers can't change it, because the guard
 blocks every `fleet-project set` from a worker.
 
+## A thinking level for one session
+
+Claude Code reads its thinking level from the profile's `settings.json` when a session starts, and
+that is one value for every session. `/effort high` typed in a session saves high as the default for
+all of them. So the fleet passes a level of its own, as `--effort`, when it starts a Claude session,
+and the settings file stays as it is:
+
+```bash
+fleet-spawn fix-login --effort high --prompt "…"          # this worker (MCP: effort)
+fleet-project set acme-api effort medium                  # the project's sessions, master excepted
+fleet-project set acme-api master-effort high             # the project's master
+fleet-project set --profile work master-effort high       # every master of the profile
+fleet-project set acme-api master-effort default          # drop one: the next one below counts
+fleet-project get acme-api                                # both, and where each comes from
+```
+
+The levels are `low`, `medium`, `high` and `xhigh`. Any other word is refused, and a spawn with one
+makes no worktree and no session.
+
+**What a session starts on**, highest first:
+
+| source | set by |
+|--------|--------|
+| the session's own, `<fleet dir>/<sock>.<session>.effort` | `fleet-spawn --effort` |
+| the project's: `<sock>.master-effort` for its master, `<sock>.effort` for the rest | `fleet-project set <project> master-effort` / `effort` |
+| for a master, the profile's: `master-effort.default` | `fleet-project set --profile <p> master-effort` |
+| nothing: no `--effort` is passed | Claude Code's own `settings.json` |
+
+A master never takes the project's `effort`. A session keeps its own level through a sleep, a wake, a
+restart, a reopen and a rename, and `fleet-stop` clears it. A level is read when a session starts, so
+setting one does not change a session that is running. A file that holds no level is ignored with a
+warning. Claude sessions only: `--effort` with another agent is refused.
+
 ## Standing rules, roles, and an exact checkout
 
 Three things a lead used to put in every brief by hand, and that went wrong when one brief left

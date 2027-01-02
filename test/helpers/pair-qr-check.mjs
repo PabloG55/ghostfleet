@@ -294,9 +294,16 @@ try {
     await b.call('Page.navigate', { url: 'about:blank' });
     await b.call('Page.navigate', { url: pairLink({ url: LORIGIN }, c) });
   };
+  // THE PAGE GOES FIRST, and its storage is cleared from outside once it has. An open app stores its
+  // session again with every answer that moves the session's end (web/api.js slid), so a clear made
+  // under it was undone by any request still out: the next scan found somebody signed in and showed no
+  // card, in eleven rows, on a slow machine. Chrome's local_storage covers sessionStorage as well
+  // (measured on 161); session_storage is not a type it takes alone, and is named for what is meant.
   const forget = async () => {
+    const origin = await b.evaluate(() => location.origin);
+    await b.call('Page.navigate', { url: 'about:blank' });
     await b.call('WebAuthn.clearCredentials', { authenticatorId });
-    await b.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await b.call('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage,session_storage' });
   };
 
   const fresh = codeIn(cli('enroll', 'scanner'));

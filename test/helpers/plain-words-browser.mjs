@@ -244,7 +244,8 @@ try {
       // The banner.
       await dopen('/', lang);
       down = true;
-      const banner = await until(() => !!document.querySelector('.demo-bar.off'), 120);
+      // A read every 5 s, and the bar 6 s after the first that gets no answer.
+      const banner = await until(() => !!document.querySelector('.demo-bar.off'), 200);
       const bar = await browser.evaluate(() => document.querySelector('.demo-bar.off')?.textContent || '');
       is(`${tag}: the computer going quiet is said as your computer, not the server`, [true, false], [banner && bar.startsWith(L['phone.offlineNever']), /server|servidor/i.test(bar)]);
       await shot(`${width}-${lang}-offline-banner`);

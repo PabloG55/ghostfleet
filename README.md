@@ -455,6 +455,12 @@ Details: [The context ceiling](docs/OPERATIONS.md#the-context-ceiling).
 on the account default, as before, and an explicit `--model` always wins. Details:
 [A model for each kind of task](docs/OPERATIONS.md#a-model-for-each-kind-of-task).
 
+**One session can think harder than the rest.** `fleet-spawn --effort high` starts that worker on a
+higher thinking level, and it keeps it through a restart. `fleet-project set <project> effort <level>`
+sets it for a project's sessions, `master-effort` for its master, and `fleet-project set --profile <p>
+master-effort <level>` for every master of a profile. Claude Code's own settings are not touched.
+Details: [A thinking level for one session](docs/OPERATIONS.md#a-thinking-level-for-one-session).
+
 **A running session can move to another model without losing its conversation.**
 `fleet-model <session> sonnet` waits until the session is free, sends `/model sonnet` and reads
 the switch back from the transcript. Then it undoes the two side effects of a `/model` typed by

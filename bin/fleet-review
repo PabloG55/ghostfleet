@@ -25,7 +25,11 @@
 # agent with no review says so, names the ones that have it, and exits non-zero.
 set -uo pipefail
 
-BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The command on PATH is a link (install.sh), and ../lib is beside the file, not beside the
+# link. Without this every round, pass, stuck and status called by its short name found no lib/.
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do _t="$(readlink "$_src")"; case "$_t" in /*) _src="$_t" ;; *) _src="$(dirname "$_src")/$_t" ;; esac; done
+BIN_DIR="$(cd "$(dirname "$_src")" && pwd)"
 
 # ── THE REVIEW GATE'S RECORD: round | pass | stuck | status ──────────────────────
 #
@@ -55,6 +59,14 @@ BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # so "one more round" is not a judgment a session in the loop gets to make.
 _rg_main() {
   local sub="$1"; shift
+  # Asked before anything else: a `.` that finds no file is not fatal in bash, so this went on
+  # without its functions, asked GitHub, and blamed GitHub for a file missing on this machine.
+  local lib
+  for lib in "$BIN_DIR/../lib/boundary.sh" "$BIN_DIR/../lib/review-gate.sh"; do
+    [ -f "$lib" ] && [ -r "$lib" ] && continue
+    echo "fleet-review: cannot read $lib — nothing recorded (run ./install.sh)" >&2
+    return 1
+  done
   . "$BIN_DIR/../lib/boundary.sh"; . "$BIN_DIR/../lib/review-gate.sh"
   local pr="${1:-}" findings_file="" why="" seen=""
   [ -n "$pr" ] && shift

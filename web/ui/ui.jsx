@@ -95,8 +95,8 @@ export const clock = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day:
 // the page was hidden, but it did not catch up: a phone brought back from the app switcher went
 // on showing what it had when it was put away until the interval next came round, up to a whole
 // period later (15 s on the slow ones) — and a reader does not wait that long before deciding
-// the screen is stuck. Coming back to the front reads once, unless a read is already out or the
-// last answer is younger than the period.
+// the screen is stuck. Coming back to the front reads once, unless the last answer is younger
+// than the period.
 //   `opt.key` KEEPS THE LAST ANSWER (adapter.jsx keptReads), so a screen gone back to paints
 // what it last showed instead of a skeleton, and says so: `stale` is true and `at` is when that
 // answer was read, until the read made on mount lands. The key names the READ, deps included
@@ -106,10 +106,24 @@ export const clock = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day:
 // (pollsRetry): the Update sheet watches the daemon restart under it and sees it answer first.
 // Left to its own period, every other read on the screen went on failing for up to five seconds
 // after that, so the sheet said "Done" under a bar saying the computer was not answering.
+//   A READ FROM BEFORE THE PAGE WAS HIDDEN HOLDS NOTHING BACK. A phone's connections die while it is
+// put away, and a read on a dead one can stay out for minutes, with every tick after it skipping. So
+// coming back lets it go, its answer and its failure with it, and asks anew. One that is out too long
+// on a page still looked at is let go too, each time after a longer wait, so that a server that is only
+// slow gets to answer. And one that is answered lets the older ones go: the list stood still for ten
+// seconds behind a read that hung, with the server answering. The client under the adapter ends the request itself (web/api.js get), or six
+// dead ones would hold every connection the browser gives a server.
+//   `opt.again`: FOR THE READ THE PAGE SAYS "NO ANSWER" BY (web/src/phone.jsx). It is asked at every
+// return, whatever the age of the last answer; once more at once after a first failure; and once more
+// a second after either if there is still no answer. Then it is back to its period. ONLY A READ WITH NO
+// ANSWER IS ASKED AGAIN, and `again(e)` says whether an error is that: a refusal is an answer, a 429 as
+// much as a sign-in that ran out, and this file cannot tell, since each client has errors of its own.
+const GIVE_UP_MS = 10000, AGAIN_MS = 1000;
 const retries = new Set();
 export function pollsRetry() { for (const f of retries) f(); }
 export function usePoll(fn, ms, deps, opt) {
   const key = (opt && opt.key) || '';
+  const again = (opt && opt.again) || null;
   const store = useKeptReads();
   const first = key ? store.get(key) : null;
   const [data, setData] = useState(first ? first.data : null);
@@ -118,33 +132,72 @@ export function usePoll(fn, ms, deps, opt) {
   const [at, setAt] = useState(first ? first.at : 0);
   const [stale, setStale] = useState(!!first);
   const live = useRef(0);
-  const out = useRef(0);
+  const out = useRef(new Set());       // the reads still out, oldest first, less the ones let go
+  const seq = useRef(0);
+  const drawn = useRef(0);             // the newest read that was answered: an older one adds nothing
   const last = useRef(0);
   const failed = useRef(false);
+  const slow = useRef(0);              // how many in a row were out too long
+  const soon = useRef(null);
   const run = useCallback(async () => {
-    const id = live.current;
-    out.current++;
+    const id = live.current, me = { id, n: ++seq.current, at: Date.now(), gone: false };
+    const counts = () => id === live.current && !me.gone && me.n > drawn.current;
+    out.current.add(me);
     try {
       const d = await fn();
       const now = Date.now();
-      if (key) store.set(key, { data: d, at: now });
-      if (id === live.current) { last.current = now; failed.current = false; setData(d); setError(null); setAt(now); setStale(false); }
+      if (key && !me.gone && (id !== live.current || me.n > drawn.current)) store.set(key, { data: d, at: now });
+      if (counts()) {
+        drawn.current = me.n; last.current = now; failed.current = false;
+        // Not those of the page just left: their answer is still kept for going back to it.
+        letGo(r => r.n < me.n && r.id === id);
+        if (now - me.at < GIVE_UP_MS) slow.current = 0;
+        setData(d); setError(null); setAt(now); setStale(false);
+      }
     }
-    catch (e) { if (id === live.current) { failed.current = true; setError(e); } }
-    finally { out.current--; if (id === live.current) setLoading(false); }
+    catch (e) {
+      if (counts()) {
+        const once = !failed.current;
+        failed.current = true; setError(e);
+        if (again && !again(e)) clearTimeout(soon.current);
+        else if (again && once && !document.hidden) { askSoon(); run(); }
+      }
+    }
+    finally { out.current.delete(me); if (id === live.current && !me.gone) setLoading(false); }
   }, deps);
+  const askSoon = () => {
+    const from = Date.now(), id = live.current;
+    clearTimeout(soon.current);
+    soon.current = setTimeout(() => { if (id === live.current && !document.hidden && last.current < from) run(); }, AGAIN_MS);
+  };
+  const letGo = (which) => { let n = 0; for (const r of out.current) if (which(r)) { r.gone = true; out.current.delete(r); n++; } return n; };
   useEffect(() => {
     const kept = key ? store.get(key) : null;
     live.current++; setLoading(!kept); setData(kept ? kept.data : null); setAt(kept ? kept.at : 0); setStale(!!kept);
     run();
     if (!ms) return undefined;
-    // A tick that comes round just behind the catch-up read is that read again: it waits its turn.
-    const iv = setInterval(() => { if (!document.hidden && !out.current && Date.now() - last.current >= ms / 2) run(); }, ms);
-    const back = () => { if (!document.hidden && !out.current && Date.now() - last.current >= ms) run(); };
-    const retry = () => { if (failed.current && !document.hidden && !out.current) run(); };
+    let hid = 0;
+    const iv = setInterval(() => {
+      if (document.hidden) return;
+      if (out.current.size) {
+        const patience = Math.max(GIVE_UP_MS, ms) * Math.min(slow.current + 1, 3), now = Date.now();
+        if ([...out.current].some(r => now - r.at < patience)) return;
+        letGo(() => true); slow.current++;
+      // A tick that comes round just behind the catch-up read is that read again: it waits its turn.
+      } else if (Date.now() - last.current < ms / 2) return;
+      run();
+    }, ms);
+    const back = () => {
+      if (document.hidden) { hid = Date.now(); return; }
+      const old = letGo(r => r.at <= hid);
+      if (again) failed.current = false;             // the first failure from here on is a first one
+      if (old || (!out.current.size && (again || Date.now() - last.current >= ms))) run();
+      if (again) askSoon();
+    };
+    const retry = () => { if (failed.current && !document.hidden && !out.current.size) run(); };
     document.addEventListener('visibilitychange', back);
     retries.add(retry);
-    return () => { clearInterval(iv); document.removeEventListener('visibilitychange', back); retries.delete(retry); };
+    return () => { clearInterval(iv); clearTimeout(soon.current); document.removeEventListener('visibilitychange', back); retries.delete(retry); };
   }, [run]);
   return { data, error, loading, at, stale, reload: run };
 }

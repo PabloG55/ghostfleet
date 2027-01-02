@@ -13,9 +13,12 @@
 # fleet-project set <name | -s SOCK> merge-line-<size|minutes> <number|default>
 # fleet-project set <name | -s SOCK> model-<verify|ci|docs|video|build> <model|default>
 # fleet-project set <name | -s SOCK> model <model|default>
+# fleet-project set <name | -s SOCK> effort <low|medium|high|xhigh|default>
+# fleet-project set <name | -s SOCK> master-effort <low|medium|high|xhigh|default>
 # fleet-project set <name | -s SOCK> pair <share|hide|default>
 # fleet-project set <name | -s SOCK> account <saved-account|default>
 # fleet-project set --profile P pair <share|hide|default>
+# fleet-project set --profile P master-effort <low|medium|high|xhigh|default>
 # fleet-project get <name | -s SOCK> [--session S]
 # fleet-project rules <name | -s SOCK> [show|edit|add "<rule>"|rm <n>|clear]
 # fleet-project role <name | -s SOCK> [<implementer|verifier|gate> [show|edit|set "<text>"|default]]
@@ -72,6 +75,14 @@
 #           <model>). A session's own pin (fleet-model) and a spawn's --model/--kind win;
 #           `default` (or `unset`) drops it, back to the profile default. Read at launch,
 #           so a running session takes it at its next start, or now with fleet-model.
+#           set <name> effort <level|default> — the THINKING LEVEL the project's sessions start
+#           on (lib/session-model.sh), master excepted; fleet-spawn --effort wins for one
+#           worker. set <name> master-effort <level|default> is the same for its master, and
+#           set --profile <p> master-effort <level|default> for every master of profile <p>
+#           whose project has none of its own. Levels: low, medium, high, xhigh. `default`
+#           drops one, and the one below it counts; with none set, a session starts on the
+#           level of the profile's own settings. Read at launch, so a running session takes
+#           it at its next start.
 #           set <name> know <include|private|sealed|exclude|default> — what the fleet's
 #           memory (fleet-know, docs/MEMORY.md) does with this project: include (the default)
 #           records it, and its plain rows reach every project of the profile and a paired
@@ -437,6 +448,7 @@ case "$cmd" in
 
   set|get)
     . "$BIN_DIR/../lib/boundary.sh"
+    . "$BIN_DIR/../lib/session-model.sh"
     NAME=""; BSOCK=""; SESS=""; PPROF=""; POS=()
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -447,13 +459,20 @@ case "$cmd" in
         *)  POS+=("$1"); shift ;;
       esac
     done
-    # THE PROFILE'S DEFAULT for the pairing: <fleet-dir>/pair.default, beside know.privacy, read
+    # THE PROFILE'S DEFAULT: its masters' thinking level in <fleet-dir>/master-effort.default
+    # (lib/session-model.sh), or the pairing's in <fleet-dir>/pair.default, beside know.privacy, read
     # for every project of that profile with no <sock>.pair of its own. A profile is named, not
     # created: one with no projects list is a typo, and writing under it would make a config dir
     # nothing reads.
+    set_effort() {   # <file> <setting> <value> — write or drop one thinking level, or refuse the word
+      if [ "$3" = default ]; then rm -f "${1:?}"; return; fi
+      effort_valid "$3" || { echo "fleet-project: $2 takes ${EFFORT_LEVELS// /, } or default" >&2; return 1; }
+      mkdir -p "${1%/*}" 2>/dev/null
+      printf '%s\n' "$3" > "$1"
+    }
     if [ -n "$PPROF" ]; then
-      [ "$cmd" = set ] && [ "${POS[0]:-}" = pair ] && [ -z "$BSOCK" ] && [ -z "$SESS" ] && [ "${#POS[@]}" -eq 2 ] \
-        || { echo "fleet-project: --profile sets one thing, the pairing's default: fleet-project set --profile <p> pair <share|hide|default>" >&2; exit 1; }
+      [ "$cmd" = set ] && { [ "${POS[0]:-}" = pair ] || [ "${POS[0]:-}" = master-effort ]; } && [ -z "$BSOCK" ] && [ -z "$SESS" ] && [ "${#POS[@]}" -eq 2 ] \
+        || { echo "fleet-project: --profile sets two things: fleet-project set --profile <p> pair <share|hide|default>, or master-effort <low|medium|high|xhigh|default>" >&2; exit 1; }
       case "$PPROF" in *[!A-Za-z0-9_-]*) echo "fleet-project: '$PPROF' is not a profile name" >&2; exit 1 ;; esac
       # Known the two ways lib/projects.mjs knows one: its own list, or a project of any list
       # whose third column names it.
@@ -465,6 +484,12 @@ case "$cmd" in
       done
       [ "$known" = 1 ] || { echo "fleet-project: no profile '$PPROF' (no projects list at $(cfg_for "$PPROF"), and no project names it)" >&2; exit 1; }
       PDIR="$(profile_dir "$PPROF")/fleet"
+      if [ "${POS[0]}" = master-effort ]; then
+        set_effort "$PDIR/master-effort.default" master-effort "${POS[1]}" || exit 1
+        v="$(session_effort_default "$PDIR" - master)"; v="${v%%$'\t'*}"
+        echo "fleet-project: profile '$PPROF': a master starts on ${v:-the level in the profile settings} from its next start — a project's own master-effort wins"
+        exit 0
+      fi
       case "${POS[1]}" in
         share|hide) mkdir -p "$PDIR" 2>/dev/null; printf '%s\n' "${POS[1]}" > "$PDIR/pair.default" ;;
         default)    rm -f "$PDIR/pair.default" ;;
@@ -507,7 +532,6 @@ case "$cmd" in
     }
     . "$BIN_DIR/../lib/context-window.sh"
     . "$BIN_DIR/../lib/model-kind.sh"
-    . "$BIN_DIR/../lib/session-model.sh"
     . "$BIN_DIR/../lib/review-gate.sh"
     if [ "$cmd" = get ]; then
       for b in $BOUNDARY_SETTINGS; do
@@ -542,6 +566,13 @@ case "$cmd" in
       m="$(session_model_project "$DIR" "$SOCK")"
       printf '%-15s %-4s  (%s)\n' model "${m:--}" \
         "$([ -n "$m" ] && echo "what its sessions start on, master excepted; a pin or --model wins" || echo 'unset: sessions start on the profile default')"
+      for k in effort master-effort; do
+        if [ "$k" = effort ]; then _slot=; d='what its sessions start thinking on, master excepted; fleet-spawn --effort wins'
+        else _slot=master; d='what its master starts thinking on'; fi
+        m="$(session_effort_default "$DIR" "$SOCK" "$_slot")"; src="${m#*$'\t'}"; m="${m%%$'\t'*}"
+        printf '%-15s %-4s  (%s)\n' "$k" "${m:--}" \
+          "$([ -n "$m" ] && echo "from $src; $d" || echo "unset: the level in the profile settings")"
+      done
       for k in $MODEL_KINDS; do
         m="$(model_kind_resolve "$DIR" "$SOCK" "$k")"
         printf '%-15s %-4s  (%s; %s)\n' "model-$k" "${m:--}" "$(model_kind_label "$k")" \
@@ -699,6 +730,16 @@ case "$cmd" in
       esac
       exit 0
     fi
+    # THE THINKING LEVEL (lib/session-model.sh): effort for every session but master, master-effort
+    # for master, and neither stands in for the other. One session's own is given at its spawn.
+    case "$B" in effort|master-effort)
+      [ -z "$SESS" ] || { echo "fleet-project: $B is set for the whole project, not --session; one worker's level is fleet-spawn --effort" >&2; exit 1; }
+      set_effort "$DIR/$SOCK.$B" "$B" "$V" || exit 1
+      if [ "$B" = effort ]; then _slot=; d='sessions start (master excepted)'; else _slot=master; d='master starts'; fi
+      m="$(session_effort_default "$DIR" "$SOCK" "$_slot")"; src="${m#*$'\t'}"; m="${m%%$'\t'*}"
+      echo "fleet-project: '$NAME' $d on ${m:-the level in the profile settings}$([ -n "$m" ] && echo " (from $src)"), from the next start"
+      exit 0 ;;
+    esac
     case "$B" in model-*)
       k="${B#model-}"
       model_kind_valid "$k" || { echo "fleet-project: unknown kind '$k' (known: $MODEL_KINDS)" >&2; exit 1; }
@@ -740,7 +781,7 @@ case "$cmd" in
       exit 0 ;;
     esac
     case " $BOUNDARY_SETTINGS " in *" $B "*) ;; *)
-      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  set <name|-s sock> rotate-auto <on|off>  |  set <name|-s sock> merge-line <on|off>  |  set <name|-s sock> merge-line-<size|minutes> <number|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>" >&2; exit 1 ;; esac
+      echo "fleet-project: usage: fleet-project set <name|-s sock> <workers-merge|agents-approve|review-gate> <on|off|inherit> [--session S]  |  set <name|-s sock> review-<model|level|stalled|rounds> <value|default>  |  set <name|-s sock> context-window <300k|off|default>  |  set <name|-s sock> rotate-at <20c,7d,100mb|off|default>  |  set <name|-s sock> rotate-auto <on|off>  |  set <name|-s sock> merge-line <on|off>  |  set <name|-s sock> merge-line-<size|minutes> <number|default>  |  set <name|-s sock> model-<kind> <model|default>  |  set <name|-s sock> model <model|default>  |  set <name|-s sock> <effort|master-effort> <low|medium|high|xhigh|default>  |  set <name|-s sock> know <include|private|sealed|exclude|default>  |  set <name|-s sock> pair <share|hide|default>  |  set <name|-s sock> account <saved-account|default>  |  set --profile <p> pair <share|hide|default>  |  set --profile <p> master-effort <low|medium|high|xhigh|default>" >&2; exit 1 ;; esac
     mkdir -p "$DIR" 2>/dev/null
     if [ -n "$SESS" ]; then
       m="$DIR/$SOCK.$SESS.$B"
@@ -907,10 +948,12 @@ case "$cmd" in
     echo "  fleet-project set <name|-s sock> merge-line <on|off>  |  merge-line-<size|minutes> <number|default>" >&2
     echo "  fleet-project set <name|-s sock> model-<verify|ci|docs|video|build> <model|default>" >&2
     echo "  fleet-project set <name|-s sock> model <model|default>" >&2
+    echo "  fleet-project set <name|-s sock> <effort|master-effort> <low|medium|high|xhigh|default>" >&2
     echo "  fleet-project set <name|-s sock> know <include|private|sealed|exclude|default>" >&2
     echo "  fleet-project set <name|-s sock> pair <share|hide|default>" >&2
     echo "  fleet-project set <name|-s sock> account <saved-account|default>" >&2
     echo "  fleet-project set --profile <p> pair <share|hide|default>" >&2
+    echo "  fleet-project set --profile <p> master-effort <low|medium|high|xhigh|default>" >&2
     echo "  fleet-project pair [--json]" >&2
     echo "  fleet-project get <name|-s sock> [--session S]" >&2
     echo "  fleet-project rules <name|-s sock> [show|edit|add \"<rule>\"|rm <n>|clear]" >&2

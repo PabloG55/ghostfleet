@@ -30,6 +30,10 @@
 #             task, so a lead that has lost the reason in a compaction is handed it back. A
 #             prompted spawn without one prints one line that says so; it never refuses.
 #   --model   model for the new session (e.g. opus); default = account default
+#   --effort  low | medium | high | xhigh: the THINKING LEVEL this worker starts on, now and after
+#             every sleep, restart and reopen. Without it, the project's (fleet-project set
+#             <project> effort <level>), else the level of the profile's settings. Claude workers
+#             only, and any other word is refused before anything is made. See lib/session-model.sh.
 #   --kind    what kind of task this is: verify | ci | docs | video | build. Picks the model
 #             from the project's map (fleet-project set <project> model-<kind> <model>) when
 #             --model is not given and the map has an entry; with no entry the worker starts
@@ -89,7 +93,7 @@
 #   the fleet has said the last word, and a silent re-route is the same class of bug.
 set -uo pipefail
 
-NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; REUSE=""; NEW=0; KIND=""; ROLE=""; AT=""; READ_ONLY=0; IGNORE_DISK=0
+NAME=""; BRANCH=""; BRANCH_SET=0; FROM=""; PROMPT=""; WHY=""; MODEL=""; EFFORT=""; REUSE=""; NEW=0; KIND=""; ROLE=""; AT=""; READ_ONLY=0; IGNORE_DISK=0
 SOCK_FORCE="${CLAUDE_FLEET_SOCK_FORCE:-}"
 AGENT="${CLAUDE_FLEET_AGENT:-claude}"
 while [ $# -gt 0 ]; do
@@ -100,6 +104,7 @@ while [ $# -gt 0 ]; do
     # One line: what arrives on several (a pasted paragraph) is folded onto one.
     --why)    WHY="$(printf '%s' "${2:-}" | tr '\t\r\n' '   ' | sed 's/^ *//; s/ *$//')"; shift 2 ;;
     --model)  MODEL="${2:?}";  shift 2 ;;
+    --effort) EFFORT="${2:?}"; shift 2 ;;
     --kind)   KIND="${2:?}";   shift 2 ;;
     --role)   ROLE="${2:?}";   shift 2 ;;
     --at)     AT="${2:?}";     shift 2 ;;
@@ -113,7 +118,7 @@ while [ $# -gt 0 ]; do
     *)  [ -z "$NAME" ] && { NAME="$1"; shift; } || { echo "fleet-spawn: unexpected arg $1" >&2; exit 1; } ;;
   esac
 done
-[ -n "$NAME" ] || { echo "fleet-spawn: usage: fleet-spawn <name> [--branch b] [--from ref] [--kind k] [--prompt \"...\"] [--why \"...\"]" >&2; exit 1; }
+[ -n "$NAME" ] || { echo "fleet-spawn: usage: fleet-spawn <name> [--branch b] [--from ref] [--effort low|medium|high|xhigh] [--kind k] [--prompt \"...\"] [--why \"...\"]" >&2; exit 1; }
 
 # THE KIND IS CHECKED HERE, before anything is created. An unknown one is refused rather than
 # treated as "no kind": a typo'd `--kind verfiy` would otherwise start the worker on the
@@ -124,6 +129,16 @@ while [ -L "$_src_mk" ]; do _l="$(readlink "$_src_mk")"; case "$_l" in /*) _src_
   || { echo "fleet-spawn: lib/model-kind.sh is missing — run ./install.sh" >&2; exit 1; }
 if [ -n "$KIND" ] && ! model_kind_valid "$KIND"; then
   echo "fleet-spawn: unknown --kind '$KIND' (known: $MODEL_KINDS)" >&2; exit 1
+fi
+# THE THINKING LEVEL, the same way. And for a claude worker only: no other CLI takes this word, and
+# a lead that asked for more thinking must not be left believing it got it.
+if [ -n "$EFFORT" ]; then
+  . "$(cd "$(dirname "$_src_mk")/../lib" 2>/dev/null && pwd)/session-model.sh" \
+    || { echo "fleet-spawn: lib/session-model.sh is missing — run ./install.sh" >&2; exit 1; }
+  effort_valid "$EFFORT" \
+    || { echo "fleet-spawn: unknown --effort '$EFFORT' (known: $EFFORT_LEVELS)" >&2; exit 1; }
+  [ "$AGENT" = claude ] \
+    || { echo "fleet-spawn: --effort is for claude workers, and this one runs $AGENT — leave it out, or add --agent claude" >&2; exit 1; }
 fi
 # THE ROLE, the same way and for the same reason: `--role verifer` must not start a worker with
 # no role text while the lead believes it sent a read-only one.
@@ -1091,6 +1106,18 @@ if [ -n "$MODEL" ] && [ "$AGENT" = claude ]; then
   printf '%s\n' "$MODEL" > "$FLEET_DIR_NOW/$SOCK.$name.model" 2>/dev/null
 else
   rm -f "$FLEET_DIR_NOW/$SOCK.$name.model" 2>/dev/null
+fi
+
+# THE THINKING LEVEL, kept beside the pin and cleared like it. Unlike the model it has no variable
+# that also carries it to this first start, so a level that could not be written is a refusal: the
+# worker would start on the normal one and nothing would say so.
+if [ -n "$EFFORT" ]; then
+  if ! { mkdir -p "$FLEET_DIR_NOW" && printf '%s\n' "$EFFORT" > "$FLEET_DIR_NOW/$SOCK.$name.effort"; }; then
+    echo "fleet-spawn: could not record --effort $EFFORT. No session started. Retry with --reuse '$WT' after fixing the fleet directory." >&2
+    exit 1
+  fi
+else
+  rm -f "${FLEET_DIR_NOW:?}/${SOCK:?}.${name:?}.effort" 2>/dev/null
 fi
 
 # THE ROLE MARKER, before the start for the reason the pin is: a killed same-named session may

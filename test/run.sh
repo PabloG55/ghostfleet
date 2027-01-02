@@ -1311,6 +1311,21 @@ ROWS
         /^      contents: read$/ { code = 1 }
         /^      pull-requests: read$/ { pulls = 1 }
         END { out() }' "$ROOT/.github/workflows/test.yml" | LC_ALL=C sort | paste -sd' ' -)"
+  # Who shares a line, asked of the workflow's own expression with two runs of each kind. GitHub keeps
+  # one waiting run per line and cancels the one before it, so a line two pull requests shared would
+  # cancel the run one of them is merged by, and no line for staging is a whole suite per merge.
+  is "staging's pushes share one line, a pull request's run and main's never do, and a run that goes is let end" \
+     "staging:one main:each pull_request:each running:ends" \
+     "$(node -e '
+        const yml = require("fs").readFileSync(process.argv[1], "utf8");
+        const at = /^concurrency:\n  group: \$\{\{ (.+) \}\}\n  cancel-in-progress: (\S+)$/m.exec(yml);
+        if (!at) { console.log("no line is named"); process.exit(0); }
+        const line = new Function("github", "format", "return " + at[1]);
+        const of = (event_name, ref, run_id) => line({ event_name, ref, run_id, workflow: "test" }, (f, ...a) => f.replace(/\{(\d)\}/g, (_, i) => a[i]));
+        const two = (event, a, b = a) => (of(event, a, 1) === of(event, b, 2) ? "one" : "each");
+        console.log(["staging:" + two("push", "refs/heads/staging"), "main:" + two("push", "refs/heads/main"),
+          "pull_request:" + two("pull_request", "refs/pull/7/merge"), "running:" + (at[2] === "false" ? "ends" : "cancelled")].join(" "));
+      ' "$ROOT/.github/workflows/test.yml")"
   rm -rf "${PF:?}" "$PF.out" "$PF.err"
 else
   skip "a push of files that have passed" "node or git missing"
@@ -13285,6 +13300,64 @@ EOF
   is "a HEAD line at the current head records the pass"   "0" "$FRC"
   rg "$RG/repo" 'gh pr merge 12 --squash' STUB_SHA="$B2"
   is "...and the merge at that head goes through"         "0" "$RRC"
+
+  # ── BY ITS SHORT NAME: what is on PATH is a link, in a folder with no ../lib beside it ──
+  # Every row above calls the file by its full path, and every one passed while an installed
+  # fleet-review could record nothing: it looked for lib/ beside the link, went on without its
+  # functions, and said "could not read PR" of a GitHub that had answered. So the same four calls,
+  # through a link and through a relative link to that link, each held to what the full path
+  # prints and writes, in a fleet dir of its own. Only the epoch is left out of the comparison.
+  mkdir -p "$RG/home/.local/bin" "$RG/second"
+  ln -s "$ROOT/bin/fleet-review" "$RG/home/.local/bin/fleet-review"
+  ln -s ../home/.local/bin/fleet-review "$RG/second/fleet-review"
+  # lrv <how> <path> <fleet-review args>: run as <path>, recording under $RG/by-<how>
+  lrv() { local how="$1" p="$2"; shift 2; mkdir -p "$RG/by-$how"
+    FOUT="$(cd "$RG/api-fix" && env -u TMUX -u TMUX_PANE CLAUDE_FLEET_SOCK=cf-x CLAUDE_FLEET_DIR="$RG/by-$how" CLAUDE_FLEET_SLOT=api-fix \
+            PATH="$RG/stub:$PATH" STUB_SHA="$S1" bash "$p" "$@" 2>&1)"; FRC=$?; }
+  # the record of PR 12 without its first column, and how many rows it holds
+  lrec() { cut -f2- "$RG/by-$1/cf-x.reviews/acme~acme-api~12.tsv" 2>/dev/null; }
+  for how in path link link2; do
+    case "$how" in
+      path)  lp="$ROOT/bin/fleet-review" ;;
+      link)  lp="$RG/home/.local/bin/fleet-review" ;;
+      link2) lp="$RG/second/fleet-review" ;;
+    esac
+    for sub in round stuck pass status; do
+      case "$sub" in
+        round) lrv "$how" "$lp" round 12 --findings "$RG/t1" ;;
+        stuck) lrv "$how" "$lp" stuck 12 "needs a person" ;;
+        *)     lrv "$how" "$lp" "$sub" 12 ;;
+      esac
+      printf '%s\n%s\n' "$FRC" "$FOUT" > "$RG/by-$how.$sub.out"
+      lrec "$how" > "$RG/by-$how.$sub.rec"
+    done
+  done
+  # What the links are compared with is a real answer, not two equal failures.
+  is "by full path: round, stuck, pass, status exit as they should" "0 3 0 0" \
+     "$(for sub in round stuck pass status; do head -1 "$RG/by-path.$sub.out"; done | paste -sd' ' -)"
+  is "...and three verdicts are on record"                "continue stuck pass" "$(cut -f7 "$RG/by-path.status.rec" | paste -sd' ' -)"
+  for how in link link2; do
+    case "$how" in link) lw="a link in another folder" ;; *) lw="a link to a link" ;; esac
+    for sub in round stuck pass status; do
+      is "fleet-review $sub through $lw answers as the full path does" "$(cat "$RG/by-path.$sub.out")" "$(cat "$RG/by-$how.$sub.out")"
+      [ "$sub" = status ] || \
+        is "...and $sub wrote the same record in the same place"      "$(cat "$RG/by-path.$sub.rec")" "$(cat "$RG/by-$how.$sub.rec")"
+    done
+  done
+
+  # ── A LIB FILE THAT IS NOT THERE is named, before GitHub is asked anything ──
+  for miss in boundary.sh review-gate.sh; do
+    rm -rf "${RG:?}/part"; mkdir -p "$RG/part/bin" "$RG/part/lib"
+    cp "$ROOT/bin/fleet-review" "$RG/part/bin/"
+    cp "$ROOT/lib/boundary.sh" "$ROOT/lib/review-gate.sh" "$RG/part/lib/"; rm -f "$RG/part/lib/$miss"
+    : > "$STUB_LOG"
+    lrv "no-$miss" "$RG/part/bin/fleet-review" pass 12
+    is "no lib/$miss: fleet-review fails"                 "1" "$FRC"
+    is "...naming the file it could not read"             "1" "$([ "$(grep -c "^fleet-review: cannot read .*/lib/$miss " <<< "$FOUT")" -ge 1 ] && echo 1 || echo 0)"
+    is "...not blaming GitHub"                            "0" "$(grep -c 'could not read PR' <<< "$FOUT" || true)"
+    is "...which was asked nothing"                       "0" "$(grep -c . "$STUB_LOG" || true)"
+    is "...and nothing is recorded"                       "" "$(ls -A "$RG/by-no-$miss")"
+  done
   rm -rf "${RG:?}"
 else
   skip "the review gate" "git or jq missing"
@@ -14427,6 +14500,50 @@ if command -v node >/dev/null 2>&1; then
   out="$(sfp set acme-api account default 2>&1)"
   is "setting acme-api's account to default, from the same link, says what it did" "yes" \
      "$(grep -q "^fleet-project: 'acme-api'" <<< "$out" && echo yes || echo "no: $out")"
+
+  # THE GOVERNOR BY ITS SHORT NAME. The fleet starts it by its full path, so nothing failed; run
+  # through its link it found no lib/, and its ceiling fell back to the 98/90 it has when the
+  # accounts line cannot be read. No session and no server is needed to see that.
+  ln -s "$SG/bin/fleet-governor" "$SYM/home/.local/bin/fleet-governor"
+  mkdir -p "$SYM/second"; ln -s ../home/.local/bin/fleet-governor "$SYM/second/fleet-governor"
+  sgov() { sx "$1" -s cf-short-none --once --no-resource --dry-run 2>&1 | grep -o 'pause-all>=[0-9]*%, resume<[0-9]*%'; }
+  is "fleet-governor by its full path reads the accounts line"  "pause-all>=97%, resume<92%" "$(sgov "$SG/bin/fleet-governor")"
+  is "...and so it does from ~/.local/bin's link"               "pause-all>=97%, resume<92%" "$(sgov "$SYM/home/.local/bin/fleet-governor")"
+  is "...and through a link to that link"                       "pause-all>=97%, resume<92%" "$(sgov "$SYM/second/fleet-governor")"
+
+  # THE SWEEP, for the next one: no command install.sh links climbs out of its own folder from
+  # BASH_SOURCE or $0 before it has followed the link (test/helpers/link-sweep.mjs says how it
+  # reads). On the code before this it named two files, fleet-governor and fleet-review.
+  is "no linked command looks for ../lib beside its link" "" "$(node "$ROOT/test/helpers/link-sweep.mjs" "$ROOT" 2>&1)"
+  # ...and it can fail: each of the two with its loop taken out again is named, and it alone.
+  for c in fleet-review fleet-governor; do
+    rm -rf "${SYM:?}/probe"; mkdir -p "$SYM/probe"; cp -R "$ROOT/bin" "$SYM/probe/bin"; cp "$ROOT/install.sh" "$SYM/probe/"
+    grep -v '^while \[ -L "\$_src" \]' "$ROOT/bin/$c" > "$SYM/probe/bin/$c"
+    is "...with the loop taken out of $c, the sweep names it" "bin/$c" \
+       "$(node "$ROOT/test/helpers/link-sweep.mjs" "$SYM/probe" 2>&1 | cut -d: -f1 | sort -u)"
+  done
+  # The shapes, in a command each: the climb on the line itself, from $0, in two halves on two
+  # lines, and inside a function above the value. Then what is right as it is: a neighbour in the
+  # same folder, a link followed, and an awk program's own $0.
+  rm -rf "${SYM:?}/probe"; mkdir -p "$SYM/probe/bin"
+  printf 'CF_BINS=(one two three four near followed awk)\n' > "$SYM/probe/install.sh"
+  sw() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SYM/probe/bin/$1"; }
+  sw one      '. "$(dirname "${BASH_SOURCE[0]}")/../lib/x.sh"'
+  sw two      'node "$(cd "$(dirname "$0")/../hooks" && pwd)/x.mjs"'
+  sw three    'B="$(cd "$(dirname "$0")" && pwd)"
+R="$(cd "$B/.." && pwd)"
+. "$R/web/x.sh"'
+  sw four     'f() { . "$B/../mods/x.sh"; }
+B="$(dirname "$0")"; f'
+  sw near     '"$(dirname "$0")/fleet-tab" open'
+  sw followed 's="$0"
+while [ -L "$s" ]; do
+  s="$(readlink "$s")"
+done
+. "$(dirname "$s")/../lib/x.sh"'
+  sw awk      'd="$(awk '"'"'{ print $0 }'"'"' f)"; . "$d/../lib/x.sh"'
+  is "...and it names each shape of the fault, and none of what is right" "bin/one:2 bin/two:2 bin/three:3 bin/four:2" \
+     "$(node "$ROOT/test/helpers/link-sweep.mjs" "$SYM/probe" 2>&1 | cut -d: -f1,2 | paste -sd' ' -)"
 
   # SILENCE IS AN ERROR: a stand-in for a helper whose command block never runs.
   printf '%s\n' 'process.exit(0);' > "$SYM/real/libexec/ghostfleet/lib/accounts.mjs"
@@ -20331,6 +20448,195 @@ fi
 # front of this rm admits every absolute path.
 _smr="${TMPDIR:-/tmp}"; _smr="${_smr%/}"; [ -n "$_smr" ] || _smr=/tmp
 case "$SMD" in "$_smr"/?*|/tmp/?*) rm -rf "${SMD:?}" ;; esac
+
+# ── 4c4c. a session's own THINKING LEVEL (--effort; lib/session-model.sh) ──────
+# Claude Code reads its level from the profile's settings.json, one value for every session, and
+# `/effort` in a session rewrites that value for all of them. So the fleet passes `--effort` itself.
+# Asserted on the ARGUMENTS CLAUDE RECEIVED, from a stub claude on PATH, through the real spawn,
+# reopen and project start. And after every start: the settings file byte for byte as it was, and no
+# CLAUDE_CODE_EFFORT_LEVEL, which would beat a level the person picks in the session.
+group "a session starts at its own thinking level (--effort)"
+EF="$(mktemp -d)" && EF="$(cd "${EF:?}" && pwd -P)"
+if command -v git >/dev/null 2>&1 && command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+  EFC="$EF/home/.claude"; EFF="$EFC/fleet"
+  mkdir -p "$EF/bin" "$EF/out" "$EF/home/.config/ghostfleet" "$EFF" "$EF/p/acme-api"
+  printf 'acme-api\t%s\twork\n' "$EF/p" > "$EF/home/.config/ghostfleet/projects"
+  printf '{\n\t"effortLevel": "low",\n\t"theme": "dark"\n}\n' > "$EFC/settings.json"
+  cp "$EFC/settings.json" "$EF/settings.before"
+  git init -q -b main "$EF/p/acme-api" 2>/dev/null
+  git -C "$EF/p/acme-api" config user.email t@t; git -C "$EF/p/acme-api" config user.name t
+  : > "$EF/p/acme-api/f"; git -C "$EF/p/acme-api" add f; git -C "$EF/p/acme-api" commit -qm init 2>/dev/null
+  cat > "$EF/bin/claude" <<'STUB'
+#!/bin/sh
+# claude-here asks `claude agents --json` before a resume; that is a probe, not the launch
+[ "${1:-}" = agents ] && { echo '[]'; exit 0; }
+o="$EF_OUT/$CLAUDE_FLEET_SLOT"
+printf '%s' "${CLAUDE_CODE_EFFORT_LEVEL-unset}" > "$o.env"
+for a in "$@"; do printf '%s\n' "$a"; done > "$o.tmp"
+mv "$o.tmp" "$o"
+echo "  ctx:3%  auto mode on"
+exec sleep 60
+STUB
+  chmod +x "$EF/bin/claude"
+  efenv() { env -u TMUX -u TMUX_PANE -u CLAUDE_FLEET_MODEL -u CLAUDE_FLEET_AGENT -u CLAUDE_FLEET_SLOT \
+      -u CLAUDE_FLEET_PROFILE -u CLAUDE_FLEET_SCOPE -u CLAUDE_FLEET_ROOT -u CLAUDE_FLEET_RESUME -u CLAUDE_FLEET_FRESH \
+      -u CLAUDE_FLEET_EFFORT -u CLAUDE_CODE_EFFORT_LEVEL -u CLAUDE_FLEET_SOCK_FORCE -u CLAUDE_FLEET_WORKTREE_DIR \
+      HOME="$EF/home" EF_OUT="$EF/out" CLAUDE_FLEET_SOCK=cf-acme-api CLAUDE_FLEET_DIR="$EFF" CLAUDE_CONFIG_DIR="$EFC" \
+      CLAUDE_FLEET_EXPERIMENTAL_DIR="$EF/xdir" CLAUDE_FLEET_SLOTS="$EF/slots" PATH="$EF/bin:$ROOT/bin:$PATH" "$@"; }
+  # every level the last start of <slot> was handed, in either spelling: "high", "high high", "none"
+  eflv() {
+    local i
+    for i in $(seq 1 100); do [ -f "$EF/out/$1" ] && break; sleep 0.1; done
+    [ -f "$EF/out/$1" ] || { echo "no launch"; return; }
+    awk 'p == "--effort" { l = l " " $0 } /^--effort=/ { l = l " " substr($0, 10) } { p = $0 }
+         END { sub(/^ /, "", l); print (l == "" ? "none" : l) }' "$EF/out/$1"
+  }
+  # efrow <name> <wanted level> <slot>: the level, then what a start must leave alone
+  efrow() {
+    is "$1" "$2" "$(eflv "$3")"
+    is "...and no variable, and the settings as they were" "unset same" \
+       "$(cat "$EF/out/$3.env" 2>/dev/null) $(cmp -s "$EFC/settings.json" "$EF/settings.before" && echo same || echo CHANGED)"
+  }
+  efspawn() { ( cd "$EF/p/acme-api" && efenv "$ROOT/bin/fleet-spawn" "$1" --new "${@:2}" ) > "$EF/spawn.out" 2>&1; EFRC=$?; }
+  # efkill <slot>: gone without a fleet-stop, its markers left where they were
+  efkill() { tmux -L cf-acme-api kill-session -t "=$1" 2>/dev/null; rm -f "${EF:?}/out/${1:?}"; }
+  # efstart <slot> [args for claude]: a NEW tmux session running agent-here, as a wake builds one
+  efstart() {
+    local slot="$1"; shift
+    efkill "$slot"
+    efenv tmux -L cf-acme-api new-session -d -s "$slot" -c "$EF/p/acme-api" \
+      -e CLAUDE_FLEET_SOCK=cf-acme-api -e CLAUDE_FLEET_DIR="$EFF" -e CLAUDE_CONFIG_DIR="$EFC" -e CLAUDE_FLEET_FRESH=1 \
+      "exec agent-here \"$slot\"${*:+ -- $*}" 2>/dev/null
+  }
+  efmaster() { efkill master; efenv "$ROOT/bin/fleet-project" start acme-api >/dev/null 2>&1; }
+  effp() { efenv "$ROOT/bin/fleet-project" "$@" 2>&1; }
+  efpin() { cat "$EFF/cf-acme-api.$1.effort" 2>/dev/null || echo none; }
+  # what a refused spawn of <name> left behind: a worktree, a branch, a session, a marker
+  efleft() {
+    printf '%s %s %s %s' "$([ -e "$EF/p/$1" ] && echo worktree || echo -)" \
+      "$(git -C "$EF/p/acme-api" show-ref -q --verify "refs/heads/$1" && echo branch || echo -)" \
+      "$(tmux -L cf-acme-api has-session -t "=$1" 2>/dev/null && echo session || echo -)" \
+      "$([ -e "$EFF/cf-acme-api.$1.effort" ] && echo marker || echo -)"
+  }
+
+  # ── the session's own ──
+  efspawn plain
+  efrow "a worker with nothing set gets no --effort"            "none" plain
+  efspawn hard --effort high
+  efrow "a worker spawned with --effort high gets it, once"     "high" hard
+  # Its conversation on disk and its record, then the pane gone: what a crash leaves a --reopen.
+  EFID=44444444-3333-4444-5555-666666666666
+  EFPD="$EFC/projects/$(printf '%s' "$EF/p/hard" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$EFPD"
+  printf '{"type":"user","message":{"role":"user","content":"hi"}}\n' > "$EFPD/$EFID.jsonl"
+  jq -nc --arg id "$EFID" --arg d "$EF/p/hard" --arg t "$EFPD/$EFID.jsonl" --argjson ts "$(date +%s)" \
+    '{session_id:$id,slot:"hard",sock:"cf-acme-api",cwd:$d,ts:$ts,status:"ready",transcript:$t}' > "$EFF/$EFID.json"
+  efkill hard
+  efenv "$ROOT/bin/fleet-restart" -s cf-acme-api --reopen hard > "$EF/reopen.out" 2>&1
+  efrow "...and again when it is reopened"                      "high" hard
+  is "...which resumed its own conversation"                    "1" "$(grep -cx -- "$EFID" "$EF/out/hard" 2>/dev/null || true)"
+
+  # ── a caller's own --effort: once, and ours not beside it ──
+  efstart hard --effort low
+  efrow "a caller's own --effort wins over the session's"       "low" hard
+  efstart hard --effort=low
+  efrow "...in the other spelling too"                          "low" hard
+
+  # ── the project's and the profile's ──
+  effp set acme-api effort medium >/dev/null
+  efspawn mid
+  efrow "a project's effort reaches a worker"                   "medium" mid
+  efstart hard
+  efrow "...and a worker's own beats it"                        "high" hard
+  efmaster
+  efrow "a master does not take the project's effort"           "none" master
+  effp set --profile work master-effort low >/dev/null
+  efmaster
+  efrow "a master gets the profile's master-effort"             "low" master
+  is "...and get says it is the profile's"                      "1" "$(grep -cE '^master-effort +low +\(from profile' <<< "$(effp get acme-api)" || true)"
+  effp set acme-api master-effort xhigh >/dev/null
+  efmaster
+  efrow "a project's master-effort wins over the profile's"     "xhigh" master
+  is "...and get shows both, each from the project"             "2" "$(grep -cE '^(effort +medium|master-effort +xhigh) +\(from project' <<< "$(effp get acme-api)" || true)"
+
+  # ── a file that holds no level: passed over with a warning, never handed to claude ──
+  printf 'hgih\n' > "$EFF/cf-acme-api.master-effort"
+  efmaster
+  efrow "a level that is a typo falls back to the next one"     "low" master
+  is "...and says so" "1" \
+     "$( ( . "$ROOT/lib/session-model.sh"; session_effort_resolve "$EFF" cf-acme-api master ) 2>&1 >/dev/null | grep -c '"hgih" is not a thinking level' || true)"
+
+  # ── default takes one away, and the one below counts ──
+  effp set acme-api master-effort xhigh >/dev/null
+  effp set acme-api master-effort default >/dev/null
+  efmaster
+  efrow "default on a project gives a master the profile's back" "low" master
+  effp set acme-api effort default >/dev/null
+  efkill mid; efstart mid
+  efrow "...and a worker nothing"                               "none" mid
+  effp set --profile work master-effort default >/dev/null
+  is "...and the profile's drops the same way"                  "no" "$([ -f "$EFF/master-effort.default" ] && echo yes || echo no)"
+  is "...get then shows neither as set"                         "2" "$(grep -cE '^(master-)?effort +- +\(unset' <<< "$(effp get acme-api)" || true)"
+
+  # ── the pin's life: a rename moves it, a stop clears it, a new worker never inherits one ──
+  efspawn moving --effort xhigh
+  efrow "a second worker on a level of its own"                 "xhigh" moving
+  wait_for 5 "the worker's pane to enter its worktree" \
+    '[ "$(tmux -L cf-acme-api display-message -p -t moving "#{pane_current_path}" 2>/dev/null)" = "$EF/p/moving" ]'
+  efenv "$ROOT/bin/fleet-rename" -s cf-acme-api moving moved > "$EF/rename.out" 2>&1
+  is "a rename takes the level along"                           "none xhigh" "$(efpin moving) $(efpin moved)"
+  efstart moved
+  efrow "...so it starts on it under the new name"              "xhigh" moved
+  before="$(efpin moved)"
+  efenv "$ROOT/bin/fleet-stop" -s cf-acme-api moved > "$EF/stop.out" 2>&1
+  is "a stop clears it"                                         "xhigh gone none" "$before $(tmux -L cf-acme-api has-session -t '=moved' 2>/dev/null && echo up || echo gone) $(efpin moved)"
+  # The marker of a session that ended WITHOUT a clean stop is the one a new worker could take.
+  printf 'high\n' > "$EFF/cf-acme-api.reborn.effort"
+  efspawn reborn
+  efrow "a new worker does not take over what one of its name left" "none" reborn
+  is "...and the leftover is gone, so its restart does not either" "none" "$(efpin reborn)"
+
+  # ── refusals ──
+  efspawn typo --effort hgih
+  is "fleet-spawn refuses a wrong word, naming the levels, and leaves nothing" "1 1 - - - -" \
+     "$EFRC $(grep -c "unknown --effort 'hgih' (known: low medium high xhigh)" "$EF/spawn.out" || true) $(efleft typo)"
+  # Two levels that stand side by side in the list of known ones, as one value.
+  efspawn pair --effort 'high xhigh'
+  is "...and two levels in one value, the same way"             "1 1 - - - -" \
+     "$EFRC $(grep -c "unknown --effort 'high xhigh'" "$EF/spawn.out" || true) $(efleft pair)"
+  efspawn other --agent codex --effort high
+  is "...and a level for another agent, the same way"           "1 1 - - - -" \
+     "$EFRC $(grep -c 'effort is for claude workers, and this one runs codex' "$EF/spawn.out" || true) $(efleft other)"
+  efmcp() {
+    { printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n'
+      printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fleet_spawn","arguments":%s}}\n' "$1"
+      sleep 3
+    } | ( cd "$EF/p/acme-api" && efenv node "$ROOT/mcp/fleet-mcp.mjs" 2>/dev/null ) \
+      | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{d.split("\n").filter(Boolean).forEach(l=>{try{const o=JSON.parse(l);if(o.id===2)process.stdout.write(JSON.stringify(o.result))}catch{}})})'
+  }
+  out="$(efmcp '{"name":"mcp-typo","effort":"hgih","force_new":true}')"
+  is "fleet_spawn refuses a wrong word too, and leaves nothing" "1 - - - -" \
+     "$(grep -c "unknown --effort 'hgih'" <<< "$out" || true) $(efleft mcp-typo)"
+  out="$(efmcp '{"name":"mcp-pair","effort":"high xhigh","force_new":true}')"
+  is "...and two levels in one value"                           "1 - - - -" \
+     "$(grep -c "unknown --effort 'high xhigh'" <<< "$out" || true) $(efleft mcp-pair)"
+  efmcp '{"name":"mcp-hard","effort":"high","force_new":true}' >/dev/null
+  efrow "...and hands a right one on"                           "high" mcp-hard
+  effp set acme-api effort hgih >/dev/null; rc1=$?
+  effp set acme-api master-effort max >/dev/null; rc2=$?
+  effp set --profile work master-effort hgih >/dev/null; rc3=$?
+  effp set --profile work effort high >/dev/null; rc4=$?
+  effp set acme-api effort high --session hard >/dev/null; rc5=$?
+  is "fleet-project refuses a wrong word, a profile's effort and one session's, and writes none" "1 1 1 1 1 0" \
+     "$rc1 $rc2 $rc3 $rc4 $rc5 $(ls "$EFF" | grep -cE '^(cf-acme-api\.(master-)?effort|master-effort\.default)$' || true)"
+  effp set acme-api effort medium >/dev/null
+  effp set acme-api effort 'low medium' >/dev/null; rc1=$?
+  is "...and two levels in one value, keeping the level that was set" "1 medium" \
+     "$rc1 $(cat "$EFF/cf-acme-api.effort" 2>/dev/null || echo none)"
+  tmux -L cf-acme-api kill-server 2>/dev/null
+else
+  skip "a session's own thinking level" "git, tmux, jq or node missing"
+fi
+rm -rf "${EF:?}"
 
 # ── 4c5. fleet-meter --context: did the ceiling move the spend? ───────────────
 # The report the ceiling is judged by. Its corpus is built by hand (test/helpers/
@@ -41552,6 +41858,34 @@ if command -v node >/dev/null 2>&1; then
   rm -rf "${WFC:?}"
 else
   skip "a send with no answer and a failed read" "node missing"
+fi
+
+# ONE LOST READ IS NOT "YOUR COMPUTER ISN'T ANSWERING" (test/helpers/silence-bar-check.mjs, its own server, and a browser
+# for each scenario so that the page is really hidden). A phone coming back from the background has dead connections: its
+# first read fails or never ends, and the next one works. The bar said the computer was asleep, off or offline at the
+# first, and a read that never ended held the list for good. Watched at every change of the page: coming back with one
+# read lost, or hung, or every connection hung, or one more hung at each of eight returns; ten returns in a minute under the server's own limit; a message, an answer
+# and a tap that are out meanwhile; a computer that is really gone, both ways; a device with no network, in both languages.
+# Red on the client before: every row but the sign-in that ran out, which is as it was. That one is for the other direction:
+# an answer that says no is not silence. About a minute, which is the length of the ten returns.
+group "phone client: one lost read is not a computer that is away"
+if command -v node >/dev/null 2>&1; then
+  SBC="$(mktemp -d "$TEST_RUNS.$$.silencebar.XXXXXX")"
+  node "$ROOT/test/helpers/silence-bar-check.mjs" > "$SBC/out" 2> "$SBC/err"
+  sbcrc=$?
+  if grep -q '^#SKIP' "$SBC/out" 2>/dev/null; then
+    skip "one lost read" "no chrome to run the client in"
+  else
+    is "silence-bar-check ran"          "0" "$sbcrc"
+    is "...without complaining"         ""  "$(head -2 "$SBC/err" | tr '\n' ' ' | sed 's/ *$//')"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SBC/out")" -ge 21 ] && echo yes || echo "no: $(wc -l < "$SBC/out") rows")"
+    while IFS=$'\x1f' read -r name want got; do
+      is "$name" "$want" "$got"
+    done < "$SBC/out"
+  fi
+  rm -rf "${SBC:?}"
+else
+  skip "one lost read" "node missing"
 fi
 
 # THE FIRST TWO READS OF A LAUNCH, LATE (test/helpers/mode-late-check.mjs, its own server): is the sign-in the page holds

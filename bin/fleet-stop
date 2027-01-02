@@ -342,6 +342,8 @@ rm -f "$FLEET_DIR/$SOCK.$SESSION.model" "$FLEET_DIR/$SOCK.$SESSION.model-switch"
       "$FLEET_DIR/$SOCK.$SESSION.model-switch.result" "$FLEET_DIR/$SOCK.$SESSION.model-switch.log" \
       "$FLEET_DIR/$SOCK.$SESSION.model-switch.pid" "$FLEET_DIR/$SOCK.$SESSION.settings-before.json" \
       "$FLEET_DIR/$SOCK.$SESSION.settings-backup.json" 2>/dev/null
+# its thinking level (fleet-spawn --effort), for the same reason
+rm -f "${FLEET_DIR:?}/${SOCK:?}.${SESSION:?}.effort" 2>/dev/null
 # its role (fleet-spawn --role, lib/roles.sh): a session that reuses this name was spawned for
 # its own task, and must not read as a stranger's read-only verifier to whoever asks.
 rm -f "$FLEET_DIR/$SOCK.$SESSION.role" 2>/dev/null

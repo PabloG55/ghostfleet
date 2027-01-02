@@ -336,9 +336,9 @@ is('...and nothing ran on the laptop', 0, ranLines(A, /./).length);
 
 // ── a spawn that starts a worker on the peer ─────────────────────────────────────────
 clearRan();
-o = await lapLead.call('fleet_spawn', { project: 'toolbox@vm', name: 'w2', prompt: 'audit the toolbox', why: 'asked from the laptop', kind: 'verify' });
+o = await lapLead.call('fleet_spawn', { project: 'toolbox@vm', name: 'w2', prompt: 'audit the toolbox', why: 'asked from the laptop', effort: 'high', kind: 'verify' });
 is('switch on: a spawn runs on the vm', true, !o.isError && o.text.startsWith('on vm (toolbox@vm):'));
-is('...in toolbox\'s own checkout, with no passkey', 1, ranLines(B, new RegExp(`^fleet-spawn \\[w2\\] \\[--kind\\] \\[verify\\] \\[--prompt\\] \\[audit the toolbox\\] \\[--why\\] \\[asked from the laptop\\] \\{scope=toolbox root=${B.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/toolbox\\}`)).length);
+is('...in toolbox\'s own checkout, with its thinking level and no passkey', 1, ranLines(B, new RegExp(`^fleet-spawn \\[w2\\] \\[--effort\\] \\[high\\] \\[--kind\\] \\[verify\\] \\[--prompt\\] \\[audit the toolbox\\] \\[--why\\] \\[asked from the laptop\\] \\{scope=toolbox root=${B.dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/toolbox\\}`)).length);
 is('...and the worker is up on the vm\'s fleet', true, await waitFor('cf-toolbox', 'worker w2 up on b', 'w2'));
 o = await lapLead.call('fleet_list', { project: 'toolbox@vm' });
 is('...where fleet_list toolbox@vm sees it', true, /session w2/.test(o.text));

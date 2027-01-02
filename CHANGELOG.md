@@ -176,10 +176,29 @@ now, where it said it was not ready and to try again.
 **Saying no is not an error.** A session you told no, or stopped halfway, said "Interrupted" in red. It is
 "Unfinished" now, in grey, and goes on when you write to it.
 
+**One session can think harder than the others.** Claude Code has one thinking level for all your sessions, and
+`/effort high` typed in one changed it for every one of them. Now `fleet-spawn --effort high` starts just that worker on
+high, and it is still on high after a sleep, a restart or a rename. A lead can ask for it too. `fleet-project set
+<project> effort <level>` sets the level for a project's sessions and `master-effort` the one for its master, so a master
+no longer drops to the calm level when it restarts; `fleet-project set --profile <profile> master-effort <level>` does it
+for all masters of a profile at once. The levels are low, medium, high and xhigh, and `default` takes one back. Set none
+and everything starts as before. Your Claude settings are not changed by any of this.
+
+**One lost read no longer says your computer isn't answering.** A phone taken out of a pocket has dead connections, so
+its first question often failed and the next one, a second later, worked. The red bar called the computer asleep, off or
+offline in between. Now the app asks again at once when you come back, without waiting for what was still out, and the
+bar comes only after six seconds with no answer. When it is the phone that has no network, it says that instead, at
+once: "This device has no connection." Nothing you sent is ever sent twice by this.
+
 **A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
 them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
 session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does
 not know is shown as Claude wrote it, and two answers of one question never read the same.
+
+**`fleet-review` records a review when you call it by its name.** `fleet-review round`, `pass`, `stuck` and `status`
+worked only when called by the full path of the file. Called the way everybody calls it, it said that it could not read
+the pull request from GitHub and recorded nothing, so a project with its review gate on could not get a review on
+record. It records now. And when a file of the install is missing it names that file and stops, where it blamed GitHub.
 
 **A request under another sheet no longer takes your answer.** When a session asked for a secret over a permission
 request, a second tap on Decline or Save landed on the Yes underneath, and so did the key 1 while the request was
