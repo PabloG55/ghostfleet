@@ -363,7 +363,10 @@ await shot('phone-393-fresh.png');
 await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await sleep(1000);
 await verified(false);                   // or the lock lets itself in, and the held read lands unwatched
-hold.projects = HOLD_MS;
+// Under the 6 s after which the page says that the computer isn't answering (web/src/phone.jsx SILENT_MS): held for
+// that long, the bar came for the moment before the answer, the sea under it was fitted anew, and a boat had moved
+// 23 px that the line had nothing to do with (6 of 12 runs).
+hold.projects = 5000;
 await evaluate(() => { sessionStorage.clear(); });
 await call('Page.reload', { ignoreCache: false });
 const locked3 = await lockShown();

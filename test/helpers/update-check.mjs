@@ -256,7 +256,8 @@ try {
     }
     let away = null;
     if (done) {
-      await sleep(600);
+      // As long as a read that got no answer takes to be said (6 s), so that a list still failing is seen.
+      await sleep(7000);
       away = await browser.evaluate(() => document.querySelector('.demo-bar.off')?.textContent.trim() || '');
       await shot(`${tag}-done`);
     }

@@ -14,7 +14,7 @@ import * as push from './push.js';
 import { FleetProvider, useFleet } from '../ui/adapter.jsx';
 import { FleetApp } from '../ui/app.jsx';
 import { closeMenu } from '../ui/shell.jsx';
-import { Toasts, usePoll, ago, Btn, toast } from '../ui/ui.jsx';
+import { Toasts, usePoll, pollsRetry, ago, Btn, toast } from '../ui/ui.jsx';
 import { SkelLine } from '../ui/skeleton.jsx';
 import { go } from '../ui/history.js';
 import { useLang } from '../ui/lang.js';
@@ -53,10 +53,52 @@ let linkPlace = !wantPlace && location.hash && location.hash !== '#/' && locatio
 // or a server that stopped answering. THE FLEET STAYS ON SCREEN WHEN IT DOES: the poll keeps the
 // last answer, and the bar says how old it is — the question this app answers is "is anything
 // blocked on me", and the answer from ten minutes ago, dated, is worth more than a blank page.
-function Bar({ error, okAt }) {
+//   ONE LOST READ IS NOT A COMPUTER THAT IS AWAY. A phone coming back from the background has dead
+// connections, so its first read often fails and the next one works, and the bar said "asleep, off or
+// offline" of a computer that was answering. So nothing is said until SILENT_MS after the first
+// question that got no answer, failed or still out (useSilence).
+//   A DEVICE WITH NO NETWORK IS SAID AT ONCE, and as that: the computer has nothing to do with it. But
+// only when a read has failed too. On the computer itself the app works without a network.
+function Bar({ error, silent, okAt }) {
+  const off = navigator.onLine === false && (error || silent);
+  const say = error instanceof api.AuthError ? '' : off ? 'noNetwork' : silent ? 'offline' : '';
+  const [, redraw] = useState(0);
+  // The age goes on while nothing is answered, and then nothing else draws the bar again.
+  useEffect(() => { if (!say) return undefined; const iv = setInterval(() => redraw(n => n + 1), 10000); return () => clearInterval(iv); }, [say]);
   if (api.mode() === 'fixtures') return <div class="demo-bar" role="status">{t('lock.fixturesGate')}</div>;
-  if (!error || error instanceof api.AuthError) return null;
-  return <div class="demo-bar off" role="status">{okAt ? t('phone.offline', { ago: ago((Date.now() - okAt) / 1000) }) : t('phone.offlineNever')}</div>;
+  if (!say) return null;
+  const when = okAt ? { ago: ago((Date.now() - okAt) / 1000) } : null;
+  return <div class="demo-bar off" role="status">{say === 'noNetwork' ? (when ? t('phone.noNetwork', when) : t('phone.noNetworkNever'))
+    : when ? t('phone.offline', when) : t('phone.offlineNever')}</div>;
+}
+
+// A read that got no answer at all. One with a status was answered, and so was a refused sign-in.
+const noAnswer = (e) => !e?.status && !(e instanceof api.AuthError);
+
+// HOW LONG THE COMPUTER HAS SAID NOTHING: true from SILENT_MS after the first question without an
+// answer, until the next answer. A refused sign-in is an answer. Put away, the page forgets the count,
+// so it starts anew with the question asked on coming back; and it starts anew when the device gets its
+// network back, since what failed before that says nothing about the computer.
+const SILENT_MS = 6000;
+function useSilence() {
+  const [silent, setSilent] = useState(false);
+  const [, redraw] = useState(0);
+  const timer = useRef(null);
+  const c = useRef(null);
+  if (!c.current) {
+    const stop = () => { clearTimeout(timer.current); timer.current = null; setSilent(false); };
+    const start = () => { stop(); timer.current = setTimeout(() => setSilent(true), SILENT_MS); };
+    c.current = { stop, start, asked: () => { if (!timer.current && !document.hidden) start(); } };
+  }
+  useEffect(() => {
+    const { stop, start } = c.current;
+    const hide = () => { if (document.hidden) stop(); };
+    const net = () => { if (navigator.onLine !== false && timer.current) { start(); pollsRetry(); } redraw(n => n + 1); };
+    document.addEventListener('visibilitychange', hide);
+    addEventListener('online', net); addEventListener('offline', net);
+    return () => { clearTimeout(timer.current); document.removeEventListener('visibilitychange', hide); removeEventListener('online', net); removeEventListener('offline', net); };
+  }, []);
+  return { silent, asked: c.current.asked, answered: c.current.stop };
 }
 
 // The one-tap offer of notifications (push.js offerWanted says when), on the first page, as it was
@@ -107,11 +149,15 @@ function AsOfLast({ at }) {
 
 function Phone() {
   const fleet = useFleet();
+  const { silent, asked, answered } = useSilence();
   const { data, error } = usePoll(async () => {
-    const d = await fleet.projects();
+    asked();
+    let d;
+    try { d = await fleet.projects(); } catch (e) { if (e instanceof api.AuthError) answered(); throw e; }
+    answered();
     lc.seal(d).catch(() => {});
     return d;
-  }, 5000, []);
+  }, 5000, [], { again: noAnswer });
   const [last, setLast] = useState(null);
   useEffect(() => { let live = true; lc.open().then((x) => { if (live && x) setLast(x); }, () => {}); return () => { live = false; }; }, []);
   const okAt = useRef(0);
@@ -122,7 +168,7 @@ function Phone() {
   const asOf = old ? () => <AsOfLast at={old} /> : undefined;
   return (
     <FleetApp name="ghostfleet" sub={t('lock.tagline')} projects={shown?.projects} hosts={shown?.hosts}
-              frame={{ banner: <><Bar error={error} okAt={okAt.current || old} /><PushOffer /></>,
+              frame={{ banner: <><Bar error={error} silent={silent} okAt={okAt.current || old} /><PushOffer /></>,
                        topEnd: asOf, listNote: asOf }} />
   );
 }

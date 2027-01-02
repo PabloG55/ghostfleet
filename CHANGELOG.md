@@ -157,6 +157,12 @@ now, where it said it was not ready and to try again.
 **Saying no is not an error.** A session you told no, or stopped halfway, said "Interrupted" in red. It is
 "Unfinished" now, in grey, and goes on when you write to it.
 
+**One lost read no longer says your computer isn't answering.** A phone taken out of a pocket has dead connections, so
+its first question often failed and the next one, a second later, worked. The red bar called the computer asleep, off or
+offline in between. Now the app asks again at once when you come back, without waiting for what was still out, and the
+bar comes only after six seconds with no answer. When it is the phone that has no network, it says that instead, at
+once: "This device has no connection." Nothing you sent is ever sent twice by this.
+
 **A Yes that does more says so.** Claude's newer permission question has four answers, and the app showed two of
 them as the same "Yes". One was yes to this command. The other also let Claude stop asking for the rest of the
 session. It now reads "Yes, and let Claude decide by itself from now on in this chat". A yes or a no the app does
