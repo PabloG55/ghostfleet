@@ -20482,6 +20482,10 @@ STUB
   efspawn typo --effort hgih
   is "fleet-spawn refuses a wrong word, naming the levels, and leaves nothing" "1 1 - - - -" \
      "$EFRC $(grep -c "unknown --effort 'hgih' (known: low medium high xhigh)" "$EF/spawn.out" || true) $(efleft typo)"
+  # Two levels that stand side by side in the list of known ones, as one value.
+  efspawn pair --effort 'high xhigh'
+  is "...and two levels in one value, the same way"             "1 1 - - - -" \
+     "$EFRC $(grep -c "unknown --effort 'high xhigh'" "$EF/spawn.out" || true) $(efleft pair)"
   efspawn other --agent codex --effort high
   is "...and a level for another agent, the same way"           "1 1 - - - -" \
      "$EFRC $(grep -c 'effort is for claude workers, and this one runs codex' "$EF/spawn.out" || true) $(efleft other)"
@@ -20495,6 +20499,9 @@ STUB
   out="$(efmcp '{"name":"mcp-typo","effort":"hgih","force_new":true}')"
   is "fleet_spawn refuses a wrong word too, and leaves nothing" "1 - - - -" \
      "$(grep -c "unknown --effort 'hgih'" <<< "$out" || true) $(efleft mcp-typo)"
+  out="$(efmcp '{"name":"mcp-pair","effort":"high xhigh","force_new":true}')"
+  is "...and two levels in one value"                           "1 - - - -" \
+     "$(grep -c "unknown --effort 'high xhigh'" <<< "$out" || true) $(efleft mcp-pair)"
   efmcp '{"name":"mcp-hard","effort":"high","force_new":true}' >/dev/null
   efrow "...and hands a right one on"                           "high" mcp-hard
   effp set acme-api effort hgih >/dev/null; rc1=$?
@@ -20504,6 +20511,10 @@ STUB
   effp set acme-api effort high --session hard >/dev/null; rc5=$?
   is "fleet-project refuses a wrong word, a profile's effort and one session's, and writes none" "1 1 1 1 1 0" \
      "$rc1 $rc2 $rc3 $rc4 $rc5 $(ls "$EFF" | grep -cE '^(cf-acme-api\.(master-)?effort|master-effort\.default)$' || true)"
+  effp set acme-api effort medium >/dev/null
+  effp set acme-api effort 'low medium' >/dev/null; rc1=$?
+  is "...and two levels in one value, keeping the level that was set" "1 medium" \
+     "$rc1 $(cat "$EFF/cf-acme-api.effort" 2>/dev/null || echo none)"
   tmux -L cf-acme-api kill-server 2>/dev/null
 else
   skip "a session's own thinking level" "git, tmux, jq or node missing"

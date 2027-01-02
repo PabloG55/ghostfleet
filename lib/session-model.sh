@@ -70,8 +70,12 @@ SESSION_MODEL_LIB="$(cd "$(dirname "$_sm_src")" && pwd)"
 
 # The levels a session can be given. `max` is left out on purpose.
 EFFORT_LEVELS="low medium high xhigh"
+# One word of the list, whole. Two neighbours ("high xhigh") are a stretch of it too, so a value
+# with a space in it is refused before the list is searched.
 effort_valid() {
-  case " $EFFORT_LEVELS " in *" ${1:-} "*) [ -n "${1:-}" ] ;; *) return 1 ;; esac
+  case "${1:-}" in (''|*[[:space:]]*) return 1 ;; esac
+  case " $EFFORT_LEVELS " in (*" $1 "*) return 0 ;; esac
+  return 1
 }
 
 # _sm_read <file> [<validator> <what it holds>] -> the model (or level) it holds, or nothing. A
