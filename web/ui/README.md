@@ -236,8 +236,9 @@ data replaces it in place. There is one component for it (`skeleton.jsx`); no sc
   time until the fresh read lands; `<AsOf at stale />` is the line that says how old it is.
 - `usePoll` reads nothing while the page is hidden and reads once when it is shown again. A read
   still out from before it was hidden is let go: its answer is dropped and a new one is asked.
-- `{ again: true }` is for the one read a page says "no answer" by: asked at every return, and again
-  at once after a first failure.
+- `{ again: (e) => bool }` is for the one read a page says "no answer" by: asked at every return, and
+  again at once after a first failure. The function says whether an error means no answer; a read that
+  was refused is not asked again.
 
 ## CSS and words
 

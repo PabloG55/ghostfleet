@@ -41403,7 +41403,7 @@ fi
 # for each scenario so that the page is really hidden). A phone coming back from the background has dead connections: its
 # first read fails or never ends, and the next one works. The bar said the computer was asleep, off or offline at the
 # first, and a read that never ended held the list for good. Watched at every change of the page: coming back with one
-# read lost, or hung, or every connection hung; ten returns in a minute under the server's own limit; a message, an answer
+# read lost, or hung, or every connection hung, or one more hung at each of eight returns; ten returns in a minute under the server's own limit; a message, an answer
 # and a tap that are out meanwhile; a computer that is really gone, both ways; a device with no network, in both languages.
 # Red on the client before: every row but the sign-in that ran out, which is as it was. That one is for the other direction:
 # an answer that says no is not silence. About a minute, which is the length of the ten returns.
@@ -41417,7 +41417,7 @@ if command -v node >/dev/null 2>&1; then
   else
     is "silence-bar-check ran"          "0" "$sbcrc"
     is "...without complaining"         ""  "$(head -2 "$SBC/err" | tr '\n' ' ' | sed 's/ *$//')"
-    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SBC/out")" -ge 18 ] && echo yes || echo "no: $(wc -l < "$SBC/out") rows")"
+    is "...and produced its checks"     "yes" "$([ "$(wc -l < "$SBC/out")" -ge 21 ] && echo yes || echo "no: $(wc -l < "$SBC/out") rows")"
     while IFS=$'\x1f' read -r name want got; do
       is "$name" "$want" "$got"
     done < "$SBC/out"

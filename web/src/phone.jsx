@@ -72,6 +72,9 @@ function Bar({ error, silent, okAt }) {
     : when ? t('phone.offline', when) : t('phone.offlineNever')}</div>;
 }
 
+// A read that got no answer at all. One with a status was answered, and so was a refused sign-in.
+const noAnswer = (e) => !e?.status && !(e instanceof api.AuthError);
+
 // HOW LONG THE COMPUTER HAS SAID NOTHING: true from SILENT_MS after the first question without an
 // answer, until the next answer. A refused sign-in is an answer. Put away, the page forgets the count,
 // so it starts anew with the question asked on coming back; and it starts anew when the device gets its
@@ -154,7 +157,7 @@ function Phone() {
     answered();
     lc.seal(d).catch(() => {});
     return d;
-  }, 5000, [], { again: true });
+  }, 5000, [], { again: noAnswer });
   const [last, setLast] = useState(null);
   useEffect(() => { let live = true; lc.open().then((x) => { if (live && x) setLast(x); }, () => {}); return () => { live = false; }; }, []);
   const okAt = useRef(0);
