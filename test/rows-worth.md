@@ -14,6 +14,8 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
 | 4 | Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site | 4.8 | 215 | 0 | 3 places (2 rows and 7 pages fewer) | 15 s to 12 s; three of the six late writes | ~0.45 |
+| 5 | Ghosts: one that dies comes back, and one the owner stopped does not | 4.7 | 246 | 0 | 3 places (7 rows fewer) | a start limit of 3 s where 30 s is waited out; one ghost restarted for a language instead of all | ~1.5 |
+| 6 | Ghosts: a session's request, a link into a project and how many wait reach whoever has projects | 4.5 | 104 | 0 (52 if one diagonal is enough) | 2 places (4 to 12 rows fewer) | none needed: the four combinations side by side | ~2.3 |
 | 7 | a Telegram chat talks to a fleet session, end to end | 3.3 | 229 | 5 | 8 places (about 21 rows and 4 turns fewer) | the slow turn, 4 s | ~0.25 |
 | 8 | messages sent together from Telegram are one turn | 3.1 | 69 | 1 | 4 places (6 rows fewer) | the slow turns, the crash's window, the cap's 40 messages | ~0.6 (~1.0 with a shorter cap) |
 | 9 | fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none | 2.9 | 91 | 0 | 5 places (9 rows fewer) | none; the eleven scenarios three at a time | ~1.5 |
@@ -22,13 +24,11 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | 12 | Ghosts: a browser of its own fills real forms, and says what the page did with it | 2.3 | 83 | 0 | 2 places (5 rows fewer) | none | ~0.1 |
 | 13 | fleet-serve: push tells a phone about the two events, and shuts up otherwise | 2.2 | 63 | 0 | 3 places (3 rows fewer) | ten `sleep 6` to 4 s (3 s at the tightest) | ~0.35 |
 
-Together: about 8.8 of 51.2 minutes.
+Together: about 12.5 of 51.2 minutes.
 
 **Not done yet:**
 2. the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
 3. Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say
-5. Ghosts: one that dies comes back, and one the owner stopped does not
-6. Ghosts: a session's request, a link into a project and how many wait reach whoever has projects
 
 ## 1. the shards are the suite: every group in exactly one
 
@@ -103,11 +103,11 @@ things in a real one against a stand-in site, and most of the minutes are there.
 | a code goes into any field | "a code goes only into a field that reads as one..." alone |
 | a press is not watched past its answer | "a write 2 s and 3 s after the press...", its two followers, "one address for everything...", "(a) ... 1.5 s after the press" |
 | a page's own writes are not known | **nothing.** "a page that keeps itself alive every 3 s..." and "...the same keep-alive every 1 s..." stay green |
-| a page too busy to send counts as quiet | **nothing.** "...and a page busy for 1.5 s before it POSTs..." stays green: the watch after the answer catches it |
+| a page too busy to send counts as quiet | **nothing.** "...and a page busy for 1.5 s before it POSTs..." stays green: probably caught by the watch after the answer, which was not broken in that run |
 
 (The code breaks shared a run with others; what is listed beside each is what its own code can reach.)
 
-**Not asked: 108 of the 162 rows stayed green**, nearly all because nothing near them was broken: 31 rows about what a
+**Not asked: 99 of the 162 rows stayed green**, nearly all because nothing near them was broken: 31 rows about what a
 ghost's shell and file tools may read ("`.browser` is refused..." to "...while what is not in it reads as before"),
 the addresses of this computer, the audit, `sms-mac`. They guard **a sign-in that leaks**, run without a browser in a
 few seconds, and are not proposed.
@@ -136,6 +136,110 @@ page, and the code has a second net under it.
 | a write 2 s and 3 s after the press, three pages each | 18 | the 3 s ones ask the same as the 2 s ones (red together, one row): three pages fewer, **-11** |
 | 1.1 s three times: a whole second has to pass | 3 | no |
 | `pause(300)`, about forty, after a press before what the site received is counted | 12 | no: each proves a NOT |
+
+## 5. Ghosts: one that dies comes back, and one the owner stopped does not
+
+246 rows, 205 s here. One scene after another with real sessions, a stand-in agent and the keeper's clock moved by
+hand, so the backoffs (5 s, 30 s, 2 minutes) are *not* waited for. Most rows read what a scene left.
+
+| Break | Went red |
+|---|---|
+| an owner's stop is not read | its four rows, the owner's Start (2), and five further on that find a stopped ghost up |
+| it never gives up | the ten rows of the fourth death |
+| a restart does not back off | the helper ended at its first scenes: what it says is red, the rest not reached |
+| a sign-in asked for at a restart counts as a strike | 20 rows: the three sign-in scenes (a sign-in screen, the first-run picker, a ready prompt), each with the same five |
+| a held pane that asks for a sign-in is not read | "...its held pane is kept, and nothing was started" alone |
+| memory is not asked | "with memory full a dead ghost is not restarted" and three after it |
+| signed in again is not read | 30 rows: every ghost that should come back does not |
+| the shell's job notice is kept | "...and not the shell's notice...", "...with the last lines the agent said...", and of the five notices **only "(a bare notice)"** |
+| a ghost found signed out / on a question is not read | "a ghost found running signed out..." (and the sheet's four) / "a ghost found standing on one..." |
+| a question at a restart is a strike | "gone with its machine while it waits..." and "...nor to one the keeper made..." |
+| one idle look is enough to restart | "its turn over, one idle look is not enough..." and "...the next one restarts it" |
+| a guess of the language moves a choice, or another guess | its two rows, and "the same language chosen after it was guessed..." |
+| a ghost on old words about paying is not rewritten | "a ghost whose block leaves out that what pays is asked...", "...once it is idle" |
+**Stayed green on its own break:** "the crashed card keeps the agent's lines and drops the shell's job notice" for Linux
+SIGTERM and SIGKILL and macOS SIGTERM and SIGKILL. Their lines also hold the start
+command, and a second rule drops every line with that.
+
+**Rows to take out:** none. What the group guards is **a lost message** (a ghost that is down answers nobody), a ghost
+started that its owner stopped, and **a sign-in**.
+
+**Rows to put together** (no time in it)
+- the four platform notices into two: "(Linux)" and "(macOS)", each with both signals. They are four strings given to
+  one function and never went red. "(a bare notice)" stays. 2 rows fewer.
+- in the first-run picker's scene and in the ready prompt's: "...the roster says it needs a sign-in" + "...and
+  fleet-serve says so once". Red together in both, and with the same two of the sign-in screen's scene, which stay
+  apart. 2 rows fewer. Guards **a sign-in** (the owner is told); the joined row holds both.
+- "...no strike, no crash" / "...still no strike" / "...it is up, and not counted" into the first row of their scene:
+  red together on the strike break. 3 rows fewer.
+
+**Waits**
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| "a Claude still drawing at the deadline is said as slow, twice": the start of the pane waits out its 30 s for a prompt, before the 3 s the row is about | 34 | yes: the case before it sets that start limit to 3 s, this one does not. **-28** in a copy of the test: 34.6 s became 6.6, every row green |
+| "...once it is idle" after a change of language, five times: **every** ghost that is up is restarted, one a look, and the row is about one of them | 52 (8 to 12 each; the eight others take about 1) | the others can be stopped first. **-33** in a copy that stops all but two of them first: 52 s became 19, every row green |
+| "a cold Claude, blank for 6 s and its link 7 s behind": both limits are the stand-in's | 14 | 4 s and 4 s are past the 3 s and the old five looks are gone: **-5** |
+| `crash()`: 1.2 s before an agent is killed, four times | 5 | until its start is written, which the stand-in does: about **-3** |
+| `settle` 1.7 s, for an account's answer to be old | 7 | no: the age is the program's |
+| "the sign-in's own pane..." until 7 s have gone | 7 | no: the limit is what it asks; 4 s would do: **-3** |
+
+## 6. Ghosts: a session's request, a link into a project and how many wait reach whoever has projects
+
+104 rows, 270 s here: 22 to 28 rows at each of two widths in each of two languages (the slow three in English only).
+Every combination opens the client some thirty times; the rows cost what their page costs.
+
+| Break | Went red |
+|---|---|
+| another request opens by itself once one was answered | "...answered, the next request of another session does not open by itself", both widths (English only) |
+| an address is read late | "...and an address of another ghost's session goes to that ghost", all four |
+| a ghost's own session opens the dialog | "...and a ghost's own is its chat, with no dialog", all four |
+| a request that is gone is waited for | "...a push for a request that is already gone leaves nothing", both widths |
+| a ghost's own requests are counted | "the row to the projects says how many of their sessions wait...", all four |
+| the dialog is shown on a guess | "before the server has said which app it is...", all four |
+| the dialog listens only after the paint | "...and in the moment they can first be shown", all four |
+| the button does not keep the choice | "...the link pressed again asks again, and its button opens that session...", all four |
+| a tap before it is known goes Home | "...before the projects have been read", "...and before the server has said which app it is", "...which is the whole app after all": together, all four |
+| it is told to whoever has only ghosts | "whoever has only ghosts sees none of it", all four |
+| staying is kept as a choice | "...staying: Ghosts, and nothing chosen", all four |
+| the Spanish words of the row are too long | "the row to the projects...", **Spanish only**, both widths |
+| the dialog is no sheet on a phone | "a link to a session: Ghosts, and a dialog...", **390 only**, both languages |
+| the page is not kept under the dialog | "...the app redrawn between an address and the news of it" (both widths), "...in the middle of a ghost's chat: over it, and staying..." (all four) |
+
+Of fourteen breaks none went red in only one of the four combinations: **a fault of the width was seen in both languages,
+a fault of the words at both widths.**
+
+**Stayed green:** "a push that opens the queue" and "...the first page", "a request's name, pressed in Ghosts",
+"...and it does not come back by itself, loaded again", "a notification tapped with the menu open" and the like: **not
+asked**. Two breaks meant for the first rows (the dialog never drawn) made every wait run to its end and the run was
+stopped after nine minutes, so they say nothing.
+
+**What I would do: the four combinations side by side, no row out.** They share nothing but the browser, and the helper
+already takes `--only 390-en`. Tried here, three at once and the last (1280 in English) again alone after this machine ran
+out of memory, every row green: 47, 53, 97 and 85 s, so the whole would last
+about 100 s instead of 270. On a Mac with fewer cores perhaps half instead of a third: about **-2.3 min**.
+
+**Rows to take out:** none needed for that. If less is wanted still: one diagonal (390 in Spanish, the narrow page with
+the longer words, and 1280 in English) saw every one of the fourteen breaks. 52 rows fewer. What would no longer be
+seen: words too long only at 1280, or English too long at 390. Guards **a tap by accident** (a chat left for a page
+nobody asked for), which the two that stay still ask.
+
+**Rows to put together**
+- "...before the projects have been read...", "...and before the server has said which app it is" and "...which is the
+  whole app after all: its Home...": red together in all four.
+- "a push that opens the queue" and "a push that opens the first page": the same press with two addresses, never red
+  apart (and not asked by a break of their own). Guards a lost message; about **-3 s** a combination.
+
+**Waits** (English only, once at each width; twice in a run). Side by side, they are what the longest combination lasts
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| `sleep 17000`: the wait for a request that is gone has ended (its limit is 15 s) | 34 | no: proves a NOT. With the limit settable it would be 3 s: a change to the program. Once, at one width, is enough: **-17** |
+| `sleep 5500` after it: nothing opens | 11 | no, a NOT, one round of the list (5 s). Once: **-5.5** |
+| `sleep 5500`: the next request does not open | 11 | the same: **-5.5** |
+| `sleep 2500` before the request is there | 5 | no, a NOT. Once: **-2.5** |
+| news held back 5.5 s | 11 | no: a round of the list has to fall in it. Once: **-5.5** |
+| `sleep 1500` (x2) and 1200 (x2) at the end of each combination | 22 | no, NOTs, go with the combinations |
 
 ## 7. a Telegram chat talks to a fleet session, end to end
 
