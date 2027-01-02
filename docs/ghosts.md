@@ -472,7 +472,7 @@ off with it: the next time that one is turned on, this one starts off.
 | With Skip permissions on | |
 |---|---|
 | Goes through, and is audited | a press on the screen that issues, authorizes, sends, submits, deletes, voids or cannot be checked first; in the ghost's own browser, a new site, a press that submits, sends, deletes or issues, a control with no name, and a sign-in's first submit; a script the guard cannot read, handed to a script host |
-| Still asks | anything that pays: a button that does, on the screen or in a browser, one that only says Confirm where its window shows a sum and a word of money leaving, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
+| Still asks | anything that pays: a button that does, on the screen or in a browser, one that only says Confirm where its window shows a sum, or Continue where it also has a word of money leaving, and a request or an app tool that does; taking the person's real mouse and keyboard; a search that would read the browsers' sign-ins; a browser's debugging port; the owner's own rules |
 | Still refused | passwords, a password manager's window, the guard's own files, the ghost's own settings, its own click scripts |
 
 Each one that goes through is an audit row of its own, `ghost_skip_ran`, "went through under Skip
@@ -753,23 +753,27 @@ session, Exchange rate, Recargar página. Neither is a tab or a field, which spe
 
 **A button that only finishes something is judged by what its window shows.** A bank's flow is often Continue, a page with the
 sum, then Confirm. So Confirm, Continue, Accept, Approve, Authorize, Submit, Send, OK, Yes, Next, Confirmar, Aceptar, Aprobar,
-Autorizar, Sí, Siguiente and the like, alone or with a little word beside them ("Confirm now"), wait for you as Pay does, Once
-or No and whatever the switches, when two things are there together: an amount with its currency, and a word that says money
-leaves or is paid. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
+Autorizar, Sí, Siguiente, Agree, Proceed, Process, Sign, Verify, Acepto, De acuerdo, Procesar, Firmar, "Slide to confirm" and the
+like, alone or with a little word beside them ("Confirm now", "Agree & Continue"), wait for you as Pay does, Once or No and
+whatever the switches, when two things are there together: an amount with its currency, and a word that says money leaves or is
+paid. **For Confirm, Approve, Authorize and Submit, and Confirmar, Aprobar and Autorizar, the amount is enough**, since a page
+can say "From: Checking", "To: Ana Perez" and $250.00 and no such word. Done, Listo, Apply, Save and Go ahead never wait for it. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
 So is what a page says where money leaves and no button is held for: "You send", "Review and send", Recipient, "Your card will
-be charged", "Cuenta destino", "Se debitará", Comisión, or Send or Enviar as a heading by itself. "We send you a code" is none.
+be charged", "Cuenta destino", "Se debitará", Comisión, or Send or Enviar as a heading by itself, and Amount,
+Monto, Importe or Valor as a label. "We send you a code" is none.
 The question names the button, the window and the amount, and your yes is for that amount in that window:
 Confirm with $20.00 on it is not Confirm with $900.00.
 
 - **Where it looks** is the dialog the button is in; with none, the whole page; with no page, the window. A footer or a card
-  around the button changes nothing. Only a notice about something else is looked at by itself: a group that speaks of cookies,
-  consent, privacy, notifications or a newsletter, shows no amount, and is answered with Accept, Agree, OK, Yes, Continue,
-  Aceptar or Sí. So Accept on a cookie notice is not judged by the prices of the shop behind it, and goes through. Confirm,
-  Approve, Authorize and Submit there are judged by the page.
-- **Next, Siguiente and Continue** are not held for what another button or link is called, so Next on a page of results with
-  prices and Buy goes through. Confirm, Accept and OK on that page wait.
-- **What goes through as before**: Continue in an installer, OK beside a price with no such word, and Confirm beside such a
-  word with no amount.
+  around the button changes nothing, and neither does a line beside it such as "By continuing you accept our Privacy Policy".
+- **What another button or link is called** ("Buy" beside each price) is such a word too, but not for Next, Siguiente and
+  Continue, so Next on a page of results goes through. Nor is it for Accept, Aceptar, Agree, OK, Yes, Sí or Continue in a
+  box that speaks of cookies and shows no amount, so Accept on a cookie notice in a shop goes through. What the page itself
+  says counts for these too. Confirm, and Accept and OK outside such a notice, wait on a page of prices with Buy.
+- **What goes through as before**: Continue in an installer, OK beside a price with no such word, and Confirm where no
+  amount is shown.
+- **What asks once too often, and is meant to**: Submit on a contact or review form beside a price, Enviar in a chat that
+  talks of a payment with an amount, and Accept on a cookie notice where the page's own text speaks of paying.
 - **When the window cannot be read**, or the button is no longer in it, the press waits and the question says so. That is
   the case of an app that draws its own text: its buttons have names, and the sum beside them has none. A very long window is
   read up to a limit, further when the button was not in the first part, and what was read decides.
