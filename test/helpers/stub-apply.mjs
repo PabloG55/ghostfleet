@@ -96,7 +96,7 @@ const hard = (alt) => page('Hard fields', `<style>.pick{border:1px solid #999;pa
     #bar{position:fixed;left:0;right:0;bottom:0;height:90px;background:#eee;padding:12px}</style>
   <h1>Hard fields</h1><form id="f" method="post" action="/hard">
   <p id="country-l">Country</p><div id="country" class="pick" role="combobox" tabindex="0" aria-labelledby="country-l" aria-haspopup="listbox" aria-expanded="false">Choose one</div><div id="country-at"></div>
-  <p id="plan-l">Plan</p><button type="button" id="plan" class="pick" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="plan-l plan">Choose a plan</button>
+  <p id="plan-l">Plan</p><button type="button" id="plan" class="pick" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="plan-l plan">Choose one</button>
   ${select('state', 'State')}
   <label>City <input id="city" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"></label><div id="city-at"></div>
   <label>Trade <input id="trade" autocomplete="off"></label><div id="trade-at"></div>

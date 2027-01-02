@@ -50040,7 +50040,7 @@ fi
 # Words that say money leaves, an amount with no currency and a body nobody can read are 3 of them, red with only those missing.
 # A press on "Confirm $20" whose page sends a token alone is 2 more, red with that missing; a priced link opened is not.
 # A name read to its end, and a link to an empty address, in the real browser: 2 rows, one with the switch off, and the words there 1 more.
-# 108 rows with no browser here (the engine's are one skip), 172 with.
+# 108 rows with no browser here (the engine's are one skip), 175 with.
 group "Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site"
 if command -v node >/dev/null 2>&1; then
   GBG="$(mktemp -d "$TEST_RUNS.$$.gbg.XXXXXX")"
