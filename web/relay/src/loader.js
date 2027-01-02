@@ -114,6 +114,7 @@ export const LIMITS = Object.freeze({
   handle: 100000,                // an assertion made for a request, before its challenge lapses
   late: 25000,                   // the frame owes its first word, or an answer, for this long: the page says so (mount)
   alive: 60000,                  // a load of the frame unanswered for this long was a navigation (mount)
+  last: 5000,                    // a frame taken down is listened to for this long, for a lock (mount, close)
 });
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 // What the frame may not say for itself. The machine sets host, origin and authorization anyway
@@ -194,7 +195,18 @@ export function mount(host, { text, m, tun, boot = {}, ui = {}, onGone, onLate, 
     asked.clear();
     if (saving) save(true);
     link.close();
-    try { port.close(); } catch {}
+    // A LOCK ON ITS WAY IS STILL A LOCK. Closing the port throws away what the frame has said and this page
+    // has not got to yet. A lock tapped just as the last try to connect again fails would go with it: the phone
+    // keeps the sign-in, and Try again opens the machine with no Face ID. So the port stays a moment longer
+    // and hears that one word. It can only take a sign-in away: nothing else is heard, nothing is answered,
+    // and the frame is gone, so nothing new is said.
+    //   HEARD LATE, IT MAY TAKE A NEWER SIGN-IN: the person tapped Try again and gave Face ID within those seconds.
+    // That is the safe side, and it stays so. The machine they opened stays open (app.js lock acts on the stored
+    // sign-in, and on a connection only while it is this frame's), and Face ID is asked for once more at the next
+    // connection. It cannot go round: a lock heard here opens nothing and says nothing to any frame, the next
+    // frame has a port of its own, and this one says no more.
+    port.onmessage = (e) => { if (e.data?.t === 'lock') ui.lock?.(); };
+    setTimeout(() => { try { port.close(); } catch {} }, LIMITS.last);
     frame.remove();
     if (why !== 'closed') onGone?.(why);
   };
