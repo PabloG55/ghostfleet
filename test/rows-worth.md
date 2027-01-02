@@ -13,6 +13,7 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | # | Group | Min | Rows | Rows to take out | Rows to put together | Waits to shorten | Saves (min) |
 |---|---|---|---|---|---|---|---|
 | 1 | the shards are the suite: every group in exactly one | 5.9 | 45 | 1 | 2 places (3 rows fewer) | none; 12 verdict rows asked of a small root instead of the real file | ~5 |
+| 4 | Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site | 4.8 | 215 | 0 | 3 places (2 rows and 7 pages fewer) | 15 s to 12 s; three of the six late writes | ~0.45 |
 | 7 | a Telegram chat talks to a fleet session, end to end | 3.3 | 229 | 5 | 8 places (about 21 rows and 4 turns fewer) | the slow turn, 4 s | ~0.25 |
 | 8 | messages sent together from Telegram are one turn | 3.1 | 69 | 1 | 4 places (6 rows fewer) | the slow turns, the crash's window, the cap's 40 messages | ~0.6 (~1.0 with a shorter cap) |
 | 9 | fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none | 2.9 | 91 | 0 | 5 places (9 rows fewer) | none; the eleven scenarios three at a time | ~1.5 |
@@ -21,12 +22,11 @@ not how long a Mac takes. A *minute saved* is an estimate from those shares.
 | 12 | Ghosts: a browser of its own fills real forms, and says what the page did with it | 2.3 | 83 | 0 | 2 places (5 rows fewer) | none | ~0.1 |
 | 13 | fleet-serve: push tells a phone about the two events, and shuts up otherwise | 2.2 | 63 | 0 | 3 places (3 rows fewer) | ten `sleep 6` to 4 s (3 s at the tightest) | ~0.35 |
 
-Together: about 8.3 of 51.2 minutes.
+Together: about 8.8 of 51.2 minutes.
 
 **Not done yet:**
 2. the phone's bootstrap: pairing, passkeys, the frame and §11, in a real browser
 3. Ghosts: the screen, fleet-ghost and the fleet_ghost tool are one path, and which app opens is the server's to say
-4. Ghosts: the browser's guard holds what submits, sends, pays or deletes, per site, and never types a password into another site
 5. Ghosts: one that dies comes back, and one the owner stopped does not
 6. Ghosts: a session's request, a link into a project and how many wait reach whoever has projects
 
@@ -82,6 +82,60 @@ file. They guard **the merge gate**, so all of them stay, with the breaks above 
 
 **Waits:** none. **Not asked (7 rows):** the two about the package cache, which read the workflow's text; "one
 shard is the whole suite"; "--shard refuses a slice past the end" and "...what is not i/N"; "a named group still runs"; "...and so does a shard".
+
+## 4. Ghosts: the browser's guard holds what submits, sends, pays or deletes
+
+162 rows on Linux (the 215 of the list counts the Mac's), 291 s here. The first 108 need no browser; the other 54 press
+things in a real one against a stand-in site, and most of the minutes are there.
+
+| Break | Went red |
+|---|---|
+| a write sent after a press is not a submit | 26 rows: every held write of the real browser, and the first unit row of it |
+| sending a POST form is not a submit | 24 rows: the submits, the sign-ins' "held" rows, Always, a yes across two pages |
+| a password goes into any site | "a password goes only into its own site...", "...and with every switch off...", "a password into another site is refused, not held": together |
+| paying can have an Always | "an Always for paying on that site is not read..." alone |
+| a form that was typed into is still a sign-in | "(i) a form that was typed into...", "(i) the sign-in's own form...", "(i) an email change...", "(i) the real login with the username typed" |
+| a password's grant is never spent | "a second submit after the first...", "another form on the page is held...", "(ii) the second sign-in..." |
+| any page is the learned login page | the three "(ii) ... another path" rows, and two of the real sign-ins |
+| the button that Enter presses is not read | "Enter in a field is judged by the button it presses..." and "Enter in "Card"...": together (without and with a browser) |
+| five minutes are not a limit | "(3) a fresh code after...", "a sign-in's submit more than 5 minutes after...", "the engine's own press..." |
+| a code needs no password step | "(3) a code submit with no password step...", "a second submit after the code is held...", and two that follow |
+| a code goes into any field | "a code goes only into a field that reads as one..." alone |
+| a press is not watched past its answer | "a write 2 s and 3 s after the press...", its two followers, "one address for everything...", "(a) ... 1.5 s after the press" |
+| a page's own writes are not known | **nothing.** "a page that keeps itself alive every 3 s..." and "...the same keep-alive every 1 s..." stay green |
+| a page too busy to send counts as quiet | **nothing.** "...and a page busy for 1.5 s before it POSTs..." stays green: the watch after the answer catches it |
+
+(The code breaks shared a run with others; what is listed beside each is what its own code can reach.)
+
+**Not asked: 108 of the 162 rows stayed green**, nearly all because nothing near them was broken: 31 rows about what a
+ghost's shell and file tools may read ("`.browser` is refused..." to "...while what is not in it reads as before"),
+the addresses of this computer, the audit, `sms-mac`. They guard **a sign-in that leaks**, run without a browser in a
+few seconds, and are not proposed.
+
+**Rows to take out:** none. Every row guards **money**, **a sign-in**, **a password that leaks** or **a tap by
+accident**. The three that stayed green on their own break are not proposed either: each is the only row with that
+page, and the code has a second net under it.
+
+**Rows to put together**
+- "a password into another site is refused, not held" (by the server) + "...and with every switch off, a password into
+  another site is still refused" (the same call by the guard): always red together. Guards **a password that leaks**.
+- "...and the same submit is not held there any more, and is still held on another site" into "Always adds one allow:
+  submit, on that site": the same hold, red together on the one break that reached them.
+- the nine ways a page can send and be gone: 18 pages, each opened, pressed, left and asked about. On the break all
+  nine went red together, and only "(a) ... 1.5 s after the press" also on another. Each way is a road of its own in
+  Chrome, so the ways stay; but fetch, beacon and fetchLater are asked in up to all three for one way. Asking each
+  of the three kinds on two ways (7 pages fewer) is about **-15 s**. Guards **money** (a payment sent as a window
+  closes). This is the weakest proposal here: no break told the kinds apart.
+
+**Waits** (all in the real-browser half)
+
+| Wait | Seconds | Would the event do? |
+|---|---|---|
+| "a write 15 s after the press is past the watch": until it arrives | 15 | the watch is 10 s: 12 s is past it. **-3**. It proves a limit that is known and accepted |
+| "a page that keeps itself alive...", two times 10.5 s, and 2.5 before the second | 24 | no: nobody is asked in the ten seconds after. Both pages could be watched in the same ten seconds only with two browsers |
+| a write 2 s and 3 s after the press, three pages each | 18 | the 3 s ones ask the same as the 2 s ones (red together, one row): three pages fewer, **-11** |
+| 1.1 s three times: a whole second has to pass | 3 | no |
+| `pause(300)`, about forty, after a press before what the site received is counted | 12 | no: each proves a NOT |
 
 ## 7. a Telegram chat talks to a fleet session, end to end
 
