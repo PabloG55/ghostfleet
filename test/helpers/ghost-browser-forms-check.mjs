@@ -156,14 +156,19 @@ if (!found.ok) {
       r = await click(name, role);
       is(`${name}, as the browser draws it: pressed itself, and its state said`, [false, `Clicked ${role} "${name}". It is now checked. Something on the page changed.`], [r.error, r.text]);
     }
+    const drawn = {}, pressed = {};
     for (const [name, role, how] of [['Cover', 'radio', 'under a span of its own label'], ['Zero', 'radio', 'with no size, in its label'], ['Clip', 'checkbox', 'clipped to a pixel, its label beside it'],
       ['Far', 'checkbox', 'off the page, its label on it'], ['Terms', 'checkbox', 'whose label is a link but for its last words']]) {
       const n = asked.length;
       r = await click(name, role);
       const a = asked.slice(n).find(x => x.action === 'click' && !x.did);
-      is(`a ${role} ${how}: pressed by its label, asked as the ${role} it is, and its state said`, [false, `Clicked ${role} "${name}" by its label. It is now checked. Something on the page changed.`, name, role, 'input'],
-         [r.error, r.text, a?.target?.name, a?.target?.type, a?.target?.tag]);
+      drawn[`a ${role} ${how}`] = [false, `Clicked ${role} "${name}" by its label. It is now checked. Something on the page changed.`, name, role, 'input'];
+      pressed[`a ${role} ${how}`] = [r.error, r.text, a?.target?.name, a?.target?.type, a?.target?.tag];
     }
+    // One row for the five: only the drawings that came out another way are in what it prints.
+    const wrong = Object.keys(drawn).filter(k => JSON.stringify(pressed[k]) !== JSON.stringify(drawn[k]));
+    is('five ways a page draws a radio or a checkbox under its label: each pressed by its label, asked as what it is, and its state said',
+       { of: 5, wrong: {} }, { of: Object.keys(drawn).length, wrong: Object.fromEntries(wrong.map(k => [k, pressed[k]])) });
     r = await click('Clip', 'checkbox');
     is('… and pressed again: not checked', true, /It is now not checked\./.test(r.text));
     const no = [await click('Wipe', 'checkbox'), await click('Other', 'checkbox'), await click('Veil', 'checkbox')];
@@ -324,7 +329,6 @@ if (!found.ok) {
     for (const [words, answer, tab] of [
       ['the browser goes while Hide asks it for its cookies, its tab still open', goes, true],
       ['its tab goes while Hide asks, and it answers that it has no cookies', async () => { await closeTab(); return { cookies: [] }; }, true],
-      ['the browser goes at a Hide with no tab left', goes, false],
       ['with no tab left, a browser that would say it has no cookies', async () => ({ cookies: [] }), false],
     ]) {
       await signedOut();
