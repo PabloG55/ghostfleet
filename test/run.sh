@@ -1311,6 +1311,21 @@ ROWS
         /^      contents: read$/ { code = 1 }
         /^      pull-requests: read$/ { pulls = 1 }
         END { out() }' "$ROOT/.github/workflows/test.yml" | LC_ALL=C sort | paste -sd' ' -)"
+  # Who shares a line, asked of the workflow's own expression with two runs of each kind. GitHub keeps
+  # one waiting run per line and cancels the one before it, so a line two pull requests shared would
+  # cancel the run one of them is merged by, and no line for staging is a whole suite per merge.
+  is "staging's pushes share one line, a pull request's run and main's never do, and a run that goes is let end" \
+     "staging:one main:each pull_request:each running:ends" \
+     "$(node -e '
+        const yml = require("fs").readFileSync(process.argv[1], "utf8");
+        const at = /^concurrency:\n  group: \$\{\{ (.+) \}\}\n  cancel-in-progress: (\S+)$/m.exec(yml);
+        if (!at) { console.log("no line is named"); process.exit(0); }
+        const line = new Function("github", "format", "return " + at[1]);
+        const of = (event_name, ref, run_id) => line({ event_name, ref, run_id, workflow: "test" }, (f, ...a) => f.replace(/\{(\d)\}/g, (_, i) => a[i]));
+        const two = (event, a, b = a) => (of(event, a, 1) === of(event, b, 2) ? "one" : "each");
+        console.log(["staging:" + two("push", "refs/heads/staging"), "main:" + two("push", "refs/heads/main"),
+          "pull_request:" + two("pull_request", "refs/pull/7/merge"), "running:" + (at[2] === "false" ? "ends" : "cancelled")].join(" "));
+      ' "$ROOT/.github/workflows/test.yml")"
   rm -rf "${PF:?}" "$PF.out" "$PF.err"
 else
   skip "a push of files that have passed" "node or git missing"
