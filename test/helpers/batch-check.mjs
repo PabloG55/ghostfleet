@@ -2,6 +2,8 @@
 // (test/helpers/batch-gh.mjs says how that one answers). Rows: name<US>want<US>got.
 //
 //     node test/helpers/batch-check.mjs [<root>] [<scenario> …]     no scenario: all of them
+//     node test/helpers/batch-check.mjs <root> --three <scenario> …  each in a process of its own, three
+//                                                                    at a time, told in the order named
 //
 // Each scenario is a world of its own: a bare origin, a checkout, a fleet dir, a HOME, and pull
 // requests that are real branches. What is asserted is what is left on the "remote" and what `gh`
@@ -11,14 +13,36 @@ import { reapTmux, rmDir } from './reap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(process.argv[2] || new URL('../..', import.meta.url).pathname);
-const picked = process.argv.slice(3);
+const three = process.argv[3] === '--three';
+const picked = process.argv.slice(three ? 4 : 3);
 const flat = (s) => String(s).replace(/\n/g, '⏎');
 const row = (name, want, got) => console.log(`${name}\x1f${flat(want)}\x1f${flat(got)}`);
 const says = (name, text, ...parts) => row(name, 'yes', parts.every(p => text.includes(p)) ? 'yes' : `no: ${text.trim()}`);
+// Several things read from one answer, in one row: `<which>: <value>` each, so a red one names its half.
+const joined = (name, ...parts) => row(name, parts.map(([l, w]) => `${l}: ${w}`).join('; '), parts.map(([l, , g]) => `${l}: ${g}`).join('; '));
+const has = (text, ...parts) => (parts.every(p => text.includes(p)) ? 'yes' : `no: ${text.trim()}`);
 const silent = (name, text, ...parts) => row(name, 'yes', parts.some(p => text.includes(p)) ? `no: ${text.trim()}` : 'yes');
+
+// The scenarios share nothing, and nearly all their time is git and node being started.
+if (three) {
+  const said = new Map(), queue = [...picked];
+  const one = (name) => new Promise((done) => {
+    const c = spawn(process.execPath, [fileURLToPath(import.meta.url), root, name], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    c.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+    c.on('close', (rc, sig) => {
+      if (rc !== 0 || !out) { out += `scenario ${name} ran to its end\x1fyes\x1fno: it ended with ${sig || rc}, ${out ? 'after some rows' : 'and no row'}\n`; process.exitCode = 1; }
+      said.set(name, out); done();
+    });
+  });
+  await Promise.all([1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); }));
+  for (const name of picked) process.stdout.write(said.get(name));
+  await new Promise((done) => process.stdout.write('', done));
+  process.exit();
+}
 
 for (const k of Object.keys(process.env)) if (/^(CLAUDE|GHOSTFLEET_|XDG_|TMUX|FLEET_)/.test(k)) delete process.env[k];
 const REPO = 'acme/acme-api';
@@ -663,8 +687,8 @@ const scenarios = {
     const e = m.run([11, 12, '--go', '--admin']);
     row('--admin is not for --go, which merges nothing', '2|', `${e.rc}|${m.branches()}`);
     const g = m.go(11, 12), s = m.run(['step', g.id]);
-    row('a PR GitHub would block stops the merge before the first one, not halfway', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`);
-    says('...naming it and the way on', s.all, '#12 (BLOCKED)', `fleet-batch step ${g.id} --admin`);
+    joined('a PR GitHub would block stops the merge before the first one, not halfway, naming it and the way on',
+      ['stopped', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`], ['said', 'yes', has(s.all, '#12 (BLOCKED)', `fleet-batch step ${g.id} --admin`)]);
     write(`${m.w}/holds.json`, JSON.stringify({ holds: [{ repo: REPO, pr: 12, words: 'after the demo' }] }));
     row('--admin lifts no check of ours: a hold still refuses', `1|${NOTHING}`, `${m.run(['step', g.id, '--admin']).rc}|${nothing(m)}`);
     fs.rmSync(`${m.w}/holds.json`);
@@ -745,11 +769,12 @@ const scenarios = {
     const g = m.go(11, 12, 13);
     set(m, 12, red);
     let s = m.run(['step', g.id, '--admin']);
-    row('a check of its own that failed since: --admin merges nothing', `1|${NOTHING}`, `${s.rc}|${nothing(m)}`);
-    says('...naming the PR, the check and the way on', s.all, '#12 has a failed check of its own: pr-text', 'merged: none. Not merged: #11 #12 #13', 'Fix it, or re-run it');
-    s = m.run(['step', g.id]);
-    says('...and without --admin it says that, and does not send the caller to --admin', s.all, '#12 has a failed check of its own: pr-text');
-    silent('...by no word of it', s.all, `step ${g.id} --admin`);
+    const bare = { was: nothing(m), ...m.run(['step', g.id]) };
+    joined('a check of its own that failed since: --admin merges nothing, and says so; without it the caller is not sent to --admin',
+      ['with --admin', `1|${NOTHING}`, `${s.rc}|${bare.was}`],
+      ['names the PR, the check and the way on', 'yes', has(s.all, '#12 has a failed check of its own: pr-text', 'merged: none. Not merged: #11 #12 #13', 'Fix it, or re-run it')],
+      ['without --admin it says that', 'yes', has(bare.all, '#12 has a failed check of its own: pr-text')],
+      ['and no word of --admin', 'yes', bare.all.includes(`step ${g.id} --admin`) ? `no: ${bare.all.trim()}` : 'yes']);
     // Re-run and passed (12), and one re-run that is still queued behind its failure (13).
     set(m, 12, [{ name: 'pr-text', run: 8002, says: 'SUCCESS' }, ...red, { name: 'test', run: 8003, says: 'SUCCESS' }]);
     set(m, 13, [{ name: 'pr-text', run: 8004, says: '' }, ...red]);
@@ -761,8 +786,8 @@ const scenarios = {
     const h = world({ 11: { a: '1' }, 12: { b: '1' }, 13: { c: '1' } }, { gh: { phase: 'done', turns: { 11: { 12: red } } } });
     const k = h.go(11, 12, 13);
     s = h.run(['step', k.id, '--admin']);
-    row('a check of its own that fails between two merges stops at that PR', '1|11|11', `${s.rc}|${h.landed()}|${h.merged()}`);
-    says('...saying which are in and which are not', s.all, '#12 has a failed check of its own: pr-text', 'merged: #11 (', 'Not merged: #12 #13');
+    joined('a check of its own that fails between two merges stops at that PR, saying which are in and which are not',
+      ['stopped', '1|11|11', `${s.rc}|${h.landed()}|${h.merged()}`], ['said', 'yes', has(s.all, '#12 has a failed check of its own: pr-text', 'merged: #11 (', 'Not merged: #12 #13')]);
     says('...and status says it later', h.run(['status', k.id]).all, 'stopped: #12 has a failed check of its own');
     set(h, 12, [{ name: 'pr-text', run: 8002, says: 'SUCCESS' }]);
     h.run(['step', k.id, '--admin']);
@@ -793,8 +818,7 @@ const scenarios = {
 
     write(gate, '');
     r = m.go(11, 12);
-    row('the gate on and no PASS: refused, nothing pushed', REFUSED, refused(r));
-    says('...saying so', r.all, 'No review is recorded for this PR');
+    joined('the gate on and no PASS: refused, nothing pushed, saying so', ['refused', REFUSED, refused(r)], ['said', 'yes', has(r.all, 'No review is recorded for this PR')]);
     pass(11, m.gh().prs[11].last); pass(12, m.hub('rev-parse', 'staging'));
     r = m.go(11, 12);
     row('the gate on and a PASS at an older head: refused, nothing pushed', REFUSED, refused(r));
@@ -865,8 +889,7 @@ const scenarios = {
     for (const d of ['bin', 'lib', 'hooks']) fs.cpSync(`${root}/${d}`, `${half}/${d}`, { recursive: true });
     fs.rmSync(`${half}/hooks/fleet-guard.sh`);
     const r = exec('bash', [`${half}/bin/fleet-batch`, '11', '12', '--go'], { cwd: m.repo, env: m.env });
-    row('no guard to ask: refused, nothing pushed', '1|', `${r.rc}|${m.branches()}`);
-    says('...saying so', r.all, 'the merge guard could not be asked');
+    joined('no guard to ask: refused, nothing pushed, saying so', ['refused', '1|', `${r.rc}|${m.branches()}`], ['said', 'yes', has(r.all, 'the merge guard could not be asked')]);
   },
   // hooks/fleet-guard.sh in front of the tool, and Jarvis's list.
   async front() {
@@ -925,11 +948,11 @@ const scenarios = {
     m.git('config', 'core.hooksPath', H);
     const g = m.go(11, 12);
     row("a repository's commit hooks do not judge the throwaway merge", '0', g.rc);
-    row('...its pre-push hook does run, in the checkout', m.repo, fs.existsSync(`${m.w}/pushed`) ? fs.readFileSync(`${m.w}/pushed`, 'utf8').trim() : 'never');
+    const ran = fs.existsSync(`${m.w}/pushed`) ? fs.readFileSync(`${m.w}/pushed`, 'utf8').trim() : 'never';
     write(`${m.w}/no-push`, '');
     const no = m.go(11, 12);
-    row('...and its no is a no', '1|1', `${no.rc}|${m.drafts().length}`);
-    says('...in its words', no.all, 'a withheld name', 'Nothing was merged');
+    joined('...its pre-push hook does run, in the checkout, and its no is a no, in its words',
+      ['ran in', m.repo, ran], ['its no', '1|1', `${no.rc}|${m.drafts().length}`], ['in its words', 'yes', has(no.all, 'a withheld name', 'Nothing was merged')]);
   },
 
   // ── the decisions, as data ────────────────────────────────────────────────

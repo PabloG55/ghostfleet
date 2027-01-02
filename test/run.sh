@@ -51365,9 +51365,9 @@ fi
 group "fleet-batch: what the merge guard refuses it refuses before a push, and a crash between two merges loses none"
 if command -v tmux >/dev/null 2>&1 && command -v git >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   FBW="$(cd "$(mktemp -d "$TEST_RUNS.$$.batch.XXXXXX")" && pwd -P)"
-  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" guard guardGone front crash halfway admin ownChecks over halves leftovers hooks > "$FBW/out" 2> "$FBW/err"
+  node "$ROOT/test/helpers/batch-check.mjs" "$ROOT" --three guard ownChecks over crash halves front admin leftovers hooks halfway guardGone > "$FBW/out" 2> "$FBW/err"
   is "batch-check ran"               "0" "$?"
-  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 90 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
+  is "...and produced its checks"    "yes" "$([ "$(wc -l < "$FBW/out")" -ge 81 ] && echo yes || echo "no: $(wc -l < "$FBW/out") rows: $(tail -c 400 "$FBW/err")")"
   while IFS=$'\x1f' read -r name want got; do
     is "$name" "$want" "$got"
   done < "$FBW/out"
