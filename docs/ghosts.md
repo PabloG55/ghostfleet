@@ -756,24 +756,31 @@ sum, then Confirm. So Confirm, Continue, Accept, Approve, Authorize, Submit, Sen
 Autorizar, Sí, Siguiente and the like, alone or with a little word beside them ("Confirm now"), wait for you as Pay does, Once
 or No and whatever the switches, when two things are there together: an amount with its currency, and a word that says money
 leaves or is paid. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
+So is what a page says where money leaves and no button is held for: "You send", "Review and send", Recipient, "Your card will
+be charged", "Cuenta destino", "Se debitará", Comisión, or Send or Enviar as a heading by itself. "We send you a code" is none.
 The question names the button, the window and the amount, and your yes is for that amount in that window:
 Confirm with $20.00 on it is not Confirm with $900.00.
 
-- **Where it looks** is the dialog the button is in, or a group around it with text of its own; with neither, the page. So
-  Accept on a cookie notice is not judged by the prices of the shop behind it, and goes through. So do Continue in an
-  installer, OK beside a price with no such word, and Confirm beside such a word with no amount.
+- **Where it looks** is the dialog the button is in; with none, the whole page; with no page, the window. A footer or a card
+  around the button changes nothing. Only a notice about something else is looked at by itself: a group that speaks of cookies,
+  consent, privacy, notifications or a newsletter, shows no amount, and is answered with Accept, Agree, OK, Yes, Continue,
+  Aceptar or Sí. So Accept on a cookie notice is not judged by the prices of the shop behind it, and goes through. Confirm,
+  Approve, Authorize and Submit there are judged by the page.
+- **Next, Siguiente and Continue** are not held for what another button or link is called, so Next on a page of results with
+  prices and Buy goes through. Confirm, Accept and OK on that page wait.
+- **What goes through as before**: Continue in an installer, OK beside a price with no such word, and Confirm beside such a
+  word with no amount.
 - **When the window cannot be read**, or the button is no longer in it, the press waits and the question says so. That is
   the case of an app that draws its own text: its buttons have names, and the sum beside them has none. A very long window is
   read up to a limit, further when the button was not in the first part, and what was read decides.
 - **Enter in a field is the same press with Skip permissions on**: 500 in an amount field, then Enter. It goes through in
   a search or an address, in a message or a text of several lines, and in a terminal or a code editor. Where the window
-  cannot be read it waits only in a field called Amount, Monto, Importe or Valor. With Skip permissions off Enter asks as
+  cannot be read it waits only in a field called Amount, Monto, Importe, Valor or Cantidad. With Skip permissions off Enter asks as
   any key that cannot be checked first.
 - **What the window says stays there.** The ghost's tool reads it on this computer, for these names and for Enter only, and
   passes on the amounts and the one word it found. The record keeps the amounts.
 
-What it cannot see is a group that has a text and the sum of its own, with the word that money leaves only outside it, and a
-sum that is only a picture.
+What it cannot see is a sum that is only a picture.
 
 A held press is a box like any other: Allow once (that press, on that element, in that window),
 Always, Don't. Always is for a button of that name and kind in that program, in any of its windows, so

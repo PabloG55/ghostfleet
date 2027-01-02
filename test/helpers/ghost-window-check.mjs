@@ -63,11 +63,11 @@ const TRANSFER = (...more) => [text('Transferir'), text('Saldo: $5,000.00'), ...
   const C = at((s) => [text('Transferir'), field('amount', 'Cantidad', s.amount || ''), text('USD')], { skip: true });
   is('...and the sum can be the one being typed, beside its currency', ['held pay', 'Press Enter in "Cantidad" in "Mi Banco", with 500 USD on it (spends money)'], [await C.keys('Cantidad', ['enter'], { text: '500' }), C.says()]);
   is('off: the same Enter asks as it did, and goes through with that switch off', ['held unknown', 'pressed'], [await at(pay('Cantidad')).keys('Cantidad', ['enter']), await at(pay('Cantidad'), { guard: QUIET }).keys('Cantidad', ['enter'])]);
-  const names = ['Amount', 'Monto', 'Importe', 'Valor'], gone = { app: { unread: true } };
+  const names = ['Amount', 'Monto', 'Importe', 'Valor', 'Cantidad'], gone = { app: { unread: true } };
   for (const n of names) is(`on: Enter in a field named ${n}, in a window that cannot be read, is held, and the question says that it could not be read`, ['held pay', `Press Enter in "${n}" in "Mi Banco", in a window whose text could not be read (spends money)`],
     await (async () => { const S = at(pay(n), { skip: true, ...gone }), r = await S.keys(n, ['enter']); return [r, S.says()]; })());
   is('off: those ask as they did', names.map(() => 'held unknown'), await Promise.all(names.map(n => at(pay(n), gone).keys(n, ['enter']))));
-  is('on: Enter in any other field goes through when the window cannot be read', ['pressed', 'pressed', 'pressed'], await Promise.all(['Cliente', 'Reference', 'Cantidad'].map(n => at(pay(n), { skip: true, ...gone }).keys(n, ['enter']))));
+  is('on: Enter in any other field goes through when the window cannot be read', ['pressed', 'pressed', 'pressed'], await Promise.all(['Cliente', 'Reference', 'Qty'].map(n => at(pay(n), { skip: true, ...gone }).keys(n, ['enter']))));
 }
 {
   const SHOP = (f) => [text('Mug'), text('$12.00'), button('Buy', { id: 'buy' }), f], CHAT = (f) => [text('Ana: Transferir $20 hoy, por favor'), f], go = (view, name, o = {}) => each(view, (S) => S.keys(name, ['enter']), o, [[true, {}], [false, {}]]);
@@ -130,6 +130,50 @@ for (const [n, view, name] of [
 is('a dialog that shows both is held on a page that shows neither, and a row of buttons with no text of its own is judged by the page around it', ['held pay', 'held pay'],
    [await at([box('Document', 'News'), box('Window', 'Transferir', { depth: 2 }), text('$250.00', { depth: 3 }), button('Confirm', { depth: 3 })]).press('Confirm'),
     await at([box('Document', 'Mi Banco'), text('Transferir', { depth: 2 }), text('$250.00', { depth: 2 }), box('Group', 'Acciones', { depth: 2 }), button('Cancelar', { id: 'no', depth: 3 }), text('Cancelar', { depth: 4 }), button('Confirm', { depth: 3 }), text('Confirm', { depth: 4 })]).press('Confirm')]);
+
+// ── where it looks: the nearest dialog, else the page, else the window, and no group hides the sum ─
+const D = box('Document', 'Mi Banco'), T = (name, depth) => text(name, { depth }), B = (name, depth, o = {}) => button(name, { depth, ...o }), GR = (name, depth) => box('Group', name, { depth });
+for (const [n, view, name] of [
+  ['a footer with a text of its own, on a page whose sum is in another group', [D, GR('Resumen', 2), T('Transferir a Ana', 3), T('$250.00', 3), GR('Pie', 2), T('Al confirmar aceptas los terminos', 3), B('Confirmar', 3)], 'Confirmar'],
+  ['a group with no name that says "Step 2 of 2"', [D, T('Transfer', 2), T('$250.00', 2), GR('', 2), T('Step 2 of 2', 3), B('Confirm', 3)], 'Confirm'],
+  ['a group that says "Need help?"', [D, T('Withdraw', 2), T('$90.00', 2), GR('f', 2), T('Need help?', 3), B('Continue', 3)], 'Continue'],
+  ['a group with a text, in a window with no page', [T('Transfer', 1), T('$250.00', 1), GR('f', 1), T('Secure connection', 2), B('Confirm', 2)], 'Confirm'],
+  ['a card with the sum, and the heading outside it', [D, T('Transferir', 2), GR('card', 2), T('Ana Perez', 3), T('$250.00', 3), B('Confirmar', 3)], 'Confirmar'],
+  ['a card with the heading, and the sum outside it', [D, T('$250.00', 2), GR('card', 2), T('Transferir', 3), B('Confirmar', 3)], 'Confirmar'],
+  ['a group with a text inside a dialog', [D, box('Window', 'Transfer', { depth: 2 }), GR('b', 3), T('You send $250.00 to Ana', 4), GR('f', 3), T('This cannot be undone', 4), B('Confirm', 4)], 'Confirm'],
+]) is(`${n}: "${name}" there is held as paying, whatever the switches`, all('held pay'), await each(view, pressed(name)));
+
+// ── the words a page says where money leaves, which no button is held for ─────────────────────
+const PAGE = (...said) => [D, ...said.map(x => T(x, 2)), B('Confirm', 2)];
+for (const said of [['Review and send', 'To: Ana Perez', 'Amount', '$250.00'], ['Confirm details', 'You send', '250.00 USD', 'Recipient gets', '235.00 EUR'], ["You're sending", '$250.00', 'to ana'], ['You are sending $250.00 to Ana'],
+  ['You are about to send', '$250.00'], ['Send', '$250.00'], ['Enviar', '$250.00'], ['Enviando $250.00 a Ana'], ['Confirma los datos', 'Cuenta destino', 'Ana Perez', 'Monto', '$250.00', 'Comisión', '$0.41'],
+  ['Your card will be charged', '$250.00'], ['Se debitará de tu cuenta', '$250.00']])
+  is(`a page that says ${said.map(x => `"${x}"`).join(', ')}: Confirm there is held as paying, whatever the switches`, all('held pay'), await each(PAGE(...said), pressed('Confirm')));
+const SAYS = ['You send', "You're sending", 'You’re sending', 'You are sending', 'About to send', 'Sending', 'Amount to send', 'Review and send', 'Review & send', 'Send', 'Recipient', 'Payee', 'Beneficiary', 'Charged', 'Debited', 'Donation', 'Subscription', 'Transfers',
+  'Envías', 'Vas a enviar', 'Enviando', 'Enviar', 'Destinatario', 'Beneficiario', 'Cuenta destino', 'Cuenta de destino', 'Debitar', 'Debitará', 'Se cobrará', 'Comisión', 'Giro', 'Transferencias', 'Pagos', 'Donación', 'Suscripción'];
+const without = async (list, view, want, name = 'Confirm') => (await Promise.all(list.map(async (w) => [w, await at(view(w)).press(name)]))).filter(([, got]) => got !== want);
+is(`each of these alone beside an amount is such a word: ${SAYS.join(', ')}`, [], await without(SAYS, (w) => PAGE(w, '$250.00'), 'held pay'));
+is('...and with no amount none of them is', [], await without(SAYS, (w) => PAGE(w), 'pressed'));
+is('...nor is one that is only the name of another button or link there', [], await without(SAYS, (w) => [D, T('$250.00', 2), B(w, 2, { id: 'o' }), T(w, 3), el('l', 'Hyperlink', w, { depth: 2 }), B('Confirm', 2)], 'pressed'));
+is('...nor does one hold a button for its own name, on a page with a price', [], (await Promise.all(SAYS.filter(w => !/^(send|enviar)$/i.test(w)).map(async w => [w, await at([D, T('$250.00', 2), B(w, 2)]).press(w)]))).filter(([, got]) => /pay/.test(got)));
+is('..."Send" and "Enviar" with a price beside them too, whose own name is no heading', all('pressed'), await Promise.all(['Send', 'Enviar'].flatMap(w => [S => S.press(w), S => S.keys(w, ['enter'])].map(f => f(at([D, T('$250.00', 2), B(w, 2, { ways: ['invoke', 'keys'] }), T(w, 3)], { guard: QUIET }))))));
+is('"We send you a code by email" on a page with a price is none of them, and Confirm goes through', all('pressed'), await each(PAGE('We send you a code by email', '$12.00'), pressed('Confirm')));
+
+// ── what a group is still good for, and a button that only goes on ────────────────────────────
+const RESULTS = (name) => [D, T('Mugs, page 1 of 9', 2), ...[1, 2, 3].flatMap(i => [T(`Mug ${i}`, 2), T(`$1${i}.00`, 2), B('Buy', 2, { id: `buy${i}` }), T('Buy', 3)]), el('more', 'Hyperlink', 'Transfer money', { depth: 2 }), B(name, 2)];
+const COOKIES = (name, ...more) => [GR('', 2), GR('', 3), T('We use cookies to improve this site', 4), ...more, GR('', 3), B(name, 4)];
+for (const n of ['Accept', 'OK', 'Continue']) is(`"${n}" on a cookie notice in a plain group, on a shop's page with prices and Buy, goes through, whatever the switches`, all('pressed'), await each([...SHOP, ...COOKIES(n)], pressed(n)));
+is('...and so it does on one about consent, privacy, notifications or a newsletter, in English and in Spanish', [], await without(['We ask for your consent', 'Your privacy matters', 'Turn on notifications', 'Join our newsletter', 'Usamos cookies', 'Tu consentimiento', 'Tu privacidad', 'Recibe notificaciones', 'Nuestro boletín'],
+  (w) => [...SHOP, GR('', 2), T(w, 3), B('Aceptar', 3)], 'pressed', 'Aceptar'));
+is('...and so does each answer to a notice where a text of the page behind it says "Transferir" beside a sum: Accept, Aceptar, OK, Yes, Sí, Continue', [], (await Promise.all(['Accept', 'Aceptar', 'OK', 'Yes', 'Sí', 'Continue'].map(async w => [w, await at([D, T('Transferir', 2), T('$250.00', 2), ...COOKIES(w)]).press(w)]))).filter(([, got]) => got !== 'pressed'));
+is('...but where that group holds an amount, the page decides', all('held pay'), await each([...SHOP, ...COOKIES('Accept', T('Save $5.00', 4))], pressed('Accept')));
+is('...and a group about anything else narrows nothing for it', all('held pay'), await each([...SHOP, GR('', 2), T('Our terms have changed', 3), B('Accept', 3)], pressed('Accept')));
+for (const n of ['Confirm', 'Aprobar', 'Sí, confirmar']) is(`"${n}" in a cookie notice's group, on a page with the sum and the word, is held: the page decides`, all('held pay'), await each([D, T('Transferir', 2), T('$250.00', 2), ...COOKIES(n)], pressed(n)));
+for (const n of ['Next', 'Siguiente', 'Continue']) {
+  is(`"${n}" on a page of results with prices and Buy buttons goes through, whatever the switches`, all('pressed'), await each(RESULTS(n), pressed(n)));
+  is(`...and "${n}" is held where a text of the page says the word`, all('held pay'), await each([...RESULTS(n), T('Transfer', 2)], pressed(n)));
+}
+for (const n of ['Confirm', 'OK', 'Accept']) is(`"${n}" on that same page of results is held: for it the names of other buttons count`, all('held pay'), await each(RESULTS(n), pressed(n)));
 
 // ── what cannot be read ───────────────────────────────────────────────────────────────────────
 const UNREAD = 'Click "Confirm" in "Mi Banco", in a window whose text could not be read (spends money)';
