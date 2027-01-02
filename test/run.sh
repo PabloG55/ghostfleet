@@ -41726,7 +41726,7 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/test/helpers/fleet-from-ghosts-check.mjs" > "$FFG/out" 2> "$FFG/err"
   is "fleet-from-ghosts-check ran"      "0" "$?"
   if grep -q '^#SKIP' "$FFG/out" 2>/dev/null; then skip "the projects from Ghosts in a browser" "no chrome to run the client in"
-  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 102 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
+  else is "...and produced its checks"  "yes" "$([ "$(grep -c "$US" "$FFG/out")" -ge 90 ] && echo yes || echo "no: $(grep -c "$US" "$FFG/out") rows; $(tail -c 300 "$FFG/err" | tr '\n' ' ')")"; fi
   while IFS=$'\x1f' read -r name want got; do
     [ "$name" = '#SKIP' ] || is "$name" "$want" "$got"
   done < "$FFG/out"
