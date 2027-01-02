@@ -757,7 +757,10 @@ Autorizar, Sí, Siguiente, Agree, Proceed, Process, Sign, Verify, Acepto, De acu
 like, alone or with a little word beside them ("Confirm now", "Agree & Continue"), wait for you as Pay does, Once or No and
 whatever the switches, when two things are there together: an amount with its currency, and a word that says money leaves or is
 paid. **For Confirm, Approve, Authorize and Submit, and Confirmar, Aprobar and Autorizar, the amount is enough**, since a page
-can say "From: Checking", "To: Ana Perez" and $250.00 and no such word. Done, Listo, Apply, Save and Go ahead never wait for it. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
+can say "From: Checking", "To: Ana Perez" and $250.00 and no such word. Confirm, Approve and Authorize, and the Spanish for them,
+count with any words after them too ("Confirmar operación", "Yes, approve transaction"), and the others only with what they are
+done to ("Procesar operación", "Submit request"), so "Submit application" goes through. Done, Listo, Apply, Save and Go ahead
+never wait for it. A heading such as "Transfer details" is such a word, though a button of that name only opens a record.
 So is what a page says where money leaves and no button is held for: "You send", "Review and send", Recipient, "Your card will
 be charged", "Cuenta destino", "Se debitará", Comisión, or Send or Enviar as a heading by itself, and Amount,
 Monto, Importe or Valor as a label. "We send you a code" is none.

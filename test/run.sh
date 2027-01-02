@@ -49477,8 +49477,8 @@ fi
 # ── Ghosts: a button that only says Confirm, judged by what its window shows ──
 # test/helpers/ghost-window-check.mjs: the ghost's own tool (lib/ghost-screen.mjs readWindow) at a made-up window, answered by
 # the guard's real screenDecide. Confirm, Continue, OK and the like were pressed with nobody asked in a bank's window that
-# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 125 of the 162 rows are red on
-# the code before it. The other 37 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
+# showed the sum and "Transferir", and so was Enter in its amount field with Skip permissions on. 144 of the 183 rows are red on
+# the code before it. The other 39 say what goes through as it did: an installer, a cookie notice on a shop's page, a settings
 # window, a price with no word, a word with no price; Enter in a search, a message, a terminal; and Enter with the switch off,
 # asked once though an amount in the window changes; a heading of another thing (Transfer files), and a button that opens a record.
 #   WHERE IT LOOKS AND WHAT A PAGE SAYS: a footer or a card with a text of its own hid the sum from Confirm, and "You send" or "Cuenta
@@ -49489,6 +49489,8 @@ fi
 # button on no list (Proceed), and a page whose only word is the label of its sum (Valor). 46 rows are red with only that missing.
 # What must go through there was seen red with a sum alone enough for every name, with no sum needed, with Done on the list, with a
 # label read in any sentence, and with "Sign in" read as Sign.
+#   A SECOND WORD: "Confirmar operación" and "Approve transaction" beside a sum, and "Procesar operación" beside a sum and a word.
+# 19 rows are red with only that missing. The other two were seen red with Submit read as a first word, and with no sum needed.
 #   Those that were there before were watched red one break at a time: with the page read in place of the dialog, with a sum alone or a word alone
 # enough, with Enter held in every field, with an unreadable window holding every Enter, with Enter judged with the switch off,
 # with every heading's word taken as money leaving, with a button's name read as a heading, and with the yes to an Enter forgotten.
@@ -49497,7 +49499,7 @@ if command -v node >/dev/null 2>&1; then
   GWN="$(mktemp -d "$TEST_RUNS.$$.gwn.XXXXXX")"
   node "$ROOT/test/helpers/ghost-window-check.mjs" > "$GWN/rows" 2> "$GWN/err"
   is "window helper exits cleanly" "0" "$?"
-  is "window helper emits every row" "162" "$(wc -l < "$GWN/rows" | tr -d ' ')"
+  is "window helper emits every row" "183" "$(wc -l < "$GWN/rows" | tr -d ' ')"
   while IFS=$'\x1f' read -r name want got; do
     [ -n "$name" ] || continue
     is "$name" "$want" "$got"
